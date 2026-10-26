@@ -255,8 +255,19 @@ public class ForAwaitReturnResumptionTests
             "it.return(5)",
             "called, t1, t2, inner finally, t3, return, t4, t5, resolved {5,true}, t6, t7, t8, t9"
         },
-        // main's AReturnStatement and AReturnStatementWhenReturnRejects rows are left out on 4.x: a `return 5;` in the
-        // body awaits its operand in the statement only since sebastienros/jint#4353, which 4.x does not have.
+        {
+            // A return statement in the body always took AsyncIteratorClose; a return() resumption now matches it.
+            "AReturnStatement",
+            "for await (const x of source(log, OBJECT)) { yield 1; return 5; }",
+            "it.next()",
+            "called, t1, return, t2, t3, resolved {5,true}, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            "AReturnStatementWhenReturnRejects",
+            "for await (const x of source(log, REJECTS)) { yield 1; return 5; }",
+            "it.next()",
+            "called, t1, return, t2, t3, rejected R, t4, t5, t6, t7, t8, t9"
+        },
     };
 
     public static TheoryData<string, string, string, string> NestedLoops => new()
