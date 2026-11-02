@@ -894,41 +894,24 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                     completedAwaitData.LhsBindingComplete = false;
                 }
 
-                // Dispose iteration env's resources. If the env has async-dispose
-                // resources and we're in an async function (and the body didn't
-                // suspend), drive the spec-mandated Await(...) suspensions via the
-                // state machine and suspend the async function on each pending
-                // promise — same pattern as JintBlockStatement. Sync/already-suspended
-                // contexts use the legacy drive (which sync-waits via UnwrapIfPromise).
-                if (iterationEnv?.HasDisposeResources == true
-                    && !context.IsSuspended()
-                    && engine.ExecutionContext.AsyncFunction is { } disposeAsyncFn)
+                // Step 8.k: DisposeResources(iterationEnv, result), once the body has completed. A body suspended at
+                // an await or a yield has not: its resources stay on the iteration environment the resume re-enters,
+                // and are disposed when that body completes (sebastienros/jint#4358). Each await DisposeResources owes
+                // suspends the async function or the async generator with this loop as the suspension point, and the
+                // replayed body re-enters it at ResumeFromDispose.
+                if (iterationEnv?.HasDisposeResources == true && !context.IsSuspended())
                 {
-                    var disposeStep = iterationEnv.BeginDisposeResources(result);
-                    var suspendedCompletion = DriveDispose(
-                        context,
-                        suspendable,
-                        disposeAsyncFn,
-                        iterationEnv,
-                        oldEnv,
-                        v,
-                        iteratorRecord,
-                        iteratorKind,
-                        disposeStep,
-                        out var disposeFinal);
-                    if (suspendedCompletion is { } suspended)
+                    if (DisposeIterationResources(engine, suspendable, iterationEnv, oldEnv, v, iteratorRecord, iteratorKind, result, out var disposed))
                     {
-                        // Prevent the finally block from clearing the suspend data we
-                        // just stored and from closing the iterator — we'll resume.
+                        // Neither clear the suspend data stored there nor close the iterator on the way out: the loop
+                        // resumes.
                         close = false;
-                        return suspended;
+                        return new Completion(CompletionType.Normal, JsValue.Undefined, _statement!);
                     }
-                    result = disposeFinal;
+
+                    result = disposed;
                 }
-                else
-                {
-                    result = iterationEnv?.DisposeResources(result) ?? result;
-                }
+
                 engine.UpdateLexicalEnvironment(oldEnv);
 
                 if (!result.Value.IsEmpty)
@@ -1733,62 +1716,45 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
     }
 
     /// <summary>
-    /// Drives the iteration env's dispose state machine. If the next step is a
-    /// suspend (await), suspends the surrounding async function on the pending
-    /// promise — same machinery as a JS <c>await</c> — and returns a completion
-    /// indicating the for-of has handed control back to the async runtime. On
-    /// resume, <see cref="ResumeFromDispose"/> picks up where we left off.
-    /// Returns null when the state machine completes synchronously; the caller
-    /// then uses <paramref name="finalCompletion"/> as the post-dispose result.
+    /// Step 8.k for an iteration whose environment holds resources: runs DisposeResources over it with the body's
+    /// completion. When an await it owes suspends the frame, parks what <see cref="ResumeFromDispose"/> needs and
+    /// returns <see langword="true"/>; otherwise <paramref name="disposed"/> is the completion the iteration goes on
+    /// with. Kept out of <see cref="BodyEvaluation"/>, which every loop runs and only a <c>using</c> head reaches this.
     /// </summary>
-    private Completion? DriveDispose(
-        EvaluationContext context,
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private bool DisposeIterationResources(
+        Engine engine,
         ISuspendable? suspendable,
-        AsyncFunctionInstance asyncFn,
         DeclarativeEnvironment iterationEnv,
         Environment oldEnv,
         JsValue v,
         IteratorInstance iteratorRecord,
         IteratorKind iteratorKind,
-        DisposeStepResult step,
-        out Completion finalCompletion)
+        Completion result,
+        out Completion disposed)
     {
-        var engine = context.Engine;
-        if (step.IsDone)
+        var step = iterationEnv.BeginDisposeResources(result);
+        if (StatementDisposal.Drive(engine, this, iterationEnv, ref step))
         {
-            finalCompletion = step.CompletedResult;
-            return null;
+            SaveDisposeSuspendState(suspendable, iterationEnv, oldEnv, v, iteratorRecord, iteratorKind);
+            disposed = default;
+            return true;
         }
 
-        SetupDisposeSuspension(engine, asyncFn, step.PendingPromise!);
-        SaveDisposeSuspendState(suspendable, iterationEnv, oldEnv, v, iteratorRecord, iteratorKind);
-        engine.UpdateLexicalEnvironment(oldEnv);
-        finalCompletion = default;
-        return new Completion(CompletionType.Normal, JsValue.Undefined, _statement!);
+        disposed = step.CompletedResult;
+        return false;
     }
 
     /// <summary>
-    /// Resume entry point when the async function was suspended mid-dispose.
-    /// Advances the iteration env's dispose state machine with the awaited result.
-    /// If the state machine suspends again, re-suspends the function. When the
-    /// state machine completes, applies the same post-dispose handling the main
-    /// loop applies (update accumulator, propagate abrupt completions) and either
-    /// continues with the next iteration via <see cref="BodyEvaluation"/>, or
-    /// returns the abrupt completion.
+    /// Resume entry point when the async function or the async generator was suspended mid-dispose (step 8.k).
+    /// Advances the iteration env's dispose state machine with the awaited result, and suspends again on the next
+    /// await it owes (<see cref="StatementDisposal"/>). When the state machine completes, applies the same
+    /// post-dispose handling the main loop applies (update accumulator, propagate abrupt completions) and either
+    /// continues with the next iteration via <see cref="BodyEvaluation"/>, or returns the abrupt completion.
     /// </summary>
     private Completion ResumeFromDispose(EvaluationContext context, ISuspendable suspendable, SuspendData data)
     {
         var engine = context.Engine;
-        var asyncFn = engine.ExecutionContext.AsyncFunction;
-        var resumeValue = asyncFn?._resumeValue ?? JsValue.Undefined;
-        var resumeThrew = asyncFn?._resumeWithThrow ?? false;
-        if (asyncFn is not null)
-        {
-            asyncFn._resumeValue = null;
-            asyncFn._resumeWithThrow = false;
-            asyncFn._lastAwaitNode = null;
-        }
-        suspendable.IsResuming = false;
 
         DeclarativeEnvironment iterationEnv;
         Environment oldEnv;
@@ -1820,33 +1786,12 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         }
 
         engine.UpdateLexicalEnvironment(iterationEnv);
-        var step = iterationEnv.ContinueDisposeResources(resumeValue, resumeThrew);
-
-        // The state machine may suspend again — handle that with the same Pattern A
-        // hand-off. We can only re-suspend on AsyncFunctionInstance; if for some
-        // reason it's gone, sync-wait via UnwrapIfPromise as a fallback.
-        while (!step.IsDone)
+        var step = StatementDisposal.Resume(engine, suspendable, iterationEnv);
+        if (StatementDisposal.Drive(engine, this, iterationEnv, ref step))
         {
-            if (asyncFn is not null)
-            {
-                SetupDisposeSuspension(engine, asyncFn, step.PendingPromise!);
-                SaveDisposeSuspendState(suspendable, iterationEnv, oldEnv, v, iteratorRecord, iteratorKind);
-                engine.UpdateLexicalEnvironment(oldEnv);
-                return new Completion(CompletionType.Normal, JsValue.Undefined, _statement!);
-            }
-            try
-            {
-                var resolved = step.PendingPromise!.UnwrapIfPromise(engine.Options.Constraints.PromiseTimeout);
-                step = iterationEnv.ContinueDisposeResources(resolved, false);
-            }
-            catch (PromiseRejectedException e)
-            {
-                step = iterationEnv.ContinueDisposeResources(e.RejectedValue, true);
-            }
-            catch (JavaScriptException e)
-            {
-                step = iterationEnv.ContinueDisposeResources(e.Error, true);
-            }
+            SaveDisposeSuspendState(suspendable, iterationEnv, oldEnv, v, iteratorRecord, iteratorKind);
+            engine.UpdateLexicalEnvironment(oldEnv);
+            return new Completion(CompletionType.Normal, JsValue.Undefined, _statement!);
         }
 
         var result = step.CompletedResult;
@@ -1862,16 +1807,23 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         if (result.Type == CompletionType.Throw)
         {
             suspendable.Data.Clear(this);
+
+            // A dispose that threw or rejected replaced the completion the body left with (DisposeResources step
+            // 4.e.iii), so a generator's return() request that completion stood for is no longer in force; left set,
+            // the statement list around the loop would turn the throw back into the return
+            // (JintBlockStatement.CompleteDispose).
+            JintStatementList.ClearReturnRequest(engine);
             if (iteratorKind == IteratorKind.Async)
             {
                 return CloseAsyncIterator(context, iteratorRecord, result);
             }
 
-            // The close discards what `return` raises itself, and propagates only what must end the run, a constraint
-            // that tripped inside `return` among them.
+            // Handed back as the completion it is rather than raised again, as BodyEvaluation hands back a throw
+            // completion: a body's throw has been reported to the debugger once already, where it was thrown. The close
+            // discards what `return` raises itself, and propagates only what must end the run, a constraint that
+            // tripped inside `return` among them.
             iteratorRecord.Close(CompletionType.Throw);
-            Throw.JavaScriptException(engine, result.Value, _statement!.Location);
-            return default;
+            return result;
         }
 
         if (result.Type == CompletionType.Break
@@ -1922,24 +1874,6 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         suspendable.Data.Clear(this);
         var carrier = new ForOfSuspendData { Iterator = iteratorRecord, AccumulatedValue = v };
         return BodyEvaluation(context, _expr, in _body, iteratorRecord, _iterationKind, _lhsKind, carrier, resuming: false, iteratorKind);
-    }
-
-    /// <summary>
-    /// Mirror of <see cref="JintAwaitExpression.SuspendForAwait"/> for the dispose
-    /// path: suspends the async function on the pending dispose promise so the
-    /// next event-loop tick resumes us via <see cref="ResumeFromDispose"/>.
-    /// </summary>
-    private void SetupDisposeSuspension(Engine engine, AsyncFunctionInstance asyncFn, JsValue pendingPromise)
-    {
-        var promise = pendingPromise as JsPromise
-            ?? (JsPromise) engine.Realm.Intrinsics.Promise.PromiseResolve(pendingPromise);
-
-        asyncFn._lastAwaitNode = this;
-        asyncFn._state = AsyncFunctionState.SuspendedAwait;
-        asyncFn._savedContext = engine.ExecutionContext;
-
-        // The async instance is its own await continuation (same as a plain await).
-        PromiseOperations.PerformPromiseThen(engine, promise, asyncFn);
     }
 
     private void SaveDisposeSuspendState(
