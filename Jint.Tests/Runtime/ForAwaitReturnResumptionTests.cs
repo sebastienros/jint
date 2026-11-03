@@ -270,6 +270,84 @@ public class ForAwaitReturnResumptionTests
         },
     };
 
+    public static TheoryData<string, string, string, string> WithAUsingHead => new()
+    {
+        {
+            // The issue's reproduction: an array, whose %AsyncFromSyncIteratorPrototype%.return answers a promise.
+            "TheIssuesExample",
+            "for await (using x of [sr(log, 'x1'), sr(log, 'x2')]) yield 1;",
+            "it.return(5)",
+            "called, t1, dispose x1, t2, t3, resolved {5,true}, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            "TheIssuesExampleBraced",
+            "for await (using x of [sr(log, 'x1'), sr(log, 'x2')]) { yield 1; }",
+            "it.return(5)",
+            "called, t1, dispose x1, t2, t3, resolved {5,true}, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            "AUsingHead",
+            "for await (using x of source(log, OBJECT, { items: [sr(log, 'x1'), sr(log, 'x2')] })) { yield 1; }",
+            "it.return(5)",
+            "called, t1, dispose x1, return, t2, t3, resolved {5,true}, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            "AUsingHeadBraceless",
+            "for await (using x of source(log, OBJECT, { items: [sr(log, 'x1'), sr(log, 'x2')] })) yield 1;",
+            "it.return(5)",
+            "called, t1, dispose x1, return, t2, t3, resolved {5,true}, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            "AUsingHeadWhenReturnRejects",
+            "for await (using x of source(log, REJECTS, { items: [sr(log, 'x1'), sr(log, 'x2')] })) { yield 1; }",
+            "it.return(5)",
+            "called, t1, dispose x1, return, t2, t3, rejected R, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            "AUsingHeadBracelessWhenReturnRejects",
+            "for await (using x of source(log, REJECTS, { items: [sr(log, 'x1'), sr(log, 'x2')] })) yield 1;",
+            "it.return(5)",
+            "called, t1, dispose x1, return, t2, t3, rejected R, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            "AUsingHeadWhenReturnThrows",
+            "for await (using x of source(log, THROWS, { items: [sr(log, 'x1'), sr(log, 'x2')] })) { yield 1; }",
+            "it.return(5)",
+            "called, t1, dispose x1, return, t2, rejected T, t3, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            "AUsingHeadBracelessWhenReturnAnswersANonObject",
+            "for await (using x of source(log, NUMBER, { items: [sr(log, 'x1'), sr(log, 'x2')] })) yield 1;",
+            "it.return(5)",
+            "called, t1, dispose x1, return, t2, t3, rejected TypeError, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            // The dispose suspends, and the resume after it already closed through AsyncIteratorClose: unchanged.
+            "AnAwaitUsingHead",
+            "for await (await using x of source(log, OBJECT, { items: [ar(log, 'x1'), ar(log, 'x2')] })) { yield 1; }",
+            "it.return(5)",
+            "called, t1, dispose x1, t2, return, t3, t4, resolved {5,true}, t5, t6, t7, t8, t9"
+        },
+        {
+            "AnAwaitUsingHeadBraceless",
+            "for await (await using x of source(log, OBJECT, { items: [ar(log, 'x1'), ar(log, 'x2')] })) yield 1;",
+            "it.return(5)",
+            "called, t1, dispose x1, t2, return, t3, t4, resolved {5,true}, t5, t6, t7, t8, t9"
+        },
+        {
+            "AnAwaitUsingHeadWhenReturnRejects",
+            "for await (await using x of source(log, REJECTS, { items: [ar(log, 'x1'), ar(log, 'x2')] })) { yield 1; }",
+            "it.return(5)",
+            "called, t1, dispose x1, t2, return, t3, t4, rejected R, t5, t6, t7, t8, t9"
+        },
+        {
+            "AnAwaitUsingHeadBracelessWhenReturnRejects",
+            "for await (await using x of source(log, REJECTS, { items: [ar(log, 'x1'), ar(log, 'x2')] })) yield 1;",
+            "it.return(5)",
+            "called, t1, dispose x1, t2, return, t3, t4, rejected R, t5, t6, t7, t8, t9"
+        },
+    };
+
     public static TheoryData<string, string, string, string> NestedLoops => new()
     {
         {
@@ -479,9 +557,15 @@ public class ForAwaitReturnResumptionTests
     public void EveryWayTheReturnLeavesTheLoopAwaitsTheClose(string name, string body, string request, string expected)
         => Probe(body, request, TestContext.Current.CancellationToken).Should().Be(expected, name);
 
-    // main's WithAUsingHead theory (twelve rows) is left out on 4.x: there a body suspended at a yield still disposes
-    // its iteration's using resource at the suspension, which main fixed in sebastienros/jint#4397 and #4400, neither
-    // of which 4.x has.
+    /// <summary>
+    /// A head declaring <c>using</c> disposes the iteration's resource first (step 8.k), then the iterator is closed.
+    /// A sync dispose takes no await, so the close was the synchronous one; an <c>await using</c> dispose suspends, and
+    /// its resume already went through AsyncIteratorClose.
+    /// </summary>
+    [Theory(Timeout = 10000)]
+    [MemberData(nameof(WithAUsingHead))]
+    public void AUsingHeadDisposesAndThenAwaitsTheClose(string name, string body, string request, string expected)
+        => Probe(body, request, TestContext.Current.CancellationToken).Should().Be(expected, name);
 
     /// <summary>
     /// Nested loops, each of which owes its own close, and a loop inside another statement the replay re-enters.

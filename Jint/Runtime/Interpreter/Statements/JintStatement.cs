@@ -40,6 +40,12 @@ internal abstract class JintStatement
     protected abstract Completion ExecuteInternal(EvaluationContext context);
 
     /// <summary>
+    /// Runs the statement without <see cref="Execute"/>'s per-statement checks, for a handler that stands in
+    /// for this one and has already run them for the same node.
+    /// </summary>
+    internal Completion ExecuteWithoutStatementChecks(EvaluationContext context) => ExecuteInternal(context);
+
+    /// <summary>
     /// Tight-loop entry: executes the statement for side effects only, skipping the per-statement
     /// ceremony (PrepareFor, constraint checks, Completion materialization) where an override can
     /// prove it dead. Callers guarantee a non-suspendable frame, no exact constraint/debug checks

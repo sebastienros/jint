@@ -3,6 +3,7 @@
 using AwesomeAssertions.Execution;
 using Jint.Native;
 using Jint.Native.Object;
+using Jint.Runtime;
 
 namespace Jint.Tests.Runtime;
 
@@ -460,14 +461,574 @@ public class ForOfDisposalTests
         },
     };
 
+    /// <summary>
+    /// A body that is not a block and leaves as an exception rather than as a completion — a call that throws, an
+    /// operator's <c>TypeError</c>, an <c>if</c> whose test throws, a nested statement — is a throw completion all the
+    /// same, and step 8.k disposes the iteration's resources with it before the iterator is closed
+    /// (sebastienros/jint#4393). Jint skipped the dispose. A <c>throw</c> statement was always a completion, and is the
+    /// control.
+    /// </summary>
+    public static TheoryData<string, string, string> BracelessBodiesInASyncFunction => new()
+    {
+        {
+            "AThrowStatement",
+            "try { for (using x of logged(log, [sr(log, 'a'), sr(log, 'b')])) throw 'E'; } catch (e) { log.push('caught ' + show(e)); }",
+            "dispose a, return, caught E"
+        },
+        {
+            "ACallThatThrows",
+            "try { for (using x of logged(log, [sr(log, 'a'), sr(log, 'b')])) boom('E'); } catch (e) { log.push('caught ' + show(e)); }",
+            "dispose a, return, caught E"
+        },
+        {
+            "ACallThatThrowsNotCaught",
+            "try { (() => { for (using x of logged(log, [sr(log, 'a'), sr(log, 'b')])) boom('E'); log.push('UNREACHED'); })(); } catch (e) { log.push('uncaught ' + show(e)); }",
+            "dispose a, return, uncaught E"
+        },
+        {
+            "ATypeError",
+            "try { for (using x of logged(log, [sr(log, 'a'), sr(log, 'b')])) undefined.p; } catch (e) { log.push('caught ' + (e instanceof TypeError ? 'TypeError' : show(e))); }",
+            "dispose a, return, caught TypeError"
+        },
+        {
+            "AnIfWhoseTestThrows",
+            "try { for (using x of logged(log, [sr(log, 'a'), sr(log, 'b')])) if (boom('E')) log.push('UNREACHED'); } catch (e) { log.push('caught ' + show(e)); }",
+            "dispose a, return, caught E"
+        },
+        {
+            "ALabelledStatement",
+            "try { for (using x of logged(log, [sr(log, 'a'), sr(log, 'b')])) l: boom('E'); } catch (e) { log.push('caught ' + show(e)); }",
+            "dispose a, return, caught E"
+        },
+        {
+            // The inner loop disposes and closes, then hands its throw completion to the outer one, which does the same.
+            "ANestedLoop",
+            "try { for (using x of logged(log, [sr(log, 'a')])) for (using y of logged(log, [sr(log, 'b')])) boom('E'); } catch (e) { log.push('caught ' + show(e)); }",
+            "dispose b, return, dispose a, return, caught E"
+        },
+        {
+            "ANestedLoopWhoseHeadThrows",
+            "try { for (using x of logged(log, [sr(log, 'a')])) for (const y of 1) log.push('UNREACHED'); } catch (e) { log.push('caught ' + (e instanceof TypeError ? 'TypeError' : show(e))); }",
+            "dispose a, return, caught TypeError"
+        },
+        {
+            "ALoopInsideAForIn",
+            "try { for (const k in { a: 1 }) for (using x of logged(log, [sr(log, k)])) boom('E'); } catch (e) { log.push('caught ' + show(e)); }",
+            "dispose a, return, caught E"
+        },
+        {
+            // DisposeResources step 4.e.iii.1: the dispose's throw is wrapped over the body's.
+            "TheBodyThrowsAndTheDisposeThrows",
+            "try { for (using x of logged(log, [throwingSync(log, 'a', 'D')])) boom('E'); } catch (e) { log.push('caught ' + show(e)); }",
+            "dispose a, return, caught SuppressedError(D over E)"
+        },
+    };
+
+    /// <summary>
+    /// The same bodies in an async function and an async generator, with <c>await using</c> as well: the dispose awaits
+    /// with the body's throw parked, as it does for a block body.
+    /// </summary>
+    public static TheoryData<string, string, string, string> BracelessBodiesInBothKinds => new()
+    {
+        {
+            "AThrowStatement",
+            "try { for (await using x of [ar(log, 'x1'), ar(log, 'x2')]) throw 'E'; } catch (e) { log.push('caught ' + show(e)); } log.push('after');",
+            "dispose x1, called, t1, caught E, after, t2, resolved undefined, t3, t4, t5, t6, t7, t8, t9",
+            "dispose x1, called, t1, caught E, after, t2, resolved {undefined,true}, t3, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            "ACallThatThrows",
+            "try { for (await using x of [ar(log, 'x1'), ar(log, 'x2')]) boom('E'); } catch (e) { log.push('caught ' + show(e)); } log.push('after');",
+            "dispose x1, called, t1, caught E, after, t2, resolved undefined, t3, t4, t5, t6, t7, t8, t9",
+            "dispose x1, called, t1, caught E, after, t2, resolved {undefined,true}, t3, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            "ACallThatThrowsUncaught",
+            "for (await using x of [ar(log, 'x1'), ar(log, 'x2')]) boom('E'); log.push('UNREACHED');",
+            "dispose x1, called, t1, t2, rejected E, t3, t4, t5, t6, t7, t8, t9",
+            "dispose x1, called, t1, t2, rejected E, t3, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            "ATypeError",
+            "try { for (await using x of [ar(log, 'x1')]) undefined.p; } catch (e) { log.push('caught ' + (e instanceof TypeError ? 'TypeError' : show(e))); } log.push('after');",
+            "dispose x1, called, t1, caught TypeError, after, t2, resolved undefined, t3, t4, t5, t6, t7, t8, t9",
+            "dispose x1, called, t1, caught TypeError, after, t2, resolved {undefined,true}, t3, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            "ASyncUsing",
+            "try { for (using x of [sr(log, 'x1'), sr(log, 'x2')]) boom('E'); } catch (e) { log.push('caught ' + show(e)); } log.push('after');",
+            "dispose x1, caught E, after, called, t1, resolved undefined, t2, t3, t4, t5, t6, t7, t8, t9",
+            "dispose x1, caught E, after, called, t1, resolved {undefined,true}, t2, t3, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            "TheBodyThrowsAndTheDisposeSettlesLater",
+            "try { for (await using x of [later(log, 'x1')]) boom('B'); } catch (e) { log.push('caught ' + show(e)); } log.push('after');",
+            "dispose x1, called, t1, disposed x1, t2, caught B, after, t3, resolved undefined, t4, t5, t6, t7, t8, t9",
+            "dispose x1, called, t1, disposed x1, t2, caught B, after, t3, resolved {undefined,true}, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            "TheBodyThrowsAndTheDisposeRejects",
+            "try { for (await using x of [rejecting(log, 'x1', 'D')]) boom('B'); } catch (e) { log.push('caught ' + show(e)); } log.push('after');",
+            "dispose x1, called, t1, caught SuppressedError(D over B), after, t2, resolved undefined, t3, t4, t5, t6, t7, t8, t9",
+            "dispose x1, called, t1, caught SuppressedError(D over B), after, t2, resolved {undefined,true}, t3, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            "TheBodyThrowsAndTheDisposeThrows",
+            "try { for (await using x of [throwing(log, 'x1', 'D')]) boom('B'); } catch (e) { log.push('caught ' + show(e)); } log.push('after');",
+            "dispose x1, caught SuppressedError(D over B), after, called, t1, resolved undefined, t2, t3, t4, t5, t6, t7, t8, t9",
+            "dispose x1, caught SuppressedError(D over B), after, called, t1, resolved {undefined,true}, t2, t3, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            // IteratorClose step 5: return()'s throw is discarded for the body's, once the dispose has settled.
+            "WhenTheIteratorsReturnThrows",
+            "try { for (await using x of closeThrows(log)) boom('E'); } catch (e) { log.push('caught ' + show(e)); } log.push('after');",
+            "dispose x1, called, t1, finally, caught E, after, t2, resolved undefined, t3, t4, t5, t6, t7, t8, t9",
+            "dispose x1, called, t1, finally, caught E, after, t2, resolved {undefined,true}, t3, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            "InsideATryWithAFinally",
+            "try { for (await using x of [ar(log, 'x1')]) boom('E'); } catch (e) { log.push('caught ' + show(e)); } finally { log.push('finally'); } log.push('after');",
+            "dispose x1, called, t1, caught E, finally, after, t2, resolved undefined, t3, t4, t5, t6, t7, t8, t9",
+            "dispose x1, called, t1, caught E, finally, after, t2, resolved {undefined,true}, t3, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            // The dispose settles before AsyncIteratorClose awaits.
+            "AForAwaitLoop",
+            "try { for await (await using x of [ar(log, 'x1'), ar(log, 'x2')]) boom('E'); } catch (e) { log.push('caught ' + show(e)); } log.push('after');",
+            "called, t1, t2, dispose x1, t3, t4, caught E, after, t5, resolved undefined, t6, t7, t8, t9",
+            "called, t1, t2, dispose x1, t3, t4, caught E, after, t5, resolved {undefined,true}, t6, t7, t8, t9"
+        },
+        {
+            "AForAwaitLoopWithASyncUsing",
+            "try { for await (using x of [sr(log, 'x1'), sr(log, 'x2')]) boom('E'); } catch (e) { log.push('caught ' + show(e)); } log.push('after');",
+            "called, t1, t2, dispose x1, t3, caught E, after, t4, resolved undefined, t5, t6, t7, t8, t9",
+            "called, t1, t2, dispose x1, t3, caught E, after, t4, resolved {undefined,true}, t5, t6, t7, t8, t9"
+        },
+        {
+            "AForAwaitLoopWhoseDisposeRejects",
+            "try { for await (await using x of [rejecting(log, 'x1', 'D')]) boom('B'); } catch (e) { log.push('caught ' + show(e)); } log.push('after');",
+            "called, t1, t2, dispose x1, t3, t4, caught SuppressedError(D over B), after, t5, resolved undefined, t6, t7, t8, t9",
+            "called, t1, t2, dispose x1, t3, t4, caught SuppressedError(D over B), after, t5, resolved {undefined,true}, t6, t7, t8, t9"
+        },
+    };
+
+    /// <summary>
+    /// A brace-less body that a generator's <c>return()</c> or <c>throw()</c> resumption ends at its <c>yield</c>: the
+    /// yield evaluates to that abrupt completion (https://tc39.es/ecma262/#sec-generatorresumeabrupt), which Jint carries
+    /// as an exception out of an expression, and the iteration is disposed with it. Jint skipped the dispose; until
+    /// sebastienros/jint#4358 it disposed the resource at the yield instead.
+    /// </summary>
+    public static TheoryData<string, string, string, string> BracelessYieldsInASyncGenerator => new()
+    {
+        {
+            "ReturnAtAYield",
+            "for (using x of logged(log, [sr(log, 'a'), sr(log, 'b')])) yield 1; log.push('UNREACHED');",
+            "it.next(); log.push('step'); log.push(fmt(it.return(5)));",
+            "step, dispose a, return, {5,true}"
+        },
+        {
+            "ReturnAtANestedYield",
+            "for (using x of logged(log, [sr(log, 'a'), sr(log, 'b')])) log.push('got ' + (yield 1)); log.push('UNREACHED');",
+            "it.next(); log.push('step'); log.push(fmt(it.return(5)));",
+            "step, dispose a, return, {5,true}"
+        },
+        {
+            "ReturnAtAYieldStar",
+            "for (using x of logged(log, [sr(log, 'a'), sr(log, 'b')])) yield* (function* () { try { yield 1; } finally { log.push('inner finally'); } })(); log.push('UNREACHED');",
+            "it.next(); log.push('step'); log.push(fmt(it.return(5)));",
+            "step, inner finally, dispose a, return, {5,true}"
+        },
+        {
+            "ReturnAtAYieldInATryWithAFinally",
+            "try { for (using x of logged(log, [sr(log, 'a'), sr(log, 'b')])) yield 1; } finally { log.push('finally'); }",
+            "it.next(); log.push('step'); log.push(fmt(it.return(5)));",
+            "step, dispose a, return, finally, {5,true}"
+        },
+        {
+            // The dispose's throw replaces the return completion.
+            "ReturnAtAYieldWhenTheDisposeThrows",
+            "try { for (using x of logged(log, [throwingSync(log, 'a', 'D')])) yield 1; } catch (e) { log.push('caught ' + show(e)); } log.push('after');",
+            "it.next(); log.push('step'); log.push(fmt(it.return(5)));",
+            "step, dispose a, return, caught D, after, {undefined,true}"
+        },
+        {
+            "ReturnAtAYieldWhenTheDisposeThrowsUncaught",
+            "for (using x of logged(log, [throwingSync(log, 'a', 'D')])) yield 1; log.push('UNREACHED');",
+            "it.next(); log.push('step'); try { it.return(5); } catch (e) { log.push('threw ' + show(e)); }",
+            "step, dispose a, return, threw D"
+        },
+        {
+            "ThrowAtAYield",
+            "try { for (using x of logged(log, [sr(log, 'a'), sr(log, 'b')])) yield 1; } catch (e) { log.push('caught ' + show(e)); } log.push('after');",
+            "it.next(); log.push('step'); log.push(fmt(it.throw('E')));",
+            "step, dispose a, return, caught E, after, {undefined,true}"
+        },
+        {
+            "ThrowAtAYieldUncaught",
+            "for (using x of logged(log, [sr(log, 'a'), sr(log, 'b')])) yield 1; log.push('UNREACHED');",
+            "it.next(); log.push('step'); try { it.throw('E'); } catch (e) { log.push('threw ' + show(e)); }",
+            "step, dispose a, return, threw E"
+        },
+        {
+            "ThrowAtAYieldWhenTheDisposeThrows",
+            "try { for (using x of logged(log, [throwingSync(log, 'a', 'D')])) yield 1; } catch (e) { log.push('caught ' + show(e)); } log.push('after');",
+            "it.next(); log.push('step'); log.push(fmt(it.throw('E')));",
+            "step, dispose a, return, caught SuppressedError(D over E), after, {undefined,true}"
+        },
+    };
+
+    /// <summary>
+    /// A <c>return()</c> resumption leaving a braced body whose iteration's dispose then throws: the throw replaces the
+    /// return completion, and a <c>catch</c> around the loop sees it (sebastienros/jint#4360). Jint completed the
+    /// generator with the return value, because the request <c>return()</c> raised was still in force once the dispose
+    /// had thrown.
+    /// </summary>
+    public static TheoryData<string, string, string, string> ADisposeThatThrowsOverAReturnInASyncGenerator => new()
+    {
+        {
+            "AYieldThatIsTheWholeBody",
+            "try { for (using x of logged(log, [throwingSync(log, 'a', 'D')])) { yield 1; } } catch (e) { log.push('caught ' + show(e)); } log.push('after');",
+            "it.next(); log.push('step'); log.push(fmt(it.return(5)));",
+            "step, dispose a, return, caught D, after, {undefined,true}"
+        },
+        {
+            "AYieldThatIsTheWholeBodyUncaught",
+            "for (using x of logged(log, [throwingSync(log, 'a', 'D')])) { yield 1; } log.push('UNREACHED');",
+            "it.next(); log.push('step'); try { it.return(5); } catch (e) { log.push('threw ' + show(e)); }",
+            "step, dispose a, return, threw D"
+        },
+        {
+            "AYieldInAStatementList",
+            "try { for (using x of logged(log, [throwingSync(log, 'a', 'D')])) { log.push('body'); yield 1; } } catch (e) { log.push('caught ' + show(e)); } log.push('after');",
+            "it.next(); log.push('step'); log.push(fmt(it.return(5)));",
+            "body, step, dispose a, return, caught D, after, {undefined,true}"
+        },
+    };
+
+    /// <summary>
+    /// The async generator's counterpart of <see cref="BracelessYieldsInASyncGenerator"/>, the generator first run to its
+    /// first yield. A <c>return()</c> is awaited at the yield (sebastienros/jint#4315), then the body's return completion
+    /// waits for the dispose, as it does for a block body.
+    /// </summary>
+    public static TheoryData<string, string, string, string> BracelessYieldsInAnAsyncGenerator => new()
+    {
+        {
+            "ReturnAtAYield",
+            "for (await using x of [ar(log, 'x1'), ar(log, 'x2')]) yield 1; log.push('UNREACHED');",
+            "it.return(5)",
+            "called, t1, dispose x1, t2, t3, resolved {5,true}, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            "ReturnAtANestedYield",
+            "for (await using x of [ar(log, 'x1'), ar(log, 'x2')]) log.push('got ' + (yield 1)); log.push('UNREACHED');",
+            "it.return(5)",
+            "called, t1, dispose x1, t2, t3, resolved {5,true}, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            "ReturnAtAYieldDisposingALaterPromise",
+            "for (await using x of [later(log, 'x1'), ar(log, 'x2')]) yield 1; log.push('UNREACHED');",
+            "it.return(Promise.resolve(5))",
+            "called, t1, dispose x1, t2, disposed x1, t3, t4, resolved {5,true}, t5, t6, t7, t8, t9"
+        },
+        {
+            "ReturnAtAYieldInATryWithAFinally",
+            "try { for (await using x of [ar(log, 'x1'), ar(log, 'x2')]) yield 1; } finally { log.push('finally'); }",
+            "it.return(5)",
+            "called, t1, dispose x1, t2, finally, t3, resolved {5,true}, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            "ReturnAtAYieldWithASyncUsing",
+            "for (using x of [sr(log, 'x1'), sr(log, 'x2')]) yield 1; log.push('UNREACHED');",
+            "it.return(5)",
+            "called, t1, dispose x1, t2, resolved {5,true}, t3, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            "ReturnAtAYieldWhenTheDisposeRejects",
+            "try { for (await using x of [rejecting(log, 'x1', 'D')]) yield 1; } catch (e) { log.push('caught ' + show(e)); } log.push('after');",
+            "it.return(5)",
+            "called, t1, dispose x1, t2, caught D, after, t3, resolved {undefined,true}, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            "ReturnAtAYieldWhenTheDisposeRejectsUncaught",
+            "for (await using x of [rejecting(log, 'x1', 'D')]) yield 1; log.push('UNREACHED');",
+            "it.return(5)",
+            "called, t1, dispose x1, t2, t3, rejected D, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            // A dispose method that throws has no result to await, and its throw replaces the return completion at once.
+            "ReturnAtAYieldWhenTheDisposeThrows",
+            "try { for (await using x of [throwing(log, 'x1', 'D')]) yield 1; } catch (e) { log.push('caught ' + show(e)); } log.push('after');",
+            "it.return(5)",
+            "called, t1, dispose x1, caught D, after, t2, resolved {undefined,true}, t3, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            "ReturnAtAYieldWhenTheIteratorsReturnThrows",
+            "try { for (await using x of closeThrows(log)) yield 1; } catch (e) { log.push('caught ' + show(e)); } log.push('after');",
+            "it.return(5)",
+            "called, t1, dispose x1, t2, finally, caught F, after, t3, resolved {undefined,true}, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            "ThrowAtAYield",
+            "try { for (await using x of [ar(log, 'x1'), ar(log, 'x2')]) yield 1; } catch (e) { log.push('caught ' + show(e)); } log.push('after');",
+            "it.throw('E')",
+            "dispose x1, called, t1, caught E, after, t2, resolved {undefined,true}, t3, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            "ThrowAtAYieldUncaught",
+            "for (await using x of [ar(log, 'x1'), ar(log, 'x2')]) yield 1; log.push('UNREACHED');",
+            "it.throw('E')",
+            "dispose x1, called, t1, t2, rejected E, t3, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            "ThrowAtAYieldWithASyncUsing",
+            "try { for (using x of [sr(log, 'x1'), sr(log, 'x2')]) yield 1; } catch (e) { log.push('caught ' + show(e)); } log.push('after');",
+            "it.throw('E')",
+            "dispose x1, caught E, after, called, t1, resolved {undefined,true}, t2, t3, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            "ThrowAtAYieldWhenTheDisposeRejects",
+            "try { for (await using x of [rejecting(log, 'x1', 'D')]) yield 1; } catch (e) { log.push('caught ' + show(e)); } log.push('after');",
+            "it.throw('E')",
+            "dispose x1, called, t1, caught SuppressedError(D over E), after, t2, resolved {undefined,true}, t3, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            // The iterator is closed, and its close awaited, once the dispose has settled.
+            "ReturnAtAYieldInAForAwaitLoop",
+            "for await (await using x of [ar(log, 'x1'), ar(log, 'x2')]) yield 1; log.push('UNREACHED');",
+            "it.return(5)",
+            "called, t1, dispose x1, t2, t3, t4, resolved {5,true}, t5, t6, t7, t8, t9"
+        },
+        {
+            "ReturnAtAYieldInAForAwaitLoopWhenTheDisposeRejects",
+            "try { for await (await using x of [rejecting(log, 'x1', 'D')]) yield 1; } catch (e) { log.push('caught ' + show(e)); } log.push('after');",
+            "it.return(5)",
+            "called, t1, dispose x1, t2, t3, caught D, after, t4, resolved {undefined,true}, t5, t6, t7, t8, t9"
+        },
+        {
+            "ThrowAtAYieldInAForAwaitLoop",
+            "try { for await (await using x of [ar(log, 'x1'), ar(log, 'x2')]) yield 1; } catch (e) { log.push('caught ' + show(e)); } log.push('after');",
+            "it.throw('E')",
+            "dispose x1, called, t1, t2, caught E, after, t3, resolved {undefined,true}, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            "ThrowAtAYieldInAForAwaitLoopWhenTheDisposeRejects",
+            "try { for await (await using x of [rejecting(log, 'x1', 'D')]) yield 1; } catch (e) { log.push('caught ' + show(e)); } log.push('after');",
+            "it.throw('E')",
+            "dispose x1, called, t1, t2, caught SuppressedError(D over E), after, t3, resolved {undefined,true}, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            // sebastienros/jint#4360 in an async generator, with braces: a dispose that throws without being awaited.
+            "ReturnAtABracedYieldWhenTheDisposeThrows",
+            "try { for (await using x of [throwing(log, 'x1', 'D')]) { yield 1; } } catch (e) { log.push('caught ' + show(e)); } log.push('after');",
+            "it.return(5)",
+            "called, t1, dispose x1, caught D, after, t2, resolved {undefined,true}, t3, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            "ReturnAtABracedYieldWhenTheDisposeThrowsUncaught",
+            "for (await using x of [throwing(log, 'x1', 'D')]) { yield 1; } log.push('UNREACHED');",
+            "it.return(5)",
+            "called, t1, dispose x1, t2, rejected D, t3, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            "ReturnAtABracedYieldWithASyncUsingWhenTheDisposeThrows",
+            "try { for (using x of [throwingSync(log, 'x1', 'D')]) { yield 1; } } catch (e) { log.push('caught ' + show(e)); } log.push('after');",
+            "it.return(5)",
+            "called, t1, dispose x1, caught D, after, t2, resolved {undefined,true}, t3, t4, t5, t6, t7, t8, t9"
+        },
+        {
+            "ReturnAtABracedYieldInAForAwaitLoopWhenTheDisposeThrows",
+            "try { for await (await using x of [throwing(log, 'x1', 'D')]) { yield 1; } } catch (e) { log.push('caught ' + show(e)); } log.push('after');",
+            "it.return(5)",
+            "called, t1, dispose x1, t2, caught D, after, t3, resolved {undefined,true}, t4, t5, t6, t7, t8, t9"
+        },
+    };
+
     [Theory(Timeout = 10000)]
     [MemberData(nameof(InBothKinds))]
     public void AnAsyncLoopDisposesEachIteration(string name, string body, string asAFunction, string asAGenerator)
+        => RunInBothKinds(name, body, asAFunction, asAGenerator, TestContext.Current.CancellationToken);
+
+    [Theory(Timeout = 10000)]
+    [MemberData(nameof(BracelessBodiesInBothKinds))]
+    public void ABracelessBodyLeavingAsAnExceptionDisposesItsIteration(string name, string body, string asAFunction, string asAGenerator)
+        => RunInBothKinds(name, body, asAFunction, asAGenerator, TestContext.Current.CancellationToken);
+
+    [Theory(Timeout = 10000)]
+    [MemberData(nameof(BracelessBodiesInASyncFunction))]
+    public void ABracelessBodyLeavingAsAnExceptionDisposesItsIterationInASyncFunction(string name, string body, string expected)
+    {
+        Run("""
+            (() => {
+              const log = [];
+              BODY
+              return log.join(', ');
+            })();
+            """.Replace("BODY", body), TestContext.Current.CancellationToken).Should().Be(expected, name);
+    }
+
+    [Theory(Timeout = 10000)]
+    [MemberData(nameof(BracelessYieldsInASyncGenerator))]
+    public void ABracelessBodyEndedAtItsYieldDisposesItsIterationInASyncGenerator(string name, string body, string driver, string expected)
+        => RunInASyncGenerator(name, body, driver, expected, TestContext.Current.CancellationToken);
+
+    [Theory(Timeout = 10000)]
+    [MemberData(nameof(ADisposeThatThrowsOverAReturnInASyncGenerator))]
+    public void ADisposeThatThrowsReplacesAReturnResumptionInASyncGenerator(string name, string body, string driver, string expected)
+        => RunInASyncGenerator(name, body, driver, expected, TestContext.Current.CancellationToken);
+
+    [Theory(Timeout = 10000)]
+    [MemberData(nameof(BracelessYieldsInAnAsyncGenerator))]
+    public void ABracelessBodyEndedAtItsYieldDisposesItsIterationInAnAsyncGenerator(string name, string body, string request, string expected)
+        => RunResumedAtAYield(name, body, request, expected, TestContext.Current.CancellationToken);
+
+    /// <summary>
+    /// The issue's own example, at the top level of a script.
+    /// </summary>
+    [Fact(Timeout = 10000)]
+    public void TheIssuesExample()
+    {
+        var engine = new Engine(options => options.CancellationToken(TestContext.Current.CancellationToken));
+        engine.Evaluate("""
+            const log = [];
+            const res = { [Symbol.dispose]() { log.push('disposed'); } };
+            function f() { throw new Error('E'); }
+            try {
+              for (using x of [res]) f();
+            } catch (e) { log.push('caught'); }
+            log.join();
+            """).AsString().Should().Be("disposed,caught");
+    }
+
+    /// <summary>
+    /// A brace-less body's throw is reported to the debugger where it was thrown, whether it leaves as an exception
+    /// or waits for an await using dispose; a dispose that throws over it is reported where it throws, and the
+    /// <c>SuppressedError</c> wrapping the two is not a throw of its own.
+    /// </summary>
+    /// <remarks>
+    /// 4.x's debugger reports a throw once per function frame it unwinds through: main reports it once since
+    /// sebastienros/jint#3623, which 4.x does not have. So a throw raised inside <c>boom()</c> is reported in
+    /// <c>boom</c> and again where the call leaves the loop's body, braces or not. What this pins on 4.x is that a
+    /// brace-less body adds no report of its own: the script reports exactly what its braced twin reports, and a throw
+    /// that leaves no function is reported once.
+    /// </remarks>
+    [Fact(Timeout = 10000)]
+    public void ABracelessBodysThrowIsReportedOnce()
+    {
+        const string Script = """
+            const r = () => ({ [Symbol.dispose]() {} });
+            const ar = () => ({ [Symbol.asyncDispose]() {} });
+            const d = () => ({ [Symbol.dispose]() { throw 'dispose'; } });
+            function boom(e) { throw e; }
+            try { for (using x of [r()]) OPEN boom('call'); CLOSE } catch (e) {}
+            try { for (using x of [r()]) OPEN undefined.p; CLOSE } catch (e) {}
+            try { for (using x of [d()]) OPEN boom('under a dispose'); CLOSE } catch (e) {}
+            const it = (function* () { try { for (using x of [r(), r()]) OPEN yield 1; CLOSE } catch (e) {} })();
+            it.next();
+            it.throw('throw()');
+            (async function () {
+                try { for (await using x of [ar()]) OPEN boom('function'); CLOSE } catch (e) {}
+                try { for await (await using x of [ar()]) OPEN boom('function, for await'); CLOSE } catch (e) {}
+            })();
+            (async function* () {
+                try { for (await using x of [ar()]) OPEN boom('generator'); CLOSE } catch (e) {}
+            })().next();
+            """;
+
+        var braceless = Reported(Script.Replace("OPEN", "").Replace("CLOSE", ""), TestContext.Current.CancellationToken);
+        var braced = Reported(Script.Replace("OPEN", "{").Replace("CLOSE", "}"), TestContext.Current.CancellationToken);
+
+        using var _ = new AssertionScope();
+        braceless.Should().Equal(braced);
+        braceless.Should().Equal(
+            "TypeError",
+            "call", "call",
+            "dispose",
+            "function", "function",
+            "function, for await", "function, for await",
+            "generator", "generator",
+            "throw()",
+            "under a dispose", "under a dispose");
+
+        static List<string> Reported(string script, CancellationToken cancellationToken)
+        {
+            var engine = new Engine(options =>
+            {
+                options.Debugger.Enabled = true;
+                options.CancellationToken(cancellationToken);
+            });
+
+            var thrown = new List<string>();
+            engine.Debugger.ExceptionThrown += (_, args) => thrown.Add(args.ThrownValue.IsObject() ? "TypeError" : args.ThrownValue.ToString());
+            engine.Execute(script);
+            return thrown.OrderBy(s => s, StringComparer.Ordinal).ToList();
+        }
+    }
+
+    /// <summary>
+    /// What a brace-less body hands the loop as a completion is only what a statement list would: a host exception and a
+    /// constraint still unwind through the loop to the host untouched, exactly as they do from a block body, whose rules
+    /// for disposing on the way out the brace-less body now shares.
+    /// </summary>
+    [Theory(Timeout = 10000)]
+    [InlineData("for (using x of [r]) host.Boom;", "for (using x of [r]) { host.Boom; }")]
+    [InlineData("for (using x of [r]) l: host.Boom;", "for (using x of [r]) { l: host.Boom; }")]
+    public void AHostExceptionInABracelessBodyReachesTheHostAsOneInABlockBodyDoes(string braceless, string braced)
+    {
+        var (bracelessException, bracelessLog) = RunWithHostObject(braceless, TestContext.Current.CancellationToken);
+        var (bracedException, bracedLog) = RunWithHostObject(braced, TestContext.Current.CancellationToken);
+
+        using var _ = new AssertionScope();
+        bracelessException.Should().BeOfType<InvalidOperationException>().Which.Message.Should().Be("boom");
+        bracedException.Should().BeOfType<InvalidOperationException>();
+        bracelessLog.Should().Be(bracedLog);
+
+        static (Exception? Exception, string Log) RunWithHostObject(string loop, CancellationToken cancellationToken)
+        {
+            var engine = new Engine(options => options.CancellationToken(cancellationToken));
+            engine.SetValue("host", new ThrowingObject(engine));
+            engine.Execute("var log = []; var r = { [Symbol.dispose]() { log.push('disposed'); } };");
+            var exception = Record.Exception(() => engine.Execute("try { " + loop + " } catch (e) { log.push('caught'); }"));
+            return (exception, engine.Evaluate("log.join()").AsString());
+        }
+    }
+
+    [Fact(Timeout = 10000)]
+    public void AStatementLimitInABracelessBodyStaysFatal()
+    {
+        var engine = new Engine(options =>
+        {
+            options.MaxStatements(200);
+            options.CancellationToken(TestContext.Current.CancellationToken);
+        });
+
+        Record.Exception(() => engine.Execute("""
+            var r = { [Symbol.dispose]() {} };
+            try { for (using x of [r]) (function () { while (true) {} })(); } catch (e) { throw 'caught a constraint'; }
+            """)).Should().BeOfType<StatementsCountOverflowException>();
+    }
+
+    [Fact(Timeout = 10000)]
+    public void ARecursionLimitInABracelessBodyStaysFatal()
+    {
+        var engine = new Engine(options =>
+        {
+            options.Constraints.MaxRecursionDepth = 20;
+            options.CancellationToken(TestContext.Current.CancellationToken);
+        });
+
+        Record.Exception(() => engine.Execute("""
+            var r = { [Symbol.dispose]() {} };
+            function f() { for (using x of [r]) f(); }
+            try { f(); } catch (e) { throw 'caught a constraint'; }
+            """)).Should().BeOfType<RecursionDepthOverflowException>();
+    }
+
+    private static void RunInBothKinds(string name, string body, string asAFunction, string asAGenerator, CancellationToken cancellationToken)
     {
         using var _ = new AssertionScope();
-        RunAsync("probe(log => (async function () { " + body + " }), it => it(), false);", TestContext.Current.CancellationToken)
+        RunAsync("probe(log => (async function () { " + body + " }), it => it(), false);", cancellationToken)
             .Should().Be(asAFunction, name + ", in an async function");
-        RunAsync("probe(log => (async function* () { " + body + " })(), it => it.next(), false);", TestContext.Current.CancellationToken)
+        RunAsync("probe(log => (async function* () { " + body + " })(), it => it.next(), false);", cancellationToken)
             .Should().Be(asAGenerator, name + ", in an async generator");
     }
 
@@ -481,13 +1042,19 @@ public class ForOfDisposalTests
     [Theory(Timeout = 10000)]
     [MemberData(nameof(GeneratorAfterTheFirstYield))]
     public void ALoopInAnAsyncGeneratorResumedAtAYield(string name, string body, string request, string expected)
+        => RunResumedAtAYield(name, body, request, expected, TestContext.Current.CancellationToken);
+
+    private static void RunResumedAtAYield(string name, string body, string request, string expected, CancellationToken cancellationToken)
     {
-        RunAsync("probe(log => (async function* () { " + body + " })(), (it, log) => " + request + ", true);", TestContext.Current.CancellationToken).Should().Be(expected, name);
+        RunAsync("probe(log => (async function* () { " + body + " })(), (it, log) => " + request + ", true);", cancellationToken).Should().Be(expected, name);
     }
 
     [Theory(Timeout = 10000)]
     [MemberData(nameof(InASyncGenerator))]
     public void ALoopInASyncGeneratorDisposesEachIterationWhenItsBodyCompletes(string name, string body, string driver, string expected)
+        => RunInASyncGenerator(name, body, driver, expected, TestContext.Current.CancellationToken);
+
+    private static void RunInASyncGenerator(string name, string body, string driver, string expected, CancellationToken cancellationToken)
     {
         Run("""
             (() => {
@@ -496,7 +1063,7 @@ public class ForOfDisposalTests
               DRIVER
               return log.join(', ');
             })();
-            """.Replace("BODY", body).Replace("DRIVER", driver), TestContext.Current.CancellationToken).Should().Be(expected, name);
+            """.Replace("BODY", body).Replace("DRIVER", driver), cancellationToken).Should().Be(expected, name);
     }
 
     [Fact]
@@ -563,7 +1130,9 @@ public class ForOfDisposalTests
         public override JsValue Get(JsValue property, JsValue receiver) => throw new InvalidOperationException("boom");
     }
 
-    // An iterable whose return() throws F once its generator's finally runs, and one whose return() answers a number.
+    // An iterable whose return() throws F once its generator's finally runs, one whose return() answers a number, one
+    // over a list whose return() is logged, a function that throws its argument, and a sync-disposable resource whose
+    // dispose throws.
     private const string IteratorHelpers = """
         function closeThrows(log) {
           return (function* () { try { yield ar(log, 'x1'); yield ar(log, 'x2'); } finally { log.push('finally'); throw 'F'; } })();
@@ -571,6 +1140,15 @@ public class ForOfDisposalTests
         function closeAnswersANonObject(log) {
           let n = 0;
           return { [Symbol.iterator]() { return { next() { n++; return { value: ar(log, 'x' + n), done: false }; }, return() { log.push('return'); return 1; } }; } };
+        }
+        function logged(log, items) {
+          return { [Symbol.iterator]() { let i = 0; return { next() { return i < items.length ? { value: items[i++], done: false } : { value: undefined, done: true }; }, return() { log.push('return'); return {}; } }; } };
+        }
+        function boom(reason) {
+          throw reason;
+        }
+        function throwingSync(log, name, reason) {
+          return { [Symbol.dispose]() { log.push('dispose ' + name); throw reason; } };
         }
 
         """;
@@ -584,6 +1162,6 @@ public class ForOfDisposalTests
     private static string Run(string script, CancellationToken cancellationToken)
     {
         var engine = new Engine(options => options.CancellationToken(cancellationToken));
-        return engine.Evaluate(AsyncBlockDisposalTests.Prelude + script).AsString();
+        return engine.Evaluate(AsyncBlockDisposalTests.Prelude + IteratorHelpers + script).AsString();
     }
 }
