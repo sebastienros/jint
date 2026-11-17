@@ -668,6 +668,7 @@ public sealed partial class Engine : IDisposable
         // likewise after Apply, which is where a custom ITypeConverter gets installed
         _interopResolutionProfile = new InteropResolutionProfile(
             Options.Interop.AllowGetType,
+            Options.Interop.AllowSystemReflection,
             Options.Interop.ObjectWrapperReportedFieldBindingFlags,
             Options.Interop.ObjectWrapperReportedPropertyBindingFlags,
             Options.Interop.ObjectWrapperReportedMethodBindingFlags,
