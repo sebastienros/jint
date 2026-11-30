@@ -216,6 +216,16 @@ public sealed class TypeResolver
             return false;
         }
 
+        // Type.GetTypeArray(object[]) answers the runtime type of each argument, which is GetType() by another
+        // name, so it is hidden whenever GetType() is.
+        if (!AllowGetType(engine)
+            && m is MethodInfo { IsStatic: true, DeclaringType: not null } typeArray
+            && typeArray.DeclaringType == typeof(Type)
+            && string.Equals(typeArray.Name, nameof(Type.GetTypeArray), StringComparison.Ordinal))
+        {
+            return false;
+        }
+
         // Defense in depth: with system reflection disabled, a reflection type must not expose the members that
         // invoke or instantiate through it, wherever it is resolved (a wrapped Type, a TypeReference, or the
         // .NET Framework COM mirror interfaces _Type/_MethodBase/...). The object converter refuses reflection

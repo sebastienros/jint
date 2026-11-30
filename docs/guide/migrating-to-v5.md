@@ -9361,9 +9361,14 @@ the COM lookups `GetTypeFromProgID` and `GetTypeFromCLSID`, and the .NET Framewo
 with the `get_` getter of each property; the matching `MethodHandle`, `FieldHandle`, `ModuleHandle`,
 `GetMethodFromHandle` and `GetFieldFromHandle` on the other reflection types are hidden as well.
 
+**`Type.GetTypeArray` follows `AllowGetType`.** It answers the runtime type of each object it is given, which is
+`GetType()` by another name, so while `Interop.AllowGetType` is off (the default) it reads as `undefined` on a
+projected `System.Type` and on a type reference to it, as `GetType` does.
+
 **What could break:** a host that caught `InvalidOperationException` for this refusal catches
 `JavaScriptException` instead; script that read a handle, or called one of those members, while reflection was
-off. Set `Interop.AllowSystemReflection = true` to restore both.
+off. Set `Interop.AllowSystemReflection = true` to restore both, and `Interop.AllowGetType = true` to restore
+`GetTypeArray`.
 
 ## 5. New in v5
 

@@ -92,6 +92,54 @@ public class ReflectionHandleExposureTests
         ex.Error.AsObject().Get("name").Should().Be("TypeError");
     }
 
+    [TestCase("f()")]
+    [TestCase("byName['ToString']")]
+    [TestCase("(() => { for (const m of source.Methods) { return m; } })()")]
+    public void AReflectionValueReachedThroughADelegateADictionaryOrIterationIsRefusedWithATypeError(string expression)
+    {
+        // The lanes with a catch (Exception) nearby: a refactor that wraps one would turn the refusal back into a
+        // CLR exception, or hand the value over.
+        var engine = new Engine();
+        engine.SetValue("source", new HandleSource());
+        engine.SetValue("f", new Func<object>(() => typeof(string).TypeHandle));
+        engine.SetValue("byName", new Dictionary<string, System.Reflection.MethodInfo>
+        {
+            ["ToString"] = typeof(object).GetMethod(nameof(ToString)),
+        });
+
+        engine.Evaluate($$"""
+            (() => {
+                try {
+                    {{expression}};
+                    return 'crossed';
+                } catch (e) {
+                    return e instanceof TypeError ? e.message : 'not a TypeError';
+                }
+            })()
+            """).Should().Be(RefusalMessage);
+    }
+
+    [Test]
+    public void TheRefusalStaysATypeErrorWhenTheHostCatchesClrExceptions()
+    {
+        var engine = new Engine(options => options.CatchClrExceptions());
+        engine.SetValue("source", new HandleSource());
+
+        engine.Evaluate("try { source.TypeHandle; 'crossed' } catch (e) { e instanceof TypeError ? e.message : 'not a TypeError' }")
+            .Should().Be(RefusalMessage);
+    }
+
+    [Test]
+    public void AProjectedTypeHidesGetTypeArrayWhileGetTypeIsOff()
+    {
+        // Type.GetTypeArray(object[]) answers the runtime type of each argument, which is what AllowGetType = false
+        // denies a script.
+        var engine = new Engine();
+        engine.SetValue("holder", new ClrTypeHolder());
+
+        engine.Evaluate("typeof holder.Denied.GetTypeArray").Should().Be("undefined");
+    }
+
     [Test]
     public void AHandleAHostMethodReturnsIsRefused()
     {

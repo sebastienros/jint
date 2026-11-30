@@ -943,8 +943,11 @@ public sealed partial class Options
         public bool AllowGetType { get; set { ThrowIfReadOnly(); field = value; } }
 
         /// <summary>
-        /// Whether Jint should allow resolving or wrapping types from the <c>System.Reflection</c> namespace.
-        /// Defaults to false. A <see cref="TypeReference"/> explicitly exported by the host remains an explicit
+        /// Whether Jint should allow resolving or wrapping types from the <c>System.Reflection</c> namespace, and
+        /// the runtime handles (<see cref="RuntimeTypeHandle"/>, <see cref="RuntimeMethodHandle"/>,
+        /// <see cref="RuntimeFieldHandle"/>, <see cref="ModuleHandle"/>) that resolve to them. Defaults to false,
+        /// and then a projected <see cref="Type"/> also hides the members that invoke through reflection or hand out
+        /// a handle, and a refused value is a <c>TypeError</c> script can catch. A <see cref="TypeReference"/> explicitly exported by the host remains an explicit
         /// capability and is not subject to namespace-resolution policy.
         /// </summary>
         /// <remarks>
