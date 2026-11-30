@@ -9340,7 +9340,7 @@ and past the script's own `try`/`catch`, on input any script can build.
 
 **What could break:** nothing that worked before; each of these inputs threw.
 
-### 4.258 A reflection value is refused with a catchable `TypeError`, and the runtime handles count as reflection
+### 4.261 A reflection value is refused with a catchable `TypeError`, and the runtime handles count as reflection ([#4754](https://github.com/sebastienros/jint/pull/4754))
 
 While `Interop.AllowSystemReflection` is off, which it is by default and under `ForUntrustedCode`, two things
 change.
