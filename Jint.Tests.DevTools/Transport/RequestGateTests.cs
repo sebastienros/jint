@@ -156,6 +156,30 @@ public class RequestGateTests
         server.Targets.Should().BeEmpty();
     }
 
+    [TestCase("GET")]
+    [TestCase("POST")]
+    [TestCase("HEAD")]
+    public async Task NewAnswersOnlyPutSoACrossSiteImageOrFormCannotMintATarget(string method)
+    {
+        // A cross-site <img>, form or no-cors fetch carries an IP-address Host and no Origin, so the gate lets
+        // it through; what it cannot send without a CORS preflight is a PUT.
+        await using var server = await StartedAsync(new DevToolsServerOptions { EngineFactory = () => new Engine() });
+
+        var (status, body) = await SendAsync(server, "/json/new", Authority("127.0.0.1", server), method: method);
+        status.Should().Be(405);
+        if (method != "HEAD")
+        {
+            body.Should().Contain("supports only PUT");
+        }
+
+        server.Targets.Should().BeEmpty();
+
+        var (put, created) = await SendAsync(server, "/json/new", Authority("127.0.0.1", server), method: "PUT");
+        put.Should().Be(200);
+        created.Should().Contain("webSocketDebuggerUrl");
+        server.Targets.Should().ContainSingle();
+    }
+
     [Test]
     public async Task AnAllowedOriginIsAcceptedWhateverItsCaseAndTrailingSlash()
     {
@@ -278,14 +302,17 @@ public class RequestGateTests
         string? host,
         string? origin = null,
         bool upgrade = false,
-        string? extraHeaders = null)
+        string? extraHeaders = null,
+        string? method = null)
     {
         using var bound = new CancellationTokenSource(Bound);
         using var client = new TcpClient();
         await client.ConnectAsync("127.0.0.1", server.BoundPort, bound.Token);
 
         var request = new StringBuilder();
-        request.Append(host is null ? $"GET {path} HTTP/1.0\r\n" : $"GET {path} HTTP/1.1\r\n");
+        // /json/new answers PUT alone, so a refusal of it proves something only when it would otherwise have run.
+        method ??= path == "/json/new" ? "PUT" : "GET";
+        request.Append(host is null ? $"{method} {path} HTTP/1.0\r\n" : $"{method} {path} HTTP/1.1\r\n");
         if (host is not null)
         {
             request.Append("Host: ").Append(host).Append("\r\n");

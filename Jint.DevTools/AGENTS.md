@@ -272,6 +272,9 @@ upgrade and every document, `/json/new` and `/json/close` included. Two rules:
 - **A new path on the port goes behind the gate**, not beside it. A handler that answers before it, or a
   second listener, reopens the endpoint to every page the user has open. `RequestGateTests` is the raw-socket
   proof; an `HttpClient` cannot send the `Host` headers it needs.
+- **An endpoint that acts without an identifier answers `PUT` only.** A cross-site `<img>` or form sends a
+  `GET` or a simple `POST` with an IP-literal `Host` and no `Origin`, which the gate passes; `/json/new` is
+  therefore `405` for anything but `PUT`, as in Chrome since 111.
 
 ### Test strategy
 

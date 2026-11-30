@@ -9340,7 +9340,7 @@ and past the script's own `try`/`catch`, on input any script can build.
 
 **What could break:** nothing that worked before; each of these inputs threw.
 
-### 4.258 The DevTools endpoint refuses a request a web page sent: a foreign `Host` or an unlisted `Origin`
+### 4.258 The DevTools endpoint refuses a request a web page sent: a foreign `Host`, an unlisted `Origin`, or `/json/new` without `PUT`
 
 `DevToolsServer` — and so `jint-browser serve` and `Jint.Browser`'s CDP endpoint — served `/json`,
 `/json/list`, `/json/version`, `/json/new` and `/json/close` and accepted the WebSocket upgrade whatever the
@@ -9360,11 +9360,15 @@ Puppeteer, Playwright, chromedp, PuppeteerSharp and `ClientWebSocket` send no `O
 `127.0.0.1` or `localhost`, so they are unaffected. Both lists are empty by default and read when the server
 is constructed; a blank entry, or a host name with a port, throws `ArgumentException` there.
 
-**What could break:** a client that runs in a web page, such as a DevTools front end opened from a
+`/json/new` answers only `PUT`, as Chrome's does since version 111: a `GET`, `POST` or any other method is
+`405 Method Not Allowed` with `Allow: PUT`, so a cross-site `<img>` or form cannot create a target.
+
+**What could break:** a client that runs in a web page, such as a DevTools front end pasted into a tab from a
 `devtoolsFrontendUrl`, a client whose WebSocket library adds an `Origin` header of its own, and a client
 that reaches the server by a host name. Restore any of them with
-`options.AllowedOrigins.Add("devtools://devtools")` or `options.AllowedHostNames.Add("jint-debug")`;
-`jint-browser serve` takes `--allow-origin` and `--allow-host`, each repeatable.
+`options.AllowedOrigins.Add("<the origin the 403 names>")` or `options.AllowedHostNames.Add("jint-debug")`;
+`jint-browser serve` takes `--allow-origin` and `--allow-host`, each repeatable. A client that sent
+`GET /json/new` sends `PUT /json/new` instead.
 
 ## 5. New in v5
 

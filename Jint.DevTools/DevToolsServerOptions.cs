@@ -140,7 +140,7 @@ public sealed class DevToolsServerOptions
     public bool CloseIsDisconnect { get; set; } = true;
 
     /// <summary>
-    /// Gets or sets what builds an engine for <c>Target.createTarget</c> and <c>/json/new</c>, or
+    /// Gets or sets what builds an engine for <c>Target.createTarget</c> and <c>PUT /json/new</c>, or
     /// <see langword="null"/> to refuse both.
     /// </summary>
     /// <remarks>

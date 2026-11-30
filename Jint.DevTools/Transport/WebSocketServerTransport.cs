@@ -242,7 +242,7 @@ internal sealed class WebSocketServerTransport : IAsyncDisposable
         var body = Encoding.UTF8.GetBytes(response.Body);
         var head = string.Create(
             CultureInfo.InvariantCulture,
-            $"HTTP/1.1 {response.Status} {response.Reason}\r\nContent-Type: {response.ContentType}\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n");
+            $"HTTP/1.1 {response.Status} {response.Reason}\r\nContent-Type: {response.ContentType}\r\nContent-Length: {body.Length}\r\n{(response.Allow is { } allow ? "Allow: " + allow + "\r\n" : "")}Connection: close\r\n\r\n");
 
         await stream.WriteAsync(Encoding.ASCII.GetBytes(head), cancellationToken).ConfigureAwait(false);
         await stream.WriteAsync(body, cancellationToken).ConfigureAwait(false);
