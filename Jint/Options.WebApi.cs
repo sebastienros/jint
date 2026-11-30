@@ -912,6 +912,19 @@ public sealed partial class Options
         internal HttpResponseCache? HttpCache { get; set { ThrowIfReadOnly(); field = value; } }
 
         /// <summary>
+        /// Whether script is held to the standard's forbidden header lists — the browser half of
+        /// <c>HeadersGuard</c>, which an engine running server-side deliberately does without.
+        /// </summary>
+        /// <remarks>
+        /// Off by default, and internal: <c>Jint.Browser</c> turns it on for every page and worker engine, where
+        /// a page's script is not the user and must not set <c>Host</c>, <c>Cookie</c> or <c>Origin</c> on a
+        /// request, nor read a <c>Set-Cookie</c> — HttpOnly or not — off a response.
+        /// https://fetch.spec.whatwg.org/#forbidden-request-header and
+        /// https://fetch.spec.whatwg.org/#forbidden-response-header-name. Read once, when the engine is built.
+        /// </remarks>
+        internal bool EnforceForbiddenHeaders { get; set { ThrowIfReadOnly(); field = value; } }
+
+        /// <summary>
         /// Watches every request, response and body chunk, and may answer a request itself. Defaults to
         /// <see langword="null"/>.
         /// </summary>

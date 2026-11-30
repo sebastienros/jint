@@ -9340,6 +9340,29 @@ and past the script's own `try`/`catch`, on input any script can build.
 
 **What could break:** nothing that worked before; each of these inputs threw.
 
+### 4.258 A `Jint.Browser` page can no longer set a forbidden request header or read a `Set-Cookie` ([#4751](https://github.com/sebastienros/jint/pull/4751))
+
+A page's script, and its workers' scripts, are now held to the Fetch Standard's
+[forbidden request-header](https://fetch.spec.whatwg.org/#forbidden-request-header) and
+[forbidden response-header name](https://fetch.spec.whatwg.org/#forbidden-response-header-name) lists, as a
+browser's are. Before, a page could put `Host`, `Cookie`, `Origin`, `Referer`, `Content-Length`, a `Sec-` or
+`Proxy-` header and the rest of the list on the wire, and could read every `Set-Cookie` — an `HttpOnly` one
+included — through `response.headers`, `getSetCookie()`, `getResponseHeader` and `getAllResponseHeaders`.
+
+- `fetch`, `new Request(…)`, a request's `headers.append`/`set`/`delete` and `XMLHttpRequest.setRequestHeader`
+  silently drop a forbidden request header, as the standard's `request` guard does; the engine's own `Origin`,
+  `Referer` and `Cookie` are still sent.
+- A fetched response, an `XMLHttpRequest`'s response headers and `new Response(…, { headers })` never carry
+  `Set-Cookie` or `Set-Cookie2`. The context's cookie jar still stores them, the request log and the DevTools
+  `Network` domain still show them, and `HttpOnly` cookies are still sent.
+
+An engine that is not a `Jint.Browser` page is unchanged: core `fetch` and `XMLHttpRequest` run server-side,
+where those headers are exactly what a script needs, and enforce neither list.
+
+**What could break:** a page script that set one of those headers, or parsed `Set-Cookie` off a response. Set a
+request header from the host instead — a `Page.RouteAsync` handler or the DevTools `Fetch` domain — and read
+cookies through `BrowserContext.CookieJar`.
+
 ### 4.260 The DevTools endpoint refuses a request a web page sent: a foreign `Host`, an unlisted `Origin`, or `/json/new` without `PUT` ([#4752](https://github.com/sebastienros/jint/pull/4752))
 
 `DevToolsServer` — and so `jint-browser serve` and `Jint.Browser`'s CDP endpoint — served `/json`,

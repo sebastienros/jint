@@ -28,7 +28,10 @@ header from that hop on: the value a hop computed becomes the next hop's *source
 already reduced a URL to its origin never widens it again. `FetchTransport.Append` is the one place all three
 are decided, and it appends each **only when the script did not set that header itself** — a divergence from
 the standard, which appends unconditionally because its forbidden-request-header list has already stopped a
-script setting them, and Jint deliberately does not enforce that list (see `HeadersGuard`). The one thing
+script setting them, and Jint does not enforce that list by default (see `HeadersGuard`). **A browser host
+does:** the internal `EnforceForbiddenHeaders`, which `Jint.Browser` sets on every page and worker engine,
+makes the `request`/`response` guards and `setRequestHeader` drop the forbidden names and keeps
+`Set-Cookie` out of every response script reads, while the jar, the cache and the observer still see it. The one thing
 that is *not* recomputed is a `Continue` interception's rewrites: they apply to the hop that was answered,
 because the observer is asked again for the next one.
 

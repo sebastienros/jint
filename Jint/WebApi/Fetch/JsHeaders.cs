@@ -145,7 +145,10 @@ internal sealed class JsHeaders : ObjectInstance
     {
         var (headerName, headerValue) = ValidateConverted(realm, "append", name, value);
         RequireMutable(realm, "append");
-        List.Append(headerName, headerValue);
+        if (!IgnoredByGuard(headerName, headerValue))
+        {
+            List.Append(headerName, headerValue);
+        }
     }
 
     /// <summary>
@@ -156,7 +159,10 @@ internal sealed class JsHeaders : ObjectInstance
     {
         var (headerName, headerValue) = Validate(realm, "append", name, value);
         RequireMutable(realm, "append");
-        List.Append(headerName, headerValue);
+        if (!IgnoredByGuard(headerName, headerValue))
+        {
+            List.Append(headerName, headerValue);
+        }
     }
 
     /// <summary>
@@ -196,6 +202,29 @@ internal sealed class JsHeaders : ObjectInstance
         {
             Throw.TypeError(realm, $"Failed to execute '{operation}' on 'Headers': Headers are immutable");
         }
+    }
+
+    /// <summary>
+    /// The guard's silent refusal, https://fetch.spec.whatwg.org/#concept-headers-append steps 3 and 4 (and the
+    /// same steps of <c>set</c> and <c>delete</c>): under the <c>request</c> guard a forbidden request-header,
+    /// and under the <c>response</c> guard a forbidden response-header name, is dropped without an error.
+    /// </summary>
+    /// <remarks>
+    /// Only when the engine's host turned <c>Options.WebApi.Fetch.EnforceForbiddenHeaders</c> on — see
+    /// <see cref="HeadersGuard"/>. A <c>delete</c> passes an empty value, as the standard does.
+    /// </remarks>
+    internal bool IgnoredByGuard(string name, string value)
+    {
+        var guard = List.Guard;
+        if (guard is not (HeadersGuard.Request or HeadersGuard.Response)
+            || _engine._webApi?.FetchNetwork.EnforceForbiddenHeaders != true)
+        {
+            return false;
+        }
+
+        return guard == HeadersGuard.Request
+            ? FetchValues.IsForbiddenRequestHeader(name, value)
+            : FetchValues.IsForbiddenResponseHeaderName(name);
     }
 }
 #endif
