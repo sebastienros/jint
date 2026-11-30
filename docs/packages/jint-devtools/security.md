@@ -54,7 +54,8 @@ var options = new DevToolsServerOptions
 };
 ```
 
-Both lists are read once, when the server is constructed. `*` in `AllowedOrigins` turns the `Origin` check
+Both lists are read once, when the server is constructed; `Host`, like the listener, is read when it
+starts. `*` in `AllowedOrigins` turns the `Origin` check
 off for anything a browser can reach; the `Host` check still applies. Binding `Host` to `0.0.0.0` needs no
 entry for clients that connect by IP address — and publishes the endpoint to the network, which no check
 here makes safe.

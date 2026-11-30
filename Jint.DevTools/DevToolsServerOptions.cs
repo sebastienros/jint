@@ -4,8 +4,9 @@
 /// How a <see cref="DevToolsServer"/> listens, what it calls itself, and what it refuses.
 /// </summary>
 /// <remarks>
-/// Read once, when the server is constructed. Changing an instance afterwards changes nothing about a
-/// server already built from it.
+/// Read when the server is constructed, except <see cref="Host"/> and <see cref="Port"/>, which the listener
+/// and the discovery documents read when it starts - and the request gate with them, so the name a server
+/// listens on is always one it accepts. Changing an instance once the server has started changes nothing.
 /// </remarks>
 public sealed class DevToolsServerOptions
 {
