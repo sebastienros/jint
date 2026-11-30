@@ -9285,6 +9285,61 @@ The other operand may be anything, so a host `operator +(T, double)`, `(string, 
 **What could break:** script that read a BigInt result's CLR members, or relied on `date1 - date2` being a `TimeSpan`.
 Expose a host method for that instead. Nothing changes for `AllowOperatorOverloading = false`.
 
+### 4.255 A projected `System.Type` no longer exposes its reflection-invocation members unless system reflection is enabled
+
+A host that exposes a `System.Type` to script - as a property, a field, a method return value, or
+`Engine.SetValue(name, (object) aType)` - still crosses it as a wrapped object, and its ordinary members
+(`Name`, `FullName`, `IsAbstract`, ...) read as before. What changed is that the members that *invoke or
+instantiate through reflection* - `Type.InvokeMember` chief among them, and `Invoke`, `CreateInstance`,
+`CreateDelegate`, `GetValue`/`SetValue`, `MakeGenericType`/`MakeGenericMethod` on a reflection type - are now
+hidden, reading as `undefined`, while `Interop.AllowSystemReflection` is off, which it is by default and under
+`ForUntrustedCode`.
+
+`Type.InvokeMember` returned its call's result directly, so unlike a returned `MethodInfo` or `Assembly` -
+which the engine already refused to cross while reflection was off - it never passed through that guard, and
+script holding any projected `Type` could invoke arbitrary CLR members by reflection (reading environment
+variables, calling static methods) regardless of `AllowGetType`, `AllowSystemReflection` or `ForUntrustedCode`.
+The hiding also covers the copies of these members script reaches them through: the `System.Reflection.IReflect`
+interface that `System.Type` implements, and the .NET Framework `_Type`/`_MethodBase` COM mirror interfaces.
+
+Set `Interop.AllowSystemReflection = true` to expose the invocation surface again; nothing else changes, and a
+host that never projected a `Type` is unaffected.
+### 4.256 A projected object no longer resolves the nested types of its class, and a type reference inside an array or object crosses as a function
+
+Two ways a projected CLR object handed script more than the host projected are closed.
+
+**An instance no longer answers a nested type.** Reading `instance.Nested` on a wrapped CLR object, where
+`Nested` is a public nested type of the object's class, used to return a type reference to it - constructors and
+static members included - even with CLR access off. C# has no `instance.Nested` either, and every `List<T>` and
+`Dictionary<TKey, TValue>` declares a public `Enumerator`, so any projected collection was a type reference away.
+It now reads as `undefined`. A nested type is still reached through its declaring type's own type reference,
+`SomeType.Nested`, as before: export that with `TypeReference.CreateTypeReference` or reach it through
+`importNamespace`.
+
+**A type reference in an array or object crosses as the function it is.** A bare type reference passed to a CLR
+parameter of type `object` crosses as a host-callable delegate. One inside an array or an object, such as
+`host.Put([SomeType])`, used to cross as its `System.Type` instead, so any CLR member that stores an `object` and
+returns it, `Dictionary<string, object>.Add` among them, gave script a wrapped `System.Type`. It now crosses as
+the same delegate a bare one does.
+
+**What could break:** script that read a nested type through an instance, or a host that expected the
+`System.Type` inside an array or object script passed it. Take the type from its declaring type reference, or
+pass the type from the host side.
+### 4.257 `normalize`, `localeCompare` and `Intl.Collator` accept a lone surrogate, and a Lithuanian upper-casing keeps a leading dot above
+
+Three string operations threw a raw CLR exception, which escaped `Evaluate` past a `catch (JavaScriptException)`
+and past the script's own `try`/`catch`, on input any script can build.
+
+- `String.prototype.normalize` normalizes the string as the code points the specification reads it as, so a lone
+  surrogate stays where it is and the runs on either side of it are normalized: `'\uD800'.normalize()` is
+  `'\uD800'`. It threw `ArgumentException`.
+- `String.prototype.localeCompare`, `Intl.Collator.prototype.compare` and a `sort` given that comparator normalize
+  the same way before comparing. They threw `ArgumentException` for a lone surrogate on either side.
+- `toLocaleUpperCase('lt')` keeps a U+0307 COMBINING DOT ABOVE that starts the string, since nothing soft-dotted
+  precedes it. It threw `IndexOutOfRangeException`.
+
+**What could break:** nothing that worked before; each of these inputs threw.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so
