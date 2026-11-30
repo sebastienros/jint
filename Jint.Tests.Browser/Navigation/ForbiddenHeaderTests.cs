@@ -1,3 +1,6 @@
+using Jint.Browser;
+using Jint.WebApi;
+
 namespace Jint.Tests.Browser.Navigation;
 
 /// <summary>
@@ -88,6 +91,39 @@ public sealed class ForbiddenHeaderTests
             """);
 
         seen.Should().Be("null|null");
+    }
+
+    [Test]
+    public async Task ACacheEntryAHostStoredIsHeldToBothListsWhenScriptReadsIt()
+    {
+        // The provider is a host seam: a store shared with a server-side engine, or written before the lists
+        // were enforced, can hold headers a page's script must neither read nor resend.
+        var provider = new InMemoryCacheStorageProvider();
+        await using var fixture = await LoopbackPage.CreateAsync(
+            server => server.MapHtml("/index.html", "<title>index</title>"),
+            configureContext: options => options.StoragePartition = new SingleCachePartition(provider));
+        await fixture.Page.NavigateAsync(fixture.Url("/index.html"));
+
+        provider.Open("c").Write(new CacheWrite(
+            [],
+            [
+                new CacheEntry(
+                    new CachedRequest(fixture.Url("/stored").ToString(), "GET", [new CachedHeader("cookie", "session=s3cret"), new CachedHeader("x-kept", "1")]),
+                    new CachedResponse(200, "OK", [new CachedHeader("set-cookie", Login), new CachedHeader("x-visible", "yes")], null, fixture.Url("/stored").ToString(), false)),
+            ]));
+
+        var seen = await fixture.Page.EvaluateAndAwaitAsync<string>(
+            """
+            (async () => {
+              const cache = await caches.open('c');
+              const response = await cache.match('/stored');
+              const [request] = await cache.keys();
+              return [response.headers.get('set-cookie'), response.headers.get('x-visible'),
+                      request.headers.get('cookie'), request.headers.get('x-kept')].map(String).join('|');
+            })()
+            """);
+
+        seen.Should().Be("null|yes|null|1");
     }
 
     [Test]
@@ -250,5 +286,11 @@ public sealed class ForbiddenHeaderTests
         var sent = fixture.Server.Received.Single(r => r.Path == "/api");
         sent.Header("Host").Should().Be(fixture.Server.Origin["http://".Length..]);
         sent.Header("X-Allowed").Should().Be("kept");
+    }
+
+    private sealed class SingleCachePartition(InMemoryCacheStorageProvider provider) : StoragePartitionProvider
+    {
+        public override StorageProvider? GetLocalStorage(string origin) => null;
+        public override CacheStorageProvider? GetCacheStorage(string origin) => provider;
     }
 }
