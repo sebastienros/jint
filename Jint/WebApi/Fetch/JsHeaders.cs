@@ -145,7 +145,7 @@ internal sealed class JsHeaders : ObjectInstance
     {
         var (headerName, headerValue) = ValidateConverted(realm, "append", name, value);
         RequireMutable(realm, "append");
-        if (!IgnoredByGuard(headerName, headerValue))
+        if (!IgnoredByGuard(headerName, headerValue, HeaderMutation.Append))
         {
             List.Append(headerName, headerValue);
         }
@@ -159,7 +159,7 @@ internal sealed class JsHeaders : ObjectInstance
     {
         var (headerName, headerValue) = Validate(realm, "append", name, value);
         RequireMutable(realm, "append");
-        if (!IgnoredByGuard(headerName, headerValue))
+        if (!IgnoredByGuard(headerName, headerValue, HeaderMutation.Append))
         {
             List.Append(headerName, headerValue);
         }
@@ -207,24 +207,53 @@ internal sealed class JsHeaders : ObjectInstance
     /// <summary>
     /// The guard's silent refusal, https://fetch.spec.whatwg.org/#concept-headers-append steps 3 and 4 (and the
     /// same steps of <c>set</c> and <c>delete</c>): under the <c>request</c> guard a forbidden request-header,
-    /// and under the <c>response</c> guard a forbidden response-header name, is dropped without an error.
+    /// under the <c>response</c> guard a forbidden response-header name, and under <c>request-no-cors</c>
+    /// anything that is not a no-CORS-safelisted request-header, is dropped without an error.
     /// </summary>
     /// <remarks>
-    /// Only when the engine's host turned <c>Options.WebApi.Fetch.EnforceForbiddenHeaders</c> on — see
-    /// <see cref="HeadersGuard"/>. A <c>delete</c> passes an empty value, as the standard does.
+    /// The first two only when the engine's host turned <c>Options.WebApi.Fetch.EnforceForbiddenHeaders</c> on —
+    /// see <see cref="HeadersGuard"/>; the third guard is only ever set when it enforces CORS.
     /// </remarks>
-    internal bool IgnoredByGuard(string name, string value)
+    internal bool IgnoredByGuard(string name, string value, HeaderMutation mutation)
     {
-        var guard = List.Guard;
-        if (guard is not (HeadersGuard.Request or HeadersGuard.Response)
-            || _engine._webApi?.FetchNetwork.EnforceForbiddenHeaders != true)
+        switch (List.Guard)
         {
-            return false;
-        }
+            case HeadersGuard.Request:
+                return _engine._webApi?.FetchNetwork.EnforceForbiddenHeaders == true
+                    && FetchValues.IsForbiddenRequestHeader(name, mutation == HeaderMutation.Delete ? string.Empty : value);
 
-        return guard == HeadersGuard.Request
-            ? FetchValues.IsForbiddenRequestHeader(name, value)
-            : FetchValues.IsForbiddenResponseHeaderName(name);
+            case HeadersGuard.Response:
+                return _engine._webApi?.FetchNetwork.EnforceForbiddenHeaders == true
+                    && FetchValues.IsForbiddenResponseHeaderName(name);
+
+            case HeadersGuard.RequestNoCors:
+                if (mutation == HeaderMutation.Delete)
+                {
+                    // "If headers's guard is "request-no-cors", name is not a no-CORS-safelisted request-header
+                    // name, and name is not a privileged no-CORS request-header name, then return."
+                    return !FetchCors.IsNoCorsSafelistedRequestHeaderName(name)
+                        && !string.Equals(name, "range", StringComparison.OrdinalIgnoreCase);
+                }
+
+                // Append checks the value it would combine into; set checks the value it would store.
+                if (mutation == HeaderMutation.Append && List.Get(name) is { } existing)
+                {
+                    value = existing + ", " + value;
+                }
+
+                return !FetchCors.IsNoCorsSafelistedRequestHeader(name, value);
+
+            default:
+                return false;
+        }
     }
+}
+
+/// <summary>Which of the three mutating operations a guard is being asked about.</summary>
+internal enum HeaderMutation
+{
+    Append,
+    Set,
+    Delete,
 }
 #endif

@@ -9363,6 +9363,34 @@ where those headers are exactly what a script needs, and enforce neither list.
 request header from the host instead — a `Page.RouteAsync` handler or the DevTools `Fetch` domain — and read
 cookies through `BrowserContext.CookieJar`.
 
+### 4.259 A `Jint.Browser` page's cross-origin `fetch`, `XMLHttpRequest` and `EventSource` follow CORS ([#4753](https://github.com/sebastienros/jint/pull/4753))
+
+A request a page's script (or its worker's) makes to another origin is now held to the
+[CORS protocol](https://fetch.spec.whatwg.org/#http-cors-protocol). Before, the page read any origin's
+response whole, including a credentialed one that carried that origin's `HttpOnly` session.
+
+- A cross-origin request sends `Origin`, a `GET` included. It fails with `TypeError: Failed to fetch` (an
+  `XMLHttpRequest` fires `error`, an `EventSource` fires `error`) unless every response it reaches carries
+  `Access-Control-Allow-Origin` naming the page's origin — or `*` for a request without credentials — and,
+  for `credentials: "include"` / `withCredentials`, `Access-Control-Allow-Credentials: true`.
+- A request a simple form could not have sent — a method other than `GET`, `HEAD` or `POST`, or a header
+  outside the CORS safelist such as `Content-Type: application/json` — is preceded by an `OPTIONS`
+  preflight, and is never sent when the preflight's `Access-Control-Allow-Methods`/`-Headers` do not allow it.
+- What script reads of an allowed response is CORS-filtered: `response.type` is `"cors"`, and only the
+  safelisted headers and those `Access-Control-Expose-Headers` names are visible.
+- `mode: "no-cors"` keeps only safelisted headers and `GET`/`HEAD`/`POST`, and answers an opaque response
+  (`type: "opaque"`, status 0, no headers, no body).
+
+A module script - a page's `<script type=module>` or `import()`, and a worker's `import` - is a `cors`-mode
+fetch too, so a cross-origin one needs `Access-Control-Allow-Origin`.
+
+Same-origin requests, the document, its classic subresources, and any request a host answers
+through `Page.RouteAsync` or the DevTools `Fetch` domain are unchanged. An engine that is not a
+`Jint.Browser` page is unchanged: it has no origin, and reads every response whole.
+
+**What could break:** a page whose script reads another origin that does not send CORS headers. Make that
+origin send them, or have the host fetch it and answer the page through a `Page.RouteAsync` route.
+
 ### 4.260 The DevTools endpoint refuses a request a web page sent: a foreign `Host`, an unlisted `Origin`, or `/json/new` without `PUT` ([#4752](https://github.com/sebastienros/jint/pull/4752))
 
 `DevToolsServer` — and so `jint-browser serve` and `Jint.Browser`'s CDP endpoint — served `/json`,

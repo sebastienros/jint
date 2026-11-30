@@ -925,6 +925,19 @@ public sealed partial class Options
         internal bool EnforceForbiddenHeaders { get; set { ThrowIfReadOnly(); field = value; } }
 
         /// <summary>
+        /// Whether a request that leaves <see cref="Origin"/> is held to the CORS protocol — a preflight, the
+        /// CORS check, and the CORS or opaque filter on what script reads.
+        /// </summary>
+        /// <remarks>
+        /// Off by default, and internal: an engine running server-side has no origin a response could cross,
+        /// so it reads every response whole. <c>Jint.Browser</c> turns it on for every page and worker engine,
+        /// whose origin is the document's; with no <see cref="Origin"/> (an opaque one) every request is
+        /// cross-origin. Only <c>fetch</c>, <c>XMLHttpRequest</c> and <c>EventSource</c> are held to it.
+        /// https://fetch.spec.whatwg.org/#http-cors-protocol. Read once, when the engine is built.
+        /// </remarks>
+        internal bool EnforceCors { get; set { ThrowIfReadOnly(); field = value; } }
+
+        /// <summary>
         /// Watches every request, response and body chunk, and may answer a request itself. Defaults to
         /// <see langword="null"/>.
         /// </summary>

@@ -91,7 +91,7 @@ internal sealed partial class HeadersPrototype : Prototype
         }
 
         headers.RequireMutable(_realm, "delete");
-        if (!headers.IgnoredByGuard(headerName, string.Empty))
+        if (!headers.IgnoredByGuard(headerName, string.Empty, HeaderMutation.Delete))
         {
             headers.List.Delete(headerName);
         }
@@ -163,7 +163,7 @@ internal sealed partial class HeadersPrototype : Prototype
         var headers = Brand(thisObject);
         var (headerName, headerValue) = JsHeaders.Validate(_realm, "set", name, value);
         headers.RequireMutable(_realm, "set");
-        if (!headers.IgnoredByGuard(headerName, headerValue))
+        if (!headers.IgnoredByGuard(headerName, headerValue, HeaderMutation.Set))
         {
             headers.List.Set(headerName, headerValue);
         }
