@@ -9363,7 +9363,7 @@ where those headers are exactly what a script needs, and enforce neither list.
 request header from the host instead — a `Page.RouteAsync` handler or the DevTools `Fetch` domain — and read
 cookies through `BrowserContext.CookieJar`.
 
-### 4.259 A `Jint.Browser` page's cross-origin `fetch`, `XMLHttpRequest` and `EventSource` follow CORS
+### 4.259 A `Jint.Browser` page's cross-origin `fetch`, `XMLHttpRequest` and `EventSource` follow CORS ([#4753](https://github.com/sebastienros/jint/pull/4753))
 
 A request a page's script (or its worker's) makes to another origin is now held to the
 [CORS protocol](https://fetch.spec.whatwg.org/#http-cors-protocol). Before, the page read any origin's
