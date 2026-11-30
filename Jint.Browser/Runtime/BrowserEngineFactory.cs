@@ -229,7 +229,8 @@ internal static class BrowserEngineFactory
 
         // And it is held to the same-origin policy: a fetch, an XMLHttpRequest or an EventSource that leaves the
         // document's origin is CORS-checked, preflighted where it must be, and read through the CORS or opaque
-        // filter. The document, its subresources and its modules are this package's own loads and are not.
+        // filter. So is a module script, which is a cors-mode fetch; the document and its classic subresources are
+        // this package's own loads and are not.
         fetch.EnforceCors = true;
 
         // The socket half of the same recorder. Two engine seams, one page-side consumer: a socket is not a

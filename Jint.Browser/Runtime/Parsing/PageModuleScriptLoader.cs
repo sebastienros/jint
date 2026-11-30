@@ -226,13 +226,17 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLo
         var client = _network.ClientFor(engine);
         var referrer = UrlParser.Parse(BaseUrl);
 
+        // The document's origin, never its base URL: a <base href> is the page's to choose, so an origin taken
+        // from it would let a page name another origin as its own and skip the CORS check below.
+        var origin = engine._webApi?.FetchNetwork.Origin;
+
         var fetched = await SubresourceFetch.LoadAsync(
             _network,
             client,
             new SubresourceRequest(
                 url,
                 referrer,
-                referrer,
+                origin,
                 _maxBytes,
                 MaxRedirects,
                 RequestInitiator.Subresource,

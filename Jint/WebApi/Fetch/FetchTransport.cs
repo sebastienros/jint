@@ -882,13 +882,15 @@ internal static class FetchTransport
                 // subresource and on an XMLHttpRequest all pass through here, and only fetch() takes the lane
                 // AnswerResponseAsync is asked in.
                 // https://fetch.spec.whatwg.org/#http-network-or-cache-fetch step 14: only when the response
-                // tainting is not "cors" and credentials may be included. A CORS request was preflighted for
+                // tainting is not "cors" and credentials may be included - the latter only where the policy
+                // enforces CORS, because an engine with no origin includes no same-origin credentials at all
+                // and its host's observer must still be asked. A CORS request was preflighted for
                 // the headers script set, not for an Authorization the host adds, and a "*" answer would hand
                 // the authenticated response to another origin's script.
                 if (status == UnauthorizedStatus
                     && !authRetried
                     && tainting != ResponseTainting.Cors
-                    && CredentialsAllow(request.Credentials, policy, url)
+                    && (!policy.EnforceCors || CredentialsAllow(request.Credentials, policy, url))
                     && observation is not null
                     && ReadChallenge(response) is { } challenge
                     && await AuthorizeAsync(observation, challenge, uri, headers, cancellationToken).ConfigureAwait(false))

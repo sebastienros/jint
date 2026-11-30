@@ -36,7 +36,8 @@ Beside it, the internal `EnforceCors` holds `fetch`, XHR and `EventSource` to th
 (`FetchCors`): **tainting is decided per hop inside the redirect loop**, because a redirect re-enters main
 fetch, and the CORS check runs on every response that loop reaches — a redirect's and a cached one's — while
 the CORS and opaque *filters* are applied only to the script's copy, after the observer was told the whole
-response. A host's `Fulfill` is not checked, and no lane a host drives itself sets the flag. The one thing
+response. A host's `Fulfill` is not checked. The only loads a browser host drives itself that set the flag
+are module scripts, which are `cors`-mode fetches; their CORS origin is the document's, never its base URL. The one thing
 that is *not* recomputed is a `Continue` interception's rewrites: they apply to the hop that was answered,
 because the observer is asked again for the next one.
 

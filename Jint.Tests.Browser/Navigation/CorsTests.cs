@@ -313,6 +313,29 @@ public sealed class CorsTests
     }
 
     [Test]
+    public async Task ABaseElementDoesNotMakeAModuleScriptsOriginThePagesToChoose()
+    {
+        // The CORS origin is the document's: a <base href> naming the other origin moves where a relative
+        // specifier resolves, not whose consent the import needs.
+        var (fixture, other) = await CreateAsync(server => server
+            .Map("/closed.js", _ => LoopbackResponse.Script("export default 'closed';")));
+        await using var _ = fixture;
+        using var __ = other;
+
+        fixture.Server.MapHtml("/based.html", $$"""
+            <base href="{{other.Url("/")}}"><title>based</title>
+            <script type="module">
+              import('./closed.js').then(m => { window.seen = m.default; }, () => { window.seen = 'refused'; });
+            </script>
+            """);
+        await fixture.Page.NavigateAsync(fixture.Url("/based.html"));
+        (await fixture.Page.WaitForAsync("() => window.seen !== undefined", null, TimeSpan.FromSeconds(10))).Should().BeTrue();
+
+        (await fixture.Page.EvaluateAsync<string>("window.seen")).Should().Be("refused");
+        other.Received.Single(r => r.Path == "/closed.js").Header("Origin").Should().Be(fixture.Server.Origin);
+    }
+
+    [Test]
     public async Task AWorkersModuleImportOfAnotherOriginsJsonNeedsItsConsent()
     {
         var (fixture, other) = await CreateAsync(server => server
