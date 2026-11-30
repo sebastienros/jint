@@ -67,6 +67,30 @@ public sealed class ForbiddenHeaderTests
     }
 
     [Test]
+    public async Task TheCacheApiNeverHandsScriptASetCookieEither()
+    {
+        await using var fixture = await LoopbackPage.CreateAsync(server => server
+            .MapHtml("/index.html", "<title>index</title>")
+            .Map("/login", _ => LoopbackResponse.Text("in").With("Set-Cookie", Login)));
+
+        await fixture.Page.NavigateAsync(fixture.Url("/index.html"));
+
+        var seen = await fixture.Page.EvaluateAndAwaitAsync<string>(
+            """
+            (async () => {
+              const cache = await caches.open('c');
+              await cache.add('/login');
+              await cache.put('/put', await fetch('/login'));
+              const added = await cache.match('/login');
+              const put = await cache.match('/put');
+              return String(added.headers.get('set-cookie')) + '|' + String(put.headers.get('set-cookie'));
+            })()
+            """);
+
+        seen.Should().Be("null|null");
+    }
+
+    [Test]
     public async Task XmlHttpRequestNeverShowsScriptASetCookie()
     {
         await using var fixture = await LoopbackPage.CreateAsync(server => server
