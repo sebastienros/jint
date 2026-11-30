@@ -878,4 +878,60 @@ var big = (s + '|tail').split('|');       // [s, 'tail']: first segment is ~the 
         var value = _engine.Evaluate($"('{parseStr}').toLocaleUpperCase('lt')").AsString();
         value.Should().Be(result);
     }
+
+    [Fact]
+    public void LithuanianUpperCaseKeepsADotAboveThatStartsTheString()
+    {
+        // Nothing soft-dotted precedes it, so it stays; this used to read input[-1] and throw out of the engine.
+        _engine.Evaluate("'\\u0307'.toLocaleUpperCase('lt')").AsString().Should().Be("\u0307");
+        _engine.Evaluate("'\\u0307i\\u0307'.toLocaleUpperCase('lt')").AsString().Should().Be("\u0307I");
+    }
+
+    [Theory]
+    [InlineData("NFC")]
+    [InlineData("NFD")]
+    [InlineData("NFKC")]
+    [InlineData("NFKD")]
+    public void NormalizeLeavesALoneSurrogateInPlace(string form)
+    {
+        // https://tc39.es/ecma262/#sec-string.prototype.normalize reads the string as code points, a lone
+        // surrogate among them; string.Normalize refuses one, which used to escape the engine.
+        _engine.Evaluate($"'\\uD800'.normalize('{form}')").AsString().Should().Be("\uD800");
+        _engine.Evaluate($"'\\uDC00'.normalize('{form}')").AsString().Should().Be("\uDC00");
+        _engine.Evaluate($"'\\uDC00\\uD800'.normalize('{form}')").AsString().Should().Be("\uDC00\uD800");
+    }
+
+    [Fact]
+    public void NormalizeNormalizesTheRunsAroundALoneSurrogate()
+    {
+        _engine.Evaluate("'e\\u0301\\uD800a\\u0308'.normalize('NFC')").AsString().Should().Be("\u00E9\uD800\u00E4");
+        _engine.Evaluate("'\\u00E9\\uDC00\\u00E4'.normalize('NFD')").AsString().Should().Be("e\u0301\uDC00a\u0308");
+        _engine.Evaluate("'\\uFB01\\uD800'.normalize('NFKC')").AsString().Should().Be("fi\uD800");
+
+        // A surrogate pair is one code point and is normalized like any other.
+        _engine.Evaluate("'\\uD834\\uDD5E\\uD800'.normalize('NFD')").AsString().Should().Be("\U0001D157\U0001D165\uD800");
+    }
+
+    [Fact]
+    public void NormalizeAndLocaleCompareAcceptTheNoncharacterFFFE()
+    {
+        // string.Normalize refuses U+FFFE as it refuses a lone surrogate; like one, it stays in place.
+        _engine.Evaluate("'\\uFFFE'.normalize()").AsString().Should().Be("\uFFFE");
+        _engine.Evaluate("'e\\u0301\\uFFFEa\\u0308'.normalize('NFC')").AsString().Should().Be("\u00E9\uFFFE\u00E4");
+        _engine.Evaluate("'\\u00E9\\uFFFE'.normalize('NFKD')").AsString().Should().Be("e\u0301\uFFFE");
+        _engine.Evaluate("'\\uFFFE'.localeCompare('\\uFFFE')").AsNumber().Should().Be(0);
+        _engine.Evaluate("'\\u00F6\\uFFFE'.localeCompare('o\\u0308\\uFFFE')").AsNumber().Should().Be(0);
+    }
+
+    [Fact]
+    public void LocaleCompareAcceptsALoneSurrogate()
+    {
+        _engine.Evaluate("'\\uD800'.localeCompare('\\uD800')").AsNumber().Should().Be(0);
+        _engine.Evaluate("typeof 'a\\uD800'.localeCompare('a')").AsString().Should().Be("number");
+        _engine.Evaluate("typeof new Intl.Collator('en').compare('\\uDC00', 'a')").AsString().Should().Be("number");
+        _engine.Evaluate("['b', '\\uD800', 'a'].sort(new Intl.Collator('en').compare).length").AsNumber().Should().Be(3);
+
+        // Canonically equivalent strings still compare equal around one.
+        _engine.Evaluate("'\\u00F6\\uD800'.localeCompare('o\\u0308\\uD800')").AsNumber().Should().Be(0);
+    }
 }

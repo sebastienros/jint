@@ -143,6 +143,47 @@ public partial class InteropTests
         ex.Message.Should().Be("Cannot access System.Reflection namespace, check Engine's interop options");
     }
 
+    // A projected System.Type let script call Type.InvokeMember to invoke arbitrary CLR members by reflection,
+    // defeating AllowGetType and AllowSystemReflection. Type.InvokeMember returns the call's result directly, so
+    // unlike a returned MethodInfo or Assembly it never trips the System.Reflection converter guard. The Type
+    // still crosses (reading its benign members is supported); the invocation surface is what must be hidden.
+    [Fact]
+    public void ProjectedTypeCannotCallReflectionInvocationMembers()
+    {
+        var engine = new Engine();
+        engine.SetValue("m", new HiddenMembers());
+
+        engine.Evaluate("typeof m.Type.InvokeMember").Should().Be("undefined");
+        Invoking(() => engine.Evaluate("m.Type.InvokeMember('Method2', 0x100, null, m, [])"))
+            .Should().ThrowExactly<JavaScriptException>();
+    }
+
+    // Defense in depth: when the host allows type discovery (AllowGetType) but not reflection, a Type still
+    // crosses so script can handle Type objects, but Type.InvokeMember - the invocation surface - stays hidden.
+    [Fact]
+    public void ProjectedTypeExposesDataButNotInvocationWhenOnlyTypeDiscoveryIsAllowed()
+    {
+        var engine = new Engine(options => options.Interop.AllowGetType = true);
+        engine.SetValue("m", new HiddenMembers());
+
+        engine.Evaluate("m.Type.Name").Should().Be(nameof(HiddenMembers));
+        engine.Evaluate("typeof m.Type.InvokeMember").Should().Be("undefined");
+    }
+
+    // The guard is opt-in reversible: enabling reflection restores the invocation surface.
+    [Fact]
+    public void ProjectedTypeInvocationIsRestoredWhenReflectionIsExplicitlyEnabled()
+    {
+        var engine = new Engine(options =>
+        {
+            options.Interop.AllowGetType = true;
+            options.Interop.AllowSystemReflection = true;
+        });
+        engine.SetValue("m", new HiddenMembers());
+
+        engine.Evaluate("typeof m.Type.InvokeMember").Should().Be("function");
+    }
+
     [Fact]
     public void TypeReferenceShouldUseTypeResolverConfiguration()
     {

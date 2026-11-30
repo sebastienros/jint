@@ -2391,7 +2391,11 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
     {
         if (this is IObjectWrapper wrapper)
         {
-            return wrapper.Target;
+            // A TypeReference is a function, and crosses as one wherever it appears: its public ToObject
+            // (Function's, sealed) answers the host-callable delegate, so an element or property of one must
+            // too. Answering Target here made `[typeReference]` the System.Type itself, which any CLR member
+            // that stores an object and hands it back then gave script as a wrapped Type.
+            return this is TypeReference typeReference ? typeReference.ToObject() : wrapper.Target;
         }
 
         stack.Enter(this);
