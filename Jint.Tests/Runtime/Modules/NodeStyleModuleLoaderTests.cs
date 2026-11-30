@@ -793,6 +793,422 @@ public class NodeStyleModuleLoaderTests
     }
 
     // ---------------------------------------------------------------------------------------------------
+    // Base-path containment: what the loader approves is the file it opens, whatever the spelling.
+    // Every fixture uses base = <tree>/app with a secret one directory above it, so a failure stays inside
+    // the per-test temp directory.
+    // ---------------------------------------------------------------------------------------------------
+
+    private const string Secret = "SECRET-OUTSIDE-THE-BASE-PATH";
+
+    private static readonly ModuleImportAttribute[] TextAttribute = [new ModuleImportAttribute("type", "text")];
+
+    private static string ImportText(Engine engine, string specifier)
+        => engine.Modules.Import(new ModuleRequest(specifier, TextAttribute), referencingModuleLocation: null).Get("default").AsString();
+
+    private static PackageTree ContainmentTree()
+    {
+        var tree = new PackageTree();
+        tree.Add("outside.txt", Secret)
+            .Add("app.js", Secret)
+            .Add("app-evil/x.txt", Secret)
+            .Add("app/main.js", "export const x = 1;")
+            .Add("app/sub/deep.js", "export const y = 2;");
+        return tree;
+    }
+
+    [TestCase("./%2e%2e/outside.txt")]
+    [TestCase("./%2E%2E/outside.txt")]
+    [TestCase("./%2e%2E/outside.txt")]
+    [TestCase("./.%2e/outside.txt")]
+    [TestCase("./%2e./outside.txt")]
+    [TestCase("./sub/%2e%2e/%2e%2e/outside.txt")]
+    [TestCase("../%2e%2e/outside.txt")]
+    [TestCase("./%2e%2e/app-evil/x.txt")]
+    [TestCase("./%2e%2e/%2e%2e/%2e%2e/%2e%2e/%2e%2e/%2e%2e/%2e%2e/%2e%2e/%2e%2e/%2e%2e/%2e%2e/%2e%2e/%2e%2e/%2e%2e/%2e%2e/%2e%2e/etc/passwd")]
+    public void RefusesAPercentEncodedDotSegmentThatLeavesTheBasePath(string specifier)
+    {
+        using var tree = ContainmentTree();
+
+        foreach (var probing in new[] { false, true })
+        {
+            var loader = new NodeStyleModuleLoader(tree.PathOf("app"), new NodeModuleLoaderOptions { ExtensionProbing = probing });
+
+            Invoking(() => loader.Resolve(tree.PathOf("app/main.js"), new ModuleRequest(specifier, TextAttribute)))
+                .Should().ThrowExactly<ModuleResolutionException>()
+                .Which.ResolverAlgorithmError.Should().Be("Unauthorized Module Path");
+        }
+    }
+
+    [TestCase("./..%2foutside.txt")]
+    [TestCase("./..%2F..%2Foutside.txt")]
+    [TestCase("./..%5coutside.txt")]
+    [TestCase("./..%5C..%5Coutside.txt")]
+    [TestCase("..%2f..%2foutside.txt")] // Not relative at all: a bare specifier whose package name starts with '.'.
+    [TestCase("..%5coutside.txt")]
+    public void RefusesAPercentEncodedSeparatorBeforeItCanLeaveTheBasePath(string specifier)
+    {
+        using var tree = ContainmentTree();
+        var loader = new NodeStyleModuleLoader(tree.PathOf("app"));
+
+        Invoking(() => loader.Resolve(tree.PathOf("app/main.js"), new ModuleRequest(specifier, TextAttribute)))
+            .Should().ThrowExactly<ModuleResolutionException>()
+            .Which.ResolverAlgorithmError.Should().StartWith("Invalid Module Specifier");
+    }
+
+    [Test]
+    public void RefusesARelativeSpecifierIntoASiblingThatSharesTheBasePathsPrefix()
+    {
+        using var tree = ContainmentTree();
+        var loader = new NodeStyleModuleLoader(tree.PathOf("app"));
+
+        Invoking(() => loader.Resolve(tree.PathOf("app/main.js"), new ModuleRequest("../app-evil/x.txt", TextAttribute)))
+            .Should().ThrowExactly<ModuleResolutionException>()
+            .Which.ResolverAlgorithmError.Should().Be("Unauthorized Module Path");
+    }
+
+    [Test]
+    public void RefusesAnAbsoluteSpecifierOutsideTheBasePath()
+    {
+        using var tree = ContainmentTree();
+        var loader = new NodeStyleModuleLoader(tree.PathOf("app"));
+
+        var specifiers = new List<string>
+        {
+            "/etc/passwd",
+            tree.PathOf("outside.txt"),
+            new Uri(tree.PathOf("outside.txt")).AbsoluteUri,
+            new Uri(tree.PathOf("app-evil/x.txt")).AbsoluteUri,
+            new Uri(tree.PathOf("app")).AbsoluteUri + "/%2e%2e/outside.txt",
+        };
+
+        if (Path.DirectorySeparatorChar == '\\')
+        {
+            specifiers.Add(@"C:\Windows\win.ini");
+            specifiers.Add("file:///C:/Windows/win.ini");
+        }
+
+        foreach (var specifier in specifiers)
+        {
+            Invoking(() => loader.Resolve(tree.PathOf("app/main.js"), new ModuleRequest(specifier, TextAttribute)))
+                .Should().ThrowExactly<ModuleResolutionException>($"'{specifier}' is outside the base path")
+                .Which.ResolverAlgorithmError.Should().Be("Unauthorized Module Path");
+        }
+    }
+
+    [Test]
+    public void ADoublyEncodedDotIsALiteralFileNameAndNotATraversal()
+    {
+        // "%252e" decodes once, to the three characters "%2e": a name, not a dot. Neither spelling of it may be
+        // decoded a second time on the way to the file system, which would turn the name back into "..".
+        using var tree = ContainmentTree();
+        tree.Add("app/%2e%2e/outside.txt", "LITERAL");
+
+        var loader = new NodeStyleModuleLoader(tree.PathOf("app"));
+
+        var relative = loader.Resolve(tree.PathOf("app/main.js"), new ModuleRequest("./%252e%252e/outside.txt", TextAttribute));
+        relative.Uri!.LocalPath.Should().Be(tree.PathOf("app/%2e%2e/outside.txt"));
+
+        var fileUrl = new Uri(tree.PathOf("app")).AbsoluteUri + "/%252e%252e/outside.txt";
+        var absolute = loader.Resolve(null, new ModuleRequest(fileUrl, TextAttribute));
+        absolute.Uri!.LocalPath.Should().Be(tree.PathOf("app/%2e%2e/outside.txt"));
+
+        var engine = new Engine(options => options.UseModules(loader));
+        ImportText(engine, "./%252e%252e/outside.txt").Should().Be("LITERAL");
+        ImportText(engine, fileUrl).Should().Be("LITERAL");
+    }
+
+    [Test]
+    public void ADoublyEncodedTraversalThatNamesNothingIsNotFoundRatherThanEscaping()
+    {
+        using var tree = ContainmentTree();
+        var engine = new Engine(options =>
+        {
+            options.UseModules(new NodeStyleModuleLoader(tree.PathOf("app")));
+            options.Modules.ExposeDetailedLoadErrors = true;
+        });
+
+        var fileUrl = new Uri(tree.PathOf("app")).AbsoluteUri + "/%252e%252e/outside.txt";
+        foreach (var specifier in new[] { "./%252e%252e/outside.txt", fileUrl })
+        {
+            var exception = Caught.Exception(() => { _ = ImportText(engine, specifier); });
+            // A load-time failure reaches the host as the engine's "Could not load module" error.
+            exception.Should().NotBeNull($"'{specifier}' names a file that does not exist");
+            exception!.Message.Should().Contain("Module Not Found").And.NotContain(Secret);
+        }
+    }
+
+    [TestCase("outside.txt")]
+    [TestCase("app-evil/x.txt")]
+    public void TheFileBeingOpenedIsCheckedAgainstTheBasePathWhateverResolvedIt(string outside)
+    {
+        // A ResolvedSpecifier this loader's Resolve never produced - a wrapping loader's, say - is held to the
+        // base path at the point of reading, not trusted because it reached LoadModule.
+        using var tree = ContainmentTree();
+        var loader = new NodeStyleModuleLoader(tree.PathOf("app"));
+        var engine = new Engine(options =>
+        {
+            options.UseModules(loader);
+            options.Modules.ExposeDetailedLoadErrors = true;
+        });
+
+        var uri = new Uri(tree.PathOf(outside));
+        var resolved = new ResolvedSpecifier(new ModuleRequest("./x.txt", TextAttribute), uri.AbsoluteUri, uri, SpecifierType.RelativeOrAbsolute);
+
+        var exception = Caught.Exception(() => loader.LoadModule(engine, resolved));
+
+        exception.Should().NotBeNull();
+        exception!.Message.Should().Contain("Unauthorized Module Path").And.NotContain(Secret);
+    }
+
+    [Test]
+    public void APackageMainUnderALiteralPercentDirectoryLoadsThatFileAndNothingAboveIt()
+    {
+        // Three directories literally named "%2e%2e". Read as dots they would climb from the package to the
+        // directory above the base path; read as what they are, they name a file inside the package.
+        using var tree = ContainmentTree();
+        tree.Add("app/node_modules/pkg/package.json", """{ "name": "pkg", "main": "./%2e%2e/%2e%2e/%2e%2e/outside.txt" }""")
+            .Add("app/node_modules/pkg/%2e%2e/%2e%2e/%2e%2e/outside.txt", "LITERAL");
+
+        var loader = new NodeStyleModuleLoader(tree.PathOf("app"));
+
+        loader.Resolve(tree.PathOf("app/main.js"), new ModuleRequest("pkg", TextAttribute)).Uri!.LocalPath
+            .Should().Be(tree.PathOf("app/node_modules/pkg/%2e%2e/%2e%2e/%2e%2e/outside.txt"));
+
+        ImportText(new Engine(options => options.UseModules(loader)), "pkg").Should().Be("LITERAL");
+    }
+
+    [Test]
+    public void APackageSubpathUnderALiteralPercentDirectoryLoadsThatFileAndNothingAboveIt()
+    {
+        using var tree = ContainmentTree();
+        tree.Add("app/node_modules/pkg/package.json", """{ "name": "pkg" }""")
+            .Add("app/node_modules/pkg/%2e%2e/%2e%2e/%2e%2e/outside.txt", "LITERAL");
+
+        var loader = new NodeStyleModuleLoader(tree.PathOf("app"));
+
+        loader.Resolve(tree.PathOf("app/main.js"), new ModuleRequest("pkg/%2e%2e/%2e%2e/%2e%2e/outside.txt", TextAttribute)).Uri!.LocalPath
+            .Should().Be(tree.PathOf("app/node_modules/pkg/%2e%2e/%2e%2e/%2e%2e/outside.txt"));
+
+        ImportText(new Engine(options => options.UseModules(loader)), "pkg/%2e%2e/%2e%2e/%2e%2e/outside.txt").Should().Be("LITERAL");
+    }
+
+    [Test]
+    public void APackageMainThatLeavesThePackageIsNotFollowed()
+    {
+        using var tree = ContainmentTree();
+        tree.Add("app/node_modules/pkg/package.json", """{ "name": "pkg", "main": "../../../outside.txt" }""");
+
+        var loader = new NodeStyleModuleLoader(tree.PathOf("app"), new NodeModuleLoaderOptions { ExtensionProbing = true });
+
+        Invoking(() => loader.Resolve(tree.PathOf("app/main.js"), new ModuleRequest("pkg", TextAttribute)))
+            .Should().ThrowExactly<ModuleResolutionException>()
+            .Which.ResolverAlgorithmError.Should().StartWith("Module Not Found");
+    }
+
+    [TestCase("\"./%2e%2e/%2e%2e/%2e%2e/outside.txt\"", "pkg")]
+    [TestCase("\"./%2E%2E/%2E%2E/%2E%2E/outside.txt\"", "pkg")]
+    [TestCase("\"../../../outside.txt\"", "pkg")]
+    [TestCase("{ \".\": \"./%2e%2e/%2e%2e/%2e%2e/outside.txt\" }", "pkg")]
+    [TestCase("{ \"./*\": \"./%2e%2e/%2e%2e/%2e%2e/*\" }", "pkg/outside.txt")]
+    public void APackageExportsTargetThatLeavesThePackageIsRefused(string exports, string specifier)
+    {
+        using var tree = ContainmentTree();
+        tree.Add("app/node_modules/pkg/package.json", $$"""{ "name": "pkg", "exports": {{exports}} }""");
+
+        var loader = new NodeStyleModuleLoader(tree.PathOf("app"));
+
+        Invoking(() => loader.Resolve(tree.PathOf("app/main.js"), new ModuleRequest(specifier, TextAttribute)))
+            .Should().ThrowExactly<ModuleResolutionException>()
+            .Which.ResolverAlgorithmError.Should().StartWith("Invalid Package Target");
+    }
+
+    [Test]
+    public void APatternMatchCannotCarryAnEncodedTraversalOutOfThePackage()
+    {
+        using var tree = ContainmentTree();
+        tree.Add("app/node_modules/pkg/package.json", """{ "name": "pkg", "exports": { "./*": "./lib/*" } }""");
+
+        var loader = new NodeStyleModuleLoader(tree.PathOf("app"));
+
+        Invoking(() => loader.Resolve(tree.PathOf("app/main.js"), new ModuleRequest("pkg/%2e%2e/%2e%2e/%2e%2e/%2e%2e/outside.txt", TextAttribute)))
+            .Should().ThrowExactly<ModuleResolutionException>()
+            .Which.ResolverAlgorithmError.Should().StartWith("Invalid Module Specifier");
+    }
+
+    [TestCase("@scope/..")]
+    [TestCase("@scope/../../outside.txt")]
+    [TestCase("@scope/./pkg")]
+    public void RefusesAScopedPackageNameWithADotSegment(string specifier)
+    {
+        using var tree = ContainmentTree();
+        tree.Add("app/node_modules/@scope/pkg/index.js", "export const x = 1;");
+
+        var loader = new NodeStyleModuleLoader(tree.PathOf("app"));
+
+        Invoking(() => loader.Resolve(tree.PathOf("app/main.js"), new ModuleRequest(specifier, TextAttribute)))
+            .Should().ThrowExactly<ModuleResolutionException>()
+            .Which.ResolverAlgorithmError.Should().StartWith("Invalid Module Specifier");
+    }
+
+    [Test]
+    public void ExtensionProbingDoesNotLookBesideTheBaseDirectory()
+    {
+        // "../app" names the base directory itself, which is inside the bound. Appending ".js" to it does not
+        // stay inside: it names <tree>/app.js, a sibling of the base path - which must be neither loaded nor
+        // even probed for, or the answer to "does it exist" leaks through which error comes back.
+        using var tree = ContainmentTree();
+        var loader = new NodeStyleModuleLoader(tree.PathOf("app"), new NodeModuleLoaderOptions { ExtensionProbing = true });
+
+        var withSibling = Invoking(() => loader.Resolve(tree.PathOf("app/main.js"), new ModuleRequest("../app", [])))
+            .Should().ThrowExactly<ModuleResolutionException>().Which;
+
+        File.Delete(tree.PathOf("app.js"));
+
+        var withoutSibling = Invoking(() => loader.Resolve(tree.PathOf("app/main.js"), new ModuleRequest("../app", [])))
+            .Should().ThrowExactly<ModuleResolutionException>().Which;
+
+        withSibling.ResolverAlgorithmError.Should().Be(withoutSibling.ResolverAlgorithmError);
+        withSibling.ResolverAlgorithmError.Should().Be("Unsupported Directory Import");
+    }
+
+    [Test]
+    public void ExtensionProbingStillFindsTheBaseDirectorysOwnIndex()
+    {
+        using var tree = ContainmentTree();
+        tree.Add("app/index.js", "export const value = 'index';");
+
+        var loader = new NodeStyleModuleLoader(tree.PathOf("app"), new NodeModuleLoaderOptions { ExtensionProbing = true });
+
+        loader.Resolve(tree.PathOf("app/sub/deep.js"), new ModuleRequest("../", [])).Uri!.LocalPath
+            .Should().Be(tree.PathOf("app/index.js"));
+    }
+
+    [TestCase("./%2e%2e/outside.txt")]
+    [TestCase("./%2E%2E/outside.txt")]
+    [TestCase("./.%2e/outside.txt")]
+    [TestCase("./%2e./outside.txt")]
+    [TestCase("./..%2foutside.txt")]
+    [TestCase("./..%5coutside.txt")]
+    [TestCase("./%2e%2e/app-evil/x.txt")]
+    [TestCase("../app-evil/x.txt")]
+    [TestCase("/etc/passwd")]
+    public void AStaticImportCannotReadOutsideTheBasePath(string specifier)
+    {
+        using var tree = ContainmentTree();
+        tree.Add("app/entry.js", $"import t from '{specifier}' with {{ type: 'text' }}; export const text = t;");
+
+        var engine = new Engine(options => options.UseModules(new NodeStyleModuleLoader(tree.PathOf("app"))));
+
+        string? text = null;
+        var exception = Caught.Exception(() => text = engine.Modules.Import("./entry.js").Get("text").ToString());
+
+        text.Should().BeNull();
+        exception.Should().BeOfType<ModuleResolutionException>();
+        ((ModuleResolutionException) exception!).ResolverAlgorithmError.Should().MatchRegex("^(Unauthorized Module Path|Invalid Module Specifier)");
+    }
+
+    [TestCase("./%2e%2e/outside.txt")]
+    [TestCase("./%2E%2E/outside.txt")]
+    [TestCase("./.%2e/outside.txt")]
+    [TestCase("./%2e./outside.txt")]
+    [TestCase("./..%2foutside.txt")]
+    [TestCase("./..%5coutside.txt")]
+    [TestCase("./%2e%2e/app-evil/x.txt")]
+    [TestCase("../app-evil/x.txt")]
+    [TestCase("/etc/passwd")]
+    public void ADynamicImportCannotReadOutsideTheBasePath(string specifier)
+    {
+        using var tree = ContainmentTree();
+        tree.Add("app/entry.js", $$"""
+            export let outcome = 'pending';
+            import('{{specifier}}', { with: { type: 'text' } }).then(
+                m => { outcome = 'loaded: ' + m.default; },
+                e => { outcome = 'refused: ' + e; });
+            """);
+
+        var engine = new Engine(options => options.UseModules(new NodeStyleModuleLoader(tree.PathOf("app"))));
+
+        string? outcome = null;
+        var exception = Caught.Exception(() =>
+        {
+            var ns = engine.Modules.Import("./entry.js");
+            engine.Tasks.ProcessTasks();
+            outcome = ns.Get("outcome").AsString();
+        });
+
+        // A synchronous loader's refusal reaches the host rather than becoming a rejection; either way, the
+        // import must not have produced the file's contents.
+        (outcome ?? "").Should().NotContain(Secret);
+        if (exception is null)
+        {
+            outcome.Should().StartWith("refused");
+        }
+        else
+        {
+            exception.Should().BeOfType<ModuleResolutionException>();
+            ((ModuleResolutionException) exception).ResolverAlgorithmError.Should().MatchRegex("^(Unauthorized Module Path|Invalid Module Specifier)");
+        }
+    }
+
+    [Test]
+    public void APercentEncodedSpaceNamesTheFileItDecodesTo()
+    {
+        // A relative specifier is a URL, as it is for DefaultModuleLoader and for Node: "%20" is a space.
+        using var tree = ContainmentTree();
+        tree.Add("app/a b.txt", "SPACE")
+            .Add("app/a%20b.txt", "LITERAL");
+
+        var loader = new NodeStyleModuleLoader(tree.PathOf("app"));
+        var engine = new Engine(options => options.UseModules(loader));
+
+        loader.Resolve(tree.PathOf("app/main.js"), new ModuleRequest("./a%20b.txt", TextAttribute)).Uri!.LocalPath
+            .Should().Be(tree.PathOf("app/a b.txt"));
+        ImportText(engine, "./a%20b.txt").Should().Be("SPACE");
+
+        // The name that literally contains "%20" is reached by encoding its '%'.
+        loader.Resolve(tree.PathOf("app/main.js"), new ModuleRequest("./a%2520b.txt", TextAttribute)).Uri!.LocalPath
+            .Should().Be(tree.PathOf("app/a%20b.txt"));
+        ImportText(engine, "./a%2520b.txt").Should().Be("LITERAL");
+    }
+
+    [Test]
+    public void AModuleUnderALiteralPercentDirectoryResolvesItsOwnImportsBesideItself()
+    {
+        // The module's location is a file system path containing "%2e%2e". Its own relative imports have to
+        // resolve against that directory as written, not against the directory two dots would name.
+        using var tree = ContainmentTree();
+        tree.Add("app/%2e%2e/inner/mod.js", "import { value } from './sibling.js'; export const result = value;")
+            .Add("app/%2e%2e/inner/sibling.js", "export const value = 'beside';");
+
+        var engine = new Engine(options => options.UseModules(new NodeStyleModuleLoader(tree.PathOf("app"))));
+
+        engine.Modules.Import("./%252e%252e/inner/mod.js").Get("result").AsString().Should().Be("beside");
+    }
+
+    [Test]
+    public void LegitimateInBaseResolutionIsUnchanged()
+    {
+        using var tree = ContainmentTree();
+        tree.Add("app/lib/util.js", "export const value = 'util';")
+            .Add("app/node_modules/pkg/package.json", """{ "name": "pkg", "exports": { ".": "./dist/index.js", "./feature": "./dist/feature.js" } }""")
+            .Add("app/node_modules/pkg/dist/index.js", "export const value = 'pkg';")
+            .Add("app/node_modules/pkg/dist/feature.js", "export const value = 'feature';")
+            .Add("app/node_modules/legacy/package.json", """{ "name": "legacy", "main": "lib/main" }""")
+            .Add("app/node_modules/legacy/lib/main.js", "export const value = 'legacy';");
+
+        var loader = new NodeStyleModuleLoader(tree.PathOf("app"), new NodeModuleLoaderOptions { ExtensionProbing = true });
+
+        loader.Resolve(tree.PathOf("app/sub/deep.js"), new ModuleRequest("../lib/util.js", [])).Uri!.LocalPath.Should().Be(tree.PathOf("app/lib/util.js"));
+        loader.Resolve(tree.PathOf("app/sub/deep.js"), new ModuleRequest("../lib/util", [])).Uri!.LocalPath.Should().Be(tree.PathOf("app/lib/util.js"));
+        loader.Resolve(tree.PathOf("app/sub/deep.js"), new ModuleRequest("./%2e%2e/lib/util.js", [])).Uri!.LocalPath.Should().Be(tree.PathOf("app/lib/util.js"));
+        loader.Resolve(null, new ModuleRequest(new Uri(tree.PathOf("app/lib/util.js")).AbsoluteUri, [])).Uri!.LocalPath.Should().Be(tree.PathOf("app/lib/util.js"));
+        loader.Resolve(null, new ModuleRequest(tree.PathOf("app/lib/util.js"), [])).Uri!.LocalPath.Should().Be(tree.PathOf("app/lib/util.js"));
+        loader.Resolve(tree.PathOf("app/main.js"), new ModuleRequest("pkg", [])).Uri!.LocalPath.Should().Be(tree.PathOf("app/node_modules/pkg/dist/index.js"));
+        loader.Resolve(tree.PathOf("app/main.js"), new ModuleRequest("pkg/feature", [])).Uri!.LocalPath.Should().Be(tree.PathOf("app/node_modules/pkg/dist/feature.js"));
+        loader.Resolve(tree.PathOf("app/main.js"), new ModuleRequest("legacy", [])).Uri!.LocalPath.Should().Be(tree.PathOf("app/node_modules/legacy/lib/main.js"));
+    }
+
+    // ---------------------------------------------------------------------------------------------------
     // End to end.
     // ---------------------------------------------------------------------------------------------------
 
