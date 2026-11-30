@@ -85,9 +85,11 @@ internal sealed class JsCollator : ObjectInstance
     internal int Compare(string x, string y)
     {
         // Normalize strings to NFC form so that canonically equivalent strings compare as equal
-        // For example: "ö" (U+00F6) should equal "o\u0308" (o + combining umlaut)
-        x = x.Normalize(System.Text.NormalizationForm.FormC);
-        y = y.Normalize(System.Text.NormalizationForm.FormC);
+        // For example: "ö" (U+00F6) should equal "o\u0308" (o + combining umlaut). Through the code-point
+        // normalization String.prototype.normalize uses, as a JavaScript string may hold a lone surrogate,
+        // which string.Normalize refuses with an ArgumentException that escaped the engine.
+        x = Jint.Native.String.StringPrototype.NormalizeCodePoints(x, System.Text.NormalizationForm.FormC);
+        y = Jint.Native.String.StringPrototype.NormalizeCodePoints(y, System.Text.NormalizationForm.FormC);
 
         if (Numeric)
         {
