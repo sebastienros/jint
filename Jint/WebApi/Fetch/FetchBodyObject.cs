@@ -303,7 +303,11 @@ internal static class FetchBody
             target.SetBufferedBody(body.Bytes);
         }
 
-        if (body.Type is { } type && !target.Headers.List.Contains("content-type"))
+        // "append (`Content-Type`, type) to this's headers" is the Headers append, guard and all: a no-cors
+        // request keeps a Blob's `application/json` off the wire exactly as it keeps a script's.
+        if (body.Type is { } type
+            && !target.Headers.List.Contains("content-type")
+            && !target.Headers.IgnoredByGuard("content-type", type, HeaderMutation.Append))
         {
             target.Headers.List.Append("content-type", type);
         }

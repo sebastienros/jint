@@ -135,6 +135,35 @@ public sealed class CorsTests
     }
 
     [Test]
+    public async Task ANoCorsRequestKeepsAnUnsafeContentTypeOrCopiedHeaderOffTheWire()
+    {
+        var (fixture, other) = await CreateAsync(server => server
+            .Map("/sink", _ => LoopbackResponse.Text("ok")));
+        await using var _ = fixture;
+        using var __ = other;
+
+        await Run(fixture, $$"""
+            (async () => {
+              // A Blob's type is appended through the request's guard, as a script's own Content-Type is.
+              await fetch('{{other.Url("/sink")}}?blob', { mode: 'no-cors', method: 'POST', credentials: 'include',
+                body: new Blob(['{}'], { type: 'application/json' }) });
+              // A cors Request turned no-cors is re-appended through the no-cors guard.
+              const cors = new Request('{{other.Url("/sink")}}?copied', { headers: { 'X-Token': 't', 'Accept': 'text/html' } });
+              await fetch(new Request(cors, { mode: 'no-cors' }));
+              return 'done';
+            })()
+            """);
+
+        var blob = other.Received.Single(r => r.Query.Contains("blob", StringComparison.Ordinal));
+        blob.Method.Should().Be("POST");
+        blob.Header("Content-Type").Should().NotBe("application/json");
+        var copied = other.Received.Single(r => r.Query.Contains("copied", StringComparison.Ordinal));
+        copied.Header("X-Token").Should().BeNull();
+        copied.Header("Accept").Should().Be("text/html");
+        other.Received.Should().NotContain(r => r.Method == "OPTIONS", "a no-cors request is never preflighted");
+    }
+
+    [Test]
     public async Task ARequestASimpleFormCouldNotSendIsPreflightedAndNeverSentWhenRefused()
     {
         var (fixture, other) = await CreateAsync(server => server

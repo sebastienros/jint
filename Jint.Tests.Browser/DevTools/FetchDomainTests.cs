@@ -784,6 +784,45 @@ public class FetchDomainTests
         server.Received.Should().ContainSingle(received => received.Path == "/page");
     }
 
+    /// <summary>
+    /// A response-stage <c>Fetch.fulfillRequest</c> for a page's cross-origin fetch is the host's answer, so it
+    /// is not CORS-checked — but the page still reads it through the CORS filter its request was tainted with,
+    /// exactly as a request-stage fulfil.
+    /// </summary>
+    [Test]
+    public async Task AResponseStageFulfilOfACrossOriginFetchIsStillCorsFiltered()
+    {
+        using var server = new LoopbackServer();
+        using var other = new LoopbackServer();
+        server.MapHtml("/page", "<html><body>ok</body></html>");
+        other.Map("/data", r => LoopbackResponse.Text("real").With("Access-Control-Allow-Origin", r.Header("Origin") ?? ""));
+
+        await using var fixture = await InterceptionFixture.OpenAsync(server, urlFilter: uri => server.Owns(uri) || other.Owns(uri));
+        await fixture.Page.NavigateAsync(server.Url("/page"), new NavigationOptions { WaitUntil = WaitUntilState.Load });
+        await fixture.EnableAsync("""{"patterns":[{"urlPattern":"*/data","requestStage":"Response"}]}""");
+
+        await fixture.Page.EvaluateAsync($$"""
+            window.__answer = null;
+            fetch('{{other.Url("/data")}}').then(r => r.text().then(t => {
+              window.__answer = r.type + '|' + String(r.headers.get('x-secret')) + '|' + r.headers.get('content-type') + '|' + t;
+            }), e => { window.__answer = 'refused:' + e.name; });
+            """);
+
+        var paused = await fixture.PausedAsync();
+        var body = Convert.ToBase64String(Encoding.UTF8.GetBytes("substituted"));
+        await fixture.Session.ResultAsync(
+            "Fetch.fulfillRequest",
+            $$"""
+            {"requestId":"{{paused.GetProperty("requestId").GetString()}}","responseCode":200,
+             "responseHeaders":[{"name":"Content-Type","value":"text/plain"},{"name":"X-Secret","value":"hidden"}],
+             "body":"{{body}}"}
+            """,
+            fixture.Attachment);
+
+        (await fixture.Page.WaitForAsync("window.__answer !== null", Bound)).Should().BeTrue();
+        (await fixture.Page.EvaluateAsync<string>("window.__answer")).Should().Be("cors|null|text/plain|substituted");
+    }
+
     /// <summary>And <c>Fetch.failRequest</c> fails one, which the page sees as a navigation failure.</summary>
     [Test]
     public async Task FailRequestAnswersAResponseStagePause()
@@ -1602,9 +1641,9 @@ public class FetchDomainTests
 
         internal string FrameId { get; }
 
-        internal static async Task<InterceptionFixture> OpenAsync(LoopbackServer server, BrowserOptions? options = null)
+        internal static async Task<InterceptionFixture> OpenAsync(LoopbackServer server, BrowserOptions? options = null, Func<Uri, bool>? urlFilter = null)
         {
-            var session = await PageSession.CreateAsync(new BrowserContextOptions { UrlFilter = server.Owns }, options);
+            var session = await PageSession.CreateAsync(new BrowserContextOptions { UrlFilter = urlFilter ?? server.Owns }, options);
             var page = await session.NewPageAsync();
             var target = await session.TargetForAsync(page);
             var attachment = await session.AttachAsync(target);

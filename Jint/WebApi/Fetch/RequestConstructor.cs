@@ -307,6 +307,21 @@ internal sealed class RequestConstructor : Constructor
             headerList.Entries.Clear();
             headers.Fill(_realm, headersInit);
         }
+        else if (headers.List.Guard == HeadersGuard.RequestNoCors && headerList.Entries.Count != 0)
+        {
+            // Step 32 re-appends the copied headers through this request's guard, so a cors Request turned
+            // no-cors does not carry its unsafe headers along. Only the no-cors guard can drop what the input's
+            // own guard accepted, so it is the only one re-run.
+            var copied = headerList.Entries.ToArray();
+            headerList.Entries.Clear();
+            foreach (var header in copied)
+            {
+                if (!headers.IgnoredByGuard(header.LowerName, header.Value, HeaderMutation.Append))
+                {
+                    headerList.Append(header.LowerName, header.Value);
+                }
+            }
+        }
 
         var hasInitBody = bodyInit is not null && !bodyInit.IsNull();
         var hasInputBody = inputRequest is { HasBody: true };

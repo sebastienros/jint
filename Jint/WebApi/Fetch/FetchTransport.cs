@@ -546,6 +546,11 @@ internal static class FetchTransport
                 FromCache = exchange.FromCache,
                 Revalidated = exchange.Revalidated,
 
+                // The host's substitute is read through the filter the request was tainted with, as a
+                // request-stage Fulfill is.
+                Tainting = exchange.Tainting,
+                IncludeCredentials = exchange.IncludeCredentials,
+
                 // The hop that produced the response being replaced really was sent, so its timing is kept:
                 // what the observer substituted is the answer, not the round trip.
                 Timing = exchange.Timing,
