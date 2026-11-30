@@ -133,7 +133,7 @@ internal sealed class JsXmlHttpRequest : JsXmlHttpRequestEventTarget
     private bool UploadCompleteFlag { get; set; } = true;
 
     /// <summary>https://xhr.spec.whatwg.org/#upload-listener-flag.</summary>
-    private bool UploadListenerFlag { get; set; }
+    internal bool UploadListenerFlag { get; private set; }
 
     /// <summary>https://xhr.spec.whatwg.org/#dom-xmlhttprequest-timeout, in milliseconds; 0 means none.</summary>
     internal uint TimeoutMilliseconds { get; private set; }

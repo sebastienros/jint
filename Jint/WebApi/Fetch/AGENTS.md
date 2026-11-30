@@ -31,7 +31,13 @@ the standard, which appends unconditionally because its forbidden-request-header
 script setting them, and Jint does not enforce that list by default (see `HeadersGuard`). **A browser host
 does:** the internal `EnforceForbiddenHeaders`, which `Jint.Browser` sets on every page and worker engine,
 makes the `request`/`response` guards and `setRequestHeader` drop the forbidden names and keeps
-`Set-Cookie` out of every response script reads, while the jar, the cache and the observer still see it. The one thing
+`Set-Cookie` out of every response script reads, while the jar, the cache and the observer still see it.
+Beside it, the internal `EnforceCors` holds `fetch`, XHR and `EventSource` to the CORS protocol
+(`FetchCors`): **tainting is decided per hop inside the redirect loop**, because a redirect re-enters main
+fetch, and the CORS check runs on every response that loop reaches — a redirect's and a cached one's — while
+the CORS and opaque *filters* are applied only to the script's copy, after the observer was told the whole
+response. A host's `Fulfill` is not checked. The only loads a browser host drives itself that set the flag
+are module scripts, which are `cors`-mode fetches; their CORS origin is the document's, never its base URL. The one thing
 that is *not* recomputed is a `Continue` interception's rewrites: they apply to the hop that was answered,
 because the observer is asked again for the next one.
 

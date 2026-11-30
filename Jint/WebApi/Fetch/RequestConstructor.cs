@@ -259,6 +259,18 @@ internal sealed class RequestConstructor : Constructor
         var headers = _realm.Intrinsics.Headers.CreateInstance(headerList);
         headers.List.Guard = HeadersGuard.Request;
 
+        // https://fetch.spec.whatwg.org/#dom-request step 30: a no-cors request can only be one a plain form or
+        // an <img> could have sent. Only where the host enforces CORS, because elsewhere no-cors means nothing.
+        if (string.Equals(mode, "no-cors", StringComparison.Ordinal) && network.EnforceCors)
+        {
+            if (!FetchCors.IsSafelistedMethod(method))
+            {
+                Throw.TypeError(_realm, $"Failed to construct 'Request': '{method}' is unsupported in no-cors mode.");
+            }
+
+            headers.List.Guard = HeadersGuard.RequestNoCors;
+        }
+
         var request = OrdinaryCreateFromConstructor(
             newTarget,
             static intrinsics => intrinsics.Request.PrototypeObject,
@@ -294,6 +306,21 @@ internal sealed class RequestConstructor : Constructor
         {
             headerList.Entries.Clear();
             headers.Fill(_realm, headersInit);
+        }
+        else if (headers.List.Guard == HeadersGuard.RequestNoCors && headerList.Entries.Count != 0)
+        {
+            // Step 32 re-appends the copied headers through this request's guard, so a cors Request turned
+            // no-cors does not carry its unsafe headers along. Only the no-cors guard can drop what the input's
+            // own guard accepted, so it is the only one re-run.
+            var copied = headerList.Entries.ToArray();
+            headerList.Entries.Clear();
+            foreach (var header in copied)
+            {
+                if (!headers.IgnoredByGuard(header.LowerName, header.Value, HeaderMutation.Append))
+                {
+                    headerList.Append(header.LowerName, header.Value);
+                }
+            }
         }
 
         var hasInitBody = bodyInit is not null && !bodyInit.IsNull();
@@ -334,6 +361,18 @@ internal sealed class RequestConstructor : Constructor
             }
 
             FetchBody.ProxyBody(inputRequest, request);
+        }
+
+        // Step 43.2: a body whose source is null - a ReadableStream - needs a mode that can preflight it. A no-cors
+        // request is never preflighted, and a streamed upload is a request shape no form could send. Only where
+        // the host enforces CORS, as for the no-cors guard above.
+        if (network.EnforceCors
+            && request.HasBody
+            && request.Source is null
+            && !string.Equals(mode, "same-origin", StringComparison.Ordinal)
+            && !string.Equals(mode, "cors", StringComparison.Ordinal))
+        {
+            Throw.TypeError(_realm, "Failed to construct 'Request': A request with a ReadableStream body must use mode 'cors' or 'same-origin'.");
         }
 
         return request;

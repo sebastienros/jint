@@ -213,6 +213,7 @@ internal sealed class FetchOperation
             SameOriginReference = network.SameOriginReference,
             CookieJar = network.CookieJar,
             UserAgent = options.UserAgent,
+            EnforceCors = network.EnforceCors,
         };
 
         // The first hop's policy check runs here, on the engine thread, so a refused URL never reaches a
@@ -586,6 +587,12 @@ internal sealed class FetchOperation
         response.StatusText = snapshot.StatusText;
         response.Url = snapshot.Url;
         response.Redirected = snapshot.Redirected;
+        response.Kind = snapshot.Tainting switch
+        {
+            ResponseTainting.Cors => ResponseType.Cors,
+            ResponseTainting.Opaque => ResponseType.Opaque,
+            _ => ResponseType.Basic,
+        };
 
         // The transport gives no body at all for a null body status, and a zero-byte read would not be the
         // same thing: a 204's bodyUsed must stay false however often the script reads it.
