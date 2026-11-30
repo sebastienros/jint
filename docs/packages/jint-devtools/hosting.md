@@ -76,3 +76,5 @@ access but does not dispose its engine.
 - `CommandTimeout` bounds the client's wait, not queued execution. A timed-out command can still run later.
 - `PauseTimeout` resumes a debugger pause whose client stopped responding.
 - `MaxMessageBytes` limits accepted WebSocket message size.
+- `AllowedHostNames` and `AllowedOrigins` widen which requests reach the endpoint at all; see
+  [Security](security.md#which-requests-are-refused).
