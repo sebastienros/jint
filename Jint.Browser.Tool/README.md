@@ -116,6 +116,14 @@ console.log(await page.title());
 unauthenticated**, exactly as it is in Chrome: anything that can reach it can run script in this process, so
 `--host` defaults to `127.0.0.1` and should stay there.
 
+A web page open in your own browser cannot open a socket to it or read its documents: as Chrome does,
+`serve` answers `403` to a request whose `Host` header is not an IP address or `localhost`, which is what
+defeats DNS rebinding, and to one carrying an `Origin` header, which is what every page's WebSocket carries.
+Protocol clients send no
+`Origin` and need nothing. `--allow-origin <origin>` (repeatable, `*` for any) admits a client that runs in a
+page, such as a DevTools front end opened from a `devtoolsFrontendUrl`; `--allow-host <name>` (repeatable)
+admits a name clients reach the server by, such as a container's service name.
+
 `--animation-frame-interval` is how long after `requestAnimationFrame` a frame runs. Nothing is painted, so
 a frame is only a scheduling point, and automation waits for them: Playwright's actionability check waits for
 two animation frames before every click. `serve` therefore defaults to `1ms`, against `16ms` for `fetch` and

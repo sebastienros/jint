@@ -259,6 +259,20 @@ Not oversights, and not to be added without a decision:
 - **HTTP beyond the `/json` documents.** `Transport/HttpRequestHead.cs` is not an HTTP server and must not
   become one: no bodies, no chunked encoding, no keep-alive.
 
+### The request gate comes before everything else on the port
+
+`Transport/RequestGate.cs` answers `403` to a request whose `Host` is not an IP literal, `localhost`, the
+listening name or one in `AllowedHostNames`, and to one whose `Origin` is not in `AllowedOrigins` — Chrome's
+remote-debugging checks, against a web page reaching the loopback endpoint by DNS rebinding or by a
+WebSocket, which CORS does not cover. It runs in `WebSocketServerTransport.ServeAsync` before the route, the
+upgrade and every document, `/json/new` and `/json/close` included. Two rules:
+
+- **A request with no `Origin` must stay accepted.** Every protocol client sends none; a browser always sends
+  one. Refusing the absence fails Puppeteer, Playwright and chromedp, not an attacker.
+- **A new path on the port goes behind the gate**, not beside it. A handler that answers before it, or a
+  second listener, reopens the endpoint to every page the user has open. `RequestGateTests` is the raw-socket
+  proof; an `HttpClient` cannot send the `Host` headers it needs.
+
 ### Test strategy
 
 `Jint.Tests.DevTools` is NUnit plus AwesomeAssertions on `net10.0;net11.0`, and it is signed because

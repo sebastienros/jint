@@ -153,7 +153,16 @@ if (inspect)
 {
     try
     {
-        inspector = new DevToolsServer(new DevToolsServerOptions { Host = inspectHost, Port = inspectPort, Product = $"Jint/{Assembly.GetExecutingAssembly().GetName().Version}" });
+        inspector = new DevToolsServer(new DevToolsServerOptions
+        {
+            Host = inspectHost,
+            Port = inspectPort,
+            Product = $"Jint/{Assembly.GetExecutingAssembly().GetName().Version}",
+
+            // A front end pasted into a tab as devtools://devtools/... runs in a page and sends that page's
+            // origin. No web page can claim it, so allowing it reopens nothing the Origin check closes.
+            AllowedOrigins = { "devtools://devtools" },
+        });
         inspector.Start();
     }
     catch (Exception e)

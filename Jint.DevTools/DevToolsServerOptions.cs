@@ -28,6 +28,49 @@ public sealed class DevToolsServerOptions
     /// </remarks>
     public string Host { get; set; } = "127.0.0.1";
 
+    /// <summary>
+    /// Gets the host names, besides <c>localhost</c> and <see cref="Host"/>, that a request's <c>Host</c>
+    /// header may name. Empty by default.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A request whose <c>Host</c> header is neither an IP address, <c>localhost</c>, the name
+    /// <see cref="Host"/> was set to, nor a name listed here is answered <c>403</c> before anything else is
+    /// read — Chrome's own remote-debugging check, and what stops a web page from reaching the endpoint by
+    /// DNS rebinding, since such a page's <c>Host</c> is its own name. A request with no <c>Host</c> header
+    /// is not refused by this check.
+    /// </para>
+    /// <para>
+    /// Add a name here when clients reach the server through one that is not the listening address — a
+    /// container's service name, a reverse proxy's. Names are compared without regard to case and carry no
+    /// port. Binding <see cref="Host"/> to <c>0.0.0.0</c> needs nothing here for clients that connect by IP
+    /// address, and still publishes the endpoint to the network.
+    /// </para>
+    /// </remarks>
+    public IList<string> AllowedHostNames { get; } = [];
+
+    /// <summary>
+    /// Gets the origins a request carrying an <c>Origin</c> header may come from, or <c>*</c> for any.
+    /// Empty by default.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Browsers send <c>Origin</c> on every WebSocket they open, and a WebSocket is not subject to CORS, so
+    /// without this check any web page open on the machine could connect to the endpoint and evaluate script
+    /// in the host process. A request — a discovery document or a WebSocket upgrade — whose <c>Origin</c> is
+    /// not listed is answered <c>403</c>, as Chrome answers it without <c>--remote-allow-origins</c>.
+    /// </para>
+    /// <para>
+    /// <b>A request with no <c>Origin</c> header is always accepted</b>: protocol clients — Puppeteer,
+    /// Playwright, chromedp, PuppeteerSharp, .NET's <c>ClientWebSocket</c> — send none. List an origin here
+    /// only for a client that runs in a web page, such as a DevTools front end opened from a
+    /// <c>devtoolsFrontendUrl</c>. Entries are compared without regard to case, in the serialized form a
+    /// browser sends (<c>https://example.com:8443</c>); <c>*</c> accepts every origin and is, for anything
+    /// reachable from a browser, the absence of this check.
+    /// </para>
+    /// </remarks>
+    public IList<string> AllowedOrigins { get; } = [];
+
     /// <summary>Gets or sets the port to listen on, or <c>0</c> for an ephemeral one. Defaults to <c>0</c>.</summary>
     /// <remarks>
     /// Chrome's own default is 9222, which is what a client with no configuration looks for; the default

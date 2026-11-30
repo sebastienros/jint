@@ -21,6 +21,38 @@ var options = new DevToolsServerOptions
 await using var server = new DevToolsServer(options);
 ```
 
+## Which requests are refused
+
+A web page open in the user's own browser is the other way in. A WebSocket is not subject to CORS, so a
+page can open one straight to the loopback port; and DNS rebinding points the page's own host name at
+`127.0.0.1`, after which the discovery documents are same-origin and their `webSocketDebuggerUrl` readable.
+The server applies Chrome's own remote-debugging checks to every request, discovery documents and the
+WebSocket upgrade alike, and answers `403 Forbidden` before anything else is read:
+
+- **`Host`.** A `Host` header must be an IP address (`127.0.0.1:9222`, `[::1]:9222`), `localhost`, the name
+  `DevToolsServerOptions.Host` was set to, or a name in `AllowedHostNames`. A rebinding page's `Host` is its
+  own name, so it is refused. A request with no `Host` header is not refused by this check.
+- **`Origin`.** A request carrying an `Origin` header is refused unless that origin is in `AllowedOrigins`,
+  or `AllowedOrigins` contains `*`. Browsers send `Origin` on every WebSocket they open. A request with
+  **no** `Origin` header is accepted: Puppeteer, Playwright, chromedp, PuppeteerSharp and .NET's
+  `ClientWebSocket` send none.
+
+```csharp
+var options = new DevToolsServerOptions
+{
+    // A DevTools front end opened from a devtoolsFrontendUrl runs in a page, and sends its origin.
+    AllowedOrigins = { "devtools://devtools" },
+
+    // Clients reach the server by a container's service name rather than an address.
+    AllowedHostNames = { "jint-debug" },
+};
+```
+
+Both lists are read once, when the server is constructed. `*` in `AllowedOrigins` turns the `Origin` check
+off for anything a browser can reach; the `Host` check still applies. Binding `Host` to `0.0.0.0` needs no
+entry for clients that connect by IP address — and publishes the endpoint to the network, which no check
+here makes safe.
+
 ## Deployment guidance
 
 - Start the server only when debugging is intentionally enabled.
