@@ -32,10 +32,13 @@ namespace Jint.WebApi.Xhr;
 /// pump, because firing it means running script.
 /// </para>
 /// <para>
-/// <b>The forbidden request-header list is deliberately not enforced</b>, which is the choice
+/// <b>The forbidden request-header list is not enforced by default</b>, which is the choice
 /// <see cref="HeadersGuard"/> already documents for <c>fetch</c>: those names protect headers a
 /// <i>browser</i> alone controls, and server-side they are exactly what a script legitimately sets. A
 /// <c>setRequestHeader</c> that a browser would silently drop is honoured here, and the two interfaces agree.
+/// A host that is a browser — <c>Jint.Browser</c> — turns <c>Options.WebApi.Fetch.EnforceForbiddenHeaders</c>
+/// on, and then <c>setRequestHeader</c> drops a forbidden name and the response headers never show
+/// <c>Set-Cookie</c>, exactly as in <c>fetch</c>.
 /// </para>
 /// </remarks>
 internal sealed class JsXmlHttpRequest : JsXmlHttpRequestEventTarget
@@ -461,6 +464,13 @@ internal sealed class JsXmlHttpRequest : JsXmlHttpRequestEventTarget
         NetworkErrorResponse = false;
         ResponseStatus = status;
         ResponseStatusText = statusText;
+        // https://xhr.spec.whatwg.org/#dom-xmlhttprequest-getallresponseheaders reads the response's header
+        // list, and a page's response is a filtered one: it never carries Set-Cookie.
+        if (_engine._webApi?.FetchNetwork.EnforceForbiddenHeaders == true)
+        {
+            FetchValues.RemoveForbiddenResponseHeaders(headers.Entries);
+        }
+
         ResponseHeaders = headers;
         ResponseUrl = url;
         ResponseBodyLength = bodyLength;
