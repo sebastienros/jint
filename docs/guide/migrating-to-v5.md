@@ -9381,7 +9381,10 @@ response whole, including a credentialed one that carried that origin's `HttpOnl
 - `mode: "no-cors"` keeps only safelisted headers and `GET`/`HEAD`/`POST`, and answers an opaque response
   (`type: "opaque"`, status 0, no headers, no body).
 
-Same-origin requests, the document, its subresources and its modules, and any request a host answers
+A module script - a page's `<script type=module>` or `import()`, and a worker's `import` - is a `cors`-mode
+fetch too, so a cross-origin one needs `Access-Control-Allow-Origin`.
+
+Same-origin requests, the document, its classic subresources, and any request a host answers
 through `Page.RouteAsync` or the DevTools `Fetch` domain are unchanged. An engine that is not a
 `Jint.Browser` page is unchanged: it has no origin, and reads every response whole.
 

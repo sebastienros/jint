@@ -588,6 +588,36 @@ public class FetchDomainTests
     }
 
     /// <summary>
+    /// A challenge on a CORS request is not offered to the client, whatever the answer's
+    /// <c>Access-Control-Allow-Origin</c> says: the request was preflighted for the headers script set, not for
+    /// an <c>Authorization</c> the client would add, and a <c>*</c> would hand the authenticated answer to
+    /// another origin's script - https://fetch.spec.whatwg.org/#http-network-or-cache-fetch.
+    /// </summary>
+    [Test]
+    public async Task AChallengeOnACrossOriginCorsRequestIsNotOffered()
+    {
+        using var server = new LoopbackServer();
+        server.MapHtml("/page", "<html><body>a</body></html>");
+        using var other = new LoopbackServer();
+        other.Map("/secret", _ => new LoopbackResponse { Status = 401, Reason = "Unauthorized", Body = "no" }
+            .With("WWW-Authenticate", "Basic realm=\"the vault\"")
+            .With("Access-Control-Allow-Origin", "*"));
+
+        await using var fixture = await InterceptionFixture.OpenAsync(server, urlFilter: uri => uri.IsLoopback);
+        await fixture.Page.SetContentAsync("<title>a</title>", server.Url("/page"));
+        await fixture.EnableAsync("""{"handleAuthRequests":true}""");
+
+        await fixture.FetchOnThePageAsync(other.Url("/secret"));
+        await fixture.ContinueAsync(await fixture.PausedAsync());
+
+        // Had the challenge been offered, the fetch would be parked on Fetch.authRequired and never settle.
+        (await fixture.AnswerAsync()).Should().Be("no");
+        var attempts = other.Received.Where(received => received.Path == "/secret").ToArray();
+        attempts.Should().ContainSingle();
+        attempts[0].Header("Authorization").Should().BeNull();
+    }
+
+    /// <summary>
     /// <c>CancelAuth</c> delivers the <c>401</c> to the page, which is what a browser does when the user
     /// dismisses the dialog.
     /// </summary>

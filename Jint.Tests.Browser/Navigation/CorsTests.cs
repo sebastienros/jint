@@ -239,6 +239,109 @@ public sealed class CorsTests
     }
 
     [Test]
+    public async Task ANoCorsRequestCannotCarryAStreamBody()
+    {
+        var (fixture, other) = await CreateAsync(_ => { });
+        await using var _ = fixture;
+        using var __ = other;
+
+        // A no-cors request is never preflighted, and a streamed upload is a shape no form could send.
+        var seen = await Run(fixture, $$"""
+            (async () => {
+              try {
+                new Request('{{other.Url("/upload")}}', { method: 'POST', mode: 'no-cors', body: new ReadableStream(), duplex: 'half' });
+                return 'built';
+              } catch (e) {
+                return e.name;
+              }
+            })()
+            """);
+
+        seen.Should().Be("TypeError");
+    }
+
+    [Test]
+    public async Task AnXmlHttpRequestWithUploadListenersIsPreflightedEvenWhenSimple()
+    {
+        // The preflight answers without Access-Control-Allow-Origin, so the POST itself must never be sent.
+        var (fixture, other) = await CreateAsync(server => server
+            .Map("/upload", r => r.Method == "OPTIONS"
+                ? LoopbackResponse.Text("")
+                : LoopbackResponse.Text("stored").With("Access-Control-Allow-Origin", r.Header("Origin") ?? "")));
+        await using var _ = fixture;
+        using var __ = other;
+
+        var seen = await Run(fixture, $$"""
+            new Promise(resolve => {
+              const xhr = new XMLHttpRequest();
+              xhr.open('POST', '{{other.Url("/upload")}}');
+              xhr.upload.onprogress = () => {};
+              xhr.onload = () => resolve('loaded:' + xhr.responseText);
+              xhr.onerror = () => resolve('refused');
+              xhr.send('a=1');
+            })
+            """);
+
+        seen.Should().Be("refused");
+        var received = other.Received.Where(r => r.Path == "/upload").ToList();
+        received.Should().ContainSingle("only the preflight reached the other origin");
+        received[0].Method.Should().Be("OPTIONS");
+        received[0].Header("Access-Control-Request-Method").Should().Be("POST");
+    }
+
+    [Test]
+    public async Task ACrossOriginModuleScriptNeedsTheOtherOriginsConsent()
+    {
+        var (fixture, other) = await CreateAsync(server => server
+            .Map("/closed.js", _ => LoopbackResponse.Script("export default 'closed';"))
+            .Map("/open.js", r => LoopbackResponse.Script("export default 'open';")
+                .With("Access-Control-Allow-Origin", r.Header("Origin") ?? "")));
+        await using var _ = fixture;
+        using var __ = other;
+
+        // A module script is a cors-mode fetch: without that, a type: 'text' import would hand the page another
+        // origin's source.
+        var seen = await Run(fixture, $$"""
+            (async () => {
+              const load = url => import(url).then(m => m.default, () => 'refused');
+              return (await load('{{other.Url("/closed.js")}}')) + '|' + (await load('{{other.Url("/open.js")}}'));
+            })()
+            """);
+
+        seen.Should().Be("refused|open");
+        other.Received.Single(r => r.Path == "/closed.js").Header("Origin").Should().Be(fixture.Server.Origin);
+    }
+
+    [Test]
+    public async Task AWorkersModuleImportOfAnotherOriginsJsonNeedsItsConsent()
+    {
+        var (fixture, other) = await CreateAsync(server => server
+            .Map("/closed.json", _ => LoopbackResponse.Json("{\"secret\":1}"))
+            .Map("/open.json", r => LoopbackResponse.Json("{\"shared\":2}")
+                .With("Access-Control-Allow-Origin", r.Header("Origin") ?? "")));
+        await using var _ = fixture;
+        using var __ = other;
+
+        fixture.Server.Map("/worker.js", _ => LoopbackResponse.Script($$"""
+            const load = url => import(url, { with: { type: 'json' } }).then(m => JSON.stringify(m.default), () => 'refused');
+            onmessage = async () => {
+              postMessage((await load('{{other.Url("/closed.json")}}')) + '|' + (await load('{{other.Url("/open.json")}}')));
+            };
+            """));
+
+        var seen = await Run(fixture, """
+            new Promise((resolve, reject) => {
+              const worker = new Worker('/worker.js', { type: 'module' });
+              worker.onmessage = e => { resolve(e.data); worker.terminate(); };
+              worker.onerror = e => { reject(e.message); worker.terminate(); };
+              worker.postMessage('go');
+            })
+            """);
+
+        seen.Should().Be("refused|{\"shared\":2}");
+    }
+
+    [Test]
     public async Task ASameOriginReadIsUntouched()
     {
         var (fixture, other) = await CreateAsync(_ => { });

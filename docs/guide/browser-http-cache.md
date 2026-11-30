@@ -68,9 +68,9 @@ No custom storage provider is published without an embedding consumer requiring 
 and `only-if-cached`. `reload` bypasses lookup and updates storage; `no-store` bypasses both; `no-cache`
 validates even fresh responses. `force-cache` permits stale reuse except when response directives forbid
 it. `only-if-cached` never contacts the network and rejects on a miss or a required validation. It requires
-`mode: 'same-origin'`; same-origin requests are refused on an origin change, including redirects. Other
+`mode: 'same-origin'`; same-origin requests are refused on an origin change, including redirects.
 Script's cross-origin requests are CORS-checked and `no-cors` responses are opaque; see the browser's
-[divergences](../../Jint.Browser/Dom/divergences.md#the-same-origin-policy-for-scripts-own-requests).
+[divergences](https://github.com/sebastienros/jint/blob/main/Jint.Browser/Dom/divergences.md#the-same-origin-policy-for-scripts-own-requests).
 Request `Cache-Control` directives and legacy `Pragma: no-cache` can also request validation or bypass.
 A disabled cache still honors the network-only behavior of the modes and rejects `only-if-cached`.
 

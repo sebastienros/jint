@@ -63,6 +63,13 @@ internal sealed class FetchRequestSnapshot
 
     internal string Mode { get; init; } = "cors";
 
+    /// <summary>
+    /// https://fetch.spec.whatwg.org/#use-cors-preflight-flag — preflight a CORS request even when a simple
+    /// form could have sent it, which is what an <c>XMLHttpRequest</c> with upload listeners asks for: its
+    /// progress events would otherwise report on an upload the other origin never agreed to receive.
+    /// </summary>
+    internal bool UseCorsPreflight { get; init; }
+
     internal required string Method { get; init; }
 
     internal required UrlRecord Url { get; init; }
@@ -138,9 +145,9 @@ internal sealed class FetchPolicy
     /// missing <see cref="Origin"/> is an opaque one, which every URL is cross-origin to.
     /// </summary>
     /// <remarks>
-    /// Set only by the lanes a page's script drives — <c>fetch</c>, <c>XMLHttpRequest</c>, <c>EventSource</c> —
-    /// and only when <c>Options.WebApi.Fetch.EnforceCors</c> is on. A document, a subresource and a module a
-    /// browser host loads itself pass through untouched.
+    /// Set by the lanes a page's script drives — <c>fetch</c>, <c>XMLHttpRequest</c>, <c>EventSource</c> — when
+    /// <c>Options.WebApi.Fetch.EnforceCors</c> is on, and by a browser host for the module scripts it loads,
+    /// which are <c>cors</c>-mode fetches. A document and a classic subresource pass through untouched.
     /// </remarks>
     internal bool EnforceCors { get; init; }
 
@@ -874,8 +881,14 @@ internal static class FetchTransport
                 // per-hop request ask and not beside the final-response one: a 401 on a document fetch, on a
                 // subresource and on an XMLHttpRequest all pass through here, and only fetch() takes the lane
                 // AnswerResponseAsync is asked in.
+                // https://fetch.spec.whatwg.org/#http-network-or-cache-fetch step 14: only when the response
+                // tainting is not "cors" and credentials may be included. A CORS request was preflighted for
+                // the headers script set, not for an Authorization the host adds, and a "*" answer would hand
+                // the authenticated response to another origin's script.
                 if (status == UnauthorizedStatus
                     && !authRetried
+                    && tainting != ResponseTainting.Cors
+                    && CredentialsAllow(request.Credentials, policy, url)
                     && observation is not null
                     && ReadChallenge(response) is { } challenge
                     && await AuthorizeAsync(observation, challenge, uri, headers, cancellationToken).ConfigureAwait(false))
@@ -1577,7 +1590,7 @@ internal static class FetchTransport
         // Computed over the request's own header list — what the script set — not over what the engine appends
         // per hop, which is the user agent's and is never unsafe.
         var unsafeNames = FetchCors.UnsafeRequestHeaderNames(request.Headers);
-        if (FetchCors.IsSafelistedMethod(method) && unsafeNames.Count == 0 && request.BodyContent is null)
+        if (!request.UseCorsPreflight && FetchCors.IsSafelistedMethod(method) && unsafeNames.Count == 0 && request.BodyContent is null)
         {
             return;
         }

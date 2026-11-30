@@ -649,6 +649,10 @@ internal sealed class XhrOperation : IDisposable
             // https://xhr.spec.whatwg.org/#dom-xmlhttprequest-withcredentials: the member selects the request's
             // credentials mode, and "same-origin" is what an XMLHttpRequest starts with.
             Credentials = _xhr.WithCredentials ? JsRequest.CredentialsInclude : JsRequest.CredentialsSameOrigin,
+
+            // https://xhr.spec.whatwg.org/#the-send()-method step 11: "use-CORS-preflight flag is set if this's
+            // upload listener flag is set". Read only when the transport enforces CORS.
+            UseCorsPreflight = _xhr.UploadListenerFlag,
             Referrer = network.Referrer,
             ReferrerPolicy = network.ReferrerPolicy,
             ResourceTiming = _resourceTiming,

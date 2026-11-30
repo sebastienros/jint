@@ -194,6 +194,12 @@ internal sealed class PageModuleLoader : ModuleLoader
             SameOriginReference = origin,
             CookieJar = _network.CookieJar,
             UserAgent = _userAgent,
+
+            // A module import is a "cors"-mode fetch; without the check a worker could read any other
+            // origin's JSON or text through import(), with that origin's cookies from a SharedWorker created
+            // with credentials: 'include'. importScripts is a classic, no-cors load, run but never read.
+            // https://html.spec.whatwg.org/multipage/webappapis.html#fetch-a-single-module-script
+            EnforceCors = !classic,
         };
 
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(

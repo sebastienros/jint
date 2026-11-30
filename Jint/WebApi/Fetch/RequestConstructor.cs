@@ -363,6 +363,18 @@ internal sealed class RequestConstructor : Constructor
             FetchBody.ProxyBody(inputRequest, request);
         }
 
+        // Step 43.2: a body whose source is null - a ReadableStream - needs a mode that can preflight it. A no-cors
+        // request is never preflighted, and a streamed upload is a request shape no form could send. Only where
+        // the host enforces CORS, as for the no-cors guard above.
+        if (network.EnforceCors
+            && request.HasBody
+            && request.Source is null
+            && !string.Equals(mode, "same-origin", StringComparison.Ordinal)
+            && !string.Equals(mode, "cors", StringComparison.Ordinal))
+        {
+            Throw.TypeError(_realm, "Failed to construct 'Request': A request with a ReadableStream body must use mode 'cors' or 'same-origin'.");
+        }
+
         return request;
     }
 

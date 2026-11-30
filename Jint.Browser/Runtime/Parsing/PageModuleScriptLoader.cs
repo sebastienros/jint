@@ -239,7 +239,10 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLo
                 _emulation.EffectiveUserAgent,
                 PageRequestKind.Script,
                 Jint.WebApi.Performance.ResourceTiming.Start(engine, engine.Realm,
-                    url.Serialize(excludeFragment: true), "script", referrer?.SerializeOrigin(), JsRequest.CredentialsSameOrigin)),
+                    url.Serialize(excludeFragment: true), "script", referrer?.SerializeOrigin(), JsRequest.CredentialsSameOrigin),
+                // A module script is fetched in "cors" mode, so a cross-origin one - a JSON or text import
+                // that would hand script the bytes above all - needs the other origin's consent.
+                EnforceCors: true),
             _requests,
             cancellationToken).ConfigureAwait(false);
 

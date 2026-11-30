@@ -333,9 +333,11 @@ A `no-cors` request keeps only no-CORS-safelisted headers and methods and answer
 - **`SameSite` is not represented by the jar**, so a credentialed cross-site request (`credentials:
   "include"`, `withCredentials`) still carries cookies. CORS stops the page *reading* the answer; it does
   not stop a simple cross-site POST reaching the server, exactly as in a browser without `SameSite`.
-- **Only script's requests are CORS-checked.** Subresources, `<script type=module>`, stylesheets, images
-  and worker scripts are this package's own loads and take no CORS mode; the `crossorigin` attribute is
-  not enforced.
+- **Only script's requests and module scripts are CORS-checked.** A module script - a page's
+  `<script type=module>` or `import()`, and a worker's `import` - is fetched in `cors` mode with the
+  document's credentials, so a cross-origin one needs `Access-Control-Allow-Origin`. Classic scripts,
+  `importScripts`, stylesheets, images and other subresources are this package's own loads and take no CORS
+  mode; the `crossorigin` attribute is not enforced.
 - **A host answer is not CORS-checked.** A `Page.RouteAsync` or DevTools `Fetch.fulfillRequest` answer is
   the host speaking, not the other origin, so it needs no `Access-Control-Allow-Origin`; it is still read
   through the filter the request was tainted with.
