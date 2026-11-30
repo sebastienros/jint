@@ -24,9 +24,9 @@ namespace Jint.Tests.Runtime.WebApi;
 /// throw, and the mutation that must still succeed.
 /// </para>
 /// <para>
-/// Only <c>immutable</c> changes behaviour in Jint. <c>request</c>, <c>request-no-cors</c> and
-/// <c>response</c> exist in the standard to enforce the forbidden-header-name lists, which Jint deliberately
-/// does not enforce — see <c>HeadersGuard</c>'s own documentation — and <c>request-no-cors</c> cannot arise
+/// Only <c>immutable</c> changes behaviour in a default engine. <c>request</c>, <c>request-no-cors</c> and
+/// <c>response</c> exist in the standard to enforce the forbidden-header-name lists, which Jint enforces only
+/// for a browser host — see <c>HeadersGuard</c>'s own documentation and <c>ForbiddenHeaderPolicyTests</c> — and <c>request-no-cors</c> cannot arise
 /// at all, because <c>RequestInit</c>'s <c>mode</c> member is not implemented.
 /// </para>
 /// </remarks>

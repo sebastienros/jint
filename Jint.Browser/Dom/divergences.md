@@ -314,4 +314,6 @@ The context-owned private cache stores only complete `200 GET` responses, with e
 conditional validation. HEAD, redirects, partial responses and caller conditions pass through; heuristic
 freshness, background revalidation and concurrent-miss coalescing are absent. Disk mode persists a bounded
 memory cache. Fetch accepts cache modes and enforces `same-origin`, but this does not add full CORS or
-no-cors filtering. See [the cache policy](../../docs/guide/browser-http-cache.md).
+no-cors filtering. The forbidden request-header and forbidden response-header name lists *are* enforced
+for page and worker script (`fetch`, `Request`, `Response`, `XMLHttpRequest`), so a page can neither set
+`Host`/`Cookie`/`Origin` nor read a `Set-Cookie`. See [the cache policy](../../docs/guide/browser-http-cache.md).

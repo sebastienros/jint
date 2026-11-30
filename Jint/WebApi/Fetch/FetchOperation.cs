@@ -567,6 +567,14 @@ internal sealed class FetchOperation
         var list = new HeaderList();
         list.Entries.AddRange(snapshot.Headers);
 
+        // https://fetch.spec.whatwg.org/#concept-filtered-response-basic: what a page's script is handed never
+        // carries a forbidden response-header name. The jar, the HTTP cache and the observer all read the
+        // transport's own response, so only script loses sight of Set-Cookie.
+        if (_engine._webApi?.FetchNetwork.EnforceForbiddenHeaders == true)
+        {
+            FetchValues.RemoveForbiddenResponseHeaders(list.Entries);
+        }
+
         // "Set responseObject to the result of creating a Response object, given response, "immutable", and
         // relevantRealm" — https://fetch.spec.whatwg.org/#dom-global-fetch. What the server said is not the
         // script's to rewrite: a header edited in place here would look like an edit of the response while
