@@ -418,11 +418,17 @@ public sealed class NodeStyleModuleLoader : ModuleLoader
         }
 
         // Step 6.
-        // A ':' too, which Node never reaches here - 'D:pkg' parses as a URL with scheme 'd:' - and which on
-        // Windows would make the name drive-relative, so that Path.Combine drops the node_modules directory.
-        if (packageName.Length == 0 || packageName[0] == '.' || packageName.Contains('\\') || packageName.Contains('%') || packageName.Contains(':'))
+        if (packageName.Length == 0 || packageName[0] == '.' || packageName.Contains('\\') || packageName.Contains('%'))
         {
-            Throw.ModuleResolutionException("Invalid Module Specifier: a package name must not be empty, start with '.', or contain '\\', '%' or ':'", specifier, context.ReferencingModuleLocation);
+            Throw.ModuleResolutionException("Invalid Module Specifier: a package name must not be empty, start with '.', or contain '\\' or '%'", specifier, context.ReferencingModuleLocation);
+        }
+
+        // Not in the algorithm, which runs over URLs: on Windows a ':' makes 'D:pkg' drive-relative, so that
+        // Path.Combine drops the node_modules directory, and anywhere else in a name it opens an NTFS stream.
+        // No Windows file name holds one, so refusing it there refuses no package.
+        if (Path.DirectorySeparatorChar == '\\' && packageName.Contains(':'))
+        {
+            Throw.ModuleResolutionException("Invalid Module Specifier: a package name must not contain ':' on Windows", specifier, context.ReferencingModuleLocation);
         }
 
         RejectInvalidPathCharacters(specifier, in context);

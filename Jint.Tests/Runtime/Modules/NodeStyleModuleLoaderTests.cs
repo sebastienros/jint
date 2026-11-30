@@ -869,15 +869,22 @@ public class NodeStyleModuleLoaderTests
 
     [TestCase("D:pkg")]
     [TestCase("C:pkg/x.js")]
-    public void RefusesADriveQualifiedPackageName(string specifier)
+    public void RefusesADriveQualifiedPackageNameOnWindows(string specifier)
     {
         // On Windows, Path.Combine(directory, "node_modules", "D:pkg") drops everything before the drive, so
-        // the name would be looked up against another drive's current directory.
+        // the name would be looked up against another drive's current directory. Elsewhere ':' is an ordinary
+        // character in a package name, as it is to Node.
+        if (Path.DirectorySeparatorChar != '\\')
+        {
+            Assert.Ignore("A drive-qualified path exists only on Windows.");
+        }
+
         using var tree = ContainmentTree();
         var loader = new NodeStyleModuleLoader(tree.PathOf("app"));
 
-        Invoking(() => loader.Resolve(tree.PathOf("app/main.js"), new ModuleRequest(specifier, [])))
-            .Should().ThrowExactly<ModuleResolutionException>();
+        var error = Invoking(() => loader.Resolve(tree.PathOf("app/main.js"), new ModuleRequest(specifier, [])))
+            .Should().ThrowExactly<ModuleResolutionException>().Which.ResolverAlgorithmError;
+        error.Should().Contain("':' on Windows");
     }
 
     [Test]
