@@ -313,7 +313,31 @@ selected again. `Runtime/ViewportResizeTests` pins this behaviour.
 The context-owned private cache stores only complete `200 GET` responses, with explicit freshness and
 conditional validation. HEAD, redirects, partial responses and caller conditions pass through; heuristic
 freshness, background revalidation and concurrent-miss coalescing are absent. Disk mode persists a bounded
-memory cache. Fetch accepts cache modes and enforces `same-origin`, but this does not add full CORS or
-no-cors filtering. The forbidden request-header and forbidden response-header name lists *are* enforced
-for page and worker script (`fetch`, `Request`, `Response`, `XMLHttpRequest`), so a page can neither set
-`Host`/`Cookie`/`Origin` nor read a `Set-Cookie`. See [the cache policy](../../docs/guide/browser-http-cache.md).
+memory cache. Fetch accepts cache modes and enforces `same-origin`; CORS is described below. See
+[the cache policy](../../docs/guide/browser-http-cache.md).
+
+### The same-origin policy for script's own requests
+
+Page and worker script is held to the Fetch Standard's
+[forbidden request-header](https://fetch.spec.whatwg.org/#forbidden-request-header) and
+[forbidden response-header name](https://fetch.spec.whatwg.org/#forbidden-response-header-name) lists
+(`fetch`, `Request`, `Response`, `XMLHttpRequest`): it can neither set `Host`/`Cookie`/`Origin` nor read a
+`Set-Cookie`. A `fetch`, `XMLHttpRequest` or `EventSource` that leaves the document's origin follows the
+[CORS protocol](https://fetch.spec.whatwg.org/#http-cors-protocol): it sends `Origin`, is preflighted when a
+simple form could not have sent it, is refused unless every response it reaches passes the CORS check, and
+is read through the CORS filter (safelisted and `Access-Control-Expose-Headers` names only, `type: "cors"`).
+A `no-cors` request keeps only no-CORS-safelisted headers and methods and answers an opaque response.
+`Jint.Tests.Browser/Navigation/CorsTests` and `ForbiddenHeaderTests` cover it. What is not modelled:
+
+- **No preflight cache**: a preflighted request is asked about every time.
+- **`SameSite` is not represented by the jar**, so a credentialed cross-site request (`credentials:
+  "include"`, `withCredentials`) still carries cookies. CORS stops the page *reading* the answer; it does
+  not stop a simple cross-site POST reaching the server, exactly as in a browser without `SameSite`.
+- **Only script's requests are CORS-checked.** Subresources, `<script type=module>`, stylesheets, images
+  and worker scripts are this package's own loads and take no CORS mode; the `crossorigin` attribute is
+  not enforced.
+- **A host answer is not CORS-checked.** A `Page.RouteAsync` or DevTools `Fetch.fulfillRequest` answer is
+  the host speaking, not the other origin, so it needs no `Access-Control-Allow-Origin`; it is still read
+  through the filter the request was tainted with.
+- **Resource Timing is not filtered** for a cross-origin entry (no `Timing-Allow-Origin` handling), and
+  `redirect: "manual"` hands script the redirect response rather than an `opaqueredirect` one.

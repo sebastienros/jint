@@ -69,7 +69,8 @@ and `only-if-cached`. `reload` bypasses lookup and updates storage; `no-store` b
 validates even fresh responses. `force-cache` permits stale reuse except when response directives forbid
 it. `only-if-cached` never contacts the network and rejects on a miss or a required validation. It requires
 `mode: 'same-origin'`; same-origin requests are refused on an origin change, including redirects. Other
-Fetch CORS and no-cors limitations remain those of the browser's existing Fetch implementation.
+Script's cross-origin requests are CORS-checked and `no-cors` responses are opaque; see the browser's
+[divergences](../../Jint.Browser/Dom/divergences.md#the-same-origin-policy-for-scripts-own-requests).
 Request `Cache-Control` directives and legacy `Pragma: no-cache` can also request validation or bypass.
 A disabled cache still honors the network-only behavior of the modes and rejects `only-if-cached`.
 

@@ -1,0 +1,285 @@
+namespace Jint.Tests.Browser.Navigation;
+
+/// <summary>
+/// The CORS protocol, https://fetch.spec.whatwg.org/#http-cors-protocol, between a page on one loopback origin
+/// and a second loopback origin, over real sockets, for <c>fetch</c>, <c>XMLHttpRequest</c> and
+/// <c>EventSource</c>.
+/// </summary>
+/// <remarks>
+/// The two servers are both <c>127.0.0.1</c> on different ports, so they are two origins but one cookie host:
+/// the jar is port-insensitive, so the page's credentialed request to the other origin really carries the
+/// other origin's <c>HttpOnly</c> session — which is the shape of the defect. Before CORS was enforced the page
+/// read that authenticated body whole.
+/// </remarks>
+public sealed class CorsTests
+{
+    private static async Task<(LoopbackPage Page, LoopbackServer Other)> CreateAsync(Action<LoopbackServer> other)
+    {
+        var otherServer = new LoopbackServer();
+        other(otherServer);
+
+        var page = await LoopbackPage.CreateAsync(
+            server => server.MapHtml("/index.html", "<title>a</title>"),
+            context => context.UrlFilter = uri => uri.IsLoopback && uri.Scheme == "http");
+
+        await page.Page.NavigateAsync(page.Url("/index.html"));
+        return (page, otherServer);
+    }
+
+    private static Task<string?> Run(LoopbackPage fixture, string script)
+        => fixture.Page.EvaluateAndAwaitAsync<string>(script);
+
+    [Test]
+    public async Task ACredentialedCrossOriginReadIsRefusedWithoutTheOtherOriginsConsent()
+    {
+        var (fixture, other) = await CreateAsync(server => server
+            .Map("/login", _ => LoopbackResponse.Text("in").With("Set-Cookie", "session=s3cret; Path=/; HttpOnly"))
+            .Map("/account", r => LoopbackResponse.Json("{\"secret\":\"" + (r.Header("Cookie") ?? "") + "\"}")));
+        await using var _ = fixture;
+        using var __ = other;
+
+        // The victim's session exists in the jar, as it would after the user logged in to the other site.
+        fixture.Context.CookieJar.StoreResponseCookies(new Uri(other.Url("/")), ["session=s3cret; Path=/; HttpOnly"]);
+
+        var seen = await Run(fixture, $$"""
+            fetch('{{other.Url("/account")}}', { credentials: 'include' })
+              .then(r => r.text(), e => 'refused:' + e.name)
+            """);
+
+        seen.Should().Be("refused:TypeError", "the other origin sent no Access-Control-Allow-Origin");
+        var sent = other.Received.Single(r => r.Path == "/account");
+        sent.Header("Origin").Should().Be(fixture.Server.Origin, "a cross-origin GET names its origin, which is what CORS checks against");
+    }
+
+    [Test]
+    public async Task AnAllowedOriginCanReadAndOnlyTheExposedHeadersReachScript()
+    {
+        var (fixture, other) = await CreateAsync(server => server
+            .Map("/public", r => LoopbackResponse.Json("{\"ok\":true}")
+                .With("Access-Control-Allow-Origin", r.Header("Origin") ?? "")
+                .With("Access-Control-Expose-Headers", "X-Exposed")
+                .With("X-Exposed", "yes")
+                .With("X-Hidden", "no")));
+        await using var _ = fixture;
+        using var __ = other;
+
+        var seen = await Run(fixture, $$"""
+            (async () => {
+              const r = await fetch('{{other.Url("/public")}}');
+              return [r.type, r.status, await r.text(), r.headers.get('content-type'), r.headers.get('x-exposed'),
+                      r.headers.get('x-hidden'), r.headers.get('access-control-allow-origin')].join('|');
+            })()
+            """);
+
+        seen.Should().Be("cors|200|{\"ok\":true}|application/json|yes||");
+    }
+
+    [Test]
+    public async Task AWildcardDoesNotAllowACredentialedRead()
+    {
+        var (fixture, other) = await CreateAsync(server => server
+            .Map("/star", _ => LoopbackResponse.Text("star").With("Access-Control-Allow-Origin", "*"))
+            .Map("/creds", r => LoopbackResponse.Text("creds")
+                .With("Access-Control-Allow-Origin", r.Header("Origin") ?? "")
+                .With("Access-Control-Allow-Credentials", "true")));
+        await using var _ = fixture;
+        using var __ = other;
+
+        var seen = await Run(fixture, $$"""
+            (async () => {
+              const read = (url, init) => fetch(url, init).then(r => r.text(), e => 'refused');
+              return [await read('{{other.Url("/star")}}'),
+                      await read('{{other.Url("/star")}}', { credentials: 'include' }),
+                      await read('{{other.Url("/creds")}}', { credentials: 'include' })].join('|');
+            })()
+            """);
+
+        seen.Should().Be("star|refused|creds");
+    }
+
+    [Test]
+    public async Task ANoCorsResponseIsOpaque()
+    {
+        var (fixture, other) = await CreateAsync(server => server
+            .Map("/data", _ => LoopbackResponse.Text("private").With("X-Hidden", "no")));
+        await using var _ = fixture;
+        using var __ = other;
+
+        var seen = await Run(fixture, $$"""
+            (async () => {
+              const r = await fetch('{{other.Url("/data")}}', { mode: 'no-cors' });
+              return [r.type, r.status, r.ok, r.url, [...r.headers].length, r.body === null, await r.text()].join('|');
+            })()
+            """);
+
+        seen.Should().Be("opaque|0|false||0|true|");
+    }
+
+    [Test]
+    public async Task ANoCorsRequestCarriesOnlySafelistedHeadersAndMethods()
+    {
+        var (fixture, other) = await CreateAsync(_ => { });
+        await using var _ = fixture;
+        using var __ = other;
+
+        var seen = await Run(fixture, $$"""
+            (() => {
+              const r = new Request('{{other.Url("/x")}}', { mode: 'no-cors', headers: { 'x-custom': '1', 'content-type': 'text/plain', 'accept': 'text/html' } });
+              let put;
+              try { new Request('{{other.Url("/x")}}', { mode: 'no-cors', method: 'PUT' }); put = 'allowed'; } catch (e) { put = e.name; }
+              return [r.headers.has('x-custom'), r.headers.get('content-type'), r.headers.get('accept'), put].join('|');
+            })()
+            """);
+
+        seen.Should().Be("false|text/plain|text/html|TypeError");
+    }
+
+    [Test]
+    public async Task ARequestASimpleFormCouldNotSendIsPreflightedAndNeverSentWhenRefused()
+    {
+        var (fixture, other) = await CreateAsync(server => server
+            .Map("/api", r => r.Method == "OPTIONS"
+                ? LoopbackResponse.Text("").With("Access-Control-Allow-Origin", r.Header("Origin") ?? "")
+                : LoopbackResponse.Text("deleted")));
+        await using var _ = fixture;
+        using var __ = other;
+
+        var seen = await Run(fixture, $$"""
+            fetch('{{other.Url("/api")}}', { method: 'DELETE', headers: { 'X-Token': '1' } })
+              .then(r => r.text(), e => 'refused:' + e.name)
+            """);
+
+        seen.Should().Be("refused:TypeError");
+        var received = other.Received.Where(r => r.Path == "/api").ToList();
+        received.Should().ContainSingle("only the preflight reached the other origin");
+        received[0].Method.Should().Be("OPTIONS");
+        received[0].Header("Access-Control-Request-Method").Should().Be("DELETE");
+        received[0].Header("Access-Control-Request-Headers").Should().Be("x-token");
+        received[0].Header("Cookie").Should().BeNull("a preflight never carries credentials");
+    }
+
+    [Test]
+    public async Task AnApprovedPreflightLetsTheRequestThrough()
+    {
+        var (fixture, other) = await CreateAsync(server => server
+            .Map("/api", r => r.Method == "OPTIONS"
+                ? LoopbackResponse.Text("")
+                    .With("Access-Control-Allow-Origin", r.Header("Origin") ?? "")
+                    .With("Access-Control-Allow-Methods", "PUT, DELETE")
+                    .With("Access-Control-Allow-Headers", "x-token, content-type")
+                : LoopbackResponse.Text(r.Method + ":" + r.Header("X-Token") + ":" + r.Body)
+                    .With("Access-Control-Allow-Origin", r.Header("Origin") ?? "")));
+        await using var _ = fixture;
+        using var __ = other;
+
+        var seen = await Run(fixture, $$"""
+            fetch('{{other.Url("/api")}}', { method: 'PUT', headers: { 'X-Token': 't', 'Content-Type': 'application/json' }, body: '{}' })
+              .then(r => r.text(), e => 'refused:' + e.message)
+            """);
+
+        seen.Should().Be("PUT:t:{}");
+        other.Received.Where(r => r.Path == "/api").Select(r => r.Method).Should().Equal("OPTIONS", "PUT");
+    }
+
+    [Test]
+    public async Task ASimpleRequestIsNotPreflighted()
+    {
+        var (fixture, other) = await CreateAsync(server => server
+            .Map("/form", r => LoopbackResponse.Text("ok").With("Access-Control-Allow-Origin", "*")));
+        await using var _ = fixture;
+        using var __ = other;
+
+        (await Run(fixture, $$"""
+            fetch('{{other.Url("/form")}}', { method: 'POST', body: 'a=1', headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }).then(r => r.text())
+            """)).Should().Be("ok");
+
+        other.Received.Where(r => r.Path == "/form").Select(r => r.Method).Should().Equal("POST");
+    }
+
+    [Test]
+    public async Task ASameOriginRequestRedirectedToAnotherOriginIsCorsChecked()
+    {
+        var (fixture, other) = await CreateAsync(server => server
+            .Map("/secret", _ => LoopbackResponse.Text("private")));
+        await using var _ = fixture;
+        using var __ = other;
+        fixture.Server.Map("/hop", _ => LoopbackResponse.Redirect(302, other.Url("/secret")));
+
+        (await Run(fixture, "fetch('/hop').then(r => r.text(), e => 'refused:' + e.name)"))
+            .Should().Be("refused:TypeError");
+    }
+
+    [Test]
+    public async Task ASameOriginReadIsUntouched()
+    {
+        var (fixture, other) = await CreateAsync(_ => { });
+        await using var _ = fixture;
+        using var __ = other;
+        fixture.Server.Map("/own", _ => LoopbackResponse.Text("mine").With("X-Own", "1"));
+
+        (await Run(fixture, "fetch('/own').then(async r => [r.type, await r.text(), r.headers.get('x-own')].join('|'))"))
+            .Should().Be("basic|mine|1");
+    }
+
+    [Test]
+    public async Task XmlHttpRequestIsHeldToTheSameCheck()
+    {
+        var (fixture, other) = await CreateAsync(server => server
+            .Map("/private", _ => LoopbackResponse.Text("private"))
+            .Map("/public", r => LoopbackResponse.Text("public")
+                .With("Access-Control-Allow-Origin", r.Header("Origin") ?? "")
+                .With("X-Hidden", "no")));
+        await using var _ = fixture;
+        using var __ = other;
+
+        var seen = await Run(fixture, $$"""
+            (async () => {
+              const send = url => new Promise(resolve => {
+                const xhr = new XMLHttpRequest();
+                xhr.open('GET', url);
+                xhr.onload = () => resolve(xhr.status + ':' + xhr.responseText + ':' + String(xhr.getResponseHeader('x-hidden')) + ':' + xhr.getAllResponseHeaders().includes('x-hidden'));
+                xhr.onerror = () => resolve('error:' + xhr.status);
+                xhr.send();
+              });
+              return (await send('{{other.Url("/private")}}')) + '|' + (await send('{{other.Url("/public")}}'));
+            })()
+            """);
+
+        seen.Should().Be("error:0|200:public:null:false");
+    }
+
+    [Test]
+    public async Task EventSourceIsHeldToTheSameCheck()
+    {
+        var (fixture, other) = await CreateAsync(server => server
+            .Map("/stream", _ => LoopbackResponse.Bytes("data: secret\n\n", "text/event-stream")));
+        await using var _ = fixture;
+        using var __ = other;
+
+        var seen = await Run(fixture, $$"""
+            new Promise(resolve => {
+              const source = new EventSource('{{other.Url("/stream")}}');
+              source.onmessage = e => { source.close(); resolve('read:' + e.data); };
+              source.onerror = () => { source.close(); resolve('error'); };
+            })
+            """);
+
+        seen.Should().Be("error");
+    }
+
+    [Test]
+    public async Task AHostRouteThatFulfilsIsNotCorsCheckedButIsStillFiltered()
+    {
+        var (fixture, other) = await CreateAsync(_ => { });
+        await using var _ = fixture;
+        using var __ = other;
+
+        await fixture.Page.RouteAsync(
+            uri => uri.Port == other.Port,
+            request => request.FulfillAsync(body: "from the host", contentType: "text/plain"));
+
+        (await Run(fixture, $$"""
+            fetch('{{other.Url("/mocked")}}').then(async r => r.type + '|' + await r.text())
+            """)).Should().Be("cors|from the host", "the host answering is not the other origin answering");
+    }
+}

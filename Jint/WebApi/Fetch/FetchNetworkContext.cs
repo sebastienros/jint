@@ -49,6 +49,9 @@ internal sealed class FetchNetworkContext
     /// </summary>
     internal bool EnforceForbiddenHeaders { get; private init; }
 
+    /// <summary><c>Options.WebApi.Fetch.EnforceCors</c>: whether a request leaving <see cref="Origin"/> is CORS-checked.</summary>
+    internal bool EnforceCors { get; private init; }
+
     /// <summary>
     /// What <c>credentials: "same-origin"</c> compares a hop against: the configured origin, or the base
     /// URL's when no origin was named, or nothing — in which case no same-origin request carries cookies.
@@ -71,6 +74,7 @@ internal sealed class FetchNetworkContext
             CookieJar = options.CookieJar,
             Observer = options.Observer,
             EnforceForbiddenHeaders = options.EnforceForbiddenHeaders,
+            EnforceCors = options.EnforceCors,
         };
     }
 

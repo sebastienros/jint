@@ -259,6 +259,18 @@ internal sealed class RequestConstructor : Constructor
         var headers = _realm.Intrinsics.Headers.CreateInstance(headerList);
         headers.List.Guard = HeadersGuard.Request;
 
+        // https://fetch.spec.whatwg.org/#dom-request step 30: a no-cors request can only be one a plain form or
+        // an <img> could have sent. Only where the host enforces CORS, because elsewhere no-cors means nothing.
+        if (string.Equals(mode, "no-cors", StringComparison.Ordinal) && network.EnforceCors)
+        {
+            if (!FetchCors.IsSafelistedMethod(method))
+            {
+                Throw.TypeError(_realm, $"Failed to construct 'Request': '{method}' is unsupported in no-cors mode.");
+            }
+
+            headers.List.Guard = HeadersGuard.RequestNoCors;
+        }
+
         var request = OrdinaryCreateFromConstructor(
             newTarget,
             static intrinsics => intrinsics.Request.PrototypeObject,

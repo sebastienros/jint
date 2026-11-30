@@ -126,7 +126,7 @@ internal static class BlobUrlFetch
     /// start greater than the end are each a network error rather than a whole-blob response.
     /// <c>xhr/blob-range.any.js</c> is seventeen rows of exactly those.
     /// </remarks>
-    private static bool TryParseSingleRange(string value, out long? rangeStart, out long? rangeEnd)
+    internal static bool TryParseSingleRange(string value, out long? rangeStart, out long? rangeEnd)
     {
         rangeStart = null;
         rangeEnd = null;

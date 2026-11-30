@@ -227,6 +227,11 @@ internal static class BrowserEngineFactory
         // host, because server-side they are exactly what a script needs; a page is where they belong.
         fetch.EnforceForbiddenHeaders = true;
 
+        // And it is held to the same-origin policy: a fetch, an XMLHttpRequest or an EventSource that leaves the
+        // document's origin is CORS-checked, preflighted where it must be, and read through the CORS or opaque
+        // filter. The document, its subresources and its modules are this package's own loads and are not.
+        fetch.EnforceCors = true;
+
         // The socket half of the same recorder. Two engine seams, one page-side consumer: a socket is not a
         // request, so it takes no entry in the log and only reaches the Network domain's own four events.
         fetch.WebSocketObserver = request.Requests.Sockets;
