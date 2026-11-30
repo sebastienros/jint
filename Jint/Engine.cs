@@ -2031,6 +2031,7 @@ public sealed partial class Engine : IDisposable
         // converter here would have cost every engine with one the whole shared cache.
         _interopResolutionProfile = new InteropResolutionProfile(
             Options.Interop.AllowGetType,
+            Options.Interop.AllowSystemReflection,
             Options.Interop.ObjectWrapperReportedFieldBindingFlags,
             Options.Interop.ObjectWrapperReportedPropertyBindingFlags,
             Options.Interop.ObjectWrapperReportedMethodBindingFlags,

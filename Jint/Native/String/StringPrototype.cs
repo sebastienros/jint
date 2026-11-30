@@ -2153,7 +2153,80 @@ internal sealed partial class StringPrototype : StringInstance
                 break;
         }
 
-        return str.Normalize(nf);
+        return NormalizeCodePoints(str, nf);
+    }
+
+    /// <summary>
+    /// Normalizes <paramref name="s"/> as the sequence of code points
+    /// https://tc39.es/ecma262/#sec-string.prototype.normalize reads it as, lone surrogates included.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="string.Normalize(NormalizationForm)"/> refuses a lone surrogate with an <see cref="ArgumentException"/>,
+    /// which used to escape the engine, and so does the noncharacter U+FFFE. Both are code points of canonical combining
+    /// class 0 with no decomposition that compose with nothing, so every form leaves them in place and nothing is
+    /// reordered or composed across them: normalizing each run between them on its own, keeping them in between, is
+    /// the whole answer.
+    /// </remarks>
+    internal static string NormalizeCodePoints(string s, NormalizationForm form)
+    {
+        if (!s.AsSpan().ContainsAnyInRange('\uD800', '\uDFFF') && s.IndexOf(NonCharacterFFFE) < 0)
+        {
+            return NormalizeRun(s, form);
+        }
+
+        var result = new StringBuilder(s.Length);
+        var runStart = 0;
+        for (var i = 0; i < s.Length; i++)
+        {
+            var c = s[i];
+            if (c != NonCharacterFFFE)
+            {
+                if (!char.IsSurrogate(c))
+                {
+                    continue;
+                }
+
+                if (char.IsHighSurrogate(c) && i + 1 < s.Length && char.IsLowSurrogate(s[i + 1]))
+                {
+                    i++;
+                    continue;
+                }
+            }
+
+            if (i > runStart)
+            {
+                result.Append(NormalizeRun(s.Substring(runStart, i - runStart), form));
+            }
+
+            result.Append(c);
+            runStart = i + 1;
+        }
+
+        if (runStart < s.Length)
+        {
+            result.Append(NormalizeRun(s.Substring(runStart), form));
+        }
+
+        return result.ToString();
+    }
+
+    /// <summary>U+FFFE, a noncharacter <see cref="string.Normalize(NormalizationForm)"/> refuses as it refuses a lone surrogate.</summary>
+    private const char NonCharacterFFFE = '\uFFFE';
+
+    /// <summary>
+    /// Normalizes one run that holds no lone surrogate and no U+FFFE, and returns it unchanged in the one case the
+    /// platform's normalizer still refuses it, so that no input a script can build reaches the host as a CLR exception.
+    /// </summary>
+    private static string NormalizeRun(string run, NormalizationForm form)
+    {
+        try
+        {
+            return run.Normalize(form);
+        }
+        catch (ArgumentException)
+        {
+            return run;
+        }
     }
 
     /// <summary>
