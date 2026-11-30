@@ -79,7 +79,9 @@ public sealed class HttpCacheTests
         await using var fixture = await LoopbackPage.CreateAsync(server => server.Map("/body", _ =>
         {
             Interlocked.Increment(ref requests);
-            return LoopbackResponse.Text("private").With("Cache-Control", "max-age=60");
+            // The pages are about:blank, an opaque origin every URL is cross-origin to, so the response has to
+            // pass the CORS check before either page may read it.
+            return LoopbackResponse.Text("private").With("Cache-Control", "max-age=60").With("Access-Control-Allow-Origin", "*");
         }), options => options.HttpCache.Storage = BrowserHttpCacheStorage.Memory);
         var second = await fixture.NewPageAsync();
         var script = $"fetch('{fixture.Url("/body")}').then(r => r.text())";
