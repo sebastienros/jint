@@ -216,6 +216,16 @@ public sealed class TypeResolver
             return false;
         }
 
+        // Type.GetTypeArray(object[]) answers the runtime type of each argument, which is GetType() by another
+        // name, so it is hidden whenever GetType() is.
+        if (!AllowGetType(engine)
+            && m is MethodInfo { IsStatic: true, DeclaringType: not null } typeArray
+            && typeArray.DeclaringType == typeof(Type)
+            && string.Equals(typeArray.Name, nameof(Type.GetTypeArray), StringComparison.Ordinal))
+        {
+            return false;
+        }
+
         // Defense in depth: with system reflection disabled, a reflection type must not expose the members that
         // invoke or instantiate through it, wherever it is resolved (a wrapped Type, a TypeReference, or the
         // .NET Framework COM mirror interfaces _Type/_MethodBase/...). The object converter refuses reflection
@@ -231,10 +241,30 @@ public sealed class TypeResolver
     /// <summary>
     /// Whether <paramref name="m"/> is a member that invokes or instantiates through the reflection API -
     /// <see cref="Type.InvokeMember(string, BindingFlags, System.Reflection.Binder, object, object[])"/> chief
-    /// among them - and so must be hidden while <see cref="Options.InteropOptions.AllowSystemReflection"/> is off.
+    /// among them - or that hands out or resolves a runtime handle (<see cref="Type.TypeHandle"/>,
+    /// <see cref="Type.GetTypeFromHandle(RuntimeTypeHandle)"/>, ...), and so must be hidden while
+    /// <see cref="Options.InteropOptions.AllowSystemReflection"/> is off.
     /// </summary>
     private static bool IsReflectionInvocationMember(MemberInfo m)
     {
+        if (m is PropertyInfo)
+        {
+            // The runtime handles (RuntimeTypeHandle, RuntimeMethodHandle, RuntimeFieldHandle, ModuleHandle) are the
+            // reflection API by another name - one resolves to the next, and back to a Type or MethodBase - though
+            // they live in namespace System. The object converter refuses a handle value by type identity; this
+            // hides the members that hand one out, so they read as undefined rather than throw.
+            switch (m.Name)
+            {
+                case "TypeHandle":
+                case "MethodHandle":
+                case "FieldHandle":
+                case "ModuleHandle":
+                    return IsReflectionApiType(m.DeclaringType);
+                default:
+                    return false;
+            }
+        }
+
         if (m is not MethodInfo)
         {
             return false;
@@ -250,6 +280,19 @@ public sealed class TypeResolver
             case "SetValue":
             case "MakeGenericType":
             case "MakeGenericMethod":
+            // the handle-shaped members: the getters behind the properties above, the statics that produce or
+            // consume a handle, and the statics that resolve a type from a COM ProgID or CLSID, possibly remotely
+            case "get_TypeHandle":
+            case "get_MethodHandle":
+            case "get_FieldHandle":
+            case "get_ModuleHandle":
+            case "GetTypeHandle":
+            case "GetTypeFromHandle":
+            case "GetMethodFromHandle":
+            case "GetFieldFromHandle":
+            case "GetTypeFromProgID":
+            case "GetTypeFromCLSID":
+            case "ReflectionOnlyGetType":
                 return IsReflectionApiType(m.DeclaringType);
             default:
                 return false;
