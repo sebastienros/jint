@@ -9304,6 +9304,27 @@ interface that `System.Type` implements, and the .NET Framework `_Type`/`_Method
 
 Set `Interop.AllowSystemReflection = true` to expose the invocation surface again; nothing else changes, and a
 host that never projected a `Type` is unaffected.
+### 4.256 A projected object no longer resolves the nested types of its class, and a type reference inside an array or object crosses as a function
+
+Two ways a projected CLR object handed script more than the host projected are closed.
+
+**An instance no longer answers a nested type.** Reading `instance.Nested` on a wrapped CLR object, where
+`Nested` is a public nested type of the object's class, used to return a type reference to it - constructors and
+static members included - even with CLR access off. C# has no `instance.Nested` either, and every `List<T>` and
+`Dictionary<TKey, TValue>` declares a public `Enumerator`, so any projected collection was a type reference away.
+It now reads as `undefined`. A nested type is still reached through its declaring type's own type reference,
+`SomeType.Nested`, as before: export that with `TypeReference.CreateTypeReference` or reach it through
+`importNamespace`.
+
+**A type reference in an array or object crosses as the function it is.** A bare type reference passed to a CLR
+parameter of type `object` crosses as a host-callable delegate. One inside an array or an object, such as
+`host.Put([SomeType])`, used to cross as its `System.Type` instead, so any CLR member that stores an `object` and
+returns it, `Dictionary<string, object>.Add` among them, gave script a wrapped `System.Type`. It now crosses as
+the same delegate a bare one does.
+
+**What could break:** script that read a nested type through an instance, or a host that expected the
+`System.Type` inside an array or object script passed it. Take the type from its declaring type reference, or
+pass the type from the host side.
 
 ## 5. New in v5
 

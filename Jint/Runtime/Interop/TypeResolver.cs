@@ -1284,8 +1284,14 @@ public sealed class TypeResolver
         // this method's `type` parameter declares, so the requirement is stated exactly where it is read.
         // It deliberately stops at TypeReference.ReferenceType rather than reaching the public entry points;
         // InteropHelper.DefaultDynamicallyAccessedMemberTypes says what carrying it there would cost.
+        //
+        // Only the static lane resolves one: `SomeType.Nested` on a TypeReference the host exported or script
+        // discovered. The instance lane (no flags) never does, as C# has no `instance.Nested` either. Answering
+        // it there handed script a TypeReference to a type nobody exported, merely because a projected object's
+        // class declares it, and with CLR access off - every List<T> and Dictionary<,> declares an Enumerator.
         const BindingFlags NestedTypeBindingFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.Static;
-        var nestedType = type.GetNestedType(memberName, NestedTypeBindingFlags);
+        var isStaticLookup = bindingFlags is { } lookupFlags && (lookupFlags & BindingFlags.Static) != BindingFlags.Default;
+        var nestedType = isStaticLookup ? type.GetNestedType(memberName, NestedTypeBindingFlags) : null;
         if (nestedType != null && Filter(engine, type, nestedType))
         {
             var typeReference = TypeReference.CreateTypeReference(engine, nestedType);
