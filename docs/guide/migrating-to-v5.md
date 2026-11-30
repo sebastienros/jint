@@ -9340,6 +9340,87 @@ and past the script's own `try`/`catch`, on input any script can build.
 
 **What could break:** nothing that worked before; each of these inputs threw.
 
+### 4.258 A `Jint.Browser` page can no longer set a forbidden request header or read a `Set-Cookie` ([#4751](https://github.com/sebastienros/jint/pull/4751))
+
+A page's script, and its workers' scripts, are now held to the Fetch Standard's
+[forbidden request-header](https://fetch.spec.whatwg.org/#forbidden-request-header) and
+[forbidden response-header name](https://fetch.spec.whatwg.org/#forbidden-response-header-name) lists, as a
+browser's are. Before, a page could put `Host`, `Cookie`, `Origin`, `Referer`, `Content-Length`, a `Sec-` or
+`Proxy-` header and the rest of the list on the wire, and could read every `Set-Cookie` — an `HttpOnly` one
+included — through `response.headers`, `getSetCookie()`, `getResponseHeader` and `getAllResponseHeaders`.
+
+- `fetch`, `new Request(…)`, a request's `headers.append`/`set`/`delete` and `XMLHttpRequest.setRequestHeader`
+  silently drop a forbidden request header, as the standard's `request` guard does; the engine's own `Origin`,
+  `Referer` and `Cookie` are still sent.
+- A fetched response, an `XMLHttpRequest`'s response headers and `new Response(…, { headers })` never carry
+  `Set-Cookie` or `Set-Cookie2`. The context's cookie jar still stores them, the request log and the DevTools
+  `Network` domain still show them, and `HttpOnly` cookies are still sent.
+
+An engine that is not a `Jint.Browser` page is unchanged: core `fetch` and `XMLHttpRequest` run server-side,
+where those headers are exactly what a script needs, and enforce neither list.
+
+**What could break:** a page script that set one of those headers, or parsed `Set-Cookie` off a response. Set a
+request header from the host instead — a `Page.RouteAsync` handler or the DevTools `Fetch` domain — and read
+cookies through `BrowserContext.CookieJar`.
+
+### 4.259 A `Jint.Browser` page's cross-origin `fetch`, `XMLHttpRequest` and `EventSource` follow CORS ([#4753](https://github.com/sebastienros/jint/pull/4753))
+
+A request a page's script (or its worker's) makes to another origin is now held to the
+[CORS protocol](https://fetch.spec.whatwg.org/#http-cors-protocol). Before, the page read any origin's
+response whole, including a credentialed one that carried that origin's `HttpOnly` session.
+
+- A cross-origin request sends `Origin`, a `GET` included. It fails with `TypeError: Failed to fetch` (an
+  `XMLHttpRequest` fires `error`, an `EventSource` fires `error`) unless every response it reaches carries
+  `Access-Control-Allow-Origin` naming the page's origin — or `*` for a request without credentials — and,
+  for `credentials: "include"` / `withCredentials`, `Access-Control-Allow-Credentials: true`.
+- A request a simple form could not have sent — a method other than `GET`, `HEAD` or `POST`, or a header
+  outside the CORS safelist such as `Content-Type: application/json` — is preceded by an `OPTIONS`
+  preflight, and is never sent when the preflight's `Access-Control-Allow-Methods`/`-Headers` do not allow it.
+- What script reads of an allowed response is CORS-filtered: `response.type` is `"cors"`, and only the
+  safelisted headers and those `Access-Control-Expose-Headers` names are visible.
+- `mode: "no-cors"` keeps only safelisted headers and `GET`/`HEAD`/`POST`, and answers an opaque response
+  (`type: "opaque"`, status 0, no headers, no body).
+
+A module script - a page's `<script type=module>` or `import()`, and a worker's `import` - is a `cors`-mode
+fetch too, so a cross-origin one needs `Access-Control-Allow-Origin`.
+
+Same-origin requests, the document, its classic subresources, and any request a host answers
+through `Page.RouteAsync` or the DevTools `Fetch` domain are unchanged. An engine that is not a
+`Jint.Browser` page is unchanged: it has no origin, and reads every response whole.
+
+**What could break:** a page whose script reads another origin that does not send CORS headers. Make that
+origin send them, or have the host fetch it and answer the page through a `Page.RouteAsync` route.
+
+### 4.260 The DevTools endpoint refuses a request a web page sent: a foreign `Host`, an unlisted `Origin`, or `/json/new` without `PUT` ([#4752](https://github.com/sebastienros/jint/pull/4752))
+
+`DevToolsServer` — and so `jint-browser serve` and `Jint.Browser`'s CDP endpoint — served `/json`,
+`/json/list`, `/json/version`, `/json/new` and `/json/close` and accepted the WebSocket upgrade whatever the
+`Host` and `Origin` headers said. A web page open in the user's browser could therefore open a socket to the
+loopback port, which CORS does not cover, or reach the documents by DNS rebinding, and call
+`Runtime.evaluate` in the host process.
+
+Every request on the port now passes Chrome's remote-debugging checks first, and a refused one is answered
+`403 Forbidden` with a plain-text reason:
+
+| Header | Accepted | Refused |
+| --- | --- | --- |
+| `Host` | absent; an IP address (`127.0.0.1:9222`, `[::1]:9222`); `localhost`; the name `DevToolsServerOptions.Host` was set to; a name in the new `AllowedHostNames` | any other name, a repeated header |
+| `Origin` | absent; `devtools://devtools`, Chrome's bundled front end; a value in the new `AllowedOrigins`; anything when `AllowedOrigins` contains `*` | any other value, including `null` and an empty one; a repeated header |
+
+Puppeteer, Playwright, chromedp, PuppeteerSharp and `ClientWebSocket` send no `Origin` and connect to
+`127.0.0.1` or `localhost`, so they are unaffected. Both lists are empty by default and read when the server
+is constructed; a blank entry, or a host name with a port, throws `ArgumentException` there.
+
+`/json/new` answers only `PUT`, as Chrome's does since version 111: a `GET`, `POST` or any other method is
+`405 Method Not Allowed` with `Allow: PUT`, so a cross-site `<img>` or form cannot create a target.
+
+**What could break:** a client that runs in a web page, such as a DevTools front end served from a web
+origin, a client whose WebSocket library adds an `Origin` header of its own, and a client
+that reaches the server by a host name. Restore any of them with
+`options.AllowedOrigins.Add("<the origin the 403 names>")` or `options.AllowedHostNames.Add("jint-debug")`;
+`jint-browser serve` takes `--allow-origin` and `--allow-host`, each repeatable. A client that sent
+`GET /json/new` sends `PUT /json/new` instead.
+
 ### 4.261 A reflection value is refused with a catchable `TypeError`, and the runtime handles count as reflection ([#4754](https://github.com/sebastienros/jint/pull/4754))
 
 While `Interop.AllowSystemReflection` is off, which it is by default and under `ForUntrustedCode`, two things

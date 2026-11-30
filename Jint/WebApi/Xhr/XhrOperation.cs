@@ -468,6 +468,7 @@ internal sealed class XhrOperation : IDisposable
             SameOriginReference = network.SameOriginReference,
             CookieJar = network.CookieJar,
             UserAgent = options.UserAgent,
+            EnforceCors = network.EnforceCors,
         };
 
         // The first hop's policy check runs here, on the engine thread, so a refused URL never reaches a
@@ -648,6 +649,10 @@ internal sealed class XhrOperation : IDisposable
             // https://xhr.spec.whatwg.org/#dom-xmlhttprequest-withcredentials: the member selects the request's
             // credentials mode, and "same-origin" is what an XMLHttpRequest starts with.
             Credentials = _xhr.WithCredentials ? JsRequest.CredentialsInclude : JsRequest.CredentialsSameOrigin,
+
+            // https://xhr.spec.whatwg.org/#the-send()-method step 11: "use-CORS-preflight flag is set if this's
+            // upload listener flag is set". Read only when the transport enforces CORS.
+            UseCorsPreflight = _xhr.UploadListenerFlag,
             Referrer = network.Referrer,
             ReferrerPolicy = network.ReferrerPolicy,
             ResourceTiming = _resourceTiming,
@@ -694,6 +699,14 @@ internal sealed class XhrOperation : IDisposable
         // walks past — the debt FetchObservation.FinalResponse names, paid with the headers already collected
         // above rather than by reading them off the response a second time.
         Observe(observation, head, exchange);
+
+        // https://fetch.spec.whatwg.org/#concept-filtered-response-cors: a cross-origin response reaches script
+        // through the CORS filter, after the observer was told the whole list. An XMLHttpRequest is always in
+        // cors mode, so an opaque response cannot arise here.
+        if (exchange.Tainting == ResponseTainting.Cors)
+        {
+            FetchCors.FilterResponseHeaders(head.Headers.Entries, exchange.IncludeCredentials);
+        }
 
         if (!hasBody)
         {
