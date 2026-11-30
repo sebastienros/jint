@@ -9340,7 +9340,7 @@ and past the script's own `try`/`catch`, on input any script can build.
 
 **What could break:** nothing that worked before; each of these inputs threw.
 
-### 4.258 A `Jint.Browser` page can no longer set a forbidden request header or read a `Set-Cookie`
+### 4.258 A `Jint.Browser` page can no longer set a forbidden request header or read a `Set-Cookie` ([#4751](https://github.com/sebastienros/jint/pull/4751))
 
 A page's script, and its workers' scripts, are now held to the Fetch Standard's
 [forbidden request-header](https://fetch.spec.whatwg.org/#forbidden-request-header) and
