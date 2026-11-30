@@ -77,7 +77,7 @@ public sealed class NodeModuleLoaderOptions
 /// message.
 /// </para>
 /// <para>
-/// The restriction is a check on the canonical file system path - after the specifier's single
+/// The restriction is a lexical check on the normalized file system path - after the specifier's single
 /// percent-decoding and <see cref="Path.GetFullPath(string)"/> - against the base directory with its trailing
 /// separator, so <c>/base-evil</c> is not inside <c>/base</c>. It runs when a resolved file is handed out, again
 /// when that file is opened, and on every extension or index probe before the file system is asked whether the
@@ -117,7 +117,10 @@ public sealed class NodeModuleLoaderOptions
 /// </description></item>
 /// <item><description>
 /// <b>No <c>realpath</c>.</b> A resolved path is normalized but not resolved through symlinks, so a symlinked
-/// package keeps the identity it was reached by - and cannot be used to escape the base path either.
+/// package keeps the identity it was reached by. The base-path check is therefore lexical too: a symbolic link
+/// or reparse point <em>inside</em> the base path is followed when the file is read, wherever it points, as a
+/// pnpm or workspace layout needs. A host that must not read outside the base path must not let a link inside
+/// it point out.
 /// </description></item>
 /// <item><description>
 /// <b>Nothing is cached.</b> Every resolution reads the <c>package.json</c> files it needs from disk, so a
@@ -251,6 +254,9 @@ public sealed class NodeStyleModuleLoader : ModuleLoader
             }
 
             RejectEncodedSeparators(in context);
+
+            // A decoded %00 is in LocalPath, and Path.GetFullPath would throw ArgumentException for it.
+            RejectInvalidPathCharacters(absolute.LocalPath, in context);
             return ResolveFileSpecifier(absolute.LocalPath, in context);
         }
 
@@ -412,9 +418,11 @@ public sealed class NodeStyleModuleLoader : ModuleLoader
         }
 
         // Step 6.
-        if (packageName.Length == 0 || packageName[0] == '.' || packageName.Contains('\\') || packageName.Contains('%'))
+        // A ':' too, which Node never reaches here - 'D:pkg' parses as a URL with scheme 'd:' - and which on
+        // Windows would make the name drive-relative, so that Path.Combine drops the node_modules directory.
+        if (packageName.Length == 0 || packageName[0] == '.' || packageName.Contains('\\') || packageName.Contains('%') || packageName.Contains(':'))
         {
-            Throw.ModuleResolutionException("Invalid Module Specifier: a package name must not be empty, start with '.', or contain '\\' or '%'", specifier, context.ReferencingModuleLocation);
+            Throw.ModuleResolutionException("Invalid Module Specifier: a package name must not be empty, start with '.', or contain '\\', '%' or ':'", specifier, context.ReferencingModuleLocation);
         }
 
         RejectInvalidPathCharacters(specifier, in context);
@@ -967,8 +975,10 @@ public sealed class NodeStyleModuleLoader : ModuleLoader
     /// </remarks>
     private static Uri? CreateFileUri(string fullPath)
     {
-        var uri = new Uri(fullPath);
-        if (string.Equals(uri.LocalPath, fullPath, StringComparison.Ordinal))
+        // TryCreate, not the constructor: an extended-length \\?\ path, for one, is not a uri at all, and a
+        // UriFormatException escaping Resolve would reach the host as something other than a refusal.
+        if (Uri.TryCreate(fullPath, UriKind.Absolute, out var uri)
+            && string.Equals(uri.LocalPath, fullPath, StringComparison.Ordinal))
         {
             return uri;
         }

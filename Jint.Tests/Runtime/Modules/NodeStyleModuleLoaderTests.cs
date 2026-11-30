@@ -856,6 +856,52 @@ public class NodeStyleModuleLoaderTests
     }
 
     [Test]
+    public void RefusesAFileUrlWhoseDecodedPathHoldsANulAsAResolutionError()
+    {
+        using var tree = ContainmentTree();
+        var loader = new NodeStyleModuleLoader(tree.PathOf("app"));
+        var specifier = new Uri(tree.PathOf("app")).AbsoluteUri + "/a%00b.js";
+
+        // Path.GetFullPath throws ArgumentException for a NUL; the host must see a refusal instead.
+        Invoking(() => loader.Resolve(tree.PathOf("app/main.js"), new ModuleRequest(specifier, [])))
+            .Should().ThrowExactly<ModuleResolutionException>();
+    }
+
+    [TestCase("D:pkg")]
+    [TestCase("C:pkg/x.js")]
+    public void RefusesADriveQualifiedPackageName(string specifier)
+    {
+        // On Windows, Path.Combine(directory, "node_modules", "D:pkg") drops everything before the drive, so
+        // the name would be looked up against another drive's current directory.
+        using var tree = ContainmentTree();
+        var loader = new NodeStyleModuleLoader(tree.PathOf("app"));
+
+        Invoking(() => loader.Resolve(tree.PathOf("app/main.js"), new ModuleRequest(specifier, [])))
+            .Should().ThrowExactly<ModuleResolutionException>();
+    }
+
+    [Test]
+    public void AnExtendedLengthBasePathRefusesRatherThanThrowingAUriFormatException()
+    {
+        if (Path.DirectorySeparatorChar != '\\')
+        {
+            Assert.Ignore("\\\\?\\ paths exist only on Windows.");
+        }
+
+        using var tree = ContainmentTree();
+        var loader = new NodeStyleModuleLoader(@"\\?\" + tree.PathOf("app"));
+
+        // Either resolves or is refused; what it must not do is throw something other than a refusal.
+        try
+        {
+            loader.Resolve(null, new ModuleRequest("./main.js", []));
+        }
+        catch (ModuleResolutionException)
+        {
+        }
+    }
+
+    [Test]
     public void RefusesARelativeSpecifierIntoASiblingThatSharesTheBasePathsPrefix()
     {
         using var tree = ContainmentTree();
