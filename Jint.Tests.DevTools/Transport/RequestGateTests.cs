@@ -129,6 +129,33 @@ public class RequestGateTests
         upgrade.Should().Be(101);
     }
 
+    [Test]
+    public async Task TheBundledFrontEndTheServerAdvertisesIsAcceptedWithNoConfiguration()
+    {
+        // Every devtoolsFrontendUrl the server hands out opens devtools://devtools/bundled/..., whose socket
+        // carries that origin; no web page or extension can send it.
+        await using var server = await StartedAsync();
+
+        var (upgrade, _) = await SendAsync(server, BrowserPath(server), Authority("127.0.0.1", server), "devtools://devtools", upgrade: true);
+        upgrade.Should().Be(101);
+    }
+
+    [Test]
+    public void TheListeningNameIsTheOneTheServerStartsWithNotTheOneItWasBuiltWith()
+    {
+        // The listener and the discovery documents read Host when the server starts, so the gate must accept
+        // the name they then advertise, even when it was set after construction. Driven on the gate itself:
+        // a name other than localhost would have to resolve on every machine the suite runs on.
+        var options = new DevToolsServerOptions();
+        var gate = new Jint.DevTools.Transport.RequestGate(options);
+        options.Host = "devbox.internal";
+
+        gate.Refusal(new Jint.DevTools.Transport.HttpRequestHead("GET", "/json/version", null) { Host = "DEVBOX.internal:9222" })
+            .Should().BeNull();
+        gate.Refusal(new Jint.DevTools.Transport.HttpRequestHead("GET", "/json/version", null) { Host = "other.internal:9222" })
+            .Should().NotBeNull();
+    }
+
     [TestCase("https://attacker.example")]
     [TestCase("http://127.0.0.1:9222")]
     [TestCase("null")]

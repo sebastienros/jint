@@ -35,13 +35,22 @@ namespace Jint.DevTools.Transport;
 internal sealed class RequestGate
 {
     private readonly HashSet<string> _hostNames = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _origins = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _origins = new(StringComparer.OrdinalIgnoreCase) { ChromeFrontEndOrigin };
     private readonly bool _anyOrigin;
+    private readonly DevToolsServerOptions _options;
+
+    /// <summary>
+    /// The origin of Chrome's bundled front end, the page every <c>devtoolsFrontendUrl</c> this server hands
+    /// out opens. It is always allowed: only Chrome's own front end runs at it, and neither a web page nor an
+    /// extension can send it, so refusing it would refuse the server's own directions and protect nothing.
+    /// </summary>
+    internal const string ChromeFrontEndOrigin = "devtools://devtools";
 
     /// <summary>Snapshots the two lists, which is what makes the options read once.</summary>
     /// <exception cref="ArgumentException">An entry is blank, or a host name carries a port or a path.</exception>
     internal RequestGate(DevToolsServerOptions options)
     {
+        _options = options;
         foreach (var name in options.AllowedHostNames)
         {
             if (string.IsNullOrWhiteSpace(name) || name.AsSpan().IndexOfAny(":/[]") >= 0)
@@ -52,14 +61,6 @@ internal sealed class RequestGate
             }
 
             _hostNames.Add(name.Trim());
-        }
-
-        // The name the listener was configured with is the one /json/version and /json/list put in every
-        // address they hand out; refusing it would refuse the server's own directions.
-        var listening = options.Host;
-        if (!string.IsNullOrWhiteSpace(listening) && !IPAddress.TryParse(listening, out _))
-        {
-            _hostNames.Add(listening.Trim());
         }
 
         foreach (var origin in options.AllowedOrigins)
@@ -124,7 +125,25 @@ internal sealed class RequestGate
 
         return IsDottedQuad(name)
             || string.Equals(name, "localhost", StringComparison.OrdinalIgnoreCase)
-            || _hostNames.Contains(name);
+            || _hostNames.Contains(name)
+            || IsListeningName(name);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="name"/> is the name <see cref="DevToolsServerOptions.Host"/> listens on, which
+    /// <c>/json/version</c> and <c>/json/list</c> put in every address they hand out; refusing it would refuse
+    /// the server's own directions.
+    /// </summary>
+    /// <remarks>
+    /// Read per request rather than snapshotted, because the listener and the discovery documents read
+    /// <see cref="DevToolsServerOptions.Host"/> when the server starts, not when it is constructed; a
+    /// snapshot would refuse a name set in between, which is the one the server then advertises.
+    /// </remarks>
+    private bool IsListeningName(string name)
+    {
+        var listening = _options.Host;
+        return !string.IsNullOrWhiteSpace(listening)
+            && string.Equals(name, listening.Trim(), StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

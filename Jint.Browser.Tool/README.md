@@ -121,7 +121,8 @@ A web page open in your own browser cannot open a socket to it or read its docum
 defeats DNS rebinding, and to one carrying an `Origin` header, which is what every page's WebSocket carries.
 Protocol clients send no
 `Origin` and need nothing. `--allow-origin <origin>` (repeatable, `*` for any) admits a client that runs in a
-page, such as a DevTools front end opened from a `devtoolsFrontendUrl`; `--allow-host <name>` (repeatable)
+page, such as a DevTools front end served from a web origin (Chrome's bundled `devtools://` front end needs
+no entry); `--allow-host <name>` (repeatable)
 admits a name clients reach the server by, such as a container's service name.
 
 `--animation-frame-interval` is how long after `requestAnimationFrame` a frame runs. Nothing is painted, so

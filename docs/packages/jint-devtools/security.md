@@ -35,8 +35,10 @@ WebSocket upgrade alike, and answers `403 Forbidden` before anything else is rea
 - **`Origin`.** A request carrying an `Origin` header is refused unless that origin is in `AllowedOrigins`,
   or `AllowedOrigins` contains `*`. Browsers send `Origin` on every WebSocket they open. A request with
   **no** `Origin` header is accepted: Puppeteer, Playwright, chromedp, PuppeteerSharp and .NET's
-  `ClientWebSocket` send none. A DevTools front end pasted into a browser tab from a `devtoolsFrontendUrl`
-  runs in a page, so it needs its origin — the one the `403` body names — in `AllowedOrigins`.
+  `ClientWebSocket` send none. Chrome's bundled front end — the `devtools://devtools/...` page a
+  `devtoolsFrontendUrl` opens — is always accepted, since no web page or extension can send its origin.
+  A front end served from anywhere else runs in an ordinary page, so it needs its origin — the one the
+  `403` body names — in `AllowedOrigins`.
 - **`PUT` for `/json/new`.** As in Chrome since version 111, `/json/new` answers only `PUT`; any other method
   is `405 Method Not Allowed`, so a cross-site `<img>`, form or no-cors `fetch` — which can send a `GET` or a
   simple `POST` with an IP-address `Host` and no `Origin` — cannot create a target.

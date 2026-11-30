@@ -265,7 +265,7 @@ Not oversights, and not to be added without a decision:
 listening name or one in `AllowedHostNames`, and to one whose `Origin` is not in `AllowedOrigins` — Chrome's
 remote-debugging checks, against a web page reaching the loopback endpoint by DNS rebinding or by a
 WebSocket, which CORS does not cover. It runs in `WebSocketServerTransport.ServeAsync` before the route, the
-upgrade and every document, `/json/new` and `/json/close` included. Two rules:
+upgrade and every document, `/json/new` and `/json/close` included. Three rules:
 
 - **A request with no `Origin` must stay accepted.** Every protocol client sends none; a browser always sends
   one. Refusing the absence fails Puppeteer, Playwright and chromedp, not an attacker.

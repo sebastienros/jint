@@ -62,9 +62,10 @@ public sealed class DevToolsServerOptions
     /// </para>
     /// <para>
     /// <b>A request with no <c>Origin</c> header is always accepted</b>: protocol clients — Puppeteer,
-    /// Playwright, chromedp, PuppeteerSharp, .NET's <c>ClientWebSocket</c> — send none. List an origin here
-    /// only for a client that runs in a web page, such as a DevTools front end opened from a
-    /// <c>devtoolsFrontendUrl</c>. Entries are compared without regard to case, in the serialized form a
+    /// Playwright, chromedp, PuppeteerSharp, .NET's <c>ClientWebSocket</c> — send none. Neither does
+    /// <c>devtools://devtools</c>, the origin of Chrome's bundled front end that a <c>devtoolsFrontendUrl</c>
+    /// opens, need listing: it is always accepted, since no web page or extension can send it. List an origin
+    /// here only for a client that runs in a web page. Entries are compared without regard to case, in the serialized form a
     /// browser sends (<c>https://example.com:8443</c>); <c>*</c> accepts every origin and is, for anything
     /// reachable from a browser, the absence of this check.
     /// </para>
