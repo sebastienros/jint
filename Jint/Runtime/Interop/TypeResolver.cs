@@ -954,8 +954,14 @@ public sealed class TypeResolver
             return true;
         }
 
-        // look for nested type
-        var nestedType = type.GetNestedType(memberName, bindingFlags ?? BindingFlags.Instance | BindingFlags.Public | BindingFlags.Static);
+        // Look for a nested type. Only the static lane resolves one: `SomeType.Nested` on a TypeReference the host
+        // exported or script discovered. The instance lane (no flags) never does, as C# has no `instance.Nested`
+        // either. Answering it there handed script a TypeReference to a type nobody exported, merely because a
+        // projected object's class declares it, and with CLR access off - every List<T> and Dictionary<,> declares
+        // an Enumerator.
+        var nestedType = bindingFlags is { } lookupFlags && (lookupFlags & BindingFlags.Static) != BindingFlags.Default
+            ? type.GetNestedType(memberName, lookupFlags)
+            : null;
         if (nestedType != null)
         {
             var typeReference = TypeReference.CreateTypeReference(engine, nestedType);
