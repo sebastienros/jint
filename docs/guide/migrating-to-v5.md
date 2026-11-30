@@ -9340,7 +9340,7 @@ and past the script's own `try`/`catch`, on input any script can build.
 
 **What could break:** nothing that worked before; each of these inputs threw.
 
-### 4.258 The DevTools endpoint refuses a request a web page sent: a foreign `Host`, an unlisted `Origin`, or `/json/new` without `PUT`
+### 4.260 The DevTools endpoint refuses a request a web page sent: a foreign `Host`, an unlisted `Origin`, or `/json/new` without `PUT` ([#4752](https://github.com/sebastienros/jint/pull/4752))
 
 `DevToolsServer` — and so `jint-browser serve` and `Jint.Browser`'s CDP endpoint — served `/json`,
 `/json/list`, `/json/version`, `/json/new` and `/json/close` and accepted the WebSocket upgrade whatever the
