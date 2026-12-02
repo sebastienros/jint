@@ -15,7 +15,7 @@
 # resolving here until somebody re-runs that.
 #
 verified: 2026-11-14
-anchors: 1376
+anchors: 1378
 absent: 2
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
@@ -102,6 +102,7 @@ ecma262 sec-arguments-exotic-objects
 ecma262 sec-arguments-exotic-objects-defineownproperty-p-desc
 ecma262 sec-arguments-exotic-objects-getownproperty-p
 ecma262 sec-arguments-exotic-objects-set-p-v-receiver
+ecma262 sec-array-exotic-objects-defineownproperty-p-desc
 ecma262 sec-array.from
 ecma262 sec-array.fromasync
 ecma262 sec-array.prototype.concat
@@ -833,6 +834,7 @@ ecma262 sec-tobigint
 ecma262 sec-tobigint64
 ecma262 sec-tobiguint64
 ecma262 sec-toboolean
+ecma262 sec-toclampedindex
 ecma262 sec-todatestring
 ecma262 sec-toindex
 ecma262 sec-toint16
