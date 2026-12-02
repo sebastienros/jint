@@ -5,10 +5,12 @@ namespace Jint.WebApi.Fetch;
 /// A response's type, https://fetch.spec.whatwg.org/#concept-response-type.
 /// </summary>
 /// <remarks>
-/// Three of the standard's six can arise here. <c>cors</c>, <c>opaque</c> and <c>opaqueredirect</c> are what a
-/// browser produces when a response crossed an origin boundary the page is not allowed to see through; Jint
-/// has no origin and enforces no same-origin policy — a host that wants one writes a
-/// <c>Options.FetchOptions.UrlFilter</c> — so no response is ever filtered and none of the three occurs.
+/// Five of the standard's six can arise here. <c>cors</c> and <c>opaque</c> are what a browser produces when a
+/// response crossed an origin boundary the page is not allowed to see through, and they occur only in an
+/// engine whose host enforces CORS — <c>Jint.Browser</c>, through the internal
+/// <c>Options.WebApi.Fetch.EnforceCors</c>. A default engine has no origin and enforces no same-origin policy —
+/// a host that wants one writes a <c>Options.FetchOptions.UrlFilter</c> — so its responses are never filtered.
+/// <c>opaqueredirect</c> never occurs: <c>redirect: "manual"</c> hands the redirect response itself to script.
 /// </remarks>
 internal enum ResponseType
 {
@@ -20,6 +22,12 @@ internal enum ResponseType
 
     /// <summary>A network error, https://fetch.spec.whatwg.org/#concept-network-error.</summary>
     Error,
+
+    /// <summary>https://fetch.spec.whatwg.org/#concept-filtered-response-cors.</summary>
+    Cors,
+
+    /// <summary>https://fetch.spec.whatwg.org/#concept-filtered-response-opaque.</summary>
+    Opaque,
 }
 
 /// <summary>

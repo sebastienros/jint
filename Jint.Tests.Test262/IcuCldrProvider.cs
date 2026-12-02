@@ -23,6 +23,31 @@ public sealed class IcuCldrProvider : ICldrProvider
     /// </summary>
     public static readonly IcuCldrProvider Instance = new();
 
+    /// <summary>
+    /// Runs ICU4N's static initialization once, on one thread, before any member below can reach it. ICU4N's
+    /// type initializers wait on each other in a cycle: <c>DotNetLocaleHelper</c>'s holds a lock while it waits
+    /// for <c>CultureInfoExtensions</c>' initializer, which waits for that lock. Two threads that reach them
+    /// first at the same moment therefore deadlock for good, and a parallel test262 run did, at no CPU and with
+    /// no output. Every path into ICU4N here goes through an instance, so this type's own initializer finishes
+    /// the work before any thread gets one; a host copying this provider gets the same protection.
+    /// </summary>
+    static IcuCldrProvider()
+    {
+        try
+        {
+            // The entry points the members below use: a culture, its numbering system, one by name, a bundle.
+            var culture = new UCultureInfo("en-US");
+            _ = NumberingSystem.GetInstance(culture);
+            _ = NumberingSystem.GetInstanceByName("latn");
+            _ = UResourceBundle.GetBundleInstance(ICUData.IcuBaseName, culture);
+        }
+        catch
+        {
+            // Every member already answers from the fallback provider when ICU4N fails; a failed warm-up
+            // leaves them to do so rather than making the provider unusable.
+        }
+    }
+
     private IcuCldrProvider()
     {
     }

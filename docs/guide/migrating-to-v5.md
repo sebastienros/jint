@@ -9285,6 +9285,172 @@ The other operand may be anything, so a host `operator +(T, double)`, `(string, 
 **What could break:** script that read a BigInt result's CLR members, or relied on `date1 - date2` being a `TimeSpan`.
 Expose a host method for that instead. Nothing changes for `AllowOperatorOverloading = false`.
 
+### 4.255 A projected `System.Type` no longer exposes its reflection-invocation members unless system reflection is enabled
+
+A host that exposes a `System.Type` to script - as a property, a field, a method return value, or
+`Engine.SetValue(name, (object) aType)` - still crosses it as a wrapped object, and its ordinary members
+(`Name`, `FullName`, `IsAbstract`, ...) read as before. What changed is that the members that *invoke or
+instantiate through reflection* - `Type.InvokeMember` chief among them, and `Invoke`, `CreateInstance`,
+`CreateDelegate`, `GetValue`/`SetValue`, `MakeGenericType`/`MakeGenericMethod` on a reflection type - are now
+hidden, reading as `undefined`, while `Interop.AllowSystemReflection` is off, which it is by default and under
+`ForUntrustedCode`.
+
+`Type.InvokeMember` returned its call's result directly, so unlike a returned `MethodInfo` or `Assembly` -
+which the engine already refused to cross while reflection was off - it never passed through that guard, and
+script holding any projected `Type` could invoke arbitrary CLR members by reflection (reading environment
+variables, calling static methods) regardless of `AllowGetType`, `AllowSystemReflection` or `ForUntrustedCode`.
+The hiding also covers the copies of these members script reaches them through: the `System.Reflection.IReflect`
+interface that `System.Type` implements, and the .NET Framework `_Type`/`_MethodBase` COM mirror interfaces.
+
+Set `Interop.AllowSystemReflection = true` to expose the invocation surface again; nothing else changes, and a
+host that never projected a `Type` is unaffected.
+### 4.256 A projected object no longer resolves the nested types of its class, and a type reference inside an array or object crosses as a function
+
+Two ways a projected CLR object handed script more than the host projected are closed.
+
+**An instance no longer answers a nested type.** Reading `instance.Nested` on a wrapped CLR object, where
+`Nested` is a public nested type of the object's class, used to return a type reference to it - constructors and
+static members included - even with CLR access off. C# has no `instance.Nested` either, and every `List<T>` and
+`Dictionary<TKey, TValue>` declares a public `Enumerator`, so any projected collection was a type reference away.
+It now reads as `undefined`. A nested type is still reached through its declaring type's own type reference,
+`SomeType.Nested`, as before: export that with `TypeReference.CreateTypeReference` or reach it through
+`importNamespace`.
+
+**A type reference in an array or object crosses as the function it is.** A bare type reference passed to a CLR
+parameter of type `object` crosses as a host-callable delegate. One inside an array or an object, such as
+`host.Put([SomeType])`, used to cross as its `System.Type` instead, so any CLR member that stores an `object` and
+returns it, `Dictionary<string, object>.Add` among them, gave script a wrapped `System.Type`. It now crosses as
+the same delegate a bare one does.
+
+**What could break:** script that read a nested type through an instance, or a host that expected the
+`System.Type` inside an array or object script passed it. Take the type from its declaring type reference, or
+pass the type from the host side.
+### 4.257 `normalize`, `localeCompare` and `Intl.Collator` accept a lone surrogate, and a Lithuanian upper-casing keeps a leading dot above
+
+Three string operations threw a raw CLR exception, which escaped `Evaluate` past a `catch (JavaScriptException)`
+and past the script's own `try`/`catch`, on input any script can build.
+
+- `String.prototype.normalize` normalizes the string as the code points the specification reads it as, so a lone
+  surrogate stays where it is and the runs on either side of it are normalized: `'\uD800'.normalize()` is
+  `'\uD800'`. It threw `ArgumentException`.
+- `String.prototype.localeCompare`, `Intl.Collator.prototype.compare` and a `sort` given that comparator normalize
+  the same way before comparing. They threw `ArgumentException` for a lone surrogate on either side.
+- `toLocaleUpperCase('lt')` keeps a U+0307 COMBINING DOT ABOVE that starts the string, since nothing soft-dotted
+  precedes it. It threw `IndexOutOfRangeException`.
+
+**What could break:** nothing that worked before; each of these inputs threw.
+
+### 4.258 A `Jint.Browser` page can no longer set a forbidden request header or read a `Set-Cookie` ([#4751](https://github.com/sebastienros/jint/pull/4751))
+
+A page's script, and its workers' scripts, are now held to the Fetch Standard's
+[forbidden request-header](https://fetch.spec.whatwg.org/#forbidden-request-header) and
+[forbidden response-header name](https://fetch.spec.whatwg.org/#forbidden-response-header-name) lists, as a
+browser's are. Before, a page could put `Host`, `Cookie`, `Origin`, `Referer`, `Content-Length`, a `Sec-` or
+`Proxy-` header and the rest of the list on the wire, and could read every `Set-Cookie` — an `HttpOnly` one
+included — through `response.headers`, `getSetCookie()`, `getResponseHeader` and `getAllResponseHeaders`.
+
+- `fetch`, `new Request(…)`, a request's `headers.append`/`set`/`delete` and `XMLHttpRequest.setRequestHeader`
+  silently drop a forbidden request header, as the standard's `request` guard does; the engine's own `Origin`,
+  `Referer` and `Cookie` are still sent.
+- A fetched response, an `XMLHttpRequest`'s response headers and `new Response(…, { headers })` never carry
+  `Set-Cookie` or `Set-Cookie2`. The context's cookie jar still stores them, the request log and the DevTools
+  `Network` domain still show them, and `HttpOnly` cookies are still sent.
+
+An engine that is not a `Jint.Browser` page is unchanged: core `fetch` and `XMLHttpRequest` run server-side,
+where those headers are exactly what a script needs, and enforce neither list.
+
+**What could break:** a page script that set one of those headers, or parsed `Set-Cookie` off a response. Set a
+request header from the host instead — a `Page.RouteAsync` handler or the DevTools `Fetch` domain — and read
+cookies through `BrowserContext.CookieJar`.
+
+### 4.259 A `Jint.Browser` page's cross-origin `fetch`, `XMLHttpRequest` and `EventSource` follow CORS ([#4753](https://github.com/sebastienros/jint/pull/4753))
+
+A request a page's script (or its worker's) makes to another origin is now held to the
+[CORS protocol](https://fetch.spec.whatwg.org/#http-cors-protocol). Before, the page read any origin's
+response whole, including a credentialed one that carried that origin's `HttpOnly` session.
+
+- A cross-origin request sends `Origin`, a `GET` included. It fails with `TypeError: Failed to fetch` (an
+  `XMLHttpRequest` fires `error`, an `EventSource` fires `error`) unless every response it reaches carries
+  `Access-Control-Allow-Origin` naming the page's origin — or `*` for a request without credentials — and,
+  for `credentials: "include"` / `withCredentials`, `Access-Control-Allow-Credentials: true`.
+- A request a simple form could not have sent — a method other than `GET`, `HEAD` or `POST`, or a header
+  outside the CORS safelist such as `Content-Type: application/json` — is preceded by an `OPTIONS`
+  preflight, and is never sent when the preflight's `Access-Control-Allow-Methods`/`-Headers` do not allow it.
+- What script reads of an allowed response is CORS-filtered: `response.type` is `"cors"`, and only the
+  safelisted headers and those `Access-Control-Expose-Headers` names are visible.
+- `mode: "no-cors"` keeps only safelisted headers and `GET`/`HEAD`/`POST`, and answers an opaque response
+  (`type: "opaque"`, status 0, no headers, no body).
+
+A module script - a page's `<script type=module>` or `import()`, and a worker's `import` - is a `cors`-mode
+fetch too, so a cross-origin one needs `Access-Control-Allow-Origin`.
+
+Same-origin requests, the document, its classic subresources, and any request a host answers
+through `Page.RouteAsync` or the DevTools `Fetch` domain are unchanged. An engine that is not a
+`Jint.Browser` page is unchanged: it has no origin, and reads every response whole.
+
+**What could break:** a page whose script reads another origin that does not send CORS headers. Make that
+origin send them, or have the host fetch it and answer the page through a `Page.RouteAsync` route.
+
+### 4.260 The DevTools endpoint refuses a request a web page sent: a foreign `Host`, an unlisted `Origin`, or `/json/new` without `PUT` ([#4752](https://github.com/sebastienros/jint/pull/4752))
+
+`DevToolsServer` — and so `jint-browser serve` and `Jint.Browser`'s CDP endpoint — served `/json`,
+`/json/list`, `/json/version`, `/json/new` and `/json/close` and accepted the WebSocket upgrade whatever the
+`Host` and `Origin` headers said. A web page open in the user's browser could therefore open a socket to the
+loopback port, which CORS does not cover, or reach the documents by DNS rebinding, and call
+`Runtime.evaluate` in the host process.
+
+Every request on the port now passes Chrome's remote-debugging checks first, and a refused one is answered
+`403 Forbidden` with a plain-text reason:
+
+| Header | Accepted | Refused |
+| --- | --- | --- |
+| `Host` | absent; an IP address (`127.0.0.1:9222`, `[::1]:9222`); `localhost`; the name `DevToolsServerOptions.Host` was set to; a name in the new `AllowedHostNames` | any other name, a repeated header |
+| `Origin` | absent; `devtools://devtools`, Chrome's bundled front end; a value in the new `AllowedOrigins`; anything when `AllowedOrigins` contains `*` | any other value, including `null` and an empty one; a repeated header |
+
+Puppeteer, Playwright, chromedp, PuppeteerSharp and `ClientWebSocket` send no `Origin` and connect to
+`127.0.0.1` or `localhost`, so they are unaffected. Both lists are empty by default and read when the server
+is constructed; a blank entry, or a host name with a port, throws `ArgumentException` there.
+
+`/json/new` answers only `PUT`, as Chrome's does since version 111: a `GET`, `POST` or any other method is
+`405 Method Not Allowed` with `Allow: PUT`, so a cross-site `<img>` or form cannot create a target.
+
+**What could break:** a client that runs in a web page, such as a DevTools front end served from a web
+origin, a client whose WebSocket library adds an `Origin` header of its own, and a client
+that reaches the server by a host name. Restore any of them with
+`options.AllowedOrigins.Add("<the origin the 403 names>")` or `options.AllowedHostNames.Add("jint-debug")`;
+`jint-browser serve` takes `--allow-origin` and `--allow-host`, each repeatable. A client that sent
+`GET /json/new` sends `PUT /json/new` instead.
+
+### 4.261 A reflection value is refused with a catchable `TypeError`, and the runtime handles count as reflection ([#4754](https://github.com/sebastienros/jint/pull/4754))
+
+While `Interop.AllowSystemReflection` is off, which it is by default and under `ForUntrustedCode`, two things
+change.
+
+**The refusal is a `TypeError`.** A value from a `System.Reflection` namespace - a `MethodInfo`, an `Assembly`,
+a `Module` - crossing into script, whether a host member returns it or the host passes it to `Engine.SetValue`
+or `JsValue.FromObject`, threw a raw `InvalidOperationException`, which escaped `Evaluate` past the script's own
+`try`/`catch` and past a host `catch (JavaScriptException)`. It is now a `TypeError` with the same message,
+`Cannot access System.Reflection namespace, check Engine's interop options`, which script can catch and which
+reaches the host as a `JavaScriptException` - out of `Engine.SetValue` and `JsValue.FromObject` too.
+
+**The runtime handles are refused the same way.** `RuntimeTypeHandle`, `RuntimeMethodHandle`,
+`RuntimeFieldHandle` and `ModuleHandle` live in namespace `System`, so they used to cross as wrapped objects,
+though each resolves to the next and back to a `Type`, a `MethodBase` or a `FieldInfo`. A value of one is now
+refused like a `MethodInfo`, and a projected `System.Type` (or a type reference to it) hides the members that
+hand one out or resolve one, reading as `undefined`: `TypeHandle`, `GetTypeHandle`, `GetTypeFromHandle`, and
+the COM lookups `GetTypeFromProgID` and `GetTypeFromCLSID`, and the .NET Framework `ReflectionOnlyGetType`,
+with the `get_` getter of each property; the matching `MethodHandle`, `FieldHandle`, `ModuleHandle`,
+`GetMethodFromHandle` and `GetFieldFromHandle` on the other reflection types are hidden as well.
+
+**`Type.GetTypeArray` follows `AllowGetType`.** It answers the runtime type of each object it is given, which is
+`GetType()` by another name, so while `Interop.AllowGetType` is off (the default) it reads as `undefined` on a
+projected `System.Type` and on a type reference to it, as `GetType` does.
+
+**What could break:** a host that caught `InvalidOperationException` for this refusal catches
+`JavaScriptException` instead; script that read a handle, or called one of those members, while reflection was
+off. Set `Interop.AllowSystemReflection = true` to restore both, and `Interop.AllowGetType = true` to restore
+`GetTypeArray`.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so

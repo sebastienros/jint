@@ -171,6 +171,7 @@ internal sealed class JsEventSource : JsEventTarget
             SameOriginReference = network.SameOriginReference,
             CookieJar = network.CookieJar,
             UserAgent = _options.UserAgent,
+            EnforceCors = network.EnforceCors,
         };
 
         // The first hop's check runs on the engine thread, so a refused URL never reaches a socket. Every

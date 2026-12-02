@@ -15,7 +15,7 @@
 # resolving here until somebody re-runs that.
 #
 verified: 2026-11-14
-anchors: 1375
+anchors: 1381
 absent: 2
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
@@ -102,6 +102,7 @@ ecma262 sec-arguments-exotic-objects
 ecma262 sec-arguments-exotic-objects-defineownproperty-p-desc
 ecma262 sec-arguments-exotic-objects-getownproperty-p
 ecma262 sec-arguments-exotic-objects-set-p-v-receiver
+ecma262 sec-array-exotic-objects-defineownproperty-p-desc
 ecma262 sec-array.from
 ecma262 sec-array.fromasync
 ecma262 sec-array.prototype.concat
@@ -537,6 +538,7 @@ ecma262 sec-numeric-types-bigint-leftShift
 ecma262 sec-numeric-types-bigint-signedRightShift
 ecma262 sec-numeric-types-number-exponentiate
 ecma262 sec-numeric-types-number-tostring
+ecma262 sec-numerictorawbytes
 ecma262 sec-object-environment-records
 ecma262 sec-object-environment-records-createimmutablebinding-n-s
 ecma262 sec-object-environment-records-getbindingvalue-n-s
@@ -689,6 +691,7 @@ ecma262 sec-regexpbuiltinexec
 ecma262 sec-regexpcreate
 ecma262 sec-regexpexec
 ecma262 sec-rejectpromise
+ecma262 sec-relational-operators-runtime-semantics-evaluation
 ecma262 sec-requireobjectcoercible
 ecma262 sec-resolve-private-identifier
 ecma262 sec-resolvebinding
@@ -792,6 +795,7 @@ ecma262 sec-string.prototype.includes
 ecma262 sec-string.prototype.indexof
 ecma262 sec-string.prototype.lastindexof
 ecma262 sec-string.prototype.localecompare
+ecma262 sec-string.prototype.normalize
 ecma262 sec-string.prototype.padend
 ecma262 sec-string.prototype.padstart
 ecma262 sec-string.prototype.repeat
@@ -832,9 +836,11 @@ ecma262 sec-tobigint
 ecma262 sec-tobigint64
 ecma262 sec-tobiguint64
 ecma262 sec-toboolean
+ecma262 sec-toclampedindex
 ecma262 sec-todatestring
 ecma262 sec-toindex
 ecma262 sec-toint16
+ecma262 sec-toint32
 ecma262 sec-toint8
 ecma262 sec-tointeger
 ecma262 sec-tointegerorinfinity

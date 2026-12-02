@@ -1735,6 +1735,8 @@ public sealed partial class ArrayPrototype : ArrayInstance
         var o = ArrayOperations.For(_realm, thisObject, forWrite: false);
         var len = o.GetLongLength();
 
+        // Step 3, k = ? ToClampedIndex(start, len) (https://tc39.es/ecma262/#sec-toclampedindex): start is
+        // converted once, and a non-negative start clamps the value already converted.
         var relativeStart = TypeConverter.ToInteger(start);
         ulong k;
         if (relativeStart < 0)
@@ -1743,7 +1745,7 @@ public sealed partial class ArrayPrototype : ArrayInstance
         }
         else
         {
-            k = (ulong) System.Math.Min(TypeConverter.ToInteger(start), len);
+            k = (ulong) System.Math.Min(relativeStart, len);
         }
 
         ulong final;
