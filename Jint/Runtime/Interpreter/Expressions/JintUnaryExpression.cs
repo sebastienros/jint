@@ -326,9 +326,10 @@ internal sealed class JintUnaryExpression : JintExpression
                 }
 
                 var bindings = (Environment) r.Base;
+                var bindingName = r.ReferencedName.ToString();
                 engine._referencePool.Return(r);
 
-                return bindings.DeleteBinding(r.ReferencedName.ToString()) ? JsBoolean.True : JsBoolean.False;
+                return bindings.DeleteBinding(bindingName) ? JsBoolean.True : JsBoolean.False;
 
             case Operator.Void:
                 _argument.GetValue(context);
