@@ -5214,7 +5214,9 @@ public sealed partial class Engine : IDisposable
                     {
                         if (declaration.IsConstantDeclaration)
                         {
-                            dictionary.CreateImmutableBinding(bn, strict);
+                            // A const is a strict binding in sloppy code too: CreateImmutableBinding(dn, true)
+                            // (https://tc39.es/ecma262/#sec-functiondeclarationinstantiation).
+                            dictionary.CreateImmutableBinding(bn, strict: true);
                         }
                         else
                         {
