@@ -44,20 +44,24 @@ internal sealed class WeakSetConstructor : Constructor
         {
             var adder = set.Get("add") as ICallable;
 
-            // check fast path
-            if (arg1 is JsArray array && ReferenceEquals(adder, _engine.Realm.Intrinsics.WeakSet.PrototypeObject.OriginalAddFunction))
+            // Read an array by index in place of its iterator while that is unobservable: the built-in adder and the
+            // built-in iterator. Each step makes the one
+            // %ArrayIteratorPrototype%.next would (https://tc39.es/ecma262/#sec-%arrayiteratorprototype%.next): the
+            // length read again, so a getter that grows or shrinks the array is seen, and a hole read as undefined,
+            // which the adder refuses (https://tc39.es/ecma262/#sec-weakset-iterable, sebastienros/jint#4761).
+            if (arg1 is JsArray { HasOriginalIterator: true } array
+                && ReferenceEquals(adder, _engine.Realm.Intrinsics.WeakSet.PrototypeObject.OriginalAddFunction))
             {
-                var index = 0;
-                foreach (var value in array)
+                for (uint index = 0; index < array.GetLength(); index++)
                 {
                     // Check constraints periodically so a huge source array cannot run uninterrupted.
                     if (index > 0 && index % Engine.ConstraintCheckInterval == 0)
                     {
                         _engine.Constraints.Check();
                     }
-                    index++;
 
-                    set.WeakSetAdd(value);
+                    array.TryGetValue(index, out var element);
+                    set.WeakSetAdd(element);
                 }
 
                 return set;

@@ -178,7 +178,9 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
     {
         if (CommonProperties.Length.Equals(property))
         {
-            return DefineLength(desc);
+            var defined = DefineLength(desc);
+            TrackReadOnlyLength();
+            return defined;
         }
 
         var isArrayIndex = IsArrayIndex(property, out var index);
@@ -397,9 +399,20 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         }
         else
         {
-            foreach (var entry in _sparse!)
+            var unordered = SparseKeysSortedIfUnordered();
+            if (unordered is null)
             {
-                properties.Add(JsString.Create(entry.Key));
+                foreach (var entry in _sparse!)
+                {
+                    properties.Add(JsString.Create(entry.Key));
+                }
+            }
+            else
+            {
+                foreach (var key in unordered)
+                {
+                    properties.Add(JsString.Create(key));
+                }
             }
         }
 
@@ -411,6 +424,42 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         properties.AddRange(base.GetOwnPropertyKeys(types));
 
         return properties;
+    }
+
+    /// <summary>
+    /// The sparse store's keys in ascending order, or <see langword="null"/> when the dictionary already
+    /// enumerates them that way. Every own-key route over an array lists its indices in ascending numeric
+    /// order (https://tc39.es/ecma262/#sec-ordinaryownpropertykeys step 2), but a dictionary hands keys back
+    /// in insertion order, and in no particular order once a removal has freed a slot for reuse. The common
+    /// case, indices written upwards, costs one comparison per key and allocates nothing.
+    /// </summary>
+    private uint[]? SparseKeysSortedIfUnordered()
+    {
+        var sparse = _sparse!;
+        var ascending = true;
+        var first = true;
+        uint previous = 0;
+        foreach (var key in sparse.Keys)
+        {
+            if (!first && key < previous)
+            {
+                ascending = false;
+                break;
+            }
+
+            first = false;
+            previous = key;
+        }
+
+        if (ascending)
+        {
+            return null;
+        }
+
+        var keys = new uint[sparse.Count];
+        sparse.Keys.CopyTo(keys, 0);
+        System.Array.Sort(keys);
+        return keys;
     }
 
     /// <summary>
@@ -802,6 +851,7 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         {
             _lengthDescriptor = desc;
             _lengthValue = null;
+            TrackReadOnlyLength();
         }
         else
         {
@@ -828,6 +878,31 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         else
         {
             _objectChangeFlags |= property.IsSymbol() ? ObjectChangeFlags.Symbol : ObjectChangeFlags.Property;
+        }
+    }
+
+    /// <summary>
+    /// Whether this array's <c>length</c> has been made non-writable, which the copy lanes that write elements
+    /// and grow the length as a side effect have to refuse (see <see cref="TrackReadOnlyLength"/>).
+    /// </summary>
+    internal bool HasReadOnlyLength => _lengthDescriptor is { Writable: false };
+
+    /// <summary>
+    /// A non-writable <c>length</c> makes every index at or past it a refusal: the array's
+    /// [[DefineOwnProperty]] returns false there (https://tc39.es/ecma262/#sec-array-exotic-objects-defineownproperty-p-desc
+    /// step 1.f), which [[Set]] reports and only strict code turns into a TypeError
+    /// (https://tc39.es/ecma262/#sec-putvalue). The fast element lanes — [[Set]]'s own, the interpreter's
+    /// dense write and append, <see cref="ArrayOperations"/>' writes, <c>push</c> — grow the length as a
+    /// side effect and never ask, so this takes the array off all of them at once, the way a non-default
+    /// element descriptor does: <see cref="CanUseFastAccess"/> already reads the flag, and a length that is
+    /// non-writable can never become writable again. Called only where length is defined or replaced,
+    /// so an array that keeps a writable length pays nothing for it.
+    /// </summary>
+    private void TrackReadOnlyLength()
+    {
+        if (_lengthDescriptor is { Writable: false })
+        {
+            _objectChangeFlags |= ObjectChangeFlags.NonDefaultDataDescriptorUsage;
         }
     }
 
@@ -1541,12 +1616,26 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         }
         else
         {
-            foreach (var entry in _sparse!)
+            var unordered = SparseKeysSortedIfUnordered();
+            if (unordered is null)
             {
-                var descriptor = entry.Value;
-                if (descriptor is not null)
+                foreach (var entry in _sparse!)
                 {
-                    yield return new IndexedEntry((int) entry.Key, descriptor.Value);
+                    var descriptor = entry.Value;
+                    if (descriptor is not null)
+                    {
+                        yield return new IndexedEntry((int) entry.Key, descriptor.Value);
+                    }
+                }
+            }
+            else
+            {
+                foreach (var key in unordered)
+                {
+                    if (_sparse!.TryGetValue(key, out var descriptor) && descriptor is not null)
+                    {
+                        yield return new IndexedEntry((int) key, descriptor.Value);
+                    }
                 }
             }
         }

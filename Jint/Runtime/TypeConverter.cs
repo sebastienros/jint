@@ -499,20 +499,9 @@ public static class TypeConverter
             }
         }
 
-        var number = ToNumber(o);
-        if (double.IsNaN(number) || number == 0 || double.IsInfinity(number))
-        {
-            return 0;
-        }
-
-        var intValue = Math.Floor(Math.Abs(number));
-        if (number < 0)
-        {
-            intValue *= -1;
-        }
-
-        var int16Bit = intValue % 65_536; // 2^16
-        return (ushort) int16Bit;
+        // The low 16 bits of ToInt32 (the value modulo 2^32) are the value modulo 2^16. A CLR (ushort) cast of
+        // the double itself is not: from .NET 11 it saturates, so -1 became 0 rather than 65535.
+        return (ushort) ToInt32(ToNumber(o));
     }
 
     /// <summary>
@@ -522,7 +511,7 @@ public static class TypeConverter
     {
         return o._type == InternalTypes.Integer
             ? (short) o.AsInteger()
-            : (short) (long) ToNumber(o);
+            : (short) ToInt32(ToNumber(o));
     }
 
     /// <summary>
@@ -532,7 +521,7 @@ public static class TypeConverter
     {
         return o._type == InternalTypes.Integer
             ? (sbyte) o.AsInteger()
-            : (sbyte) (long) ToNumber(o);
+            : (sbyte) ToInt32(ToNumber(o));
     }
 
     /// <summary>
@@ -542,7 +531,7 @@ public static class TypeConverter
     {
         return o._type == InternalTypes.Integer
             ? (byte) o.AsInteger()
-            : (byte) (long) ToNumber(o);
+            : (byte) ToInt32(ToNumber(o));
     }
 
     /// <summary>
@@ -810,7 +799,10 @@ public static class TypeConverter
     {
         if (value is JsNumber jsNumber)
         {
-            return jsNumber._value;
+            // A Number key stands for the String ToPropertyKey makes of it, and ToString(-0) is "0": only the
+            // String "-0" is the canonical numeric string for -0. Adding +0 maps -0 to +0 and leaves every
+            // other value, NaN included, as it is, without a branch.
+            return jsNumber._value + 0d;
         }
 
         if (value is JsString jsString)

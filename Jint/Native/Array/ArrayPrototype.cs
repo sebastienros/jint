@@ -1660,6 +1660,8 @@ public sealed partial class ArrayPrototype : ArrayInstance
         var o = ArrayOperations.For(_realm, thisObject, forWrite: false);
         var len = o.GetLongLength();
 
+        // Step 3, k = ? ToClampedIndex(start, len) (https://tc39.es/ecma262/#sec-toclampedindex): start is
+        // converted once, and a non-negative start clamps the value already converted.
         var relativeStart = TypeConverter.ToInteger(start);
         ulong k;
         if (relativeStart < 0)
@@ -1668,7 +1670,7 @@ public sealed partial class ArrayPrototype : ArrayInstance
         }
         else
         {
-            k = (ulong) System.Math.Min(TypeConverter.ToInteger(start), len);
+            k = (ulong) System.Math.Min(relativeStart, len);
         }
 
         ulong final;
@@ -1695,7 +1697,9 @@ public sealed partial class ArrayPrototype : ArrayInstance
         var a = _realm.Intrinsics.Array.ArraySpeciesCreate(TypeConverter.ToObject(_realm, thisObject), length);
         // A JsArray source caps len -- and so both k and final -- at 2^32-1, so the copy's uint
         // arguments are in range on this lane whatever the generic one above had to allow for.
-        if (thisObject is JsArray ai && a is JsArray a2)
+        // A species result whose length is non-writable refuses the copy's writes (CreateDataPropertyOrThrow throws
+        // there), so it takes the generic lane below.
+        if (thisObject is JsArray ai && a is JsArray { HasReadOnlyLength: false } a2)
         {
             a2.CopyValues(ai, (uint) k, 0, (uint) length);
         }

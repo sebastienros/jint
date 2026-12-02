@@ -960,24 +960,11 @@ internal sealed partial class AtomicsInstance : BuiltinShapeObject
         };
     }
 
-    // ECMAScript-compliant double-to-integer conversions
-    private static int DoubleToInt32(double d)
-    {
-        if (d >= -(double) int.MinValue && d <= int.MaxValue)
-        {
-            return (int) d;
-        }
-        return TypeConverter.DoubleToInt32Slow(d);
-    }
+    // ECMAScript-compliant double-to-integer conversions: the Table 71 operations NumericToRawBytes applies
+    // (https://tc39.es/ecma262/#sec-numerictorawbytes), each the truncated value modulo 2^N.
+    private static int DoubleToInt32(double d) => TypeConverter.ToInt32(d);
 
-    private static uint DoubleToUint32(double d)
-    {
-        if (d is >= 0.0 and <= uint.MaxValue)
-        {
-            return (uint) d;
-        }
-        return (uint) TypeConverter.DoubleToInt32Slow(d);
-    }
+    private static uint DoubleToUint32(double d) => TypeConverter.ToUint32(d);
 
     private static short DoubleToInt16(double d)
     {
