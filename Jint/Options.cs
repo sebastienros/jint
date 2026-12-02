@@ -348,8 +348,11 @@ public class Options
         public bool AllowGetType { get; set; }
 
         /// <summary>
-        /// Whether Jint should allow wrapping objects from System.Reflection namespace.
-        /// Defaults to false.
+        /// Whether Jint should allow wrapping objects from System.Reflection namespace, and the runtime handles
+        /// (<see cref="RuntimeTypeHandle"/>, <see cref="RuntimeMethodHandle"/>, <see cref="RuntimeFieldHandle"/>,
+        /// <see cref="ModuleHandle"/>) that resolve to them. Defaults to false, and then a projected <see cref="Type"/>
+        /// also hides the members that invoke through reflection or hand out a handle, and a refused value is a
+        /// <c>TypeError</c> script can catch.
         /// </summary>
         public bool AllowSystemReflection { get; set; }
 
