@@ -145,11 +145,11 @@ internal static class DefaultObjectConverter
 
             var t = value.GetType();
 
-            if (!engine.Options.Interop.AllowSystemReflection
-                && t.Namespace?.StartsWith("System.Reflection", StringComparison.Ordinal) == true)
+            if (!engine.Options.Interop.AllowSystemReflection && IsReflectionValueType(t))
             {
+                // a TypeError, so script's own try/catch and a host's catch (JavaScriptException) both see it
                 const string Message = "Cannot access System.Reflection namespace, check Engine's interop options";
-                Throw.InvalidOperationException(Message);
+                Throw.TypeError(engine.Realm, Message);
             }
 
             // NOTE: enums never reach this point. Every enum is an IConvertible whose GetTypeCode()
@@ -215,6 +215,24 @@ internal static class DefaultObjectConverter
         }
 
         return result is not null;
+    }
+
+    /// <summary>
+    /// Whether a value of runtime type <paramref name="t"/> is part of the reflection API, and so may not cross into
+    /// script while <see cref="Options.InteropOptions.AllowSystemReflection"/> is off: anything in a
+    /// <c>System.Reflection</c> namespace, and the runtime handles, which live in <c>System</c> yet resolve to and
+    /// from <see cref="System.Reflection.MethodBase"/>, <see cref="System.Reflection.FieldInfo"/> and
+    /// <see cref="System.Reflection.Module"/>. <see cref="RuntimeArgumentHandle"/> is not listed: it is
+    /// byref-like on every runtime, so no value of it is ever boxed into here.
+    /// </summary>
+    private static bool IsReflectionValueType(Type t)
+    {
+        // identity compares, which the JIT folds to pointer tests, ahead of the namespace string test
+        return t == typeof(RuntimeTypeHandle)
+               || t == typeof(RuntimeMethodHandle)
+               || t == typeof(RuntimeFieldHandle)
+               || t == typeof(ModuleHandle)
+               || t.Namespace?.StartsWith("System.Reflection", StringComparison.Ordinal) == true;
     }
 
 #if NET8_0_OR_GREATER
