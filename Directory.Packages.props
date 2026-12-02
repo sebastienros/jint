@@ -27,9 +27,10 @@
          whatever SDK builds this repository, and a compiler refuses an analyzer built against a newer
          Microsoft.CodeAnalysis than its own: CS9057, which TreatWarningsAsErrors turns into a failed build.
          So a bump past the floor's compiler silently raises the SDK floor; move it by hand, and only
-         ever up to the version the floor SDK band itself ships.
-         Microsoft.CodeAnalysis.Analyzers is not frozen: it is built against an old Roslyn on purpose,
-         and 5.9.0 loads on the 5.0 compiler. -->
+         ever up to the version the floor SDK band itself ships. Dependabot's grouped updates have bumped
+         it despite that ignore (#4741, #4750), so check any Dependabot PR that touches it against this rule.
+         Microsoft.CodeAnalysis.Analyzers is not frozen: it is built against an old Roslyn on purpose
+         (5.12.0 references 4.12), far below the floor's compiler. -->
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" PrivateAssets="all" />
     <PackageVersion Include="Verify.SourceGenerators" Version="2.5.0" />
     <PackageVersion Include="Verify.NUnit" Version="33.7.3" />
@@ -41,10 +42,10 @@
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.14" />
     <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.0.1" />
     <!--
-      The second automation client, and the version tools/devtools-protocol/handshakes/playwright-dotnet.json
-      was recorded with, so what it sends in Jint.Tests.Browser is what that file says it sends. The package
-      carries its own driver, node runtime included, so ConnectOverCDPAsync needs no `playwright install` and
-      downloads no browser.
+      The second automation client. Jint.Tests.Browser drives this version against Jint.Browser, which is
+      what tests a bump; tools/devtools-protocol/handshakes/playwright-dotnet.json records what 1.62.0 sent,
+      and tools/cdp-histogram records it again. The package carries its own driver, node runtime included, so
+      ConnectOverCDPAsync needs no `playwright install` and downloads no browser.
     -->
     <PackageVersion Include="Microsoft.Playwright" Version="1.65.1" />
     <!-- The official Model Context Protocol C# SDK, which Jint.Browser.Mcp is a server on. The metapackage
@@ -76,12 +77,7 @@
          polish: without it `init`, `record`, `required` and the nullable/trimming attributes do not
          compile on net472/netstandard2.0. Global because the test projects need it too: the
          [ModuleInitializer] in Jint.Tests/HostContractVerificationSwitch.cs is what arms host-contract
-         verification early enough on the net472 leg.
-
-         Keep the SDK floor in global.json at 10.0.100 or later. PolySharp 1.16.0 emits its types with
-         [Microsoft.CodeAnalysis.Embedded], which Roslyn only accepts from 4.14 onwards; on an older
-         compiler it fails with CS8336, and Jint.SourceGenerators (netstandard2.0 + IsRoslynComponent
-         + Microsoft.CodeAnalysis.CSharp) is exactly the shape that trips it. -->
+         verification early enough on the net472 leg. -->
     <GlobalPackageReference Include="PolySharp" Version="1.17.1" />
   </ItemGroup>
 </Project>
