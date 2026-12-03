@@ -413,9 +413,7 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
                 {
                     // Get(O, k) with the array as the receiver, which is what a getter or a Proxy trap on the
                     // prototype chain is told.
-                    // 4.x has no ArrayInstance.GetElement and its Get(uint) hands the prototype itself as the
-                    // receiver, so go through Get(property, receiver) with the array; pristine chains read undefined.
-                    value = _target.CanUseFastAccess ? JsValue.Undefined : _target.Get(JsString.Create(i));
+                    value = _target.GetElement(i);
                 }
 
                 if ((value.Type & elementTypes) == Types.Empty)

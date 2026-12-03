@@ -84,12 +84,14 @@ internal sealed partial class ArrayIteratorPrototype : IteratorPrototype
             if (!_closed && position < _array.GetLength())
             {
                 // https://tc39.es/ecma262/#sec-%arrayiteratorprototype%.next step 11: the index is claimed before the
-                // element is read, so a getter that calls next on this iterator takes the following index, and this
-                // step still answers the one it read
+                // element is read, so a getter a hole reads through that calls next on this iterator takes the
+                // following index, and this step still answers the one it read
                 _position = position + 1;
 
-                _array.TryGetValue(position, out var value);
-                nextItem = _kind switch
+                // a keys step reads no element (step 13): only the value and entry kinds Get the index
+                var kind = _kind;
+                var value = kind == ArrayIteratorType.Key ? Undefined : _array.GetElement(position);
+                nextItem = kind switch
                 {
                     ArrayIteratorType.Key => IteratorResult.CreateValueIteratorPosition(_engine, JsNumber.Create(position)),
                     ArrayIteratorType.Value => IteratorResult.CreateValueIteratorPosition(_engine, value),
@@ -106,8 +108,9 @@ internal sealed partial class ArrayIteratorPrototype : IteratorPrototype
 
         // for-of over a value-kind array iterator only needs the element, never the per-step
         // IteratorResult object TryIteratorStep allocates. Mirror that method exactly (live length
-        // read each step, the index claimed before the element is read, same done/closed transition, TryGetValue
-        // leaves holes as undefined) but hand the value back directly. Key/Entry kinds keep the wrapping path via base.
+        // read each step, the index claimed before the element is read, same done/closed transition, GetElement
+        // reads a hole through the prototype chain) but hand the value back directly. Key/Entry kinds keep the
+        // wrapping path via base.
         internal override bool TryStepValue([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out JsValue? value)
         {
             if (_kind == ArrayIteratorType.Value)
@@ -116,8 +119,7 @@ internal sealed partial class ArrayIteratorPrototype : IteratorPrototype
                 if (!_closed && position < _array.GetLength())
                 {
                     _position = position + 1;
-                    _array.TryGetValue(position, out var stepped);
-                    value = stepped;
+                    value = _array.GetElement(position);
                     return true;
                 }
 
