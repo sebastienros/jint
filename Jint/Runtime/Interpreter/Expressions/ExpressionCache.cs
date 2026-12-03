@@ -226,9 +226,9 @@ internal sealed class ExpressionCache
                     return i;
                 }
 
-                // Walk an array by index while its @@iterator is the built-in. The check makes GetIterator's one
-                // @@iterator read, and when it cannot walk, GetIterator takes what that read found instead of reading
-                // again (sebastienros/jint#4426).
+                // Walk an array by index while its @@iterator and the `next` of the iterator that answers are both the
+                // built-ins (sebastienros/jint#4418). The check makes GetIterator's one @@iterator read, and when it
+                // cannot walk, GetIterator takes what that read found instead of reading again (sebastienros/jint#4426).
                 JsValue? iteratorMethod = null;
                 if (argument is JsArray ai && ai.HasOriginalIterator(out iteratorMethod))
                 {

@@ -44,18 +44,16 @@ internal sealed class WeakSetConstructor : Constructor
         {
             var adder = set.Get("add") as ICallable;
 
-            // Read an array by index in place of its iterator while that is unobservable: the built-in adder and the
-            // built-in iterator. Each step makes the one
+            // Read an array by index in place of its iterator while that is unobservable: the built-in adder, the
+            // built-in iterator, and no `return` for a throwing adder's IteratorClose to call. Each step makes the one
             // %ArrayIteratorPrototype%.next would (https://tc39.es/ecma262/#sec-%arrayiteratorprototype%.next): the
             // length read again, so a getter that grows or shrinks the array is seen, and a hole read as undefined,
             // which the adder refuses (https://tc39.es/ecma262/#sec-weakset-iterable, sebastienros/jint#4761).
-            // The adder is asked first, so a non-callable one throws before anything reads @@iterator, and the check
-            // makes GetIterator's one @@iterator read, which GetIterator takes when the check fails
-            // (sebastienros/jint#4426).
             JsValue? iteratorMethod = null;
             if (arg1 is JsArray array
                 && ReferenceEquals(adder, _engine.Realm.Intrinsics.WeakSet.PrototypeObject.OriginalAddFunction)
-                && array.HasOriginalIterator(out iteratorMethod))
+                && array.HasOriginalIterator(out iteratorMethod)
+                && (!_engine._builtinIteratorChainMayHaveReturn || array.OriginalIteratorInheritsNoReturnMethod))
             {
                 for (uint index = 0; index < array.GetLength(); index++)
                 {
@@ -65,8 +63,7 @@ internal sealed class WeakSetConstructor : Constructor
                         _engine.Constraints.Check();
                     }
 
-                    array.TryGetValue(index, out var element);
-                    set.WeakSetAdd(element);
+                    set.WeakSetAdd(array.GetElement(index));
                 }
 
                 return set;

@@ -286,10 +286,15 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
             Throw.TypeError(_functionObject._realm, "Destructed parameter is null");
         }
 
-        // Read by index in place of the array's iterator while that is unobservable. The check makes GetIterator's one
-        // @@iterator read, and GetIterator takes what it found when the check fails (sebastienros/jint#4426).
+        // Read by index in place of the array's iterator while that is unobservable: the iterator is the original one, and
+        // it would have no `return` for the pattern's IteratorClose to call (sebastienros/jint#4406). The first check
+        // makes GetIterator's one @@iterator read; the second is asked after it, since a getter can add a `return`, and
+        // GetIterator then takes what the read found (sebastienros/jint#4426). Until a script touches a built-in
+        // iterator chain, one load of the engine's flag answers the second question.
         JsValue? iteratorMethod = null;
-        if (argument is JsArray array && array.HasOriginalIterator(out iteratorMethod))
+        if (argument is JsArray array
+            && array.HasOriginalIterator(out iteratorMethod)
+            && (!_engine._builtinIteratorChainMayHaveReturn || array.OriginalIteratorInheritsNoReturnMethod))
         {
             BindArrayPatternFromArray(context, initiallyEmpty, arrayPattern, array);
             return;

@@ -30,11 +30,6 @@ namespace Jint.Tests.Runtime;
 /// <remarks>
 /// Every case builds its own <see cref="Engine"/> and the fixture holds no mutable state; the harness is parsed once
 /// and shared by all of them, which a <see cref="Prepared{T}"/> allows.
-/// <para>
-/// On 4.x the index lanes check only <c>@@iterator</c>, not <c>next</c> (sebastienros/jint#4418) nor <c>return</c>
-/// (sebastienros/jint#4406), so the rows whose answer depends on those checks are left out; see
-/// <see cref="DependsOnChecksThisBranchLacks"/>.
-/// </para>
 /// </remarks>
 public class ArrayLaneIteratorReadTests
 {
@@ -211,26 +206,6 @@ public class ArrayLaneIteratorReadTests
         };
     }
 
-    // The lanes that take GetIterator on 4.x, for an array; every other lane reads an array by index.
-    private static readonly HashSet<string> GetIteratorLanes = new(StringComparer.Ordinal) { "forOf", "arrayFrom", "setConstructor", "yieldStar", "promiseAll" };
-
-    // The lanes that read a host ArrayLikeObject by index on 4.x: the declaration and assignment patterns. The spreads
-    // and the parameter lane read only a JsArray by index.
-    private static readonly HashSet<string> HostIndexLanes = new(StringComparer.Ordinal) { "varPattern", "assignment", "constRest", "elision", "catchParameter" };
-
-    /// <summary>
-    /// The rows 4.x cannot answer as Node does whatever it does with the read, so left out. "replacingNext" needs an index
-    /// lane to check %ArrayIteratorPrototype%.next (sebastienros/jint#4418, main only). "addingReturn" needs a pattern to
-    /// call a <c>return</c> added to %ArrayIteratorPrototype% (sebastienros/jint#4406, main only), which 4.x calls on no
-    /// lane, the GetIterator one included, getter or not.
-    /// </summary>
-    private static bool DependsOnChecksThisBranchLacks(string lane, string answers, bool host) => answers switch
-    {
-        "replacingNext" => host ? HostIndexLanes.Contains(lane) : !GetIteratorLanes.Contains(lane),
-        "addingReturn" => Lanes[lane].Closes > 0,
-        _ => false,
-    };
-
     private static readonly string[] Answers =
     [
         "values",
@@ -255,11 +230,6 @@ public class ArrayLaneIteratorReadTests
             {
                 foreach (var answers in Answers)
                 {
-                    if (DependsOnChecksThisBranchLacks(lane, answers, host: false))
-                    {
-                        continue;
-                    }
-
                     foreach (var setting in new[] { "own cold", "own warm", "proto cold", "proto warm" })
                     {
                         rows.Add(lane, answers, setting, Expected(lane, answers));
@@ -282,11 +252,6 @@ public class ArrayLaneIteratorReadTests
             {
                 foreach (var answers in new[] { "values", "replaced", "valuesThenReplaced", "replacedThenValues", "replacingNext", "addingReturn" })
                 {
-                    if (DependsOnChecksThisBranchLacks(lane, answers, host: true))
-                    {
-                        continue;
-                    }
-
                     rows.Add(lane, answers, Expected(lane, answers));
                 }
             }
@@ -370,8 +335,7 @@ public class ArrayLaneIteratorReadTests
     /// <summary>
     /// The WeakSet constructor's array lane (https://tc39.es/ecma262/#sec-weakset-iterable) reads by index only with the
     /// built-in adder, which the constructor reads and checks before GetIterator, so a non-callable adder throws before
-    /// any read of <c>@@iterator</c>, and a replaced iterator is read once and called. Not in main's suite: the lane is
-    /// adapted here.
+    /// any read of <c>@@iterator</c>, and a replaced iterator is read once and called. Not in main's suite.
     /// </summary>
     [Theory]
     [InlineData("", "1/1")]

@@ -383,12 +383,19 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         }
         else if (_iterationKind == IterationKind.AsyncIterate)
         {
-            // For await-of uses async iteration
-            result = exprValue as IteratorInstance ?? exprValue.GetIterator(engine.Realm, Native.Generator.GeneratorKind.Async);
+            // GetIterator(obj, async), https://tc39.es/ecma262/#sec-getiterator: a built-in iterator object
+            // (arr.values(), map.entries(), ...) has no @@asyncIterator, so step 1.b wraps the sync iterator
+            // its @@iterator hands back in CreateAsyncFromSyncIterator, whose next() and return() each await.
+            // Adopting the built-in iterator as the record, as the sync kind below once did, skipped both awaits
+            // (sebastienros/jint#4392).
+            result = exprValue.GetIterator(engine.Realm, Native.Generator.GeneratorKind.Async);
         }
         else
         {
-            result = exprValue as IteratorInstance ?? exprValue.GetIterator(engine.Realm);
+            // GetIterator(obj, sync) for every operand. A built-in iterator object used to be adopted as the record
+            // directly, which ignored any @@iterator or `next` but the built-in ones (sebastienros/jint#4405); its
+            // TryGetIterator now answers that same record, without a property read, whenever both are built-in.
+            result = exprValue.GetIterator(engine.Realm);
         }
 
         return true;
@@ -578,15 +585,10 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                         }
                         else
                         {
-                            // Call next() on the iterator - for async iterators this returns a Promise
-                            var nextMethod = iteratorRecord.Instance.Get(CommonProperties.Next) as ICallable;
-                            if (nextMethod is null)
-                            {
-                                Throw.TypeError(engine.Realm, "Iterator does not have a next method");
-                                return default;
-                            }
-
-                            var nextPromise = nextMethod.Call(iteratorRecord.Instance, Arguments.Empty);
+                            // Call(iteratorRecord.[[NextMethod]], iteratorRecord.[[Iterator]]) - for async iterators
+                            // this returns a Promise. The method is the record's, never `next` read again
+                            // (sebastienros/jint#4410).
+                            var nextPromise = iteratorRecord.CallNextMethod();
 
                             // Per spec 13.7.5.13 step 5.b.c: Await(nextResult)
                             // Await step 1: PromiseResolve(%Promise%, nextResult)
@@ -1420,11 +1422,11 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         try
         {
             var resolved = innerResult.UnwrapIfPromise(engine.Options.Constraints.PromiseTimeout);
-            return FinishAsyncIteratorClose(context, completion, resolved, rejected: false);
+            return FinishAsyncIteratorClose(context, iteratorRecord, completion, resolved, rejected: false);
         }
         catch (PromiseRejectedException e)
         {
-            return FinishAsyncIteratorClose(context, completion, e.RejectedValue, rejected: true);
+            return FinishAsyncIteratorClose(context, iteratorRecord, completion, e.RejectedValue, rejected: true);
         }
     }
 
@@ -1490,6 +1492,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         var completion = data.CloseCompletion;
         var settled = data.CloseSettledValue ?? JsValue.Undefined;
         var rejected = data.CloseSettledRejected;
+        var iteratorRecord = data.Iterator;
 
         suspendable.IsResuming = false;
         suspendable.Data.Clear(this);
@@ -1511,16 +1514,31 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
             asyncGenerator._lastYieldNode = null;
         }
 
-        return FinishAsyncIteratorClose(context, completion, settled, rejected);
+        return FinishAsyncIteratorClose(context, iteratorRecord, completion, settled, rejected);
     }
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-asynciteratorclose steps 5-8, applied once the Await of step 4.d
     /// has settled.
+    /// <para>
+    /// First the built-in iterator under the record releases its native state - a wrapped CLR collection's iterator
+    /// disposes its host enumerator - now that the <c>return</c> the close called has settled, and before the steps
+    /// below decide what leaves the loop (sebastienros/jint#4406). It is told a throw completion whenever one is what
+    /// leaves, so that a host's <c>Dispose</c> cannot replace it. Without a <c>return</c> it was released at step 4.b,
+    /// and this is never reached.
+    /// </para>
     /// </summary>
-    private Completion FinishAsyncIteratorClose(EvaluationContext context, Completion completion, JsValue settled, bool rejected)
+    private Completion FinishAsyncIteratorClose(
+        EvaluationContext context,
+        IteratorInstance? iteratorRecord,
+        Completion completion,
+        JsValue settled,
+        bool rejected)
     {
         var engine = context.Engine;
+
+        iteratorRecord?.CloseNativeStateAfterReturn(
+            completion.Type == CompletionType.Throw || rejected || !settled.IsObject() ? CompletionType.Throw : completion.Type);
 
         // Step 5: If completion is a throw completion, return ? completion. Kept whole even though
         // CloseAsyncIterator now answers a throw completion before it can reach here, so this
