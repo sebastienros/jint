@@ -20,12 +20,6 @@ namespace Jint.Tests.Runtime;
 /// <c>@@asyncIterator</c> or <c>@@iterator</c> was never read. A plain array, a string, a generator and a
 /// user iterable already went through GetIterator; they are the controls. Every expected value is Node 26's.
 /// </para>
-/// <para>
-/// On 4.x the two theories driving an async generator's <c>return()</c> at the <c>yield</c> are left out: their
-/// timing depends on AsyncIteratorClose awaiting the close on that path (sebastienros/jint#4391, fixed on main by
-/// #4401), and on the generator awaiting its <c>return(value)</c> at the <c>yield</c> before it runs on (main's #4331,
-/// which builds on #4317), none of which is on 4.x yet.
-/// </para>
 /// </summary>
 public class ForAwaitBuiltInIteratorTests
 {
@@ -219,6 +213,23 @@ public class ForAwaitBuiltInIteratorTests
         Run($"runInAsyncGenerator({source})").Should().Be(expected);
     }
 
+    /// <summary>
+    /// An async generator's <c>return()</c> that resumes the <c>yield</c> in the loop's body closes the loop
+    /// through AsyncIteratorClose, for a braced body and for a bare <c>yield</c> body alike.
+    /// </summary>
+    [Theory]
+    [InlineData("[1, 2]", true, "x1 called t1 t2 finally t3 ret:5:true t4 t5 t6 t7 t8")]
+    [InlineData("[1, 2]", false, "called t1 t2 finally t3 ret:5:true t4 t5 t6 t7 t8")]
+    [InlineData("[1, 2].values()", true, "x1 called t1 t2 finally t3 ret:5:true t4 t5 t6 t7 t8")]
+    [InlineData("[1, 2].values()", false, "called t1 t2 finally t3 ret:5:true t4 t5 t6 t7 t8")]
+    [InlineData("new Set([1, 2]).values()", true, "x1 called t1 t2 finally t3 ret:5:true t4 t5 t6 t7 t8")]
+    [InlineData("new Set([1, 2]).values()", false, "called t1 t2 finally t3 ret:5:true t4 t5 t6 t7 t8")]
+    [InlineData("[Promise.resolve(1), Promise.resolve(2)].values()", true, "x1 called t1 t2 finally t3 ret:5:true t4 t5 t6 t7 t8")]
+    [InlineData("[Promise.resolve(1), Promise.resolve(2)].values()", false, "called t1 t2 finally t3 ret:5:true t4 t5 t6 t7 t8")]
+    public void AnAsyncGeneratorReturnAtTheYieldClosesTheLoop(string source, bool braced, string expected)
+    {
+        Run($"returnAtYield(function () {{ return {source}; }}, {(braced ? "true" : "false")})").Should().Be(expected);
+    }
 
     /// <summary>
     /// Step 6 of %AsyncFromSyncIteratorPrototype%.return reads the sync iterator's <c>return</c>, so one
@@ -236,6 +247,17 @@ public class ForAwaitBuiltInIteratorTests
         Run($"interleave(function (log) {{ return {start}; }})").Should().Be(expected);
     }
 
+    /// <summary>
+    /// The same own <c>return</c>, reached by an async generator's <c>return()</c> at the <c>yield</c>.
+    /// </summary>
+    [Theory]
+    [InlineData(true, "x1 called t1 return:true t2 t3 finally t4 ret:5:true t5 t6 t7 t8")]
+    [InlineData(false, "called t1 return:true t2 t3 finally t4 ret:5:true t5 t6 t7 t8")]
+    public void AnAsyncGeneratorReturnAtTheYieldCallsTheBuiltInIteratorsOwnReturn(bool braced, string expected)
+    {
+        Run($"returnAtYield(function (log) {{ return withOwnReturn(new Set([1, 2]).values(), log, function () {{ return {{}}; }}); }}, {(braced ? "true" : "false")})")
+            .Should().Be(expected);
+    }
 
     /// <summary>
     /// GetIterator step 1.a reads <c>@@asyncIterator</c> first, so one the script gave a built-in iterator
