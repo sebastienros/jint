@@ -340,7 +340,7 @@ internal sealed class DestructuringPatternAssignmentExpression : JintExpression
                     asyncGenerator._suspendedValue = returnValue;
                 }
 
-                GeneratorReturnException.Raise(returnValue);
+                GeneratorReturnException.Raise(returnValue, pattern);
             }
         }
         else
