@@ -9507,6 +9507,43 @@ with a side effect), or that passed `timeStyle` to `toLocaleDateString` or `date
 `languageDisplay` of an invalid value to a `DisplayNames` of another type than `"language"`. There is nothing to
 switch back: the old order was a deviation from the specification.
 
+### 4.268 `ArrayBuffer` options through a Proxy, `Object.getOwnPropertyNames`/`getOwnPropertySymbols` on a Proxy and a typed array, the order of a `RegExp`'s and an iterator result's keys, `Proxy.revocable`'s keys, and `BigInt == object` ([#4793](https://github.com/sebastienros/jint/issues/4793), [#4796](https://github.com/sebastienros/jint/issues/4796), [#4799](https://github.com/sebastienros/jint/issues/4799), [#4800](https://github.com/sebastienros/jint/issues/4800), [#4801](https://github.com/sebastienros/jint/issues/4801))
+
+Five groups of results a script can observe now match the specification, and V8, SpiderMonkey and JavaScriptCore:
+
+```js
+// 4.x / earlier 5.0                                    // 5.x
+new ArrayBuffer(8, new Proxy({ maxByteLength: 64 }, {})).resizable   // false              -> true
+var s = Symbol(), p = new Proxy({ a: 1, [s]: 2 }, { ownKeys: t => Reflect.ownKeys(t) });
+Object.getOwnPropertyNames(p)                                       // ["a", Symbol()]    -> ["a"]
+Object.getOwnPropertySymbols(p)                                     // ["a", Symbol()]    -> [Symbol()]
+var re = /a/; re[0] = 1; Reflect.ownKeys(re)                        // ["lastIndex", "0"] -> ["0", "lastIndex"]
+Object.keys(Proxy.revocable({}, {}))                                // ["revoke", "proxy"] -> ["proxy", "revoke"]
+1n == { [Symbol.toPrimitive](hint) { return 1n; } }                 // hint "number"      -> hint "default"
+```
+
+- [`GetArrayBufferMaxByteLengthOption`](https://tc39.es/ecma262/#sec-getarraybuffermaxbytelengthoption) reads
+  `maxByteLength` from any Object, so a Proxy, a function or an array passed as the options of `new ArrayBuffer` or
+  `new SharedArrayBuffer` is read (through the `get` trap) and makes the buffer resizable or growable. They were treated as
+  "not an Object" and ignored.
+- [`GetOwnPropertyKeys`](https://tc39.es/ecma262/#sec-getownpropertykeys) keeps only the keys of the requested type, but a
+  Proxy with an `ownKeys` trap and a typed array returned both, so `Object.getOwnPropertyNames` listed symbols,
+  `Object.getOwnPropertySymbols` listed strings, and `for...in` over either could reach a symbol. A host `ProxyHandler.OwnKeys`
+  result is filtered the same way. The trap's result is still validated whole, before it is narrowed.
+- [`OrdinaryOwnPropertyKeys`](https://tc39.es/ecma262/#sec-ordinaryownpropertykeys) lists integer indices first, ascending.
+  A `RegExp` listed `lastIndex` before them, and so did an iterator result (`next()`'s `{ value, done }`) with `value` and
+  `done`. `lastIndex` also no longer appears in `Object.getOwnPropertySymbols(regexp)`.
+- [`Proxy.revocable`](https://tc39.es/ecma262/#sec-proxy.revocable) creates `proxy` before `revoke`, which `Object.keys`,
+  `for...in`, `Object.entries` and `JSON.stringify` show.
+- [`IsLooselyEqual`](https://tc39.es/ecma262/#sec-islooselyequal) converts the object of `bigint == object` with
+  [`ToPrimitive`](https://tc39.es/ecma262/#sec-toprimitive) and no preferred type, as it already did for `object == bigint`
+  and for a Number. A `Symbol.toPrimitive` method sees `"default"` where it saw `"number"`, and a `Date` is compared as its
+  string, so `0n == new Date(0)` is `false`.
+
+**What could break:** script that relied on `getOwnPropertyNames` returning the symbols of a Proxy or a typed array, that read
+`proxy`/`revoke` by position, or whose `Symbol.toPrimitive` branched on the hint of a `BigInt` comparison. A host
+`ProxyHandler.OwnKeys` needs no change. There is nothing to switch back.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so
