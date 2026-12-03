@@ -875,4 +875,15 @@ public class ProxyTests
 
         res.AsString().Should().Be("My Name is Test 42");
     }
+
+    [Fact]
+    public void RevocableListsProxyBeforeRevoke()
+    {
+        // https://tc39.es/ecma262/#sec-proxy.revocable creates "proxy" first, then "revoke"
+        _engine.Evaluate("Object.keys(Proxy.revocable({}, {})).join()").AsString().Should().Be("proxy,revoke");
+        _engine.Evaluate("JSON.stringify(Object.entries(Proxy.revocable({}, {})).map(e => e[0]))").AsString().Should().Be("[\"proxy\",\"revoke\"]");
+        _engine.Evaluate("Reflect.ownKeys(Proxy.revocable({}, {})).join()").AsString().Should().Be("proxy,revoke");
+        _engine.Evaluate("var r = []; for (var k in Proxy.revocable({}, {})) r.push(k); r.join()").AsString().Should().Be("proxy,revoke");
+        _engine.Evaluate("JSON.stringify(Object.keys(JSON.parse(JSON.stringify(Proxy.revocable({}, {})))))").AsString().Should().Be("[\"proxy\"]");
+    }
 }
