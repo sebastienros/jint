@@ -15,7 +15,7 @@
 # resolving here until somebody re-runs that.
 #
 verified: 2026-12-03
-anchors: 1387
+anchors: 1388
 absent: 2
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
@@ -421,6 +421,7 @@ ecma262 sec-integerindexedelementget
 ecma262 sec-integerindexedelementset
 ecma262 sec-invariants-of-the-essential-internal-methods
 ecma262 sec-invoke
+ecma262 sec-isanonymousfunctiondefinition
 ecma262 sec-isarray
 ecma262 sec-iscallable
 ecma262 sec-isconcatspreadable
