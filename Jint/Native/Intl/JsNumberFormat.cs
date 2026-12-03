@@ -15,6 +15,11 @@ internal readonly record struct NumberFormatPart(string Type, string Value);
 /// </summary>
 internal sealed class JsNumberFormat : ObjectInstance
 {
+    /// <summary>
+    /// The function the <c>format</c> getter answers ([[BoundFormat]]); created on the first read and the same object on every later one.
+    /// </summary>
+    internal Jint.Runtime.Interop.ClrFunction? BoundFormat;
+
     internal JsNumberFormat(
         Engine engine,
         ObjectInstance prototype,
