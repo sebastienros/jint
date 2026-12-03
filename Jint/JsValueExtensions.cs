@@ -821,12 +821,13 @@ public static class JsValueExtensions
     /// </summary>
     internal static uint? GetArrayBufferMaxByteLengthOption(this JsValue options)
     {
-        if (options is not JsObject oi)
+        // "If options is not an Object": a Proxy, a function or an array is one too, though none is a JsObject
+        if (options is not ObjectInstance oi)
         {
             return null;
         }
 
-        var maxByteLength = options.Get("maxByteLength");
+        var maxByteLength = oi.Get("maxByteLength");
         if (maxByteLength.IsUndefined())
         {
             return null;
