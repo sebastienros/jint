@@ -387,15 +387,19 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
     // A wrapper's Symbol.iterator is never the array iterator — it enumerates the CLR target — so the
     // index-reading fast path this enables (array destructuring) is indistinguishable from running that
     // iterator only where index reads reproduce what enumeration yields. For a countable but non-indexable
-    // collection they do not: [...queue] yields the elements while every index reads undefined.
-    // Index reads stand in for the wrapper's iterator only while that iterator is the one the wrapper materializes:
-    // not once a script has given the wrapper a Symbol.iterator of its own, which GetIterator reads and calls
-    // (sebastienros/jint#4427). Until anything has stored a symbol on the wrapper, that is one null test. It reads no
-    // @@iterator, so it hands the caller's GetIterator nothing.
+    // collection they do not: [...queue] yields the elements while every index reads undefined. Nor do they
+    // once %ArrayIteratorPrototype%.next is replaced: the iterator inherits it, so every other lane over the
+    // wrapper calls the replacement (sebastienros/jint#4418). Until a script touches one, that is one byte test. Nor
+    // once a script has given the wrapper a Symbol.iterator of its own, which GetIterator reads and calls
+    // (sebastienros/jint#4427); until anything has stored a symbol on the wrapper, that is one null test. It reads
+    // no @@iterator, so it hands the caller's GetIterator nothing.
     internal override bool HasOriginalIterator(out JsValue? iteratorMethod)
     {
         iteratorMethod = null;
-        return IsArrayLike && HasIndexedElements && (_symbols is null || OwnIteratorIsMaterialized());
+        return IsArrayLike
+               && HasIndexedElements
+               && (_symbols is null || OwnIteratorIsMaterialized())
+               && (!_engine._arrayIteratorNextMayBeReplaced || _engine.Realm.Intrinsics.Array.PrototypeObject.ArrayIteratorsStepNatively());
     }
 
     /// <summary>

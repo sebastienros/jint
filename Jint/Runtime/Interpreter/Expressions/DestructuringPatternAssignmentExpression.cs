@@ -323,10 +323,11 @@ internal sealed class DestructuringPatternAssignmentExpression : JintExpression
         }
         else
         {
-            // read by index while GetIterator would be unobservable: @@iterator the built-in, and no `return` for the
-            // pattern to call (sebastienros/jint#4406). The check makes GetIterator's one @@iterator read, and the
-            // `return` question is asked after it, which is what a getter that adds one needs; GetIterator then takes
-            // what the read found (sebastienros/jint#4426).
+            // read by index while GetIterator would be unobservable: @@iterator and the `next` of the iterator it
+            // answers both the built-ins (sebastienros/jint#4418), and no `return` for the pattern to call
+            // (sebastienros/jint#4406). The check makes GetIterator's one @@iterator read, and both questions are asked
+            // after it, which is what a getter that changes either needs; GetIterator then takes what the read found
+            // (sebastienros/jint#4426).
             JsValue? iteratorMethod = null;
             if (obj.IsArrayLike
                 && obj.HasOriginalIterator(out iteratorMethod)
