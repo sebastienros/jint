@@ -14,7 +14,7 @@
 # The 'verified' date is the only thing bounding anchor rot: a clause renamed upstream keeps
 # resolving here until somebody re-runs that.
 #
-verified: 2026-11-14
+verified: 2026-12-03
 anchors: 1383
 absent: 2
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
@@ -153,7 +153,7 @@ ecma262 sec-async-functions-abstract-operations-async-function-start
 ecma262 sec-async-module-execution-fulfilled
 ecma262 sec-async-module-execution-rejected
 ecma262 sec-asyncblockstart
-ecma262 sec-asyncdisposablestack.prototype.dispose
+ecma262 sec-asyncdisposablestack.prototype.disposeAsync
 ecma262 sec-asyncdisposablestack.prototype.move
 ecma262 sec-asyncfromsynciteratorcontinuation
 ecma262 sec-asyncgenerator-objects

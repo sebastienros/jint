@@ -14,7 +14,7 @@ namespace Jint.Tests.Runtime;
 /// and <see href="https://tc39.es/ecma262/#sec-asyncdisposablestack.prototype.move">AsyncDisposableStack.prototype.move</see>
 /// create the new stack with <c>OrdinaryCreateFromConstructor(%DisposableStack%, …)</c> (and the async equivalent), so it
 /// inherits from the built-in's own realm's <c>%DisposableStack.prototype%</c>.</item>
-/// <item><see href="https://tc39.es/ecma262/#sec-asyncdisposablestack.prototype.dispose">AsyncDisposableStack.prototype.disposeAsync</see>
+/// <item><see href="https://tc39.es/ecma262/#sec-asyncdisposablestack.prototype.disposeAsync">AsyncDisposableStack.prototype.disposeAsync</see>
 /// starts with <c>NewPromiseCapability(%Promise%)</c>, so the promise it returns, and the <c>TypeError</c> it rejects
 /// with for a receiver that is no stack, are the built-in's own realm's.</item>
 /// <item><c>use</c>, <c>adopt</c>, <c>defer</c>, <c>move</c> and the <c>disposed</c> getter validate the receiver, the
