@@ -286,14 +286,16 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
             Throw.TypeError(_functionObject._realm, "Destructed parameter is null");
         }
 
-        // Read by index in place of the array's iterator while that is unobservable.
-        if (argument is JsArray { HasOriginalIterator: true } array)
+        // Read by index in place of the array's iterator while that is unobservable. The check makes GetIterator's one
+        // @@iterator read, and GetIterator takes what it found when the check fails (sebastienros/jint#4426).
+        JsValue? iteratorMethod = null;
+        if (argument is JsArray array && array.HasOriginalIterator(out iteratorMethod))
         {
             BindArrayPatternFromArray(context, initiallyEmpty, arrayPattern, array);
             return;
         }
 
-        if (!argument.TryGetIterator(_functionObject._realm, out var iterator))
+        if (!argument.TryGetIteratorFromRead(_functionObject._realm, iteratorMethod, out var iterator))
         {
             Throw.TypeError(context.Engine.Realm, "object is not iterable");
         }

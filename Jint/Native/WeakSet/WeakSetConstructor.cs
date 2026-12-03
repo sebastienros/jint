@@ -49,8 +49,13 @@ internal sealed class WeakSetConstructor : Constructor
             // %ArrayIteratorPrototype%.next would (https://tc39.es/ecma262/#sec-%arrayiteratorprototype%.next): the
             // length read again, so a getter that grows or shrinks the array is seen, and a hole read as undefined,
             // which the adder refuses (https://tc39.es/ecma262/#sec-weakset-iterable, sebastienros/jint#4761).
-            if (arg1 is JsArray { HasOriginalIterator: true } array
-                && ReferenceEquals(adder, _engine.Realm.Intrinsics.WeakSet.PrototypeObject.OriginalAddFunction))
+            // The adder is asked first, so a non-callable one throws before anything reads @@iterator, and the check
+            // makes GetIterator's one @@iterator read, which GetIterator takes when the check fails
+            // (sebastienros/jint#4426).
+            JsValue? iteratorMethod = null;
+            if (arg1 is JsArray array
+                && ReferenceEquals(adder, _engine.Realm.Intrinsics.WeakSet.PrototypeObject.OriginalAddFunction)
+                && array.HasOriginalIterator(out iteratorMethod))
             {
                 for (uint index = 0; index < array.GetLength(); index++)
                 {
@@ -72,7 +77,10 @@ internal sealed class WeakSetConstructor : Constructor
                 Throw.TypeError(_realm, "add must be callable");
             }
 
-            var iterable = arguments.At(0).GetIterator(_realm);
+            if (!arg1.TryGetIteratorFromRead(_realm, iteratorMethod, out var iterable))
+            {
+                Throw.TypeError(_realm, "The value is not iterable");
+            }
 
             try
             {

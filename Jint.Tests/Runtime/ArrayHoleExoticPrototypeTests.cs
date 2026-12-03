@@ -82,8 +82,9 @@ public class ArrayHoleExoticPrototypeTests
         ("ForOf",
             "Object.setPrototypeOf(arr, proxy); var out = []; for (var v of arr) out.push(v); result = report(out.join());",
             "get Symbol(Symbol.iterator) (arr) get 1 (arr) => 1,P,3"),
-        // No "Spread" row on 4.x: its spread reads an array's Symbol.iterator twice, once to get the iterator and
-        // once to check it is the original, a separate gap that main closed in #4453 (sebastienros/jint#4426).
+        ("Spread",
+            "Object.setPrototypeOf(arr, proxy); result = report([...arr].join());",
+            "get Symbol(Symbol.iterator) (arr) get 1 (arr) => 1,P,3"),
         ("ArrayFrom",
             "Object.setPrototypeOf(arr, proxy); result = report(Array.from(arr).join());",
             "get Symbol(Symbol.iterator) (arr) get 1 (arr) => 1,P,3"),
