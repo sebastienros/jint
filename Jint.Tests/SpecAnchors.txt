@@ -15,7 +15,7 @@
 # resolving here until somebody re-runs that.
 #
 verified: 2026-12-03
-anchors: 1381
+anchors: 1383
 absent: 2
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
@@ -422,6 +422,7 @@ ecma262 sec-integerindexedelementset
 ecma262 sec-invariants-of-the-essential-internal-methods
 ecma262 sec-invoke
 ecma262 sec-isarray
+ecma262 sec-iscallable
 ecma262 sec-isconcatspreadable
 ecma262 sec-isconstructor
 ecma262 sec-isintailposition
@@ -656,6 +657,7 @@ ecma262 sec-properties-of-the-weak-ref-prototype-object
 ecma262 sec-properties-of-typedarray-prototype-objects
 ecma262 sec-properties-of-weak-ref-instances
 ecma262 sec-proxy-constructor
+ecma262 sec-proxy-object-internal-methods-and-internal-slots
 ecma262 sec-proxy-object-internal-methods-and-internal-slots-call-thisargument-argumentslist
 ecma262 sec-proxy-object-internal-methods-and-internal-slots-construct-argumentslist-newtarget
 ecma262 sec-proxy-object-internal-methods-and-internal-slots-defineownproperty-p-desc
