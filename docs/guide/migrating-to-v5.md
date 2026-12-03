@@ -9482,6 +9482,31 @@ or a Proxy `has` trap that logged or filtered them. `some`, `every`, `forEach`, 
 `lastIndexOf`, `reduce` and the rest of the methods whose specification asks `HasProperty` still ask both. There is no
 switch back.
 
+### 4.264 An `Intl` constructor reads `locales` before `options`, and `Date.prototype.toLocale*String` leaves `options` to `CreateDateTimeFormat` ([#4778](https://github.com/sebastienros/jint/issues/4778))
+
+`Intl.Collator`, `Intl.NumberFormat`, `Intl.DateTimeFormat`, `Intl.DurationFormat`, `Intl.RelativeTimeFormat`,
+`Intl.PluralRules`, `Intl.ListFormat`, `Intl.Segmenter`, `Intl.DisplayNames` and `Intl.Locale` now take their
+arguments in the order [ECMA-402](https://tc39.es/ecma402/#sec-resolveoptions) gives, which V8, SpiderMonkey and
+JavaScriptCore agree on: `newTarget.prototype`, then `locales`, then `options` (`localeMatcher`, the option for each
+of the keys the locale carries, and the constructor's own options in the order of its steps; `Intl.Collator` reads
+`usage` first). The constructors read `localeMatcher` and a few more options before `locales`, so a `Proxy` or a
+getter saw the reads in another order, and with a throwing `locales` and a throwing `options` the options error won.
+The locales error wins now, and so does a throwing `newTarget.prototype` over both. `Intl.Collator` also reads
+`sensitivity` after `collation`, `numeric` and `caseFirst`, as the specification does, and `Intl.DisplayNames` reads
+`type` once, not twice, and validates `languageDisplay` whatever the type. `Intl.Locale` coerces `options` before it
+tests the tag, so `new Intl.Locale("!!", null)` is a `TypeError` and `new Intl.Locale("!!", {})` a `RangeError`.
+
+`Date.prototype.toLocaleString`, `toLocaleDateString` and `toLocaleTimeString` no longer read `options` themselves to
+decide the defaults, and hand `locales` and `options` to `CreateDateTimeFormat` with the `required` and `defaults`
+the specification names, so each option is read once and after `locales`. Two results follow: `toLocaleDateString`
+with a `timeStyle`, and `toLocaleTimeString` with a `dateStyle`, throw a `TypeError` instead of formatting the style,
+as they do in Node.
+
+**What could break:** script that observes the order of reads of `locales` and `options` (a logging `Proxy`, a getter
+with a side effect), or that passed `timeStyle` to `toLocaleDateString` or `dateStyle` to `toLocaleTimeString`, or a
+`languageDisplay` of an invalid value to a `DisplayNames` of another type than `"language"`. There is nothing to
+switch back: the old order was a deviation from the specification.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so

@@ -54,11 +54,15 @@ internal sealed partial class DurationFormatConstructor : Constructor
         var locales = arguments.At(0);
         var options = arguments.At(1);
 
-        // Get options object (strict - throws TypeError for non-object)
+        // https://tc39.es/ecma402/#sec-Intl.DurationFormat: OrdinaryCreateFromConstructor reads
+        // newTarget.prototype first, then ResolveOptions canonicalizes locales (step 1) and only then reads
+        // options (step 3, strict - throws TypeError for a non-object), so a throwing locales argument is the
+        // error the caller sees, not an options one.
+        var proto = GetPrototypeFromConstructor(newTarget, static intrinsics => intrinsics.DurationFormat.PrototypeObject);
+        var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
         var optionsObj = IntlUtilities.GetOptionsObject(_engine, options);
 
-        // Per spec steps 5, 6, 13: Get options in the correct order
-        // Step 5: localeMatcher
+        // ResolveOptions step 4: localeMatcher, then the numberingSystem descriptor
         var localeMatcher = GetStringOption(optionsObj, "localeMatcher", LocaleMatcherValues, "best fit");
 
         // Step 6: numberingSystem option (must be read before style)
@@ -68,7 +72,6 @@ internal sealed partial class DurationFormatConstructor : Constructor
         var style = GetStringOption(optionsObj, "style", StyleValues, "short");
 
         // Resolve locale (don't re-read localeMatcher from options)
-        var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
         var availableLocales = IntlUtilities.GetAvailableLocales();
         var resolved = IntlUtilities.ResolveLocale(_engine, availableLocales, requestedLocales, localeMatcher, []);
 
@@ -238,9 +241,6 @@ internal sealed partial class DurationFormatConstructor : Constructor
 
         // Get CultureInfo for the locale
         var culture = IntlUtilities.GetCultureInfo(resolved.Locale) ?? CultureInfo.InvariantCulture;
-
-        // Get prototype from newTarget (for cross-realm construction)
-        var proto = GetPrototypeFromConstructor(newTarget, static intrinsics => intrinsics.DurationFormat.PrototypeObject);
 
         return new JsDurationFormat(
             _engine,
