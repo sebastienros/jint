@@ -21,10 +21,10 @@ namespace Jint.Tests.Runtime;
 /// user iterable already went through GetIterator; they are the controls. Every expected value is Node 26's.
 /// </para>
 /// <para>
-/// On 4.x the rows whose loop ends by a throw from the body, and the two theories driving an async generator's
-/// <c>return()</c> at the <c>yield</c>, are left out: their timing depends on AsyncIteratorClose awaiting the close
-/// on those paths (sebastienros/jint#4354 and #4391, main only), which 4.x does not do for any iterable, the
-/// controls included.
+/// On 4.x the two theories driving an async generator's <c>return()</c> at the <c>yield</c> are left out: their
+/// timing depends on AsyncIteratorClose awaiting the close on that path (sebastienros/jint#4391, fixed on main by
+/// #4401), and on the generator awaiting its <c>return(value)</c> at the <c>yield</c> before it runs on (main's #4331,
+/// which builds on #4317), none of which is on 4.x yet.
 /// </para>
 /// </summary>
 public class ForAwaitBuiltInIteratorTests
@@ -138,6 +138,14 @@ public class ForAwaitBuiltInIteratorTests
     [InlineData("'a1b2'.matchAll(/[0-9]/g)", "normal", "t1 t2 x1 t3 t4 x2 t5 t6 after t7 t8")]
     [InlineData("'a1b2'.matchAll(/[0-9]/g)", "break", "t1 t2 x1 t3 after t4 t5 t6 t7 t8")]
     [InlineData("'a1b2'.matchAll(/[0-9]/g)", "return", "t1 t2 x1 t3 after t4 t5 t6 t7 t8")]
+    [InlineData("[1, 2].values()", "throw", "t1 t2 x1 t3 caught:E after t4 t5 t6 t7 t8")]
+    [InlineData("[1, 2].keys()", "throw", "t1 t2 x0 t3 caught:E after t4 t5 t6 t7 t8")]
+    [InlineData("[1, 2].entries()", "throw", "t1 t2 x0,1 t3 caught:E after t4 t5 t6 t7 t8")]
+    [InlineData("new Uint8Array([1, 2]).values()", "throw", "t1 t2 x1 t3 caught:E after t4 t5 t6 t7 t8")]
+    [InlineData("new Map([[1, 'a']]).entries()", "throw", "t1 t2 x1,a t3 caught:E after t4 t5 t6 t7 t8")]
+    [InlineData("new Set([1, 2]).values()", "throw", "t1 t2 x1 t3 caught:E after t4 t5 t6 t7 t8")]
+    [InlineData("'ab'[Symbol.iterator]()", "throw", "t1 t2 xa t3 caught:E after t4 t5 t6 t7 t8")]
+    [InlineData("'a1b2'.matchAll(/[0-9]/g)", "throw", "t1 t2 x1 t3 caught:E after t4 t5 t6 t7 t8")]
     public void ABuiltInIteratorIsSteppedAndClosedThroughTheAsyncFromSyncWrapper(string source, string body, string expected)
     {
         Run($"run({source}, '{body}')").Should().Be(expected);
@@ -164,6 +172,11 @@ public class ForAwaitBuiltInIteratorTests
     [InlineData("[1, 2].values().map(function (x) { return x * 10; })", "normal", "t1 t2 x10 t3 t4 x20 t5 t6 after t7 t8")]
     [InlineData("[1, 2].values().map(function (x) { return x * 10; })", "break", "t1 t2 x10 t3 t4 after t5 t6 t7 t8")]
     [InlineData("[1, 2].values().map(function (x) { return x * 10; })", "return", "t1 t2 x10 t3 t4 after t5 t6 t7 t8")]
+    [InlineData("[1, 2]", "throw", "t1 t2 x1 t3 caught:E after t4 t5 t6 t7 t8")]
+    [InlineData("'ab'", "throw", "t1 t2 xa t3 caught:E after t4 t5 t6 t7 t8")]
+    [InlineData("(function* () { yield 1; yield 2; })()", "throw", "t1 t2 x1 t3 t4 caught:E after t5 t6 t7 t8")]
+    [InlineData("({ [Symbol.iterator]() { let i = 0; return { next() { return i < 2 ? { value: ++i, done: false } : { value: undefined, done: true }; } }; } })", "throw", "t1 t2 x1 t3 caught:E after t4 t5 t6 t7 t8")]
+    [InlineData("[1, 2].values().map(function (x) { return x * 10; })", "throw", "t1 t2 x10 t3 t4 caught:E after t5 t6 t7 t8")]
     public void AnIterableThatAlreadyReachedGetIteratorIsUnchanged(string source, string body, string expected)
     {
         Run($"run({source}, '{body}')").Should().Be(expected);
@@ -185,6 +198,8 @@ public class ForAwaitBuiltInIteratorTests
     [InlineData("[Promise.reject('R'), 2].values()", "break", "t1 t2 caught:R after t3 t4 t5 t6 t7 t8")]
     [InlineData("[Promise.reject('R'), 2].values()", "throw", "t1 t2 caught:R after t3 t4 t5 t6 t7 t8")]
     [InlineData("[Promise.reject('R'), 2].values()", "return", "t1 t2 after t3 caught:R t4 t5 t6 t7 t8")]
+    [InlineData("[Promise.resolve(1), Promise.resolve(2)].values()", "throw", "t1 t2 x1 t3 caught:E after t4 t5 t6 t7 t8")]
+    [InlineData("new Map([[1, Promise.resolve('a')]]).values()", "throw", "t1 t2 xa t3 caught:E after t4 t5 t6 t7 t8")]
     public void AnIteratedPromiseIsAwaitedBeforeTheBodySeesIt(string source, string body, string expected)
     {
         Run($"run({source}, '{body}')").Should().Be(expected);
@@ -215,6 +230,7 @@ public class ForAwaitBuiltInIteratorTests
     [InlineData("bodies.break(withOwnReturn([1, 2].values(), log, function () { return {}; }), log)", "t1 t2 x1 return:true t3 t4 after t5 t6 t7 t8")]
     [InlineData("bodies.break(withOwnReturn([1, 2].values(), log, function () { throw 'C'; }), log)", "t1 t2 x1 return:true t3 caught:C after t4 t5 t6 t7 t8")]
     [InlineData("bodies.break(withOwnReturn([1, 2].values(), log, function () { return 1; }), log)", "t1 t2 x1 return:true t3 caught:TypeError after t4 t5 t6 t7 t8")]
+    [InlineData("bodies.throw(withOwnReturn(new Set([1, 2]).values(), log, function () { return { value: Promise.resolve('v'), done: true }; }), log)", "t1 t2 x1 return:true t3 t4 caught:E after t5 t6 t7 t8")]
     public void AnOwnReturnOnABuiltInIteratorIsCalledAndAwaited(string start, string expected)
     {
         Run($"interleave(function (log) {{ return {start}; }})").Should().Be(expected);
