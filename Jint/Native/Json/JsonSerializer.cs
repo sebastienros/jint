@@ -598,7 +598,7 @@ public sealed class JsonSerializer
             return true;
         }
 
-        if (value is JsProxy proxyInstance && CanSerializesAsArray(proxyInstance._target))
+        if (JsProxy.TryAs(value, out var proxyInstance) && CanSerializesAsArray(proxyInstance._target))
         {
             return true;
         }

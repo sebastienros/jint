@@ -267,7 +267,7 @@ public sealed partial class ObjectPrototype : Prototype
             }
             else
             {
-                tag = (o is JsProxy ? ObjectClass.Object : o.Class).ToString();
+                tag = (JsProxy.TryAs(o, out _) ? ObjectClass.Object : o.Class).ToString();
             }
         }
 
