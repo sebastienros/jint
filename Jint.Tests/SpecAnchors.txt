@@ -15,7 +15,7 @@
 # resolving here until somebody re-runs that.
 #
 verified: 2026-11-14
-anchors: 1381
+anchors: 1384
 absent: 2
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
@@ -990,7 +990,10 @@ ecma402 sec-getlocalescript
 ecma402 sec-getnumberformatpattern
 ecma402 sec-getoption
 ecma402 sec-hourcyclesoflocale
+ecma402 sec-initializecollator
 ecma402 sec-initializedatetimeformat
+ecma402 sec-initializenumberformat
+ecma402 sec-initializepluralrules
 ecma402 sec-insert-unicode-extension-and-canonicalize
 ecma402 sec-internal-slots
 ecma402 sec-intl-collator-internal-slots

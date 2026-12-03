@@ -77,22 +77,21 @@ internal sealed partial class DisplayNamesConstructor : Constructor
         var style = GetStringOption(optionsObj, "style", in StyleValues, "long");
 
         // Step 13: type (required)
+        // GetOption reads the property once: reading it for the undefined check and again to validate it ran a
+        // getter twice.
         var typeValue = optionsObj.Get("type");
         if (typeValue.IsUndefined())
         {
             Throw.TypeError(_realm, "Required option 'type' is undefined");
         }
-        var type = GetStringOption(optionsObj, "type", in TypeValues, "");
+        var type = ValidateOption(typeValue, "type", in TypeValues);
 
         // Step 15: fallback
         var fallback = GetStringOption(optionsObj, "fallback", in FallbackValues, "code");
 
-        // Step 17: languageDisplay (only valid for type: "language")
-        string? languageDisplay = null;
-        if (string.Equals(type, "language", StringComparison.Ordinal))
-        {
-            languageDisplay = GetStringOption(optionsObj, "languageDisplay", in LanguageDisplayValues, "dialect");
-        }
+        // Step 17: languageDisplay is always read and validated, and kept only for type "language"
+        var languageDisplayOption = GetStringOption(optionsObj, "languageDisplay", in LanguageDisplayValues, "dialect");
+        var languageDisplay = string.Equals(type, "language", StringComparison.Ordinal) ? languageDisplayOption : null;
 
         // Resolve locale
         var availableLocales = IntlUtilities.GetAvailableLocales();
@@ -120,6 +119,11 @@ internal sealed partial class DisplayNamesConstructor : Constructor
             return fallback;
         }
 
+        return ValidateOption(value, property, in values);
+    }
+
+    private string ValidateOption(JsValue value, string property, in StringSearchValues values)
+    {
         var stringValue = TypeConverter.ToString(value);
 
         if (!values.Contains(stringValue))
