@@ -88,7 +88,7 @@ internal sealed partial class ProxyConstructor : Constructor
             return null;
         }
 
-        var p = new JsProxy(Engine, targetObject, targetHandler);
+        var p = JsProxy.Create(Engine, targetObject, targetHandler);
         return p;
     }
 }

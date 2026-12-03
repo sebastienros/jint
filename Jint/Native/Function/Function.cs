@@ -546,7 +546,7 @@ public abstract partial class Function : ObjectInstance, ICallable
                 return functionInstance._realm;
             }
 
-            if (obj is JsProxy proxyInstance)
+            if (JsProxy.TryAs(obj, out var proxyInstance))
             {
                 if (proxyInstance.IsRevoked)
                 {

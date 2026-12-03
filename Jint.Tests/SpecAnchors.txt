@@ -14,8 +14,8 @@
 # The 'verified' date is the only thing bounding anchor rot: a clause renamed upstream keeps
 # resolving here until somebody re-runs that.
 #
-verified: 2026-11-14
-anchors: 1384
+verified: 2026-12-03
+anchors: 1387
 absent: 2
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
@@ -153,7 +153,7 @@ ecma262 sec-async-functions-abstract-operations-async-function-start
 ecma262 sec-async-module-execution-fulfilled
 ecma262 sec-async-module-execution-rejected
 ecma262 sec-asyncblockstart
-ecma262 sec-asyncdisposablestack.prototype.dispose
+ecma262 sec-asyncdisposablestack.prototype.disposeAsync
 ecma262 sec-asyncdisposablestack.prototype.move
 ecma262 sec-asyncfromsynciteratorcontinuation
 ecma262 sec-asyncgenerator-objects
@@ -422,6 +422,7 @@ ecma262 sec-integerindexedelementset
 ecma262 sec-invariants-of-the-essential-internal-methods
 ecma262 sec-invoke
 ecma262 sec-isarray
+ecma262 sec-iscallable
 ecma262 sec-isconcatspreadable
 ecma262 sec-isconstructor
 ecma262 sec-isintailposition
@@ -656,6 +657,7 @@ ecma262 sec-properties-of-the-weak-ref-prototype-object
 ecma262 sec-properties-of-typedarray-prototype-objects
 ecma262 sec-properties-of-weak-ref-instances
 ecma262 sec-proxy-constructor
+ecma262 sec-proxy-object-internal-methods-and-internal-slots
 ecma262 sec-proxy-object-internal-methods-and-internal-slots-call-thisargument-argumentslist
 ecma262 sec-proxy-object-internal-methods-and-internal-slots-construct-argumentslist-newtarget
 ecma262 sec-proxy-object-internal-methods-and-internal-slots-defineownproperty-p-desc
@@ -771,6 +773,7 @@ ecma262 sec-sharedarraybuffer-objects
 ecma262 sec-sharedarraybuffer.prototype.grow
 ecma262 sec-sharedarraybuffer.prototype.slice
 ecma262 sec-sortcompare
+ecma262 sec-sortindexedproperties
 ecma262 sec-source-text-module-record-execute-module
 ecma262 sec-source-text-module-record-initialize-environment
 ecma262 sec-source-text-module-records

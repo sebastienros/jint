@@ -73,13 +73,12 @@ internal enum InternalTypes
     // to dictionary mode. Mutually exclusive with ShapeMode; lets ObjectInstance's property virtuals
     // discriminate built-in-shape vs dictionary storage with a single flag test on the already-loaded _type.
     BuiltinShapeMode = 524288,
-    // the value implements ICallable. Set by every ICallable root (Function, IsHTMLDDA, JsProxy,
-    // NamespaceReference) so a call site can decide callability with a flag test on the
+    // the value implements ICallable. Set by every ICallable root (Function, IsHTMLDDA, the callable
+    // JsProxy, NamespaceReference) so a call site can decide callability with a flag test on the
     // already-loaded _type plus an Unsafe.As, instead of an `is ICallable` interface-map scan —
     // measured at 1.2% of dromaeo-object-string-modern, all of it from JintCallExpression, which
-    // tests it twice per call. Note this is strictly "implements ICallable", NOT "is callable":
-    // a JsProxy over a non-callable target carries the flag and reports HasCall == false,
-    // matching what `is ICallable` answers today.
+    // tests it twice per call. Implementing ICallable is also exactly IsCallable: a proxy over a
+    // non-callable target is a plain JsProxy, which implements neither ICallable nor the flag (#4780).
     Callable = 1048576,
     // the value is a Function. Implies Callable, and narrows it: the other ICallable roots (IsHTMLDDA,
     // JsProxy, NamespaceReference) do not carry it, while BindFunction does — it derives from Function
