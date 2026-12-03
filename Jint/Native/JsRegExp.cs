@@ -224,13 +224,15 @@ public sealed class JsRegExp : ObjectInstance
 
     public override List<JsValue> GetOwnPropertyKeys(Types types = Types.String | Types.Symbol)
     {
-        var keys = new List<JsValue>();
-        if (_prototypeDescriptor != null)
+        var keys = base.GetOwnPropertyKeys(types);
+
+        // https://tc39.es/ecma262/#sec-ordinaryownpropertykeys: RegExpAlloc creates lastIndex before any key a script adds, so
+        // it comes after the integer indices and before the other string keys, and it is a string key like any other
+        if (_prototypeDescriptor != null && (types & Types.String) != Types.Empty)
         {
-            keys.Add(PropertyLastIndex);
+            keys.Insert(CountLeadingArrayIndexKeys(keys), PropertyLastIndex);
         }
 
-        keys.AddRange(base.GetOwnPropertyKeys(types));
         return keys;
     }
 }

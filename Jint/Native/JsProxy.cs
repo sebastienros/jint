@@ -332,7 +332,33 @@ internal class JsProxy : ObjectInstance
             }
         }
 
-        return ValidateOwnKeysTrapResult(target, result);
+        // the invariants are checked against the whole trap result, and only then is it narrowed to the requested type
+        var keys = ValidateOwnKeysTrapResult(target, result);
+        return (types & (Types.String | Types.Symbol)) == (Types.String | Types.Symbol) ? keys : FilterOwnKeysByType(keys, types);
+    }
+
+    /// <summary>
+    /// GetOwnPropertyKeys(O, type) keeps only the keys of the requested type
+    /// (https://tc39.es/ecma262/#sec-getownpropertykeys). The list is the validated trap result, which this proxy owns,
+    /// so it is narrowed in place.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static List<JsValue> FilterOwnKeysByType(List<JsValue> keys, Types types)
+    {
+        var wantStrings = (types & Types.String) != Types.Empty;
+        var wantSymbols = (types & Types.Symbol) != Types.Empty;
+        var kept = 0;
+        for (var i = 0; i < keys.Count; i++)
+        {
+            var key = keys[i];
+            if (key.IsSymbol() ? wantSymbols : wantStrings)
+            {
+                keys[kept++] = key;
+            }
+        }
+
+        keys.RemoveRange(kept, keys.Count - kept);
+        return keys;
     }
 
     /// <summary>
