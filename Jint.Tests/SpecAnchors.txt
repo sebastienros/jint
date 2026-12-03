@@ -15,7 +15,7 @@
 # resolving here until somebody re-runs that.
 #
 verified: 2026-12-03
-anchors: 1389
+anchors: 1390
 absent: 2
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
@@ -375,6 +375,7 @@ ecma262 sec-getmethod
 ecma262 sec-getmodulenamespace
 ecma262 sec-getnewtarget
 ecma262 sec-getoptionsobject
+ecma262 sec-getownpropertykeys
 ecma262 sec-getpromiseresolve
 ecma262 sec-getprototypefromconstructor
 ecma262 sec-getsubstitution

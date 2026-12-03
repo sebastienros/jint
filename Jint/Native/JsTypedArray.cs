@@ -289,26 +289,30 @@ public sealed class JsTypedArray : ObjectInstance
     /// </summary>
     public override List<JsValue> GetOwnPropertyKeys(Types types = Types.Empty | Types.String | Types.Symbol)
     {
-        var taRecord = IntrinsicTypedArrayPrototype.MakeTypedArrayWithBufferWitnessRecord(this, ArrayBufferOrder.SeqCst);
         var keys = new List<JsValue>();
-        if (!taRecord.IsTypedArrayOutOfBounds)
+        if ((types & Types.String) != Types.Empty)
         {
-            var length = GetLength();
-            for (uint i = 0; i < length; ++i)
+            var taRecord = IntrinsicTypedArrayPrototype.MakeTypedArrayWithBufferWitnessRecord(this, ArrayBufferOrder.SeqCst);
+            if (!taRecord.IsTypedArrayOutOfBounds)
             {
-                keys.Add(JsString.Create(i));
+                var length = GetLength();
+                for (uint i = 0; i < length; ++i)
+                {
+                    keys.Add(JsString.Create(i));
+                }
+            }
+
+            if (_properties is not null)
+            {
+                foreach (var pair in _properties)
+                {
+                    keys.Add(pair.Key.Name);
+                }
             }
         }
 
-        if (_properties is not null)
-        {
-            foreach (var pair in _properties)
-            {
-                keys.Add(pair.Key.Name);
-            }
-        }
-
-        if (_symbols is not null)
+        // https://tc39.es/ecma262/#sec-getownpropertykeys keeps only the keys of the requested type
+        if ((types & Types.Symbol) != Types.Empty && _symbols is not null)
         {
             foreach (var pair in _symbols)
             {
