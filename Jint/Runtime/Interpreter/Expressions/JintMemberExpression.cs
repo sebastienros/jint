@@ -1162,7 +1162,7 @@ internal sealed class JintMemberExpression : JintExpression
     /// holder such as <c>Array.prototype</c>, whose elements do live outside the counter.
     /// </para>
     /// </summary>
-    private static bool VersionWitnessesOwnProperty(ObjectInstance o, JsString property)
+    internal static bool VersionWitnessesOwnProperty(ObjectInstance o, JsString property)
     {
         if ((o._type & InternalTypes.OrdinaryGet) != InternalTypes.Empty
             && (o._type & InternalTypes.BuiltinShapeMode) == InternalTypes.Empty)

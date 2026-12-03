@@ -1422,11 +1422,11 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         try
         {
             var resolved = innerResult.UnwrapIfPromise(engine.Options.Constraints.PromiseTimeout);
-            return FinishAsyncIteratorClose(context, completion, resolved, rejected: false);
+            return FinishAsyncIteratorClose(context, iteratorRecord, completion, resolved, rejected: false);
         }
         catch (PromiseRejectedException e)
         {
-            return FinishAsyncIteratorClose(context, completion, e.RejectedValue, rejected: true);
+            return FinishAsyncIteratorClose(context, iteratorRecord, completion, e.RejectedValue, rejected: true);
         }
     }
 
@@ -1492,6 +1492,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         var completion = data.CloseCompletion;
         var settled = data.CloseSettledValue ?? JsValue.Undefined;
         var rejected = data.CloseSettledRejected;
+        var iteratorRecord = data.Iterator;
 
         suspendable.IsResuming = false;
         suspendable.Data.Clear(this);
@@ -1513,16 +1514,31 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
             asyncGenerator._lastYieldNode = null;
         }
 
-        return FinishAsyncIteratorClose(context, completion, settled, rejected);
+        return FinishAsyncIteratorClose(context, iteratorRecord, completion, settled, rejected);
     }
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-asynciteratorclose steps 5-8, applied once the Await of step 4.d
     /// has settled.
+    /// <para>
+    /// First the built-in iterator under the record releases its native state - a wrapped CLR collection's iterator
+    /// disposes its host enumerator - now that the <c>return</c> the close called has settled, and before the steps
+    /// below decide what leaves the loop (sebastienros/jint#4406). It is told a throw completion whenever one is what
+    /// leaves, so that a host's <c>Dispose</c> cannot replace it. Without a <c>return</c> it was released at step 4.b,
+    /// and this is never reached.
+    /// </para>
     /// </summary>
-    private Completion FinishAsyncIteratorClose(EvaluationContext context, Completion completion, JsValue settled, bool rejected)
+    private Completion FinishAsyncIteratorClose(
+        EvaluationContext context,
+        IteratorInstance? iteratorRecord,
+        Completion completion,
+        JsValue settled,
+        bool rejected)
     {
         var engine = context.Engine;
+
+        iteratorRecord?.CloseNativeStateAfterReturn(
+            completion.Type == CompletionType.Throw || rejected || !settled.IsObject() ? CompletionType.Throw : completion.Type);
 
         // Step 5: If completion is a throw completion, return ? completion. Kept whole even though
         // CloseAsyncIterator now answers a throw completion before it can reach here, so this
