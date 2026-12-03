@@ -261,4 +261,31 @@ public class IntlConstructorArgumentOrderTests
 
         result.Should().Be(expected);
     }
+
+    /// <summary>
+    /// <see href="https://tc39.es/ecma402/#sec-Intl.DisplayNames">Intl.DisplayNames</see> calls ResolveOptions with
+    /// « require-options » and no coerce-options, so <c>options</c> goes through GetOptionsObject: a primitive is a
+    /// <c>TypeError</c> before any option is read, where a coercion would wrap it and read through its prototype.
+    /// </summary>
+    [TestCase("1")]
+    [TestCase("'region'")]
+    [TestCase("true")]
+    [TestCase("null")]
+    public void DisplayNamesRefusesAPrimitiveOptionsWithoutReadingAnOption(string options)
+    {
+        var engine = new Engine();
+        var result = engine.Evaluate($$"""
+            var log = [];
+            for (var proto of [Number.prototype, String.prototype, Boolean.prototype]) {
+                for (var key of ["localeMatcher", "style", "type", "fallback", "languageDisplay"]) {
+                    Object.defineProperty(proto, key, { configurable: true, get() { log.push(key); return "region"; } });
+                }
+            }
+            var outcome;
+            try { new Intl.DisplayNames("en", {{options}}); outcome = "no error"; } catch (e) { outcome = e.name; }
+            outcome + ":" + log.length;
+            """).AsString();
+
+        result.Should().Be("TypeError:0");
+    }
 }

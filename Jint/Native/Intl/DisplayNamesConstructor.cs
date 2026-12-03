@@ -66,8 +66,10 @@ internal sealed partial class DisplayNamesConstructor : Constructor
             Throw.TypeError(_realm, "Options argument is required");
         }
 
-        // Get options object
-        var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);
+        // ResolveOptions with « require-options » and no coerce-options goes through GetOptionsObject, so a
+        // primitive is a TypeError before any option is read (a coercing wrapper would run a getter on
+        // Number.prototype or String.prototype).
+        var optionsObj = IntlUtilities.GetOptionsObject(_engine, options);
 
         // Per spec: Get options in the correct order
         // Step 8: localeMatcher
