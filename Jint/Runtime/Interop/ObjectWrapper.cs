@@ -1543,7 +1543,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
     private static ObjectWrapper UnwrapReceiver(JsValue thisObject, string functionName)
     {
         var current = thisObject;
-        while (current is JsProxy proxy)
+        while (JsProxy.TryAs(current, out var proxy))
         {
             if (proxy.IsRevoked)
             {

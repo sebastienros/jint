@@ -544,7 +544,7 @@ public sealed class ShadowRealm : ObjectInstance
         ObjectInstance? current = obj;
         for (var hops = 0; current is not null && hops < MaxPrototypeHops; hops++)
         {
-            if (current is JsProxy)
+            if (JsProxy.TryAs(current, out _))
             {
                 return null;
             }
