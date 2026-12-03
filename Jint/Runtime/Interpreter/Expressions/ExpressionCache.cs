@@ -249,8 +249,7 @@ internal sealed class ExpressionCache
                         }
                         else
                         {
-                            ai.TryGetValue(j, out value);
-                            target.Add(value);
+                            target.Add(ai.GetElement(j));
                             length = LengthAfterElementRead(engine, ai, baseCount, length, limited);
                         }
                     }

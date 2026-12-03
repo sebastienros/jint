@@ -53,10 +53,10 @@ public class ArrayReadThroughHolesTests
     /// <summary>
     /// The same read-through, on an array whose hole continues on a Proxy prototype: <c>[[Get]]</c> alone, with the
     /// array as the receiver, and no <c>has</c> trap.
-    /// <c>find</c> and <c>findLast</c> are not covered here on 4.x: its array lane reads a hole without asking a Proxy
-    /// prototype at all, which is a separate gap that main closed elsewhere.
     /// </summary>
     [Theory]
+    [InlineData("find", "function () { return false; }", "get 1 (arr) => undefined")]
+    [InlineData("findLast", "function () { return false; }", "get 1 (arr) => undefined")]
     [InlineData("toLocaleString", "", "get 1 (arr) => 1,P,3")]
     [InlineData("toSorted", "", "get 1 (arr) => 1,3,P")]
     [InlineData("toReversed", "", "get 1 (arr) => 3,P,1")]
