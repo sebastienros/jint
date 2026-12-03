@@ -2035,15 +2035,43 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
             }
         }
 
-        if (ownDesc.Set is not Function.Function setter)
+        // Steps 5-7: "If setter is undefined, return false. Perform ? Call(setter, Receiver, « V »)." Any callable is
+        // called. A Function is decided from InternalTypes.Function, exactly as UnwrapFromGetter decides a getter (the
+        // flag is `is Function`, pinned by CallableFlagTests), which skips the CastHelpers walk `is Function` costs.
+        var setter = ownDesc.Set;
+        if (setter is null)
         {
             return false;
         }
 
-        _engine.Call(setter, receiver, [
-            value
-        ], expression: null);
+        if ((setter._type & InternalTypes.Function) != InternalTypes.Empty)
+        {
+            Debug.Assert(setter is Function.Function, $"InternalTypes.Function disagrees with `is Function` for {setter.GetType()}");
+            _engine.Call(Unsafe.As<Function.Function>(setter), receiver, [
+                value
+            ], expression: null);
 
+            return true;
+        }
+
+        return CallRareSetter(setter, receiver, value);
+    }
+
+    /// <summary>
+    /// The setter halves that are not a <see cref="Function.Function"/>: an accessor with no setter (the
+    /// <c>undefined</c> literal rather than a null field), a non-callable value a host put in the slot, and the
+    /// <c>ICallable</c>s that are not functions — a callable <c>Proxy</c> (revoked or not), an object with Annex B's
+    /// <c>[[IsHTMLDDA]]</c> slot, and interop's namespace reference (#4794).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool CallRareSetter(JsValue setter, JsValue receiver, JsValue value)
+    {
+        if (!setter.HasCall)
+        {
+            return false;
+        }
+
+        _engine.Call((ICallable) setter, receiver, [value], expression: null);
         return true;
     }
 
