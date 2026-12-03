@@ -217,18 +217,20 @@ internal sealed class ExpressionCache
             var expression = expressions[i];
             if (expression is JintSpreadExpression jse)
             {
-                jse.GetValueAndCheckIterator(context, out var objectInstance, out var iterator);
+                var argument = jse._argument.GetValue(context);
 
-                // If generator suspended during spread expression evaluation, stop processing
-                // The iterator will be null because we haven't started iteration yet.
-                // Resume re-evaluates the spread (the await inside is cached).
+                // If generator suspended during spread expression evaluation, stop processing before
+                // GetIterator. Resume re-evaluates the spread (the await inside is cached).
                 if (context.IsSuspended())
                 {
                     return i;
                 }
 
-                // optimize for array unless someone has touched the iterator
-                if (objectInstance is JsArray { HasOriginalIterator: true } ai)
+                // Walk an array by index while its @@iterator is the built-in. The check makes GetIterator's one
+                // @@iterator read, and when it cannot walk, GetIterator takes what that read found instead of reading
+                // again (sebastienros/jint#4426).
+                JsValue? iteratorMethod = null;
+                if (argument is JsArray ai && ai.HasOriginalIterator(out iteratorMethod))
                 {
                     var baseCount = (uint) target.Count;
                     var length = ai.GetLength();
@@ -256,9 +258,10 @@ internal sealed class ExpressionCache
                 }
                 else
                 {
+                    var iterator = jse.GetIterator(engine.Realm, argument, iteratorMethod);
                     IteratorProtocol protocol = limited
-                        ? new BoundedArraySpreadProtocol(engine, target, iterator!)
-                        : new ArraySpreadProtocol(engine, target, iterator!);
+                        ? new BoundedArraySpreadProtocol(engine, target, iterator)
+                        : new ArraySpreadProtocol(engine, target, iterator);
                     protocol.Execute();
                 }
             }

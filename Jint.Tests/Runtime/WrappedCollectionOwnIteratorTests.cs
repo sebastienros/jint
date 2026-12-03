@@ -280,7 +280,7 @@ public class WrappedCollectionOwnIteratorTests
 
         void Check(bool expected, string because)
         {
-            subject.HasOriginalIterator.Should().Be(expected, because);
+            subject.HasOriginalIterator(out _).Should().Be(expected, because);
         }
 
         Check(true, "fresh");

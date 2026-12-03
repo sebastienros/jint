@@ -390,8 +390,13 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
     // collection they do not: [...queue] yields the elements while every index reads undefined.
     // Index reads stand in for the wrapper's iterator only while that iterator is the one the wrapper materializes:
     // not once a script has given the wrapper a Symbol.iterator of its own, which GetIterator reads and calls
-    // (sebastienros/jint#4427). Until anything has stored a symbol on the wrapper, that is one null test.
-    internal override bool HasOriginalIterator => IsArrayLike && HasIndexedElements && (_symbols is null || OwnIteratorIsMaterialized());
+    // (sebastienros/jint#4427). Until anything has stored a symbol on the wrapper, that is one null test. It reads no
+    // @@iterator, so it hands the caller's GetIterator nothing.
+    internal override bool HasOriginalIterator(out JsValue? iteratorMethod)
+    {
+        iteratorMethod = null;
+        return IsArrayLike && HasIndexedElements && (_symbols is null || OwnIteratorIsMaterialized());
+    }
 
     /// <summary>
     /// Whether the <c>@@iterator</c> GetIterator (https://tc39.es/ecma262/#sec-getiterator) would read off this wrapper

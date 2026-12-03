@@ -305,8 +305,10 @@ internal sealed class DestructuringPatternAssignmentExpression : JintExpression
         }
         else
         {
-            // optimize for array unless someone has touched the iterator
-            if (obj.IsArrayLike && obj.HasOriginalIterator)
+            // optimize for array unless someone has touched the iterator. The check makes GetIterator's one @@iterator
+            // read, and GetIterator takes what it found when the check fails (sebastienros/jint#4426).
+            JsValue? iteratorMethod = null;
+            if (obj.IsArrayLike && obj.HasOriginalIterator(out iteratorMethod))
             {
                 // Each element makes the step the iterator would (StepIndexed): an array read directly, as its own
                 // iterator reads it, anything else array-like through the operations its iterator reads it through.
@@ -321,7 +323,10 @@ internal sealed class DestructuringPatternAssignmentExpression : JintExpression
                 // ArrayBindingPattern's step is GetIterator(value, sync) over the *value*, not over
                 // the object ToObject built from it (https://tc39.es/ecma262/#sec-runtime-semantics-bindinginitialization).
                 // The conversion above exists for the array fast path and for the null/undefined throw.
-                iterator = argument.GetIterator(realm);
+                if (!argument.TryGetIteratorFromRead(realm, iteratorMethod, out iterator))
+                {
+                    Throw.TypeError(realm, "The value is not iterable");
+                }
 
                 // Save the iterator for potential yield inside this pattern
                 if (suspendable is not null && iterator is not null)

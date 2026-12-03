@@ -135,8 +135,15 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
 
     internal sealed override bool IsArray() => true;
 
-    internal sealed override bool HasOriginalIterator
-        => ReferenceEquals(Get(GlobalSymbolRegistry.Iterator), _constructor?.PrototypeObject._originalIteratorFunction);
+    // @@iterator, GetIterator's one property read, has to resolve to this array's realm's %Array.prototype.values%. The
+    // read is the only one: when this answers false the caller takes what it found as GetIterator's method
+    // (sebastienros/jint#4426).
+    internal sealed override bool HasOriginalIterator(out JsValue? iteratorMethod)
+    {
+        var method = Get(GlobalSymbolRegistry.Iterator);
+        iteratorMethod = method;
+        return ReferenceEquals(method, _constructor?.PrototypeObject._originalIteratorFunction);
+    }
 
     /// <summary>
     /// Checks whether there have been changes to object prototype chain which could render fast access patterns impossible.
