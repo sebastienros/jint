@@ -15,7 +15,7 @@
 # resolving here until somebody re-runs that.
 #
 verified: 2026-12-03
-anchors: 1383
+anchors: 1384
 absent: 2
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
@@ -773,6 +773,7 @@ ecma262 sec-sharedarraybuffer-objects
 ecma262 sec-sharedarraybuffer.prototype.grow
 ecma262 sec-sharedarraybuffer.prototype.slice
 ecma262 sec-sortcompare
+ecma262 sec-sortindexedproperties
 ecma262 sec-source-text-module-record-execute-module
 ecma262 sec-source-text-module-record-initialize-environment
 ecma262 sec-source-text-module-records

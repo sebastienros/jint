@@ -2671,9 +2671,17 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
                 System.Math.Min(len, ArrayOperations.MaxArrayLikeLength));
         }
 
+        // https://tc39.es/ecma262/#sec-findviapredicate reads every index with Get alone ("Let kValue be ? Get(O, Pk)"),
+        // so the find methods (visitUnassigned) never ask HasProperty; some/every skip an absent index, and do.
         bool TryGetValue(ulong idx, out JsValue jsValue)
         {
             var property = JsString.Create(idx);
+            if (visitUnassigned)
+            {
+                jsValue = Get(property);
+                return true;
+            }
+
             var kPresent = HasProperty(property);
             jsValue = kPresent ? Get(property) : Undefined;
             return kPresent;

@@ -9451,6 +9451,37 @@ projected `System.Type` and on a type reference to it, as `GetType` does.
 off. Set `Interop.AllowSystemReflection = true` to restore both, and `Interop.AllowGetType = true` to restore
 `GetTypeArray`.
 
+### 4.263 `find`, `findIndex`, `findLast`, `findLastIndex`, `toLocaleString` and `toSorted` read every index with `[[Get]]` alone, and `toSorted` reads `length` once ([#4779](https://github.com/sebastienros/jint/issues/4779))
+
+These `Array.prototype` methods read every index from `0` to `length - 1` with a plain `Get`, holes included
+([FindViaPredicate](https://tc39.es/ecma262/#sec-findviapredicate),
+[`toLocaleString`](https://tc39.es/ecma262/#sec-array.prototype.tolocalestring),
+[`toSorted`](https://tc39.es/ecma262/#sec-array.prototype.tosorted) with
+[SortIndexedProperties](https://tc39.es/ecma262/#sec-sortindexedproperties) in read-through-holes mode). Called on an
+array-like that is not one of Jint's own arrays, they asked `[[HasProperty]]` before each `[[Get]]`, and `toSorted`
+read `length` a second time and skipped what `[[HasProperty]]` said was absent. They no longer do:
+
+```js
+var log = [];
+var a = new Proxy([5, 6], {
+  get(t, k, r) { log.push("get " + String(k)); return Reflect.get(t, k, r); },
+  has(t, k) { log.push("has " + String(k)); return Reflect.has(t, k); }
+});
+Array.prototype.find.call(a, () => false);
+log.join(", ");
+// 4.x / earlier 5.0: get length, has 0, get 0, has 1, get 1
+// 5.x:               get length, get 0, get 1
+```
+
+`toSorted` on a receiver whose `length` is a getter, or a Proxy's `get` trap, now runs it once. A hole on an array
+whose prototype is a Proxy or a host object overriding `Get` reaches that object's `get` trap with the array as the
+receiver (it was the prototype before, for `toSorted` and `apply`'s argument list over a dense array).
+
+**What could break:** a host `ObjectInstance` that overrides `HasProperty` and relied on these six methods asking it,
+or a Proxy `has` trap that logged or filtered them. `some`, `every`, `forEach`, `map`, `filter`, `indexOf`,
+`lastIndexOf`, `reduce` and the rest of the methods whose specification asks `HasProperty` still ask both. There is no
+switch back.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so
