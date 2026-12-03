@@ -61,8 +61,17 @@ internal sealed partial class DateTimeFormatPrototype : Prototype
     {
         var dateTimeFormat = ValidateDateTimeFormat(thisObject);
 
-        // Return a bound format function
-        return new ClrFunction(Engine, "", (_, args) =>
+        // [[BoundFormat]] is created once, by the first read, and every later read answers it.
+        return dateTimeFormat.BoundFormat ??= CreateBoundFormat(dateTimeFormat);
+    }
+
+    /// <summary>
+    /// The bound format function of the getter, https://tc39.es/ecma402/#sec-intl.datetimeformat.prototype.format: anonymous, length 1,
+    /// created in the realm of the getter that made it.
+    /// </summary>
+    private ClrFunction CreateBoundFormat(JsDateTimeFormat dateTimeFormat)
+    {
+        return new ClrFunction(Engine, _realm, "", (_, args) =>
         {
             var dateValue = args.At(0);
             var formattable = ToDateTimeFormattable(dateValue);

@@ -9,6 +9,11 @@ namespace Jint.Native.Intl;
 /// </summary>
 internal sealed class JsCollator : ObjectInstance
 {
+    /// <summary>
+    /// The function the <c>compare</c> getter answers ([[BoundCompare]]); created on the first read and the same object on every later one.
+    /// </summary>
+    internal Jint.Runtime.Interop.ClrFunction? BoundCompare;
+
     internal JsCollator(
         Engine engine,
         ObjectInstance prototype,
