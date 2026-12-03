@@ -682,6 +682,7 @@ ecma262 sec-rawbytestonumeric
 ecma262 sec-reference-record-specification-type
 ecma262 sec-reflect.construct
 ecma262 sec-reflect.defineproperty
+ecma262 sec-reflect.set
 ecma262 sec-regexp-pattern-flags
 ecma262 sec-regexp-prototype-matchall
 ecma262 sec-regexp.escape
