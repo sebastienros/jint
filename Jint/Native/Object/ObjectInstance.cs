@@ -655,6 +655,24 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
         return propertyKeys;
     }
 
+    /// <summary>
+    /// The number of keys at the front of <paramref name="keys"/> that are integer indices. A type that keeps a string
+    /// property in a field of its own lists it after them, because OrdinaryOwnPropertyKeys puts every integer index
+    /// first, ascending, and the string keys after, in creation order
+    /// (https://tc39.es/ecma262/#sec-ordinaryownpropertykeys). <paramref name="keys"/> is what the base class listed, so its
+    /// indices are already in front.
+    /// </summary>
+    internal static int CountLeadingArrayIndexKeys(List<JsValue> keys)
+    {
+        var count = 0;
+        while (count < keys.Count && keys[count] is JsString key && ArrayInstance.ParseArrayIndex(key.ToString()) < ArrayOperations.MaxArrayLength)
+        {
+            count++;
+        }
+
+        return count;
+    }
+
     private List<JsValue> GetOwnPropertyKeysSorted(List<JsValue> initialOwnPropertyKeys, bool returningStringKeys, bool returningSymbols)
     {
         var keys = new List<JsValue>((_properties?.Count ?? 0) + (_symbols?.Count ?? 0) + initialOwnPropertyKeys.Count);
