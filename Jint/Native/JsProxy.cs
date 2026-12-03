@@ -10,7 +10,18 @@ using Jint.Runtime.Interop;
 
 namespace Jint.Native;
 
-internal sealed class JsProxy : ObjectInstance, IConstructor, ICallable
+/// <summary>
+/// A Proxy exotic object, https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots.
+/// </summary>
+/// <remarks>
+/// ProxyCreate (https://tc39.es/ecma262/#sec-proxycreate) gives a proxy [[Call]] only if its target is callable, so
+/// there are two runtime types: <see cref="JsProxy"/> itself implements neither <see cref="ICallable"/> nor
+/// <see cref="IConstructor"/>, and <see cref="Callable"/>, which <c>Create</c> picks for a callable target, implements
+/// both. <c>is ICallable</c> and <see cref="InternalTypes.Callable"/> therefore answer IsCallable
+/// (https://tc39.es/ecma262/#sec-iscallable) for a proxy too, wherever a call site asks. The class is unsealed for that
+/// one subclass only: every override here is <c>sealed</c>, and a hot path tests <see cref="TryAs"/>, not <c>is JsProxy</c>.
+/// </remarks>
+internal class JsProxy : ObjectInstance
 {
     internal ObjectInstance _target;
     internal ObjectInstance? _handler;
@@ -44,20 +55,43 @@ internal sealed class JsProxy : ObjectInstance, IConstructor, ICallable
     private static readonly JsString KeyIsArray = new JsString("isArray");
     private static readonly JsString KeyToObject = new JsString("ToObject");
 
-    public JsProxy(
-        Engine engine,
-        ObjectInstance target,
-        ObjectInstance handler)
-        : this(engine, target, handler, clrHandler: null)
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-proxycreate steps 5-7: the proxy is callable, and a constructor, as its target is.
+    /// </summary>
+    internal static JsProxy Create(Engine engine, ObjectInstance target, ObjectInstance handler)
     {
+        return target.HasCall
+            ? new Callable(engine, target, handler, clrHandler: null)
+            : new JsProxy(engine, target, handler, clrHandler: null);
     }
 
-    internal JsProxy(
-        Engine engine,
-        ObjectInstance target,
-        ProxyHandler clrHandler)
-        : this(engine, target, handler: null, clrHandler)
+    /// <inheritdoc cref="Create(Engine, ObjectInstance, ObjectInstance)" />
+    internal static JsProxy Create(Engine engine, ObjectInstance target, ProxyHandler clrHandler)
     {
+        return target.HasCall
+            ? new Callable(engine, target, handler: null, clrHandler)
+            : new JsProxy(engine, target, handler: null, clrHandler);
+    }
+
+    /// <summary>
+    /// <c>value is JsProxy</c> as two exact-type compares, which is what that test cost while the class was sealed:
+    /// against a non-sealed class a miss walks the whole class hierarchy.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool TryAs(JsValue? value, [NotNullWhen(true)] out JsProxy? proxy)
+    {
+        if (value is not null)
+        {
+            var type = value.GetType();
+            if (type == typeof(JsProxy) || type == typeof(Callable))
+            {
+                proxy = Unsafe.As<JsProxy>(value);
+                return true;
+            }
+        }
+
+        proxy = null;
+        return false;
     }
 
     private JsProxy(
@@ -67,10 +101,8 @@ internal sealed class JsProxy : ObjectInstance, IConstructor, ICallable
         ProxyHandler? clrHandler)
         : base(engine, target.Class)
     {
-        // JsProxy always implements ICallable; whether it is *callable* is reported by HasCall
-        // from the target. The flag mirrors `is ICallable`, so a proxy over a non-callable target
-        // still carries it and still throws from Call, exactly as before.
-        _type |= InternalTypes.ExoticGet | InternalTypes.Callable;
+        // InternalTypes.Callable is set by Callable alone: a proxy over a non-callable target is not callable
+        _type |= InternalTypes.ExoticGet;
         _target = target;
         _handler = handler;
         _clrHandler = clrHandler;
@@ -80,128 +112,134 @@ internal sealed class JsProxy : ObjectInstance, IConstructor, ICallable
     }
 
     /// <summary>
-    /// https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-call-thisargument-argumentslist
+    /// A proxy whose target is callable: it has [[Call]], and [[Construct]] when the target is also a constructor
+    /// (https://tc39.es/ecma262/#sec-proxycreate steps 5-7). Revocation does not take either away.
     /// </summary>
-    JsValue ICallable.Call(JsValue thisObject, params JsCallArguments arguments)
+    private sealed class Callable : JsProxy, ICallable, IConstructor
     {
-        _engine._stackGuard.EnsureNativeStackHeadroom();
-
-        AssertNotRevoked(TrapApply);
-
-        // a proxy only has [[Call]] if its target does - emulate the missing internal
-        // method for callers that reach us through the ICallable interface
-        if (!HasCall)
+        internal Callable(Engine engine, ObjectInstance target, ObjectInstance? handler, ProxyHandler? clrHandler)
+            : base(engine, target, handler, clrHandler)
         {
-            Throw.TypeError(_engine.Realm, "Proxy target is not a function");
+            _type |= InternalTypes.Callable;
         }
 
-        var target = _target;
-
-        var clrHandler = _clrHandler;
-        if (clrHandler is not null)
+        /// <summary>
+        /// https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-call-thisargument-argumentslist
+        /// </summary>
+        JsValue ICallable.Call(JsValue thisObject, params JsCallArguments arguments)
         {
-            var clrResult = InvokeClrApply(clrHandler, target, thisObject, CopyArgumentsForClrTrap(arguments));
-            if (clrResult is not null)
+            _engine._stackGuard.EnsureNativeStackHeadroom();
+
+            AssertNotRevoked(TrapApply);
+
+            var target = _target;
+
+            var clrHandler = _clrHandler;
+            if (clrHandler is not null)
             {
-                // the spec has no apply-result invariant, no validation needed
-                return clrResult;
-            }
-        }
-        else
-        {
-            var handler = _handler!;
-            var trap = GetTrap(handler, TrapApply);
-            if (trap is not null)
-            {
-                // step 7: CreateArrayFromList(argumentsList) is only observable by the trap, built lazily
-                var argArray = _engine.Realm.Intrinsics.Array.ConstructFast(arguments);
-                return CallTrap(handler, trap, target, thisObject, argArray);
-            }
-        }
-
-        var callable = target as ICallable;
-        if (callable is null)
-        {
-            Throw.TypeError(_engine.Realm, "Proxy target is not a function");
-        }
-
-        return callable.Call(thisObject, arguments);
-    }
-
-    /// <summary>
-    /// https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-construct-argumentslist-newtarget
-    /// </summary>
-    ObjectInstance IConstructor.Construct(JsCallArguments arguments, JsValue newTarget)
-    {
-        _engine._stackGuard.EnsureNativeStackHeadroom();
-
-        AssertNotRevoked(TrapConstruct);
-
-        if (!_isConstructor)
-        {
-            Throw.TypeError(_engine.Realm, "Proxy target is not a constructor");
-        }
-
-        var target = _target;
-
-        var clrHandler = _clrHandler;
-        if (clrHandler is not null)
-        {
-            // the typed ObjectInstance? return enforces the object invariant at compile time
-            var clrResult = InvokeClrConstruct(clrHandler, target, CopyArgumentsForClrTrap(arguments), newTarget);
-            if (clrResult is not null)
-            {
-                return clrResult;
-            }
-        }
-        else
-        {
-            var handler = _handler!;
-            var trap = GetTrap(handler, TrapConstruct);
-            if (trap is not null)
-            {
-                // step 7: CreateArrayFromList(argumentsList) - must not use Array constructor semantics,
-                // a single numeric argument would create a hole-filled array of that length
-                var argArray = _engine.Realm.Intrinsics.Array.ConstructFast(arguments);
-                var result = CallTrap(handler, trap, target, argArray, newTarget);
-
-                var oi = result as ObjectInstance;
-                if (oi is null)
+                var clrResult = InvokeClrApply(clrHandler, target, thisObject, CopyArgumentsForClrTrap(arguments));
+                if (clrResult is not null)
                 {
-                    Throw.TypeError(_engine.Realm, $"'construct' on proxy: trap returned non-object ('{result}')");
+                    // the spec has no apply-result invariant, no validation needed
+                    return clrResult;
                 }
-
-                return oi;
             }
+            else
+            {
+                var handler = _handler!;
+                var trap = GetTrap(handler, TrapApply);
+                if (trap is not null)
+                {
+                    // step 7: CreateArrayFromList(argumentsList) is only observable by the trap, built lazily
+                    var argArray = _engine.Realm.Intrinsics.Array.ConstructFast(arguments);
+                    return CallTrap(handler, trap, target, thisObject, argArray);
+                }
+            }
+
+            var callable = target as ICallable;
+            if (callable is null)
+            {
+                Throw.TypeError(_engine.Realm, "Proxy target is not a function");
+            }
+
+            return callable.Call(thisObject, arguments);
         }
 
-        var constructor = target as IConstructor;
-        if (constructor is null)
+        /// <summary>
+        /// https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-construct-argumentslist-newtarget
+        /// </summary>
+        ObjectInstance IConstructor.Construct(JsCallArguments arguments, JsValue newTarget)
         {
-            Throw.TypeError(_engine.Realm, "Proxy target is not a constructor");
-        }
+            _engine._stackGuard.EnsureNativeStackHeadroom();
 
-        return constructor.Construct(arguments, newTarget);
+            AssertNotRevoked(TrapConstruct);
+
+            if (!_isConstructor)
+            {
+                Throw.TypeError(_engine.Realm, "Proxy target is not a constructor");
+            }
+
+            var target = _target;
+
+            var clrHandler = _clrHandler;
+            if (clrHandler is not null)
+            {
+                // the typed ObjectInstance? return enforces the object invariant at compile time
+                var clrResult = InvokeClrConstruct(clrHandler, target, CopyArgumentsForClrTrap(arguments), newTarget);
+                if (clrResult is not null)
+                {
+                    return clrResult;
+                }
+            }
+            else
+            {
+                var handler = _handler!;
+                var trap = GetTrap(handler, TrapConstruct);
+                if (trap is not null)
+                {
+                    // step 7: CreateArrayFromList(argumentsList) - must not use Array constructor semantics,
+                    // a single numeric argument would create a hole-filled array of that length
+                    var argArray = _engine.Realm.Intrinsics.Array.ConstructFast(arguments);
+                    var result = CallTrap(handler, trap, target, argArray, newTarget);
+
+                    var oi = result as ObjectInstance;
+                    if (oi is null)
+                    {
+                        Throw.TypeError(_engine.Realm, $"'construct' on proxy: trap returned non-object ('{result}')");
+                    }
+
+                    return oi;
+                }
+            }
+
+            var constructor = target as IConstructor;
+            if (constructor is null)
+            {
+                Throw.TypeError(_engine.Realm, "Proxy target is not a constructor");
+            }
+
+            return constructor.Construct(arguments, newTarget);
+        }
     }
 
-    internal override bool IsSpecArray()
+    internal sealed override bool IsSpecArray()
     {
         AssertNotRevoked(KeyIsArray);
         return ForwardToTarget(_target).IsSpecArray();
     }
 
-    public override object ToObject()
+    public sealed override object ToObject()
     {
         AssertNotRevoked(KeyToObject);
         return ForwardToTarget(_target).ToObject();
     }
 
-    internal override bool IsConstructor => _isConstructor;
+    internal sealed override bool IsConstructor => _isConstructor;
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-get-p-receiver
     /// </summary>
-    public override JsValue Get(JsValue property, JsValue receiver)
+    public sealed override JsValue Get(JsValue property, JsValue receiver)
     {
         AssertNotRevoked(TrapGet);
         var target = _target;
@@ -261,7 +299,7 @@ internal sealed class JsProxy : ObjectInstance, IConstructor, ICallable
     /// <summary>
     /// https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-ownpropertykeys
     /// </summary>
-    public override List<JsValue> GetOwnPropertyKeys(Types types = Types.Empty | Types.String | Types.Symbol)
+    public sealed override List<JsValue> GetOwnPropertyKeys(Types types = Types.Empty | Types.String | Types.Symbol)
     {
         AssertNotRevoked(TrapOwnKeys);
         var target = _target;
@@ -419,7 +457,7 @@ internal sealed class JsProxy : ObjectInstance, IConstructor, ICallable
     /// <summary>
     /// https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-getownproperty-p
     /// </summary>
-    public override PropertyDescriptor GetOwnProperty(JsValue property)
+    public sealed override PropertyDescriptor GetOwnProperty(JsValue property)
     {
         AssertNotRevoked(TrapGetOwnPropertyDescriptor);
         var target = _target;
@@ -543,7 +581,7 @@ internal sealed class JsProxy : ObjectInstance, IConstructor, ICallable
     /// <summary>
     /// https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-set-p-v-receiver
     /// </summary>
-    public override bool Set(JsValue property, JsValue value, JsValue receiver)
+    public sealed override bool Set(JsValue property, JsValue value, JsValue receiver)
     {
         AssertNotRevoked(TrapSet);
         var target = _target;
@@ -609,7 +647,7 @@ internal sealed class JsProxy : ObjectInstance, IConstructor, ICallable
     /// <summary>
     /// https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-defineownproperty-p-desc
     /// </summary>
-    public override bool DefineOwnProperty(JsValue property, PropertyDescriptor desc)
+    public sealed override bool DefineOwnProperty(JsValue property, PropertyDescriptor desc)
     {
         AssertNotRevoked(TrapDefineProperty);
         var target = _target;
@@ -695,7 +733,7 @@ internal sealed class JsProxy : ObjectInstance, IConstructor, ICallable
     /// <summary>
     /// https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-hasproperty-p
     /// </summary>
-    public override bool HasProperty(JsValue property)
+    public sealed override bool HasProperty(JsValue property)
     {
         AssertNotRevoked(TrapHas);
         var target = _target;
@@ -752,7 +790,7 @@ internal sealed class JsProxy : ObjectInstance, IConstructor, ICallable
     /// <summary>
     /// https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-delete-p
     /// </summary>
-    public override bool Delete(JsValue property)
+    public sealed override bool Delete(JsValue property)
     {
         AssertNotRevoked(TrapDeleteProperty);
         var target = _target;
@@ -813,7 +851,7 @@ internal sealed class JsProxy : ObjectInstance, IConstructor, ICallable
     /// <summary>
     /// https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-preventextensions
     /// </summary>
-    public override bool PreventExtensions()
+    public sealed override bool PreventExtensions()
     {
         AssertNotRevoked(TrapPreventExtensions);
         var target = _target;
@@ -853,7 +891,7 @@ internal sealed class JsProxy : ObjectInstance, IConstructor, ICallable
     /// <summary>
     /// https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-isextensible
     /// </summary>
-    internal override bool IsExtensible()
+    internal sealed override bool IsExtensible()
     {
         AssertNotRevoked(TrapIsExtensible);
         var target = _target;
@@ -894,7 +932,7 @@ internal sealed class JsProxy : ObjectInstance, IConstructor, ICallable
     /// <summary>
     /// https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-getprototypeof
     /// </summary>
-    protected internal override ObjectInstance? GetPrototypeOf()
+    protected internal sealed override ObjectInstance? GetPrototypeOf()
     {
         AssertNotRevoked(TrapGetProtoTypeOf);
         var target = _target;
@@ -946,7 +984,7 @@ internal sealed class JsProxy : ObjectInstance, IConstructor, ICallable
     /// <summary>
     /// https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-setprototypeof-v
     /// </summary>
-    internal override bool SetPrototypeOf(JsValue value)
+    internal sealed override bool SetPrototypeOf(JsValue value)
     {
         AssertNotRevoked(TrapSetProtoTypeOf);
         var target = _target;
@@ -995,7 +1033,7 @@ internal sealed class JsProxy : ObjectInstance, IConstructor, ICallable
         return true;
     }
 
-    internal override bool HasCall { get; }
+    internal sealed override bool HasCall { get; }
 
     /// <summary>
     /// Shared trap fetch: GetMethod(handler, trapName). Returns null when the trap is absent
@@ -1348,5 +1386,5 @@ internal sealed class JsProxy : ObjectInstance, IConstructor, ICallable
     }
 #pragma warning restore CS8763
 
-    public override string ToString() => HasCall ? "function () { [native code] }" : base.ToString();
+    public sealed override string ToString() => HasCall ? "function () { [native code] }" : base.ToString();
 }

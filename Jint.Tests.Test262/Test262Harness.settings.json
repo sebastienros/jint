@@ -1,5 +1,5 @@
 {
-  "SuiteGitSha": "2a1ade303f72d3de80565c921d685222405c32ce",
+  "SuiteGitSha": "b0d6185d13764bb1aef168218a1a034d646a70a3",
   //"SuiteDirectory": "//mnt/c/work/test262",
   "TargetPath": "./Generated",
   "Namespace": "Jint.Tests.Test262",
