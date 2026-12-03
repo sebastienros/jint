@@ -66,11 +66,14 @@ internal sealed partial class NumberFormatConstructor : Constructor
         var locales = arguments.At(0);
         var options = arguments.At(1);
 
-        // Get options object
+        // https://tc39.es/ecma402/#sec-initializenumberformat: OrdinaryCreateFromConstructor reads
+        // newTarget.prototype first, then ResolveOptions canonicalizes locales (step 1) and only then coerces
+        // options (step 3), so a throwing locales argument is the error the caller sees, not an options one.
+        var proto = GetPrototypeFromConstructor(newTarget, static intrinsics => intrinsics.NumberFormat.PrototypeObject);
+        var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
         var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);
 
-        // 1. Read options in spec-defined order
-        // Read localeMatcher first (per spec order)
+        // ResolveOptions step 4 reads localeMatcher, then the resolution option descriptors (numberingSystem)
         var localeMatcher = GetStringOption(optionsObj, "localeMatcher", LocaleMatcherValues, "best fit");
 
         // Read numberingSystem option (and validate it)
@@ -96,7 +99,6 @@ internal sealed partial class NumberFormatConstructor : Constructor
         }
 
         // Resolve locale using already-read localeMatcher
-        var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
         var availableLocales = IntlUtilities.GetAvailableLocales();
         var resolvedLocale = ResolveNumberFormatLocale(_engine, availableLocales, requestedLocales, localeMatcher);
 
@@ -339,9 +341,6 @@ internal sealed partial class NumberFormatConstructor : Constructor
                 finalResolvedLocale = UnicodeExtension.WithKeyword(resolvedLocale, "nu", resolvedNumberingSystem);
             }
         }
-
-        // Get prototype from newTarget (for cross-realm construction)
-        var proto = GetPrototypeFromConstructor(newTarget, static intrinsics => intrinsics.NumberFormat.PrototypeObject);
 
         return new JsNumberFormat(
             _engine,

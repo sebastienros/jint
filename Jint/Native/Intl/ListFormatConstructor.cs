@@ -52,11 +52,14 @@ internal sealed partial class ListFormatConstructor : Constructor
         var locales = arguments.At(0);
         var options = arguments.At(1);
 
-        // Get options object (strict - throws TypeError for non-object)
+        // https://tc39.es/ecma402/#sec-Intl.ListFormat: OrdinaryCreateFromConstructor reads newTarget.prototype
+        // first, then ResolveOptions canonicalizes locales (step 1) and only then reads options (step 3, strict -
+        // throws TypeError for a non-object), so a throwing locales argument is the error the caller sees.
+        var proto = GetPrototypeFromConstructor(newTarget, static intrinsics => intrinsics.ListFormat.PrototypeObject);
+        var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
         var optionsObj = IntlUtilities.GetOptionsObject(_engine, options);
 
-        // Per ECMA-402 13.1.1: Get options in the correct order
-        // Step 8: localeMatcher
+        // ResolveOptions step 4: localeMatcher
         var localeMatcher = GetStringOption(optionsObj, "localeMatcher", in LocaleMatcherValues, "best fit");
 
         // Step 10: type
@@ -66,15 +69,11 @@ internal sealed partial class ListFormatConstructor : Constructor
         var style = GetStringOption(optionsObj, "style", in StyleValues, "long");
 
         // Resolve locale (don't re-read localeMatcher from options)
-        var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
         var availableLocales = IntlUtilities.GetAvailableLocales();
         var resolvedLocale = ResolveListFormatLocale(_engine, availableLocales, requestedLocales, localeMatcher);
 
         // Get CultureInfo for the locale
         var culture = IntlUtilities.GetCultureInfo(resolvedLocale) ?? CultureInfo.InvariantCulture;
-
-        // Get prototype from newTarget (for cross-realm construction)
-        var proto = GetPrototypeFromConstructor(newTarget, static intrinsics => intrinsics.ListFormat.PrototypeObject);
 
         return new JsListFormat(
             _engine,

@@ -66,8 +66,10 @@ internal sealed partial class DisplayNamesConstructor : Constructor
             Throw.TypeError(_realm, "Options argument is required");
         }
 
-        // Get options object
-        var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);
+        // ResolveOptions with « require-options » and no coerce-options goes through GetOptionsObject, so a
+        // primitive is a TypeError before any option is read (a coercing wrapper would run a getter on
+        // Number.prototype or String.prototype).
+        var optionsObj = IntlUtilities.GetOptionsObject(_engine, options);
 
         // Per spec: Get options in the correct order
         // Step 8: localeMatcher
@@ -77,22 +79,21 @@ internal sealed partial class DisplayNamesConstructor : Constructor
         var style = GetStringOption(optionsObj, "style", in StyleValues, "long");
 
         // Step 13: type (required)
+        // GetOption reads the property once: reading it for the undefined check and again to validate it ran a
+        // getter twice.
         var typeValue = optionsObj.Get("type");
         if (typeValue.IsUndefined())
         {
             Throw.TypeError(_realm, "Required option 'type' is undefined");
         }
-        var type = GetStringOption(optionsObj, "type", in TypeValues, "");
+        var type = ValidateOption(typeValue, "type", in TypeValues);
 
         // Step 15: fallback
         var fallback = GetStringOption(optionsObj, "fallback", in FallbackValues, "code");
 
-        // Step 17: languageDisplay (only valid for type: "language")
-        string? languageDisplay = null;
-        if (string.Equals(type, "language", StringComparison.Ordinal))
-        {
-            languageDisplay = GetStringOption(optionsObj, "languageDisplay", in LanguageDisplayValues, "dialect");
-        }
+        // Step 17: languageDisplay is always read and validated, and kept only for type "language"
+        var languageDisplayOption = GetStringOption(optionsObj, "languageDisplay", in LanguageDisplayValues, "dialect");
+        var languageDisplay = string.Equals(type, "language", StringComparison.Ordinal) ? languageDisplayOption : null;
 
         // Resolve locale
         var availableLocales = IntlUtilities.GetAvailableLocales();
@@ -120,6 +121,11 @@ internal sealed partial class DisplayNamesConstructor : Constructor
             return fallback;
         }
 
+        return ValidateOption(value, property, in values);
+    }
+
+    private string ValidateOption(JsValue value, string property, in StringSearchValues values)
+    {
         var stringValue = TypeConverter.ToString(value);
 
         if (!values.Contains(stringValue))
