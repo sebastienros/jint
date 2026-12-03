@@ -296,11 +296,19 @@ internal sealed class ClassDefinition
                             var originalInit = fieldDef.Initializer;
                             var capturedInits = accessorResult.InitFunctions.ToArray();
 
+                            // The element's own initializer is the one that names its function; what a decorator's initializer
+                            // answers has not been through NamedEvaluation, so DefineField must not name it a second time.
+                            var ownFunctionName = fieldDef.InitializerFunctionName;
+                            fieldDef.InitializerFunctionName = null;
                             var wrappedInit = new ClrFunction(engine, "", (thisObj, _) =>
                             {
                                 var initValue = originalInit is not null
                                     ? engine.Call(originalInit, thisObj, Arguments.Empty)
                                     : JsValue.Undefined;
+                                if (ownFunctionName is not null && initValue is Function functionValue)
+                                {
+                                    functionValue.SetFunctionName(ownFunctionName);
+                                }
 
                                 for (var j = 0; j < capturedInits.Length; j++)
                                 {
@@ -644,7 +652,12 @@ internal sealed class ClassDefinition
                 initializer._classFieldInitializerName = name;
             }
 
-            var fieldDef = new ClassFieldDefinition { Name = backingName, Initializer = initializer };
+            var fieldDef = new ClassFieldDefinition
+            {
+                Name = backingName,
+                Initializer = initializer,
+                InitializerFunctionName = accessorProperty.Value?.IsAnonymousFunctionDefinition() == true ? name : null,
+            };
             var pe = new PrivateElement
             {
                 Key = privateName,
@@ -693,7 +706,12 @@ internal sealed class ClassDefinition
                 initializer._classFieldInitializerName = name;
             }
 
-            var fieldDef = new ClassFieldDefinition { Name = backingName, Initializer = initializer };
+            var fieldDef = new ClassFieldDefinition
+            {
+                Name = backingName,
+                Initializer = initializer,
+                InitializerFunctionName = accessorProperty.Value?.IsAnonymousFunctionDefinition() == true ? name : null,
+            };
             return new AutoAccessorResult(fieldDef, null, name);
         }
     }
@@ -729,7 +747,14 @@ internal sealed class ClassDefinition
             initializer._classFieldInitializerName = name;
         }
 
-        return new ClassFieldDefinition { Name = name, Initializer = initializer };
+        // NamedEvaluation applies only to an initializer that is itself an anonymous function definition, which is a
+        // question about its syntax and answered here once rather than for every instance the class constructs.
+        return new ClassFieldDefinition
+        {
+            Name = name,
+            Initializer = initializer,
+            InitializerFunctionName = fieldDefinition.Value?.IsAnonymousFunctionDefinition() == true ? name : null,
+        };
     }
 
     private sealed class ClassFieldFunction : Node, IFunction
@@ -829,7 +854,10 @@ internal sealed class ClassDefinition
 
         if (method.Kind != PropertyKind.Get && method.Kind != PropertyKind.Set && !function.Generator)
         {
-            var methodDef = method.DefineMethod(obj, functionPrototype: null, sourceTextNode: method);
+            // An async method is an %AsyncFunction.prototype% function, every other plain method a %Function.prototype% one
+            // (a generator is handled below, and DefineMethod's default is %Function.prototype%).
+            var methodPrototype = function.Async ? engine.Realm.Intrinsics.AsyncFunction.PrototypeObject : null;
+            var methodDef = method.DefineMethod(obj, methodPrototype, sourceTextNode: method);
 
             // A computed key that suspended (`{ [f() + await g()]() {} }`) produced no key at all —
             // DefineMethod turned the placeholder undefined into the property key "undefined", and an
@@ -1074,6 +1102,11 @@ internal sealed class ClassDefinition
             var originalInitializer = fieldDefinition.Initializer;
             var capturedInits = initFunctions.ToArray();
 
+            // The element's own initializer is the one that names its function; what a decorator's initializer answers
+            // has not been through NamedEvaluation, so DefineField must not name it a second time.
+            var ownFunctionName = fieldDefinition.InitializerFunctionName;
+            fieldDefinition.InitializerFunctionName = null;
+
             // Wrap the initializer to chain through decorator init functions
             // Init functions are applied in the order they were collected
             // (which is reverse decorator order = inner decorator first)
@@ -1082,6 +1115,10 @@ internal sealed class ClassDefinition
                 var initValue = originalInitializer is not null
                     ? engine.Call(originalInitializer, thisObj, Arguments.Empty)
                     : JsValue.Undefined;
+                if (ownFunctionName is not null && initValue is Function functionValue)
+                {
+                    functionValue.SetFunctionName(ownFunctionName);
+                }
 
                 for (var j = 0; j < capturedInits.Length; j++)
                 {
