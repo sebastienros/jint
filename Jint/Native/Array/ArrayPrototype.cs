@@ -1506,6 +1506,13 @@ public sealed partial class ArrayPrototype : ArrayInstance
             return newLenU;
         }
 
+        if (argCount == 0)
+        {
+            // the move and the front writes run only "If argCount > 0"; otherwise just Set(O, "length", len, true)
+            o.SetLength(len);
+            return len;
+        }
+
         // only prepare for larger if we cannot rely on default growth algorithm
         if (len + argCount > 2 * len)
         {
