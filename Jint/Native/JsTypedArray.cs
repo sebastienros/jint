@@ -91,8 +91,6 @@ public sealed class JsTypedArray : ObjectInstance
         }
     }
 
-    internal override bool IsArrayLike => true;
-
     internal override bool IsIntegerIndexedArray => true;
 
     /// <summary>

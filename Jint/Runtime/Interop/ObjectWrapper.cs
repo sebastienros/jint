@@ -360,7 +360,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
     public object Target { get; }
     public Type ClrType { get; }
 
-    internal override bool IsArrayLike => _typeDescriptor.IsArrayLike;
+    internal bool IsArrayLike => _typeDescriptor.IsArrayLike;
 
     /// <summary>
     /// Whether reading indices <c>0..length-1</c> off this wrapper produces the target's elements.
