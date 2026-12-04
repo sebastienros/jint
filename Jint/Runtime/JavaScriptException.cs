@@ -4,6 +4,7 @@ using Jint.Native;
 using Jint.Native.Error;
 using Jint.Native.Object;
 using Jint.Runtime.Descriptors;
+using Jint.Runtime.Descriptors.Specialized;
 
 namespace Jint.Runtime;
 
@@ -179,18 +180,9 @@ public class JavaScriptException : JintException
                 return;
             }
 
-            // Does the Error object already carry a usable stack? HasProperty walks the prototype chain, and
-            // %Error.prototype% exposes "stack" as an accessor (error-stack-accessor proposal) that returns
-            // undefined for receivers without [[ErrorData]] — e.g. `Object.create(Error.prototype)` subclasses
-            // such as WPT idlharness's IdlHarnessError. Only a string value counts as an existing stack;
-            // anything else falls through to building one, instead of failing AsString() with a CLR
-            // ArgumentException escaping out of an ordinary JavaScript `throw`.
-            var existingStack = !overwriteExisting && errObj.HasProperty(CommonProperties.Stack)
-                ? errObj.Get(CommonProperties.Stack)
-                : JsValue.Undefined;
-            if (existingStack.IsString())
+            if (!overwriteExisting && ExistingStack(errObj) is { } existingStack)
             {
-                _callStack = existingStack.AsString();
+                _callStack = existingStack;
                 return;
             }
 
@@ -227,6 +219,77 @@ public class JavaScriptException : JintException
             _callStack = engine.CallStack.BuildCallStackString(engine, location);
             recorded.Remove(errObj);
             recorded.Add(errObj, _callStack);
+        }
+
+        /// <summary>
+        /// The stack a thrown object already carries, read without running any script, or <see langword="null"/>
+        /// when it carries none that reads as a string.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// A throw performs no operation on its value (https://tc39.es/ecma262/#sec-throw-statement-runtime-semantics-evaluation),
+        /// and this runs at every function, generator, <c>eval</c> and <c>await</c> boundary the throw leaves: a
+        /// <c>[[HasProperty]]</c> or <c>[[Get]]</c> here is a proxy trap or a getter the script can count, and one
+        /// that throws replaces the value being thrown (issue #4813). So the prototype chain is walked by
+        /// descriptors alone, and a string in a data property is the stack: own or inherited, the one the
+        /// <c>stack</c> setter leaves on an error, or a <c>DOMException</c>'s, which renders on first read.
+        /// </para>
+        /// <para>
+        /// Where only a call could say — an accessor, or a proxy on the walk — an error answers from its
+        /// <c>[[ErrorData]]</c>, which is what the engine's own <c>stack</c> accessor returns and keeps the stack
+        /// from where it was constructed; anything else has none, as that accessor answers for it (an
+        /// <c>Object.create(Error.prototype)</c> such as WPT idlharness's <c>IdlHarnessError</c>). Absent, or not
+        /// a string, is none as well.
+        /// </para>
+        /// </remarks>
+        private static string? ExistingStack(ObjectInstance thrown)
+        {
+            var descriptor = FindOnPrototypeChain(thrown, CommonProperties.Stack);
+
+            // A member of a wrapped CLR object is the host's own code, not script.
+            if (descriptor is ReflectionDescriptor clrMember)
+            {
+                return clrMember.Value is JsString clrStack ? clrStack.ToString() : null;
+            }
+
+            if (descriptor is not null && !descriptor.IsAccessorDescriptor())
+            {
+                return descriptor.Value is JsString ownStack ? ownStack.ToString() : null;
+            }
+
+            return thrown is JsError error && error.StackFromErrorData() is JsString recorded
+                ? recorded.ToString()
+                : null;
+        }
+
+        private const int MaxPrototypeHops = 32;
+
+        /// <summary>
+        /// The own property <c>[[Get]]</c> would read <paramref name="key"/> from, the first one up
+        /// <paramref name="obj"/>'s prototype chain, found by descriptor lookups alone.
+        /// <see cref="PropertyDescriptor.Undefined"/> when the chain ends without one; <see langword="null"/>
+        /// when the walk meets a proxy, whose every step is a trap, or climbs past <see cref="MaxPrototypeHops"/>.
+        /// </summary>
+        private static PropertyDescriptor? FindOnPrototypeChain(ObjectInstance obj, JsValue key)
+        {
+            ObjectInstance? current = obj;
+            for (var hops = 0; current is not null && hops < MaxPrototypeHops; hops++)
+            {
+                if (current is JsProxy)
+                {
+                    return null;
+                }
+
+                var descriptor = current.GetOwnProperty(key);
+                if (!ReferenceEquals(descriptor, PropertyDescriptor.Undefined))
+                {
+                    return descriptor;
+                }
+
+                current = current.Prototype;
+            }
+
+            return current is null ? PropertyDescriptor.Undefined : null;
         }
 
         /// <summary>
