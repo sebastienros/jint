@@ -3538,7 +3538,7 @@ new Thrower().ThrowExceptionWithMessage('boom');";
     [Fact]
     public void ObjectWrapperWrappingDictionaryShouldNotBeArrayLike()
     {
-        var wrapper = ObjectWrapper.Create(_engine, new Dictionary<string, object>());
+        var wrapper = (ObjectWrapper) ObjectWrapper.Create(_engine, new Dictionary<string, object>());
         wrapper.IsArrayLike.Should().BeFalse();
     }
 

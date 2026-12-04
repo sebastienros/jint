@@ -393,8 +393,6 @@ public abstract class ArrayLikeObject : ObjectInstance
         return base.DefineOwnProperty(property, desc);
     }
 
-    internal sealed override bool IsArrayLike => true;
-
     internal sealed override uint GetLength() => Length;
 
     // Identity-compare the resolved @@iterator against the realm's captured %Array.prototype.values%, exactly as
