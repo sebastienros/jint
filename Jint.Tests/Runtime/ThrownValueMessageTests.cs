@@ -76,7 +76,7 @@ public class ThrownValueMessageTests
     }
 
     [Fact]
-    public void TheMessageGetterRunsOncePerException()
+    public void TheMessageGetterNeverRunsForAnException()
     {
         var engine = new Engine();
         engine.Execute("""
@@ -87,12 +87,12 @@ public class ThrownValueMessageTests
 
         var ex = new JavaScriptException(engine.GetValue("e"));
 
-        engine.Evaluate("reads").AsNumber().Should().Be(1);
-        ex.Message.Should().Be("from getter");
+        engine.Evaluate("reads").AsNumber().Should().Be(0);
+        ex.Message.Should().BeEmpty();
     }
 
     [Fact]
-    public void AThrowThroughOneFunctionFrameReadsTheMessageOnce()
+    public void AThrowThroughOneFunctionFrameReadsNoMessage()
     {
         var engine = new Engine();
 
@@ -105,7 +105,7 @@ public class ThrownValueMessageTests
             reads;
             """);
 
-        reads.AsNumber().Should().Be(1);
+        reads.AsNumber().Should().Be(0);
     }
 
     [Theory]
@@ -115,8 +115,6 @@ public class ThrownValueMessageTests
     [InlineData("({})", "undefined")]
     [InlineData("'a string'", "a string")]
     [InlineData("42", "42")]
-    [InlineData("Object.defineProperty(new Error('x'), 'message', { get() { return 'from getter'; } })", "from getter")]
-    [InlineData("new Proxy({}, { get(t, k) { return k === 'message' ? 'from trap' : undefined; } })", "from trap")]
     public void TheMessageOfAnOrdinaryThrowIsUnchanged(string thrown, string expected)
     {
         var engine = new Engine();
@@ -125,5 +123,21 @@ public class ThrownValueMessageTests
 
         ex.Message.Should().Be(expected);
         ex.GetJavaScriptErrorString().Should().StartWith("Error: " + expected);
+    }
+
+    /// <summary>
+    /// A non-throwing getter or trap no longer lends its text to the message either: it is empty, and what
+    /// <see cref="TheMessageOfAnOrdinaryThrowIsUnchanged"/> pins is the text data properties alone decide.
+    /// </summary>
+    [Theory]
+    [InlineData("Object.defineProperty(new Error('x'), 'message', { get() { return 'from getter'; } })")]
+    [InlineData("new Proxy({}, { get(t, k) { return k === 'message' ? 'from trap' : undefined; } })")]
+    public void TheMessageOnlyAGetterOrATrapCouldGiveIsEmpty(string thrown)
+    {
+        var engine = new Engine();
+
+        var ex = Assert.Throws<JavaScriptException>(() => engine.Execute($"function f() {{ throw {thrown}; }} f();"));
+
+        ex.Message.Should().BeEmpty();
     }
 }
