@@ -15,7 +15,7 @@
 # resolving here until somebody re-runs that.
 #
 verified: 2026-12-03
-anchors: 1390
+anchors: 1391
 absent: 2
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
@@ -835,6 +835,7 @@ ecma262 sec-symboldescriptivestring
 ecma262 sec-testintegritylevel
 ecma262 sec-thenfinallyfunctions
 ecma262 sec-thisnumbervalue
+ecma262 sec-throw-statement-runtime-semantics-evaluation
 ecma262 sec-timeclip
 ecma262 sec-timestring
 ecma262 sec-timezoneestring
