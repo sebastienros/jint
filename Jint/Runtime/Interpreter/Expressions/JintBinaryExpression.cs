@@ -2772,6 +2772,16 @@ internal abstract class JintBinaryExpression : JintExpression
                 return privateName is not null && oi.PrivateElementFind(privateName) is not null ? JsBoolean.True : JsBoolean.False;
             }
 
+            // ? HasProperty(rval, ? ToPropertyKey(lval)): an Object key is converted exactly once, here, so an
+            // exotic HasProperty (an Array's, a typed array's) cannot convert it a second time. A primitive key
+            // converts without a side effect, and HasProperty keeps its own number fast lanes (an array index), so
+            // only an Object pays for the conversion. A CLR wrapper is the exception: a Dictionary<TKey, _> it
+            // wraps answers `model in obj` by the host key object, which the conversion would turn into its string.
+            if (left.IsObject() && oi is not ObjectWrapper)
+            {
+                left = TypeConverter.ToPropertyKey(left);
+            }
+
             return oi.HasProperty(left) ? JsBoolean.True : JsBoolean.False;
         }
     }
