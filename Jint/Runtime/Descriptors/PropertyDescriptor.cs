@@ -445,11 +445,16 @@ public class PropertyDescriptor
             writable = TypeConverter.ToBoolean(obj.Get(CommonProperties.Writable));
         }
 
+        // Steps 11-14: each accessor is checked right after it is read, before the next field is looked at.
         JsValue? get = null;
         var hasGet = obj.HasProperty(CommonProperties.Get);
         if (hasGet)
         {
             get = obj.Get(CommonProperties.Get);
+            if (!get.IsUndefined() && get is not ICallable)
+            {
+                Throw.TypeError(realm, "Getter must be a function");
+            }
         }
 
         JsValue? set = null;
@@ -457,6 +462,10 @@ public class PropertyDescriptor
         if (hasSet)
         {
             set = obj.Get(CommonProperties.Set);
+            if (!set.IsUndefined() && set is not ICallable)
+            {
+                Throw.TypeError(realm, "Setter must be a function");
+            }
         }
 
         if ((hasValue || hasWritable) && (hasGet || hasSet))
@@ -493,21 +502,11 @@ public class PropertyDescriptor
 
         if (hasGet)
         {
-            if (!get!.IsUndefined() && get is not ICallable)
-            {
-                Throw.TypeError(realm, "Getter must be a function");
-            }
-
             ((GetSetPropertyDescriptor) desc).SetGet(get!);
         }
 
         if (hasSet)
         {
-            if (!set!.IsUndefined() && set is not ICallable)
-            {
-                Throw.TypeError(realm, "Setter must be a function");
-            }
-
             ((GetSetPropertyDescriptor) desc).SetSet(set!);
         }
 
