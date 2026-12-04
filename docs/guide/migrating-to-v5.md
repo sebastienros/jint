@@ -9544,6 +9544,40 @@ Object.keys(Proxy.revocable({}, {}))                                // ["revoke"
 `proxy`/`revoke` by position, or whose `Symbol.toPrimitive` branched on the hint of a `BigInt` comparison. A host
 `ProxyHandler.OwnKeys` needs no change. There is nothing to switch back.
 
+### 4.266 A throw no longer reads `stack`, so no proxy trap or `stack` getter runs ([#4813](https://github.com/sebastienros/jint/issues/4813))
+
+A [throw](https://tc39.es/ecma262/#sec-throw-statement-runtime-semantics-evaluation) performs no operation on the
+value it throws. Jint asked the value `[[HasProperty]]("stack")` and then `[[Get]]("stack")` to record the call stack a
+host reads, at every function, generator, `eval` and `await` boundary the throw left. A proxy's `has` and `get` traps,
+a `stack` getter and a replaced `Error.prototype.stack` accessor therefore ran on an ordinary `throw`, once per
+boundary, and one that threw replaced the value being thrown:
+
+```js
+var log = [];
+var p = new Proxy({}, { has(t, k) { log.push("has " + String(k)); return Reflect.has(t, k); } });
+function thrower(x) { throw x; }
+try { thrower(p); } catch (e) { e === p; log; }
+
+// 4.x / earlier 5.0: ["has stack"], and one more entry for each function the throw leaves
+// 5.x:               [], as in V8, SpiderMonkey and JavaScriptCore
+```
+
+`stack` is now read from descriptors alone. `JavaScriptException.JavaScriptStackTrace` is unchanged for an ordinary
+error, which reports its own stack from where it was constructed; for a thrown primitive; for a `DOMException`; for a
+`stack` string in a data property, own or inherited, including the one the `stack` setter leaves on an error; and for
+any other object, which reports the stack from where it was thrown.
+
+**What could break:** `JavaScriptStackTrace` no longer comes from a getter or a proxy.
+
+| Thrown | `JavaScriptStackTrace` before | `JavaScriptStackTrace` after |
+| --- | --- | --- |
+| an error whose `stack` is a getter: its own, a subclass's `get stack()`, or a replaced `Error.prototype.stack` | the getter's result | the error's own stack, from where it was constructed |
+| an error with a proxy on its prototype chain | what the traps returned | the error's own stack, from where it was constructed |
+| a proxy, or an object with a `stack` getter or a proxy on its prototype chain | what the traps or the getter returned | the stack from where it was thrown |
+
+A host that wants a script's own rendering reads `stack` from `JavaScriptException.Error` itself, on the engine's
+thread. There is nothing to switch back.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so
