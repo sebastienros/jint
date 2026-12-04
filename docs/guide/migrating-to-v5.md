@@ -9544,7 +9544,44 @@ Object.keys(Proxy.revocable({}, {}))                                // ["revoke"
 `proxy`/`revoke` by position, or whose `Symbol.toPrimitive` branched on the hint of a `BigInt` comparison. A host
 `ProxyHandler.OwnKeys` needs no change. There is nothing to switch back.
 
-### 4.266 A throw no longer reads `stack`, so no proxy trap or `stack` getter runs ([#4813](https://github.com/sebastienros/jint/issues/4813))
+### 4.268 `key in array`, a descriptor's `get` and `set`, `Array.fromAsync`, `Reflect.set`, `SharedArrayBuffer.prototype.grow` and `unshift()` run their steps in the specified order ([#4815](https://github.com/sebastienros/jint/issues/4815), [#4816](https://github.com/sebastienros/jint/issues/4816), [#4817](https://github.com/sebastienros/jint/issues/4817), [#4818](https://github.com/sebastienros/jint/issues/4818), [#4819](https://github.com/sebastienros/jint/issues/4819), [#4820](https://github.com/sebastienros/jint/issues/4820))
+
+Six built-ins did their steps in an order a script can see through a `toString`, a `valueOf`, a getter or a Proxy trap, and
+now run them as the specification, and V8, SpiderMonkey and JavaScriptCore, do:
+
+```js
+// 4.x / earlier 5.0                                                     // 5.x
+var n = 0, key = { toString() { n++; return "foo"; } }; key in [];       // n === 2     -> n === 1
+Object.defineProperty({}, "x", new Proxy({ get: 1 }, { has: logKey }))   // ..."get", "set" -> ..."get", then TypeError
+Array.fromAsync.call(C, asyncIterable)                                   // C, @@asyncIterator -> @@asyncIterator, C
+Reflect.set(1, key, 1)                                                   // key.toString(), TypeError -> TypeError
+new SharedArrayBuffer(8).grow(len)                                       // len.valueOf(), TypeError -> TypeError
+Array.prototype.unshift.call(new Proxy([1, 2], logAll))                  // get length, has/get/set 1 and 0, set length -> get length, set length
+```
+
+- [`lval in rval`](https://tc39.es/ecma262/#sec-relational-operators-runtime-semantics-evaluation) is
+  `HasProperty(rval, ? ToPropertyKey(lval))`: an Object key is converted once, before `HasProperty`. An Array, whose own
+  `HasProperty` converted the key again, ran `toString`/`Symbol.toPrimitive` twice. A string, number or symbol key is unchanged.
+- [`ToPropertyDescriptor`](https://tc39.es/ecma262/#sec-topropertydescriptor) rejects a non-callable `get` or `set` as soon as
+  it is read, so a bad `get` no longer lets `has "set"` / `get "set"` run first (visible through a Proxy descriptor, and in every
+  caller: `Object.defineProperty`, `defineProperties`, `Object.create`, `Reflect.defineProperty` and a Proxy trap result). The
+  accessor/data conflict is rejected after both are read, as before.
+- [`Array.fromAsync`](https://tc39.es/ecma262/#sec-array.fromasync) gets the iterator of an async or sync iterable first and
+  calls `this` as a constructor only once it has one. A throwing or non-object `@@asyncIterator` / `@@iterator` method no
+  longer constructs anything.
+- [`Reflect.set`](https://tc39.es/ecma262/#sec-reflect.set) throws `TypeError` for a non-object target before it converts the key,
+  as the other `Reflect` methods already did.
+- [`SharedArrayBuffer.prototype.grow`](https://tc39.es/ecma262/#sec-sharedarraybuffer.prototype.grow) throws `TypeError` for a
+  fixed-length buffer before it converts the new length, as `ArrayBuffer.prototype.resize` does.
+- [`Array.prototype.unshift`](https://tc39.es/ecma262/#sec-array.prototype.unshift) with no arguments only reads and sets `length`;
+  it used to read and write every element back onto itself, which a Proxy, a setter or a frozen array could see.
+
+**What could break:** script whose `toString`/`valueOf`, descriptor getters, Proxy traps or constructor logged or counted these
+calls. A host `ObjectInstance` (other than an `ObjectWrapper`, which still receives the key object so
+`model in dictionary` finds a `Dictionary<Model, _>` entry) whose `HasProperty` expected the *unconverted* Object key from
+`in` now receives the converted string or symbol. There is nothing to switch back.
+
+### 4.269 A throw no longer reads `stack`, so no proxy trap or `stack` getter runs ([#4813](https://github.com/sebastienros/jint/issues/4813))
 
 A [throw](https://tc39.es/ecma262/#sec-throw-statement-runtime-semantics-evaluation) performs no operation on the
 value it throws. Jint asked the value `[[HasProperty]]("stack")` and then `[[Get]]("stack")` to record the call stack a
