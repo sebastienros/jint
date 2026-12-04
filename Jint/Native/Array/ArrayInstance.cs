@@ -138,8 +138,6 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         }
     }
 
-    internal sealed override bool IsArrayLike => true;
-
     internal sealed override bool IsSpecArray() => true;
 
     // Both methods GetIterator reaches have to be the built-ins: @@iterator, GetIterator's one property read, which has
