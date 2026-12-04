@@ -9544,7 +9544,78 @@ Object.keys(Proxy.revocable({}, {}))                                // ["revoke"
 `proxy`/`revoke` by position, or whose `Symbol.toPrimitive` branched on the hint of a `BigInt` comparison. A host
 `ProxyHandler.OwnKeys` needs no change. There is nothing to switch back.
 
-### 4.267 An array pattern asks the value it destructures for `Symbol.iterator` first, and never for `length` before it ([#4814](https://github.com/sebastienros/jint/issues/4814))
+### 4.268 `key in array`, a descriptor's `get` and `set`, `Array.fromAsync`, `Reflect.set`, `SharedArrayBuffer.prototype.grow` and `unshift()` run their steps in the specified order ([#4815](https://github.com/sebastienros/jint/issues/4815), [#4816](https://github.com/sebastienros/jint/issues/4816), [#4817](https://github.com/sebastienros/jint/issues/4817), [#4818](https://github.com/sebastienros/jint/issues/4818), [#4819](https://github.com/sebastienros/jint/issues/4819), [#4820](https://github.com/sebastienros/jint/issues/4820))
+
+Six built-ins did their steps in an order a script can see through a `toString`, a `valueOf`, a getter or a Proxy trap, and
+now run them as the specification, and V8, SpiderMonkey and JavaScriptCore, do:
+
+```js
+// 4.x / earlier 5.0                                                     // 5.x
+var n = 0, key = { toString() { n++; return "foo"; } }; key in [];       // n === 2     -> n === 1
+Object.defineProperty({}, "x", new Proxy({ get: 1 }, { has: logKey }))   // ..."get", "set" -> ..."get", then TypeError
+Array.fromAsync.call(C, asyncIterable)                                   // C, @@asyncIterator -> @@asyncIterator, C
+Reflect.set(1, key, 1)                                                   // key.toString(), TypeError -> TypeError
+new SharedArrayBuffer(8).grow(len)                                       // len.valueOf(), TypeError -> TypeError
+Array.prototype.unshift.call(new Proxy([1, 2], logAll))                  // get length, has/get/set 1 and 0, set length -> get length, set length
+```
+
+- [`lval in rval`](https://tc39.es/ecma262/#sec-relational-operators-runtime-semantics-evaluation) is
+  `HasProperty(rval, ? ToPropertyKey(lval))`: an Object key is converted once, before `HasProperty`. An Array, whose own
+  `HasProperty` converted the key again, ran `toString`/`Symbol.toPrimitive` twice. A string, number or symbol key is unchanged.
+- [`ToPropertyDescriptor`](https://tc39.es/ecma262/#sec-topropertydescriptor) rejects a non-callable `get` or `set` as soon as
+  it is read, so a bad `get` no longer lets `has "set"` / `get "set"` run first (visible through a Proxy descriptor, and in every
+  caller: `Object.defineProperty`, `defineProperties`, `Object.create`, `Reflect.defineProperty` and a Proxy trap result). The
+  accessor/data conflict is rejected after both are read, as before.
+- [`Array.fromAsync`](https://tc39.es/ecma262/#sec-array.fromasync) gets the iterator of an async or sync iterable first and
+  calls `this` as a constructor only once it has one. A throwing or non-object `@@asyncIterator` / `@@iterator` method no
+  longer constructs anything.
+- [`Reflect.set`](https://tc39.es/ecma262/#sec-reflect.set) throws `TypeError` for a non-object target before it converts the key,
+  as the other `Reflect` methods already did.
+- [`SharedArrayBuffer.prototype.grow`](https://tc39.es/ecma262/#sec-sharedarraybuffer.prototype.grow) throws `TypeError` for a
+  fixed-length buffer before it converts the new length, as `ArrayBuffer.prototype.resize` does.
+- [`Array.prototype.unshift`](https://tc39.es/ecma262/#sec-array.prototype.unshift) with no arguments only reads and sets `length`;
+  it used to read and write every element back onto itself, which a Proxy, a setter or a frozen array could see.
+
+**What could break:** script whose `toString`/`valueOf`, descriptor getters, Proxy traps or constructor logged or counted these
+calls. A host `ObjectInstance` (other than an `ObjectWrapper`, which still receives the key object so
+`model in dictionary` finds a `Dictionary<Model, _>` entry) whose `HasProperty` expected the *unconverted* Object key from
+`in` now receives the converted string or symbol. There is nothing to switch back.
+
+### 4.269 A throw no longer reads `stack`, so no proxy trap or `stack` getter runs ([#4813](https://github.com/sebastienros/jint/issues/4813))
+
+A [throw](https://tc39.es/ecma262/#sec-throw-statement-runtime-semantics-evaluation) performs no operation on the
+value it throws. Jint asked the value `[[HasProperty]]("stack")` and then `[[Get]]("stack")` to record the call stack a
+host reads, at every function, generator, `eval` and `await` boundary the throw left. A proxy's `has` and `get` traps,
+a `stack` getter and a replaced `Error.prototype.stack` accessor therefore ran on an ordinary `throw`, once per
+boundary, and one that threw replaced the value being thrown:
+
+```js
+var log = [];
+var p = new Proxy({}, { has(t, k) { log.push("has " + String(k)); return Reflect.has(t, k); } });
+function thrower(x) { throw x; }
+try { thrower(p); } catch (e) { e === p; log; }
+
+// 4.x / earlier 5.0: ["has stack"], and one more entry for each function the throw leaves
+// 5.x:               [], as in V8, SpiderMonkey and JavaScriptCore
+```
+
+`stack` is now read from descriptors alone. `JavaScriptException.JavaScriptStackTrace` is unchanged for an ordinary
+error, which reports its own stack from where it was constructed; for a thrown primitive; for a `DOMException`; for a
+`stack` string in a data property, own or inherited, including the one the `stack` setter leaves on an error; and for
+any other object, which reports the stack from where it was thrown.
+
+**What could break:** `JavaScriptStackTrace` no longer comes from a getter or a proxy.
+
+| Thrown | `JavaScriptStackTrace` before | `JavaScriptStackTrace` after |
+| --- | --- | --- |
+| an error whose `stack` is a getter: its own, a subclass's `get stack()`, or a replaced `Error.prototype.stack` | the getter's result | the error's own stack, from where it was constructed |
+| an error with a proxy on its prototype chain | what the traps returned | the error's own stack, from where it was constructed |
+| a proxy, or an object with a `stack` getter or a proxy on its prototype chain | what the traps or the getter returned | the stack from where it was thrown |
+
+A host that wants a script's own rendering reads `stack` from `JavaScriptException.Error` itself, on the engine's
+thread. There is nothing to switch back.
+
+### 4.270 An array pattern asks the value it destructures for `Symbol.iterator` first, and never for `length` before it ([#4814](https://github.com/sebastienros/jint/issues/4814))
 
 An array pattern — in `var`/`let`/`const`, an assignment, a `for`-`of` head or a `catch` parameter — starts with
 [GetIterator](https://tc39.es/ecma262/#sec-getiterator), whose first step reads `Symbol.iterator`; `length` is read
