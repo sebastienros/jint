@@ -147,9 +147,11 @@ public class SuspendedAbruptResumptionTests
             "var a = 1; try { [a] = yield 0; } finally { log.push('a=' + a); }",
             "{0,false} {RV,true} {undefined,true} | a=1",
             "{0,false} threw ERR | a=1"),
-        // main's ObjectDestructuringOfTheYield row is left out on 4.x: it needs sebastienros/jint#4274 (bail on a
-        // suspended right-hand side before destructuring it), which 4.x does not have, and fails there for both the
-        // return() and the throw() resumption.
+        new(
+            "ObjectDestructuringOfTheYield",
+            "var a = 1; try { ({ prop: a } = yield 0); } finally { log.push('a=' + a); }",
+            "{0,false} {RV,true} {undefined,true} | a=1",
+            "{0,false} threw ERR | a=1"),
         new(
             "ArrayDestructuringDefault",
             "var a = 1, b = 1; try { [a = yield 0, b = side('b')] = []; } finally { log.push('a=' + a + ' b=' + b); }",

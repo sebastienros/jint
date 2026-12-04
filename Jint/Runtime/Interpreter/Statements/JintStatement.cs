@@ -40,6 +40,12 @@ internal abstract class JintStatement
     protected abstract Completion ExecuteInternal(EvaluationContext context);
 
     /// <summary>
+    /// Runs the statement without <see cref="Execute"/>'s per-statement checks, for a handler that stands in
+    /// for this one and has already run them for the same node.
+    /// </summary>
+    internal Completion ExecuteWithoutStatementChecks(EvaluationContext context) => ExecuteInternal(context);
+
+    /// <summary>
     /// Tight-loop entry: executes the statement for side effects only, skipping the per-statement
     /// ceremony (PrepareFor, constraint checks, Completion materialization) where an override can
     /// prove it dead. Callers guarantee a non-suspendable frame, no exact constraint/debug checks
@@ -101,7 +107,10 @@ internal abstract class JintStatement
         JintStatement? result = statement.Type switch
         {
             NodeType.BlockStatement => new JintBlockStatement((NestedBlockStatement) statement),
-            NodeType.ReturnStatement => new JintReturnStatement((ReturnStatement) statement),
+            // An async generator's own `return Expression;` awaits its value; the generator's State marked it.
+            NodeType.ReturnStatement => JintAsyncGeneratorReturnStatement.IsMarked((ReturnStatement) statement)
+                ? new JintAsyncGeneratorReturnStatement((ReturnStatement) statement)
+                : new JintReturnStatement((ReturnStatement) statement),
             NodeType.VariableDeclaration => new JintVariableDeclaration((VariableDeclaration) statement),
             NodeType.BreakStatement => new JintBreakStatement((BreakStatement) statement),
             NodeType.ContinueStatement => new JintContinueStatement((ContinueStatement) statement),
@@ -138,7 +147,8 @@ internal abstract class JintStatement
 
     internal static JsValue? FastResolve(StatementOrExpression statement)
     {
-        if (statement is ReturnStatement rs && rs.Argument is Literal l)
+        // Not an async generator's return statement, which awaits even a literal.
+        if (statement is ReturnStatement rs && rs.Argument is Literal l && !JintAsyncGeneratorReturnStatement.IsMarked(rs))
         {
             return JintLiteralExpression.ConvertToJsValue(l);
         }
