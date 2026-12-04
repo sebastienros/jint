@@ -29,11 +29,7 @@ public class ThrownValueStackTests
         ['has', 'get', 'getOwnPropertyDescriptor', 'getPrototypeOf', 'ownKeys', 'defineProperty', 'set',
          'deleteProperty', 'isExtensible', 'preventExtensions', 'setPrototypeOf'].forEach(function (name) {
             traps[name] = function (target, key) {
-                // 4.x still reads a thrown object's message through [[Get]] for the CLR exception message; the
-                // descriptor-only read is a v5 change (#4186), so that one trap is not what this log counts.
-                if (name !== 'get' || key !== 'message') {
-                    log.push(arguments.length > 1 && typeof key !== 'object' ? name + ' ' + String(key) : name);
-                }
+                log.push(arguments.length > 1 && typeof key !== 'object' ? name + ' ' + String(key) : name);
                 return Reflect[name].apply(null, arguments);
             };
         });

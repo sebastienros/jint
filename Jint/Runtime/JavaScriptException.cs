@@ -11,31 +11,108 @@ namespace Jint.Runtime;
 public class JavaScriptException : JintException
 {
     /// <summary>
-    /// The CLR message for a thrown value, read once per exception and handed to the wrapper. Reading an object's
-    /// <c>message</c> can run script (a getter, a proxy <c>get</c> trap, a <c>toString</c>). If that script throws,
-    /// the message falls back to empty: the exception must keep carrying the value that was thrown, not whatever
-    /// the getter threw while the CLR message was being built (#4186).
+    /// The CLR message for a thrown value, read without calling anything the script could have installed.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// This runs wherever a throw is re-raised to leave a function, generator or <c>eval</c> body, once per
+    /// frame it unwinds through, and neither <c>throw</c> nor <c>catch</c> reads <c>message</c>
+    /// (https://tc39.es/ecma262/#sec-runtime-semantics-catchclauseevaluation). A <c>[[Get]]</c> here is a
+    /// getter or a proxy trap the script can count, and one that throws replaces the value being thrown.
+    /// </para>
+    /// <para>
+    /// So the text is <c>ToString(value.message)</c> only where descriptors decide it — a primitive in a data
+    /// property on the value's chain, or <c>undefined</c> when nothing on the chain has one — and empty where
+    /// only a call could: an accessor, a proxy on the walk, an object-valued <c>message</c>. One reader is
+    /// allowed past an accessor, because it does not reach script: a member of a wrapped CLR object, whose
+    /// getter is the host's own.
+    /// </para>
+    /// <para>
+    /// Eager rather than on first read of <see cref="Exception.Message"/>: a host reads that on any thread and
+    /// at any time, and walking the chain then would race the engine and report the message as it is by then
+    /// rather than as it was thrown.
+    /// </para>
+    /// </remarks>
     private static string? GetMessage(JsValue? error)
     {
-        string? ret = null;
         if (error is ObjectInstance oi)
         {
-            try
-            {
-                ret = oi.Get(CommonProperties.Message).ToString();
-            }
-            catch (JavaScriptException)
-            {
-                ret = "";
-            }
-        }
-        else if (error is not null)
-        {
-            ret = error.IsSymbol() ? error.ToString() : TypeConverter.ToString(error);
+            return MessageOf(oi);
         }
 
-        return ret;
+        if (error is null)
+        {
+            return null;
+        }
+
+        // A primitive converts from its own state. ToString refuses a symbol, which takes its descriptive string.
+        return error.IsSymbol() ? error.ToString() : TypeConverter.ToString(error);
+    }
+
+    /// <summary>
+    /// <see cref="GetMessage"/> for an object: its <c>message</c> as far as descriptors can tell.
+    /// </summary>
+    private static string MessageOf(ObjectInstance error)
+    {
+        // An error constructed with a message - by far the most common thing thrown - holds it as an own data
+        // property served from a field, and asking for the descriptor would allocate one to say the same.
+        if (error is JsError { VirtualMessage: { } ownMessage })
+        {
+            return MessageText(ownMessage);
+        }
+
+        var descriptor = FindOnPrototypeChain(error, CommonProperties.Message);
+        if (ReferenceEquals(descriptor, PropertyDescriptor.Undefined))
+        {
+            return MessageText(JsValue.Undefined);
+        }
+
+        if (descriptor is ReflectionDescriptor clrMember)
+        {
+            return MessageText(clrMember.Value);
+        }
+
+        if (descriptor is not null && !descriptor.IsAccessorDescriptor())
+        {
+            return MessageText(descriptor.Value ?? JsValue.Undefined);
+        }
+
+        return string.Empty;
+    }
+
+    /// <summary>
+    /// A primitive's string form, which runs nothing; an object's would call its <c>toString</c>.
+    /// </summary>
+    private static string MessageText(JsValue message) => message.IsObject() ? string.Empty : message.ToString();
+
+    private const int MaxPrototypeHops = 32;
+
+    /// <summary>
+    /// The own property <c>[[Get]]</c> would read <paramref name="key"/> from, the first one up
+    /// <paramref name="obj"/>'s prototype chain, found by descriptor lookups alone.
+    /// <see cref="PropertyDescriptor.Undefined"/> when the chain ends without one; <see langword="null"/>
+    /// when the walk meets a proxy, whose every step is a trap, or climbs past <see cref="MaxPrototypeHops"/>.
+    /// </summary>
+    private static PropertyDescriptor? FindOnPrototypeChain(ObjectInstance obj, JsValue key)
+    {
+        ObjectInstance? current = obj;
+        for (var hops = 0; current is not null && hops < MaxPrototypeHops; hops++)
+        {
+            if (current is JsProxy)
+            {
+                return null;
+            }
+
+            var descriptor = current.GetOwnProperty(key);
+            if (!ReferenceEquals(descriptor, PropertyDescriptor.Undefined))
+            {
+                return descriptor;
+            }
+
+            current = current.Prototype;
+        }
+
+        return current is null ? PropertyDescriptor.Undefined : null;
     }
 
     private readonly JavaScriptErrorWrapperException _jsErrorException;
@@ -92,11 +169,31 @@ public class JavaScriptException : JintException
         return message ?? clrException.Message;
     }
 
+    /// <summary>
+    /// Creates an exception carrying a thrown JavaScript value, with a <see cref="Exception.Message"/> read from
+    /// that value without running any script.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The message is the value's <c>message</c> wherever a data property holds a string or another primitive
+    /// there, <c>undefined</c> when nothing on its prototype chain has one, and the value itself as a string
+    /// when it is a primitive.
+    /// </para>
+    /// <para>
+    /// It is empty when only running code could produce it: a <c>message</c> getter, a proxy anywhere on the
+    /// walk, or a <c>message</c> that is itself an object. Read <see cref="JavaScriptException.Error"/> on the
+    /// engine's thread when the value itself is needed.
+    /// </para>
+    /// </remarks>
+    /// <param name="error">The value the script threw, or a host wants it to see thrown.</param>
     public JavaScriptException(JsValue error)
         : this(error, GetMessage(error))
     {
     }
 
+    /// <summary>
+    /// Builds the outer exception and its wrapper from one message, read once.
+    /// </summary>
     private JavaScriptException(JsValue error, string? message)
         : base(message, new JavaScriptErrorWrapperException(error, message, GetChainedClrException(error)))
     {
@@ -260,36 +357,6 @@ public class JavaScriptException : JintException
             return thrown is JsError error && error.StackFromErrorData() is JsString recorded
                 ? recorded.ToString()
                 : null;
-        }
-
-        private const int MaxPrototypeHops = 32;
-
-        /// <summary>
-        /// The own property <c>[[Get]]</c> would read <paramref name="key"/> from, the first one up
-        /// <paramref name="obj"/>'s prototype chain, found by descriptor lookups alone.
-        /// <see cref="PropertyDescriptor.Undefined"/> when the chain ends without one; <see langword="null"/>
-        /// when the walk meets a proxy, whose every step is a trap, or climbs past <see cref="MaxPrototypeHops"/>.
-        /// </summary>
-        private static PropertyDescriptor? FindOnPrototypeChain(ObjectInstance obj, JsValue key)
-        {
-            ObjectInstance? current = obj;
-            for (var hops = 0; current is not null && hops < MaxPrototypeHops; hops++)
-            {
-                if (current is JsProxy)
-                {
-                    return null;
-                }
-
-                var descriptor = current.GetOwnProperty(key);
-                if (!ReferenceEquals(descriptor, PropertyDescriptor.Undefined))
-                {
-                    return descriptor;
-                }
-
-                current = current.Prototype;
-            }
-
-            return current is null ? PropertyDescriptor.Undefined : null;
         }
 
         /// <summary>
