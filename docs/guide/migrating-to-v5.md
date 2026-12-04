@@ -9615,6 +9615,38 @@ any other object, which reports the stack from where it was thrown.
 A host that wants a script's own rendering reads `stack` from `JavaScriptException.Error` itself, on the engine's
 thread. There is nothing to switch back.
 
+### 4.270 An array pattern asks the value it destructures for `Symbol.iterator` first, and never for `length` before it ([#4814](https://github.com/sebastienros/jint/issues/4814))
+
+An array pattern — in `var`/`let`/`const`, an assignment, a `for`-`of` head or a `catch` parameter — starts with
+[GetIterator](https://tc39.es/ecma262/#sec-getiterator), whose first step reads `Symbol.iterator`; `length` is read
+only by the array iterator's `next`, once per step, and not at all by an iterator of the object's own. Handed anything
+but an array, an arguments object, a typed array, an `ArrayLikeObject` or a CLR collection, Jint read `length` first, to
+decide whether it could read the elements by index. It no longer does:
+
+```js
+var log = [];
+var p = new Proxy([1, 2], {
+  get(t, k, r) { log.push("get " + String(k)); return Reflect.get(t, k, r); },
+  getOwnPropertyDescriptor(t, k) { log.push("getOwnPropertyDescriptor " + String(k)); return Reflect.getOwnPropertyDescriptor(t, k); }
+});
+var [a] = p;
+log.join(", ");
+// 4.x / earlier 5.0: getOwnPropertyDescriptor length, get Symbol(Symbol.iterator), get length, get 0
+// 5.x:               get Symbol(Symbol.iterator), get length, get 0
+
+var [b] = { get length() { throw new Error("read"); }, *[Symbol.iterator]() { yield 1; } };
+// 4.x / earlier 5.0: Error: read
+// 5.x:               b === 1
+```
+
+A `length` getter on such an object, own or inherited, no longer runs, and a host `ObjectInstance` that overrides
+`GetOwnProperty` or `Get` is asked for `Symbol.iterator` and then only for what its iterator reads.
+
+**What could break:** a host object or a Proxy trap that counted, logged or did work on the `length` read an array
+pattern made before asking for the iterator. Arrays, arguments objects, typed arrays, `ArrayLikeObject` and CLR
+collections never made that read, and spread, `for`-`of`, `Array.from` and parameter patterns never did either. There
+is nothing to switch back.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so

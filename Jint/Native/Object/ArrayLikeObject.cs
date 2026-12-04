@@ -662,8 +662,6 @@ public abstract class ArrayLikeObject : ObjectInstance, INamedProjection
         return base.DefineOwnProperty(property, desc);
     }
 
-    internal sealed override bool IsArrayLike => true;
-
     internal sealed override uint GetLength() => TryReadLength(out var length) ? length : base.GetLength();
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
