@@ -41,10 +41,31 @@ From `docs/`:
 npm run test:tools
 npm run samples:check
 dotnet build snippets/Jint.Documentation.Samples/Jint.Documentation.Samples.csproj -c Release
+npm run playground:publish
 DOCS_BASE=/jint/ npm run build
 DOCS_BASE=/jint/ npm run check-links
 npm run lint
 ```
+
+## Playground
+
+The playground page (`playground.md`) runs JavaScript in Jint, compiled to
+WebAssembly, and in the browser's own engine. Its Jint side is the
+`Jint.Playground` project, which is published into `public/playground-runtime/`
+(git-ignored). Publish it once before `npm run dev` or `npm run build`, and again
+after changing the engine:
+
+```bash
+cd docs
+npm run playground:publish
+npm run dev
+```
+
+Without it, the page loads and runs code in the browser's engine only. The page
+logic is under `.vitepress/theme/playground/`, and `npm run test:tools` tests its
+link state, its option clamping, its output comparison, and the value formatter
+both engines share. See [`Jint.Playground/README.md`](../Jint.Playground/README.md)
+for how the two engines are isolated.
 
 ## Compiled C# samples
 

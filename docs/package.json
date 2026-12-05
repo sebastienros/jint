@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "vitepress dev",
+    "playground:publish": "node scripts/publish-playground.mjs",
     "build": "vitepress build",
     "preview": "vitepress preview",
     "test:tools": "node --test scripts/*.test.mjs",
@@ -14,7 +15,14 @@
     "lint:fix": "npm run lint -- --fix"
   },
   "devDependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-javascript": "^6.2.5",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
+    "@lezer/highlight": "^1.2.5",
     "@types/node": "^24.0.0",
+    "codemirror": "^6.0.2",
     "markdownlint-cli2": "^0.23.2",
     "vitepress": "^2.0.0-alpha.17"
   },
