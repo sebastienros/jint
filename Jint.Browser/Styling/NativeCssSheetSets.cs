@@ -85,7 +85,7 @@ internal static partial class NativeCssStyleSheets
     private static void ApplyDisabledTransition(Element owner, string? value)
     {
         if (value is null) LinkHistories.GetValue(owner, static _ => new()).ExplicitlyEnabled = true;
-        if (owner.OwnerDocument is not { } document || !Documents.TryGetValue(document, out var resources) ||
+        if (owner.OwnerDocument is not { } document || document._browserCssResources is not Resources resources ||
             !resources.Owners.TryGetValue(owner, out var resource)) return;
         SetDisabled(resource, value is not null);
     }
@@ -93,7 +93,7 @@ internal static partial class NativeCssStyleSheets
     internal static void DisassociateOwner(Document document, Element owner, CssValueWork work)
     {
         work.CheckCancellation();
-        if (!Documents.TryGetValue(document, out var resources) || !resources.Owners.TryGetValue(owner, out var resource)) return;
+        if (document._browserCssResources is not Resources resources || !resources.Owners.TryGetValue(owner, out var resource)) return;
         var sourceGeneration = new object();
         if (resource.Sheet is { } sheet) sheet.SetAttachment(resource.Attachment with { OwnerNode = null });
         resource.Sheet = null;
@@ -124,7 +124,7 @@ internal static partial class NativeCssStyleSheets
             if (connected is not Document) return null;
         }
         work.CheckCancellation();
-        return Documents.TryGetValue(document, out var resources) && resources.Owners.TryGetValue(owner, out var resource)
+        return document._browserCssResources is Resources resources && resources.Owners.TryGetValue(owner, out var resource)
             ? resource.Associated ? resource : null : null;
     }
 

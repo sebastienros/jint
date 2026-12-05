@@ -38,9 +38,11 @@ internal sealed partial class NativeCssQuery
         private readonly bool[] _noPseudo;
         private readonly bool[] _declaresLayout;
         private readonly bool[] _affectsMeasurements;
+        private readonly ulong[] _propertyMasks;
+        private readonly bool _hasScrollOffsets;
 
         internal RuleIndex(List<(CssStyleRule Rule, NativeCssOrigin Origin, long Order, string? NamespaceUri, NativeCssLayer Layer)> rules,
-            CssValueWork work)
+            RuleFlags[] flags, ulong[] propertyMasks, CssValueWork work)
         {
             var keys = new List<SelectorSubjectKey>();
             var ancestors = new List<List<SelectorSubjectKey>>();
@@ -49,15 +51,18 @@ internal sealed partial class NativeCssQuery
             _noPseudo = new bool[rules.Count];
             _declaresLayout = new bool[rules.Count];
             _affectsMeasurements = new bool[rules.Count];
+            _propertyMasks = propertyMasks;
+            var hasScrollOffsets = false;
             for (var i = 0; i < rules.Count; i++)
             {
                 work.Charge(1);
                 var selector = rules[i].Rule.Selector;
                 _pseudoOnly[i] = SelectorSubjectKeys.AllSubjectsArePseudoElements(selector);
                 _noPseudo[i] = SelectorSubjectKeys.NoSubjectIsAPseudoElement(selector);
-                var flags = FlagsOf(rules[i].Rule);
-                _declaresLayout[i] = (flags & RuleFlags.DeclaresLayout) != 0;
-                _affectsMeasurements[i] = (flags & RuleFlags.AffectsMeasurements) != 0;
+                var ruleFlags = flags[i];
+                _declaresLayout[i] = (ruleFlags & RuleFlags.DeclaresLayout) != 0;
+                _affectsMeasurements[i] = (ruleFlags & RuleFlags.AffectsMeasurements) != 0;
+                hasScrollOffsets |= (ruleFlags & RuleFlags.DeclaresScrollOffset) != 0;
 
                 ancestors.Clear();
                 if (SelectorSubjectKeys.TryCollectAncestorKeys(selector, ancestors))
@@ -92,7 +97,12 @@ internal sealed partial class NativeCssQuery
                     if (bucket.Count == 0 || bucket[^1] != i) bucket.Add(i);
                 }
             }
+            _hasScrollOffsets = hasScrollOffsets;
         }
+
+        internal bool HasScrollOffsets => _hasScrollOffsets;
+
+        internal ulong PropertyMask(int position) => _propertyMasks[position];
 
         /// <summary>
         /// Whether the rule at <paramref name="position"/> can match an element — or, when <paramref name="pseudo"/>,
@@ -123,19 +133,57 @@ internal sealed partial class NativeCssQuery
             return false;
         }
 
-        /// <summary>What a rule's declarations tell the index and the measurement dependencies.</summary>
-        internal static RuleFlags FlagsOf(CssStyleRule rule)
+        /// <summary>What a rule's declarations tell the index, measurement dependencies and property Bloom mask.</summary>
+        internal static RuleFlags InspectRule(CssStyleRule rule, out ulong propertyMask)
         {
             var flags = RuleFlags.None;
+            ulong mask = 0;
             var style = rule.Style;
             for (var d = 0; d < style.Count; d++)
             {
                 var property = style.GetPropertyName(d);
-                if (LayoutProperties.Contains(property)) return RuleFlags.DeclaresLayout | RuleFlags.AffectsMeasurements;
-                if (property.StartsWith("--", StringComparison.Ordinal)) flags = RuleFlags.AffectsMeasurements;
+                mask = property == "all" ? ulong.MaxValue : mask | PropertyMaskOf(property);
+                if (property is "scroll-padding-top" or "scroll-padding-bottom" or "scroll-margin-top" or "scroll-margin-bottom")
+                {
+                    flags |= RuleFlags.DeclaresLayout | RuleFlags.AffectsMeasurements | RuleFlags.DeclaresScrollOffset;
+                }
+                else if (LayoutProperties.Contains(property))
+                {
+                    flags |= RuleFlags.DeclaresLayout | RuleFlags.AffectsMeasurements;
+                }
+                else if (property.StartsWith("--", StringComparison.Ordinal))
+                {
+                    flags |= RuleFlags.AffectsMeasurements;
+                }
             }
 
+            propertyMask = mask;
             return flags;
+        }
+
+        internal static ulong BlockPropertyMask(CssDeclarationBlock block)
+        {
+            ulong mask = 0;
+            var count = block.Count;
+            for (var d = 0; d < count; d++)
+            {
+                var property = block.GetPropertyName(d);
+                if (property == "all") return ulong.MaxValue;
+                mask |= PropertyMaskOf(property);
+            }
+
+            return mask;
+        }
+
+        // Exact ordinal 2-bit Bloom mask over normalized property names.
+        internal static ulong PropertyMaskOf(string name)
+        {
+            var hash = 2166136261u;
+            for (var i = 0; i < name.Length; i++)
+            {
+                hash = (hash ^ name[i]) * 16777619u;
+            }
+            return (1UL << (int) (hash & 63)) | (1UL << (int) ((hash >> 6) & 63));
         }
 
         /// <summary>Whether the rule at <paramref name="position"/> declares a property a layout state answers.</summary>

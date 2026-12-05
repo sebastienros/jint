@@ -35,11 +35,13 @@ internal class DomNodeObject : JsEventTarget, IDomWrapper
     internal long PositionOrder { get; } = Interlocked.Increment(ref _nextPositionOrder);
 
     /// <summary>Checks the immutable native Web IDL identity, independent of a script's prototype writes.</summary>
-    internal bool Implements(string interfaceName)
+    internal bool Implements(string interfaceName) => Implements(interfaceName.AsSpan());
+
+    internal bool Implements(ReadOnlySpan<char> interfaceName)
     {
         for (var definition = Definition; definition is not null; definition = definition.Parent)
         {
-            if (string.Equals(definition.Name, interfaceName, StringComparison.Ordinal))
+            if (definition.Name.AsSpan().SequenceEqual(interfaceName))
             {
                 return true;
             }

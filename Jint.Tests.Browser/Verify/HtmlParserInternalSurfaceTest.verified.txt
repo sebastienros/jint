@@ -664,6 +664,14 @@ public Jint.HtmlParser.Document
     FlushPendingMutationNotifications
     MarkMutation
     SetCustomElementRegistry
+    _browserBrowsingContext (field)
+    _browserCssHost (field)
+    _browserCssResources (field)
+    _browserCssTraversal (field)
+    _browserDomState (field)
+    _browserFocusStore (field)
+    _browserRulePlan (field)
+    _browserSemanticRevision (field)
     get_AdoptionObserver
     get_CustomElementRegistry
     get_ExistingTemplateContentsOwnerDocument
@@ -710,6 +718,8 @@ public Jint.HtmlParser.NativeXPath
 public Jint.HtmlParser.NativeXPathExpression
     EvaluatePrepared
 public Jint.HtmlParser.Node
+    _browserCreationRealm (field)
+    _browserWrapper (field)
     get_TreeShadowRoot
 public Jint.HtmlParser.Text
     DataAt

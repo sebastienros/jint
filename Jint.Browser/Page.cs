@@ -95,7 +95,7 @@ public sealed partial class Page : IAsyncDisposable
     private readonly object _closeGate = new();
     private Task? _closeTask;
 
-    private Page(BrowserContext context, BrowserOptions options, PageRecorder recorder, BrowsingContextHandle? windowHandle)
+    private Page(BrowserContext context, BrowserOptions options, PageRecorder recorder, BrowsingContextHandle? windowHandle, bool lazyInitialAboutBlank)
     {
         Context = context;
         WindowHandle = windowHandle ?? new BrowsingContextHandle();
@@ -119,11 +119,19 @@ public sealed partial class Page : IAsyncDisposable
             options.PumpIdle,
             () => BuildEngine("about:blank", ""),
             PumpFailed,
-            ReportTitleAtEndOfTurn);
+            ReportTitleAtEndOfTurn,
+            lazyInitialEngine: lazyInitialAboutBlank,
+            onInitialEngine: lazyInitialAboutBlank ? InitializeLazyAboutBlank : null);
 
         // The recorder is built before the page, so it is told here where to read the page's URL from — the
         // same volatile field the network log reads, so an error and a request name one document.
         recorder.DocumentUrl = () => _url;
+    }
+
+    private void InitializeLazyAboutBlank(Engine engine)
+    {
+        LoadInto(engine, "about:blank", "", response: null, referrer: "", onPhase: null, NextLoaderId(), creator: null);
+        RecordFirstHistoryEntry(engine);
     }
 
     /// <summary>
@@ -533,6 +541,11 @@ public sealed partial class Page : IAsyncDisposable
     /// </remarks>
     private void ArmNetworkIdle(string loaderId)
     {
+        if (_observer is null)
+        {
+            return;
+        }
+
         lock (_idleGate)
         {
             _idleLoaderId = loaderId;
@@ -670,18 +683,24 @@ public sealed partial class Page : IAsyncDisposable
     internal static async Task<Page> CreateAsync(BrowserContext context, BrowserOptions options,
         BrowsingContextHandle? windowHandle = null, CrossPageNavigation? creator = null)
     {
-        var page = new Page(context, options, new PageRecorder(options.MaxRecordedEvents), windowHandle);
+        var lazyInitialAboutBlank = creator is null
+            && options.EngineConfiguration.Count == 0
+            && options.ConsoleSinkDecorator is null;
+        var page = new Page(context, options, new PageRecorder(options.MaxRecordedEvents), windowHandle, lazyInitialAboutBlank);
 
         try
         {
             await page._loop.StartAsync().ConfigureAwait(false);
 
-            // The loop built an engine on the way up, and it is already the about:blank engine this load
-            // wants, so the first document reuses it rather than replacing a realm nothing has run in.
-            await page._loop.PostAsync(engine => page.LoadInto(engine, "about:blank", "", response: null,
-                referrer: creator?.Referrer ?? "", onPhase: null, page.NextLoaderId(),
-                creator: creator is null ? null : new DocumentCreationFacts(creator.Origin, creator.BaseUrl))).ConfigureAwait(false);
-            await page._loop.PostAsync(page.RecordFirstHistoryEntry).ConfigureAwait(false);
+            if (!lazyInitialAboutBlank)
+            {
+                // The loop built an engine on the way up, and it is already the about:blank engine this load
+                // wants, so the first document reuses it rather than replacing a realm nothing has run in.
+                await page._loop.PostAsync(engine => page.LoadInto(engine, "about:blank", "", response: null,
+                    referrer: creator?.Referrer ?? "", onPhase: null, page.NextLoaderId(),
+                    creator: creator is null ? null : new DocumentCreationFacts(creator.Origin, creator.BaseUrl))).ConfigureAwait(false);
+                await page._loop.PostAsync(page.RecordFirstHistoryEntry).ConfigureAwait(false);
+            }
         }
         catch
         {

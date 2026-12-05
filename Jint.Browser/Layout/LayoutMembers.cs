@@ -311,7 +311,7 @@ internal static class LayoutMembers
     /// <summary>https://drafts.csswg.org/cssom-view/#dom-document-elementfrompoint.</summary>
     internal static JsValue ElementFromPoint(DomRealm realm, Document document, JsValue[] arguments)
     {
-        var hit = Layout(realm, document)?.ElementFromPoint(Coordinate(arguments, 0), Coordinate(arguments, 1));
+        var hit = PageOf(realm, document)?.Layout.ReadPoint().ElementFromPoint(Coordinate(arguments, 0), Coordinate(arguments, 1));
         return hit is null ? JsValue.Null : realm.WrapNode(hit);
     }
 
@@ -323,14 +323,17 @@ internal static class LayoutMembers
     {
         var hits = new List<Node>();
 
-        if (Layout(realm, document) is { } layout &&
-            layout.ElementFromPoint(Coordinate(arguments, 0), Coordinate(arguments, 1)) is { } hit)
+        if (PageOf(realm, document) is { } page)
         {
-            for (Element? element = hit; element is not null; element = (element.ParentNode as Element))
+            var point = page.Layout.ReadPoint();
+            if (point.ElementFromPoint(Coordinate(arguments, 0), Coordinate(arguments, 1)) is { } hit)
             {
-                if (layout.OrdinalOf(element) >= 0)
+                for (Element? element = hit; element is not null; element = (element.ParentNode as Element))
                 {
-                    hits.Add(element);
+                    if (point.HasBox(element))
+                    {
+                        hits.Add(element);
+                    }
                 }
             }
         }
