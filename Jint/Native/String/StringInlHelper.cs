@@ -18,9 +18,11 @@ internal class StringInlHelper
             }
         }
 
-        // For capital I and J we do not replace the dot above (\u3017).
+        // For capital I and J we do not replace the dot above (\u3017), and nor for one that starts the string:
+        // nothing soft-dotted precedes it. That case used to read input[-1] and throw a raw
+        // IndexOutOfRangeException out of the engine, as `&&` bound tighter than the `||` it was meant to guard.
         replaceableCharsIdx
-            .RemoveAll(idx => (idx > 0) && input[idx - 1] == 'I' || input[idx - 1] == 'J');
+            .RemoveAll(idx => idx == 0 || input[idx - 1] == 'I' || input[idx - 1] == 'J');
 
         return replaceableCharsIdx;
     }

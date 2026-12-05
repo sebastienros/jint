@@ -655,6 +655,24 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
         return propertyKeys;
     }
 
+    /// <summary>
+    /// The number of keys at the front of <paramref name="keys"/> that are integer indices. A type that keeps a string
+    /// property in a field of its own lists it after them, because OrdinaryOwnPropertyKeys puts every integer index
+    /// first, ascending, and the string keys after, in creation order
+    /// (https://tc39.es/ecma262/#sec-ordinaryownpropertykeys). <paramref name="keys"/> is what the base class listed, so its
+    /// indices are already in front.
+    /// </summary>
+    internal static int CountLeadingArrayIndexKeys(List<JsValue> keys)
+    {
+        var count = 0;
+        while (count < keys.Count && keys[count] is JsString key && ArrayInstance.ParseArrayIndex(key.ToString()) < ArrayOperations.MaxArrayLength)
+        {
+            count++;
+        }
+
+        return count;
+    }
+
     private List<JsValue> GetOwnPropertyKeysSorted(List<JsValue> initialOwnPropertyKeys, bool returningStringKeys, bool returningSymbols)
     {
         var keys = new List<JsValue>((_properties?.Count ?? 0) + (_symbols?.Count ?? 0) + initialOwnPropertyKeys.Count);
@@ -1807,9 +1825,10 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
     // reads instance state then saw an "empty" prototype object - e.g.
     // `get length() { return this._arr.length; }` threw "Cannot read properties of
     // undefined (reading 'length')" because the prototype has no `_arr`. Reached
-    // most visibly through IsArrayLike, which probes 'length' before every array
-    // destructuring, so `const [a, b] = someInstanceOfSuchAClass;` threw instead of
-    // falling through to the iterator protocol.
+    // most visibly through an IsArrayLike probe of 'length' that array destructuring
+    // made before asking for the iterator, so `const [a, b] = someInstanceOfSuchAClass;`
+    // threw instead of falling through to the iterator protocol. That probe is gone too:
+    // GetIterator reads nothing before @@iterator (sebastienros/jint#4814).
     //
     // The chain is walked in a loop rather than by recursing into the prototype's own
     // TryGetValue: this overload is private, so the recursion never dispatched to an
@@ -2035,15 +2054,43 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
             }
         }
 
-        if (ownDesc.Set is not Function.Function setter)
+        // Steps 5-7: "If setter is undefined, return false. Perform ? Call(setter, Receiver, « V »)." Any callable is
+        // called. A Function is decided from InternalTypes.Function, exactly as UnwrapFromGetter decides a getter (the
+        // flag is `is Function`, pinned by CallableFlagTests), which skips the CastHelpers walk `is Function` costs.
+        var setter = ownDesc.Set;
+        if (setter is null)
         {
             return false;
         }
 
-        _engine.Call(setter, receiver, [
-            value
-        ], expression: null);
+        if ((setter._type & InternalTypes.Function) != InternalTypes.Empty)
+        {
+            Debug.Assert(setter is Function.Function, $"InternalTypes.Function disagrees with `is Function` for {setter.GetType()}");
+            _engine.Call(Unsafe.As<Function.Function>(setter), receiver, [
+                value
+            ], expression: null);
 
+            return true;
+        }
+
+        return CallRareSetter(setter, receiver, value);
+    }
+
+    /// <summary>
+    /// The setter halves that are not a <see cref="Function.Function"/>: an accessor with no setter (the
+    /// <c>undefined</c> literal rather than a null field), a non-callable value a host put in the slot, and the
+    /// <c>ICallable</c>s that are not functions — a callable <c>Proxy</c> (revoked or not), an object with Annex B's
+    /// <c>[[IsHTMLDDA]]</c> slot, and interop's namespace reference (#4794).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool CallRareSetter(JsValue setter, JsValue receiver, JsValue value)
+    {
+        if (!setter.HasCall)
+        {
+            return false;
+        }
+
+        _engine.Call((ICallable) setter, receiver, [value], expression: null);
         return true;
     }
 
@@ -2470,7 +2517,11 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
     {
         if (this is IObjectWrapper wrapper)
         {
-            return wrapper.Target;
+            // A TypeReference is a function, and crosses as one wherever it appears: its public ToObject
+            // (Function's, sealed) answers the host-callable delegate, so an element or property of one must
+            // too. Answering Target here made `[typeReference]` the System.Type itself, which any CLR member
+            // that stores an object and hands it back then gave script as a wrapped Type.
+            return this is TypeReference typeReference ? typeReference.ToObject() : wrapper.Target;
         }
 
         stack.Enter(this);
@@ -2669,9 +2720,17 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
                 System.Math.Min(len, ArrayOperations.MaxArrayLikeLength));
         }
 
+        // https://tc39.es/ecma262/#sec-findviapredicate reads every index with Get alone ("Let kValue be ? Get(O, Pk)"),
+        // so the find methods (visitUnassigned) never ask HasProperty; some/every skip an absent index, and do.
         bool TryGetValue(ulong idx, out JsValue jsValue)
         {
             var property = JsString.Create(idx);
+            if (visitUnassigned)
+            {
+                jsValue = Get(property);
+                return true;
+            }
+
             var kPresent = HasProperty(property);
             jsValue = kPresent ? Get(property) : Undefined;
             return kPresent;
@@ -2768,18 +2827,15 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
         }
     }
 
-    [DebuggerBrowsable(DebuggerBrowsableState.Never)]
-    internal virtual bool IsArrayLike => TryGetValue(CommonProperties.Length, out var lengthValue)
-                                         && lengthValue.IsNumber()
-                                         && ((JsNumber) lengthValue)._value >= 0;
-
     // Whether iterating this object is unobservable and yields what reading its elements by index yields, so that the
     // spread and destructuring lanes may read by index instead. An override answers true only while @@iterator and the
     // `next` of the iterator it answers are both still the built-ins (sebastienros/jint#4418); false is the safe default.
     // GetIterator reads @@iterator once (https://tc39.es/ecma262/#sec-getiterator), so an override that reads it decides
     // on that one read, after it, and hands what it found out as iteratorMethod: a caller that cannot read by index
     // passes it to TryGetIteratorFromRead, which takes it as GetIterator's method instead of reading again. Null means
-    // nothing was read (sebastienros/jint#4426).
+    // nothing was read (sebastienros/jint#4426). That read is the first thing GetIterator observes, so nothing may be
+    // read before it: an override knows its object is array-like from its type, never from a `length` it would have to
+    // read first, and the base asks nothing at all (sebastienros/jint#4814).
     internal virtual bool HasOriginalIterator(out JsValue? iteratorMethod)
     {
         iteratorMethod = null;
@@ -3442,9 +3498,9 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
         if (initializer is not null)
         {
             initValue = receiver._engine.Call(initializer, thisObject: receiver, Arguments.Empty);
-            if (initValue is Function.Function functionInstance)
+            if (fieldRecord.InitializerFunctionName is { } functionName && initValue is Function.Function functionInstance)
             {
-                functionInstance.SetFunctionName(fieldName);
+                functionInstance.SetFunctionName(functionName);
             }
         }
 

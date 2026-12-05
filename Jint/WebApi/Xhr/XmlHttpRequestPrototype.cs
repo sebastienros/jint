@@ -124,8 +124,9 @@ internal sealed partial class XmlHttpRequestPrototype : Prototype
     /// https://xhr.spec.whatwg.org/#dom-xmlhttprequest-setrequestheader
     /// </summary>
     /// <remarks>
-    /// Step 5 — "If (name, value) is a forbidden request-header, then return" — is deliberately not
-    /// implemented; <see cref="JsXmlHttpRequest"/> says why, and it is the choice <c>fetch</c> already made.
+    /// Step 5 — "If (name, value) is a forbidden request-header, then return" — runs only when the host turned
+    /// <c>Options.WebApi.Fetch.EnforceForbiddenHeaders</c> on; <see cref="JsXmlHttpRequest"/> says why, and it
+    /// is the choice <c>fetch</c> already made.
     /// </remarks>
     [JsFunction(Name = "setRequestHeader", Length = 2, Flags = PropertyFlag.ConfigurableEnumerableWritable)]
     private JsValue SetRequestHeader(JsValue thisObject, JsValue name, JsValue value)
@@ -148,6 +149,14 @@ internal sealed partial class XmlHttpRequestPrototype : Prototype
         if (!HeaderList.IsName(headerName) || !HeaderList.IsValue(headerValue))
         {
             ThrowDomException(DomExceptionNames.Syntax, $"Failed to execute 'setRequestHeader' on 'XMLHttpRequest': '{headerName}' is not a valid HTTP header field name/value pair.");
+        }
+
+        // Step 5: "If (name, value) is a forbidden request-header, then return." — only for a host that asked
+        // to be held to the list; see JsXmlHttpRequest.
+        if (_engine._webApi?.FetchNetwork.EnforceForbiddenHeaders == true
+            && FetchValues.IsForbiddenRequestHeader(headerName, headerValue))
+        {
+            return Undefined;
         }
 
         xhr.CombineRequestHeader(headerName, headerValue);

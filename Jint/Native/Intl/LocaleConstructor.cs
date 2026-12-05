@@ -43,6 +43,10 @@ internal sealed class LocaleConstructor : Constructor
         var tag = arguments.At(0);
         var options = arguments.At(1);
 
+        // https://tc39.es/ecma402/#sec-Intl.Locale step 8: OrdinaryCreateFromConstructor reads
+        // newTarget.prototype before anything of tag or options is touched.
+        var proto = GetPrototypeFromConstructor(newTarget, static intrinsics => intrinsics.Locale.PrototypeObject);
+
         // 1. If tag is not a String and tag is not an Object, throw a TypeError.
         if (!tag.IsString() && !tag.IsObject())
         {
@@ -62,6 +66,10 @@ internal sealed class LocaleConstructor : Constructor
             tagString = TypeConverter.ToString(tag);
         }
 
+        // 5. Let options be ? CoerceOptionsToObject(options). It precedes the well-formedness check, so a
+        // non-coercible options value is a TypeError even for a tag that is not a language tag.
+        var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);
+
         // 4. If ! IsStructurallyValidLanguageTag(tag) is false, throw a RangeError.
         if (!IntlUtilities.IsStructurallyValidLanguageTag(tagString))
         {
@@ -70,9 +78,6 @@ internal sealed class LocaleConstructor : Constructor
 
         // Check for grandfathered tags before parsing
         tagString = CanonicalizeGrandfatheredTag(tagString);
-
-        // 5. Let options be ? CoerceOptionsToObject(options).
-        var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);
 
         // Parse the tag
         var parsedLocale = ParseLanguageTag(tagString);
@@ -122,9 +127,6 @@ internal sealed class LocaleConstructor : Constructor
         // Get CultureInfo (without variants for .NET compatibility)
         var cultureBaseName = BuildBaseName(language, script, region);
         var cultureInfo = IntlUtilities.GetCultureInfo(cultureBaseName) ?? CultureInfo.InvariantCulture;
-
-        // Get prototype from newTarget (for cross-realm construction)
-        var proto = GetPrototypeFromConstructor(newTarget, static intrinsics => intrinsics.Locale.PrototypeObject);
 
         return new JsLocale(
             _engine,

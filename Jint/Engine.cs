@@ -2031,6 +2031,7 @@ public sealed partial class Engine : IDisposable
         // converter here would have cost every engine with one the whole shared cache.
         _interopResolutionProfile = new InteropResolutionProfile(
             Options.Interop.AllowGetType,
+            Options.Interop.AllowSystemReflection,
             Options.Interop.ObjectWrapperReportedFieldBindingFlags,
             Options.Interop.ObjectWrapperReportedPropertyBindingFlags,
             Options.Interop.ObjectWrapperReportedMethodBindingFlags,
@@ -4076,15 +4077,16 @@ public sealed partial class Engine : IDisposable
 
         if (reference.IsPropertyReference)
         {
+            // Every arm below hands a rented reference back only once it has read all it needs from it. Step
+            // 3.c's ToPropertyKey can run script (a key's toString), that script rents references of its own,
+            // and a reference already back in the pool is the first one it is handed: the read would then take
+            // its key and its this value from whatever that script last did with it (sebastienros/jint#4756).
+            // A throw out of the conversion leaves this one to the collector, as any throw out of a callee does.
             var property = reference.ReferencedName;
-            if (returnReferenceToPool)
-            {
-                _referencePool.Return(reference);
-            }
 
             if (baseValue.IsNullOrUndefined())
             {
-                ThrowPropertyNotFound(property, baseValue);
+                ThrowPropertyNotFound(property, baseValue, returnReferenceToPool ? reference : null);
             }
 
             if (baseValue.IsObject())
@@ -4093,7 +4095,12 @@ public sealed partial class Engine : IDisposable
 
                 if (reference.IsPrivateReference)
                 {
-                    return baseObj.PrivateGet((PrivateName) reference.ReferencedName);
+                    if (returnReferenceToPool)
+                    {
+                        _referencePool.Return(reference);
+                    }
+
+                    return baseObj.PrivateGet((PrivateName) property);
                 }
 
                 // An object-base-watching resolver already evaluated the key above (the branch's guard is
@@ -4104,26 +4111,56 @@ public sealed partial class Engine : IDisposable
                     reference.EvaluateAndCachePropertyKey();
                 }
 
-                var v = baseObj.Get(reference.ReferencedName, reference.ThisValue);
-                return v;
+                var key = reference.ReferencedName;
+                var receiver = reference.ThisValue;
+                if (returnReferenceToPool)
+                {
+                    _referencePool.Return(reference);
+                }
+
+                return baseObj.Get(key, receiver);
             }
 
             // check if we are accessing a string, boxing operation can be costly to do index access
             // we have good chance to have fast path with integer or string indexer
             ObjectInstance? o = null;
-            if ((property._type & (InternalTypes.String | InternalTypes.Integer)) != InternalTypes.Empty
-                && baseValue is JsString s
-                && TryHandleStringValue(property, s, ref o, out var jsValue))
+            if ((property._type & (InternalTypes.String | InternalTypes.Integer)) != InternalTypes.Empty)
             {
-                return jsValue;
+                if (baseValue is JsString s && TryHandleStringValue(property, s, ref o, out var jsValue))
+                {
+                    if (returnReferenceToPool)
+                    {
+                        _referencePool.Return(reference);
+                    }
+
+                    return jsValue;
+                }
+            }
+            else if ((property._type & (InternalTypes.Number | InternalTypes.Symbol | InternalTypes.PrivateName)) == InternalTypes.Empty)
+            {
+                // Step 3.c for a primitive base, once and before any lookup. A number needs no conversion here:
+                // every lookup below reads it as the canonical string it stands for, and converting one is not
+                // observable. Anything else must be converted first — left to the lookups, an object key's
+                // toString ran once per link of the prototype chain, and a BigInt or object key never matched a
+                // string's own index or length (sebastienros/jint#4762). Cached in the reference, as for an object
+                // base, so a compound assignment's PutValue finds a property key and does not convert again.
+                reference.EvaluateAndCachePropertyKey();
+                property = reference.ReferencedName;
+            }
+
+            var thisValue = reference.ThisValue;
+            if (returnReferenceToPool)
+            {
+                _referencePool.Return(reference);
             }
 
             // Number / Boolean / BigInt primitives box to a wrapper that owns no properties, so the member
             // resolves entirely on the intrinsic prototype chain. Read straight from that prototype with the
-            // primitive as the receiver (reference.ThisValue) — identical to ToObject(base).Get(...) but with
-            // no wrapper allocated. Private references keep the boxing path so their "not declared" error and
-            // PrivateGet semantics are preserved.
-            if (o is null && !reference.IsPrivateReference)
+            // primitive as the receiver (thisValue) — identical to ToObject(base).Get(...) but with no wrapper
+            // allocated. Private references keep the boxing path so their "not declared" error and PrivateGet
+            // semantics are preserved.
+            var isPrivate = property.IsPrivateName();
+            if (o is null && !isPrivate)
             {
                 o = Runtime.TypeConverter.PrimitiveLookupPrototypeOrNull(Realm, baseValue);
             }
@@ -4133,12 +4170,12 @@ public sealed partial class Engine : IDisposable
                 o = Runtime.TypeConverter.ToObject(Realm, baseValue);
             }
 
-            if (reference.IsPrivateReference)
+            if (isPrivate)
             {
-                return o.PrivateGet((PrivateName) reference.ReferencedName);
+                return o.PrivateGet((PrivateName) property);
             }
 
-            return o.Get(property, reference.ThisValue);
+            return o.Get(property, thisValue);
         }
 
         var record = (Environment) baseValue;
@@ -4176,8 +4213,15 @@ public sealed partial class Engine : IDisposable
         return baseValue.IsObject() ? _resolverWatchesObjectBase : _resolverWatchesPrimitiveBase;
     }
 
-    private void ThrowPropertyNotFound(JsValue property, JsValue baseValue)
+    /// <summary>
+    /// Raises the TypeError a read from a null or undefined base owes, handing back the rented
+    /// <paramref name="rentedReference"/> first, if any; nothing here runs script.
+    /// </summary>
+    [DoesNotReturn]
+    private void ThrowPropertyNotFound(JsValue property, JsValue baseValue, Reference? rentedReference)
     {
+        _referencePool.Return(rentedReference);
+
         // The property may carry a custom toString that throws, so it goes through the safe renderer.
         // baseValue does not: the only caller guards this with baseValue.IsNullOrUndefined(), so it is
         // always JsUndefined or JsNull, whose ToString() is a constant. Interpolating it keeps the
@@ -4197,14 +4241,17 @@ public sealed partial class Engine : IDisposable
         if (property is JsNumber number && number.IsInteger())
         {
             var index = number.AsInteger();
-            if (index < 0 || index >= s.Length)
+            if ((uint) index < (uint) s.Length)
             {
-                jsValue = JsValue.Undefined;
+                jsValue = JsString.Create(s[index]);
                 return true;
             }
 
-            jsValue = JsString.Create(s[index]);
-            return true;
+            // Outside the string it is no own property (https://tc39.es/ecma262/#sec-stringgetownproperty), so
+            // the read goes on to the prototype like any other miss (sebastienros/jint#4759).
+            o = Realm.Intrinsics.String.PrototypeObject;
+            jsValue = JsValue.Undefined;
+            return false;
         }
 
         if (property is JsString { Length: > 0 } propertyString && char.IsLower(propertyString[0]))
@@ -5213,7 +5260,9 @@ public sealed partial class Engine : IDisposable
                     {
                         if (declaration.IsConstantDeclaration)
                         {
-                            dictionary.CreateImmutableBinding(bn, strict);
+                            // A const is a strict binding in sloppy code too: CreateImmutableBinding(dn, true)
+                            // (https://tc39.es/ecma262/#sec-functiondeclarationinstantiation).
+                            dictionary.CreateImmutableBinding(bn, strict: true);
                         }
                         else
                         {

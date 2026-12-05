@@ -77,6 +77,14 @@ public sealed class NodeModuleLoaderOptions
 /// message.
 /// </para>
 /// <para>
+/// The restriction is a lexical check on the normalized file system path - after the specifier's single
+/// percent-decoding and <see cref="Path.GetFullPath(string)"/> - against the base directory with its trailing
+/// separator, so <c>/base-evil</c> is not inside <c>/base</c>. It runs when a resolved file is handed out, again
+/// when that file is opened, and on every extension or index probe before the file system is asked whether the
+/// candidate exists, so a path outside the base is not even probed. Paths taken from a <c>package.json</c> and
+/// the subpath of a bare specifier are not percent-decoded: they name files as written.
+/// </para>
+/// <para>
 /// Deviations from the algorithm, each deliberate:
 /// </para>
 /// <list type="bullet">
@@ -109,7 +117,10 @@ public sealed class NodeModuleLoaderOptions
 /// </description></item>
 /// <item><description>
 /// <b>No <c>realpath</c>.</b> A resolved path is normalized but not resolved through symlinks, so a symlinked
-/// package keeps the identity it was reached by - and cannot be used to escape the base path either.
+/// package keeps the identity it was reached by. The base-path check is therefore lexical too: a symbolic link
+/// or reparse point <em>inside</em> the base path is followed when the file is read, wherever it points, as a
+/// pnpm or workspace layout needs. A host that must not read outside the base path must not let a link inside
+/// it point out.
 /// </description></item>
 /// <item><description>
 /// <b>Nothing is cached.</b> Every resolution reads the <c>package.json</c> files it needs from disk, so a
@@ -243,6 +254,9 @@ public sealed class NodeStyleModuleLoader : ModuleLoader
             }
 
             RejectEncodedSeparators(in context);
+
+            // A decoded %00 is in LocalPath, and Path.GetFullPath would throw ArgumentException for it.
+            RejectInvalidPathCharacters(absolute.LocalPath, in context);
             return ResolveFileSpecifier(absolute.LocalPath, in context);
         }
 
@@ -250,10 +264,15 @@ public sealed class NodeStyleModuleLoader : ModuleLoader
         if (IsRelative(specifier))
         {
             RejectEncodedSeparators(in context);
-            RejectInvalidPathCharacters(specifier, in context);
+
+            // The specifier is a URL, so its path is percent-decoded - exactly once, here, before anything
+            // reads it as a path. "%2e%2e" is therefore the ".." segment Node and DefaultModuleLoader take it
+            // to be, and meets the base-path check as one; "%252e" is the literal name "%2e" and stays that.
+            var path = Uri.UnescapeDataString(specifier);
+            RejectInvalidPathCharacters(path, in context);
 
             var directory = GetReferencingDirectory(referencingModuleLocation);
-            return ResolveFileSpecifier(Path.Combine(directory, specifier), in context);
+            return ResolveFileSpecifier(Path.Combine(directory, path), in context);
         }
 
         // ESM_RESOLVE step 4.
@@ -280,7 +299,13 @@ public sealed class NodeStyleModuleLoader : ModuleLoader
         return File.ReadAllBytes(fileName);
     }
 
-    private static string GetLoadableFileName(ResolvedSpecifier resolved)
+    /// <summary>
+    /// The file a resolved specifier names, as the path that is about to be opened - after every decoding a
+    /// <see cref="Uri"/> applies - and checked against the base path in that form. <see cref="Resolve"/> has
+    /// already checked the same path; this is the check at the point of reading, so that nothing between the
+    /// two can make the file opened differ from the file approved.
+    /// </summary>
+    private string GetLoadableFileName(ResolvedSpecifier resolved)
     {
         var specifier = resolved.ModuleRequest.Specifier;
         if (resolved.Type != SpecifierType.RelativeOrAbsolute)
@@ -297,7 +322,17 @@ public sealed class NodeStyleModuleLoader : ModuleLoader
             Throw.InvalidOperationException($"Module '{specifier}' of type '{resolved.Type}' has no resolved URI.");
         }
 
-        var fileName = resolved.Uri.LocalPath;
+        if (!resolved.Uri.IsAbsoluteUri || !resolved.Uri.IsFile)
+        {
+            Throw.ModuleResolutionException("Unauthorized Module Path", specifier, parent: null);
+        }
+
+        var fileName = Path.GetFullPath(resolved.Uri.LocalPath);
+        if (!IsInsideBasePath(fileName))
+        {
+            Throw.ModuleResolutionException("Unauthorized Module Path", specifier, parent: null);
+        }
+
         if (!File.Exists(fileName))
         {
             Throw.ModuleResolutionException("Module Not Found", specifier, parent: null, fileName);
@@ -371,12 +406,29 @@ public sealed class NodeStyleModuleLoader : ModuleLoader
 
             var second = specifier.IndexOf('/', first + 1);
             packageName = second < 0 ? specifier : specifier.Substring(0, second);
+
+            // Not in the algorithm, which leaves "@scope/.." for the URL parser to collapse. Here the name
+            // becomes a directory path, and a dot segment in it would climb out of the node_modules
+            // directory it is looked up in.
+            var name = packageName.Substring(first + 1);
+            if (name.Length == 0 || string.Equals(name, ".", StringComparison.Ordinal) || string.Equals(name, "..", StringComparison.Ordinal))
+            {
+                Throw.ModuleResolutionException("Invalid Module Specifier: a scoped package name must not be empty, '.' or '..' after the scope", specifier, context.ReferencingModuleLocation);
+            }
         }
 
         // Step 6.
         if (packageName.Length == 0 || packageName[0] == '.' || packageName.Contains('\\') || packageName.Contains('%'))
         {
             Throw.ModuleResolutionException("Invalid Module Specifier: a package name must not be empty, start with '.', or contain '\\' or '%'", specifier, context.ReferencingModuleLocation);
+        }
+
+        // Not in the algorithm, which runs over URLs: on Windows a ':' makes 'D:pkg' drive-relative, so that
+        // Path.Combine drops the node_modules directory, and anywhere else in a name it opens an NTFS stream.
+        // No Windows file name holds one, so refusing it there refuses no package.
+        if (Path.DirectorySeparatorChar == '\\' && packageName.Contains(':'))
+        {
+            Throw.ModuleResolutionException("Invalid Module Specifier: a package name must not contain ':' on Windows", specifier, context.ReferencingModuleLocation);
         }
 
         RejectInvalidPathCharacters(specifier, in context);
@@ -403,8 +455,8 @@ public sealed class NodeStyleModuleLoader : ModuleLoader
         var packageRelativePath = packageName.Replace('/', Path.DirectorySeparatorChar);
         while (directory is not null && IsWithinBasePath(directory))
         {
-            var packageDirectory = Path.Combine(directory, NodeModulesFolderName, packageRelativePath);
-            if (Directory.Exists(packageDirectory))
+            var packageDirectory = Path.GetFullPath(Path.Combine(directory, NodeModulesFolderName, packageRelativePath));
+            if (IsInsideBasePath(packageDirectory) && Directory.Exists(packageDirectory))
             {
                 return ResolveWithinPackage(packageDirectory, packageSubpath, in context);
             }
@@ -887,12 +939,95 @@ public sealed class NodeStyleModuleLoader : ModuleLoader
         return default!;
     }
 
-    private ResolvedSpecifier CreateResolvedFile(string fullPath, in ResolutionContext context)
+    /// <summary>
+    /// The one door every resolved file leaves <see cref="Resolve"/> through. The path is checked against the
+    /// base path in its canonical form, and the <see cref="Uri"/> handed out is one whose
+    /// <see cref="Uri.LocalPath"/> - what <see cref="GetLoadableFileName"/> opens, and what
+    /// <see cref="ModuleFactory.LocationOf"/> names the module by - is that very path again.
+    /// </summary>
+    private ResolvedSpecifier CreateResolvedFile(string path, in ResolutionContext context)
     {
+        var fullPath = Path.GetFullPath(path);
+        if (!IsInsideBasePath(fullPath))
+        {
+            Throw.ModuleResolutionException("Unauthorized Module Path", context.Specifier, context.ReferencingModuleLocation);
+        }
+
         ValidateJsonTarget(fullPath, in context);
 
-        var uri = new Uri(fullPath);
-        return new ResolvedSpecifier(context.Request, uri.AbsoluteUri, uri, SpecifierType.RelativeOrAbsolute);
+        var uri = CreateFileUri(fullPath);
+        if (uri is null)
+        {
+            Throw.ModuleResolutionException(
+                $"Invalid Module Specifier: '{Display(fullPath)}' has no file: uri that names the same file",
+                context.Specifier,
+                context.ReferencingModuleLocation);
+        }
+
+        return new ResolvedSpecifier(context.Request, uri!.AbsoluteUri, uri, SpecifierType.RelativeOrAbsolute);
+    }
+
+    /// <summary>
+    /// A <c>file:</c> uri whose <see cref="Uri.LocalPath"/> is exactly <paramref name="fullPath"/>, or null when
+    /// none can be built.
+    /// </summary>
+    /// <remarks>
+    /// <c>new Uri(path)</c> is not that. It takes a <c>%</c> in a file system path as the start of an escape
+    /// whenever one follows, decodes the escapes of unreserved characters and then collapses dot segments, so
+    /// a directory literally named <c>%2e%2e</c> comes out as <c>..</c> and the uri names a file above the one
+    /// that was checked. That constructor is kept for every path it does round-trip - which keeps the module
+    /// keys of ordinary paths what they always were - and anything else is spelled as a uri segment by segment,
+    /// with each segment escaped. A path neither spelling round-trips is refused rather than approximated.
+    /// </remarks>
+    private static Uri? CreateFileUri(string fullPath)
+    {
+        // TryCreate, not the constructor: an extended-length \\?\ path, for one, is not a uri at all, and a
+        // UriFormatException escaping Resolve would reach the host as something other than a refusal.
+        if (Uri.TryCreate(fullPath, UriKind.Absolute, out var uri)
+            && string.Equals(uri.LocalPath, fullPath, StringComparison.Ordinal))
+        {
+            return uri;
+        }
+
+        var builder = new StringBuilder("file://", fullPath.Length + 16);
+        string[] segments;
+        if (Path.DirectorySeparatorChar == '\\')
+        {
+            if (fullPath.StartsWith(@"\\", StringComparison.Ordinal))
+            {
+                // \\server\share\... - the server is the uri's host.
+                segments = fullPath.Substring(2).Split('\\');
+                builder.Append(segments[0]);
+            }
+            else
+            {
+                // C:\... - the drive is the uri's first path segment, unescaped.
+                segments = fullPath.Split('\\');
+                builder.Append('/').Append(segments[0]);
+            }
+
+            for (var i = 1; i < segments.Length; i++)
+            {
+                builder.Append('/').Append(Uri.EscapeDataString(segments[i]));
+            }
+        }
+        else
+        {
+            segments = fullPath.Split('/');
+            for (var i = 1; i < segments.Length; i++)
+            {
+                builder.Append('/').Append(Uri.EscapeDataString(segments[i]));
+            }
+        }
+
+        if (!Uri.TryCreate(builder.ToString(), UriKind.Absolute, out var escaped)
+            || !escaped.IsFile
+            || !string.Equals(escaped.LocalPath, fullPath, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return escaped;
     }
 
     /// <summary>
@@ -929,9 +1064,15 @@ public sealed class NodeStyleModuleLoader : ModuleLoader
     private static bool HasTypeAttribute(ModuleRequest request)
         => request.IsJsonModule() || request.IsTextModule() || request.IsBytesModule();
 
+    /// <summary>
+    /// The extension and index probes. Every candidate is held to the base path before the file system is
+    /// asked about it: appending <c>.js</c> to the base directory itself names a sibling of it, and probing a
+    /// path outside the base would leak whether it exists through which error comes back, even if the file
+    /// were then refused.
+    /// </summary>
     private bool TryProbe(string candidate, in ResolutionContext context, out string result)
     {
-        if (File.Exists(candidate))
+        if (FileExistsInsideBasePath(candidate))
         {
             result = candidate;
             return true;
@@ -942,25 +1083,25 @@ public sealed class NodeStyleModuleLoader : ModuleLoader
         foreach (var extension in ExtensionCandidates)
         {
             var probed = candidate + extension;
-            if (File.Exists(probed))
+            if (FileExistsInsideBasePath(probed))
             {
                 result = probed;
                 return true;
             }
         }
 
-        if (json && File.Exists(candidate + JsonExtension))
+        if (json && FileExistsInsideBasePath(candidate + JsonExtension))
         {
             result = candidate + JsonExtension;
             return true;
         }
 
-        if (Directory.Exists(candidate))
+        if (IsWithinBasePath(Path.GetFullPath(candidate)) && Directory.Exists(candidate))
         {
             foreach (var index in IndexCandidates)
             {
                 var probed = Path.Combine(candidate, index);
-                if (File.Exists(probed))
+                if (FileExistsInsideBasePath(probed))
                 {
                     result = probed;
                     return true;
@@ -970,7 +1111,7 @@ public sealed class NodeStyleModuleLoader : ModuleLoader
             if (json)
             {
                 var probed = Path.Combine(candidate, "index" + JsonExtension);
-                if (File.Exists(probed))
+                if (FileExistsInsideBasePath(probed))
                 {
                     result = probed;
                     return true;
@@ -981,6 +1122,8 @@ public sealed class NodeStyleModuleLoader : ModuleLoader
         result = "";
         return false;
     }
+
+    private bool FileExistsInsideBasePath(string path) => IsInsideBasePath(Path.GetFullPath(path)) && File.Exists(path);
 
     /// <summary>
     /// The directory a module's own imports resolve against. <c>referencingModuleLocation</c> is
@@ -998,19 +1141,23 @@ public sealed class NodeStyleModuleLoader : ModuleLoader
         var location = referencingModuleLocation!;
 
         string path;
-        if (Uri.TryCreate(location, UriKind.Absolute, out var uri) && uri.IsFile)
+        var isPath = location.IndexOfAny(InvalidPathChars) < 0;
+        if (isPath && Path.IsPathRooted(location))
+        {
+            // What ModuleFactory.LocationOf hands back for a module this loader resolved: Uri.LocalPath, a path
+            // already decoded. It is taken as written - parsed as a uri instead, a directory literally named
+            // "%2e%2e" in it would be decoded a second time and read as "..".
+            path = location;
+        }
+        else if (Uri.TryCreate(location, UriKind.Absolute, out var uri) && uri.IsFile)
         {
             path = uri.LocalPath;
         }
-        else if (location.IndexOfAny(InvalidPathChars) >= 0)
+        else if (!isPath)
         {
             // A location that cannot be a path at all - a loader-chosen name, most likely - resolves against
             // the base path, which is what a name with no location of its own gets.
             return _baseDirectory;
-        }
-        else if (Path.IsPathRooted(location))
-        {
-            path = location;
         }
         else
         {
@@ -1031,6 +1178,13 @@ public sealed class NodeStyleModuleLoader : ModuleLoader
         // The base directory itself, spelled without the trailing separator the field carries.
         return path.Length == _basePath.Length - 1 && _basePath.StartsWith(path, PathComparison);
     }
+
+    /// <summary>
+    /// Whether a canonical path names something strictly below the base directory - the test for a file to
+    /// read or probe. The prefix carries its trailing separator, so a sibling such as <c>/base-evil</c> is not
+    /// inside <c>/base</c>, and it is compared the way the platform's file system compares names.
+    /// </summary>
+    private bool IsInsideBasePath(string fullPath) => fullPath.StartsWith(_basePath, PathComparison);
 
     private static bool IsWithinDirectory(string directory, string path)
     {

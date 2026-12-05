@@ -51,11 +51,15 @@ internal sealed partial class RelativeTimeFormatConstructor : Constructor
         var locales = arguments.At(0);
         var options = arguments.At(1);
 
-        // Get options object (lenient - converts to object)
+        // https://tc39.es/ecma402/#sec-InitializeRelativeTimeFormat: OrdinaryCreateFromConstructor reads
+        // newTarget.prototype first, then ResolveOptions canonicalizes locales (step 1) and only then coerces
+        // options (step 3, lenient - converts to object), so a throwing locales argument is the error the
+        // caller sees, not an options one.
+        var proto = GetPrototypeFromConstructor(newTarget, static intrinsics => intrinsics.RelativeTimeFormat.PrototypeObject);
+        var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
         var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);
 
-        // Per spec: Get options in the correct order
-        // Step 5: localeMatcher
+        // ResolveOptions step 4: localeMatcher, then the numberingSystem descriptor
         var localeMatcher = GetStringOption(optionsObj, "localeMatcher", LocaleMatcherValues, "best fit");
 
         // Step 7: numberingSystem (read and validate)
@@ -83,7 +87,6 @@ internal sealed partial class RelativeTimeFormatConstructor : Constructor
         var numeric = GetStringOption(optionsObj, "numeric", NumericValues, "always");
 
         // Resolve locale (don't re-read localeMatcher from options)
-        var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
         var availableLocales = IntlUtilities.GetAvailableLocales();
         var resolvedLocale = ResolveRelativeTimeFormatLocale(_engine, availableLocales, requestedLocales, localeMatcher);
 
@@ -153,9 +156,6 @@ internal sealed partial class RelativeTimeFormatConstructor : Constructor
 
         // Get CultureInfo for the locale
         var culture = IntlUtilities.GetCultureInfo(finalResolvedLocale) ?? CultureInfo.InvariantCulture;
-
-        // Get prototype from newTarget (for cross-realm construction)
-        var proto = GetPrototypeFromConstructor(newTarget, static intrinsics => intrinsics.RelativeTimeFormat.PrototypeObject);
 
         // https://tc39.es/ecma402/#sec-InitializeRelativeTimeFormat steps 25-27: the NumberFormat this
         // formatter substitutes into its patterns is constructed with [[NumberingSystem]] written into its

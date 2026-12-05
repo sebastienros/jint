@@ -219,6 +219,26 @@ public class ClrProxyHandlerTests
     }
 
     [Test]
+    public void OwnKeysTrapResultIsFilteredByTheRequestedKeyType()
+    {
+        var engine = new Engine();
+        var target = CreateTarget(engine, ("a", 1));
+        var symbol = engine.Evaluate("Symbol('s')");
+        var handler = new DelegatingProxyHandler
+        {
+            OnOwnKeys = _ => new JsValue[] { "a", symbol }
+        };
+
+        engine.SetValue("p", engine.Advanced.CreateProxy(target, handler));
+
+        engine.Evaluate("Object.getOwnPropertyNames(p).length").AsNumber().Should().Be(1);
+        engine.Evaluate("Object.getOwnPropertySymbols(p).length").AsNumber().Should().Be(1);
+        engine.Evaluate("Object.getOwnPropertyNames(p)[0]").AsString().Should().Be("a");
+        engine.Evaluate("typeof Object.getOwnPropertySymbols(p)[0]").AsString().Should().Be("symbol");
+        engine.Evaluate("Reflect.ownKeys(p).length").AsNumber().Should().Be(2);
+    }
+
+    [Test]
     public void ApplyTrapInterceptsCall()
     {
         var engine = new Engine();

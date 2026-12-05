@@ -139,7 +139,7 @@ public partial class InteropTests
         var type = engine.Evaluate("m.Type");
         type.Should().BeOfType<ObjectWrapper>();
 
-        var ex = Invoking(() => engine.Evaluate("m.Type.Module.GetType().Module.GetType('System.DateTime')")).Should().ThrowExactly<InvalidOperationException>().Which;
+        var ex = Invoking(() => engine.Evaluate("m.Type.Module.GetType().Module.GetType('System.DateTime')")).Should().ThrowExactly<JavaScriptException>().Which;
         ex.Message.Should().Be("Cannot access System.Reflection namespace, check Engine's interop options");
     }
 

@@ -162,24 +162,21 @@ internal sealed class IteratorResult : ObjectInstance
 
     public override List<JsValue> GetOwnPropertyKeys(Types types = Types.String | Types.Symbol)
     {
-        var keys = new List<JsValue>();
+        var keys = base.GetOwnPropertyKeys(types);
 
         if ((types & Types.String) != Types.Empty)
         {
+            // https://tc39.es/ecma262/#sec-ordinaryownpropertykeys: value and done are string keys created before any a
+            // script adds, so they follow the integer indices and precede the rest
+            var at = CountLeadingArrayIndexKeys(keys);
             if (_value is not null || _valueDesc is not null)
             {
-                keys.Add(CommonProperties.Value);
+                keys.Insert(at++, CommonProperties.Value);
             }
             if (_done is not null || _doneDesc is not null)
             {
-                keys.Add(CommonProperties.Done);
+                keys.Insert(at, CommonProperties.Done);
             }
-            keys.AddRange(base.GetOwnPropertyKeys(Types.String));
-        }
-
-        if ((types & Types.Symbol) != Types.Empty)
-        {
-            keys.AddRange(base.GetOwnPropertyKeys(Types.Symbol));
         }
 
         return keys;

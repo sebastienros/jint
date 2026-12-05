@@ -9333,6 +9333,391 @@ framework: on Windows `km`'s narrow December is U+1792 U+17D2 U+1793 U+17BC on `
 narrow Thursday the whole conjunct on `net472`. A derived provider that compares against these answers sees the new
 ones. There is no switch back.
 
+### 4.254 With operator overloading on, a BigInt, a string or a Date keeps its own operators ([#4737](https://github.com/sebastienros/jint/pull/4737))
+
+With `Options.Interop.AllowOperatorOverloading = true`, an operator expression asked the CLR operator lookup about
+every pair of operands, and the lookup reads each operand's CLR form. A value the engine created has one with operators
+of its own: a BigInt is a `System.Numerics.BigInteger`, a string a `System.String`, a Date a `System.DateTime`. So
+those operators answered in place of the specification's:
+
+| Expression, with `a = 5n` | Node, and now with or without the option | Before, with the option on |
+| --- | --- | --- |
+| `a + 1n`, `-a`, `a << 2n`, `c += 1n` | a `bigint` | an `object` wrapping the `BigInteger` |
+| `a + 1`, `a * 1.5` | `TypeError` | `6`, `5`, as wrapped `BigInteger`s |
+| `+a`, `a >>> 1n` | `TypeError` | a wrapped `BigInteger` |
+| `new Date(86400000) - new Date(0)` | `86400000` | a wrapped `TimeSpan` |
+| `new String('a') == new String('a')` | `false` | `true` |
+| `Symbol.iterator == Symbol.iterator` | `true` | `ArgumentException` out of `Evaluate` |
+
+A CLR operator is now selected only when at least one operand is a host object, a CLR object projected into script.
+The other operand may be anything, so a host `operator +(T, double)`, `(string, T)` or `(T, BigInteger)` still answers
+`v + 1`, `'s' + v` and `v * 3n`, and two host objects still use `operator ==(T, T)`.
+
+**What could break:** script that read a BigInt result's CLR members, or relied on `date1 - date2` being a `TimeSpan`.
+Expose a host method for that instead. Nothing changes for `AllowOperatorOverloading = false`.
+
+### 4.255 A projected `System.Type` no longer exposes its reflection-invocation members unless system reflection is enabled
+
+A host that exposes a `System.Type` to script - as a property, a field, a method return value, or
+`Engine.SetValue(name, (object) aType)` - still crosses it as a wrapped object, and its ordinary members
+(`Name`, `FullName`, `IsAbstract`, ...) read as before. What changed is that the members that *invoke or
+instantiate through reflection* - `Type.InvokeMember` chief among them, and `Invoke`, `CreateInstance`,
+`CreateDelegate`, `GetValue`/`SetValue`, `MakeGenericType`/`MakeGenericMethod` on a reflection type - are now
+hidden, reading as `undefined`, while `Interop.AllowSystemReflection` is off, which it is by default and under
+`ForUntrustedCode`.
+
+`Type.InvokeMember` returned its call's result directly, so unlike a returned `MethodInfo` or `Assembly` -
+which the engine already refused to cross while reflection was off - it never passed through that guard, and
+script holding any projected `Type` could invoke arbitrary CLR members by reflection (reading environment
+variables, calling static methods) regardless of `AllowGetType`, `AllowSystemReflection` or `ForUntrustedCode`.
+The hiding also covers the copies of these members script reaches them through: the `System.Reflection.IReflect`
+interface that `System.Type` implements, and the .NET Framework `_Type`/`_MethodBase` COM mirror interfaces.
+
+Set `Interop.AllowSystemReflection = true` to expose the invocation surface again; nothing else changes, and a
+host that never projected a `Type` is unaffected.
+### 4.256 A projected object no longer resolves the nested types of its class, and a type reference inside an array or object crosses as a function
+
+Two ways a projected CLR object handed script more than the host projected are closed.
+
+**An instance no longer answers a nested type.** Reading `instance.Nested` on a wrapped CLR object, where
+`Nested` is a public nested type of the object's class, used to return a type reference to it - constructors and
+static members included - even with CLR access off. C# has no `instance.Nested` either, and every `List<T>` and
+`Dictionary<TKey, TValue>` declares a public `Enumerator`, so any projected collection was a type reference away.
+It now reads as `undefined`. A nested type is still reached through its declaring type's own type reference,
+`SomeType.Nested`, as before: export that with `TypeReference.CreateTypeReference` or reach it through
+`importNamespace`.
+
+**A type reference in an array or object crosses as the function it is.** A bare type reference passed to a CLR
+parameter of type `object` crosses as a host-callable delegate. One inside an array or an object, such as
+`host.Put([SomeType])`, used to cross as its `System.Type` instead, so any CLR member that stores an `object` and
+returns it, `Dictionary<string, object>.Add` among them, gave script a wrapped `System.Type`. It now crosses as
+the same delegate a bare one does.
+
+**What could break:** script that read a nested type through an instance, or a host that expected the
+`System.Type` inside an array or object script passed it. Take the type from its declaring type reference, or
+pass the type from the host side.
+### 4.257 `normalize`, `localeCompare` and `Intl.Collator` accept a lone surrogate, and a Lithuanian upper-casing keeps a leading dot above
+
+Three string operations threw a raw CLR exception, which escaped `Evaluate` past a `catch (JavaScriptException)`
+and past the script's own `try`/`catch`, on input any script can build.
+
+- `String.prototype.normalize` normalizes the string as the code points the specification reads it as, so a lone
+  surrogate stays where it is and the runs on either side of it are normalized: `'\uD800'.normalize()` is
+  `'\uD800'`. It threw `ArgumentException`.
+- `String.prototype.localeCompare`, `Intl.Collator.prototype.compare` and a `sort` given that comparator normalize
+  the same way before comparing. They threw `ArgumentException` for a lone surrogate on either side.
+- `toLocaleUpperCase('lt')` keeps a U+0307 COMBINING DOT ABOVE that starts the string, since nothing soft-dotted
+  precedes it. It threw `IndexOutOfRangeException`.
+
+**What could break:** nothing that worked before; each of these inputs threw.
+
+### 4.258 A `Jint.Browser` page can no longer set a forbidden request header or read a `Set-Cookie` ([#4751](https://github.com/sebastienros/jint/pull/4751))
+
+A page's script, and its workers' scripts, are now held to the Fetch Standard's
+[forbidden request-header](https://fetch.spec.whatwg.org/#forbidden-request-header) and
+[forbidden response-header name](https://fetch.spec.whatwg.org/#forbidden-response-header-name) lists, as a
+browser's are. Before, a page could put `Host`, `Cookie`, `Origin`, `Referer`, `Content-Length`, a `Sec-` or
+`Proxy-` header and the rest of the list on the wire, and could read every `Set-Cookie` — an `HttpOnly` one
+included — through `response.headers`, `getSetCookie()`, `getResponseHeader` and `getAllResponseHeaders`.
+
+- `fetch`, `new Request(…)`, a request's `headers.append`/`set`/`delete` and `XMLHttpRequest.setRequestHeader`
+  silently drop a forbidden request header, as the standard's `request` guard does; the engine's own `Origin`,
+  `Referer` and `Cookie` are still sent.
+- A fetched response, an `XMLHttpRequest`'s response headers and `new Response(…, { headers })` never carry
+  `Set-Cookie` or `Set-Cookie2`. The context's cookie jar still stores them, the request log and the DevTools
+  `Network` domain still show them, and `HttpOnly` cookies are still sent.
+
+An engine that is not a `Jint.Browser` page is unchanged: core `fetch` and `XMLHttpRequest` run server-side,
+where those headers are exactly what a script needs, and enforce neither list.
+
+**What could break:** a page script that set one of those headers, or parsed `Set-Cookie` off a response. Set a
+request header from the host instead — a `Page.RouteAsync` handler or the DevTools `Fetch` domain — and read
+cookies through `BrowserContext.CookieJar`.
+
+### 4.259 A `Jint.Browser` page's cross-origin `fetch`, `XMLHttpRequest` and `EventSource` follow CORS ([#4753](https://github.com/sebastienros/jint/pull/4753))
+
+A request a page's script (or its worker's) makes to another origin is now held to the
+[CORS protocol](https://fetch.spec.whatwg.org/#http-cors-protocol). Before, the page read any origin's
+response whole, including a credentialed one that carried that origin's `HttpOnly` session.
+
+- A cross-origin request sends `Origin`, a `GET` included. It fails with `TypeError: Failed to fetch` (an
+  `XMLHttpRequest` fires `error`, an `EventSource` fires `error`) unless every response it reaches carries
+  `Access-Control-Allow-Origin` naming the page's origin — or `*` for a request without credentials — and,
+  for `credentials: "include"` / `withCredentials`, `Access-Control-Allow-Credentials: true`.
+- A request a simple form could not have sent — a method other than `GET`, `HEAD` or `POST`, or a header
+  outside the CORS safelist such as `Content-Type: application/json` — is preceded by an `OPTIONS`
+  preflight, and is never sent when the preflight's `Access-Control-Allow-Methods`/`-Headers` do not allow it.
+- What script reads of an allowed response is CORS-filtered: `response.type` is `"cors"`, and only the
+  safelisted headers and those `Access-Control-Expose-Headers` names are visible.
+- `mode: "no-cors"` keeps only safelisted headers and `GET`/`HEAD`/`POST`, and answers an opaque response
+  (`type: "opaque"`, status 0, no headers, no body).
+
+A module script - a page's `<script type=module>` or `import()`, and a worker's `import` - is a `cors`-mode
+fetch too, so a cross-origin one needs `Access-Control-Allow-Origin`.
+
+Same-origin requests, the document, its classic subresources, and any request a host answers
+through `Page.RouteAsync` or the DevTools `Fetch` domain are unchanged. An engine that is not a
+`Jint.Browser` page is unchanged: it has no origin, and reads every response whole.
+
+**What could break:** a page whose script reads another origin that does not send CORS headers. Make that
+origin send them, or have the host fetch it and answer the page through a `Page.RouteAsync` route.
+
+### 4.260 The DevTools endpoint refuses a request a web page sent: a foreign `Host`, an unlisted `Origin`, or `/json/new` without `PUT` ([#4752](https://github.com/sebastienros/jint/pull/4752))
+
+`DevToolsServer` — and so `jint-browser serve` and `Jint.Browser`'s CDP endpoint — served `/json`,
+`/json/list`, `/json/version`, `/json/new` and `/json/close` and accepted the WebSocket upgrade whatever the
+`Host` and `Origin` headers said. A web page open in the user's browser could therefore open a socket to the
+loopback port, which CORS does not cover, or reach the documents by DNS rebinding, and call
+`Runtime.evaluate` in the host process.
+
+Every request on the port now passes Chrome's remote-debugging checks first, and a refused one is answered
+`403 Forbidden` with a plain-text reason:
+
+| Header | Accepted | Refused |
+| --- | --- | --- |
+| `Host` | absent; an IP address (`127.0.0.1:9222`, `[::1]:9222`); `localhost`; the name `DevToolsServerOptions.Host` was set to; a name in the new `AllowedHostNames` | any other name, a repeated header |
+| `Origin` | absent; `devtools://devtools`, Chrome's bundled front end; a value in the new `AllowedOrigins`; anything when `AllowedOrigins` contains `*` | any other value, including `null` and an empty one; a repeated header |
+
+Puppeteer, Playwright, chromedp, PuppeteerSharp and `ClientWebSocket` send no `Origin` and connect to
+`127.0.0.1` or `localhost`, so they are unaffected. Both lists are empty by default and read when the server
+is constructed; a blank entry, or a host name with a port, throws `ArgumentException` there.
+
+`/json/new` answers only `PUT`, as Chrome's does since version 111: a `GET`, `POST` or any other method is
+`405 Method Not Allowed` with `Allow: PUT`, so a cross-site `<img>` or form cannot create a target.
+
+**What could break:** a client that runs in a web page, such as a DevTools front end served from a web
+origin, a client whose WebSocket library adds an `Origin` header of its own, and a client
+that reaches the server by a host name. Restore any of them with
+`options.AllowedOrigins.Add("<the origin the 403 names>")` or `options.AllowedHostNames.Add("jint-debug")`;
+`jint-browser serve` takes `--allow-origin` and `--allow-host`, each repeatable. A client that sent
+`GET /json/new` sends `PUT /json/new` instead.
+
+### 4.261 A reflection value is refused with a catchable `TypeError`, and the runtime handles count as reflection ([#4754](https://github.com/sebastienros/jint/pull/4754))
+
+While `Interop.AllowSystemReflection` is off, which it is by default and under `ForUntrustedCode`, two things
+change.
+
+**The refusal is a `TypeError`.** A value from a `System.Reflection` namespace - a `MethodInfo`, an `Assembly`,
+a `Module` - crossing into script, whether a host member returns it or the host passes it to `Engine.SetValue`
+or `JsValue.FromObject`, threw a raw `InvalidOperationException`, which escaped `Evaluate` past the script's own
+`try`/`catch` and past a host `catch (JavaScriptException)`. It is now a `TypeError` with the same message,
+`Cannot access System.Reflection namespace, check Engine's interop options`, which script can catch and which
+reaches the host as a `JavaScriptException` - out of `Engine.SetValue` and `JsValue.FromObject` too.
+
+**The runtime handles are refused the same way.** `RuntimeTypeHandle`, `RuntimeMethodHandle`,
+`RuntimeFieldHandle` and `ModuleHandle` live in namespace `System`, so they used to cross as wrapped objects,
+though each resolves to the next and back to a `Type`, a `MethodBase` or a `FieldInfo`. A value of one is now
+refused like a `MethodInfo`, and a projected `System.Type` (or a type reference to it) hides the members that
+hand one out or resolve one, reading as `undefined`: `TypeHandle`, `GetTypeHandle`, `GetTypeFromHandle`, and
+the COM lookups `GetTypeFromProgID` and `GetTypeFromCLSID`, and the .NET Framework `ReflectionOnlyGetType`,
+with the `get_` getter of each property; the matching `MethodHandle`, `FieldHandle`, `ModuleHandle`,
+`GetMethodFromHandle` and `GetFieldFromHandle` on the other reflection types are hidden as well.
+
+**`Type.GetTypeArray` follows `AllowGetType`.** It answers the runtime type of each object it is given, which is
+`GetType()` by another name, so while `Interop.AllowGetType` is off (the default) it reads as `undefined` on a
+projected `System.Type` and on a type reference to it, as `GetType` does.
+
+**What could break:** a host that caught `InvalidOperationException` for this refusal catches
+`JavaScriptException` instead; script that read a handle, or called one of those members, while reflection was
+off. Set `Interop.AllowSystemReflection = true` to restore both, and `Interop.AllowGetType = true` to restore
+`GetTypeArray`.
+
+### 4.263 `find`, `findIndex`, `findLast`, `findLastIndex`, `toLocaleString` and `toSorted` read every index with `[[Get]]` alone, and `toSorted` reads `length` once ([#4779](https://github.com/sebastienros/jint/issues/4779))
+
+These `Array.prototype` methods read every index from `0` to `length - 1` with a plain `Get`, holes included
+([FindViaPredicate](https://tc39.es/ecma262/#sec-findviapredicate),
+[`toLocaleString`](https://tc39.es/ecma262/#sec-array.prototype.tolocalestring),
+[`toSorted`](https://tc39.es/ecma262/#sec-array.prototype.tosorted) with
+[SortIndexedProperties](https://tc39.es/ecma262/#sec-sortindexedproperties) in read-through-holes mode). Called on an
+array-like that is not one of Jint's own arrays, they asked `[[HasProperty]]` before each `[[Get]]`, and `toSorted`
+read `length` a second time and skipped what `[[HasProperty]]` said was absent. They no longer do:
+
+```js
+var log = [];
+var a = new Proxy([5, 6], {
+  get(t, k, r) { log.push("get " + String(k)); return Reflect.get(t, k, r); },
+  has(t, k) { log.push("has " + String(k)); return Reflect.has(t, k); }
+});
+Array.prototype.find.call(a, () => false);
+log.join(", ");
+// 4.x / earlier 5.0: get length, has 0, get 0, has 1, get 1
+// 5.x:               get length, get 0, get 1
+```
+
+`toSorted` on a receiver whose `length` is a getter, or a Proxy's `get` trap, now runs it once. A hole on an array
+whose prototype is a Proxy or a host object overriding `Get` reaches that object's `get` trap with the array as the
+receiver (it was the prototype before, for `toSorted` and `apply`'s argument list over a dense array).
+
+**What could break:** a host `ObjectInstance` that overrides `HasProperty` and relied on these six methods asking it,
+or a Proxy `has` trap that logged or filtered them. `some`, `every`, `forEach`, `map`, `filter`, `indexOf`,
+`lastIndexOf`, `reduce` and the rest of the methods whose specification asks `HasProperty` still ask both. There is no
+switch back.
+
+### 4.264 An `Intl` constructor reads `locales` before `options`, and `Date.prototype.toLocale*String` leaves `options` to `CreateDateTimeFormat` ([#4778](https://github.com/sebastienros/jint/issues/4778))
+
+`Intl.Collator`, `Intl.NumberFormat`, `Intl.DateTimeFormat`, `Intl.DurationFormat`, `Intl.RelativeTimeFormat`,
+`Intl.PluralRules`, `Intl.ListFormat`, `Intl.Segmenter`, `Intl.DisplayNames` and `Intl.Locale` now take their
+arguments in the order [ECMA-402](https://tc39.es/ecma402/#sec-resolveoptions) gives, which V8, SpiderMonkey and
+JavaScriptCore agree on: `newTarget.prototype`, then `locales`, then `options` (`localeMatcher`, the option for each
+of the keys the locale carries, and the constructor's own options in the order of its steps; `Intl.Collator` reads
+`usage` first). The constructors read `localeMatcher` and a few more options before `locales`, so a `Proxy` or a
+getter saw the reads in another order, and with a throwing `locales` and a throwing `options` the options error won.
+The locales error wins now, and so does a throwing `newTarget.prototype` over both. `Intl.Collator` also reads
+`sensitivity` after `collation`, `numeric` and `caseFirst`, as the specification does, and `Intl.DisplayNames` reads
+`type` once, not twice, and validates `languageDisplay` whatever the type. `Intl.Locale` coerces `options` before it
+tests the tag, so `new Intl.Locale("!!", null)` is a `TypeError` and `new Intl.Locale("!!", {})` a `RangeError`.
+
+`Date.prototype.toLocaleString`, `toLocaleDateString` and `toLocaleTimeString` no longer read `options` themselves to
+decide the defaults, and hand `locales` and `options` to `CreateDateTimeFormat` with the `required` and `defaults`
+the specification names, so each option is read once and after `locales`. Two results follow: `toLocaleDateString`
+with a `timeStyle`, and `toLocaleTimeString` with a `dateStyle`, throw a `TypeError` instead of formatting the style,
+as they do in Node.
+
+**What could break:** script that observes the order of reads of `locales` and `options` (a logging `Proxy`, a getter
+with a side effect), or that passed `timeStyle` to `toLocaleDateString` or `dateStyle` to `toLocaleTimeString`, or a
+`languageDisplay` of an invalid value to a `DisplayNames` of another type than `"language"`. There is nothing to
+switch back: the old order was a deviation from the specification.
+
+### 4.265 `ArrayBuffer` options through a Proxy, `Object.getOwnPropertyNames`/`getOwnPropertySymbols` on a Proxy and a typed array, the order of a `RegExp`'s and an iterator result's keys, `Proxy.revocable`'s keys, and `BigInt == object` ([#4793](https://github.com/sebastienros/jint/issues/4793), [#4796](https://github.com/sebastienros/jint/issues/4796), [#4799](https://github.com/sebastienros/jint/issues/4799), [#4800](https://github.com/sebastienros/jint/issues/4800), [#4801](https://github.com/sebastienros/jint/issues/4801))
+
+Five groups of results a script can observe now match the specification, and V8, SpiderMonkey and JavaScriptCore:
+
+```js
+// 4.x / earlier 5.0                                    // 5.x
+new ArrayBuffer(8, new Proxy({ maxByteLength: 64 }, {})).resizable   // false              -> true
+var s = Symbol(), p = new Proxy({ a: 1, [s]: 2 }, { ownKeys: t => Reflect.ownKeys(t) });
+Object.getOwnPropertyNames(p)                                       // ["a", Symbol()]    -> ["a"]
+Object.getOwnPropertySymbols(p)                                     // ["a", Symbol()]    -> [Symbol()]
+var re = /a/; re[0] = 1; Reflect.ownKeys(re)                        // ["lastIndex", "0"] -> ["0", "lastIndex"]
+Object.keys(Proxy.revocable({}, {}))                                // ["revoke", "proxy"] -> ["proxy", "revoke"]
+1n == { [Symbol.toPrimitive](hint) { return 1n; } }                 // hint "number"      -> hint "default"
+```
+
+- [`GetArrayBufferMaxByteLengthOption`](https://tc39.es/ecma262/#sec-getarraybuffermaxbytelengthoption) reads
+  `maxByteLength` from any Object, so a Proxy, a function or an array passed as the options of `new ArrayBuffer` or
+  `new SharedArrayBuffer` is read (through the `get` trap) and makes the buffer resizable or growable. They were treated as
+  "not an Object" and ignored.
+- [`GetOwnPropertyKeys`](https://tc39.es/ecma262/#sec-getownpropertykeys) keeps only the keys of the requested type, but a
+  Proxy with an `ownKeys` trap and a typed array returned both, so `Object.getOwnPropertyNames` listed symbols,
+  `Object.getOwnPropertySymbols` listed strings, and `for...in` over either could reach a symbol. A host `ProxyHandler.OwnKeys`
+  result is filtered the same way. The trap's result is still validated whole, before it is narrowed.
+- [`OrdinaryOwnPropertyKeys`](https://tc39.es/ecma262/#sec-ordinaryownpropertykeys) lists integer indices first, ascending.
+  A `RegExp` listed `lastIndex` before them, and so did an iterator result (`next()`'s `{ value, done }`) with `value` and
+  `done`. `lastIndex` also no longer appears in `Object.getOwnPropertySymbols(regexp)`.
+- [`Proxy.revocable`](https://tc39.es/ecma262/#sec-proxy.revocable) creates `proxy` before `revoke`, which `Object.keys`,
+  `for...in`, `Object.entries` and `JSON.stringify` show.
+- [`IsLooselyEqual`](https://tc39.es/ecma262/#sec-islooselyequal) converts the object of `bigint == object` with
+  [`ToPrimitive`](https://tc39.es/ecma262/#sec-toprimitive) and no preferred type, as it already did for `object == bigint`
+  and for a Number. A `Symbol.toPrimitive` method sees `"default"` where it saw `"number"`, and a `Date` is compared as its
+  string, so `0n == new Date(0)` is `false`.
+
+**What could break:** script that relied on `getOwnPropertyNames` returning the symbols of a Proxy or a typed array, that read
+`proxy`/`revoke` by position, or whose `Symbol.toPrimitive` branched on the hint of a `BigInt` comparison. A host
+`ProxyHandler.OwnKeys` needs no change. There is nothing to switch back.
+
+### 4.268 `key in array`, a descriptor's `get` and `set`, `Array.fromAsync`, `Reflect.set`, `SharedArrayBuffer.prototype.grow` and `unshift()` run their steps in the specified order ([#4815](https://github.com/sebastienros/jint/issues/4815), [#4816](https://github.com/sebastienros/jint/issues/4816), [#4817](https://github.com/sebastienros/jint/issues/4817), [#4818](https://github.com/sebastienros/jint/issues/4818), [#4819](https://github.com/sebastienros/jint/issues/4819), [#4820](https://github.com/sebastienros/jint/issues/4820))
+
+Six built-ins did their steps in an order a script can see through a `toString`, a `valueOf`, a getter or a Proxy trap, and
+now run them as the specification, and V8, SpiderMonkey and JavaScriptCore, do:
+
+```js
+// 4.x / earlier 5.0                                                     // 5.x
+var n = 0, key = { toString() { n++; return "foo"; } }; key in [];       // n === 2     -> n === 1
+Object.defineProperty({}, "x", new Proxy({ get: 1 }, { has: logKey }))   // ..."get", "set" -> ..."get", then TypeError
+Array.fromAsync.call(C, asyncIterable)                                   // C, @@asyncIterator -> @@asyncIterator, C
+Reflect.set(1, key, 1)                                                   // key.toString(), TypeError -> TypeError
+new SharedArrayBuffer(8).grow(len)                                       // len.valueOf(), TypeError -> TypeError
+Array.prototype.unshift.call(new Proxy([1, 2], logAll))                  // get length, has/get/set 1 and 0, set length -> get length, set length
+```
+
+- [`lval in rval`](https://tc39.es/ecma262/#sec-relational-operators-runtime-semantics-evaluation) is
+  `HasProperty(rval, ? ToPropertyKey(lval))`: an Object key is converted once, before `HasProperty`. An Array, whose own
+  `HasProperty` converted the key again, ran `toString`/`Symbol.toPrimitive` twice. A string, number or symbol key is unchanged.
+- [`ToPropertyDescriptor`](https://tc39.es/ecma262/#sec-topropertydescriptor) rejects a non-callable `get` or `set` as soon as
+  it is read, so a bad `get` no longer lets `has "set"` / `get "set"` run first (visible through a Proxy descriptor, and in every
+  caller: `Object.defineProperty`, `defineProperties`, `Object.create`, `Reflect.defineProperty` and a Proxy trap result). The
+  accessor/data conflict is rejected after both are read, as before.
+- [`Array.fromAsync`](https://tc39.es/ecma262/#sec-array.fromasync) gets the iterator of an async or sync iterable first and
+  calls `this` as a constructor only once it has one. A throwing or non-object `@@asyncIterator` / `@@iterator` method no
+  longer constructs anything.
+- [`Reflect.set`](https://tc39.es/ecma262/#sec-reflect.set) throws `TypeError` for a non-object target before it converts the key,
+  as the other `Reflect` methods already did.
+- [`SharedArrayBuffer.prototype.grow`](https://tc39.es/ecma262/#sec-sharedarraybuffer.prototype.grow) throws `TypeError` for a
+  fixed-length buffer before it converts the new length, as `ArrayBuffer.prototype.resize` does.
+- [`Array.prototype.unshift`](https://tc39.es/ecma262/#sec-array.prototype.unshift) with no arguments only reads and sets `length`;
+  it used to read and write every element back onto itself, which a Proxy, a setter or a frozen array could see.
+
+**What could break:** script whose `toString`/`valueOf`, descriptor getters, Proxy traps or constructor logged or counted these
+calls. A host `ObjectInstance` (other than an `ObjectWrapper`, which still receives the key object so
+`model in dictionary` finds a `Dictionary<Model, _>` entry) whose `HasProperty` expected the *unconverted* Object key from
+`in` now receives the converted string or symbol. There is nothing to switch back.
+
+### 4.269 A throw no longer reads `stack`, so no proxy trap or `stack` getter runs ([#4813](https://github.com/sebastienros/jint/issues/4813))
+
+A [throw](https://tc39.es/ecma262/#sec-throw-statement-runtime-semantics-evaluation) performs no operation on the
+value it throws. Jint asked the value `[[HasProperty]]("stack")` and then `[[Get]]("stack")` to record the call stack a
+host reads, at every function, generator, `eval` and `await` boundary the throw left. A proxy's `has` and `get` traps,
+a `stack` getter and a replaced `Error.prototype.stack` accessor therefore ran on an ordinary `throw`, once per
+boundary, and one that threw replaced the value being thrown:
+
+```js
+var log = [];
+var p = new Proxy({}, { has(t, k) { log.push("has " + String(k)); return Reflect.has(t, k); } });
+function thrower(x) { throw x; }
+try { thrower(p); } catch (e) { e === p; log; }
+
+// 4.x / earlier 5.0: ["has stack"], and one more entry for each function the throw leaves
+// 5.x:               [], as in V8, SpiderMonkey and JavaScriptCore
+```
+
+`stack` is now read from descriptors alone. `JavaScriptException.JavaScriptStackTrace` is unchanged for an ordinary
+error, which reports its own stack from where it was constructed; for a thrown primitive; for a `DOMException`; for a
+`stack` string in a data property, own or inherited, including the one the `stack` setter leaves on an error; and for
+any other object, which reports the stack from where it was thrown.
+
+**What could break:** `JavaScriptStackTrace` no longer comes from a getter or a proxy.
+
+| Thrown | `JavaScriptStackTrace` before | `JavaScriptStackTrace` after |
+| --- | --- | --- |
+| an error whose `stack` is a getter: its own, a subclass's `get stack()`, or a replaced `Error.prototype.stack` | the getter's result | the error's own stack, from where it was constructed |
+| an error with a proxy on its prototype chain | what the traps returned | the error's own stack, from where it was constructed |
+| a proxy, or an object with a `stack` getter or a proxy on its prototype chain | what the traps or the getter returned | the stack from where it was thrown |
+
+A host that wants a script's own rendering reads `stack` from `JavaScriptException.Error` itself, on the engine's
+thread. There is nothing to switch back.
+
+### 4.270 An array pattern asks the value it destructures for `Symbol.iterator` first, and never for `length` before it ([#4814](https://github.com/sebastienros/jint/issues/4814))
+
+An array pattern — in `var`/`let`/`const`, an assignment, a `for`-`of` head or a `catch` parameter — starts with
+[GetIterator](https://tc39.es/ecma262/#sec-getiterator), whose first step reads `Symbol.iterator`; `length` is read
+only by the array iterator's `next`, once per step, and not at all by an iterator of the object's own. Handed anything
+but an array, an arguments object, a typed array, an `ArrayLikeObject` or a CLR collection, Jint read `length` first, to
+decide whether it could read the elements by index. It no longer does:
+
+```js
+var log = [];
+var p = new Proxy([1, 2], {
+  get(t, k, r) { log.push("get " + String(k)); return Reflect.get(t, k, r); },
+  getOwnPropertyDescriptor(t, k) { log.push("getOwnPropertyDescriptor " + String(k)); return Reflect.getOwnPropertyDescriptor(t, k); }
+});
+var [a] = p;
+log.join(", ");
+// 4.x / earlier 5.0: getOwnPropertyDescriptor length, get Symbol(Symbol.iterator), get length, get 0
+// 5.x:               get Symbol(Symbol.iterator), get length, get 0
+
+var [b] = { get length() { throw new Error("read"); }, *[Symbol.iterator]() { yield 1; } };
+// 4.x / earlier 5.0: Error: read
+// 5.x:               b === 1
+```
+
+A `length` getter on such an object, own or inherited, no longer runs, and a host `ObjectInstance` that overrides
+`GetOwnProperty` or `Get` is asked for `Symbol.iterator` and then only for what its iterator reads.
+
+**What could break:** a host object or a Proxy trap that counted, logged or did work on the `length` read an array
+pattern made before asking for the iterator. Arrays, arguments objects, typed arrays, `ArrayLikeObject` and CLR
+collections never made that read, and spread, `for`-`of`, `Array.from` and parameter patterns never did either. There
+is nothing to switch back.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so

@@ -14,8 +14,8 @@
 # The 'verified' date is the only thing bounding anchor rot: a clause renamed upstream keeps
 # resolving here until somebody re-runs that.
 #
-verified: 2026-11-14
-anchors: 1377
+verified: 2026-12-03
+anchors: 1395
 absent: 2
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
@@ -102,6 +102,7 @@ ecma262 sec-arguments-exotic-objects
 ecma262 sec-arguments-exotic-objects-defineownproperty-p-desc
 ecma262 sec-arguments-exotic-objects-getownproperty-p
 ecma262 sec-arguments-exotic-objects-set-p-v-receiver
+ecma262 sec-array-exotic-objects-defineownproperty-p-desc
 ecma262 sec-array.from
 ecma262 sec-array.fromasync
 ecma262 sec-array.prototype.concat
@@ -152,7 +153,7 @@ ecma262 sec-async-functions-abstract-operations-async-function-start
 ecma262 sec-async-module-execution-fulfilled
 ecma262 sec-async-module-execution-rejected
 ecma262 sec-asyncblockstart
-ecma262 sec-asyncdisposablestack.prototype.dispose
+ecma262 sec-asyncdisposablestack.prototype.disposeAsync
 ecma262 sec-asyncdisposablestack.prototype.move
 ecma262 sec-asyncfromsynciteratorcontinuation
 ecma262 sec-asyncgenerator-objects
@@ -192,6 +193,7 @@ ecma262 sec-bigint.asintn
 ecma262 sec-bigint.asuintn
 ecma262 sec-bigint.prototype.tostring
 ecma262 sec-bigint.prototype.valueof
+ecma262 sec-bitwise-not-operator-runtime-semantics-evaluation
 ecma262 sec-block-runtime-semantics-evaluation
 ecma262 sec-blockdeclarationinstantiation
 ecma262 sec-boolean-constructor-boolean-value
@@ -374,6 +376,7 @@ ecma262 sec-getmethod
 ecma262 sec-getmodulenamespace
 ecma262 sec-getnewtarget
 ecma262 sec-getoptionsobject
+ecma262 sec-getownpropertykeys
 ecma262 sec-getpromiseresolve
 ecma262 sec-getprototypefromconstructor
 ecma262 sec-getsubstitution
@@ -420,7 +423,9 @@ ecma262 sec-integerindexedelementget
 ecma262 sec-integerindexedelementset
 ecma262 sec-invariants-of-the-essential-internal-methods
 ecma262 sec-invoke
+ecma262 sec-isanonymousfunctiondefinition
 ecma262 sec-isarray
+ecma262 sec-iscallable
 ecma262 sec-isconcatspreadable
 ecma262 sec-isconstructor
 ecma262 sec-isintailposition
@@ -537,6 +542,7 @@ ecma262 sec-numeric-types-bigint-leftShift
 ecma262 sec-numeric-types-bigint-signedRightShift
 ecma262 sec-numeric-types-number-exponentiate
 ecma262 sec-numeric-types-number-tostring
+ecma262 sec-numerictorawbytes
 ecma262 sec-object-environment-records
 ecma262 sec-object-environment-records-createimmutablebinding-n-s
 ecma262 sec-object-environment-records-getbindingvalue-n-s
@@ -654,6 +660,7 @@ ecma262 sec-properties-of-the-weak-ref-prototype-object
 ecma262 sec-properties-of-typedarray-prototype-objects
 ecma262 sec-properties-of-weak-ref-instances
 ecma262 sec-proxy-constructor
+ecma262 sec-proxy-object-internal-methods-and-internal-slots
 ecma262 sec-proxy-object-internal-methods-and-internal-slots-call-thisargument-argumentslist
 ecma262 sec-proxy-object-internal-methods-and-internal-slots-construct-argumentslist-newtarget
 ecma262 sec-proxy-object-internal-methods-and-internal-slots-defineownproperty-p-desc
@@ -677,6 +684,7 @@ ecma262 sec-rawbytestonumeric
 ecma262 sec-reference-record-specification-type
 ecma262 sec-reflect.construct
 ecma262 sec-reflect.defineproperty
+ecma262 sec-reflect.set
 ecma262 sec-regexp-pattern-flags
 ecma262 sec-regexp-prototype-matchall
 ecma262 sec-regexp.escape
@@ -692,6 +700,7 @@ ecma262 sec-regexpcreate
 ecma262 sec-regexpexec
 ecma262 sec-regexpinitialize
 ecma262 sec-rejectpromise
+ecma262 sec-relational-operators-runtime-semantics-evaluation
 ecma262 sec-requireobjectcoercible
 ecma262 sec-resolve-private-identifier
 ecma262 sec-resolvebinding
@@ -771,6 +780,7 @@ ecma262 sec-sharedarraybuffer-objects
 ecma262 sec-sharedarraybuffer.prototype.grow
 ecma262 sec-sharedarraybuffer.prototype.slice
 ecma262 sec-sortcompare
+ecma262 sec-sortindexedproperties
 ecma262 sec-source-text-module-record-execute-module
 ecma262 sec-source-text-module-record-initialize-environment
 ecma262 sec-source-text-module-records
@@ -795,6 +805,7 @@ ecma262 sec-string.prototype.includes
 ecma262 sec-string.prototype.indexof
 ecma262 sec-string.prototype.lastindexof
 ecma262 sec-string.prototype.localecompare
+ecma262 sec-string.prototype.normalize
 ecma262 sec-string.prototype.padend
 ecma262 sec-string.prototype.padstart
 ecma262 sec-string.prototype.repeat
@@ -828,6 +839,7 @@ ecma262 sec-symboldescriptivestring
 ecma262 sec-testintegritylevel
 ecma262 sec-thenfinallyfunctions
 ecma262 sec-thisnumbervalue
+ecma262 sec-throw-statement-runtime-semantics-evaluation
 ecma262 sec-timeclip
 ecma262 sec-timestring
 ecma262 sec-timezoneestring
@@ -835,9 +847,11 @@ ecma262 sec-tobigint
 ecma262 sec-tobigint64
 ecma262 sec-tobiguint64
 ecma262 sec-toboolean
+ecma262 sec-toclampedindex
 ecma262 sec-todatestring
 ecma262 sec-toindex
 ecma262 sec-toint16
+ecma262 sec-toint32
 ecma262 sec-toint8
 ecma262 sec-tointeger
 ecma262 sec-tointegerorinfinity
@@ -863,6 +877,7 @@ ecma262 sec-typedarray-get
 ecma262 sec-typedarraybytelength
 ecma262 sec-typedarraylength
 ecma262 sec-typeof-operator
+ecma262 sec-unary-minus-operator-runtime-semantics-evaluation
 ecma262 sec-undefined
 ecma262 sec-updateempty
 ecma262 sec-validateandapplypropertydescriptor
@@ -986,7 +1001,10 @@ ecma402 sec-getlocalescript
 ecma402 sec-getnumberformatpattern
 ecma402 sec-getoption
 ecma402 sec-hourcyclesoflocale
+ecma402 sec-initializecollator
 ecma402 sec-initializedatetimeformat
+ecma402 sec-initializenumberformat
+ecma402 sec-initializepluralrules
 ecma402 sec-insert-unicode-extension-and-canonicalize
 ecma402 sec-internal-slots
 ecma402 sec-intl-collator-internal-slots

@@ -27,6 +27,8 @@ namespace Jint.DevTools
     public sealed class DevToolsServerOptions
     {
         public DevToolsServerOptions() { }
+        public System.Collections.Generic.IList<string> AllowedHostNames { get; }
+        public System.Collections.Generic.IList<string> AllowedOrigins { get; }
         public bool CloseIsDisconnect { get; set; }
         public System.TimeSpan CommandTimeout { get; set; }
         public System.Func<Jint.Engine>? EngineFactory { get; set; }

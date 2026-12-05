@@ -3386,7 +3386,7 @@ internal static class TemporalHelpers
 
         // Slow path: implement IEEE 754 round-to-nearest-even via bit manipulation
         // Double has 53-bit significand (52 explicit + 1 implicit)
-        var bitLength = GetBigIntegerBitLength(abs);
+        var bitLength = (int) abs.GetBitLength();
 
         // Need rounding: extract top 54 bits (53 significand + 1 guard bit)
         var shift = bitLength - 54;
@@ -3422,10 +3422,6 @@ internal static class TemporalHelpers
         return negative ? -result : result;
     }
 
-    /// <summary>
-    /// Returns the number of bits in the absolute value of a positive BigInteger.
-    /// Uses native GetBitLength() on .NET 5+, falls back to byte array on older frameworks.
-    /// </summary>
     /// <summary>
     /// Parses a fractional digit group (1-9 digits) into ms/us/ns without string allocation.
     /// Each output is a 3-digit group: digits 0-2 → ms, 3-5 → µs, 6-8 → ns.
@@ -3469,36 +3465,6 @@ internal static class TemporalHelpers
         }
 
         return result;
-    }
-
-    // Not routed through a BigInteger.GetBitLength polyfill (the API is .NET 5+). The real one is
-    // defined over the shortest two's complement representation, so it differs from this magnitude
-    // count for negative values; every caller here passes an absolute value, but a backfill carrying
-    // that discrepancy under the BCL's name is the kind of near-miss that goes unnoticed. Kept local.
-    private static int GetBigIntegerBitLength(BigInteger abs)
-    {
-#if NET8_0_OR_GREATER
-        return (int) abs.GetBitLength();
-#else
-        // Convert to byte array (little-endian, unsigned)
-        var bytes = abs.ToByteArray();
-        var length = bytes.Length;
-        // Skip trailing zero bytes (sign extension)
-        while (length > 0 && bytes[length - 1] == 0)
-            length--;
-        if (length == 0)
-            return 0;
-        // Count bits in the most significant byte
-        var msb = bytes[length - 1];
-        var bits = (length - 1) * 8;
-        while (msb > 0)
-        {
-            bits++;
-            msb >>= 1;
-        }
-
-        return bits;
-#endif
     }
 
     /// <summary>
