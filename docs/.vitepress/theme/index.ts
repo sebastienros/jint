@@ -2,6 +2,7 @@ import { h } from "vue";
 import { useRoute } from "vitepress";
 import DefaultTheme from "vitepress/theme";
 import Jint5PreviewBanner from "./Jint5PreviewBanner.vue";
+import PlaygroundLayout from "./playground/PlaygroundLayout.vue";
 import "./custom.css";
 
 const previewSectionPrefixes = [
@@ -27,6 +28,11 @@ function isJint5PreviewPage(relativePath: string): boolean {
 
 export default {
   extends: DefaultTheme,
+  enhanceApp({ app }) {
+    // `layout: playground` in playground.md: the default theme renders a page whose layout is not one of its own
+    // with the globally registered component of that name.
+    app.component("playground", PlaygroundLayout);
+  },
   Layout: () => {
     const route = useRoute();
 

@@ -57,17 +57,20 @@ internal sealed partial class PluralRulesConstructor : Constructor
         var locales = arguments.At(0);
         var options = arguments.At(1);
 
-        // Get options object
+        // https://tc39.es/ecma402/#sec-initializepluralrules: OrdinaryCreateFromConstructor reads
+        // newTarget.prototype first, then ResolveOptions canonicalizes locales (step 1) and only then coerces
+        // options (step 3), so a throwing locales argument is the error the caller sees, not an options one.
+        var proto = GetPrototypeFromConstructor(newTarget, static intrinsics => intrinsics.PluralRules.PrototypeObject);
+        var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
         var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);
 
-        // https://tc39.es/ecma402/#sec-resolveoptions step 3: the localeMatcher option is read - and
+        // https://tc39.es/ecma402/#sec-resolveoptions step 4: the localeMatcher option is read - and
         // validated against « "lookup", "best fit" » - before any of the options below it. Reading it
         // through ResolveLocale instead skipped the validation entirely, so a bad value was silently
         // accepted rather than raising a RangeError.
         var localeMatcher = GetStringOption(optionsObj, "localeMatcher", in LocaleMatcherValues, "best fit");
 
         // Resolve locale
-        var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
         var availableLocales = IntlUtilities.GetAvailableLocales();
         var resolvedLocale = ResolvePluralRulesLocale(_engine, availableLocales, requestedLocales, localeMatcher);
 
@@ -124,9 +127,6 @@ internal sealed partial class PluralRulesConstructor : Constructor
 
         // Get CultureInfo for the locale
         var culture = IntlUtilities.GetCultureInfo(resolvedLocale) ?? CultureInfo.InvariantCulture;
-
-        // Get prototype from newTarget (for cross-realm construction)
-        var proto = GetPrototypeFromConstructor(newTarget, static intrinsics => intrinsics.PluralRules.PrototypeObject);
 
         return new JsPluralRules(
             _engine,

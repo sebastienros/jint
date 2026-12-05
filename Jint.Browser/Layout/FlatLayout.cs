@@ -52,6 +52,7 @@ internal sealed class FlatLayout
 
     private readonly List<Element> _elements = [];
     private readonly List<int> _depths = [];
+    private readonly List<bool> _invisible = [];
     private List<FlatBox>? _boxes;
 
     private FlatLayout(double viewportWidth, double viewportHeight, double scrollY, Action? checkpoint, CancellationToken token)
@@ -155,13 +156,43 @@ internal sealed class FlatLayout
     /// </remarks>
     internal static bool IsRendered(Element element, ElementVisibility visibility, CssCascade.Traversal? cascade = null)
     {
-        if (IsMetadata(element))
+        if (IsMetadata(element) || IsClosedDetailsContent(element))
         {
             return false;
         }
 
-        return visibility.RenderingReasonFor(element, cascade) == AxIgnoredReason.None;
+        // A visibility: hidden box is still laid out, as CSS 2 §11.2 says, so hiding an editor's caret moves
+        // nothing; it is only not hit (IsInvisible). One out of flow takes no space in a browser at all, so an
+        // overlay that hides itself keeps no box. One hidden with its parent keeps its rows, as the parent does:
+        // a caret positioned in a hidden layer appears and disappears with it without moving anything.
+        return visibility.RenderingReasonFor(element, cascade) switch
+        {
+            AxIgnoredReason.None => true,
+            AxIgnoredReason.NotVisible => !IsOutOfFlow(element, cascade)
+                || element.ParentNode is Element parent && visibility.RenderingReasonFor(parent, cascade) == AxIgnoredReason.NotVisible,
+            _ => false,
+        };
     }
+
+    /// <summary>
+    /// Whether <paramref name="element"/>'s box is <c>visibility: hidden</c> or <c>collapse</c>: laid out, but
+    /// never the target of a hit test, which goes to the visible box under it instead.
+    /// </summary>
+    internal static bool IsInvisible(Element element, ElementVisibility visibility, CssCascade.Traversal? cascade)
+        => visibility.RenderingReasonFor(element, cascade) == AxIgnoredReason.NotVisible;
+
+    /// <summary>
+    /// Whether <paramref name="element"/> is never the target of a pointer: CSS UI 4 §6.2 makes an element whose
+    /// <c>pointer-events</c> computes to <c>none</c> — which its descendants inherit — transparent to the hit test,
+    /// so a press lands on what is under it. A canvas grid drawn over its toolbox, a backdrop's decoration, an
+    /// overlay that only shows.
+    /// </summary>
+    internal static bool TakesNoPointer(Element element, CssCascade.Traversal? cascade)
+        => cascade?.LayoutOf(element) is { } style && CssCascade.ValueOf(style, "pointer-events") == "none";
+
+    // Not the target of a hit test: invisible, or transparent to the pointer.
+    private static bool IsUnhittable(Element element, ElementVisibility visibility, CssCascade.Traversal? cascade)
+        => IsInvisible(element, visibility, cascade) || TakesNoPointer(element, cascade);
 
     /// <summary>Whether <paramref name="element"/> is metadata content that a rendering never draws.</summary>
     internal static bool IsMetadata(Element element)
@@ -173,6 +204,20 @@ internal sealed class FlatLayout
 
         return element.LocalName is "script" or "style" or "template" or "noscript" or "title" or "meta" or "link";
     }
+
+    /// <summary>
+    /// Whether <paramref name="element"/> is the content of a closed <c>&lt;details&gt;</c>: a child other than its
+    /// summary, which HTML's rendering puts in the details' content slot with <c>content-visibility: hidden</c>
+    /// (https://html.spec.whatwg.org/multipage/rendering.html#the-details-and-summary-elements). Nothing in it is
+    /// drawn or hit, and the details is only as tall as its summary, so here it has no box: a closed dropdown's
+    /// panel does not cover the open one beside it. Chromium still reports its geometry, which the flat model,
+    /// with boxes that are rows, cannot give it without making the details as tall as its content.
+    /// </summary>
+    internal static bool IsClosedDetailsContent(Element element)
+        // The summary for the details is its first summary child; any other summary is content like the rest.
+        => element.ParentNode is Element { NamespaceUri: Namespaces.Html, LocalName: "details" } details
+            && !details.HasAttribute("open")
+            && !ReferenceEquals(Events.ActivationBehaviors.FirstSummaryOf(details), element);
 
     /// <summary>The ordinal of <paramref name="element"/>, or <c>-1</c> when it is not rendered.</summary>
     internal int OrdinalOf(Element element)
@@ -252,7 +297,7 @@ internal sealed class FlatLayout
             for (var i = _boxes.Count - 1; i >= 0; i--)
             {
                 var box = _boxes[i];
-                if (x >= box.X && x < box.Right && documentY >= box.Y && documentY < box.Bottom)
+                if (!_invisible[i] && x >= box.X && x < box.Right && documentY >= box.Y && documentY < box.Bottom)
                 {
                     return _elements[i];
                 }
@@ -304,6 +349,28 @@ internal sealed class FlatLayout
         return children;
     }
 
+    /// <summary>
+    /// Whether a block-level box says how wide it is — its width, max-width or min-width — which can make it
+    /// narrower than its parent (SizeQuery.BlockWidth), so the row division cannot answer for it.
+    /// </summary>
+    private static bool HasAuthoredWidth(Element element, CssCascade.Traversal? cascade)
+        => cascade?.LayoutOf(element) is { } style
+            && CssCascade.ValueOf(style, "display") is "block" or "flow-root" or "list-item" or "flex" or "grid"
+                or "inline-block" or "inline-flex" or "inline-grid"
+            && (CssCascade.ValueOf(style, "width") is not (null or "" or "auto")
+                || CssCascade.ValueOf(style, "max-width") is not (null or "" or "none")
+                || CssCascade.ValueOf(style, "min-width") is not (null or "" or "auto" or "0" or "0px"));
+
+    /// <summary>Whether <paramref name="element"/> declares an aspect ratio, which can give it more rows than its content.</summary>
+    private static bool HasAspectRatio(Element element, CssCascade.Traversal? cascade)
+        => cascade?.LayoutOf(element) is { } style
+            && CssCascade.ValueOf(style, "aspect-ratio") is { Length: > 0 } ratio && !ratio.Trim().Equals("auto", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Whether <paramref name="element"/> is absolutely positioned, out of its parent's flow.</summary>
+    private static bool IsOutOfFlow(Element element, CssCascade.Traversal? cascade)
+        => cascade?.LayoutOf(element) is { } style
+            && CssCascade.ValueOf(style, "position") is "absolute" or "fixed";
+
     private bool Walk(Element root, ElementVisibility visibility, CssCascade.Traversal? cascade)
     {
         var hasFlexRows = false;
@@ -316,7 +383,13 @@ internal sealed class FlatLayout
             var (element, depth) = stack.Pop();
             _elements.Add(element);
             _depths.Add(depth);
-            hasFlexRows = hasFlexRows || FlexRow.IsHorizontal(element, cascade);
+            var invisible = IsUnhittable(element, visibility, cascade);
+            _invisible.Add(invisible);
+            // A positioned box can be narrower than its parent, which the row division cannot answer either.
+            // So can an invisible one, which the row division would hit, and a column whose height or growth
+            // gives a box more rows than its descendants.
+            hasFlexRows = hasFlexRows || invisible || FlexRow.IsHorizontal(element, cascade) || IsOutOfFlow(element, cascade)
+                || FlexRow.IsColumn(element, cascade) || HasAuthoredWidth(element, cascade) || HasAspectRatio(element, cascade);
 
             for (var child = element.LastChild; child is not null; child = child.PreviousSibling)
             {
@@ -369,6 +442,7 @@ internal sealed class FlatLayout
         private Dictionary<Element, bool> _rendered => Measurements.Rendered;
         private Dictionary<Element, int> _rows => Measurements.Rows;
         private readonly Dictionary<Element, double> _widths = new(ReferenceEqualityComparer.Instance);
+        private readonly Dictionary<Element, (double Left, double Right)> _insets = new(ReferenceEqualityComparer.Instance);
         private readonly Dictionary<Element, double> _heights = new(ReferenceEqualityComparer.Instance);
         private readonly Dictionary<Element, FlatBox> _sizes = new(ReferenceEqualityComparer.Instance);
 
@@ -400,7 +474,7 @@ internal sealed class FlatLayout
                 if (y < box.Y || y >= box.Bottom) continue;
                 if (frame.Visited)
                 {
-                    if (x >= box.X && x < box.Right)
+                    if (x >= box.X && x < box.Right && !IsUnhittable(frame.Element, visibility, cascade))
                     {
                         token.ThrowIfCancellationRequested();
                         checkpoint?.Invoke();
@@ -455,7 +529,8 @@ internal sealed class FlatLayout
                 var horizontal = FlexRow.IsHorizontal(parent, cascade);
                 var reverse = horizontal && FlexRow.IsReversed(parent, cascade);
                 var (next, offset) = _childrenPlaced.TryGetValue(parent, out var placed)
-                    ? placed : (0, horizontal ? (reverse ? WidthOf(parent) : 0) : RowHeight);
+                    ? placed : (0, horizontal ? (reverse ? ContentWidth(parent) : 0) : RowHeight);
+                var contentX = parentBox.X + InsetOf(parent).Left;
                 var children = Children(parent);
                 for (; next < children.Count; next++)
                 {
@@ -470,7 +545,7 @@ internal sealed class FlatLayout
                     {
                         // Its height affects the next sibling, not its own vertical origin. Leave
                         // this index pending so a later sibling query measures it when needed.
-                        _positions[child] = new FlatBox(parentBox.X, parentBox.Y + offset, 0, 0);
+                        _positions[child] = new FlatBox(PlacedX(child, contentX), PlacedY(child, parentBox, parentBox.Y + offset), 0, 0);
                         break;
                     }
 
@@ -488,8 +563,8 @@ internal sealed class FlatLayout
                     }
 
                     _positions[child] = new FlatBox(
-                        parentBox.X + (horizontal ? offset : 0),
-                        parentBox.Y + (horizontal ? RowHeight + cross : offset), 0, 0);
+                        PlacedX(child, contentX + (horizontal ? offset : 0)),
+                        PlacedY(child, parentBox, parentBox.Y + (horizontal ? RowHeight + cross : offset)), 0, 0);
                     offset += horizontal ? (reverse ? 0 : width) : HeightOf(child);
                     if (ReferenceEquals(child, element))
                     {
@@ -503,7 +578,211 @@ internal sealed class FlatLayout
 
             var position = _positions[target];
             var measured = Measure(target);
-            return measured with { X = position.X, Y = position.Y };
+            return Overlay(target, measured with { X = position.X, Y = position.Y });
+        }
+
+        /// <summary>
+        /// The left edge of <paramref name="child"/>: <paramref name="staticX"/>, where the flow puts it, unless it is
+        /// absolutely positioned. CSS 2 §10.3.7: such a box starts its containing block's <c>left</c> from that block's
+        /// left edge, or, with <c>left: auto</c>, ends its <c>right</c> from that block's right edge; with both auto it
+        /// keeps its static position. CSS Transforms 1 §6: a translation then moves it, and nothing else. Popper
+        /// places dropdown menus, tooltips and popovers this way — <c>inset: 0 0 auto auto</c> and a
+        /// <c>translate()</c> it works out from the offset parent — so a menu wider than its toggle opens back
+        /// into the viewport instead of past its edge. Vertically, <see cref="PlacedY"/> places it.
+        /// </summary>
+        private double PlacedX(Element child, double staticX)
+        {
+            if (cascade?.LayoutOf(child) is not { } style
+                || CssCascade.ValueOf(style, "position") is not ({ } position and ("absolute" or "fixed")))
+            {
+                return staticX;
+            }
+
+            // CSS 2 §10.1: the nearest positioned ancestor's box, or the viewport's for a fixed box or when there is none.
+            var block = position == "absolute" ? PositionedAncestor(child) : null;
+            var blockX = block is not null && _positions.TryGetValue(block, out var placed) ? placed.X : 0;
+            var blockWidth = block is not null ? WidthOf(block) : ViewportOf().Width;
+            var x = staticX;
+            if (OffsetOf(style, "left", blockWidth) is { } left)
+            {
+                x = blockX + left;
+            }
+            else if (OffsetOf(style, "right", blockWidth) is { } right)
+            {
+                x = blockX + blockWidth - right - WidthOf(child);
+            }
+
+            return x + TranslationX(style, child);
+        }
+
+        /// <summary>
+        /// The top edge of <paramref name="child"/>: <paramref name="staticY"/>, its row, unless it is absolutely
+        /// positioned with a vertical inset that keeps it inside both its containing block and its parent. CSS 2
+        /// §10.6.4: <c>top</c> puts it that far below the containing block's top, or, with <c>top: auto</c>,
+        /// <c>bottom</c> ends it that far above the block's bottom — a card's badges laid along the bottom of its
+        /// image header with <c>bottom: 12px</c>. A box the inset would move outside either keeps its row: every
+        /// descendant then still fits vertically inside its ancestors, which the hit test relies on. Its rows, and
+        /// what follows it, stay where the flow puts them; its descendants move with it.
+        /// </summary>
+        private double PlacedY(Element child, FlatBox parentBox, double staticY)
+        {
+            if (cascade?.LayoutOf(child) is not { } style
+                || CssCascade.ValueOf(style, "position") != "absolute"
+                || PositionedAncestor(child) is not { } block
+                || !_positions.TryGetValue(block, out var blockBox))
+            {
+                return staticY;
+            }
+
+            var blockHeight = HeightOf(block);
+            var height = HeightOf(child);
+            double y;
+            if (OffsetOf(style, "top", blockHeight) is { } top)
+            {
+                y = blockBox.Y + top;
+            }
+            else if (OffsetOf(style, "bottom", blockHeight) is { } bottom)
+            {
+                y = blockBox.Y + blockHeight - bottom - height;
+            }
+            else
+            {
+                return staticY;
+            }
+
+            var parentBottom = parentBox.Y + HeightOf((child.ParentNode as Element)!);
+            return y >= blockBox.Y && y + height <= blockBox.Y + blockHeight && y >= parentBox.Y && y + height <= parentBottom
+                ? y
+                : staticY;
+        }
+
+        /// <summary>
+        /// https://drafts.csswg.org/cssom-view/#dom-htmlelement-offsetparent: the nearest ancestor that is positioned —
+        /// whose <c>position</c> is not <c>static</c> — below the body, or <see langword="null"/>. It is both the
+        /// containing block an absolutely positioned box is placed in and the offset parent script measures from,
+        /// which Popper's placement relies on agreeing.
+        /// </summary>
+        internal Element? PositionedAncestor(Element element)
+        {
+            var body = element.OwnerDocument is { } owner ? Dom.DomDocumentElements.Body(owner) : null;
+            for (var ancestor = element.ParentNode as Element; ancestor is not null && !ReferenceEquals(ancestor, body);
+                ancestor = ancestor.ParentNode as Element)
+            {
+                Step();
+                if (cascade?.LayoutOf(ancestor) is { } style && CssCascade.ValueOf(style, "position") is { } position
+                    && position is not ("" or "static"))
+                {
+                    return ancestor;
+                }
+            }
+
+            return null;
+        }
+
+        // An inset in pixels, negative ones included, resolved as getComputedStyle resolves it; a percentage is of the
+        // containing block's width. Null for auto.
+        private double? OffsetOf(Styling.NativeCssComputedStyle style, string name, double basis)
+            => SignedLength(ResolvedLengths.Resolve(name, style.GetNormalizedProperty(name), style, ViewportOf()), basis);
+
+        // The horizontal distance a transform made of one translation moves the box: translate(), translateX(),
+        // translate3d(), or a matrix() that only translates, as Popper and Bootstrap write them. A percentage is of the
+        // box's own width. Anything else — a rotation, a scale, several functions — moves nothing here.
+        private double TranslationX(Styling.NativeCssComputedStyle style, Element element)
+        {
+            var text = CssCascade.ValueOf(style, "transform")?.Trim();
+            if (text is null or "" or "none" || !text.EndsWith(')'))
+            {
+                return 0;
+            }
+
+            var open = text.IndexOf('(', StringComparison.Ordinal);
+            if (open <= 0 || text.IndexOf(')', StringComparison.Ordinal) != text.Length - 1)
+            {
+                return 0;
+            }
+
+            var arguments = text[(open + 1)..^1].Split(',', StringSplitOptions.TrimEntries);
+            var argument = text[..open].Trim().ToLowerInvariant() switch
+            {
+                "translate" or "translatex" or "translate3d" => arguments[0],
+                "matrix" when arguments is ["1", "0", "0", "1", var e, _] => e + "px",
+                _ => null,
+            };
+
+            return SignedLength(argument, WidthOf(element)) ?? 0;
+        }
+
+        private static double? SignedLength(string? value, double basis)
+        {
+            if (value is null)
+            {
+                return null;
+            }
+
+            static double? Number(string text)
+                => double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var number)
+                    && double.IsFinite(number) ? number : null;
+
+            if (value.EndsWith("px", StringComparison.Ordinal)) return Number(value[..^2]);
+            if (value.EndsWith('%')) return Number(value[..^1]) * basis / 100;
+            return value == "0" ? 0 : null;
+        }
+
+        /// <summary>
+        /// An absolutely positioned box with a pixel height of its own covers that height, or with its top and
+        /// bottom set its parent's height, as far as its parent's box goes, or less than its row when nothing is
+        /// inside it: a layer of an editor — Monaco's lines — is as tall as the editor, so a press
+        /// below the last line is still on it. It is out of flow, so its rows, and every other box, stay as
+        /// they are: its parent does not grow with it, which would feed back into an editor sizing its
+        /// layers from its container.
+        /// </summary>
+        private FlatBox Overlay(Element target, FlatBox box)
+        {
+            if (cascade?.LayoutOf(target) is not { } style
+                || CssCascade.ValueOf(style, "position") != "absolute"
+                || target.ParentNode is not Element parent
+                || !HasBox(parent))
+            {
+                return box;
+            }
+
+            // CSS 2 §10.6.4: with both its top and its bottom set and an auto height, it spans its containing
+            // block down to its bottom offset — a canvas laid over its host with inset: 0, or a caption kept clear
+            // of a badge below it with inset: 1rem 1rem 3.25rem. A percentage bottom is of the parent's height.
+            var container = Place(parent);
+            var height = CssCascade.ValueOf(style, "height");
+            double pixels;
+            var bottom = 0d;
+            if (height is null or "" or "auto")
+            {
+                if (CssCascade.ValueOf(style, "top") is null or "" or "auto" || CssCascade.ValueOf(style, "bottom") is null or "" or "auto")
+                {
+                    return box;
+                }
+
+                pixels = double.PositiveInfinity;
+                bottom = LengthOf(style, "bottom", container.Height) ?? 0;
+            }
+            // A percentage height is left to the rows: an input laid over its label with height: 100% would cover the
+            // label's icon below it, and the hit test does not paint a positioned box above the content after it.
+            else if (ResolvedLengths.Resolve("height", style.GetNormalizedProperty("height"), style, ViewportOf()) is not { } resolved
+                || !resolved.EndsWith("px", StringComparison.Ordinal) || FlexRow.Length(resolved, 0) is not { } length)
+            {
+                return box;
+            }
+            else
+            {
+                pixels = length;
+            }
+
+            // Shorter than its row only without boxes inside it, which have to stay inside it.
+            if (pixels < box.Height)
+            {
+                return Children(target).Any(HasBox) ? box : box with { Height = pixels };
+            }
+
+            var room = container.Bottom - bottom - box.Y;
+            return room > box.Height ? box with { Height = Math.Min(pixels, room) } : box;
         }
 
         internal FlatBox Measure(Element target)
@@ -521,7 +800,9 @@ internal sealed class FlatLayout
 
         internal double Width(Element target) => HasBox(target) ? WidthOf(target) : 0;
 
-        internal double Height(Element target) => HasBox(target) ? HeightOf(target) : 0;
+        // A positioned box's own height can differ from its rows (Overlay), which needs its place.
+        internal double Height(Element target)
+            => !HasBox(target) ? 0 : IsOutOfFlow(target, cascade) ? Place(target).Height : HeightOf(target);
 
         // CSS2 §10.1: ordinary inline/contents ancestors do not establish the normal-flow
         // containing block. Its available width is the same synthetic (including flex-assigned)
@@ -545,7 +826,23 @@ internal sealed class FlatLayout
 
         internal bool HasBox(Element target)
         {
-            var ancestors = new Stack<Element>();
+            var ancestors = _unresolvedAncestors;
+            var start = ancestors.Count;
+            try
+            {
+                return HasBox(target, ancestors, start);
+            }
+            finally
+            {
+                if (ancestors.Count > start) ancestors.RemoveRange(start, ancestors.Count - start);
+            }
+        }
+
+        // The ancestors a HasBox in flight has yet to decide, for every one in flight: deciding one can re-enter.
+        private readonly List<Element> _unresolvedAncestors = [];
+
+        private bool HasBox(Element target, List<Element> ancestors, int start)
+        {
             var rendered = false;
             for (Element? element = target; element is not null; element = (element.ParentNode as Element))
             {
@@ -555,7 +852,7 @@ internal sealed class FlatLayout
                     break;
                 }
 
-                ancestors.Push(element);
+                ancestors.Add(element);
                 if (ReferenceEquals(element, document?.DocumentElement))
                 {
                     rendered = true;
@@ -563,9 +860,11 @@ internal sealed class FlatLayout
                 }
             }
 
-            while (ancestors.TryPop(out var ancestor))
+            while (ancestors.Count > start)
             {
                 Step();
+                var ancestor = ancestors[^1];
+                ancestors.RemoveAt(ancestors.Count - 1);
                 rendered = rendered && IsRendered(ancestor, visibility, cascade);
                 _rendered.Add(ancestor, rendered);
             }
@@ -597,11 +896,11 @@ internal sealed class FlatLayout
                 }
 
                 var parent = (element.ParentNode as Element)!;
-                var width = _widths[parent];
+                var width = ContentWidth(parent);
                 if (FlexRow.IsHorizontal(parent, cascade))
                 {
                     var children = Children(parent).Where(HasBox).ToArray();
-                    var widths = FlexRow.Widths(children, width, cascade, Step, token);
+                    var widths = FlexRow.Widths(children, width, cascade, child => ContentBasis(child, width, 0), Step, token);
                     for (var i = 0; i < children.Length; i++)
                     {
                         Step();
@@ -610,11 +909,247 @@ internal sealed class FlatLayout
                 }
                 else
                 {
-                    _widths.Add(element, width);
+                    _widths.Add(element, PositionedWidth(element, width) ?? GridItemWidth(element, parent, width) ?? BlockWidth(element, width) ?? width);
                 }
             }
 
             return _widths[target];
+        }
+
+        /// <summary>
+        /// The width of an absolutely positioned box, which does not fill its containing block
+        /// (https://www.w3.org/TR/CSS2/visudet.html#abs-non-replaced-width): its own width, or, when that is
+        /// <c>auto</c> and its left or right offset is too, the shrink-to-fit width — its content's preferred
+        /// width bounded by the available width. <see langword="null"/> for any other box, which is as wide as
+        /// its parent. A positioned box's offsets are not applied: it stays at its parent's left edge.
+        /// </summary>
+        private double? PositionedWidth(Element element, double available)
+        {
+            if (!IsOutOfFlow(element, cascade) || cascade!.LayoutOf(element) is not { } style)
+            {
+                return null;
+            }
+
+            var extra = ContentBoxExtra(element, style, available);
+            var authored = LengthOf(style, "width", available) is { } own ? own + extra : (double?) null;
+            if (authored is null)
+            {
+                if (CssCascade.ValueOf(style, "left") is not (null or "" or "auto")
+                    && CssCascade.ValueOf(style, "right") is not (null or "" or "auto"))
+                {
+                    return null;
+                }
+
+                authored = Math.Min(available, PreferredWidth(element, available, 0));
+            }
+
+            var width = authored.Value;
+            if (LengthOf(style, "max-width", available) is { } maximum) width = Math.Min(width, maximum + extra);
+            if (LengthOf(style, "min-width", available) is { } minimum) width = Math.Max(width, minimum + extra);
+            return width;
+        }
+
+        /// <summary>
+        /// A length property in pixels, resolved as <c>getComputedStyle</c> resolves it — <c>15rem</c>, <c>2em</c>,
+        /// <c>50vw</c> or a <c>calc()</c> of them become px — with a percentage taken of <paramref name="basis"/>.
+        /// <see langword="null"/> for <c>auto</c>, <c>none</c>, or a length that needs layout to resolve.
+        /// </summary>
+        private double? LengthOf(Styling.NativeCssComputedStyle style, string name, double basis)
+            => FlexRow.Length(ResolvedLengths.Resolve(name, style.GetNormalizedProperty(name), style, ViewportOf()), basis);
+
+        /// <summary>
+        /// The width of a grid item (https://drafts.csswg.org/css-grid-2/#layout-algorithm, for column tracks
+        /// it can size without content): the tracks it spans and the gaps between them, from the first column —
+        /// items are not placed side by side, each keeps its row, but a dashboard widget is as wide as its cells.
+        /// <see langword="null"/> outside a grid, or for a track list that needs content to size.
+        /// </summary>
+        private double? GridItemWidth(Element element, Element parent, double available)
+        {
+            if (cascade?.LayoutOf(parent) is not { } container
+                || !Dom.Views.ResolvedValueText.IsGridContainer(container)
+                || cascade.LayoutOf(element) is not { } style)
+            {
+                return null;
+            }
+
+            // Absolute lengths, as getComputedStyle reads them: a gap of 1rem is 16px.
+            var viewport = ViewportOf();
+            var columns = Dom.Views.ResolvedLengths.Resolve("grid-template-columns", container.GetNormalizedProperty("grid-template-columns"), container, viewport);
+            var columnGap = Dom.Views.ResolvedLengths.Resolve("column-gap", container.GetNormalizedProperty("column-gap"), container, viewport);
+            if (Dom.Views.ResolvedValueText.ColumnTracks(columns, available, columnGap, out var gap) is not { } tracks)
+            {
+                return null;
+            }
+
+            // A shorthand with a var() in it leaves its longhands pending; the shorthand has the substituted value.
+            var span = Math.Max(Span(CssCascade.ValueOf(style, "grid-column-start")), Span(CssCascade.ValueOf(style, "grid-column-end")));
+            if (span == 1 && CssCascade.ValueOf(style, "grid-column") is { } shorthand)
+            {
+                span = Span(shorthand.Split('/')[0].Trim());
+            }
+
+            span = Math.Min(span, tracks.Length);
+            var width = gap * (span - 1);
+            for (var i = 0; i < span; i++)
+            {
+                width += tracks[i];
+            }
+
+            return Math.Min(width, available);
+
+            // "span 2" spans two tracks; a line number or auto spans one.
+            static int Span(string? value)
+                => value is not null && value.StartsWith("span ", StringComparison.Ordinal)
+                    && int.TryParse(value.AsSpan(5).Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var count)
+                    && count > 0 ? count : 1;
+        }
+
+        /// <summary>
+        /// The width of a block-level or inline-block box in normal flow
+        /// (https://www.w3.org/TR/CSS2/visudet.html#blockwidth): its own width, else its containing block's, clamped
+        /// by its min-width and max-width — a limited-width form row is a quarter of the form. Its horizontal margins
+        /// are not applied: it stays at its parent's left edge. <see langword="null"/> for a box that fills its
+        /// parent, and for an inline box, which width does not apply to.
+        /// </summary>
+        private double? BlockWidth(Element element, double available)
+        {
+            if (cascade?.LayoutOf(element) is not { } style
+                || CssCascade.ValueOf(style, "display") is not ("block" or "flow-root" or "list-item" or "flex" or "grid"
+                    or "inline-block" or "inline-flex" or "inline-grid"))
+            {
+                return null;
+            }
+
+            var authored = LengthOf(style, "width", available);
+            var maximum = LengthOf(style, "max-width", available);
+            var minimum = LengthOf(style, "min-width", available);
+            if (authored is null && maximum is null && minimum is null)
+            {
+                return null;
+            }
+
+            // CSS Box Sizing 3: under the initial content-box, width, min-width and max-width size the content, and the
+            // box is that plus its own horizontal padding and border; under border-box they size the box itself.
+            var extra = ContentBoxExtra(element, style, available);
+            var width = authored is { } own ? own + extra : available;
+            if (maximum is { } max) width = Math.Min(width, max + extra);
+            if (minimum is { } min) width = Math.Max(width, min + extra);
+            return width;
+        }
+
+        // What content-box sizing adds to an authored width: the box's own left and right padding and border.
+        private double ContentBoxExtra(Element element, Styling.NativeCssComputedStyle style, double available)
+        {
+            if (CssCascade.ValueOf(style, "box-sizing") is "border-box")
+            {
+                return 0;
+            }
+
+            var (left, right) = Inset(style, available);
+            return left + right;
+        }
+
+        /// <summary>
+        /// The width <paramref name="element"/>'s children are laid out in (CSS 2 §10.1): its content box, its width
+        /// less its left and right padding and border.
+        /// </summary>
+        private double ContentWidth(Element element)
+        {
+            var (left, right) = InsetOf(element);
+            return Math.Max(0, WidthOf(element) - left - right);
+        }
+
+        /// <summary>
+        /// How far <paramref name="element"/>'s content box is inset from its border box on the left and the right:
+        /// its padding and its border, a border counting only when its style draws one (CSS Backgrounds 3: a
+        /// <c>none</c> or <c>hidden</c> style computes the width to 0). A card's 1px border and 16px padding put its
+        /// copy 17px in from its edge. Vertical padding is not modelled: rows stay rows.
+        /// </summary>
+        private (double Left, double Right) InsetOf(Element element)
+        {
+            if (!_insets.TryGetValue(element, out var inset))
+            {
+                inset = cascade?.LayoutOf(element) is { } style ? Inset(style, WidthOf(element)) : (0, 0);
+                _insets.Add(element, inset);
+            }
+
+            return inset;
+        }
+
+        private (double Left, double Right) Inset(Styling.NativeCssComputedStyle style, double basis)
+        {
+            return (Side("left"), Side("right"));
+
+            double Side(string side)
+            {
+                var padding = LengthOf(style, "padding-" + side, basis) ?? 0;
+                var border = CssCascade.ValueOf(style, "border-" + side + "-style") is null or "" or "none" or "hidden"
+                    ? 0
+                    : LengthOf(style, "border-" + side + "-width", 0) ?? 0;
+                return padding + border;
+            }
+        }
+
+        /// <summary>
+        /// The preferred (max-content) width of a box's content without text measurement: its own authored
+        /// width, a horizontal flex row's items side by side, else its widest in-flow child; one row for text.
+        /// </summary>
+        private double PreferredWidth(Element element, double available, int depth)
+        {
+            var style = cascade?.LayoutOf(element);
+            if (style is not null && LengthOf(style, "width", available) is { } authored)
+            {
+                return authored;
+            }
+
+            if (depth >= 8)
+            {
+                return RowHeight;
+            }
+
+            if (FlexRow.IsHorizontal(element, cascade))
+            {
+                return ContentBasis(element, available, depth);
+            }
+
+            var widest = 0d;
+            foreach (var child in Children(element))
+            {
+                Step();
+
+                // An absolutely positioned child is out of flow, and does not widen its parent.
+                if (HasBox(child) && !IsOutOfFlow(child, cascade))
+                {
+                    widest = Math.Max(widest, PreferredWidth(child, available, depth + 1));
+                }
+            }
+
+            return widest > 0 ? widest : RowHeight;
+        }
+
+        /// <summary>
+        /// The content size a flex item with an automatic basis starts from (css-flexbox §9.2 step 3.E, max-content
+        /// without text measurement): a horizontal flex row is as wide as its rendered items' base sizes together,
+        /// so a tab strip or a toolbar holds its tabs; anything else is one row.
+        /// </summary>
+        private double ContentBasis(Element element, double available, int depth)
+        {
+            if (depth >= 8 || !FlexRow.IsHorizontal(element, cascade))
+            {
+                return RowHeight;
+            }
+
+            var sum = 0d;
+            foreach (var child in Children(element))
+            {
+                Step();
+                if (HasBox(child))
+                {
+                    sum += FlexRow.BaseSize(child, available, cascade, nested => ContentBasis(nested, available, depth + 1));
+                }
+            }
+
+            return Math.Max(RowHeight, sum);
         }
 
         private double HeightOf(Element target)
@@ -624,11 +1159,14 @@ internal sealed class FlatLayout
             while (!_heights.ContainsKey(element))
             {
                 Step();
-                if ((element.ParentNode as Element) is not { } parent
-                    || !FlexRow.IsHorizontal(parent, cascade)
-                    || FlexRow.Alignment(element, parent, cascade) != "stretch")
+                if ((element.ParentNode as Element) is not { } parent || !SizedByParent(element, parent))
                 {
-                    _heights.Add(element, CountRows(element) * RowHeight);
+                    var rows = CountRows(element);
+                    // An aspect ratio's height is reported as it is, not rounded up to the rows it takes, unless
+                    // the content is taller (CSS Sizing 4's automatic minimum).
+                    _heights.Add(element, RatioHeight(element) is { } ratio
+                        ? Math.Max(ratio, ContentRows(element) * RowHeight)
+                        : rows * RowHeight);
                     break;
                 }
 
@@ -639,11 +1177,119 @@ internal sealed class FlatLayout
             while (ancestors.TryPop(out element))
             {
                 Step();
-                _heights.Add(element, _heights[(element.ParentNode as Element)!] - RowHeight);
+                var parent = (element.ParentNode as Element)!;
+                _heights.Add(element, FlexRow.IsHorizontal(parent, cascade)
+                    ? _heights[parent] - RowHeight
+                    : Grown(element, parent, _heights[parent]));
             }
 
             return _heights[target];
         }
+
+        // A horizontal flex row stretches its items to its height; a column grows the items that flex-grow.
+        private bool SizedByParent(Element element, Element parent)
+            => FlexRow.IsHorizontal(parent, cascade)
+                ? FlexRow.Alignment(element, parent, cascade) == "stretch"
+                : FlexRow.IsColumn(parent, cascade) && FlexRow.Grow(element, cascade) > 0;
+
+        /// <summary>
+        /// https://drafts.csswg.org/css-flexbox/#resolve-flexible-lengths, along a column: the height of a
+        /// container left over by its items' rows is shared between the items that grow — a designer's canvas
+        /// fills the column a full-height layout gives it. An item is never shorter than its rows.
+        /// </summary>
+        private double Grown(Element element, Element parent, double parentHeight)
+        {
+            var own = CountRows(element) * RowHeight;
+            var content = 0d;
+            var growth = 0d;
+            foreach (var child in Children(parent))
+            {
+                Step();
+                if (HasBox(child))
+                {
+                    content += CountRows(child) * RowHeight;
+                    growth += FlexRow.Grow(child, cascade);
+                }
+            }
+
+            var free = parentHeight - RowHeight - content;
+            return free > 0 && growth > 0 ? own + (free * FlexRow.Grow(element, cascade) / Math.Max(1, growth)) : own;
+        }
+
+        /// <summary>
+        /// The rows a column flex container's own pixel height covers — <c>height: calc(100vh - 5rem)</c> on a
+        /// full-height layout — which its growing items then share. Only a column: its items' heights come from
+        /// it, while a block sized from its content, an editor's, would feed back into the content sizing itself.
+        /// </summary>
+        private int DefiniteRows(Element element)
+        {
+            var ratioRows = RatioHeight(element) is { } ratio ? (int) Math.Min(int.MaxValue / 2, Math.Ceiling(ratio / RowHeight)) : 0;
+            if (!FlexRow.IsColumn(element, cascade) || cascade?.LayoutOf(element) is not { } style)
+            {
+                return ratioRows;
+            }
+
+            var height = ResolvedLengths.Resolve("height", style.GetNormalizedProperty("height"), style, ViewportOf());
+            return height.EndsWith("px", StringComparison.Ordinal) && FlexRow.Length(height, 0) is { } pixels
+                ? (int) Math.Min(int.MaxValue / 2, Math.Ceiling(pixels / RowHeight))
+                : ratioRows;
+        }
+
+        /// <summary>
+        /// The height an authored <c>aspect-ratio</c> gives a box whose height is <c>auto</c>
+        /// (https://drafts.csswg.org/css-sizing-4/#aspect-ratio): its used width divided by the ratio — a card's
+        /// 16:9 image header as wide as the card. <see langword="null"/> without a ratio, for <c>auto</c> alone
+        /// (a non-replaced box has no natural ratio), or when the height is authored. The content still wins when
+        /// it is taller, which the callers apply: the ratio only sets a minimum on the rows.
+        /// </summary>
+        private double? RatioHeight(Element element)
+        {
+            if (cascade?.LayoutOf(element) is not { } style
+                || CssCascade.ValueOf(style, "height") is not (null or "" or "auto")
+                || Ratio(CssCascade.ValueOf(style, "aspect-ratio")) is not { } ratio)
+            {
+                return null;
+            }
+
+            var width = WidthOf(element);
+            return width > 0 ? width / ratio : null;
+
+            // <ratio> is <number> [ / <number> ]?, with an optional auto keyword on either side.
+            static double? Ratio(string? value)
+            {
+                if (value is null) return null;
+                var text = value.Replace("auto", "", StringComparison.OrdinalIgnoreCase).Trim();
+                if (text.Length == 0) return null;
+                var slash = text.IndexOf('/');
+                if (!double.TryParse(slash < 0 ? text : text[..slash], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var width)) return null;
+                var height = 1d;
+                if (slash >= 0 && !double.TryParse(text[(slash + 1)..], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out height)) return null;
+                return width > 0 && height > 0 && double.IsFinite(width / height) ? width / height : null;
+            }
+        }
+
+        // The rows a box's content takes, without what a definite height or a ratio adds: its own row and its
+        // children's, side by side in a horizontal flex row. CountRows has counted the children already.
+        private int ContentRows(Element element)
+        {
+            var rows = 0;
+            var horizontal = FlexRow.IsHorizontal(element, cascade);
+            foreach (var child in Children(element))
+            {
+                Step();
+                var count = TryRows(child, out var known) ? known : CountRows(child);
+                rows = horizontal ? Math.Max(rows, count) : rows + count;
+            }
+
+            return rows + 1;
+        }
+
+        /// <summary>The page's viewport, which vw, vh and rem lengths resolve against.</summary>
+        private Viewport ViewportOf()
+            => document is not null && Styling.NativeCssStyleSheets.RealmOf(document) is { } host
+                && Runtime.PageRuntime.FindBrowsingContext(host.Engine, document) is { } runtime
+                    ? runtime.Viewport
+                    : Viewport.Default with { Width = (int) viewportWidth };
 
         // A scroll clamp only needs proof that the document reaches the viewport's bottom.
         // Stop at that bound; partial counts must never enter the exact-size cache.
@@ -675,6 +1321,11 @@ internal sealed class FlatLayout
                     Step();
                     var rows = frame.Next == 0 ? frame.Rows
                         : frame.Horizontal ? Math.Max(frame.Rows, result + 1) : frame.Rows + result;
+                    if (frame.Next == Children(frame.Element).Count)
+                    {
+                        rows = Math.Max(rows, DefiniteRows(frame.Element));
+                    }
+
                     if (rows >= frame.Limit || frame.Next == Children(frame.Element).Count)
                     {
                         result = Math.Min(rows, frame.Limit);
@@ -742,12 +1393,13 @@ internal sealed class FlatLayout
                         rows = horizontal ? Math.Max(rows, _rows[child]) : rows + _rows[child];
                     }
 
-                    _rows.Add(element, rows + 1);
+                    _rows.Add(element, Math.Max(rows + 1, DefiniteRows(element)));
                 }
             }
 
             return _rows[target];
         }
+
     }
 }
 

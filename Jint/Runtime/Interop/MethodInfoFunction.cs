@@ -305,7 +305,7 @@ internal sealed class MethodInfoFunction : Function
         }
 
         var receiver = thisObject;
-        while (receiver is JsProxy proxy)
+        while (JsProxy.TryAs(receiver, out var proxy))
         {
             if (proxy.IsRevoked)
             {

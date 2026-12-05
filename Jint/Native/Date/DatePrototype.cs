@@ -222,29 +222,17 @@ internal sealed partial class DatePrototype : Prototype
         var locales = arguments.At(0);
         var options = arguments.At(1);
 
-        // Per ECMA-402 ToDateTimeOptions("any", "all"):
-        // If no date/time options are specified, use default numeric components
-        var optionsObj = IntlUtilities.CoerceOptionsToObject(Engine, options);
-        var needDefaults = NeedDateTimeDefaults(optionsObj, checkDate: true, checkTime: true);
-
-        if (needDefaults)
-        {
-            // Add default date and time components per spec
-            // Use null prototype per ToDateTimeOptions step 2: ObjectCreate(options)
-            var newOptions = ObjectInstance.OrdinaryObjectCreate(Engine, null);
-            CopyOptions(optionsObj, newOptions);
-            newOptions.Set("year", "numeric");
-            newOptions.Set("month", "numeric");
-            newOptions.Set("day", "numeric");
-            newOptions.Set("hour", "numeric");
-            newOptions.Set("minute", "numeric");
-            newOptions.Set("second", "numeric");
-            options = newOptions;
-        }
-
-        // Use Intl.DateTimeFormat for locale-aware formatting
-        // Pass UTC time; DTF handles timezone conversion based on its timeZone option
-        var dateTimeFormat = (JsDateTimeFormat) Engine.Realm.Intrinsics.DateTimeFormat.Construct([locales, options], Engine.Realm.Intrinsics.DateTimeFormat);
+        // https://tc39.es/ecma402/#sup-date.prototype.tolocalestring: CreateDateTimeFormat(%Intl.DateTimeFormat%, locales, options, ...)
+        // with required=~any~, defaults=~all~. It canonicalizes locales first, then reads every option once, in order, and applies
+        // the defaults itself, so nothing of options is read here: pre-reading it (the ES2023 ToDateTimeOptions)
+        // ran every getter twice and ahead of locales. Date keeps the components of the other half of the date-time
+        // (a toLocaleDateString hour is formatted), where a Temporal type drops them.
+        var dateTimeFormat = _realm.Intrinsics.DateTimeFormat.CreateDateTimeFormat(
+            locales,
+            options,
+            required: DateTimeRequired.Any,
+            defaults: DateTimeDefaults.All,
+            keepUnrelatedComponents: true);
 
         var dateTime = ToFormattableDateTime(dateInstance, out var originalYear);
         return dateTimeFormat.Format(dateTime, originalYear);
@@ -269,26 +257,14 @@ internal sealed partial class DatePrototype : Prototype
         var locales = arguments.At(0);
         var options = arguments.At(1);
 
-        // Per ECMA-402 ToDateTimeOptions("date", "date"):
-        // If no date options are specified, use default numeric date components
-        var optionsObj = IntlUtilities.CoerceOptionsToObject(Engine, options);
-        var needDefaults = NeedDateTimeDefaults(optionsObj, checkDate: true, checkTime: false);
-
-        if (needDefaults)
-        {
-            // Add default date components per spec
-            // Use null prototype per ToDateTimeOptions step 2: ObjectCreate(options)
-            var newOptions = ObjectInstance.OrdinaryObjectCreate(Engine, null);
-            CopyOptions(optionsObj, newOptions);
-            newOptions.Set("year", "numeric");
-            newOptions.Set("month", "numeric");
-            newOptions.Set("day", "numeric");
-            options = newOptions;
-        }
-
-        // Use Intl.DateTimeFormat for locale-aware formatting
-        // Pass UTC time; DTF handles timezone conversion based on its timeZone option
-        var dateTimeFormat = (JsDateTimeFormat) Engine.Realm.Intrinsics.DateTimeFormat.Construct([locales, options], Engine.Realm.Intrinsics.DateTimeFormat);
+        // https://tc39.es/ecma402/#sup-date.prototype.tolocaledatestring: CreateDateTimeFormat with required=~date~,
+        // defaults=~date~; see ToLocaleString for why nothing of options is read here.
+        var dateTimeFormat = _realm.Intrinsics.DateTimeFormat.CreateDateTimeFormat(
+            locales,
+            options,
+            required: DateTimeRequired.Date,
+            defaults: DateTimeDefaults.Date,
+            keepUnrelatedComponents: true);
 
         var dateTime = ToFormattableDateTime(dateInstance, out var originalYear);
         return dateTimeFormat.Format(dateTime, originalYear);
@@ -313,95 +289,17 @@ internal sealed partial class DatePrototype : Prototype
         var locales = arguments.At(0);
         var options = arguments.At(1);
 
-        // Per ECMA-402 ToDateTimeOptions("time", "time"):
-        // If no time options are specified, use default numeric time components
-        var optionsObj = IntlUtilities.CoerceOptionsToObject(Engine, options);
-        var needDefaults = NeedDateTimeDefaults(optionsObj, checkDate: false, checkTime: true);
-
-        if (needDefaults)
-        {
-            // Add default time components per spec
-            // Use null prototype per ToDateTimeOptions step 2: ObjectCreate(options)
-            var newOptions = ObjectInstance.OrdinaryObjectCreate(Engine, null);
-            CopyOptions(optionsObj, newOptions);
-            newOptions.Set("hour", "numeric");
-            newOptions.Set("minute", "numeric");
-            newOptions.Set("second", "numeric");
-            options = newOptions;
-        }
-
-        // Use Intl.DateTimeFormat for locale-aware formatting
-        // Pass UTC time; DTF handles timezone conversion based on its timeZone option
-        var dateTimeFormat = (JsDateTimeFormat) Engine.Realm.Intrinsics.DateTimeFormat.Construct([locales, options], Engine.Realm.Intrinsics.DateTimeFormat);
+        // https://tc39.es/ecma402/#sup-date.prototype.tolocaletimestring: CreateDateTimeFormat with required=~time~,
+        // defaults=~time~; see ToLocaleString for why nothing of options is read here.
+        var dateTimeFormat = _realm.Intrinsics.DateTimeFormat.CreateDateTimeFormat(
+            locales,
+            options,
+            required: DateTimeRequired.Time,
+            defaults: DateTimeDefaults.Time,
+            keepUnrelatedComponents: true);
 
         var dateTime = ToFormattableDateTime(dateInstance, out var originalYear);
         return dateTimeFormat.Format(dateTime, originalYear);
-    }
-
-    /// <summary>
-    /// Checks if default date/time options should be applied per ECMA-402 ToDateTimeOptions.
-    /// Returns true if no relevant options are specified and dateStyle/timeStyle are not present.
-    /// </summary>
-    private static bool NeedDateTimeDefaults(ObjectInstance options, bool checkDate, bool checkTime)
-    {
-        // If dateStyle or timeStyle is present, don't add defaults
-        if (!options.Get("dateStyle").IsUndefined() || !options.Get("timeStyle").IsUndefined())
-        {
-            return false;
-        }
-
-        // Check date-related properties (era is intentionally not checked per spec)
-        if (checkDate)
-        {
-            if (!options.Get("weekday").IsUndefined() ||
-                !options.Get("year").IsUndefined() ||
-                !options.Get("month").IsUndefined() ||
-                !options.Get("day").IsUndefined())
-            {
-                return false;
-            }
-        }
-
-        // Check time-related properties
-        if (checkTime)
-        {
-            if (!options.Get("dayPeriod").IsUndefined() ||
-                !options.Get("hour").IsUndefined() ||
-                !options.Get("minute").IsUndefined() ||
-                !options.Get("second").IsUndefined() ||
-                !options.Get("fractionalSecondDigits").IsUndefined())
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    /// <summary>
-    /// Copies all defined options from source to target, preserving user-specified values.
-    /// </summary>
-    private static void CopyOptions(ObjectInstance source, ObjectInstance target)
-    {
-        // Copy all options that should be preserved (general + date/time components)
-        var optionsToCopy = new[]
-        {
-            // General options
-            "localeMatcher", "formatMatcher", "calendar", "numberingSystem", "timeZone", "hourCycle", "hour12",
-            "dateStyle", "timeStyle",
-            // Date components
-            "weekday", "era", "year", "month", "day",
-            // Time components
-            "dayPeriod", "hour", "minute", "second", "fractionalSecondDigits", "timeZoneName"
-        };
-        foreach (var option in optionsToCopy)
-        {
-            var value = source.Get(option);
-            if (!value.IsUndefined())
-            {
-                target.Set(option, value);
-            }
-        }
     }
 
     [JsFunction(FastCall = true, Leaf = true, LeafReceiver = FastCallGuard.Date)]

@@ -162,8 +162,11 @@ internal static class TemporalHelpers
         Regex.InfiniteMatchTimeout);
 
     // Duration pattern already supports comma via [.,]
+    // The (?=\d) after T is the grammar's DurationTimeDesignator TimeDuration: a time designator must be
+    // followed by at least one time component, so "P1DT" is not a duration
+    // (https://tc39.es/proposal-temporal/#sec-temporal-totemporalduration).
     private static readonly Regex DurationPattern = new(
-        @"^([+-])?P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)(?:[.,](\d{1,9}))?H)?(?:(\d+)(?:[.,](\d{1,9}))?M)?(?:(\d+)(?:[.,](\d{1,9}))?S)?)?$",
+        @"^([+-])?P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?(?:T(?=\d)(?:(\d+)(?:[.,](\d{1,9}))?H)?(?:(\d+)(?:[.,](\d{1,9}))?M)?(?:(\d+)(?:[.,](\d{1,9}))?S)?)?$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
         Regex.InfiniteMatchTimeout);
 
@@ -2239,6 +2242,7 @@ internal static class TemporalHelpers
     /// <param name="requireYear">When true and neither eraYear nor year is supplied, throws TypeError. When false, returns <paramref name="defaultYear"/>.</param>
     /// <param name="explicitlyProvided">true when either eraYear or year was user-supplied; false when neither was supplied and <paramref name="defaultYear"/> is returned.</param>
     /// <param name="defaultYear">Year to return when not supplied and <paramref name="requireYear"/> is false (e.g. PlainMonthDay's reference year 1972).</param>
+    /// <param name="yearDecidesLeapStatusOnly">When true, a "year" past the int range maps through <see cref="ToLeapYearEquivalentIsoYear"/> instead of saturating (an iso8601 PlainMonthDay).</param>
     /// <returns>The resolved year value.</returns>
     internal static int ResolveYearFromEraOrYear(
         Realm realm,
@@ -2246,7 +2250,8 @@ internal static class TemporalHelpers
         int? eraYearDerived,
         bool requireYear,
         out bool explicitlyProvided,
-        int defaultYear = 0)
+        int defaultYear = 0,
+        bool yearDecidesLeapStatusOnly = false)
     {
         if (eraYearDerived.HasValue)
         {
@@ -2277,7 +2282,35 @@ internal static class TemporalHelpers
         }
 
         explicitlyProvided = true;
-        return ToIntegerWithTruncationAsInt(realm, yearProp);
+        return yearDecidesLeapStatusOnly
+            ? ToLeapYearEquivalentIsoYear(ToIntegerWithTruncation(realm, yearProp))
+            : ToIntegerWithTruncationAsInt(realm, yearProp);
+    }
+
+    /// <summary>
+    /// Maps an integral ISO year whose only use is its leap-year status onto an int year with the same status.
+    /// </summary>
+    /// <remarks>
+    /// An iso8601 PlainMonthDay takes any year and uses it only to apply overflow
+    /// (https://tc39.es/proposal-temporal/#sec-temporal.plainmonthday.from), so a year past the int range must
+    /// not saturate into one with a different leap status. The Gregorian cycle repeats every 400 years, so such
+    /// a year is reduced into one cycle; a year inside the int range is returned unchanged.
+    /// </remarks>
+    internal static int ToLeapYearEquivalentIsoYear(double year)
+    {
+        if (year >= int.MinValue && year <= int.MaxValue)
+        {
+            return (int) year;
+        }
+
+        // Every finite double this large is an integer, and % on doubles is exact.
+        var yearInCycle = year % 400;
+        if (yearInCycle < 0)
+        {
+            yearInCycle += 400;
+        }
+
+        return 2000 + (int) yearInCycle;
     }
 
     /// <summary>
@@ -3353,7 +3386,7 @@ internal static class TemporalHelpers
 
         // Slow path: implement IEEE 754 round-to-nearest-even via bit manipulation
         // Double has 53-bit significand (52 explicit + 1 implicit)
-        var bitLength = GetBigIntegerBitLength(abs);
+        var bitLength = (int) abs.GetBitLength();
 
         // Need rounding: extract top 54 bits (53 significand + 1 guard bit)
         var shift = bitLength - 54;
@@ -3389,10 +3422,6 @@ internal static class TemporalHelpers
         return negative ? -result : result;
     }
 
-    /// <summary>
-    /// Returns the number of bits in the absolute value of a positive BigInteger.
-    /// Uses native GetBitLength() on .NET 5+, falls back to byte array on older frameworks.
-    /// </summary>
     /// <summary>
     /// Parses a fractional digit group (1-9 digits) into ms/us/ns without string allocation.
     /// Each output is a 3-digit group: digits 0-2 → ms, 3-5 → µs, 6-8 → ns.
@@ -3436,36 +3465,6 @@ internal static class TemporalHelpers
         }
 
         return result;
-    }
-
-    // Not routed through a BigInteger.GetBitLength polyfill (the API is .NET 5+). The real one is
-    // defined over the shortest two's complement representation, so it differs from this magnitude
-    // count for negative values; every caller here passes an absolute value, but a backfill carrying
-    // that discrepancy under the BCL's name is the kind of near-miss that goes unnoticed. Kept local.
-    private static int GetBigIntegerBitLength(BigInteger abs)
-    {
-#if NET8_0_OR_GREATER
-        return (int) abs.GetBitLength();
-#else
-        // Convert to byte array (little-endian, unsigned)
-        var bytes = abs.ToByteArray();
-        var length = bytes.Length;
-        // Skip trailing zero bytes (sign extension)
-        while (length > 0 && bytes[length - 1] == 0)
-            length--;
-        if (length == 0)
-            return 0;
-        // Count bits in the most significant byte
-        var msb = bytes[length - 1];
-        var bits = (length - 1) * 8;
-        while (msb > 0)
-        {
-            bits++;
-            msb >>= 1;
-        }
-
-        return bits;
-#endif
     }
 
     /// <summary>

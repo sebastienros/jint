@@ -83,6 +83,11 @@ public sealed class ComputedStyleCatalogAccessorTests
     [TestCase("display:grid;width:300px;grid-template-columns:100px 1fr;column-gap:20px", "100px 180px")]
     [TestCase("display:grid;width:400px;grid-template-columns:25% 2fr 1fr", "100px 200px 100px")]
     [TestCase("display:grid;width:300px;grid-template-columns:minmax(0, 1fr) auto", "minmax(0, 1fr) auto")]
+    [TestCase("display:grid;width:300px;grid-template-columns:repeat(2, minmax(0, 1fr));column-gap:20px", "140px 140px")]
+    [TestCase("display:grid;width:300px;grid-template-columns:repeat( 2 , minmax( 0 , 1fr ) )", "150px 150px")]
+    [TestCase("display:grid;width:300px;grid-template-columns:minmax(200px, 1fr) 1fr", "200px 100px")]
+    [TestCase("display:grid;width:400px;grid-template-columns:minmax(25%, 1fr) 3fr", "100px 300px")]
+    [TestCase("display:grid;width:300px;grid-template-columns:minmax(100px, 200px) 1fr", "minmax(100px, 200px) 1fr")]
     [TestCase("display:grid;width:300px;grid-template-columns:repeat(2, 50px 1fr)", "50px 100px 50px 100px")]
     [TestCase("display:grid;width:300px;grid-template-columns:repeat(1001, 1px)", "repeat(1001, 1px)")]
     [TestCase("display:block;width:300px;grid-template-columns:1fr 1fr", "1fr 1fr")]
@@ -94,6 +99,42 @@ public sealed class ComputedStyleCatalogAccessorTests
         // A horizontal flex row honours the authored width, so each case has a known container width.
         await page.SetContentAsync($"<div style='display:flex'><div id=x style='{style}'></div></div>");
         (await page.EvaluateAsync<string>("getComputedStyle(document.getElementById('x')).gridTemplateColumns"))
+            .Should().Be(expected);
+        page.Errors.Should().BeEmpty();
+    }
+
+    [TestCase("display:grid;grid-template-rows:repeat(3, 240px)", "240px 240px 240px")]
+    [TestCase("display:grid;--rows:2;grid-template-rows:repeat(var(--rows), 10px) 1em", "10px 10px 16px")]
+    [TestCase("display:grid;grid-template-rows:1fr 20px", "1fr 20px")]
+    [TestCase("display:grid;grid-template-rows:50% 20px", "50% 20px")]
+    [TestCase("display:block;grid-template-rows:20px", "20px")]
+    public async Task GridRowsResolveOnlyWhenEveryTrackIsAnAbsoluteLength(string style, string expected)
+    {
+        await using var browser = new Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync($"<div id=x style='{style}'></div>");
+        (await page.EvaluateAsync<string>("getComputedStyle(document.getElementById('x')).gridTemplateRows"))
+            .Should().Be(expected);
+        page.Errors.Should().BeEmpty();
+    }
+
+    // https://drafts.csswg.org/css-flexbox/#flex-property: the factors are the numbers, the basis the other part,
+    // in either order. A minifier writes `flex: 0 1 auto` as `flex: 0 auto`.
+    [TestCase("0 auto", "0 1 auto")]
+    [TestCase("0 1 auto", "0 1 auto")]
+    [TestCase("1 100px", "1 1 100px")]
+    [TestCase("100px 1", "1 1 100px")]
+    [TestCase("2 3", "2 3 0%")]
+    [TestCase("1 0 0", "1 0 0px")]
+    [TestCase("2", "2 1 0%")]
+    [TestCase("content", "1 1 content")]
+    [TestCase("none", "0 0 auto")]
+    public async Task TheFlexShorthandAssignsFactorsAndBasisByKind(string flex, string expected)
+    {
+        await using var browser = new Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync($"<style>#x {{ flex: {flex} }}</style><div style='display:flex'><div id=x></div></div>");
+        (await page.EvaluateAsync<string>("(() => { const c = getComputedStyle(document.getElementById('x')); return [c.flexGrow, c.flexShrink, c.flexBasis].join(' '); })()"))
             .Should().Be(expected);
         page.Errors.Should().BeEmpty();
     }

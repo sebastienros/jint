@@ -1,4 +1,5 @@
 using System.Reflection;
+using Jint.Runtime;
 using Jint.Runtime.Interop;
 
 namespace Jint.Tests.PublicInterface;
@@ -217,6 +218,56 @@ public class ClrTypeResolutionSecurityTests
             options.Interop.AllowSystemReflection = true;
         });
         permissive.Evaluate("System.Reflection.Assembly").Should().BeOfType<TypeReference>();
+    }
+
+    // A host that projected any System.Type let script call Type.InvokeMember to invoke arbitrary CLR members by
+    // reflection - reading environment variables, calling static methods - defeating AllowGetType,
+    // AllowSystemReflection and ForUntrustedCode. Type.InvokeMember returns the call's result directly, so it
+    // never trips the System.Reflection converter guard the way a returned MethodInfo/Assembly does. A projected
+    // Type still crosses (reading its benign members is supported and tested elsewhere); the invocation surface
+    // is what must be hidden while reflection is off.
+    [Test]
+    public void ProjectedTypeCannotCallReflectionInvocationMembers()
+    {
+        // Reading PATH is harmless; the point is that the invocation is not reachable. Default options and
+        // ForUntrustedCode both leave AllowSystemReflection off, so Type.InvokeMember is not callable.
+        const string Exploit = "holder.Denied.InvokeMember('GetEnvironmentVariable', 0x118, null, null, ['PATH'])";
+
+        var engine = new Engine();
+        engine.SetValue("holder", new ClrTypeHolder());
+        engine.Evaluate("typeof holder.Denied.InvokeMember").Should().Be("undefined");
+        Invoking(() => engine.Evaluate(Exploit)).Should().ThrowExactly<JavaScriptException>();
+
+        var hardened = new Engine(options => options.ForUntrustedCode(UntrustedCodeLimits.Default));
+        hardened.SetValue("holder", new ClrTypeHolder());
+        Invoking(() => hardened.Evaluate(Exploit)).Should().ThrowExactly<JavaScriptException>();
+    }
+
+    // Defense in depth: when the host allows type discovery (AllowGetType) but not reflection, a Type still
+    // crosses so script can handle Type objects, but Type.InvokeMember - the invocation surface - stays hidden.
+    [Test]
+    public void ProjectedTypeExposesDataButNotInvocationWhenOnlyTypeDiscoveryIsAllowed()
+    {
+        var engine = new Engine(options => options.Interop.AllowGetType = true);
+        engine.SetValue("holder", new ClrTypeHolder());
+
+        engine.Evaluate("holder.Denied.Name").Should().Be(nameof(Environment));
+        engine.Evaluate("typeof holder.Denied.InvokeMember").Should().Be("undefined");
+    }
+
+    // The guard is opt-in reversible: enabling reflection restores the invocation surface, so nothing legitimate
+    // is over-blocked.
+    [Test]
+    public void ProjectedTypeInvocationIsRestoredWhenReflectionIsExplicitlyEnabled()
+    {
+        var engine = new Engine(options =>
+        {
+            options.Interop.AllowGetType = true;
+            options.Interop.AllowSystemReflection = true;
+        });
+        engine.SetValue("holder", new ClrTypeHolder());
+
+        engine.Evaluate("typeof holder.Denied.InvokeMember").Should().Be("function");
     }
 
     [Test]

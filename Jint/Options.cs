@@ -943,8 +943,11 @@ public sealed partial class Options
         public bool AllowGetType { get; set { ThrowIfReadOnly(); field = value; } }
 
         /// <summary>
-        /// Whether Jint should allow resolving or wrapping types from the <c>System.Reflection</c> namespace.
-        /// Defaults to false. A <see cref="TypeReference"/> explicitly exported by the host remains an explicit
+        /// Whether Jint should allow resolving or wrapping types from the <c>System.Reflection</c> namespace, and
+        /// the runtime handles (<see cref="RuntimeTypeHandle"/>, <see cref="RuntimeMethodHandle"/>,
+        /// <see cref="RuntimeFieldHandle"/>, <see cref="ModuleHandle"/>) that resolve to them. Defaults to false,
+        /// and then a projected <see cref="Type"/> also hides the members that invoke through reflection or hand out
+        /// a handle, and a refused value is a <c>TypeError</c> script can catch. A <see cref="TypeReference"/> explicitly exported by the host remains an explicit
         /// capability and is not subject to namespace-resolution policy.
         /// </summary>
         /// <remarks>
@@ -973,8 +976,16 @@ public sealed partial class Options
         /// Whether operator overloading resolution is allowed, defaults to false.
         /// </summary>
         /// <remarks>
+        /// <para>
+        /// An operator expression selects a CLR operator only when at least one operand is a host object, a CLR
+        /// object projected into script; the other operand may be any value, so a host <c>operator +(T, double)</c>
+        /// answers <c>v + 1</c>. Values the engine creates - a BigInt, a number, a string, a symbol, a Date, a
+        /// String object - keep their ECMAScript meaning even though their CLR form declares operators of its own.
+        /// </para>
+        /// <para>
         /// Read once per engine, at the end of construction and so after any callback registered with
         /// <c>Options.Configure</c> has run.
+        /// </para>
         /// </remarks>
         public bool AllowOperatorOverloading { get; set { ThrowIfReadOnly(); field = value; } }
 

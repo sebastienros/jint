@@ -2,6 +2,9 @@ import { defineConfig } from "vitepress";
 
 const base = process.env.DOCS_BASE ?? "/";
 
+// Appended to the playground's worker URL, so that a deployment does not run a cached worker against new assets.
+const playgroundBuild = Date.now().toString(36);
+
 const jintSidebar = [
   {
     text: "Jint",
@@ -82,6 +85,11 @@ export default defineConfig({
   base,
   cleanUrls: true,
   lastUpdated: true,
+  vite: {
+    define: {
+      __PLAYGROUND_BUILD__: JSON.stringify(playgroundBuild)
+    }
+  },
   srcExclude: [
     "README.md",
     "agent-instruction-files.md",
@@ -107,6 +115,7 @@ export default defineConfig({
           { text: "Jint.Browser.Mcp", link: "/packages/jint-browser-mcp/" }
         ]
       },
+      { text: "Playground", link: "/playground" },
       { text: "Reference", link: "/reference/" },
       { text: "Architecture", link: "/architecture/" },
       { text: "Sponsors", link: "/sponsors" },
@@ -157,6 +166,7 @@ export default defineConfig({
             { text: "Content Extraction", link: "/packages/jint-browser/extraction" },
             { text: "Events and Workers", link: "/packages/jint-browser/events-and-workers" },
             { text: "DevTools Integration", link: "/packages/jint-browser/devtools" },
+            { text: "Automation Performance", link: "/packages/jint-browser/performance" },
             { text: "Resource Budgets", link: "/packages/jint-browser/budgets" },
             { text: "Untrusted Content", link: "/packages/jint-browser/untrusted-content" },
             { text: "Supported Features", link: "/packages/jint-browser/supported-features" },

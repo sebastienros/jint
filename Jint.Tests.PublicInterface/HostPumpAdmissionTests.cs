@@ -47,6 +47,13 @@ public class HostPumpAdmissionTests
     private static readonly TimeSpan ShortParkCeiling = TimeSpan.FromMilliseconds(200);
 
     /// <summary>
+    /// How many parks that test may start before one of them admits its callback. A count, not a time: it says
+    /// how often a loaded runner may outlast <see cref="ShortParkCeiling"/> before the test reports that it
+    /// never managed to observe anything — a park that ran out its ceiling first admitted nothing.
+    /// </summary>
+    private const int ShortParkAttempts = 10;
+
+    /// <summary>
     /// The bound on waiting for something an admitted callback is supposed to do. Nothing spends it on a
     /// working engine — it is what turns "the callback was never admitted" into a report rather than into a
     /// two-minute wedge.
@@ -309,14 +316,65 @@ public class HostPumpAdmissionTests
     /// callback holds the engine, and the park cannot return until it has the thread back — so a
     /// frame-budgeted host can be handed control back well after its ceiling.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The park has to be short for that to be observable, and a short park can run out its ceiling before the
+    /// test has done what the observation needs: seen it own the engine, seen it admit a canary, and had the
+    /// callback admitted. Each of those needs a thread of the test's to run, and a loaded runner can deschedule
+    /// one for longer than <see cref="ShortParkCeiling"/>. It did, on net472 with the whole suite running on
+    /// three frameworks at once: the park returned before the first probe, and the test failed on a park that
+    /// had observed nothing. Holding the test thread for two ceilings at either point reproduces it every time
+    /// — before the detection, as that report; after the canary, as a callback run on an engine the park had
+    /// already released, which failed the assertion below while the callback still held the engine and so
+    /// added a two-minute wedge to the report.
+    /// </para>
+    /// <para>
+    /// Waiting longer is not the answer, because no wait makes a descheduled thread run. Each attempt instead
+    /// says whether it observed anything, and only an attempt that did is asserted on: a park that ran out
+    /// before it was seen admitting (<see cref="TopLevelPark.TryWaitUntilAdmittingCallbacks"/>), or that
+    /// returned before the callback started (<see cref="TopLevelPark.ReturnedAt"/> against the callback's own
+    /// <see cref="TopLevelPark.NextSequence"/>), admitted nothing, and the next attempt starts a new park. The
+    /// ordering is what makes the second check sound: a park that admitted the callback cannot return before
+    /// the callback has finished, so its return is always ordered after the callback's start, and the defect
+    /// this test exists for — a park returning at its ceiling while an admitted callback holds the engine — is
+    /// always asserted on, never retried away. The converse has one sliver left, below what a public entry can
+    /// see: the park thread takes its stamp a few instructions after the engine has released the thread, so a
+    /// callback that claims the engine inside those instructions — the park thread descheduled exactly there —
+    /// counts as admitted. What is asserted is read before the callback is released and checked after, so that
+    /// a failure no longer leaves the callback holding the engine.
+    /// </para>
+    /// </remarks>
     [Test]
     public async Task AnAdmittedCallbackHoldsTheParkPastItsCeiling()
+    {
+        for (var attempt = 1; attempt <= ShortParkAttempts; attempt++)
+        {
+            if (await AShortParkAdmittedACallbackAndHeldPastItsCeiling())
+            {
+                return;
+            }
+        }
+
+        throw new AssertionException(
+            $"none of {ShortParkAttempts} parks of {ShortParkCeiling} admitted the callback before running out its ceiling, "
+            + "so nothing was observed about what that ceiling bounds");
+    }
+
+    /// <summary>
+    /// One attempt of <see cref="AnAdmittedCallbackHoldsTheParkPastItsCeiling"/>, on an engine of its own:
+    /// <see langword="false"/> when the park ran out its ceiling before it admitted the callback, and the
+    /// assertions when it did.
+    /// </summary>
+    private static async Task<bool> AShortParkAdmittedACallbackAndHeldPastItsCeiling()
     {
         using var engine = new Engine();
         using var holding = new ManualResetEventSlim();
         using var releaseCallback = new ManualResetEventSlim();
+        TopLevelPark? park = null;
+        long callbackStarted = 0;
         engine.SetValue("hold", new Action(() =>
         {
+            callbackStarted = park!.NextSequence();
             holding.Set();
             releaseCallback.Wait(WedgeCeiling);
         }));
@@ -325,8 +383,11 @@ public class HostPumpAdmissionTests
         var canary = AuthorizeCanary(engine);
         using var dispatcher = new CallbackDispatcher(() => callback());
 
-        var park = TopLevelPark.Start(engine, ShortParkCeiling);
-        park.WaitUntilAdmittingCallbacks(canary);
+        park = TopLevelPark.Start(engine, ShortParkCeiling);
+        if (!park.TryWaitUntilAdmittingCallbacks(canary))
+        {
+            return false;
+        }
 
         dispatcher.Release();
         holding.Wait(AdmissionCeiling).Should().BeTrue("the callback has to be admitted for this to mean anything");
@@ -334,7 +395,7 @@ public class HostPumpAdmissionTests
         // The ceiling has run out several times over by now, and the park is still not back: it is waiting for
         // the engine thread the admitted callback holds.
         Thread.Sleep(ShortParkCeiling + ShortParkCeiling + ShortParkCeiling);
-        park.Completed.IsCompleted.Should().BeFalse("the ceiling bounds the idle wait, not the call");
+        var returnedWhileTheCallbackHeld = park.Completed.IsCompleted;
 
         releaseCallback.Set();
         await dispatcher.Attempted;
@@ -342,9 +403,18 @@ public class HostPumpAdmissionTests
 
         dispatcher.Failure.Should().BeNull();
         dispatcher.Result.Should().Be(3);
+        if (park.ReturnedAt < callbackStarted)
+        {
+            // The park ran out its ceiling between the canary and the dispatch, so the callback ran on an engine
+            // nobody was parked on: this park admitted nothing.
+            return false;
+        }
+
+        returnedWhileTheCallbackHeld.Should().BeFalse("the ceiling bounds the idle wait, not the call");
         park.Reported.Should().BeFalse("the callback queued nothing, so there is still no work to report");
         park.Elapsed.Should().BeGreaterThan(ShortParkCeiling + ShortParkCeiling);
         engine.Evaluate("1 + 1").AsNumber().Should().Be(2);
+        return true;
     }
 
     private static void WaitUntilSignalled(ManualResetEventSlim entered, Task running)

@@ -104,12 +104,15 @@ internal sealed partial class ArrayIteratorPrototype : IteratorPrototype
 
         public override bool TryIteratorStep(out ObjectInstance nextItem)
         {
-            var len = _array.GetLength();
             var position = _position;
-            if (!_closed && position < len)
+            if (!_closed && position < _array.GetLength())
             {
-                // a keys step reads no element (https://tc39.es/ecma262/#sec-createarrayiterator): only the
-                // value and entry kinds Get the index
+                // https://tc39.es/ecma262/#sec-%arrayiteratorprototype%.next step 11: the index is claimed before the
+                // element is read, so a getter a hole reads through that calls next on this iterator takes the
+                // following index, and this step still answers the one it read
+                _position = position + 1;
+
+                // a keys step reads no element (step 13): only the value and entry kinds Get the index
                 var kind = _kind;
                 var value = kind == ArrayIteratorType.Key ? Undefined : _array.GetElement(position);
                 nextItem = kind switch
@@ -119,7 +122,6 @@ internal sealed partial class ArrayIteratorPrototype : IteratorPrototype
                     _ => IteratorResult.CreateKeyValueIteratorPosition(_engine, JsNumber.Create(position), value)
                 };
 
-                _position++;
                 return true;
             }
 
@@ -130,19 +132,18 @@ internal sealed partial class ArrayIteratorPrototype : IteratorPrototype
 
         // for-of over a value-kind array iterator only needs the element, never the per-step
         // IteratorResult object TryIteratorStep allocates. Mirror that method exactly (live length
-        // read each step, same done/closed transition, GetElement reads a hole through the prototype chain) but
-        // hand the value back directly. Key/Entry kinds keep the wrapping path via base.
+        // read each step, the index claimed before the element is read, same done/closed transition, GetElement
+        // reads a hole through the prototype chain) but hand the value back directly. Key/Entry kinds keep the
+        // wrapping path via base.
         internal override bool TryStepValue([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out JsValue? value)
         {
             if (_kind == ArrayIteratorType.Value)
             {
-                var len = _array.GetLength();
                 var position = _position;
-                if (!_closed && position < len)
+                if (!_closed && position < _array.GetLength())
                 {
-                    var stepped = _array.GetElement(position);
-                    _position++;
-                    value = stepped;
+                    _position = position + 1;
+                    value = _array.GetElement(position);
                     return true;
                 }
 
@@ -185,16 +186,19 @@ internal sealed partial class ArrayIteratorPrototype : IteratorPrototype
 
         public override bool TryIteratorStep(out ObjectInstance nextItem)
         {
-            // https://tc39.es/ecma262/#sec-createarrayiterator - the abstract closure is a generator
-            // body, so once it has returned the generator is completed and a further `next` answers
-            // { value: undefined, done: true } without running a single step again. Nothing here may
-            // observe the array after that: no ValidateTypedArray (which would raise a TypeError for a
-            // buffer detached in the meantime) and no `length` read on an array-like.
+            // https://tc39.es/ecma262/#sec-%arrayiteratorprototype%.next step 5: once a step has run off the end,
+            // [[IteratedArrayLike]] is undefined and a further `next` answers { value: undefined, done: true }
+            // first. Nothing here may observe the array after that: no ValidateTypedArray (which would raise a
+            // TypeError for a buffer detached in the meantime) and no `length` read on an array-like.
             if (_closed)
             {
                 nextItem = IteratorResult.CreateKeyValueIteratorPosition(_engine);
                 return false;
             }
+
+            // https://tc39.es/ecma262/#sec-%arrayiteratorprototype%.next step 6: the index is read before the length,
+            // whose getter on an array-like can call next on this iterator; this step answers the index it read
+            var index = _position;
 
             ulong len;
             if (_typedArray is not null)
@@ -212,31 +216,33 @@ internal sealed partial class ArrayIteratorPrototype : IteratorPrototype
                 len = _operations!.GetLongLength();
             }
 
-            if (_position < len)
+            if (index < len)
             {
+                // step 11: stored before the element is read, so a getter that calls next takes the following index
+                _position = index + 1;
+
                 if (_typedArray is not null)
                 {
                     nextItem = _kind switch
                     {
-                        ArrayIteratorType.Key => IteratorResult.CreateValueIteratorPosition(_engine, JsNumber.Create(_position)),
-                        ArrayIteratorType.Value => IteratorResult.CreateValueIteratorPosition(_engine, _typedArray[(int) _position]),
-                        _ => IteratorResult.CreateKeyValueIteratorPosition(_engine, JsNumber.Create(_position), _typedArray[(int) _position])
+                        ArrayIteratorType.Key => IteratorResult.CreateValueIteratorPosition(_engine, JsNumber.Create(index)),
+                        ArrayIteratorType.Value => IteratorResult.CreateValueIteratorPosition(_engine, _typedArray[(int) index]),
+                        _ => IteratorResult.CreateKeyValueIteratorPosition(_engine, JsNumber.Create(index), _typedArray[(int) index])
                     };
                 }
                 else
                 {
-                    // Steps 10.d.v-vi of CreateArrayIterator: a key-kind step reads no element at all, and a
+                    // Steps 13-14 of %ArrayIteratorPrototype%.next: a key-kind step reads no element at all, and a
                     // value/entry step is a bare Get -- never a HasProperty first, which on a Proxy or an
                     // array-like host object is an extra observable trap the algorithm does not perform.
                     nextItem = _kind switch
                     {
-                        ArrayIteratorType.Key => IteratorResult.CreateValueIteratorPosition(_engine, JsNumber.Create(_position)),
-                        ArrayIteratorType.Value => IteratorResult.CreateValueIteratorPosition(_engine, _operations!.Get(_position)),
-                        _ => IteratorResult.CreateKeyValueIteratorPosition(_engine, JsNumber.Create(_position), _operations!.Get(_position))
+                        ArrayIteratorType.Key => IteratorResult.CreateValueIteratorPosition(_engine, JsNumber.Create(index)),
+                        ArrayIteratorType.Value => IteratorResult.CreateValueIteratorPosition(_engine, _operations!.Get(index)),
+                        _ => IteratorResult.CreateKeyValueIteratorPosition(_engine, JsNumber.Create(index), _operations!.Get(index))
                     };
                 }
 
-                _position++;
                 return true;
             }
 
@@ -247,9 +253,9 @@ internal sealed partial class ArrayIteratorPrototype : IteratorPrototype
 
         // Value-kind for-of over a non-typed-array array-like only needs the element, so skip the
         // per-step IteratorResult TryIteratorStep allocates. Mirrors the non-typed-array branch of
-        // that method exactly (live length each step, same done/closed transition, the same single
-        // Get per step). Typed arrays keep their detach/out-of-bounds guarded path, and Key/Entry
-        // kinds keep the wrapping path, both via base.
+        // that method exactly (live length each step, the index read before it and claimed before the
+        // element is read, same done/closed transition, the same single Get per step). Typed arrays keep
+        // their detach/out-of-bounds guarded path, and Key/Entry kinds keep the wrapping path, both via base.
         internal override bool TryStepValue([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out JsValue? value)
         {
             if (_kind == ArrayIteratorType.Value && _typedArray is null)
@@ -260,12 +266,11 @@ internal sealed partial class ArrayIteratorPrototype : IteratorPrototype
                     return false;
                 }
 
-                var len = _operations!.GetLongLength();
-                if (_position < len)
+                var index = _position;
+                if (index < _operations!.GetLongLength())
                 {
-                    var stepped = _operations!.Get(_position);
-                    _position++;
-                    value = stepped;
+                    _position = index + 1;
+                    value = _operations!.Get(index);
                     return true;
                 }
 

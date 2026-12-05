@@ -1163,6 +1163,25 @@ public sealed partial class ArrayPrototype : ArrayInstance
         if (thisObject is JsArray { CanUseFastAccess: true } fast && fast._dense is { } dense)
         {
             var actualLen = (int) System.Math.Min((uint) dense.Length, (uint) len);
+
+            // IsStrictlyEqual of an object is identity (https://tc39.es/ecma262/#sec-isstrictlyequal step 2 ->
+            // SameValueNonNumber step 7), so searching for one needs no virtual Equals per element. Searching
+            // an array of DOM nodes for a node is how axe-core deduplicates, and this loop is the scan. Not for
+            // a type whose Equals says more than identity: two ObjectWrappers of one CLR object are ===. An
+            // element of such a type compares itself to an identity-equal search value by identity too.
+            if (searchElement is ObjectInstance { EqualityIsIdentity: true })
+            {
+                for (var i = (int) k; i < actualLen; i++)
+                {
+                    if (ReferenceEquals(dense[i], searchElement))
+                    {
+                        return JsNumber.Create((uint) i);
+                    }
+                }
+
+                return JsNumber.IntegerNegativeOne;
+            }
+
             for (var i = (int) k; i < actualLen; i++)
             {
                 var v = dense[i];
@@ -1506,6 +1525,13 @@ public sealed partial class ArrayPrototype : ArrayInstance
             return newLenU;
         }
 
+        if (argCount == 0)
+        {
+            // the move and the front writes run only "If argCount > 0"; otherwise just Set(O, "length", len, true)
+            o.SetLength(len);
+            return len;
+        }
+
         // only prepare for larger if we cannot rely on default growth algorithm
         if (len + argCount > 2 * len)
         {
@@ -1558,6 +1584,14 @@ public sealed partial class ArrayPrototype : ArrayInstance
 
         // capacity capped to a sane upper bound so a 1e9-length sparse array doesn't preallocate everything
         var items = new List<JsValue>((int) System.Math.Min(1024UL, len));
+
+        // The list holds the elements that are present, so it can only pass MaxArraySize when "length" does; a longer
+        // array-like that is sparse sorts as it always did (sebastienros/jint#4520). A default engine, and an array
+        // within the limit, test one local per present element.
+        var maxItems = _engine._hasMaxArraySize && len > _engine.Options.Constraints.MaxArraySize
+            ? _engine.Options.Constraints.MaxArraySize
+            : ulong.MaxValue;
+
         for (ulong k = 0; k < len; ++k)
         {
             if (k > 0 && k % ConstraintCheckInterval == 0)
@@ -1567,6 +1601,11 @@ public sealed partial class ArrayPrototype : ArrayInstance
 
             if (obj.TryGetValue(k, out var kValue))
             {
+                if ((ulong) items.Count >= maxItems)
+                {
+                    ArrayInstance.ThrowMaximumArraySizeReachedException(_engine, (ulong) items.Count + 1);
+                }
+
                 items.Add(kValue);
             }
         }
@@ -1703,6 +1742,8 @@ public sealed partial class ArrayPrototype : ArrayInstance
         var o = ArrayOperations.For(_realm, thisObject, forWrite: false);
         var len = o.GetLongLength();
 
+        // Step 3, k = ? ToClampedIndex(start, len) (https://tc39.es/ecma262/#sec-toclampedindex): start is
+        // converted once, and a non-negative start clamps the value already converted.
         var relativeStart = TypeConverter.ToInteger(start);
         ulong k;
         if (relativeStart < 0)
@@ -1711,7 +1752,7 @@ public sealed partial class ArrayPrototype : ArrayInstance
         }
         else
         {
-            k = (ulong) System.Math.Min(TypeConverter.ToInteger(start), len);
+            k = (ulong) System.Math.Min(relativeStart, len);
         }
 
         ulong final;
@@ -2018,7 +2059,10 @@ public sealed partial class ArrayPrototype : ArrayInstance
                     JsString.ThrowIfLengthExceeded(_realm, (long) r.Length + Separator.Length);
                     r.Append(Separator);
                 }
-                if (array.TryGetValue(k, out var nextElement) && !nextElement.IsNullOrUndefined())
+                // The algorithm reads every index with Get ("Let nextElement be ? Get(array, ...)"), a hole
+                // included, so no HasProperty first (https://tc39.es/ecma262/#sec-array.prototype.tolocalestring).
+                var nextElement = array.Get(k);
+                if (!nextElement.IsNullOrUndefined())
                 {
                     var s = TypeConverter.ToString(Invoke(nextElement, "toLocaleString", invokeArgs));
                     JsString.ThrowIfLengthExceeded(_realm, (long) r.Length + s.Length);
@@ -2401,12 +2445,22 @@ public sealed partial class ArrayPrototype : ArrayInstance
         var len = o.GetLongLength();
         ValidateArrayLength(len);
 
+        // Step 5 (ArrayCreate(len)) sizes the result before SortIndexedProperties reads anything; the list that sort
+        // builds is as long (sebastienros/jint#4520).
+        if (_engine._hasMaxArraySize)
+        {
+            ArrayInstance.ValidateListLength(_engine, len);
+        }
+
         if (len == 0)
         {
             return new JsArray(_constructor);
         }
 
-        var array = o.GetAll(skipHoles: true);
+        // SortIndexedProperties with read-through-holes (https://tc39.es/ecma262/#sec-sortindexedproperties):
+        // Get for every index below the length already read above, so a hole reads as undefined and "length"
+        // is not read a second time.
+        var array = o.GetAllOfLength(len, ArrayOperations.AllElementTypes, _realm);
 
         array = SortArray(array, compareFn);
 
@@ -2672,6 +2726,15 @@ public sealed partial class ArrayPrototype : ArrayInstance
     private JsValue[] CreateBackingArray(ulong length)
     {
         ValidateArrayLength(length);
+
+        // The result is handed to the ownership-taking array constructor, which makes no MaxArraySize check of its own
+        // (sebastienros/jint#4520): ArrayCreate(len) is where the specification sizes it, so this is where it is held
+        // to the limit, before the store is allocated. A default engine pays one byte test.
+        if (_engine._hasMaxArraySize)
+        {
+            ArrayInstance.ValidateListLength(_engine, length);
+        }
+
         return new JsValue[length];
     }
 

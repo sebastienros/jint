@@ -45,9 +45,9 @@ namespace Jint.Benchmark;
 /// a third-party assembly can see — the two <see cref="ArrayLikeObject"/> abstract members,
 /// <see cref="ObjectInstance.GetOwnProperty"/>, <see cref="ObjectInstance.Prototype"/> and
 /// <c>Engine.Intrinsics</c> — so the numbers are the ones an embedder can actually reproduce. The restriction
-/// bites in one place worth naming: <see cref="PlainHostList"/> cannot claim the internal <c>IsArrayLike</c>
-/// flag, so it advertises a <c>length</c> property and lets the engine's dynamic probe find it, which is exactly
-/// what a real host has to do.
+/// bites in one place worth naming: <see cref="PlainHostList"/> cannot be array-like by type, as the in-box array
+/// types are, so it advertises a <c>length</c> property for the generics' <c>LengthOfArrayLike</c> to read, which
+/// is exactly what a real host has to do.
 /// </para>
 ///
 /// <para>

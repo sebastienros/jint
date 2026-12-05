@@ -93,7 +93,8 @@ public sealed class JsBigInt : JsValue, IEquatable<JsBigInt>
 
         if (value.IsObject())
         {
-            return IsLooselyEqual(TypeConverter.ToPrimitive(value, Types.Number));
+            // https://tc39.es/ecma262/#sec-islooselyequal: ToPrimitive(y) has no preferred type, so Symbol.toPrimitive sees "default"
+            return IsLooselyEqual(TypeConverter.ToPrimitive(value));
         }
 
         return false;

@@ -4,6 +4,9 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+#if NET11_0_OR_GREATER
+using System.Text.Unicode;
+#endif
 using Jint.Extensions;
 using Jint.Native.Intl;
 using Jint.Native.Json;
@@ -1841,9 +1844,13 @@ internal sealed partial class StringPrototype : StringInstance
     }
 
     [StructLayout(LayoutKind.Auto)]
-    private readonly record struct CodePointResult(int CodePoint, int CodeUnitCount, bool IsUnpairedSurrogate);
+    internal readonly record struct CodePointResult(int CodePoint, int CodeUnitCount, bool IsUnpairedSurrogate);
 
-    private static CodePointResult CodePointAt(string s, int position)
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-codepointat, which <c>codePointAt</c>, <c>toWellFormed</c> and the string iterator
+    /// (<see cref="Jint.Native.Iterator.IteratorInstance.StringIterator"/>) all step by.
+    /// </summary>
+    internal static CodePointResult CodePointAt(string s, int position)
     {
         var size = s.Length;
         var first = s.CharCodeAt(position);
@@ -2146,7 +2153,80 @@ internal sealed partial class StringPrototype : StringInstance
                 break;
         }
 
-        return str.Normalize(nf);
+        return NormalizeCodePoints(str, nf);
+    }
+
+    /// <summary>
+    /// Normalizes <paramref name="s"/> as the sequence of code points
+    /// https://tc39.es/ecma262/#sec-string.prototype.normalize reads it as, lone surrogates included.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="string.Normalize(NormalizationForm)"/> refuses a lone surrogate with an <see cref="ArgumentException"/>,
+    /// which used to escape the engine, and so does the noncharacter U+FFFE. Both are code points of canonical combining
+    /// class 0 with no decomposition that compose with nothing, so every form leaves them in place and nothing is
+    /// reordered or composed across them: normalizing each run between them on its own, keeping them in between, is
+    /// the whole answer.
+    /// </remarks>
+    internal static string NormalizeCodePoints(string s, NormalizationForm form)
+    {
+        if (!s.AsSpan().ContainsAnyInRange('\uD800', '\uDFFF') && s.IndexOf(NonCharacterFFFE) < 0)
+        {
+            return NormalizeRun(s, form);
+        }
+
+        var result = new StringBuilder(s.Length);
+        var runStart = 0;
+        for (var i = 0; i < s.Length; i++)
+        {
+            var c = s[i];
+            if (c != NonCharacterFFFE)
+            {
+                if (!char.IsSurrogate(c))
+                {
+                    continue;
+                }
+
+                if (char.IsHighSurrogate(c) && i + 1 < s.Length && char.IsLowSurrogate(s[i + 1]))
+                {
+                    i++;
+                    continue;
+                }
+            }
+
+            if (i > runStart)
+            {
+                result.Append(NormalizeRun(s.Substring(runStart, i - runStart), form));
+            }
+
+            result.Append(c);
+            runStart = i + 1;
+        }
+
+        if (runStart < s.Length)
+        {
+            result.Append(NormalizeRun(s.Substring(runStart), form));
+        }
+
+        return result.ToString();
+    }
+
+    /// <summary>U+FFFE, a noncharacter <see cref="string.Normalize(NormalizationForm)"/> refuses as it refuses a lone surrogate.</summary>
+    private const char NonCharacterFFFE = '\uFFFE';
+
+    /// <summary>
+    /// Normalizes one run that holds no lone surrogate and no U+FFFE, and returns it unchanged in the one case the
+    /// platform's normalizer still refuses it, so that no input a script can build reaches the host as a CLR exception.
+    /// </summary>
+    private static string NormalizeRun(string run, NormalizationForm form)
+    {
+        try
+        {
+            return run.Normalize(form);
+        }
+        catch (ArgumentException)
+        {
+            return run;
+        }
     }
 
     /// <summary>
@@ -2203,7 +2283,7 @@ internal sealed partial class StringPrototype : StringInstance
     {
         var s = TypeConverter.ToString(thisObject);
 
-        return IsStringWellFormedUnicode(s);
+        return Utf16.IsValid(s.AsSpan());
     }
 
     [JsFunction]
@@ -2215,7 +2295,7 @@ internal sealed partial class StringPrototype : StringInstance
         // An already well-formed string maps to the same sequence of code units, so there is nothing
         // to rebuild — hand back the receiver's own string instead of copying it through the builder.
         // This is the overwhelmingly common case, and it was previously paying a full copy.
-        if (IsStringWellFormedUnicode(s))
+        if (Utf16.IndexOfInvalidSubsequence(s.AsSpan()) < 0)
         {
             return thisObject.IsString() ? thisObject : JsString.Create(s);
         }
@@ -2246,40 +2326,5 @@ internal sealed partial class StringPrototype : StringInstance
         }
 
         return result.ToString();
-    }
-
-    private static bool IsStringWellFormedUnicode(string s)
-    {
-        // Only a surrogate code unit can make a string ill-formed, and most strings contain none.
-        // One vectorized range scan settles those, leaving the pairing walk below for the rest.
-        if (!s.AsSpan().ContainsAnyInRange('\uD800', '\uDFFF'))
-        {
-            return true;
-        }
-
-        for (var i = 0; i < s.Length; ++i)
-        {
-            var isSurrogate = (s.CharCodeAt(i) & 0xF800) == 0xD800;
-            if (!isSurrogate)
-            {
-                continue;
-            }
-
-            var isLeadingSurrogate = s.CharCodeAt(i) < 0xDC00;
-            if (!isLeadingSurrogate)
-            {
-                return false; // unpaired trailing surrogate
-            }
-
-            var isFollowedByTrailingSurrogate = i + 1 < s.Length && (s.CharCodeAt(i + 1) & 0xFC00) == 0xDC00;
-            if (!isFollowedByTrailingSurrogate)
-            {
-                return false; // unpaired leading surrogate
-            }
-
-            ++i;
-        }
-
-        return true;
     }
 }

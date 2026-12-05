@@ -172,12 +172,19 @@ internal sealed class ThreadPerWorkerProvider : WorkerProvider, IClassicWorkerPr
         options.WebApi.Fetch.UrlFilter = _network.UrlFilter;
         options.WebApi.Fetch.CookieJar = _network.CookieJar;
         options.WebApi.Fetch.HttpCache = _network.HttpCache;
+        // A worker is the page making a request, and is held to the page's forbidden header lists.
+        options.WebApi.Fetch.EnforceForbiddenHeaders = true;
+        options.WebApi.Fetch.EnforceCors = true;
 
         // Shared workers own a bounded log with immutable worker metadata. A page recorder
         // contains page delegates and protocol listeners and must not outlive that page.
         var requests = sharedUrl is null ? _requests : new PageNetworkRecorder(
             _options.MaxRecordedEvents, _options.MaxCapturedResponseBytes,
-            static () => "", () => sharedUrl.AbsoluteUri);
+            static () => "", () => sharedUrl.AbsoluteUri)
+        {
+            // A shared worker belongs to the context rather than to the page that started it.
+            Router = new PageRouter(null, _page.Context.Routes),
+        };
 #pragma warning disable JINT0002 // FetchObserver is the engine's own network seam.
         options.WebApi.Fetch.Observer = requests;
 #pragma warning restore JINT0002

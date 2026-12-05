@@ -23,11 +23,21 @@ withdrawn before it ships. Anything not listed here is intended to keep working 
 | `net472` | — | **added** |
 | `netstandard2.0` | yes | yes |
 | `netstandard2.1` | yes | yes |
-| `net8.0` | yes | yes |
+| `net8.0` | yes | **dropped** |
 | `net10.0` | yes | yes |
+| `net11.0` | — | **added** |
 
 > **Status: landed** ([#3296](https://github.com/sebastienros/jint/pull/3296)). `Jint/Jint.csproj`
-> targets `net472;netstandard2.0;netstandard2.1;net8.0;net10.0`.
+> targets `net472;netstandard2.0;netstandard2.1;net10.0;net11.0`.
+
+The dedicated `net8.0` asset is removed as .NET 8 leaves support. Modern libraries and their tests
+target .NET 10 and .NET 11; Jint retains its .NET Standard assets for downlevel embedders.
+Building the repository requires the .NET 11 SDK selected by `global.json` (11.0.100 or a later feature band).
+
+The .NET 11 asset also tightens `DecompressionStream` to the Compression Standard: truncated input,
+trailing bytes, and concatenated gzip members now error both sides with a `TypeError`. Supply one complete
+member per stream and handle rejection from the writable and readable sides. The .NET 10 asset retains its
+previous lenient stream-based decoder; valid compressed input works on both targets.
 
 The `netstandard` and modern .NET targets are deliberately kept. `netstandard2.0` in particular is
 what game engines and other embedded runtimes resolve against, and it costs far more to drop than
@@ -4157,10 +4167,10 @@ number on `net472` and on the `netstandard` assets loaded there:
 1.95232124646081910e-200 === Number('1.95232124646081910e-200');
 ```
 
-The literal now reads its own digits through the same `NumberParser` §4.90 gave the string lanes, so all
-four routes to a Number denote one double on every target framework. Measured over 2000 random literals per
-shape on `net472`, the number that were not the nearest double, with `net8.0` and `net10.0` at zero for
-every row and all rows zero afterwards:
+The literal is now read by a correctly rounded decimal reader — Jint's own `NumberParser` at first, and
+Acornima's scanner since 1.9.0 — so all four routes to a Number denote one double on every target
+framework. Measured over 2000 random literals per shape on `net472`, the number that were not the nearest
+double, with `net8.0` and `net10.0` at zero for every row and all rows zero afterwards:
 
 | literal shape | 5.0 on `net472` |
 | --- | --- |
@@ -4247,12 +4257,12 @@ one it owed nothing to the platform — every target framework was wrong in the 
 
 Measured over 500 random literals per shape, and identical on `net472`, `net8.0` and `net10.0`, the number
 that were not the nearest double: 28 of 17 hexadecimal digits, 25 of 20, 24 of 60; 35 of 25 octal digits
-and 43 of 90; 77 of 70 binary digits and 62 of 200. All zero afterwards. `AstExtensions.NearestDouble`
-re-reads such a literal's own text — every radix a literal can be written in is a power of two, so the
-exact value is the digits' own bits and rounding them costs no big-integer arithmetic.
+and 43 of 90; 77 of 70 binary digits and 62 of 200. All zero afterwards. Every radix a literal can be
+written in is a power of two, so the exact value is the digits' own bits and rounding them costs no
+big-integer arithmetic; since Acornima 1.9.0 the scanner does that itself.
 
-**A wide sloppy-mode legacy octal literal moved further than one ULP**, because the scanner does not fall
-back to `double` accumulation for that spelling at all — it abandons the octal reading and re-reads the
+**A wide sloppy-mode legacy octal literal moved further than one ULP**, because the scanner did not fall
+back to `double` accumulation for that spelling at all — it abandoned the octal reading and re-read the
 digits as decimal, which is the wrong base:
 
 ```js
@@ -7974,13 +7984,12 @@ configurable, refused if it is not. Extensibility does not matter, so `Object.pr
 a configurable property from being deleted. A plain wrapped object, and a writable collection under `AllowWrite`,
 already behaved this way.
 
-`Object.freeze` and `Object.seal` do stop it for a property the script created: they make it non-configurable,
-because the wrapper now lists it among its own keys
-([§4.223](#4-223-a-wrapped-clr-object-lists-the-properties-the-script-defined-on-it-4503)). They do not yet stop it
-for something the wrapper projects itself and the script redefines, such as the `Symbol.iterator` in the example
-above (or the `length` forwarder, or `Symbol.dispose`). The wrapper does not list a projection, so after
-`Object.freeze` it stays configurable and `delete` still removes it
-([#4528](https://github.com/sebastienros/jint/issues/4528)).
+`Object.freeze` and `Object.seal` do stop it: they make the property non-configurable, because the wrapper lists it
+among its own keys. That holds for a property the script created
+([§4.223](#4-223-a-wrapped-clr-object-lists-the-properties-the-script-defined-on-it-4503)), and for something the
+wrapper projects itself, such as the `Symbol.iterator` in the example above, the `length` forwarder or
+`Symbol.dispose`
+([§4.243](#4-243-a-wrapped-clr-object-lists-a-projection-once-the-script-redefines-it-or-the-object-stops-being-extensible-4528)).
 
 The same rules apply to what the wrapper itself puts on a collection. `delete list.Contains` and
 `delete list.length` now return `true`. The method is back on the next read. So is the count for a collection
@@ -8232,16 +8241,18 @@ numeric ones included, exactly as before; the script's indices join a leading ru
 and lead the list when there is none.
 
 No key is listed twice. A CLR member, element or entry the script redefines is still the target's and stays where
-the target lists it, which on a view means not at all for a member such as `Contains`. A key the script defined
+the target lists it, which on an extensible view means not at all for a member such as `Contains` (a non-extensible
+view lists its members,
+[§4.249](#4-249-a-wrapped-clr-object-s-member-deleted-once-it-is-non-extensible-stays-deleted-and-a-non-extensible-view-or-dictionary-lists-its-members-4682)). A key the script defined
 that a dictionary later gains as an entry is listed once, in the dictionary's place. `for..of` over a dictionary
 still yields only its entries.
 
-What the wrapper projects itself and the target does not report is not listed, as before: the `length` forwarder,
-`Symbol.iterator`, `Symbol.dispose` and `Symbol.asyncDispose`, and a reflected member such as `ToString`. (A plain
-wrapper does list a public `toJSON` method, once, because its target reports its methods by name.) That stays
-true after the script redefines one: it is still the wrapper's projection, so `Object.freeze` and `Object.seal` do
-not reach it, it stays configurable, and `delete` still removes it
-([#4528](https://github.com/sebastienros/jint/issues/4528)).
+A reflected member the target does not report, such as `ToString`, is not listed, as before. Neither is what the
+wrapper projects itself, the `length` forwarder, `Symbol.iterator`, `Symbol.dispose` and `Symbol.asyncDispose`, while
+the script has not redefined it and the wrapper is extensible. (A plain wrapper does list a public `toJSON` method,
+once, because its target reports its methods by name.) A projection the script redefines, and every projection of
+a non-extensible wrapper, is listed
+([§4.243](#4-243-a-wrapped-clr-object-lists-a-projection-once-the-script-redefines-it-or-the-object-stops-being-extensible-4528)).
 
 What happens when the script deletes a projection and then defines a property of that name depends on whether the
 wrapper rebuilds the projection:
@@ -8250,7 +8261,8 @@ wrapper rebuilds the projection:
   `Object.freeze` reaches it.
 - **It rebuilds on the next read**, and the define is that read: `Symbol.iterator` is materialized again, and
   `toJSON`, a reflected member such as `ToString`, and `length` on an array resolve from the CLR type again. So the
-  define redefines the wrapper's projection, which stays the wrapper's and is listed only where it was before.
+  define redefines what the wrapper rebuilt. A projection is then listed, as any redefined projection is; a
+  reflected member is listed only where it was before.
 
 Properties a host stores with `DefineOwnPropertyUnchecked`, which bypasses `[[DefineOwnProperty]]`, are not listed
 either, whether or not the script has defined properties of its own.
@@ -8752,6 +8764,888 @@ The `Array.prototype` methods whose spec asks `HasProperty` before `Get` (`forEa
 `ArrayInstance.TryGetValue(uint, out JsValue)`, which stays hole-aware: it reports `false` when `HasProperty` does, and
 otherwise returns what `Get` returns. An array whose prototype chain is the intrinsic `Array.prototype` and
 `Object.prototype`, with no index on either, reads what it did. There is no switch back.
+
+### 4.238 A CDP evaluation stopped by an execution limit is a thrown error naming it, and `jint-browser serve` allows two minutes per task ([#4619](https://github.com/sebastienros/jint/issues/4619))
+
+**What a client is told.** `Runtime.evaluate`, `Runtime.callFunctionOn` and `Runtime.runScript` answer a script that
+an execution limit stopped — a page's `BrowserOptions.MaxTaskDuration` or `MemoryLimit`, or an engine's
+`LimitExecutionTime`, `LimitStatements`, `LimitMemory` or `MaxRecursionDepth` — with `exceptionDetails` carrying an
+`Error` whose description names the limit, for a page
+`Error: Task exceeded MaxTaskDuration (5s): … Raise BrowserOptions.MaxTaskDuration (jint-browser --max-task-duration)`.
+They used to answer `-32000 "Command timed out"` at exactly the budget, because the mailbox read the limit's
+`TimeoutException` as its own command timeout, and Playwright reports any such protocol error from an evaluation as
+*"Execution context was destroyed, most likely because of a navigation"*. The context is not destroyed: the next
+command runs in the same document. A command awaiting a promise whose reaction the limit discarded with the turn's
+checkpoint is answered the same way rather than never. Every other command stopped by a limit is a `-32000` whose
+message names it.
+
+**`serve`'s default.** Trusted pages under `jint-browser serve` get two minutes per task unless
+`--max-task-duration` says otherwise: past any protocol client's own timeout, since Chromium has no per-task
+ceiling, and still finite so a page a killed client left running cannot spin for ever. `--untrusted` keeps its
+profile's ceiling; `fetch` and `eval` keep five seconds; `BrowserOptions.MaxTaskDuration`'s own default is
+unchanged. Pass `--max-task-duration 5s` for the old one, or `0` for none.
+
+**Named access on the window.** A name that `EventTarget.prototype` or `Object.prototype` owns is no longer looked
+up among the document's elements, which is WebIDL's named property visibility: `<div id="hasOwnProperty">` no longer
+shadows `hasOwnProperty`, and is not listed by `Object.getOwnPropertyNames` of the named-properties object. Every
+bare call to an inherited global used to walk the whole document first.
+
+### 4.239 A wrapped CLR object lists its reflected members in declaration order on .NET Framework too ([#4638](https://github.com/sebastienros/jint/pull/4638))
+
+`Reflect.ownKeys`, `Object.getOwnPropertyNames`, `Object.keys` and `for..in` over an `ObjectWrapper` list its
+properties, then its fields, then its methods, each the most-derived type's first and in declaration order. That is
+the order .NET already reported, so nothing changes there. On .NET Framework the order was whatever its reflection
+cache held: a member somebody had looked up by name came first, so two listings of one wrapper could disagree, with a
+`ContainsKey` call or a garbage collection in between. A host that sorted the keys itself is unaffected.
+
+### 4.240 `toSorted`, `toReversed`, `with`, `sort`, `Array.from` and the `toArray` helpers refuse a list past `MaxArraySize` ([#4520](https://github.com/sebastienros/jint/issues/4520))
+
+`Options.Constraints.MaxArraySize` bounds every array a script can build from a count (§4.217, §4.221). A few
+built-ins still built one past it, from an array-like's `length` or from the values an iterator yields. With
+`MaxArraySize = 4`:
+
+```js
+Array.prototype.toSorted.call({ length: 10 });
+// earlier previews: an array of 10 elements
+// 5.x:              MemoryLimitExceededException ("The array size 10 is larger than maximum allowed (4)")
+```
+
+Each of these now ends the run with that exception, where it used to return an array or an unbounded list:
+
+- `Array.prototype.toSorted`, `toReversed` and `with` on an array-like whose `length` is past the limit. The
+  exception comes where the specification sizes the result (`ArrayCreate(len)`), before any element is read.
+- `Array.prototype.sort` on an array-like that reports more elements present than the limit. A sparse array-like
+  with a large `length` and few elements still sorts.
+- `Array.from`, `Iterator.prototype.toArray` and `AsyncIterator.prototype.toArray` over an iterator that yields more
+  values than the limit. The collection stops at the first value that does not fit and closes the iterator, as the
+  built-in's own abrupt completion does, so a generator's `finally` runs and an infinite one no longer fills memory.
+  For `AsyncIterator.prototype.toArray` the exception comes out of whatever drains the event loop, and the promise
+  it returned never settles.
+
+`toSpliced`, `Array.from` over an array-like, and the lists `Object.groupBy` and `Map.groupBy` build were already
+bounded and are unchanged.
+
+**What could break:** a host that set a finite `MaxArraySize`, or runs `Options.ForUntrustedCode`, and relied on one
+of these returning a larger array. `sort` of a real array that a host built longer than the limit with
+`new JsArray(engine, items)` now throws too. A host with no `MaxArraySize` (`uint.MaxValue`, the default) is unchanged,
+and a list of exactly `MaxArraySize` elements is still allowed. There is no switch back: raise `MaxArraySize`.
+
+### 4.241 A `JObject` or `JArray` that crosses as `JToken` is the object it is as itself ([#4524](https://github.com/sebastienros/jint/issues/4524))
+
+[§4.222](#4-222-an-index-on-a-wrapped-jobject-is-one-more-of-its-keys-4501) made a wrapped `JObject` a keyed object,
+but only when it crossed as `JObject`. A member typed `JToken` (a POCO property, a method such as `SelectToken`, a
+field), `JContainer`, `object` or `IDictionary<string, JToken>` wrapped it against that declared type, and none of
+those is a dictionary whose list Jint knew to ignore. So it was still a view of its `JProperty` nodes:
+
+```js
+// host: engine.SetValue("host", new { Data = (JToken) JObject.Parse("{ \"a\": 1, \"b\": 2 }") });
+Object.keys(host.Data)          // earlier previews: InvalidOperationException out of Evaluate   5.x: ["a", "b"]
+JSON.stringify(host.Data)       // earlier previews: InvalidOperationException                   5.x: {"a":1,"b":2}
+Object.getPrototypeOf(host.Data) === Object.prototype  // earlier previews: false (Array.prototype)  5.x: true
+Array.prototype.slice.call(host.Data).length           // earlier previews: 2 (the JProperty nodes)   5.x: 0
+```
+
+Typed `object` or `IDictionary<string, JToken>`, reads by key already worked, but the object was on
+`Array.prototype` with a `length` of 0, and under `AllowWrite` a delete answered `false`. A `JArray` typed `JToken`
+was a list, but every name that is not an index went through `JToken`'s object indexer, and `JArray`'s throws
+`ArgumentException`: `x.foo`, `x.push(3)` and `JSON.stringify(x)` (which looks up `toJSON`) threw out of `Evaluate`,
+and `x[0] = 7` under `AllowWrite` was silently dropped.
+
+Now a list that crosses as a class it derives from (`JToken`, `JContainer`) is wrapped as its own type. A `JObject`
+that crosses as `object` or as an interface other than a list interface is wrapped as `JObject`, and one that crosses
+as `IDictionary<string, JToken>` keeps that exposure without the list view. Every one of these answers what the
+`JObject` or the `JArray` answers when it crosses as itself, as [§4.222](#4-222-an-index-on-a-wrapped-jobject-is-one-more-of-its-keys-4501)
+describes for a `JObject`. Reading the same member twice still hands script the same wrapper. A `JValue` crossed as
+its value before and still does.
+
+**What could break:** script that read a `JObject`'s `JProperty` nodes by position through such a member, or relied
+on it being on `Array.prototype`, and a host `catch` written for the exceptions above. What did not change: a list
+declared as a list interface (`IList<T>`, `IReadOnlyList<T>`, `IList`) keeps the view it names, so a `JObject`
+handed over as `IList<JToken>` is still a list of its nodes; a list declared as an interface that is not a list is
+wrapped as before unless its runtime type is addressed by key alone, as `JObject`, `OrderedDictionary<string, TValue>`
+and System.Text.Json 9's `JsonObject` are; and an object that is not a list is wrapped as before whatever it is
+declared as. The same holds for any host type, not only Newtonsoft's: a host list type that crosses as a base class
+is wrapped as its own type, with its own list view. A list declared as `object` is wrapped as its runtime type, as
+[§4.247](#4-247-a-list-typed-object-is-the-list-it-is-as-itself-and-a-jsonnode-member-is-one-wrapper) describes.
+There is no switch back.
+
+### 4.242 An `OrderedDictionary<int, TValue>` is the keyed object a `Dictionary<int, TValue>` is ([#4527](https://github.com/sebastienros/jint/issues/4527))
+
+[§4.222](#4-222-an-index-on-a-wrapped-jobject-is-one-more-of-its-keys-4501) applied to string-keyed dictionaries
+only. A dictionary with any other key type that is also a list of its entries, such as `OrderedDictionary<int, TValue>`
+(.NET 9 and later), was still wrapped as a view of that list, while `Reflect.ownKeys` listed its keys:
+
+```js
+// host: engine.SetValue("x", new OrderedDictionary<int, string> { [5] = "a", [7] = "b" });
+x[0]              // earlier previews: the KeyValuePair at position 0    5.x: undefined
+x[5]              // earlier previews: undefined (past the list's end)   5.x: "a"
+x["5"], 5 in x    // "a", true before and after
+Reflect.ownKeys(x)                       // ["5", "7"] before and after
+Array.prototype.slice.call(x).length     // earlier previews: 2 (the entries)   5.x: 0
+```
+
+Under `AllowWrite`, `x[0] = "z"` was an `InvalidCastException` out of `Evaluate` (the string converted to a
+`KeyValuePair` for position 0), and `delete x[5]` answered `true` with the entry still there.
+
+Now such a type answers every lane the way a `Dictionary<int, TValue>` holding the same entries does: reads, `in`,
+`hasOwnProperty`, `Reflect.ownKeys`, `for..in`, `JSON.stringify`, writes and deletes under `AllowWrite`, and
+`x["5"]` reads the same key as `x[5]`. Through a member, the [§4.241](#4-241-a-jobject-or-jarray-that-crosses-as-jtoken-is-the-object-it-is-as-itself-4524)
+rules apply unchanged. A host dictionary with a non-string key that implements only the generic dictionary contracts,
+and not the non-generic `IDictionary`, now lists its keys from `Reflect.ownKeys`, `Object.keys`, `for..in` and
+`JSON.stringify`, where it listed its CLR members (`Keys`, `Values`, `Count`, ...) before.
+
+**What could break:** script that read an `OrderedDictionary<TKey, TValue>` with a non-string key by position, or
+relied on it being on `Array.prototype`, a host `catch` written for the exception above, and script that enumerated
+the CLR members of such a generic-only dictionary. What did not change: `Dictionary<TKey, TValue>`, `SortedList<TKey, TValue>` and
+`SortedDictionary<TKey, TValue>`, which are no list; a member declared as a list interface (`IList<T>`,
+`IReadOnlyList<T>`, `IList`) keeps the list view it names; and a dictionary whose list holds its values and that
+declares an integer indexer of its own for that list, other than the one taking its key, keeps its positions.
+`GetAt` and `SetAt` remain callable for positional access. There is no switch back.
+
+### 4.243 A wrapped CLR object lists a projection once the script redefines it or the object stops being extensible ([#4528](https://github.com/sebastienros/jint/issues/4528))
+
+A wrapped CLR object makes a few properties of its own that its target does not report: the `length` forwarder of a
+list or array, `Symbol.iterator` on anything enumerable, `toJSON` on a type with a public `toJSON()` method, and
+`Symbol.dispose` / `Symbol.asyncDispose` on an `IDisposable` / `IAsyncDisposable`. None of them was ever listed. A
+script could make one non-configurable without `Reflect.ownKeys` showing it, and `Object.freeze` and `Object.seal`
+left them configurable while `Object.isFrozen` and `isSealed` answered `true`:
+
+```js
+// host: engine.SetValue("list", new List<int> { 1, 2 }); engine.SetValue("stream", new MemoryStream());
+Object.defineProperty(list, Symbol.iterator, { value: function* () { }, configurable: false });
+Reflect.ownKeys(list)        // earlier previews: ['0', '1']          5.x: ['0', '1', Symbol(Symbol.iterator)]
+Object.freeze(stream);
+Object.getOwnPropertyDescriptor(stream, Symbol.dispose).configurable
+                             // earlier previews: true, though isFrozen was true    5.x: false
+```
+
+A projection is now listed in two cases:
+- **The script redefines it** through `Object.defineProperty`, `Reflect.defineProperty` or anything else that reaches
+  `[[DefineOwnProperty]]`. Deleting it takes it off the list again.
+- **The wrapper becomes non-extensible**, through `Object.preventExtensions`, `Object.seal` or `Object.freeze`. Every
+  projection is listed from then on, so `seal` and `freeze` make each of them non-configurable, and `isSealed` and
+  `isFrozen` check each of them.
+
+An extensible wrapper whose projections the script has not redefined lists exactly what it did before, and on it a
+reflected member such as `Count` or `ToString` is still not listed. A listed projection follows the target's keys and
+comes ahead of the properties the script created, as an array's `length` does: `Reflect.ownKeys` over a frozen
+`List<int> { 1, 2 }` is `['0', '1', 'length', Symbol(Symbol.iterator)]` with the list's members, which a
+non-extensible view lists since
+[§4.249](#4-249-a-wrapped-clr-object-s-member-deleted-once-it-is-non-extensible-stays-deleted-and-a-non-extensible-view-or-dictionary-lists-its-members-4682),
+between `'1'` and `'length'`. The projections are non-enumerable, so
+`Object.keys`, `for..in`, `Object.assign`, spread and `JSON.stringify` do not change. `Reflect.ownKeys`,
+`Object.getOwnPropertyNames`, `Object.getOwnPropertySymbols`, and `GetOwnPropertyKeys` / `GetOwnProperties` on the host
+side include them. An `ownKeys` trap of a proxy over such a wrapper that leaves one out now throws a `TypeError`.
+
+**What could break:** over a sealed, frozen or non-extensible wrapper, or one whose projection the script redefined,
+`Reflect.ownKeys` now includes a symbol, so a script that calls `.join()` on that list throws. Map the keys through
+`String` first. `Object.isSealed` and `Object.isFrozen` now answer `false` for a wrapper with projections that was
+only made non-extensible, because its projections are still configurable. There is no switch back.
+
+### 4.244 A wrapped CLR object keeps a projection the script redefined or deleted, instead of making it again from the CLR side ([#4678](https://github.com/sebastienros/jint/pull/4678))
+
+Two lanes of a wrapped CLR object answered a projection (see
+[§4.243](#4-243-a-wrapped-clr-object-lists-a-projection-once-the-script-redefines-it-or-the-object-stops-being-extensible-4528))
+from the CLR side after the script had taken it over.
+
+**A `length` the script redefined is what reads and writes reach.** A read of `length` on a collection that
+implements `ICollection` (a list, an array, a `Queue<T>`, a `ReadOnlyCollection<T>`) answered `Count` without looking
+at the property the script had stored, while `Object.getOwnPropertyDescriptor` reported the script's. A write to it
+resized the list:
+
+```js
+// host: engine.SetValue("list", new List<int> { 1, 2, 3 });   // AllowWrite on
+Object.defineProperty(list, 'length', { value: 7, writable: true, configurable: true });
+list.length                  // earlier previews: 3      5.x: 7
+list.length = 1              // earlier previews: the list loses two elements, and list.length is 1
+                             // 5.x: the property is 1, and the list keeps its three elements
+```
+
+The same holds for a `length` the script redefined as an accessor, froze, or defined after deleting the forwarder of a
+collection that has no `Length` member.
+
+**A projection deleted from a non-extensible wrapper stays deleted.** A non-extensible object may not gain a property,
+but the next read made `Symbol.iterator` again, and resolved `toJSON`, or an array's `length`, from the CLR type
+again. Now the read reaches the prototype, as it does on an ordinary object:
+
+```js
+// host: engine.SetValue("dict", new Dictionary<string, int> { ["a"] = 1 });
+Object.preventExtensions(dict);
+delete dict[Symbol.iterator];
+[...dict]                    // earlier previews: [['a', 1]]    5.x: TypeError, dict is not iterable
+```
+
+On a list or an array the read finds `Array.prototype[Symbol.iterator]` and `Array.prototype.length` (`0`). On an
+extensible wrapper nothing changes: a deleted projection is made again on the next read, and a deleted `length` reads
+`Count` again.
+
+**What could break:** a script that redefines `length` on a wrapped collection and expects reads to go on answering
+the count, or a write to resize the collection. Leave the forwarder alone, or delete the redefinition, after which a
+read answers `Count` again. There is no switch back.
+
+### 4.245 A wrapped dictionary's entry is a data property, writable and configurable where the host allows it to change ([#4679](https://github.com/sebastienros/jint/pull/4679))
+
+An entry of a wrapped dictionary whose key type is not `string` (`Dictionary<int, T>`, `Dictionary<long, T>`,
+`IReadOnlyDictionary<int, T>`, a `DayOfWeek`-keyed one, and so on) reported the indexer's accessor pair:
+`Object.getOwnPropertyDescriptor` returned `get` and `set` functions and no `value`, and the entry was never
+configurable, so `delete d[5]` answered `false` and kept it and `Object.defineProperty` threw. A string-keyed
+dictionary's entry was already a data property, but it reported `writable: false` even when an assignment would change
+it. Now every entry is a data property whatever the key type, as the same key on an ordinary object is:
+
+```js
+// host: engine.SetValue("d", new Dictionary<int, string> { [5] = "a" });   AllowWrite = true
+Object.getOwnPropertyDescriptor(d, 5)
+// earlier previews: { get: f, set: f, enumerable: true, configurable: false }
+// 5.x:              { value: 'a', writable: true, enumerable: true, configurable: true }
+delete d[5]     // earlier previews: false, the entry stays    5.x: true, the dictionary no longer holds 5
+```
+
+- **`writable` and `configurable` say whether script may change the entry**: both are `true` under
+  `Options.Interop.AllowWrite` when the dictionary accepts writes, and both are `false` without `AllowWrite`, for an
+  `IReadOnlyDictionary<TKey, TValue>` that is not also an `IDictionary<TKey, TValue>`, and for a dictionary that
+  reports itself read-only (`ReadOnlyDictionary`, `ImmutableDictionary`, `FrozenDictionary`). `enumerable` is `true`.
+  That applies to string keys too, so `writable` of a string-keyed entry changes from `false` to `true` under
+  `AllowWrite`, and `configurable` of a read-only dictionary's entry changes from `true` to `false`.
+- **`Object.freeze`, `Object.isFrozen` and `Object.defineProperty` read the same answer.** Freezing makes each entry
+  non-writable and non-configurable, as for a string-keyed dictionary. `Object.defineProperty` over a read-only
+  dictionary's entry now throws a `TypeError` for a new value, where it used to define a property on the wrapper that
+  shadowed the entry; over a writable entry it defines that property, now for any key type, and `d[5]` reads it.
+- **The entry is the dictionary's at the moment it is asked.** A non-string-keyed entry's descriptor used to be
+  stored on the wrapper by the first read, so an entry the host removed afterwards stayed an own property: `5 in d`
+  answered `true` and `d[5]` read `undefined`. Neither happens now.
+- Reads, writes and enumeration of entries do not change, nor do the dictionary's own members, such as `Count`.
+  A non-generic `IDictionary` such as `Hashtable` keeps its accessor pair.
+
+There is no switch back.
+
+### 4.246 `Array.fromAsync` hands its mapper the iterator's value as it is, and awaits the source's `return` when it closes it ([#4526](https://github.com/sebastienros/jint/issues/4526))
+
+Over an async iterable, `Array.fromAsync`'s mapper is now called with each value the iterator answered, without
+awaiting it first; only what the mapper returns is awaited. In 4.x and earlier 5.0 builds Jint awaited the value
+before calling the mapper. That differed from V8 and from the specification:
+
+```js
+const it = { [Symbol.asyncIterator]() { let done = false; return {
+  next() { const r = { value: Promise.resolve(7), done }; done = true; return r; } }; } };
+await Array.fromAsync(it, v => typeof v);
+// 4.x / earlier 5.0: ['number']    5.x: ['object']
+```
+
+A promise that rejects is now handed to the mapper too. It used to reject the result and close the source. Values
+from a sync iterable are still awaited as they were, by the async-from-sync wrapper, and a call without a mapper never
+awaited them.
+
+When the mapper throws or rejects, or storing an element fails, the source's `return` is called as before. What it
+answers is now awaited before the result rejects, and a thenable's `then` is called. The result still rejects with the
+mapper's error, whatever `return` answers, but one microtask later than before for a plain object (two for a
+thenable). A wrapped CLR collection's iterator is disposed once that answer has settled, not when `return` is called.
+Each element also settles one microtask earlier than before, so the result settles at the same turn as V8's.
+
+An iterator result whose `done` or `value` getter throws now rejects the result with that error, and the source is
+not closed. The result used to stay pending forever. `value` is no longer read from the result that says `done`.
+There is no switch back.
+
+### 4.247 A list typed `object` is the list it is as itself, and a `JsonNode` member is one wrapper
+
+Three follow-ups to [§4.241](#4-241-a-jobject-or-jarray-that-crosses-as-jtoken-is-the-object-it-is-as-itself-4524)
+and [§4.242](#4-242-an-ordereddictionary-int-tvalue-is-the-keyed-object-a-dictionary-int-tvalue-is-4527).
+
+**A list that crosses through a member typed `object`** (a property, a method's return value, a field) was wrapped
+as the non-generic list view, not the typed view it gets when it crosses as itself. Reads worked, but writes handed
+the list the raw script value:
+
+```js
+// host: engine.SetValue("host", new { Items = (object) new List<int> { 1, 2 } }), with AllowWrite
+host.Items[0] = 7     // earlier previews: ArgumentException out of Evaluate ("7" is not an Int32)   5.x: 7
+host.Items.push(3)    // earlier previews: the same ArgumentException                               5.x: 3
+// a JArray typed object: earlier previews "Argument is not a JToken"                              5.x: as a JArray
+```
+
+Now a target declared as `object`, through a member or through `ObjectWrapper.Create(engine, target, typeof(object))`,
+is wrapped exactly as if it crossed as its runtime type, which is the type `ObjectWrapper.ClrType` already reported.
+A value read out of a `Dictionary<string, object>` crossed as its runtime type before and still does.
+
+**A `JsonObject` or `JsonArray` that crosses through a member typed `JsonNode`** was wrapped as its own type, but
+the wrapper caches (`TrackObjectWrapperIdentity`, `CacheRecentObjectWrappers`) compared it with `JsonNode` and missed,
+so every read built a new wrapper. Reading the member twice now hands script the same wrapper.
+
+**A dictionary that is a list of its entries through the generic `IList<KeyValuePair<TKey, TValue>>` alone**, not
+the non-generic `IList`, and that crosses as `ICollection<KeyValuePair<TKey, TValue>>` or
+`IReadOnlyCollection<KeyValuePair<TKey, TValue>>`, was wrapped as that collection's count-only view: on
+`Array.prototype`, with a `length`, and `JSON.stringify` giving `[null,null]`. It is now the keyed object it is as
+itself, as a `JObject` typed `ICollection<JToken>` already was.
+
+**What could break:** a host `catch` written for the exceptions above. What did not change: an ordinary dictionary
+or set declared as a collection interface keeps that view, a list declared as a list interface keeps the view it
+names, and an object that is not a list is wrapped as before whatever it is declared as. There is no switch back.
+
+### 4.248 On .NET Framework and `netstandard`, a System.Text.Json `JsonValue` crosses as the primitive it holds ([#4681](https://github.com/sebastienros/jint/issues/4681))
+
+On .NET 10 and later a `JsonValue` has always crossed into script as the number, string, boolean or null it holds.
+On the `net472`, `netstandard2.0` and `netstandard2.1` assets it was wrapped as a CLR object. Jint does not reference
+System.Text.Json there, so nothing recognized the type. That broke every JSON document a host handed script:
+
+```js
+// host: engine.SetValue("obj", JsonNode.Parse("""{"a":1,"b":"x","c":[1,2]}"""))
+typeof obj.a             // earlier previews on net472: "object"                          5.x: "number"
+obj.b === 'x'            // earlier previews on net472: false                             5.x: true
+JSON.stringify(obj)      // earlier previews on net472: TypeError "Cyclic reference detected."
+                         // 5.x: {"a":1,"b":"x","c":[1,2]}
+```
+
+Those assets now recognize a `JsonValue` by its type name, once per runtime type, and convert it by the rules the
+.NET 10 asset uses, NaN, the infinities and `-0` included. Jint still takes no dependency on the System.Text.Json
+package.
+
+Two fixes reach every target framework, .NET 10 included:
+
+- **A `float` NaN or infinity** (`JsonValue.Create(float.NaN)`) threw an `ArgumentException` out of the conversion,
+  because the JSON writer has no spelling for it. It now crosses as `NaN`, `Infinity` or `-Infinity`, as a `double`
+  one already did.
+- **A `JsonValue` created around a CLR object or collection** (`JsonValue.Create(new Poco())`,
+  `JsonValue.Create(new[] { 1, 2 })`) ended the process on .NET 10 with a stack overflow: its conversion converted
+  the same value again. It holds no primitive, so it is now wrapped like any other CLR object, on every target.
+
+**What could break:** script, or an `ObjectConverter`, that handled the wrapper. A converter that turned `JsonValue`
+into a primitive itself still works: registered converters run before Jint's own conversion. There is no switch back.
+
+### 4.249 A wrapped CLR object's member deleted once it is non-extensible stays deleted, and a non-extensible view or dictionary lists its members ([#4682](https://github.com/sebastienros/jint/issues/4682))
+
+A member a wrapped CLR object resolves from its type, such as a method, broke two rules of a non-extensible object
+([§6.1.7.3](https://tc39.es/ecma262/#sec-invariants-of-the-essential-internal-methods)), as
+[§4.244](#4-244-a-wrapped-clr-object-keeps-a-projection-the-script-redefined-or-deleted-instead-of-making-it-again-from-the-clr-side-4678)
+fixed for the projections.
+
+**A member deleted from a non-extensible wrapper stays deleted.** A method is reported configurable, and `delete`
+answered `true`, but the next read resolved it from the CLR type again:
+
+```js
+// host: engine.SetValue("list", new List<int> { 1, 2 }); engine.SetValue("poco", new Poco()); // string Hello()
+Object.preventExtensions(poco);
+delete poco.Hello            // true, as before
+typeof poco.Hello            // earlier previews: 'function'    5.x: 'undefined'
+'Hello' in poco              // earlier previews: true          5.x: false
+```
+
+The read reaches the prototype, as it does on an ordinary object, and `Object.defineProperty` or a write cannot put the
+member back. A proxy whose `deleteProperty` trap forwards to such a wrapper no longer throws a `TypeError`. A member
+reported non-configurable, such as a property, is not deleted, as before. On an extensible wrapper nothing changes: a
+deleted member is resolved again on the next read.
+
+**A non-extensible view or dictionary lists its members.** A list or array view lists its positions, and a dictionary
+its entries, and neither listed `Contains`, `Count`, `ContainsKey` or any other member, though
+`Object.getOwnPropertyDescriptor` describes each. Once the wrapper is non-extensible (`Object.preventExtensions`,
+`Object.seal`, `Object.freeze`) they are listed, after the positions or entries and ahead of the projections:
+
+```js
+Object.freeze(list);
+Reflect.ownKeys(list)        // earlier previews: ['0', '1', 'length', Symbol(Symbol.iterator)]
+                             // 5.x: ['0', '1', 'Capacity', 'Count', 'Add', ..., 'length', Symbol(Symbol.iterator)]
+Object.getOwnPropertyDescriptor(list, 'Contains').configurable
+                             // earlier previews: true, though isFrozen was true    5.x: false
+```
+
+So `Object.freeze` and `Object.seal` reach every member, and `isFrozen` and `isSealed` check each of them. A proxy's
+`ownKeys` trap over such a wrapper may report a member `getOwnPropertyDescriptor` describes, which threw a
+`TypeError` before. A member is listed under its CLR name; a lowerCamel spelling the resolver also answers, such as
+`contains`, is not. An extensible view or dictionary lists exactly what it did before.
+
+**Each name is listed once.** A plain wrapper listed an overloaded method once per overload, so `Reflect.ownKeys` over
+an object with `Hello()` and `Hello(string)` gave `['Hello', 'Hello']`, and a forwarding `ownKeys` trap threw.
+
+**A member of a view or a dictionary is non-enumerable.** A string-keyed dictionary's members already were. A list's
+`Count` and `Capacity`, an array's `Length`, and the properties of a dictionary of any other key type reported
+`enumerable: true`, which no enumeration showed because none listed them. They report `false` now, so `Object.keys`,
+`for..in`, spread, `Object.assign` and `JSON.stringify` over a frozen view or dictionary still give its positions or
+entries alone. On a `Hashtable`, a key spelled like a member, such as `Values`, is still that entry, and enumerable.
+
+**What could break:** `Reflect.ownKeys` and `Object.getOwnPropertyNames` over a sealed, frozen or non-extensible view
+or dictionary now include its members; filter on `Object.keys` for the contents alone. A script that read
+`Object.getOwnPropertyDescriptor(list, 'Count').enumerable` reads `false`. A script that deletes a member from a
+non-extensible wrapper and then reads it gets `undefined`. There is no switch back.
+
+### 4.250 `Intl.Segmenter` finds words by the Unicode word boundary rules ([#4683](https://github.com/sebastienros/jint/issues/4683))
+
+`Intl.Segmenter` with `granularity: "word"` now applies the word boundary rules of
+[UAX #29](https://www.unicode.org/reports/tr29/#Word_Boundary_Rules) as ICU's root rules tailor them, the way V8 and
+SpiderMonkey do, with Unicode 17.0 data of its own. In 4.x and earlier 5.0 builds it joined letters, digits, `'` and
+`-` by a rule of its own, so a host that counts or indexes the words of a text gets different words:
+
+| Input | 4.x / earlier 5.0 | 5.x and Node 26 |
+| --- | --- | --- |
+| `e-mail me` | `e-mail`, ` `, `me` | `e`, `-`, `mail`, ` `, `me` |
+| `a.b` / `x@y.com` | `a`, `.`, `b` / `x`, `@`, `y`, `.`, `com` | `a.b` / `x`, `@`, `y.com` |
+| `don’t` (U+2019) | `don`, `’`, `t` | `don’t` |
+| `a_b` | `a`, `_`, `b` | `a_b` |
+| `thumbs 👍🏽 up` on `net472` | the emoji split in two | the emoji one segment |
+
+`isWordLike` is ICU's rule status: true for a segment that ends with a letter, a number, kana or an ideograph, so
+`__` and `Ⓜ` are now word-like and `々` alone is not. The segments are the same on every target framework; they used
+to follow the runtime's own Unicode data, which on `net472` predates emoji sequences and many scripts. ICU splits a
+run of Chinese, Japanese, Thai, Lao, Khmer or Myanmar text into words with a dictionary that Jint does not have, so
+such a run is still one word-like segment, as it was before. There is no switch back.
+
+### 4.251 A string iterates by code point, not by grapheme cluster ([#4228](https://github.com/sebastienros/jint/issues/4228))
+
+Iterating a string now yields one element per code point, as the specification and every other engine do: a
+surrogate pair is one element, and every other code unit is one element, a lone surrogate included. In 4.x and
+earlier 5.0 builds Jint yielded one element per .NET text element, which joins a CRLF, a letter and its combining
+marks, or an emoji sequence held together by U+200D (zero width joiner) into one element:
+
+```js
+[...'\r\n'].length                         // 4.x / earlier 5.0: 1    5.x: 2
+Array.from('e\u0301').length               // 4.x / earlier 5.0: 1    5.x: 2
+[...'\u{1F468}\u200D\u{1F469}'].length     // 4.x / earlier 5.0: 1    5.x: 3
+const [first] = '\r\n'; first              // 4.x / earlier 5.0: '\r\n'    5.x: '\r'
+```
+
+Every consumer of the string iterator changes with it: `for…of`, `for await…of`, spread, `Array.from`,
+`Array.fromAsync`, array destructuring, `new Set(string)`, `Iterator.from(string)`, `yield*` over a string, and
+`String.prototype[Symbol.iterator]` called directly. The old answers also depended on the runtime: .NET Framework kept a CRLF and an emoji
+sequence apart and joined only combining marks, while .NET 5 and later join all three. Every target now gives the same
+answer.
+
+**What could break:** a script that counted user-perceived characters with `[...s].length` or walked them with
+`for…of`. Splitting text into what a reader sees as characters is `Intl.Segmenter` with
+`{ granularity: 'grapheme' }`, which follows the same Unicode rules on every target framework
+([§4.252](#4-252-intl-segmenter-finds-grapheme-clusters-by-the-unicode-rules-the-same-on-every-target-framework)).
+There is no switch back.
+
+### 4.252 `Intl.Segmenter` finds grapheme clusters by the Unicode rules, the same on every target framework
+
+`Intl.Segmenter` with `granularity: "grapheme"`, the default, now applies the extended grapheme cluster rules of
+[UAX #29](https://www.unicode.org/reports/tr29/#Grapheme_Cluster_Boundary_Rules) with Unicode 17.0 data of its own,
+as ICU and therefore V8 and SpiderMonkey do. It used to return .NET's text elements (`StringInfo`), which follow the
+runtime's own Unicode data. On `net472` that data predates emoji sequences, CR LF and conjoining Hangul jamo, so a host
+that counts or indexes the characters a user sees gets different segments there:
+
+| Input (code points) | `net472` before | `net10.0`, `net11.0` before | 5.x on every target, and Node 26 |
+| --- | --- | --- | --- |
+| U+1F44D U+1F3FD (thumbs up, skin tone) | 2 segments | 1 | 1 |
+| U+1F469 U+200D U+1F4BB (woman technologist) | 3 segments | 1 | 1 |
+| U+1F1EB U+1F1EE (flag of Finland) | 2 segments | 1 | 1 |
+| `\r\n` | 2 segments | 1 | 1 |
+| U+1100 U+1161 U+11A8 (Hangul jamo) | 3 segments | 1 | 1 |
+| U+0600 `a` (Arabic number sign, a prepended mark) | 2 segments | 1 | 1 |
+| U+1E4D0 U+0301 (a Nag Mundari letter, a mark) | 2 segments | 1 | 1 |
+| U+0915 U+094D U+0937 (Devanagari conjunct) | 2 segments | 2 | 1 |
+
+The last row is GB9c, which no .NET runtime applies: a consonant joined to the one before it by a virama is one
+cluster, in Devanagari, Bengali, Gujarati, Oriya, Telugu, Malayalam, Khmer, Myanmar, Balinese and the other scripts
+Unicode marks `Indic_Conjunct_Break`, on every target framework. A lone surrogate is a segment of its own unless a mark
+follows it, as in Node. There is no switch back.
+
+### 4.253 A Chinese or Dangi narrow weekday is CLDR's, and `DefaultCldrProvider` narrows a name to its first grapheme cluster
+
+`Intl.DateTimeFormat` with `calendar: "chinese"` or `"dangi"` and `weekday: "narrow"` now writes CLDR's narrow weekday
+names, the ones the Gregorian formatter already wrote and ICU writes for every calendar: the stand-alone names when the
+weekday is the only field, the format ones beside another field. It used to write `DefaultCldrProvider`'s narrow names,
+which are derived from .NET's culture data and differ from CLDR, and from one target framework to the next:
+
+| Locale, weekday | `net472` before | `net10.0`, `net11.0` before | 5.x on every target, and Node 26 |
+| --- | --- | --- | --- |
+| `vi`, Monday | `H` | `T` | `T2` |
+| `ca`, Monday | `D` | `D` | `dl.` |
+| `he`, Monday | U+05D1 | U+05D1 | U+05D1 U+05F3 |
+| `ccp`, Thursday | U+1111D U+11133 | U+1111D U+11133 U+11122 U+11128 | U+1111D U+11133 U+11122 U+11128 |
+
+Over every culture .NET knows, the lane now matches Node wherever the Gregorian lane does: 6,162 of 6,223 names on
+`net10.0` (5,928 before) and 6,278 of 6,384 on `net472` (4,049 before). The names that still differ are tags Jint
+resolves to other CLDR data than ICU does, `jv-Java` and `tzm-Arab` among them, and they differ in the Gregorian lane
+too. A host's narrow weekdays still take CLDR's place when they differ from `DefaultCldrProvider.Instance`'s.
+
+`DefaultCldrProvider.GetMonthNames(locale, "narrow", calendar)`, and `GetWeekdayNames(locale, "narrow")` where .NET's
+narrowest names are its short ones, now cut a name after its first extended grapheme cluster
+([UAX #29](https://www.unicode.org/reports/tr29/#Grapheme_Cluster_Boundary_Rules), as in [§4.252](#4-252-intl-segmenter-finds-grapheme-clusters-by-the-unicode-rules-the-same-on-every-target-framework))
+rather than its first `StringInfo` text element, so a conjunct or a letter with its mark stays whole on every target
+framework: on Windows `km`'s narrow December is U+1792 U+17D2 U+1793 U+17BC on `net10.0` (U+1792 U+17D2 before), and `ccp`'s
+narrow Thursday the whole conjunct on `net472`. A derived provider that compares against these answers sees the new
+ones. There is no switch back.
+
+### 4.254 With operator overloading on, a BigInt, a string or a Date keeps its own operators ([#4737](https://github.com/sebastienros/jint/pull/4737))
+
+With `Options.Interop.AllowOperatorOverloading = true`, an operator expression asked the CLR operator lookup about
+every pair of operands, and the lookup reads each operand's CLR form. A value the engine created has one with operators
+of its own: a BigInt is a `System.Numerics.BigInteger`, a string a `System.String`, a Date a `System.DateTime`. So
+those operators answered in place of the specification's:
+
+| Expression, with `a = 5n` | Node, and now with or without the option | Before, with the option on |
+| --- | --- | --- |
+| `a + 1n`, `-a`, `a << 2n`, `c += 1n` | a `bigint` | an `object` wrapping the `BigInteger` |
+| `a + 1`, `a * 1.5` | `TypeError` | `6`, `5`, as wrapped `BigInteger`s |
+| `+a`, `a >>> 1n` | `TypeError` | a wrapped `BigInteger` |
+| `new Date(86400000) - new Date(0)` | `86400000` | a wrapped `TimeSpan` |
+| `new String('a') == new String('a')` | `false` | `true` |
+| `Symbol.iterator == Symbol.iterator` | `true` | `ArgumentException` out of `Evaluate` |
+
+A CLR operator is now selected only when at least one operand is a host object, a CLR object projected into script.
+The other operand may be anything, so a host `operator +(T, double)`, `(string, T)` or `(T, BigInteger)` still answers
+`v + 1`, `'s' + v` and `v * 3n`, and two host objects still use `operator ==(T, T)`.
+
+**What could break:** script that read a BigInt result's CLR members, or relied on `date1 - date2` being a `TimeSpan`.
+Expose a host method for that instead. Nothing changes for `AllowOperatorOverloading = false`.
+
+### 4.255 A projected `System.Type` no longer exposes its reflection-invocation members unless system reflection is enabled
+
+A host that exposes a `System.Type` to script - as a property, a field, a method return value, or
+`Engine.SetValue(name, (object) aType)` - still crosses it as a wrapped object, and its ordinary members
+(`Name`, `FullName`, `IsAbstract`, ...) read as before. What changed is that the members that *invoke or
+instantiate through reflection* - `Type.InvokeMember` chief among them, and `Invoke`, `CreateInstance`,
+`CreateDelegate`, `GetValue`/`SetValue`, `MakeGenericType`/`MakeGenericMethod` on a reflection type - are now
+hidden, reading as `undefined`, while `Interop.AllowSystemReflection` is off, which it is by default and under
+`ForUntrustedCode`.
+
+`Type.InvokeMember` returned its call's result directly, so unlike a returned `MethodInfo` or `Assembly` -
+which the engine already refused to cross while reflection was off - it never passed through that guard, and
+script holding any projected `Type` could invoke arbitrary CLR members by reflection (reading environment
+variables, calling static methods) regardless of `AllowGetType`, `AllowSystemReflection` or `ForUntrustedCode`.
+The hiding also covers the copies of these members script reaches them through: the `System.Reflection.IReflect`
+interface that `System.Type` implements, and the .NET Framework `_Type`/`_MethodBase` COM mirror interfaces.
+
+Set `Interop.AllowSystemReflection = true` to expose the invocation surface again; nothing else changes, and a
+host that never projected a `Type` is unaffected.
+### 4.256 A projected object no longer resolves the nested types of its class, and a type reference inside an array or object crosses as a function
+
+Two ways a projected CLR object handed script more than the host projected are closed.
+
+**An instance no longer answers a nested type.** Reading `instance.Nested` on a wrapped CLR object, where
+`Nested` is a public nested type of the object's class, used to return a type reference to it - constructors and
+static members included - even with CLR access off. C# has no `instance.Nested` either, and every `List<T>` and
+`Dictionary<TKey, TValue>` declares a public `Enumerator`, so any projected collection was a type reference away.
+It now reads as `undefined`. A nested type is still reached through its declaring type's own type reference,
+`SomeType.Nested`, as before: export that with `TypeReference.CreateTypeReference` or reach it through
+`importNamespace`.
+
+**A type reference in an array or object crosses as the function it is.** A bare type reference passed to a CLR
+parameter of type `object` crosses as a host-callable delegate. One inside an array or an object, such as
+`host.Put([SomeType])`, used to cross as its `System.Type` instead, so any CLR member that stores an `object` and
+returns it, `Dictionary<string, object>.Add` among them, gave script a wrapped `System.Type`. It now crosses as
+the same delegate a bare one does.
+
+**What could break:** script that read a nested type through an instance, or a host that expected the
+`System.Type` inside an array or object script passed it. Take the type from its declaring type reference, or
+pass the type from the host side.
+### 4.257 `normalize`, `localeCompare` and `Intl.Collator` accept a lone surrogate, and a Lithuanian upper-casing keeps a leading dot above
+
+Three string operations threw a raw CLR exception, which escaped `Evaluate` past a `catch (JavaScriptException)`
+and past the script's own `try`/`catch`, on input any script can build.
+
+- `String.prototype.normalize` normalizes the string as the code points the specification reads it as, so a lone
+  surrogate stays where it is and the runs on either side of it are normalized: `'\uD800'.normalize()` is
+  `'\uD800'`. It threw `ArgumentException`.
+- `String.prototype.localeCompare`, `Intl.Collator.prototype.compare` and a `sort` given that comparator normalize
+  the same way before comparing. They threw `ArgumentException` for a lone surrogate on either side.
+- `toLocaleUpperCase('lt')` keeps a U+0307 COMBINING DOT ABOVE that starts the string, since nothing soft-dotted
+  precedes it. It threw `IndexOutOfRangeException`.
+
+**What could break:** nothing that worked before; each of these inputs threw.
+
+### 4.258 A `Jint.Browser` page can no longer set a forbidden request header or read a `Set-Cookie` ([#4751](https://github.com/sebastienros/jint/pull/4751))
+
+A page's script, and its workers' scripts, are now held to the Fetch Standard's
+[forbidden request-header](https://fetch.spec.whatwg.org/#forbidden-request-header) and
+[forbidden response-header name](https://fetch.spec.whatwg.org/#forbidden-response-header-name) lists, as a
+browser's are. Before, a page could put `Host`, `Cookie`, `Origin`, `Referer`, `Content-Length`, a `Sec-` or
+`Proxy-` header and the rest of the list on the wire, and could read every `Set-Cookie` — an `HttpOnly` one
+included — through `response.headers`, `getSetCookie()`, `getResponseHeader` and `getAllResponseHeaders`.
+
+- `fetch`, `new Request(…)`, a request's `headers.append`/`set`/`delete` and `XMLHttpRequest.setRequestHeader`
+  silently drop a forbidden request header, as the standard's `request` guard does; the engine's own `Origin`,
+  `Referer` and `Cookie` are still sent.
+- A fetched response, an `XMLHttpRequest`'s response headers and `new Response(…, { headers })` never carry
+  `Set-Cookie` or `Set-Cookie2`. The context's cookie jar still stores them, the request log and the DevTools
+  `Network` domain still show them, and `HttpOnly` cookies are still sent.
+
+An engine that is not a `Jint.Browser` page is unchanged: core `fetch` and `XMLHttpRequest` run server-side,
+where those headers are exactly what a script needs, and enforce neither list.
+
+**What could break:** a page script that set one of those headers, or parsed `Set-Cookie` off a response. Set a
+request header from the host instead — a `Page.RouteAsync` handler or the DevTools `Fetch` domain — and read
+cookies through `BrowserContext.CookieJar`.
+
+### 4.259 A `Jint.Browser` page's cross-origin `fetch`, `XMLHttpRequest` and `EventSource` follow CORS ([#4753](https://github.com/sebastienros/jint/pull/4753))
+
+A request a page's script (or its worker's) makes to another origin is now held to the
+[CORS protocol](https://fetch.spec.whatwg.org/#http-cors-protocol). Before, the page read any origin's
+response whole, including a credentialed one that carried that origin's `HttpOnly` session.
+
+- A cross-origin request sends `Origin`, a `GET` included. It fails with `TypeError: Failed to fetch` (an
+  `XMLHttpRequest` fires `error`, an `EventSource` fires `error`) unless every response it reaches carries
+  `Access-Control-Allow-Origin` naming the page's origin — or `*` for a request without credentials — and,
+  for `credentials: "include"` / `withCredentials`, `Access-Control-Allow-Credentials: true`.
+- A request a simple form could not have sent — a method other than `GET`, `HEAD` or `POST`, or a header
+  outside the CORS safelist such as `Content-Type: application/json` — is preceded by an `OPTIONS`
+  preflight, and is never sent when the preflight's `Access-Control-Allow-Methods`/`-Headers` do not allow it.
+- What script reads of an allowed response is CORS-filtered: `response.type` is `"cors"`, and only the
+  safelisted headers and those `Access-Control-Expose-Headers` names are visible.
+- `mode: "no-cors"` keeps only safelisted headers and `GET`/`HEAD`/`POST`, and answers an opaque response
+  (`type: "opaque"`, status 0, no headers, no body).
+
+A module script - a page's `<script type=module>` or `import()`, and a worker's `import` - is a `cors`-mode
+fetch too, so a cross-origin one needs `Access-Control-Allow-Origin`.
+
+Same-origin requests, the document, its classic subresources, and any request a host answers
+through `Page.RouteAsync` or the DevTools `Fetch` domain are unchanged. An engine that is not a
+`Jint.Browser` page is unchanged: it has no origin, and reads every response whole.
+
+**What could break:** a page whose script reads another origin that does not send CORS headers. Make that
+origin send them, or have the host fetch it and answer the page through a `Page.RouteAsync` route.
+
+### 4.260 The DevTools endpoint refuses a request a web page sent: a foreign `Host`, an unlisted `Origin`, or `/json/new` without `PUT` ([#4752](https://github.com/sebastienros/jint/pull/4752))
+
+`DevToolsServer` — and so `jint-browser serve` and `Jint.Browser`'s CDP endpoint — served `/json`,
+`/json/list`, `/json/version`, `/json/new` and `/json/close` and accepted the WebSocket upgrade whatever the
+`Host` and `Origin` headers said. A web page open in the user's browser could therefore open a socket to the
+loopback port, which CORS does not cover, or reach the documents by DNS rebinding, and call
+`Runtime.evaluate` in the host process.
+
+Every request on the port now passes Chrome's remote-debugging checks first, and a refused one is answered
+`403 Forbidden` with a plain-text reason:
+
+| Header | Accepted | Refused |
+| --- | --- | --- |
+| `Host` | absent; an IP address (`127.0.0.1:9222`, `[::1]:9222`); `localhost`; the name `DevToolsServerOptions.Host` was set to; a name in the new `AllowedHostNames` | any other name, a repeated header |
+| `Origin` | absent; `devtools://devtools`, Chrome's bundled front end; a value in the new `AllowedOrigins`; anything when `AllowedOrigins` contains `*` | any other value, including `null` and an empty one; a repeated header |
+
+Puppeteer, Playwright, chromedp, PuppeteerSharp and `ClientWebSocket` send no `Origin` and connect to
+`127.0.0.1` or `localhost`, so they are unaffected. Both lists are empty by default and read when the server
+is constructed; a blank entry, or a host name with a port, throws `ArgumentException` there.
+
+`/json/new` answers only `PUT`, as Chrome's does since version 111: a `GET`, `POST` or any other method is
+`405 Method Not Allowed` with `Allow: PUT`, so a cross-site `<img>` or form cannot create a target.
+
+**What could break:** a client that runs in a web page, such as a DevTools front end served from a web
+origin, a client whose WebSocket library adds an `Origin` header of its own, and a client
+that reaches the server by a host name. Restore any of them with
+`options.AllowedOrigins.Add("<the origin the 403 names>")` or `options.AllowedHostNames.Add("jint-debug")`;
+`jint-browser serve` takes `--allow-origin` and `--allow-host`, each repeatable. A client that sent
+`GET /json/new` sends `PUT /json/new` instead.
+
+### 4.261 A reflection value is refused with a catchable `TypeError`, and the runtime handles count as reflection ([#4754](https://github.com/sebastienros/jint/pull/4754))
+
+While `Interop.AllowSystemReflection` is off, which it is by default and under `ForUntrustedCode`, two things
+change.
+
+**The refusal is a `TypeError`.** A value from a `System.Reflection` namespace - a `MethodInfo`, an `Assembly`,
+a `Module` - crossing into script, whether a host member returns it or the host passes it to `Engine.SetValue`
+or `JsValue.FromObject`, threw a raw `InvalidOperationException`, which escaped `Evaluate` past the script's own
+`try`/`catch` and past a host `catch (JavaScriptException)`. It is now a `TypeError` with the same message,
+`Cannot access System.Reflection namespace, check Engine's interop options`, which script can catch and which
+reaches the host as a `JavaScriptException` - out of `Engine.SetValue` and `JsValue.FromObject` too.
+
+**The runtime handles are refused the same way.** `RuntimeTypeHandle`, `RuntimeMethodHandle`,
+`RuntimeFieldHandle` and `ModuleHandle` live in namespace `System`, so they used to cross as wrapped objects,
+though each resolves to the next and back to a `Type`, a `MethodBase` or a `FieldInfo`. A value of one is now
+refused like a `MethodInfo`, and a projected `System.Type` (or a type reference to it) hides the members that
+hand one out or resolve one, reading as `undefined`: `TypeHandle`, `GetTypeHandle`, `GetTypeFromHandle`, and
+the COM lookups `GetTypeFromProgID` and `GetTypeFromCLSID`, and the .NET Framework `ReflectionOnlyGetType`,
+with the `get_` getter of each property; the matching `MethodHandle`, `FieldHandle`, `ModuleHandle`,
+`GetMethodFromHandle` and `GetFieldFromHandle` on the other reflection types are hidden as well.
+
+**`Type.GetTypeArray` follows `AllowGetType`.** It answers the runtime type of each object it is given, which is
+`GetType()` by another name, so while `Interop.AllowGetType` is off (the default) it reads as `undefined` on a
+projected `System.Type` and on a type reference to it, as `GetType` does.
+
+**What could break:** a host that caught `InvalidOperationException` for this refusal catches
+`JavaScriptException` instead; script that read a handle, or called one of those members, while reflection was
+off. Set `Interop.AllowSystemReflection = true` to restore both, and `Interop.AllowGetType = true` to restore
+`GetTypeArray`.
+
+### 4.263 `find`, `findIndex`, `findLast`, `findLastIndex`, `toLocaleString` and `toSorted` read every index with `[[Get]]` alone, and `toSorted` reads `length` once ([#4779](https://github.com/sebastienros/jint/issues/4779))
+
+These `Array.prototype` methods read every index from `0` to `length - 1` with a plain `Get`, holes included
+([FindViaPredicate](https://tc39.es/ecma262/#sec-findviapredicate),
+[`toLocaleString`](https://tc39.es/ecma262/#sec-array.prototype.tolocalestring),
+[`toSorted`](https://tc39.es/ecma262/#sec-array.prototype.tosorted) with
+[SortIndexedProperties](https://tc39.es/ecma262/#sec-sortindexedproperties) in read-through-holes mode). Called on an
+array-like that is not one of Jint's own arrays, they asked `[[HasProperty]]` before each `[[Get]]`, and `toSorted`
+read `length` a second time and skipped what `[[HasProperty]]` said was absent. They no longer do:
+
+```js
+var log = [];
+var a = new Proxy([5, 6], {
+  get(t, k, r) { log.push("get " + String(k)); return Reflect.get(t, k, r); },
+  has(t, k) { log.push("has " + String(k)); return Reflect.has(t, k); }
+});
+Array.prototype.find.call(a, () => false);
+log.join(", ");
+// 4.x / earlier 5.0: get length, has 0, get 0, has 1, get 1
+// 5.x:               get length, get 0, get 1
+```
+
+`toSorted` on a receiver whose `length` is a getter, or a Proxy's `get` trap, now runs it once. A hole on an array
+whose prototype is a Proxy or a host object overriding `Get` reaches that object's `get` trap with the array as the
+receiver (it was the prototype before, for `toSorted` and `apply`'s argument list over a dense array).
+
+**What could break:** a host `ObjectInstance` that overrides `HasProperty` and relied on these six methods asking it,
+or a Proxy `has` trap that logged or filtered them. `some`, `every`, `forEach`, `map`, `filter`, `indexOf`,
+`lastIndexOf`, `reduce` and the rest of the methods whose specification asks `HasProperty` still ask both. There is no
+switch back.
+
+### 4.264 An `Intl` constructor reads `locales` before `options`, and `Date.prototype.toLocale*String` leaves `options` to `CreateDateTimeFormat` ([#4778](https://github.com/sebastienros/jint/issues/4778))
+
+`Intl.Collator`, `Intl.NumberFormat`, `Intl.DateTimeFormat`, `Intl.DurationFormat`, `Intl.RelativeTimeFormat`,
+`Intl.PluralRules`, `Intl.ListFormat`, `Intl.Segmenter`, `Intl.DisplayNames` and `Intl.Locale` now take their
+arguments in the order [ECMA-402](https://tc39.es/ecma402/#sec-resolveoptions) gives, which V8, SpiderMonkey and
+JavaScriptCore agree on: `newTarget.prototype`, then `locales`, then `options` (`localeMatcher`, the option for each
+of the keys the locale carries, and the constructor's own options in the order of its steps; `Intl.Collator` reads
+`usage` first). The constructors read `localeMatcher` and a few more options before `locales`, so a `Proxy` or a
+getter saw the reads in another order, and with a throwing `locales` and a throwing `options` the options error won.
+The locales error wins now, and so does a throwing `newTarget.prototype` over both. `Intl.Collator` also reads
+`sensitivity` after `collation`, `numeric` and `caseFirst`, as the specification does, and `Intl.DisplayNames` reads
+`type` once, not twice, and validates `languageDisplay` whatever the type. `Intl.Locale` coerces `options` before it
+tests the tag, so `new Intl.Locale("!!", null)` is a `TypeError` and `new Intl.Locale("!!", {})` a `RangeError`.
+
+`Date.prototype.toLocaleString`, `toLocaleDateString` and `toLocaleTimeString` no longer read `options` themselves to
+decide the defaults, and hand `locales` and `options` to `CreateDateTimeFormat` with the `required` and `defaults`
+the specification names, so each option is read once and after `locales`. Two results follow: `toLocaleDateString`
+with a `timeStyle`, and `toLocaleTimeString` with a `dateStyle`, throw a `TypeError` instead of formatting the style,
+as they do in Node.
+
+**What could break:** script that observes the order of reads of `locales` and `options` (a logging `Proxy`, a getter
+with a side effect), or that passed `timeStyle` to `toLocaleDateString` or `dateStyle` to `toLocaleTimeString`, or a
+`languageDisplay` of an invalid value to a `DisplayNames` of another type than `"language"`. There is nothing to
+switch back: the old order was a deviation from the specification.
+
+### 4.265 `ArrayBuffer` options through a Proxy, `Object.getOwnPropertyNames`/`getOwnPropertySymbols` on a Proxy and a typed array, the order of a `RegExp`'s and an iterator result's keys, `Proxy.revocable`'s keys, and `BigInt == object` ([#4793](https://github.com/sebastienros/jint/issues/4793), [#4796](https://github.com/sebastienros/jint/issues/4796), [#4799](https://github.com/sebastienros/jint/issues/4799), [#4800](https://github.com/sebastienros/jint/issues/4800), [#4801](https://github.com/sebastienros/jint/issues/4801))
+
+Five groups of results a script can observe now match the specification, and V8, SpiderMonkey and JavaScriptCore:
+
+```js
+// 4.x / earlier 5.0                                    // 5.x
+new ArrayBuffer(8, new Proxy({ maxByteLength: 64 }, {})).resizable   // false              -> true
+var s = Symbol(), p = new Proxy({ a: 1, [s]: 2 }, { ownKeys: t => Reflect.ownKeys(t) });
+Object.getOwnPropertyNames(p)                                       // ["a", Symbol()]    -> ["a"]
+Object.getOwnPropertySymbols(p)                                     // ["a", Symbol()]    -> [Symbol()]
+var re = /a/; re[0] = 1; Reflect.ownKeys(re)                        // ["lastIndex", "0"] -> ["0", "lastIndex"]
+Object.keys(Proxy.revocable({}, {}))                                // ["revoke", "proxy"] -> ["proxy", "revoke"]
+1n == { [Symbol.toPrimitive](hint) { return 1n; } }                 // hint "number"      -> hint "default"
+```
+
+- [`GetArrayBufferMaxByteLengthOption`](https://tc39.es/ecma262/#sec-getarraybuffermaxbytelengthoption) reads
+  `maxByteLength` from any Object, so a Proxy, a function or an array passed as the options of `new ArrayBuffer` or
+  `new SharedArrayBuffer` is read (through the `get` trap) and makes the buffer resizable or growable. They were treated as
+  "not an Object" and ignored.
+- [`GetOwnPropertyKeys`](https://tc39.es/ecma262/#sec-getownpropertykeys) keeps only the keys of the requested type, but a
+  Proxy with an `ownKeys` trap and a typed array returned both, so `Object.getOwnPropertyNames` listed symbols,
+  `Object.getOwnPropertySymbols` listed strings, and `for...in` over either could reach a symbol. A host `ProxyHandler.OwnKeys`
+  result is filtered the same way. The trap's result is still validated whole, before it is narrowed.
+- [`OrdinaryOwnPropertyKeys`](https://tc39.es/ecma262/#sec-ordinaryownpropertykeys) lists integer indices first, ascending.
+  A `RegExp` listed `lastIndex` before them, and so did an iterator result (`next()`'s `{ value, done }`) with `value` and
+  `done`. `lastIndex` also no longer appears in `Object.getOwnPropertySymbols(regexp)`.
+- [`Proxy.revocable`](https://tc39.es/ecma262/#sec-proxy.revocable) creates `proxy` before `revoke`, which `Object.keys`,
+  `for...in`, `Object.entries` and `JSON.stringify` show.
+- [`IsLooselyEqual`](https://tc39.es/ecma262/#sec-islooselyequal) converts the object of `bigint == object` with
+  [`ToPrimitive`](https://tc39.es/ecma262/#sec-toprimitive) and no preferred type, as it already did for `object == bigint`
+  and for a Number. A `Symbol.toPrimitive` method sees `"default"` where it saw `"number"`, and a `Date` is compared as its
+  string, so `0n == new Date(0)` is `false`.
+
+**What could break:** script that relied on `getOwnPropertyNames` returning the symbols of a Proxy or a typed array, that read
+`proxy`/`revoke` by position, or whose `Symbol.toPrimitive` branched on the hint of a `BigInt` comparison. A host
+`ProxyHandler.OwnKeys` needs no change. There is nothing to switch back.
+
+### 4.268 `key in array`, a descriptor's `get` and `set`, `Array.fromAsync`, `Reflect.set`, `SharedArrayBuffer.prototype.grow` and `unshift()` run their steps in the specified order ([#4815](https://github.com/sebastienros/jint/issues/4815), [#4816](https://github.com/sebastienros/jint/issues/4816), [#4817](https://github.com/sebastienros/jint/issues/4817), [#4818](https://github.com/sebastienros/jint/issues/4818), [#4819](https://github.com/sebastienros/jint/issues/4819), [#4820](https://github.com/sebastienros/jint/issues/4820))
+
+Six built-ins did their steps in an order a script can see through a `toString`, a `valueOf`, a getter or a Proxy trap, and
+now run them as the specification, and V8, SpiderMonkey and JavaScriptCore, do:
+
+```js
+// 4.x / earlier 5.0                                                     // 5.x
+var n = 0, key = { toString() { n++; return "foo"; } }; key in [];       // n === 2     -> n === 1
+Object.defineProperty({}, "x", new Proxy({ get: 1 }, { has: logKey }))   // ..."get", "set" -> ..."get", then TypeError
+Array.fromAsync.call(C, asyncIterable)                                   // C, @@asyncIterator -> @@asyncIterator, C
+Reflect.set(1, key, 1)                                                   // key.toString(), TypeError -> TypeError
+new SharedArrayBuffer(8).grow(len)                                       // len.valueOf(), TypeError -> TypeError
+Array.prototype.unshift.call(new Proxy([1, 2], logAll))                  // get length, has/get/set 1 and 0, set length -> get length, set length
+```
+
+- [`lval in rval`](https://tc39.es/ecma262/#sec-relational-operators-runtime-semantics-evaluation) is
+  `HasProperty(rval, ? ToPropertyKey(lval))`: an Object key is converted once, before `HasProperty`. An Array, whose own
+  `HasProperty` converted the key again, ran `toString`/`Symbol.toPrimitive` twice. A string, number or symbol key is unchanged.
+- [`ToPropertyDescriptor`](https://tc39.es/ecma262/#sec-topropertydescriptor) rejects a non-callable `get` or `set` as soon as
+  it is read, so a bad `get` no longer lets `has "set"` / `get "set"` run first (visible through a Proxy descriptor, and in every
+  caller: `Object.defineProperty`, `defineProperties`, `Object.create`, `Reflect.defineProperty` and a Proxy trap result). The
+  accessor/data conflict is rejected after both are read, as before.
+- [`Array.fromAsync`](https://tc39.es/ecma262/#sec-array.fromasync) gets the iterator of an async or sync iterable first and
+  calls `this` as a constructor only once it has one. A throwing or non-object `@@asyncIterator` / `@@iterator` method no
+  longer constructs anything.
+- [`Reflect.set`](https://tc39.es/ecma262/#sec-reflect.set) throws `TypeError` for a non-object target before it converts the key,
+  as the other `Reflect` methods already did.
+- [`SharedArrayBuffer.prototype.grow`](https://tc39.es/ecma262/#sec-sharedarraybuffer.prototype.grow) throws `TypeError` for a
+  fixed-length buffer before it converts the new length, as `ArrayBuffer.prototype.resize` does.
+- [`Array.prototype.unshift`](https://tc39.es/ecma262/#sec-array.prototype.unshift) with no arguments only reads and sets `length`;
+  it used to read and write every element back onto itself, which a Proxy, a setter or a frozen array could see.
+
+**What could break:** script whose `toString`/`valueOf`, descriptor getters, Proxy traps or constructor logged or counted these
+calls. A host `ObjectInstance` (other than an `ObjectWrapper`, which still receives the key object so
+`model in dictionary` finds a `Dictionary<Model, _>` entry) whose `HasProperty` expected the *unconverted* Object key from
+`in` now receives the converted string or symbol. There is nothing to switch back.
+
+### 4.269 A throw no longer reads `stack`, so no proxy trap or `stack` getter runs ([#4813](https://github.com/sebastienros/jint/issues/4813))
+
+A [throw](https://tc39.es/ecma262/#sec-throw-statement-runtime-semantics-evaluation) performs no operation on the
+value it throws. Jint asked the value `[[HasProperty]]("stack")` and then `[[Get]]("stack")` to record the call stack a
+host reads, at every function, generator, `eval` and `await` boundary the throw left. A proxy's `has` and `get` traps,
+a `stack` getter and a replaced `Error.prototype.stack` accessor therefore ran on an ordinary `throw`, once per
+boundary, and one that threw replaced the value being thrown:
+
+```js
+var log = [];
+var p = new Proxy({}, { has(t, k) { log.push("has " + String(k)); return Reflect.has(t, k); } });
+function thrower(x) { throw x; }
+try { thrower(p); } catch (e) { e === p; log; }
+
+// 4.x / earlier 5.0: ["has stack"], and one more entry for each function the throw leaves
+// 5.x:               [], as in V8, SpiderMonkey and JavaScriptCore
+```
+
+`stack` is now read from descriptors alone. `JavaScriptException.JavaScriptStackTrace` is unchanged for an ordinary
+error, which reports its own stack from where it was constructed; for a thrown primitive; for a `DOMException`; for a
+`stack` string in a data property, own or inherited, including the one the `stack` setter leaves on an error; and for
+any other object, which reports the stack from where it was thrown.
+
+**What could break:** `JavaScriptStackTrace` no longer comes from a getter or a proxy.
+
+| Thrown | `JavaScriptStackTrace` before | `JavaScriptStackTrace` after |
+| --- | --- | --- |
+| an error whose `stack` is a getter: its own, a subclass's `get stack()`, or a replaced `Error.prototype.stack` | the getter's result | the error's own stack, from where it was constructed |
+| an error with a proxy on its prototype chain | what the traps returned | the error's own stack, from where it was constructed |
+| a proxy, or an object with a `stack` getter or a proxy on its prototype chain | what the traps or the getter returned | the stack from where it was thrown |
+
+A host that wants a script's own rendering reads `stack` from `JavaScriptException.Error` itself, on the engine's
+thread. There is nothing to switch back.
+
+### 4.270 An array pattern asks the value it destructures for `Symbol.iterator` first, and never for `length` before it ([#4814](https://github.com/sebastienros/jint/issues/4814))
+
+An array pattern — in `var`/`let`/`const`, an assignment, a `for`-`of` head or a `catch` parameter — starts with
+[GetIterator](https://tc39.es/ecma262/#sec-getiterator), whose first step reads `Symbol.iterator`; `length` is read
+only by the array iterator's `next`, once per step, and not at all by an iterator of the object's own. Handed anything
+but an array, an arguments object, a typed array, an `ArrayLikeObject` or a CLR collection, Jint read `length` first, to
+decide whether it could read the elements by index. It no longer does:
+
+```js
+var log = [];
+var p = new Proxy([1, 2], {
+  get(t, k, r) { log.push("get " + String(k)); return Reflect.get(t, k, r); },
+  getOwnPropertyDescriptor(t, k) { log.push("getOwnPropertyDescriptor " + String(k)); return Reflect.getOwnPropertyDescriptor(t, k); }
+});
+var [a] = p;
+log.join(", ");
+// 4.x / earlier 5.0: getOwnPropertyDescriptor length, get Symbol(Symbol.iterator), get length, get 0
+// 5.x:               get Symbol(Symbol.iterator), get length, get 0
+
+var [b] = { get length() { throw new Error("read"); }, *[Symbol.iterator]() { yield 1; } };
+// 4.x / earlier 5.0: Error: read
+// 5.x:               b === 1
+```
+
+A `length` getter on such an object, own or inherited, no longer runs, and a host `ObjectInstance` that overrides
+`GetOwnProperty` or `Get` is asked for `Symbol.iterator` and then only for what its iterator reads.
+
+**What could break:** a host object or a Proxy trap that counted, logged or did work on the `length` read an array
+pattern made before asking for the iterator. Arrays, arguments objects, typed arrays, `ArrayLikeObject` and CLR
+collections never made that read, and spread, `for`-`of`, `Array.from` and parameter patterns never did either. There
+is nothing to switch back.
 
 ## 5. New in v5
 

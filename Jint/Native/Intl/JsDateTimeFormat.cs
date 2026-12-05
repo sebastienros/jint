@@ -34,6 +34,11 @@ internal enum DateStyleFields
 /// </summary>
 internal sealed class JsDateTimeFormat : ObjectInstance
 {
+    /// <summary>
+    /// The function the <c>format</c> getter answers ([[BoundFormat]]); created on the first read and the same object on every later one.
+    /// </summary>
+    internal Jint.Runtime.Interop.ClrFunction? BoundFormat;
+
     internal JsDateTimeFormat(
         Engine engine,
         ObjectInstance prototype,

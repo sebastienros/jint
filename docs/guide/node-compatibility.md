@@ -35,7 +35,11 @@ var engine = new Engine(options => options
     .UseNodeBuiltinModules());
 ```
 
-The base path bounds both reachable files and the upward package search. Built-ins are limited to pure utility
+The base path bounds both reachable files and the upward package search. A relative or absolute specifier is
+a URL, so it is percent-decoded once (`%2e%2e` is `..`, `%20` a space, `%252e` the literal name `%2e`) and the
+resulting path is checked against the base path before anything is probed or read; a path outside it is refused
+with `Unauthorized Module Path`. The check is on the path as written, not on where links lead: a symbolic link
+or junction inside the base path is followed, so do not place one that points outside it. Built-ins are limited to pure utility
 modules:
 
 - `node:path`, `node:path/posix`, and `node:path/win32`
@@ -46,7 +50,7 @@ Unprefixed `path`, `querystring`, and `url` work by default. A host-registered m
 Resource-bearing modules such as `node:fs`, `node:child_process`, `node:http`, `node:crypto`, `node:os`, and
 `node:buffer` are deliberately absent.
 
-`node:path` is available on all Jint target frameworks. `node:url` and `node:querystring` require .NET 8 because
+`node:path` is available on all Jint target frameworks. `node:url` and `node:querystring` require .NET 10 because
 they use Jint's WHATWG URL implementation.
 
 See [Modules](./modules.md) for general module loading and graph policy.

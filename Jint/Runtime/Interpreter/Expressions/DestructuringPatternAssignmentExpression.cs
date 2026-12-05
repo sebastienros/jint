@@ -330,10 +330,13 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
         // read by index while GetIterator would be unobservable: @@iterator and the `next` of the iterator it answers both
         // the built-ins (sebastienros/jint#4418), and no `return` for the pattern to call (sebastienros/jint#4406). The
         // check makes GetIterator's one @@iterator read, and both questions are asked after it, which is what a getter
-        // that changes either needs; GetIterator then takes what the read found (sebastienros/jint#4426).
+        // that changes either needs; GetIterator then takes what the read found (sebastienros/jint#4426). Nothing is
+        // asked before it, since GetIterator's first step is that read (https://tc39.es/ecma262/#sec-getiterator): only
+        // an array, a host ArrayLikeObject and an indexed CLR collection can answer true, each array-like by its type,
+        // and anything else answers false having read nothing, so a Proxy, a `length` getter or a host's
+        // GetOwnProperty is never asked for `length` ahead of the iterator (sebastienros/jint#4814).
         JsValue? iteratorMethod = null;
-        if (obj.IsArrayLike
-            && obj.HasOriginalIterator(out iteratorMethod)
+        if (obj.HasOriginalIterator(out iteratorMethod)
             && (!engine._builtinIteratorChainMayHaveReturn || IndexReadsCloseNothing(obj, realm)))
         {
             // Each element makes the step the iterator would (StepIndexed): an array read directly, as its own
