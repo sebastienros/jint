@@ -633,7 +633,10 @@ public sealed partial class Page
 
         try
         {
-            var creator = await _loop.PostAsync(engine => CreationFactsOf(engine, Dom.DomDocumentOrigin.InheritsCreator(url))).ConfigureAwait(false);
+            var inheritsCreator = Dom.DomDocumentOrigin.InheritsCreator(url);
+            var creator = !inheritsCreator || !_loop.HasEngine
+                ? new DocumentCreationFacts(Dom.DomDocumentOrigin.Opaque(), null)
+                : await _loop.PostAsync(engine => CreationFactsOf(engine, includeBaseUrl: true)).ConfigureAwait(false);
             var loaderId = NextLoaderId();
             _observer?.NavigationStarted(url, loaderId);
 
@@ -644,7 +647,7 @@ public sealed partial class Page
                 await _loop.PostAsync(FireBeforeUnload).ConfigureAwait(false);
             }
 
-            await _loop.PostAsync(engine => Commit(
+            await _loop.PostWithoutEngineAsync(engine => Commit(
                 engine,
                 new CommitRequest(url, html, Response: null, HistoryMode.Push, TraversalIndex: -1, Referrer: ReferrerFor(_url), OnPhase: null, LoaderId: loaderId, Creator: creator))).ConfigureAwait(false);
         }
@@ -797,7 +800,10 @@ public sealed partial class Page
         }
 
         var href = target.Serialize();
-        var creator = request.Creator ?? await _loop.PostAsync(engine => CreationFactsOf(engine, Dom.DomDocumentOrigin.InheritsCreator(href))).ConfigureAwait(false);
+        var inheritsCreator = Dom.DomDocumentOrigin.InheritsCreator(href);
+        var creator = request.Creator ?? (!inheritsCreator || !_loop.HasEngine
+            ? new DocumentCreationFacts(Dom.DomDocumentOrigin.Opaque(), null)
+            : await _loop.PostAsync(engine => CreationFactsOf(engine, includeBaseUrl: true)).ConfigureAwait(false));
 
         // https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate step 3: a URL equal to the
         // current one with fragments excluded, and whose own fragment is non-null, keeps the document, the
@@ -863,7 +869,7 @@ public sealed partial class Page
         var signals = new NavigationSignals();
         var referrer = request.Referrer ?? ReferrerFor(initiatorUrl);
 
-        var commit = _loop.PostAsync(engine =>
+        var commit = _loop.PostWithoutEngineAsync(engine =>
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (_browserUiNavigation is { } ui && ui.Token == request.NavigationCancellation)
@@ -940,12 +946,12 @@ public sealed partial class Page
             fetchOptions.MaxRedirects,
             Emulation.EffectiveUserAgent);
 
-        // Resolved on the page's own thread, because that is where a host's client factory is documented to
-        // be called and where the engine it is handed belongs. The engine it sees is the one the outgoing
-        // document ran in — the engine that will show the new one does not exist yet — which is the same
-        // engine every subresource of that document already went through.
-        var transport = await _loop.PostAsync(engine =>
-            new DocumentTransport(_network.ClientFor(engine), engine._webApi?.TimeProvider ?? TimeProvider.System)).ConfigureAwait(false);
+        // Resolved on the page's own thread only when a custom per-engine client factory or engine configuration
+        // callback may supply a custom client/TimeProvider; otherwise avoid a mailbox hop and lazy-engine init.
+        var transport = _network.ClientFactory is null && _options.EngineConfiguration.Count == 0
+            ? new DocumentTransport(_network.Client ?? FetchTransport.SharedClient, TimeProvider.System)
+            : await _loop.PostAsync(engine =>
+                new DocumentTransport(_network.ClientFor(engine), engine._webApi?.TimeProvider ?? TimeProvider.System)).ConfigureAwait(false);
 
         try
         {
@@ -965,9 +971,12 @@ public sealed partial class Page
     /// <summary>
     /// The commit, on the page loop: unload the old document, swap the engine, parse the new one.
     /// </summary>
-    private object? Commit(Engine current, CommitRequest request)
+    private object? Commit(Engine? current, CommitRequest request)
     {
-        Unload(current);
+        if (current is not null)
+        {
+            Unload(current);
+        }
 
         var documentId = _history.NextDocumentId();
         var history = request.History;
@@ -994,7 +1003,14 @@ public sealed partial class Page
             switch (history)
             {
                 case HistoryMode.Replace:
-                    _history.Replace(request.Url, documentId);
+                    if (_history.Current is null)
+                    {
+                        _history.Push(request.Url, documentId);
+                    }
+                    else
+                    {
+                        _history.Replace(request.Url, documentId);
+                    }
                     break;
 
                 case HistoryMode.Traverse:
@@ -1182,7 +1198,10 @@ public sealed partial class Page
         }
 
         observer.Phase(phase, loaderId);
-        ReportTitle(Dom.DomDocumentReads.Title(runtime.Dom, runtime.Document));
+        if (_observer is not null)
+        {
+            ReportTitle(Dom.DomDocumentReads.Title(runtime.Dom, runtime.Document));
+        }
 
         if (phase == NavigationPhase.Loaded)
         {

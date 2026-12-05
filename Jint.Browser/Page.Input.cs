@@ -194,8 +194,13 @@ public sealed partial class Page
 
             var x = box.X + (box.Width / 2);
             var y = box.Y + (box.Height / 2);
-            if (!InputDispatcher.IsWithin(engine, runtime.Layout.ReadPoint().ElementFromPoint(x, y), element))
+            var point = runtime.Layout.ReadPoint();
+            var initialHit = point.ElementFromPoint(x, y);
+            if (!InputDispatcher.IsWithin(engine, initialHit, element))
                 return (false, null, false);
+            var initialHitBox = initialHit is null
+                ? (Layout.FlatBox?) null
+                : ReferenceEquals(initialHit, element) ? box : point.ClientBoxOf(initialHit);
 
             // Captured rather than started, for the reason SubmitFormAsync captures: the navigation a click
             // causes is one this caller can be handed instead of one that runs off on its own.
@@ -205,27 +210,50 @@ public sealed partial class Page
             try
             {
                 var beforeMove = runtime.Layout.CaptureBoxSnapshot();
-                InputDispatcher.DispatchMouse(runtime, new MouseInput(MouseInputKind.Moved, x, y, 0, 0, 0, EventModifiers.None, 0, 0));
+                InputDispatcher.DispatchMouse(
+                    runtime,
+                    new MouseInput(MouseInputKind.Moved, x, y, 0, 0, 0, EventModifiers.None, 0, 0),
+                    knownHit: initialHit,
+                    knownHitBox: initialHitBox,
+                    knownSnapshot: beforeMove);
 
                 // Moving the pointer moves :hover, and a rule keyed on it can show or hide content around the
                 // element - a toolbar revealed on hover above it - and move it. A user aims at where the element
                 // is once the pointer is over it, as Playwright re-checks its target before pressing, so the press
                 // goes to the element's box after the move, not before it.
-                if (!runtime.Layout.IsBoxSnapshotCurrent(beforeMove)
-                    && runtime.Layout.ClientBoxOf(element) is { } moved
-                    && (moved.X != box.X || moved.Y != box.Y || moved.Width != box.Width || moved.Height != box.Height))
+                var hit = initialHit;
+                var hitBox = initialHitBox;
+                var snapshot = beforeMove;
+                if (!runtime.Layout.IsBoxSnapshotCurrent(beforeMove))
                 {
-                    x = moved.X + (moved.Width / 2);
-                    y = moved.Y + (moved.Height / 2);
-                    InputDispatcher.DispatchMouse(runtime, new MouseInput(MouseInputKind.Moved, x, y, 0, 0, 0, EventModifiers.None, 0, 0));
+                    hit = null;
+                    hitBox = null;
+                    snapshot = default;
+                    if (runtime.Layout.ClientBoxOf(element) is { } moved
+                        && (moved.X != box.X || moved.Y != box.Y || moved.Width != box.Width || moved.Height != box.Height))
+                    {
+                        x = moved.X + (moved.Width / 2);
+                        y = moved.Y + (moved.Height / 2);
+                        InputDispatcher.DispatchMouse(runtime, new MouseInput(MouseInputKind.Moved, x, y, 0, 0, 0, EventModifiers.None, 0, 0));
+                    }
                 }
 
                 var clicked = true;
                 for (var count = 1; count <= clickCount; count++)
                 {
-                    InputDispatcher.DispatchMouse(runtime, new MouseInput(MouseInputKind.Pressed, x, y, 0, 1, count, EventModifiers.None, 0, 0));
-                    clicked &= InputDispatcher.DispatchMouse(runtime,
-                        new MouseInput(MouseInputKind.Released, x, y, 0, 0, count, EventModifiers.None, 0, 0), element);
+                    InputDispatcher.DispatchMouse(
+                        runtime,
+                        new MouseInput(MouseInputKind.Pressed, x, y, 0, 1, count, EventModifiers.None, 0, 0),
+                        knownHit: hit,
+                        knownHitBox: hitBox,
+                        knownSnapshot: snapshot);
+                    clicked &= InputDispatcher.DispatchMouse(
+                        runtime,
+                        new MouseInput(MouseInputKind.Released, x, y, 0, 0, count, EventModifiers.None, 0, 0),
+                        expectedClickTarget: element,
+                        knownHit: hit,
+                        knownHitBox: hitBox,
+                        knownSnapshot: snapshot);
                 }
 
                 return (clicked, _capturedNavigation, true);
@@ -475,7 +503,7 @@ public sealed partial class Page
                 && element.GetHtmlState()!.GetInputValueState(runtime.Dom.NativeReadCheckpoint, runtime.Dom.CancellationToken) is { } state
                 && state.Type is HtmlInputType.Date or HtmlInputType.Month or HtmlInputType.Week or HtmlInputType.Time or HtmlInputType.DateTimeLocal)
             {
-                FocusController.Focus(runtime.Dom, element);
+                FocusController.Focus(runtime.Dom, element, alreadyVerifiedRendered: true);
                 var previous = state.GetValue(runtime.Dom.NativeReadCheckpoint, runtime.Dom.CancellationToken);
                 if (!state.ApplyPickerUserValue(text, runtime.Dom.NativeReadCheckpoint, runtime.Dom.CancellationToken))
                     return false;
@@ -490,7 +518,7 @@ public sealed partial class Page
             if (!TextEditing.IsEditable(runtime.Dom, element) && ContentEditing.HostOf(element) is null)
                 return false;
 
-            FocusController.Focus(runtime.Dom, element);
+            FocusController.Focus(runtime.Dom, element, alreadyVerifiedRendered: true);
 
             // The dispatcher's own select-all, which is what a client sends as commands: ["selectAll"], so a
             // fill and a client's fill clear the control the same way rather than two ways.
@@ -544,7 +572,7 @@ public sealed partial class Page
                 return false;
             }
 
-            FocusController.Focus(runtime.Dom, element);
+            FocusController.Focus(runtime.Dom, element, alreadyVerifiedRendered: true);
 
             foreach (var rune in text.EnumerateRunes())
             {

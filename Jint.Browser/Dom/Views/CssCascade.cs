@@ -23,11 +23,6 @@ internal static class CssCascade
 
     internal sealed class Traversal(NativeCssQuery query, SelectorMatchWork matching, Action? witness = null)
     {
-        // One default traversal per document, reused by separate script reads until anything it
-        // captured moves: without it every getComputedStyle read re-collected every sheet and
-        // rebuilt the rule index, a walk of the whole document per read.
-        private static readonly ConditionalWeakTable<Document, Traversal> Shared = new();
-
         private readonly Dictionary<Element, NativeCssComputedStyle> _views = new();
         private readonly Dictionary<(Element, SelectorPseudoElement), NativeCssComputedStyle> _pseudoViews = new();
         private SelectorMatchWork _matching = matching;
@@ -43,11 +38,11 @@ internal static class CssCascade
                 BrowserSelectorControlFacts.PrepareControlFactsRead(realm, realm.NativeReadCheckpoint, realm.CancellationToken);
             // Coverage observes matched rules when a view is created; a reused view would skip it.
             // Only this document's coverage needs a fresh view, not a window on another page.
-            if (!CssRuleUsage.IsTrackingDocument(document) && Shared.TryGetValue(document, out var cached) && cached.IsReusable(realm))
+            if (!CssRuleUsage.IsTrackingDocument(document) && document._browserCssTraversal is Traversal cached && cached.IsReusable(realm))
                 return cached;
             var created = For(document)!;
             created._realm = realm;
-            Shared.AddOrUpdate(document, created);
+            document._browserCssTraversal = created;
             return created;
         }
 
@@ -119,8 +114,12 @@ internal static class CssCascade
 
         internal NativeCssComputedStyle Of(Element element)
         {
+            if (_views.TryGetValue(element, out var cached))
+            {
+                if (_matching.Token.IsCancellationRequested) _matching.VerifyRead();
+                return cached;
+            }
             _matching.VerifyRead();
-            if (_views.TryGetValue(element, out var cached)) return cached;
             var view = new NativeCssComputedStyle(query, element, _matching, witness, ReadContext);
             // Matching is separate from computation; coverage observes real matched rule identities.
             if (CssRuleUsage.IsTrackingDocument(element.OwnerDocument)) CssRuleUsage.Observe(element, view.MatchedRules());

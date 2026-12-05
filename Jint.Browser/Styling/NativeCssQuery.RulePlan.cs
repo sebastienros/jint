@@ -10,7 +10,6 @@ namespace Jint.Browser.Styling;
 
 internal sealed partial class NativeCssQuery
 {
-    private static readonly ConditionalWeakTable<Document, RulePlan> Plans = new();
     private RulePlan? _plan;
 
     internal object MeasurementPlan { get { PrepareRules(); return _plan!; } }
@@ -96,7 +95,7 @@ internal sealed partial class NativeCssQuery
     private void PrepareRules()
     {
         if (_rules is not null) return;
-        if (Plans.TryGetValue(_document, out var cached) && PlanIsCurrent(cached))
+        if (_document._browserRulePlan is RulePlan cached && PlanIsCurrent(cached))
         {
             Verify();
             _rules = cached.Rules;
@@ -117,7 +116,7 @@ internal sealed partial class NativeCssQuery
             Verify();
             var (index, dependencies) = SharedPlans.GetOrBuild(rules, _scopeChains is not null, _work);
             _plan = new(_sheets, _sheetRevisions, _media, scopes, rules, index, dependencies, _scopeChains);
-            Plans.AddOrUpdate(_document, _plan);
+            _document._browserRulePlan = _plan;
             _rules = rules;
             _index = index;
             _diagnostics?.RulePlanBuilt();

@@ -141,6 +141,29 @@ internal sealed class ElementVisibility
     }
 
     /// <summary>
+    /// Reads only the element's computed <c>display</c> when the cascade is active (ancestors do not need
+    /// <c>visibility</c> because computed <c>visibility</c> is already inherited onto the descendant).
+    /// </summary>
+    internal string? DisplayOnly(Element element, CssCascade.Traversal? traversal)
+    {
+        if (_useComputedStyle && _cascadeAvailable && traversal is not null)
+        {
+            _work?.Check();
+            if (traversal.Of(element) is { } computed
+                && Dom.Views.CssCascade.ValueOf(computed, "display") is { } display)
+            {
+                _work?.Check();
+                _cascadeAnswered = true;
+                return display;
+            }
+
+            Latch();
+        }
+
+        return InlineStyle(element).Display;
+    }
+
+    /// <summary>
     /// Reads the element's computed <c>white-space-collapse</c>, or <see langword="null"/> when the cascade cannot
     /// answer.
     /// </summary>

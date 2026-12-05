@@ -14,7 +14,6 @@ namespace Jint.Browser.Styling;
 // Installation records source only. CSS syntax/validation is demanded by styling or CSSOM.
 internal static partial class NativeCssStyleSheets
 {
-    private static readonly ConditionalWeakTable<Document, Resources> Documents = new();
     private static readonly ConditionalWeakTable<Element, LinkHistory> LinkHistories = new();
     private static readonly ConditionalWeakTable<Element, InlineResource> InlineSources = new();
 
@@ -134,9 +133,9 @@ internal static partial class NativeCssStyleSheets
     }
 
     internal static CssMutationStamp Stamp(Document document) =>
-        Documents.TryGetValue(document, out var resources) ? new(resources.Version) : new(0);
+        document._browserCssResources is Resources resources ? new(resources.Version) : new(0);
 
-    /// <summary>Captures a direct handle to the document's stylesheet version cell so repeated stamp reads avoid ConditionalWeakTable lookups.</summary>
+    /// <summary>Captures a direct handle to the document's stylesheet version cell so repeated stamp reads avoid lookups.</summary>
     internal static StampReader OpenStamp(Document document) => StampReader.Open(document);
 
     internal readonly struct StampReader
@@ -151,7 +150,7 @@ internal static partial class NativeCssStyleSheets
         }
 
         internal static StampReader Open(Document document) =>
-            Documents.TryGetValue(document, out var resources) ? new(document, resources) : new(document, null);
+            document._browserCssResources is Resources resources ? new(document, resources) : new(document, null);
 
         internal CssMutationStamp Read() =>
             _resources is not null ? new(_resources.Version) : Stamp(_document);
@@ -173,8 +172,15 @@ internal static partial class NativeCssStyleSheets
         return Array.Empty<NativeCssSheet>();
     }
 
+    private static readonly ReadOnlyCollection<NativeCssSheet> EmptySheets = Array.AsReadOnly(Array.Empty<NativeCssSheet>());
+
     private static ReadOnlyCollection<NativeCssSheet> Get(Node root, Document document, CssValueWork work, bool includeShadow)
     {
+        if (document._browserCssResources is null)
+        {
+            work.CheckCancellation();
+            return EmptySheets;
+        }
         var result = new List<NativeCssSheet>();
         var resources = ResourcesOf(document);
         var revision = new CssMutationStamp(resources.Version);
@@ -336,12 +342,17 @@ internal static partial class NativeCssStyleSheets
         return false;
     }
 
-    private static Resources ResourcesOf(Document document) => Documents.GetValue(document, static owner =>
+    private static Resources ResourcesOf(Document document)
     {
+        if (document._browserCssResources is Resources existing)
+        {
+            return existing;
+        }
         var resources = new Resources();
-        owner.TreeMutationSignal = resources.TreeChanged;
+        document.TreeMutationSignal = resources.TreeChanged;
+        document._browserCssResources = resources;
         return resources;
-    });
+    }
 
     private sealed class Resources
     {

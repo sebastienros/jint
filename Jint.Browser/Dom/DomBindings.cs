@@ -187,8 +187,13 @@ internal static class DomBindings
         {
             // One native Element CLR type serves every element interface. A CLR cast alone would
             // admit HTMLInputElement.value on a div; Web IDL's interface brand is immutable native state.
-            if (target is HtmlParser.Node or HtmlParser.Attr && wrapper is DomNodeObject node &&
-                member.IndexOf('.') is var separator and >= 0 && !node.Implements(member.AsSpan(0, separator)))
+            // Types with a 1:1 CLR-to-IDL correspondence (Node, Document, CharacterData, Text, Comment,
+            // DocumentFragment, ShadowRoot, Attr) are already brand-verified by `is T`.
+            if (typeof(T) == typeof(HtmlParser.Element)
+                && wrapper is DomNodeObject node
+                && !member.StartsWith("Element.", StringComparison.Ordinal)
+                && member.IndexOf('.') is var separator and >= 0
+                && !node.Implements(member.AsSpan(0, separator)))
             {
                 IllegalInvocation(thisObject, member);
             }

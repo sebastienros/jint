@@ -27,7 +27,7 @@ namespace Jint.DevTools;
 internal static class PreparedScriptCache
 {
     /// <summary>Below this a parse costs less than the lookup's hash of the text; such scripts are not cached.</summary>
-    internal const int MinimumLength = 1024;
+    internal const int MinimumLength = 32;
 
     /// <summary>The bound on the cached source, in UTF-16 code units: about 30 MB of syntax trees.</summary>
     internal const long MaxCachedCharacters = 2L * 1024 * 1024;
@@ -93,7 +93,7 @@ internal static class PreparedScriptCache
         var prepared = Engine.PrepareScript(code, source, strict, new ScriptPreparationOptions
         {
             ParsingOptions = parsing,
-            StaticAnalysis = false,
+            StaticAnalysis = true,
         });
 
         if (code.Length > MaxCachedCharacters)

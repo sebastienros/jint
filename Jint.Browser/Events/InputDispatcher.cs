@@ -56,7 +56,7 @@ internal static partial class InputDispatcher
         // is what makes a click on a <span> inside a <button> focus the button.
         if (target.Node is Element clicked && NearestFocusable(dom, clicked) is { } focusTarget)
         {
-            FocusController.Focus(dom, focusTarget, FocusOrigin.Pointer);
+            FocusController.Focus(dom, focusTarget, FocusOrigin.Pointer, alreadyVerifiedRendered: true);
         }
 
         DispatchClickEvent(target, options, trusted: true);
@@ -77,6 +77,9 @@ internal static partial class InputDispatcher
     /// <param name="runtime">The page, which owns the document, the layout and the focus.</param>
     /// <param name="input">Where, which button, and how many clicks.</param>
     /// <param name="expectedClickTarget">When supplied, restricts a successful result to clicks within this element.</param>
+    /// <param name="knownHit">Optional precomputed hit-test element at <paramref name="input"/>'s coordinates.</param>
+    /// <param name="knownHitBox">Optional client box of <paramref name="knownHit"/>.</param>
+    /// <param name="knownSnapshot">Box snapshot captured when <paramref name="knownHit"/> was resolved.</param>
     /// <returns>Whether a primary click was dispatched within the expected target, if supplied.</returns>
     /// <remarks>
     /// <para>
@@ -108,7 +111,13 @@ internal static partial class InputDispatcher
     /// on every move without the matching <c>mouseout</c> would be worse than firing neither.
     /// </para>
     /// </remarks>
-    internal static bool DispatchMouse(PageRuntime runtime, in MouseInput input, Element? expectedClickTarget = null)
+    internal static bool DispatchMouse(
+        PageRuntime runtime,
+        in MouseInput input,
+        Element? expectedClickTarget = null,
+        Element? knownHit = null,
+        FlatBox? knownHitBox = null,
+        in PageLayout.BoxSnapshot knownSnapshot = default)
     {
         if (runtime.Document is not { } document)
         {
@@ -117,23 +126,36 @@ internal static partial class InputDispatcher
 
         var dom = runtime.Dom;
         var events = BrowserEventRealm.Of(dom.Engine);
-        var layout = runtime.Layout.ReadPoint();
 
-        var hit = layout.ElementFromPoint(input.X, input.Y) ?? document.DocumentElement;
-        if (hit is null)
+        Element? hit;
+        FlatBox? hitBox;
+        PageLayout.BoxSnapshot boxSnapshot;
+        FlatLayout.PointQuery? layout = null;
+
+        if (knownHit is not null && runtime.Layout.IsBoxSnapshotCurrent(knownSnapshot))
         {
-            return false;
+            hit = knownHit;
+            hitBox = knownHitBox;
+            boxSnapshot = knownSnapshot;
+        }
+        else
+        {
+            var point = runtime.Layout.ReadPoint();
+            layout = point;
+            hit = point.ElementFromPoint(input.X, input.Y) ?? document.DocumentElement;
+            if (hit is null)
+            {
+                return false;
+            }
+            hitBox = point.ClientBoxOf(hit);
+            boxSnapshot = hitBox.HasValue ? runtime.Layout.CaptureBoxSnapshot() : default;
         }
 
         var target = dom.WrapNode(hit);
         var options = input.ToClickOptions();
-
-        // Everything this hit test measures is measured before anything changes. Moving :hover below is a
-        // style change, and it ends the query the hit test ran on: a box read from it afterwards would be a
-        // read of a stale query, which the CSS read witness refuses with an exception rather than answering.
-        var hitBox = layout.ClientBoxOf(hit);
-        var imagePoint = input.Kind == MouseInputKind.Released ? ImagePointOf(hit, input.X, input.Y, layout.ClientBoxOf) : null;
-        var boxSnapshot = hitBox.HasValue ? runtime.Layout.CaptureBoxSnapshot() : default;
+        var imagePoint = input.Kind == MouseInputKind.Released
+            ? ImagePointOf(hit, input.X, input.Y, hitBox, layout, runtime.Layout)
+            : null;
 
         // https://html.spec.whatwg.org/multipage/semantics-other.html#selector-hover — every mouse event
         // tells the page where the pointer is, and :hover follows it before any listener runs.
@@ -159,7 +181,7 @@ internal static partial class InputDispatcher
                 {
                     if (NearestFocusable(dom, hit) is { } focusTarget)
                     {
-                        FocusController.Focus(dom, focusTarget, FocusOrigin.Pointer);
+                        FocusController.Focus(dom, focusTarget, FocusOrigin.Pointer, alreadyVerifiedRendered: true);
                     }
 
                     // A cancelled mousedown starts no drag, as in every browser.
@@ -284,6 +306,35 @@ internal static partial class InputDispatcher
     /// mouse events are dispatched at.
     /// </para>
     /// </remarks>
+    private static (Element Image, int X, int Y)? ImagePointOf(
+        Element hit,
+        double x,
+        double y,
+        FlatBox? hitBox,
+        FlatLayout.PointQuery? point,
+        PageLayout pageLayout)
+    {
+        for (var element = hit; element is not null; element = (element.ParentNode as Element))
+        {
+            if (element is not { NamespaceUri: Namespaces.Html, LocalName: "input" } image || !ActivationBehaviors.IsType(image, "image"))
+            {
+                continue;
+            }
+
+            var resolved = ReferenceEquals(image, hit)
+                ? hitBox
+                : (point ?? pageLayout.ReadPoint()).ClientBoxOf(image);
+            if (resolved is not { } box)
+            {
+                return null;
+            }
+
+            return (image, Component(x - box.X), Component(y - box.Y));
+        }
+
+        return null;
+    }
+
     private static (Element Image, int X, int Y)? ImagePointOf(Element hit, double x, double y, Func<Element, FlatBox?> clientBox)
     {
         for (var element = hit; element is not null; element = (element.ParentNode as Element))

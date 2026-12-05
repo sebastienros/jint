@@ -11,7 +11,6 @@ namespace Jint.Browser.Styling;
 
 internal static partial class NativeCssStyleSheets
 {
-    private static readonly ConditionalWeakTable<Document, WeakReference<DomRealm>> Hosts = new();
     private static readonly ConditionalWeakTable<Node, NativeCssStyleSheetList> Lists = new();
 
     internal static NativeCssStyleSheetList ListOf(DomRealm realm, Node document) =>
@@ -32,10 +31,9 @@ internal static partial class NativeCssStyleSheets
 
     internal static void Associate(DomRealm realm, Document document)
     {
-        if (Hosts.TryGetValue(document, out var existing) && existing.TryGetTarget(out var current) && ReferenceEquals(current, realm))
+        if (document._browserCssHost is WeakReference<DomRealm> existing && existing.TryGetTarget(out var current) && ReferenceEquals(current, realm))
             return;
-        Hosts.Remove(document);
-        Hosts.Add(document, new(realm));
+        document._browserCssHost = new WeakReference<DomRealm>(realm);
     }
 
     internal static void AssociateOwner(DomRealm realm, Element owner)
@@ -57,7 +55,7 @@ internal static partial class NativeCssStyleSheets
         SetDefaultStyle(document, name, new CssValueWork(realm.CancellationToken, realm.CssCheckpoint));
 
     internal static DomRealm? RealmOf(Document document) =>
-        Hosts.TryGetValue(document, out var reference) && reference.TryGetTarget(out var realm) ? realm : null;
+        document._browserCssHost is WeakReference<DomRealm> reference && reference.TryGetTarget(out var realm) ? realm : null;
 
     internal static void Install(DomRealm realm, Element owner, string text, string sourceUrl)
     {
