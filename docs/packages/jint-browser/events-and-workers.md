@@ -21,7 +21,24 @@ Read script failures and console output from:
 ```csharp
 IReadOnlyList<PageError> errors = page.Errors;
 IReadOnlyList<string> messages = page.ConsoleMessages;
+IReadOnlyList<PageConsoleMessage> entries = page.ConsoleEntries; // each with its ConsoleLogLevel
+var errors = entries.Where(entry => entry.Level == ConsoleLogLevel.Error);
 ```
+
+For console-only customization, set `BrowserOptions.ConsoleSinkDecorator` rather than registering a
+general `ConfigureEngine` callback:
+
+```csharp
+var options = new BrowserOptions
+{
+    ConsoleSinkDecorator = sink => new LoggingConsoleSink(sink),
+};
+```
+
+The decorator runs for each document before general engine configuration. It must return a non-null
+`Jint.WebApi.ConsoleSink`; forward messages to the supplied sink to retain `Page.ConsoleMessages`.
+Console-only decoration preserves native layout and collection caching. General engine callbacks
+disable that reuse because they can install native writers that bypass browser invalidation.
 
 ## Observers and workers
 

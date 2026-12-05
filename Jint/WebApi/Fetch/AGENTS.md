@@ -28,7 +28,16 @@ header from that hop on: the value a hop computed becomes the next hop's *source
 already reduced a URL to its origin never widens it again. `FetchTransport.Append` is the one place all three
 are decided, and it appends each **only when the script did not set that header itself** — a divergence from
 the standard, which appends unconditionally because its forbidden-request-header list has already stopped a
-script setting them, and Jint deliberately does not enforce that list (see `HeadersGuard`). The one thing
+script setting them, and Jint does not enforce that list by default (see `HeadersGuard`). **A browser host
+does:** the internal `EnforceForbiddenHeaders`, which `Jint.Browser` sets on every page and worker engine,
+makes the `request`/`response` guards and `setRequestHeader` drop the forbidden names and keeps
+`Set-Cookie` out of every response script reads, while the jar, the cache and the observer still see it.
+Beside it, the internal `EnforceCors` holds `fetch`, XHR and `EventSource` to the CORS protocol
+(`FetchCors`): **tainting is decided per hop inside the redirect loop**, because a redirect re-enters main
+fetch, and the CORS check runs on every response that loop reaches — a redirect's and a cached one's — while
+the CORS and opaque *filters* are applied only to the script's copy, after the observer was told the whole
+response. A host's `Fulfill` is not checked. The only loads a browser host drives itself that set the flag
+are module scripts, which are `cors`-mode fetches; their CORS origin is the document's, never its base URL. The one thing
 that is *not* recomputed is a `Continue` interception's rewrites: they apply to the hop that was answered,
 because the observer is asked again for the next one.
 
@@ -64,6 +73,23 @@ compare-and-swap is what makes `OnCompleted`/`OnFailed` fire exactly once betwee
 throws is ignored — there is no engine thread to report it to — while a throw from `OnRequestAsync` or
 `OnResponseAsync` fails the fetch, because those are the callbacks that were asked to decide.
 
+**`blob:` and `data:` never reach the transport, so no policy and no observer sees them.** Scheme fetch's two
+local arms — `BlobUrlFetch` and `DataUrlFetch`, both delivering one `LocalSchemeResponse` to `fetch` and to
+`XMLHttpRequest` — answer the request's own URL on the engine thread before `AllowedSchemes`, the `UrlFilter`,
+the concurrency cap and the `HttpClient`, and before an observation exists, so an observer is told nothing,
+not even a refusal. The `data` arm still owes `MaxResponseBytes` on the decoded body (`DataUrl.TryProcess`
+refuses from the length before decoding where that is enough), answers any method, and runs *after* `fetch`'s
+already-aborted check, which the standard puts before main fetch; the `blob` arm still runs before it. A
+redirect to either scheme is refused in `FetchTransport`'s loop whatever `AllowedSchemes` holds — HTTP-redirect
+fetch step 6 — so the arms answer a request's own URL and never a `Location`. `EventSource` takes both arms
+too: `JsEventSource.ConnectDataUrl` and `ConnectBlobUrl` feed the body straight to `EventStreamParser`, with no
+`EventSourceConnection`, outside `MaxConcurrentRequests`, and the end of the body reestablishes the connection,
+so the URL replays every reconnection time on the timer queue
+([#4283](https://github.com/sebastienros/jint/issues/4283)). Unlike `fetch`'s, its `blob` arm owes
+`MaxResponseBytes` on the blob's bytes — the parser there has no per-event cap — and it asks the store on
+every connection, the first inside the constructor, so a URL revoked since fails the reconnect instead of
+replaying ([#4299](https://github.com/sebastienros/jint/issues/4299)).
+
 **Three callbacks answer, and where each is asked is the decision.** `OnRequestAsync` is asked per hop,
 inside the redirect loop. `OnAuthRequiredAsync` is asked beside it, in the loop's core, because a `401` on a
 document fetch, a subresource and an `XMLHttpRequest` is the case it is for. `OnResponseAsync` is asked once,
@@ -75,9 +101,11 @@ tells the observer about the final response is still per lane (`BeginResponseAsy
 the socket said. What `Continue` may not rewrite is the body — it has not been read and is still coming — and
 that is the whole difference from `Fulfill`, which discards the socket's bytes unread. Two ordering facts matter before mapping it
 onto a protocol: **a refusal before the transport** (a `UrlFilter` denial, the concurrency cap, an
-already-aborted signal) reports `OnFailed` with no `OnRequest` before it, because `fetch`'s synchronous half
-cannot await one; and **a body nobody reads never completes**, because it is only pulled when script consumes
-it. **An authentication challenge is asked about and only `Basic` can be answered, and the second half is a
+already-aborted signal on a URL that is not `blob:` or `data:`) reports `OnFailed` with no `OnRequest` before it, because `fetch`'s synchronous half
+cannot await one; and **response bodies have bounded read-ahead**, so a small finite body can complete
+without script consuming it. The byte stream queues up to its 64 KiB high-water mark plus at most one
+transport chunk; larger unread bodies backpressure the transport and remain active until EOF, cancellation
+or failure. Reading ahead never marks `bodyUsed`. **An authentication challenge is asked about and only `Basic` can be answered, and the second half is a
 *stated* behaviour rather than a shortfall.** A `401` carrying a `WWW-Authenticate` reaches
 `OnAuthRequiredAsync` whatever scheme it names, because being asked is the only way an observer tells "this
 engine does not do `Digest`" from "the server never challenged" — and `ObservedFetchAuthChallenge`

@@ -17,7 +17,159 @@ namespace Jint.Runtime.Interop;
 /// </summary>
 internal abstract class ArrayLikeWrapperFactory
 {
-    public abstract ArrayLikeWrapper Create(Engine engine, object target, Type type);
+    /// <summary>
+    /// Builds the view, or answers <see langword="null"/> for a type that must not have one, which the caller then
+    /// wraps as an ordinary object.
+    /// </summary>
+    public abstract ArrayLikeWrapper? Create(Engine engine, object target, Type type);
+}
+
+/// <summary>
+/// What the resolution cache holds for a list that script addresses by its keys alone
+/// (<see cref="TypeDescriptor.IsAddressedByKeyOnly"/>, such as Newtonsoft's <c>JObject</c>): no view, not even the
+/// non-generic <see cref="ListWrapper"/> an <see cref="IList"/> target otherwise falls back to, so the target is
+/// wrapped as the ordinary object a dictionary is (#4501), whatever its key type (#4527). A cached answer like the
+/// others, so a crossing pays the one virtual call it already made.
+/// </summary>
+internal sealed class NoArrayLikeViewFactory : ArrayLikeWrapperFactory
+{
+    internal static readonly NoArrayLikeViewFactory Instance = new();
+
+    public override ArrayLikeWrapper? Create(Engine engine, object target, Type type) => null;
+}
+
+/// <summary>
+/// How a list target crossing under a declared type other than its own is exposed (#4524).
+/// </summary>
+internal enum DeclaredTypeExposure : byte
+{
+    /// <summary>The declared type, with the view it names, as before.</summary>
+    Declared,
+
+    /// <summary>The declared dictionary, without the list view the target's runtime type would not have.</summary>
+    DeclaredWithoutListView,
+
+    /// <summary>The target's runtime type, with its own view.</summary>
+    Runtime,
+}
+
+/// <summary>
+/// What wrapping a target under one exposed type resolves once: the array-like view factory, and whether a list
+/// target's runtime type may decide its exposure instead of the declared type (#4524).
+/// </summary>
+/// <remarks>
+/// <para>
+/// A declared type picks a list view only when it is an explicit list contract: an interface such as
+/// <see cref="IList{T}"/>, <see cref="IReadOnlyList{T}"/> or <see cref="IList"/>. A declared class does not:
+/// Newtonsoft's <c>JToken</c> and <c>JContainer</c> are what a <c>JObject</c> or a <c>JArray</c> crosses as through a
+/// member, and the view they named was a list of a <c>JObject</c>'s <c>JProperty</c> nodes, or a <c>JArray</c> whose
+/// every other name reached <c>JToken</c>'s object indexer and threw. So a list crossing as a class it derives from is
+/// wrapped as its own type. The remaining interfaces (<c>IEnumerable&lt;JToken&gt;</c>,
+/// <c>IDictionary&lt;string, JToken&gt;</c>) defer only for a runtime type addressed by key alone
+/// (<see cref="TypeDescriptor.IsAddressedByKeyOnly"/>): a declared dictionary keeps its exposure without the list
+/// view, anything else becomes the runtime type. A declared <see cref="object"/> never gets here: it names nothing, so
+/// <see cref="ObjectWrapper"/> exposes every target as its runtime type.
+/// </para>
+/// <para>
+/// Such a runtime type may be a list by the generic contract alone, which <see cref="IList"/> does not see, so a
+/// declared collection interface whose own view is a count-only one (<c>ICollection&lt;KeyValuePair&lt;,&gt;&gt;</c>)
+/// is asked about every target (<see cref="NonListTargetsMayDefer"/>), not only an <see cref="IList"/>.
+/// </para>
+/// <para>
+/// The decision is memoized for the last runtime type seen, so a declared type that always holds the same runtime
+/// type decides once. A sealed declared type, an explicit list contract and a type addressed by key alone never
+/// defer, and their crossings pay one flag test.
+/// </para>
+/// </remarks>
+internal sealed class ExposureResolution
+{
+    private readonly Type _declaredType;
+    private readonly bool _declaredIsClass;
+    private readonly bool _declaredIsDictionary;
+    private RuntimeTypeExposure? _last;
+
+    internal ExposureResolution(Type declaredType, TypeDescriptor declaredDescriptor, ArrayLikeWrapperFactory? factory)
+    {
+        _declaredType = declaredType;
+        Factory = factory;
+
+        var isExplicitListContract = declaredType.IsInterface
+                                     && (factory is not null || typeof(IList).IsAssignableFrom(declaredType));
+        RuntimeTypeMayDecide = !declaredType.IsSealed
+                               && !declaredDescriptor.IsAddressedByKeyOnly
+                               && !isExplicitListContract;
+        _declaredIsClass = !declaredType.IsInterface && declaredType != typeof(object);
+        _declaredIsDictionary = declaredDescriptor.IsDictionary;
+
+        // a collection interface that is no list contract names a count-only view, the one a list by the generic
+        // contract alone would take; an enumerable has no view to take, a dictionary keeps its own
+        NonListTargetsMayDefer = RuntimeTypeMayDecide
+                                 && declaredType.IsInterface
+                                 && declaredDescriptor.IsArrayLike
+                                 && !declaredDescriptor.IsDictionary;
+    }
+
+    /// <summary>The array-like view factory for the exposed type, <see langword="null"/> for none.</summary>
+    internal ArrayLikeWrapperFactory? Factory { get; }
+
+    /// <summary>Whether a list target of another runtime type may be exposed otherwise than as the declared type.</summary>
+    internal bool RuntimeTypeMayDecide { get; }
+
+    /// <summary>
+    /// Whether a target that is no <see cref="IList"/> may decide too: it may be a list by the generic contract alone.
+    /// </summary>
+    internal bool NonListTargetsMayDefer { get; }
+
+    internal bool TryGetMemoized(Type runtimeType, out DeclaredTypeExposure exposure)
+    {
+        var last = _last;
+        if (last is not null && ReferenceEquals(last.RuntimeType, runtimeType))
+        {
+            exposure = last.Exposure;
+            return true;
+        }
+
+        exposure = default;
+        return false;
+    }
+
+    /// <summary>
+    /// Decides how a target of <paramref name="runtimeType"/>, described by <paramref name="runtimeDescriptor"/>, is
+    /// exposed under the declared type, and memoizes the answer.
+    /// </summary>
+    internal DeclaredTypeExposure Decide(Type runtimeType, TypeDescriptor runtimeDescriptor)
+    {
+        DeclaredTypeExposure exposure;
+        if (!_declaredType.IsAssignableFrom(runtimeType)
+            || (!typeof(IList).IsAssignableFrom(runtimeType) && !runtimeDescriptor.IsAddressedByKeyOnly))
+        {
+            // a host may name a type its target does not implement, and keeps the answer it had; and a target that
+            // is no list has no view to escape, unless it is a list of its entries by the generic contract alone
+            exposure = DeclaredTypeExposure.Declared;
+        }
+        else if (_declaredIsClass)
+        {
+            exposure = DeclaredTypeExposure.Runtime;
+        }
+        else if (!runtimeDescriptor.IsAddressedByKeyOnly)
+        {
+            exposure = DeclaredTypeExposure.Declared;
+        }
+        else
+        {
+            exposure = _declaredIsDictionary ? DeclaredTypeExposure.DeclaredWithoutListView : DeclaredTypeExposure.Runtime;
+        }
+
+        // a racy publication of an immutable pair: a lost update only costs the next crossing a decision
+        _last = new RuntimeTypeExposure(runtimeType, exposure);
+        return exposure;
+    }
+
+    private sealed class RuntimeTypeExposure(Type runtimeType, DeclaredTypeExposure exposure)
+    {
+        public readonly Type RuntimeType = runtimeType;
+        public readonly DeclaredTypeExposure Exposure = exposure;
+    }
 }
 
 internal sealed class ArrayWrapperFactory<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicFields)] T> : ArrayLikeWrapperFactory
@@ -148,9 +300,9 @@ internal abstract class ArrayLikeWrapper : ObjectWrapper
     /// <see href="https://tc39.es/ecma262/#sec-ordinaryhasproperty">OrdinaryHasProperty</see> is defined in terms
     /// of <c>[[GetOwnProperty]]</c> (#3423).
     /// <para>
-    /// A dictionary-shaped target (Newtonsoft's <c>JObject</c> is both <c>IDictionary&lt;string,_&gt;</c> and
-    /// <c>IList&lt;_&gt;</c>) answers a string key from its own keys, exactly as <see cref="HasProperty"/>
-    /// defers for it.
+    /// A dictionary-shaped target (a host type that is both <c>IDictionary&lt;string, T&gt;</c> and a list of its
+    /// values) answers a string key from its own keys, exactly as <see cref="HasProperty"/> defers for it. A list of
+    /// entries, such as Newtonsoft's <c>JObject</c>, never reaches a view at all (#4501).
     /// </para>
     /// <para>
     /// When the host's member filter rejects the indexer, <em>every</em> index-shaped key names an absent
@@ -228,8 +380,8 @@ internal abstract class ArrayLikeWrapper : ObjectWrapper
 
     public sealed override bool HasProperty(JsValue property)
     {
-        // dictionary-shaped targets (e.g. Newtonsoft's JObject: both IDictionary<string,_> and IList<_>)
-        // answer membership by key, not by index range
+        // dictionary-shaped targets (both IDictionary<string,_> and a list of its values) answer membership by
+        // key, not by index range
         if (_typeDescriptor.IsDictionary)
         {
             return base.HasProperty(property);
@@ -265,38 +417,7 @@ internal abstract class ArrayLikeWrapper : ObjectWrapper
 
         if (!CanWrite || !Extensible)
         {
-            if (property is JsString dictionaryKey
-                && _typeDescriptor.IsStringKeyedGenericDictionary
-                && _typeDescriptor.CanTestDictionaryKey)
-            {
-                var contains = _typeDescriptor.ContainsDictionaryKey(Target, dictionaryKey.ToString());
-                _engine.CheckAmortizedConstraintsAtHostBoundary();
-                if (contains)
-                {
-                    return false;
-                }
-
-                if (ArrayInstance.ParseArrayIndex(dictionaryKey.ToString()) != uint.MaxValue)
-                {
-                    return true;
-                }
-            }
-
-            if (!_typeDescriptor.IsDictionary)
-            {
-                var frozenKey = ClassifyElementKey(property, out var frozenIndex);
-                if (frozenKey == ElementKey.Position)
-                {
-                    return (uint) frozenIndex >= (uint) Length;
-                }
-
-                if (frozenKey == ElementKey.OutOfBand)
-                {
-                    return true;
-                }
-            }
-
-            return ProbeOwnPropertyChecked(property) == OwnPropertyProbe.Missing;
+            return DeleteWithoutChangingTheCollection(property);
         }
 
         var key = ClassifyElementKey(property, out var index);
@@ -334,6 +455,87 @@ internal abstract class ArrayLikeWrapper : ObjectWrapper
         }
 
         return base.Delete(property);
+    }
+
+    /// <summary>
+    /// <c>[[Delete]]</c> for a view that may not change its collection: writes are off, the collection is
+    /// read-only, or the view is non-extensible.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// What is refused here is the collection's contents: an element in range, and an entry a dictionary-shaped
+    /// target holds. An element's descriptor is non-configurable, so refusing it is OrdinaryDelete's own answer.
+    /// An entry is refused because writes are off or the target is read-only, or because the view is
+    /// non-extensible: the same deliberate divergence the element-write lane in <see cref="Set"/> makes, so that a
+    /// frozen view's contents stay fixed.
+    /// </para>
+    /// <para>
+    /// Every other key follows
+    /// <see href="https://tc39.es/ecma262/#sec-ordinarydelete">OrdinaryDelete</see>, as it does on a plain
+    /// <see cref="ObjectWrapper"/> and on a writable view: a property the script defined, a method's descriptor,
+    /// the <c>length</c> forwarder. OrdinaryDelete does not read extensibility, so a configurable one is removed
+    /// and a non-configurable one is refused (#4457). The removal goes through
+    /// <see cref="ObjectWrapper.RemoveOwnPropertyFromWrapper"/>, so this lane never calls the target's
+    /// <c>Remove</c>, even for a key the dictionary does not hold.
+    /// </para>
+    /// </remarks>
+    private bool DeleteWithoutChangingTheCollection(JsValue property)
+    {
+        if (!property.IsSymbol())
+        {
+            if (_typeDescriptor.IsDictionary)
+            {
+                if (property is not JsString dictionaryKey
+                    || !_typeDescriptor.IsStringKeyedGenericDictionary
+                    || !_typeDescriptor.CanTestDictionaryKey)
+                {
+                    // a key this view cannot test against the dictionary may be an entry: refuse whatever exists
+                    return ProbeOwnPropertyChecked(property) == OwnPropertyProbe.Missing;
+                }
+
+                var name = dictionaryKey.ToString();
+                var contains = _typeDescriptor.ContainsDictionaryKey(Target, name);
+                _engine.CheckAmortizedConstraintsAtHostBoundary();
+                if (contains)
+                {
+                    return false;
+                }
+
+                if (ArrayInstance.ParseArrayIndex(name) != uint.MaxValue)
+                {
+                    // the reflected indexer reports a descriptor for any index-shaped key, entry or not
+                    return true;
+                }
+            }
+            else
+            {
+                var key = ClassifyElementKey(property, out var index);
+                if (key == ElementKey.Position)
+                {
+                    return (uint) index >= (uint) Length;
+                }
+
+                if (key == ElementKey.OutOfBand)
+                {
+                    return true;
+                }
+            }
+        }
+
+        // https://tc39.es/ecma262/#sec-ordinarydelete
+        var descriptor = GetOwnProperty(property);
+        if (ReferenceEquals(descriptor, PropertyDescriptor.Undefined))
+        {
+            return true;
+        }
+
+        if (!descriptor.Configurable)
+        {
+            return false;
+        }
+
+        RemoveOwnPropertyFromWrapper(property);
+        return true;
     }
 
     public abstract object? GetAt(int index);
@@ -414,17 +616,18 @@ internal abstract class ArrayLikeWrapper : ObjectWrapper
     {
         // The length and fixed-size index lanes below never reach base.Set, which is where a crossing memo
         // is otherwise evicted per key. Dropping it here keeps that guarantee for the one target shape that
-        // can carry both a memo and these lanes — a dictionary-shaped array-like such as JObject, where a
-        // length write can invalidate arbitrary keys. Everywhere else the memo is already null.
+        // can carry both a memo and these lanes — a dictionary-shaped array-like, where a length write can
+        // invalidate arbitrary keys. Everywhere else the memo is already null.
         DropCrossingMemo();
 
-        if (ReferenceEquals(receiver, this) && CommonProperties.Length.Equals(property))
+        if (ReferenceEquals(receiver, this) && CommonProperties.Length.Equals(property) && !LengthTakenOver)
         {
             // A length write adds and removes elements — it is the element lane spelled by count rather than
             // by position — so a view whose indexer the host's member filter hides has nothing to grow or
             // truncate, and `list.length = 0` must not clear a collection whose elements script cannot see.
             // The "length" forwarder itself keeps answering: it is produced from Count, a member the filter
-            // decides about separately (#3558).
+            // decides about separately (#3558). A length the script took over is written by base.Set like any
+            // property of the wrapper's, and leaves the collection alone.
             if (!_elementsExposed || !CanWrite || !Extensible)
             {
                 return false;

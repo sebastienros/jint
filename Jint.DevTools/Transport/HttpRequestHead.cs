@@ -4,7 +4,7 @@ using System.Text;
 namespace Jint.DevTools.Transport;
 
 /// <summary>
-/// One HTTP/1.1 request head: the method, the path, and the few headers the upgrade needs.
+/// One HTTP/1.1 request head: the method, the path, and the few headers the upgrade and the request gate need.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -23,6 +23,21 @@ internal readonly record struct HttpRequestHead(string Method, string Path, stri
 {
     /// <summary>Whether this request asks to become a WebSocket.</summary>
     internal bool IsWebSocketUpgrade => UpgradeKey is not null;
+
+    /// <summary>Gets the <c>Host</c> header, or <see langword="null"/> when the request carried none.</summary>
+    internal string? Host { get; init; }
+
+    /// <summary>
+    /// Gets the <c>Origin</c> header, or <see langword="null"/> when the request carried none. An empty
+    /// header is <see cref="string.Empty"/>, not <see langword="null"/>: it was sent, and says nothing.
+    /// </summary>
+    internal string? Origin { get; init; }
+
+    /// <summary>
+    /// Gets whether <c>Host</c> or <c>Origin</c> appeared more than once, which the gate refuses rather than
+    /// guess which of the two a proxy and this server would each have read.
+    /// </summary>
+    internal bool HasRepeatedGateHeader { get; init; }
 
     /// <summary>
     /// Reads a request head from <paramref name="stream"/>, or answers <see langword="null"/> when the
@@ -77,6 +92,9 @@ internal readonly record struct HttpRequestHead(string Method, string Path, stri
 
         var upgrades = false;
         string? key = null;
+        string? host = null;
+        string? origin = null;
+        var repeated = false;
 
         for (var i = 1; i < lines.Length; i++)
         {
@@ -97,8 +115,23 @@ internal readonly record struct HttpRequestHead(string Method, string Path, stri
             {
                 key = value.ToString();
             }
+            else if (name.Equals("Host", StringComparison.OrdinalIgnoreCase))
+            {
+                repeated |= host is not null;
+                host = value.ToString();
+            }
+            else if (name.Equals("Origin", StringComparison.OrdinalIgnoreCase))
+            {
+                repeated |= origin is not null;
+                origin = value.ToString();
+            }
         }
 
-        return new HttpRequestHead(parts[0], parts[1], upgrades ? key : null);
+        return new HttpRequestHead(parts[0], parts[1], upgrades ? key : null)
+        {
+            Host = host,
+            Origin = origin,
+            HasRepeatedGateHeader = repeated,
+        };
     }
 }

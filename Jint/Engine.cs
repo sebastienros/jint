@@ -1348,8 +1348,9 @@ public sealed partial class Engine : IDisposable
     // long-lived engine does, and the reset is what bounds what that engine retains.
     internal const int HandlerTreeCacheCeiling = 2048;
 
-    // Scripts this engine has run global declaration instantiation for, so the definition cache
-    // above only engages on RE-evaluation (see GlobalDeclarationInstantiation).
+    // Scripts this engine has evaluated, so the definition cache above only engages on RE-evaluation
+    // (see GlobalDeclarationInstantiation). A script is added only after its hoisting walk succeeded,
+    // which is what lets the single-expression path in ScriptEvaluation skip the walk for a member.
     //
     // Bounded like the caches it gates. A membership marker looks free, but a HashSet holds its keys
     // strongly, so every distinct script an engine had ever run stayed reachable through this set -
@@ -1413,15 +1414,17 @@ public sealed partial class Engine : IDisposable
 
     // Per-engine cache of the interpreter handler built for a property key expression that has to be
     // evaluated — every computed key (`{ [k]: v }`, `class { [k]() {} }`, `({ [k]: v } = o)`) plus the
-    // literal keys of a destructuring pattern. Keyed on the stable AST node and engine-owned for the same
-    // lifetime reasons as _functionDefinitions above: a handler tree accumulates engine-affine per-node
-    // inline caches, so it must not be published to the AST's UserData and shared across engines.
+    // literal keys of a destructuring pattern — and for the defaults and member targets of a destructuring
+    // pattern that may suspend, which static code walks with no handler tree of its own to hang them on
+    // (DestructuringPatternAssignmentExpression.Resumable.cs). Keyed on the stable AST node and engine-owned
+    // for the same lifetime reasons as _functionDefinitions above: a handler tree accumulates engine-affine
+    // per-node inline caches, so it must not be published to the AST's UserData and shared across engines.
     //
     // Identity is what makes this correct, not merely cheaper. Everything a suspension parks for its
     // replay — LeftOperandSuspendData, AdditionChainSuspendData, the argument buffers — is keyed on the
     // handler instance that parked it, so a key expression rebuilt on every evaluation can never find its
     // own parked state. Building it afresh made `{ [f() + await g()]: 1 }` replay the whole key subtree
-    // and call f twice (issue #3142).
+    // and call f twice (issue #3142), and `[a = side() + await p] = []` call side twice (issue #4313).
     private Dictionary<Expression, JintExpression>? _propertyKeyExpressions;
 
     internal JintExpression GetOrBuildPropertyKeyExpression(Expression expression)
@@ -1460,6 +1463,9 @@ public sealed partial class Engine : IDisposable
 
         _functionDefinitions.Clear();
         _scriptStatementLists = null;
+
+        // the run-time folds hold their read sites; ending them lets those go with the trees
+        InvalidateRuntimeUndefinedFolds();
 
         // _evaluatedScripts is kept on purpose: it holds only ASTs, and it is what makes the next run of a
         // script cache its rebuilt tree straight away instead of going through the uncached first evaluation.
@@ -1792,9 +1798,7 @@ public sealed partial class Engine : IDisposable
     {
         var filter = TypeConverterTargetFilter.Create(converter, declaredTargetTypes);
         _typeConverterTargetFilter = filter;
-        _typeConverter = HostContractVerification.Enabled && filter is { IsRestricted: true }
-            ? new VerifyingClrTypeConverter(converter, filter, new DefaultTypeConverter(this))
-            : converter;
+        _typeConverter = HostInterop.Instance.WrapTypeConverter(this, converter, filter);
     }
 
     // cache of types used when resolving CLR type names
@@ -1812,11 +1816,16 @@ public sealed partial class Engine : IDisposable
     // per-object private-element storage ([[PrivateElements]]). Kept off ObjectInstance in a weak table
     // (keyed by the owning object) so the 8-byte reference doesn't bloat every object on the heap — only
     // instances of JS classes that declare #private members ever allocate an entry here.
-    internal ConditionalWeakTable<ObjectInstance, Dictionary<PrivateName, PrivateElement>>? _privateElementStore;
+    internal ConditionalWeakTable<ObjectInstance, PrivateElementHolder>? _privateElementStore;
 
     // WebIDL callback interfaces need the object's creation realm, including null-prototype objects and
     // revoked proxies. Keep secondary-realm records weakly, without another pointer on every JS object.
     internal ConditionalWeakTable<ObjectInstance, Realm>? _secondaryObjectRealms;
+
+    // The call stack a thrown object that is not an Error was given where it was thrown, carried to each later
+    // boundary it crosses (a new JavaScriptException per function body it leaves). Kept here, weakly keyed by the
+    // object, so the thrown object itself is never written to (issue #4430); an Error keeps it in [[ErrorData]].
+    internal ConditionalWeakTable<ObjectInstance, string>? _thrownObjectStacks;
 
     // bounded cache of most recently wrapped CLR objects, see Options.Interop.CacheRecentObjectWrappers
     internal RecentObjectWrapperCache? _recentObjectWrapperCache;
@@ -1901,7 +1910,7 @@ public sealed partial class Engine : IDisposable
     private Engine(Options? options, Action<Engine, Options>? configure)
     {
         Constraints = new ConstraintOperations(this);
-        TypeConverter = new DefaultTypeConverter(this);
+        TypeConverter = HostInterop.Instance.CreateTypeConverter(this);
 
         _executionContexts = new ExecutionContextStack(2);
 
@@ -2011,6 +2020,7 @@ public sealed partial class Engine : IDisposable
             && ReferenceEquals(_referenceResolver, NullPropagatingReferenceResolver.Instance);
 
         _maxRecursionDepth = Options.Constraints.EffectiveMaxRecursionDepth;
+        _hasMaxArraySize = Options.Constraints.MaxArraySize != uint.MaxValue;
 
         _operatorOverloadingAllowed = Options.Interop.AllowOperatorOverloading;
 
@@ -2021,6 +2031,7 @@ public sealed partial class Engine : IDisposable
         // converter here would have cost every engine with one the whole shared cache.
         _interopResolutionProfile = new InteropResolutionProfile(
             Options.Interop.AllowGetType,
+            Options.Interop.AllowSystemReflection,
             Options.Interop.ObjectWrapperReportedFieldBindingFlags,
             Options.Interop.ObjectWrapperReportedPropertyBindingFlags,
             Options.Interop.ObjectWrapperReportedMethodBindingFlags,
@@ -2217,6 +2228,98 @@ public sealed partial class Engine : IDisposable
     // identity alone cannot see a name added to a pinned env. Creates into fresh environments
     // never bump: a fresh environment cannot appear in a previously pinned chain.
     internal int _envBindingInjectionEpoch;
+
+    // Every `undefined` read folded at run time (JintIdentifierExpression.TryFoldUndefinedAtRunTime). Such a read
+    // validates nothing, exactly like one the static analysis folded, so this list is how a fold is undone: whatever
+    // may add a binding named `undefined` to an environment that already exists calls InvalidateRuntimeUndefinedFolds.
+    // Bounded, so a host evaluating fresh sources on one engine never grows it without limit.
+    private const int MaxRuntimeUndefinedFolds = 1024;
+    private List<JintIdentifierExpression>? _runtimeUndefinedFolds;
+
+    // Set for good by a debugger evaluation of a prepared script, whose code runs in whatever environment the
+    // debugger is stopped in and whose functions share one definition between those environments.
+    internal bool _runtimeUndefinedFoldsDisabled;
+
+    internal void RegisterRuntimeUndefinedFold(JintIdentifierExpression site)
+    {
+        var folds = _runtimeUndefinedFolds ??= new List<JintIdentifierExpression>();
+        if (folds.Count >= MaxRuntimeUndefinedFolds)
+        {
+            InvalidateRuntimeUndefinedFolds();
+        }
+
+        folds.Add(site);
+    }
+
+    /// <summary>
+    /// Undoes every run-time fold of <c>undefined</c>; each of those reads resolves in full next time and may fold
+    /// again. Called wherever a binding named <c>undefined</c> may have been added to an environment that already
+    /// exists, and wherever the engine lets go of the read sites (<see cref="DiscardInterpreterCaches"/>).
+    /// </summary>
+    internal void InvalidateRuntimeUndefinedFolds()
+    {
+        var folds = _runtimeUndefinedFolds;
+        if (folds is null || folds.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var site in folds)
+        {
+            site.DropRuntimeUndefinedFold();
+        }
+
+        folds.Clear();
+    }
+
+    internal void DisableRuntimeUndefinedFolds()
+    {
+        _runtimeUndefinedFoldsDisabled = true;
+        InvalidateRuntimeUndefinedFolds();
+    }
+
+    // Set, and never cleared, once a `return` has been put on a built-in iterator prototype or on an Object.prototype of
+    // this engine, or a built-in iterator prototype's [[Prototype]] has been changed. Until then every built-in
+    // iterator's chain - its kind's prototype, %Iterator.prototype%, Object.prototype - has no `return` to find, so
+    // closing an untouched iterator, and reading an array by index in place of its iterator, need no lookup: one load of
+    // this field answers it (sebastienros/jint#4406). IteratorPrototype.SetOwnProperty and SetPrototypeOf and
+    // ObjectPrototype's TrackChanges set it; every script route to a new descriptor on those prototypes passes through
+    // SetOwnProperty (see ObjectInstance.CreateDataProperty). Once it is set, IteratorPrototype's version-checked
+    // lookup answers instead. A host's DefineOwnPropertyUnchecked / DefineOwnDataPropertyUnchecked stores through the
+    // raw SetProperty and bypasses it, exactly as it bypasses ObjectPrototype's ArrayIndex tracking: a `return` a host
+    // writes that way onto Object.prototype or a built-in iterator prototype is not one closing a built-in iterator is
+    // guaranteed to find, and a host must not rely on it.
+    internal bool _builtinIteratorChainMayHaveReturn;
+
+    // Set, and never cleared, once anything has been defined on, assigned to or deleted from an %ArrayIteratorPrototype%
+    // of this engine. Until then every realm's still has its own built-in `next`, which a fresh array iterator inherits,
+    // so stepping one is the index walk and the spread and destructuring lanes may read an array by index: one load of
+    // this field answers it (ObjectInstance.HasOriginalIterator, sebastienros/jint#4418). ArrayIteratorPrototype's
+    // DefineOwnProperty and RemoveOwnProperty set it, and every script write reaches one of them. An assignment
+    // changes `next`'s value in place, which reaches DefineOwnProperty through [[Set]]; the member-write cache that
+    // stores into a writable data descriptor directly (JintMemberExpression.TryAssignFast) leaves that descriptor alone,
+    // because it carries PropertyDescriptor.WritesThroughDefineOwnProperty. A [[Prototype]] change needs no flag: the
+    // prototype's own `next` shadows whatever is above it, and only a delete, which sets this, removes it. Once it is set,
+    // ArrayPrototype.ArrayIteratorsStepNatively answers from what it validated. A host writing through the raw
+    // SetProperty (DefineOwnPropertyUnchecked) or a fetched descriptor's Value bypasses it, as it bypasses
+    // _builtinIteratorChainMayHaveReturn.
+    //
+    // The invariant three lanes that skip DefineOwnProperty rest on: an %ArrayIteratorPrototype% stays in built-in-shape
+    // mode until a DefineOwnProperty, a RemoveOwnProperty or a host's raw SetProperty takes it out. The first two set this
+    // field, and the third is the host caveat above; nothing in the engine writes to the prototype after initializing it.
+    // The dictionary-mode in-place stores of ObjectInstance.Set (its two-argument and three-argument fast paths) and the
+    // brand-new-key lane of ObjectInstance.CreateDataProperty all exclude a built-in-shape object, so by the time one of
+    // them can reach this prototype, this field is already set.
+    internal bool _arrayIteratorNextMayBeReplaced;
+
+    // Whether Options.Constraints.MaxArraySize is set (it is not uint.MaxValue), for the lists a run-time count lengthens:
+    // a spread, an array-like handed to apply/Reflect.apply/Reflect.construct, a script ownKeys trap's result, a bound
+    // function's arguments (sebastienros/jint#4505). Taken beside _maxRecursionDepth, after Options.Apply, and read only
+    // by code that runs script; the limit itself is read from the option behind it, on an engine that has one. A bool
+    // so that a default engine pays one byte test, and declared after the other flags so that it lands in the padding
+    // before the struct fields: an 8-byte snapshot moved every primitive field after it, the hot flags and counters
+    // among them, by 8 bytes.
+    internal readonly bool _hasMaxArraySize;
 
     /// <summary>
     /// The block-level function declarations of the sloppy direct or indirect eval whose body is
@@ -2813,17 +2916,32 @@ public sealed partial class Engine : IDisposable
         var parserOptions = preparedScript.ParserOptions;
         var parsingConstraints = _parsingConstraints.Combine(preparedScript.ParsingConstraints);
         var strict = _isStrict || script.Strict;
-        // The lambda captures the locals (script, parserOptions), never the `in` parameter.
-        return ExecuteWithConstraints(strict, () => ScriptEvaluation(
-            new ScriptRecord(
-                Realm,
-                script,
-                script.Location.SourceFile,
-                parsingConstraints,
-                parserOptions),
-            parserOptions,
-            in parsingConstraints));
+        // State travels in a struct to a static callback, so the entry allocates no closure.
+        return ExecuteWithConstraints(
+            strict,
+            default,
+            new ScriptEvaluationState(this, script, parserOptions, parsingConstraints),
+            static (_, state) =>
+            {
+                var constraints = state.ParsingConstraints;
+                return state.Engine.ScriptEvaluation(
+                    new ScriptRecord(
+                        state.Engine.Realm,
+                        state.Script,
+                        state.Script.Location.SourceFile,
+                        constraints,
+                        state.ParserOptions),
+                    state.ParserOptions,
+                    in constraints);
+            });
     }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
+    private readonly record struct ScriptEvaluationState(
+        Engine Engine,
+        Script Script,
+        ParserOptions ParserOptions,
+        ParsingConstraints ParsingConstraints);
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-runtime-semantics-scriptevaluation
@@ -2833,7 +2951,13 @@ public sealed partial class Engine : IDisposable
         ParserOptions parserOptions,
         in ParsingConstraints parsingConstraints)
     {
-        Debugger.OnBeforeEvaluate(scriptRecord.EcmaScriptCode);
+        // Reading Debugger creates the handler (and claims the engine) on first use. Only a host that already
+        // touched it can have subscribed to BeforeEvaluate; debug mode still creates it here, so its initial
+        // step depth is anchored at script entry.
+        if (_debugger is not null || _isDebugMode)
+        {
+            Debugger.OnBeforeEvaluate(scriptRecord.EcmaScriptCode);
+        }
 
         var globalEnv = Realm.GlobalEnv;
 
@@ -2857,7 +2981,26 @@ public sealed partial class Engine : IDisposable
         try
         {
             var script = scriptRecord.EcmaScriptCode;
-            var reEvaluation = GlobalDeclarationInstantiation(script, globalEnv);
+
+            // A script that is one expression (`a + b`, `isValid(x)`) declares nothing, so global declaration
+            // instantiation has nothing to do, and its completion value is the expression's.
+            var singleExpression = script.Body.Count == 1 && script.Body[0] is ExpressionStatement;
+            bool reEvaluation;
+            if (singleExpression)
+            {
+                // The hoisting walk is what enforces SyntaxNesting.MaxUnprobedDepth on a script that was not
+                // analysed when prepared, so it still runs on the first evaluation; an analysed script already had it.
+                if (script.UserData is not CachedHoistingScope && !_evaluatedScripts.Contains(script))
+                {
+                    _ = script.GetHoistingScope();
+                }
+
+                reEvaluation = MarkScriptEvaluated(script);
+            }
+            else
+            {
+                reEvaluation = GlobalDeclarationInstantiation(script, globalEnv);
+            }
 
             // On re-evaluation reuse this engine's cached top-level handler tree (and its warm
             // per-node inline caches) instead of rebuilding it; a first evaluation - the fresh-
@@ -2869,7 +3012,10 @@ public sealed partial class Engine : IDisposable
             Completion result;
             try
             {
-                result = list.Execute(_evaluationContext);
+                // The single expression runs its statement directly rather than through the list's loop.
+                result = singleExpression
+                    ? list.ExecuteOnlyStatement(_evaluationContext)
+                    : list.Execute(_evaluationContext);
             }
             catch
             {
@@ -2880,7 +3026,7 @@ public sealed partial class Engine : IDisposable
 
             if (result.Type == CompletionType.Throw)
             {
-                var ex = new JavaScriptException(result.GetValueOrDefault()).SetJavaScriptCallstack(this, result.Location);
+                var ex = Throw.ThrowCompletionException(this, result.GetValueOrDefault(), in result);
                 CallStack.TrimTo(callStackDepthOnEntry);
                 throw ex;
             }
@@ -3370,6 +3516,13 @@ public sealed partial class Engine : IDisposable
 
     internal void RunAvailableContinuations(bool allowTaskDrain = false)
     {
+        // Skipped only when the drain would provably do nothing: the host-call claim taken below guards the
+        // drain's work, and there is none. The engine's own entry points already hold a claim of their own.
+        if (IsContinuationDrainNoOp())
+        {
+            return;
+        }
+
         using var ownership = EnterHostCall();
         _eventLoop.RunAvailableContinuations(this, allowTaskDrain: allowTaskDrain);
     }
@@ -3933,15 +4086,16 @@ public sealed partial class Engine : IDisposable
 
         if (reference.IsPropertyReference)
         {
+            // Every arm below hands a rented reference back only once it has read all it needs from it. Step
+            // 3.c's ToPropertyKey can run script (a key's toString), that script rents references of its own,
+            // and a reference already back in the pool is the first one it is handed: the read would then take
+            // its key and its this value from whatever that script last did with it (sebastienros/jint#4756).
+            // A throw out of the conversion leaves this one to the collector, as any throw out of a callee does.
             var property = reference.ReferencedName;
-            if (returnReferenceToPool)
-            {
-                _referencePool.Return(reference);
-            }
 
             if (baseValue.IsNullOrUndefined())
             {
-                ThrowPropertyNotFound(property, baseValue);
+                ThrowPropertyNotFound(property, baseValue, returnReferenceToPool ? reference : null);
             }
 
             if (baseValue.IsObject())
@@ -3950,7 +4104,12 @@ public sealed partial class Engine : IDisposable
 
                 if (reference.IsPrivateReference)
                 {
-                    return baseObj.PrivateGet((PrivateName) reference.ReferencedName);
+                    if (returnReferenceToPool)
+                    {
+                        _referencePool.Return(reference);
+                    }
+
+                    return baseObj.PrivateGet((PrivateName) property);
                 }
 
                 // An object-base-watching resolver already evaluated the key above (the branch's guard is
@@ -3961,26 +4120,56 @@ public sealed partial class Engine : IDisposable
                     reference.EvaluateAndCachePropertyKey();
                 }
 
-                var v = baseObj.Get(reference.ReferencedName, reference.ThisValue);
-                return v;
+                var key = reference.ReferencedName;
+                var receiver = reference.ThisValue;
+                if (returnReferenceToPool)
+                {
+                    _referencePool.Return(reference);
+                }
+
+                return baseObj.Get(key, receiver);
             }
 
             // check if we are accessing a string, boxing operation can be costly to do index access
             // we have good chance to have fast path with integer or string indexer
             ObjectInstance? o = null;
-            if ((property._type & (InternalTypes.String | InternalTypes.Integer)) != InternalTypes.Empty
-                && baseValue is JsString s
-                && TryHandleStringValue(property, s, ref o, out var jsValue))
+            if ((property._type & (InternalTypes.String | InternalTypes.Integer)) != InternalTypes.Empty)
             {
-                return jsValue;
+                if (baseValue is JsString s && TryHandleStringValue(property, s, ref o, out var jsValue))
+                {
+                    if (returnReferenceToPool)
+                    {
+                        _referencePool.Return(reference);
+                    }
+
+                    return jsValue;
+                }
+            }
+            else if ((property._type & (InternalTypes.Number | InternalTypes.Symbol | InternalTypes.PrivateName)) == InternalTypes.Empty)
+            {
+                // Step 3.c for a primitive base, once and before any lookup. A number needs no conversion here:
+                // every lookup below reads it as the canonical string it stands for, and converting one is not
+                // observable. Anything else must be converted first — left to the lookups, an object key's
+                // toString ran once per link of the prototype chain, and a BigInt or object key never matched a
+                // string's own index or length (sebastienros/jint#4762). Cached in the reference, as for an object
+                // base, so a compound assignment's PutValue finds a property key and does not convert again.
+                reference.EvaluateAndCachePropertyKey();
+                property = reference.ReferencedName;
+            }
+
+            var thisValue = reference.ThisValue;
+            if (returnReferenceToPool)
+            {
+                _referencePool.Return(reference);
             }
 
             // Number / Boolean / BigInt primitives box to a wrapper that owns no properties, so the member
             // resolves entirely on the intrinsic prototype chain. Read straight from that prototype with the
-            // primitive as the receiver (reference.ThisValue) — identical to ToObject(base).Get(...) but with
-            // no wrapper allocated. Private references keep the boxing path so their "not declared" error and
-            // PrivateGet semantics are preserved.
-            if (o is null && !reference.IsPrivateReference)
+            // primitive as the receiver (thisValue) — identical to ToObject(base).Get(...) but with no wrapper
+            // allocated. Private references keep the boxing path so their "not declared" error and PrivateGet
+            // semantics are preserved.
+            var isPrivate = property.IsPrivateName();
+            if (o is null && !isPrivate)
             {
                 o = Runtime.TypeConverter.PrimitiveLookupPrototypeOrNull(Realm, baseValue);
             }
@@ -3990,12 +4179,12 @@ public sealed partial class Engine : IDisposable
                 o = Runtime.TypeConverter.ToObject(Realm, baseValue);
             }
 
-            if (reference.IsPrivateReference)
+            if (isPrivate)
             {
-                return o.PrivateGet((PrivateName) reference.ReferencedName);
+                return o.PrivateGet((PrivateName) property);
             }
 
-            return o.Get(property, reference.ThisValue);
+            return o.Get(property, thisValue);
         }
 
         var record = (Environment) baseValue;
@@ -4033,8 +4222,15 @@ public sealed partial class Engine : IDisposable
         return baseValue.IsObject() ? _resolverWatchesObjectBase : _resolverWatchesPrimitiveBase;
     }
 
-    private void ThrowPropertyNotFound(JsValue property, JsValue baseValue)
+    /// <summary>
+    /// Raises the TypeError a read from a null or undefined base owes, handing back the rented
+    /// <paramref name="rentedReference"/> first, if any; nothing here runs script.
+    /// </summary>
+    [DoesNotReturn]
+    private void ThrowPropertyNotFound(JsValue property, JsValue baseValue, Reference? rentedReference)
     {
+        _referencePool.Return(rentedReference);
+
         // The property may carry a custom toString that throws, so it goes through the safe renderer.
         // baseValue does not: the only caller guards this with baseValue.IsNullOrUndefined(), so it is
         // always JsUndefined or JsNull, whose ToString() is a constant. Interpolating it keeps the
@@ -4054,14 +4250,17 @@ public sealed partial class Engine : IDisposable
         if (property is JsNumber number && number.IsInteger())
         {
             var index = number.AsInteger();
-            if (index < 0 || index >= s.Length)
+            if ((uint) index < (uint) s.Length)
             {
-                jsValue = JsValue.Undefined;
+                jsValue = JsString.Create(s[index]);
                 return true;
             }
 
-            jsValue = JsString.Create(s[index]);
-            return true;
+            // Outside the string it is no own property (https://tc39.es/ecma262/#sec-stringgetownproperty), so
+            // the read goes on to the prototype like any other miss (sebastienros/jint#4759).
+            o = Realm.Intrinsics.String.PrototypeObject;
+            jsValue = JsValue.Undefined;
+            return false;
         }
 
         if (property is JsString { Length: > 0 } propertyString && char.IsLower(propertyString[0]))
@@ -4339,11 +4538,18 @@ public sealed partial class Engine : IDisposable
         var previousTryCatchDepth = _tryCatchDepth;
         _tryCatchDepth = 0;
         var completed = false;
+        ScriptPreparationException? tooDeep;
         try
         {
             var result = callback(source, state);
             completed = true;
             return result;
+        }
+        catch (ScriptPreparationException exception) when (SyntaxNesting.IsTooDeep(exception))
+        {
+            // Leaving the entry, a tree too deep for the stack is the host's failure, not a RangeError for a script
+            // that called the host: see SyntaxNesting. Thrown below, once this block has given the stack back.
+            tooDeep = exception;
         }
         finally
         {
@@ -4382,6 +4588,8 @@ public sealed partial class Engine : IDisposable
                 }
             }
         }
+
+        throw SyntaxNesting.RethrowForHost(tooDeep);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -4408,6 +4616,7 @@ public sealed partial class Engine : IDisposable
         var previousTryCatchDepth = _tryCatchDepth;
         _tryCatchDepth = 0;
         var completed = false;
+        ScriptPreparationException? tooDeep;
         try
         {
             memoryLimit.Check();
@@ -4415,6 +4624,12 @@ public sealed partial class Engine : IDisposable
             memoryLimit.Check();
             completed = true;
             return result;
+        }
+        catch (ScriptPreparationException exception) when (SyntaxNesting.IsTooDeep(exception))
+        {
+            // The same boundary as the constraint-only path above.
+            memoryLimit.Check();
+            tooDeep = exception;
         }
         catch (Exception exception) when (!ConstraintFailure.MustPropagate(exception))
         {
@@ -4454,6 +4669,8 @@ public sealed partial class Engine : IDisposable
                 }
             }
         }
+
+        throw SyntaxNesting.RethrowForHost(tooDeep);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -4668,17 +4885,29 @@ public sealed partial class Engine : IDisposable
         var hoistingScope = script.GetHoistingScope();
         var functionDeclarations = hoistingScope._functionDeclarations;
 
-        var functionToInitialize = new List<JintFunctionDefinition>();
-        var declaredFunctionNames = new HashSet<Key>();
-        var declaredVarNames = new List<Key>();
-
-        var realm = Realm;
-
         // The definition / statement-list caches pay only when the same script runs on this engine
         // again (the cached-Prepared<Script> embedding pattern); a first evaluation - fresh-engine-
         // per-run hosts never see a second one - takes plain construction so one-shot scripts stay
         // byte-identical to the uncached path.
         var reEvaluation = MarkScriptEvaluated(script);
+
+        // A script that declares nothing (`f(); g()`) has nothing to instantiate: skip the
+        // working collections below. Annex B block functions only bind in sloppy mode.
+        var varNames = script.GetVarNames(hoistingScope);
+        var lexNames = script.GetLexNames(hoistingScope);
+        if (functionDeclarations is null
+            && varNames.Count == 0
+            && lexNames.Count == 0
+            && (_isStrict || script.Strict || hoistingScope._annexBFunctionDeclarations is null))
+        {
+            return reEvaluation;
+        }
+
+        var functionToInitialize = new List<JintFunctionDefinition>();
+        var declaredFunctionNames = new HashSet<Key>();
+        var declaredVarNames = new List<Key>();
+
+        var realm = Realm;
 
         if (functionDeclarations != null)
         {
@@ -4700,7 +4929,6 @@ public sealed partial class Engine : IDisposable
             }
         }
 
-        var varNames = script.GetVarNames(hoistingScope);
         for (var j = 0; j < varNames.Count; j++)
         {
             var vn = varNames[j];
@@ -4722,7 +4950,6 @@ public sealed partial class Engine : IDisposable
         }
 
         PrivateEnvironment? privateEnv = null;
-        var lexNames = script.GetLexNames(hoistingScope);
         for (var i = 0; i < lexNames.Count; i++)
         {
             var declaration = lexNames[i];
@@ -4881,6 +5108,14 @@ public sealed partial class Engine : IDisposable
                 ao = CreateMappedArgumentsObject(function, parameterNames, argumentsList, env);
             }
 
+            if (configuration.ArgumentsMayOutliveCall)
+            {
+                // An arrow (or what a direct eval leaves behind) can read this binding after the call returns,
+                // which is too late for that read to keep the caller's argument array or the pooled object, so
+                // copy the values now and keep the object out of the pool.
+                ao.Materialize();
+            }
+
             if (strict)
             {
                 env.CreateImmutableBindingAndInitialize(KnownKeys.Arguments, strict: false, ao, DisposeHint.Normal);
@@ -5034,7 +5269,9 @@ public sealed partial class Engine : IDisposable
                     {
                         if (declaration.IsConstantDeclaration)
                         {
-                            dictionary.CreateImmutableBinding(bn, strict);
+                            // A const is a strict binding in sloppy code too: CreateImmutableBinding(dn, true)
+                            // (https://tc39.es/ecma262/#sec-functiondeclarationinstantiation).
+                            dictionary.CreateImmutableBinding(bn, strict: true);
                         }
                         else
                         {
@@ -5284,6 +5521,7 @@ public sealed partial class Engine : IDisposable
                     var bindingExists = varEnvRec.HasBinding(fn);
                     if (!bindingExists)
                     {
+                        NoteInjectedBinding(fn);
                         varEnvRec.CreateMutableBinding(fn, canBeDeleted: true);
                         varEnvRec.InitializeBinding(fn, fo, DisposeHint.Normal);
                     }
@@ -5308,6 +5546,7 @@ public sealed partial class Engine : IDisposable
                     var bindingExists = varEnvRec.HasBinding(vn);
                     if (!bindingExists)
                     {
+                        NoteInjectedBinding(vn);
                         varEnvRec.CreateMutableBinding(vn, canBeDeleted: true);
                         varEnvRec.InitializeBinding(vn, JsValue.Undefined, DisposeHint.Normal);
                     }
@@ -5341,6 +5580,7 @@ public sealed partial class Engine : IDisposable
                             var bindingExists = varEnvRec.HasBinding(fn);
                             if (!bindingExists)
                             {
+                                NoteInjectedBinding(fn);
                                 varEnvRec.CreateMutableBinding(fn, canBeDeleted: true);
                                 varEnvRec.InitializeBinding(fn, JsValue.Undefined, DisposeHint.Normal);
                             }
@@ -5348,6 +5588,18 @@ public sealed partial class Engine : IDisposable
                     }
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// A sloppy direct eval is about to add <paramref name="name"/> to the caller's variable environment, which
+    /// already exists; a read of <c>undefined</c> folded at run time beneath it would no longer see the global one.
+    /// </summary>
+    internal void NoteInjectedBinding(Key name)
+    {
+        if (name == KnownKeys.Undefined)
+        {
+            InvalidateRuntimeUndefinedFolds();
         }
     }
 
@@ -5421,18 +5673,19 @@ public sealed partial class Engine : IDisposable
     /// <seealso cref="Invoke(JsValue, object, object[])"/>
     public JsValue Call(JsValue callable, JsValue thisObject, JsCallArguments arguments)
     {
-        JsValue Callback()
+        return ExecuteWithConstraints(Options.Strict, default, new CallState(this, callable, thisObject, arguments), static (_, state) =>
         {
-            if (!callable.HasCall)
+            if (!state.Callable.HasCall)
             {
-                Throw.ArgumentException($"{callable.Type} is not callable");
+                Throw.ArgumentException($"{state.Callable.Type} is not callable");
             }
 
-            return Call((ICallable) callable, thisObject, arguments, null);
-        }
-
-        return ExecuteWithConstraints(Options.Strict, Callback);
+            return state.Engine.Call((ICallable) state.Callable, state.ThisObject, state.Arguments, null);
+        });
     }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
+    private readonly record struct CallState(Engine Engine, JsValue Callable, JsValue ThisObject, JsCallArguments Arguments);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal JsValue Call(ICallable callable, JsValue thisObject, JsCallArguments arguments, JintExpression? expression)
@@ -5693,6 +5946,7 @@ public sealed partial class Engine : IDisposable
         _recentObjectWrapperCache?.Clear();
         _recentObjectWrapperCache = null;
         _secondaryObjectRealms = null;
+        _thrownObjectStacks = null;
 
 #if NET8_0_OR_GREATER
         // A host CancellationToken bridged to an AbortSignal holds a registration that reaches this engine, and

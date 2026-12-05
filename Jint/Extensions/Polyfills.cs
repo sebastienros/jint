@@ -8,6 +8,40 @@ using System.Text;
 
 namespace Jint;
 
+#if !NET11_0_OR_GREATER
+internal static class Utf16
+{
+    internal static bool IsValid(ReadOnlySpan<char> value)
+        => IndexOfInvalidSubsequence(value) < 0;
+
+    internal static int IndexOfInvalidSubsequence(ReadOnlySpan<char> value)
+    {
+        if (!value.ContainsAnyInRange('\uD800', '\uDFFF'))
+        {
+            return -1;
+        }
+
+        for (var i = 0; i < value.Length; i++)
+        {
+            var ch = value[i];
+            if (!char.IsSurrogate(ch))
+            {
+                continue;
+            }
+
+            if (!char.IsHighSurrogate(ch) || i + 1 == value.Length || !char.IsLowSurrogate(value[i + 1]))
+            {
+                return i;
+            }
+
+            i++;
+        }
+
+        return -1;
+    }
+}
+#endif
+
 internal static class Polyfills
 {
 #if NETFRAMEWORK || NETSTANDARD2_0
@@ -211,6 +245,39 @@ internal static class Polyfills
         return -1;
     }
 #endif
+
+#if NETFRAMEWORK || NETSTANDARD
+    extension(BigInteger value)
+    {
+        // BigInteger.GetBitLength arrived in .NET 5. Like it, this counts the shortest two's complement
+        // representation without the sign bit, so a negative value counts the bits of ~value: -1 is 0, -2 is 1.
+        public long GetBitLength()
+        {
+            var magnitude = value.Sign < 0 ? -(value + BigInteger.One) : value;
+            if (magnitude.IsZero)
+            {
+                return 0;
+            }
+
+            var bytes = magnitude.ToByteArray();
+            var index = bytes.Length - 1;
+            while (index > 0 && bytes[index] == 0)
+            {
+                index--;
+            }
+
+            var bits = (long) index * 8;
+            int top = bytes[index];
+            while (top != 0)
+            {
+                bits++;
+                top >>= 1;
+            }
+
+            return bits;
+        }
+    }
+#endif
 }
 
 internal static class TypePolyfills
@@ -339,6 +406,18 @@ internal static class DoublePolyfills
     }
 }
 
+internal static class SinglePolyfills
+{
+    extension(float)
+    {
+#if NETFRAMEWORK || NETSTANDARD2_0
+        // float.IsFinite arrived with double.IsFinite, in .NET Core 3.0 / netstandard2.1.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public static bool IsFinite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
+#endif
+    }
+}
+
 internal static class BytePolyfills
 {
     extension(byte)
@@ -449,6 +528,21 @@ internal static class GCPolyfills
             }
 
             return getter();
+        }
+#endif
+
+#if !NET5_0_OR_GREATER
+        // GC.AllocateUninitializedArray arrived in .NET 5 and is in no netstandard. Skipping the zeroing is an
+        // optimization the caller cannot observe, so downlevel allocates an ordinary array; pinning is not an
+        // optimization, and an array allocated here cannot be pinned, so that request is refused.
+        public static T[] AllocateUninitializedArray<T>(int length, bool pinned = false)
+        {
+            if (pinned)
+            {
+                Jint.Runtime.Throw.PlatformNotSupportedException("Allocating a pinned array requires .NET 5 or later.");
+            }
+
+            return new T[length];
         }
 #endif
     }

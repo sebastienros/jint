@@ -44,6 +44,119 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
     /// </summary>
     private PropertyDictionary? _crossingMemo;
 
+    /// <summary>
+    /// Whether this wrapper lists a key of its own beside its target's keys. Each such property's descriptor carries
+    /// <see cref="PropertyDescriptor.ListedOnWrapper"/>, and a wrapper that has none pays this one test in
+    /// <see cref="GetOwnPropertyKeys"/>. Never cleared: a deleted property takes its descriptor, and so its mark, with
+    /// it.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Three things are marked:
+    /// <list type="bullet">
+    /// <item>A property the script creates: a key no CLR member, element, entry or projection answered for when it was
+    /// defined (<see cref="SetOwnProperty"/>).</item>
+    /// <item>A projection the script redefines through <c>[[DefineOwnProperty]]</c>, which may have made it
+    /// non-configurable, and <c>[[OwnPropertyKeys]]</c> must list every non-configurable own property
+    /// (<see cref="DefineOwnProperty"/>).</item>
+    /// <item>Every projection, once the wrapper is non-extensible, because <c>[[OwnPropertyKeys]]</c> must then list
+    /// exactly the own properties <c>[[GetOwnProperty]]</c> answers (<see cref="PreventExtensions"/>).</item>
+    /// </list>
+    /// The projections are what the wrapper makes itself and its target does not report: the <c>length</c> forwarder,
+    /// <c>toJSON</c>, <c>@@iterator</c>, <c>@@dispose</c> and <c>@@asyncDispose</c> (<see cref="IsProjection"/>).
+    /// An untouched projection of an extensible wrapper stays unmarked and unlisted, so what that wrapper lists does
+    /// not depend on which of them happened to be read.
+    /// </para>
+    /// <para>
+    /// The mark is needed because <c>_properties</c> holds those beside entries the wrapper stores itself and never
+    /// lists: the descriptor of every CLR member <see cref="GetOwnProperty(JsValue)"/> resolves, cached under
+    /// whatever name the script spelled, and the projections while they are untouched. Nothing else tells them apart:
+    /// a method and a script property are both plain <see cref="PropertyDescriptor"/>s. Asking the CLR side again at
+    /// enumeration time would answer a different question, about now rather than about the moment of creation, and
+    /// would get three cases wrong:
+    /// <list type="bullet">
+    /// <item>A projection the wrapper never rebuilds, if the script deleted it and then defined it again, is the
+    /// script's. Those are <c>@@dispose</c>, <c>@@asyncDispose</c>, and a <c>length</c> forwarder no member of that
+    /// name answers.</item>
+    /// <item>A host's <c>DefineOwnPropertyUnchecked</c> store is not the script's.</item>
+    /// <item>Under <c>PreferJsPrototypeMethods</c>, telling a callable from a getter on the prototype would mean running
+    /// the getter.</item>
+    /// </list>
+    /// </para>
+    /// <para>
+    /// A flag in padding and a bit on the descriptor, rather than a list, because every CLR object that crosses into
+    /// script gets a wrapper. A reference field would add 8 bytes to each, and a side table would cost each extended
+    /// wrapper a dependent handle and a list, which every instance of a JS class extending a CLR type is.
+    /// </para>
+    /// </remarks>
+    private bool _hasListedOwnKeys;
+
+    /// <summary>
+    /// Whether a <c>[[DefineOwnProperty]]</c> or a host <see cref="SetOwnProperty"/> has stored a property on this
+    /// wrapper. Such a property outranks the dictionary entry of the same key, so the lanes that read a
+    /// non-string-keyed dictionary by a number key have to ask <c>_properties</c> first - but only once something can
+    /// be there to find. Never cleared; in padding, as <see cref="_hasListedOwnKeys"/> is.
+    /// </summary>
+    private bool _storesDefinedProperties;
+
+    /// <summary>
+    /// Which projections the script has taken over, so that the lanes that would make one from the CLR side leave it
+    /// alone. <see cref="ProjectionTakeover.None"/> for nearly every wrapper, and read only on a <c>length</c> read or
+    /// write, and where a projection or a member would be made again.
+    /// </summary>
+    /// <remarks>
+    /// Without it a projection came back after the script took it over (sebastienros/jint#4528's follow-up). Two
+    /// lanes did that. The <c>length</c> read and write lanes of a collection answered from <c>Count</c> without
+    /// looking at the property the script stored, so <c>[[Get]]</c> disagreed with <c>[[GetOwnProperty]]</c>. And
+    /// <see cref="GetOwnProperty(JsValue)"/> made <c>@@iterator</c> again, and resolved <c>toJSON</c> or an array's
+    /// <c>Length</c> again, after the script deleted one from a non-extensible wrapper, which may not gain a property
+    /// (https://tc39.es/ecma262/#sec-invariants-of-the-essential-internal-methods). A reflected member, such as a
+    /// method, came back the same way (sebastienros/jint#4682). A byte in padding, as <see cref="_hasListedOwnKeys"/>
+    /// is, and for the same reason.
+    /// </remarks>
+    private ProjectionTakeover _projectionTakeover;
+
+    /// <summary>
+    /// The projections the script has taken over on one wrapper; see <see cref="_projectionTakeover"/>.
+    /// </summary>
+    [Flags]
+    private enum ProjectionTakeover : byte
+    {
+        None = 0,
+
+        /// <summary>
+        /// <c>length</c> is not the forwarder: the script redefined it, or deleted it from a non-extensible
+        /// wrapper. Reads and writes reach the property that is there, or the prototype, and never <c>Count</c>.
+        /// </summary>
+        Length = 1,
+
+        /// <summary>The <c>length</c> forwarder was deleted from a non-extensible wrapper.</summary>
+        LengthDeleted = 2,
+
+        /// <summary><c>toJSON</c> was deleted from a non-extensible wrapper.</summary>
+        ToJsonDeleted = 4,
+
+        /// <summary><c>@@iterator</c> was deleted from a non-extensible wrapper.</summary>
+        IteratorDeleted = 8,
+
+        /// <summary>
+        /// A member resolved from the CLR type, such as a method, was deleted from a non-extensible wrapper. Its name
+        /// is in <see cref="_membersDeletedWhileNonExtensible"/>.
+        /// </summary>
+        MemberDeleted = 16,
+    }
+
+    /// <summary>
+    /// The names of the members the script deleted from a wrapper once it was non-extensible, which
+    /// <see cref="GetOwnProperty(JsValue)"/> must therefore not resolve from the CLR type again.
+    /// </summary>
+    /// <remarks>
+    /// A table beside the wrappers rather than a field on each, because every CLR object that crosses into script gets
+    /// a wrapper and almost none is ever made non-extensible and then has a member deleted. Only a wrapper carrying
+    /// <see cref="ProjectionTakeover.MemberDeleted"/> has an entry, so no other wrapper ever looks it up.
+    /// </remarks>
+    private static readonly ConditionalWeakTable<ObjectWrapper, HashSet<string>> _membersDeletedWhileNonExtensible = new();
+
     internal ObjectWrapper(
         Engine engine,
         object obj,
@@ -156,24 +269,67 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
     /// <c>[DynamicallyAccessedMembers]</c> at all, and the optional <c>type</c> is a hint about which type
     /// to expose rather than a promise that its members survive.
     /// </remarks>
-    [RequiresUnreferencedCode("Members are resolved from target's runtime type by reflection and cannot be preserved by the trimmer from this signature; a removed one reads as undefined rather than as an error. Root the type, or project it through Engine.SetValue<T> / TypeReference.CreateTypeReference<T>, which annotate what they reflect over.")]
-    public static ObjectInstance Create(Engine engine, object target, Type? type = null)
+    [RequiresUnreferencedCode(CreateRequiresUnreferencedCodeMessage)]
+    public static ObjectInstance Create(Engine engine, object target, Type? type = null) =>
+        HostInterop.Instance.CreateObjectWrapper(engine, target, type);
+
+    // One message for the public entry point and every HostInterop member behind it, so the analyzer
+    // enforces the requirement along the whole chain instead of a suppression asserting it.
+    internal const string CreateRequiresUnreferencedCodeMessage = "Members are resolved from target's runtime type by reflection and cannot be preserved by the trimmer from this signature; a removed one reads as undefined rather than as an error. Root the type, or project it through Engine.SetValue<T> / TypeReference.CreateTypeReference<T>, which annotate what they reflect over.";
+
+    /// <summary>
+    /// The reflection body of <see cref="Create"/>, reached only through
+    /// <see cref="ReflectionHostInterop.CreateObjectWrapper"/>.
+    /// </summary>
+    [RequiresUnreferencedCode(CreateRequiresUnreferencedCodeMessage)]
+    internal static ObjectInstance CreateWithReflection(Engine engine, object target, Type? type)
     {
         if (target == null)
         {
             Throw.ArgumentNullException(nameof(target));
         }
 
-        // STJ integration
-        if (string.Equals(type?.FullName, "System.Text.Json.Nodes.JsonNode", StringComparison.Ordinal))
+        // A declared object names nothing about the target, and System.Text.Json's JsonNode nothing a JsonObject or a
+        // JsonArray is to script, so either is exposed as the runtime type - which GetClrType, and so the wrapper's
+        // ClrType, already says. Wrapping a List<int> typed object as object took the non-generic list view, whose
+        // writes handed the list a script value it refused.
+        if (type is null || type == typeof(object) || SystemTextJsonNodes.IsJsonNode(type))
         {
-            // we need to always expose the actual type instead of the type nodes provide
             type = target.GetType();
         }
 
-        type ??= target.GetType();
+        var resolution = ResolveExposure(type);
+        var listViewAllowed = true;
 
-        if (TryBuildArrayLikeWrapper(engine, target, type, out var wrapper))
+        // A declared type that is not an explicit list contract may not pick the view of a list whose runtime type
+        // is something else (#4524): a JObject typed JToken or JContainer is the keyed object it is as JObject, one
+        // typed IDictionary<string, JToken> keeps that exposure without a list view, and a JArray typed JToken is the
+        // list it is as JArray. ExposureResolution says which declared types may defer. One that cannot pays a flag
+        // test, and one crossing as its own type a reference comparison more. A target that is no IList is asked
+        // about only under a declared collection, whose view a generic-only entry list would otherwise take.
+        if (resolution.RuntimeTypeMayDecide)
+        {
+            var runtimeType = target.GetType();
+            if (!ReferenceEquals(runtimeType, type) && (target is IList || resolution.NonListTargetsMayDefer))
+            {
+                if (!resolution.TryGetMemoized(runtimeType, out var exposure))
+                {
+                    exposure = resolution.Decide(runtimeType, TypeDescriptor.Get(runtimeType));
+                }
+
+                if (exposure == DeclaredTypeExposure.Runtime)
+                {
+                    type = runtimeType;
+                    resolution = ResolveExposure(type);
+                }
+                else if (exposure == DeclaredTypeExposure.DeclaredWithoutListView)
+                {
+                    listViewAllowed = false;
+                }
+            }
+        }
+
+        if (listViewAllowed && TryBuildArrayLikeWrapper(engine, target, type, resolution.Factory, out var wrapper))
         {
             return wrapper;
         }
@@ -181,26 +337,35 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
         return new ObjectWrapper(engine, target, type);
     }
 
-    private static readonly ConcurrentDictionary<Type, ArrayLikeWrapperFactory?> _arrayLikeWrapperResolution = new();
+    private static readonly ConcurrentDictionary<Type, ExposureResolution> _exposureResolution = new();
 
-    private static bool TryBuildArrayLikeWrapper(
-        Engine engine,
-        object target,
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces | DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.PublicProperties)] Type type,
-        [NotNullWhen(true)] out ArrayLikeWrapper? result)
+    /// <summary>
+    /// What wrapping a target under <paramref name="type"/> needs resolved once: the array-like view factory, and
+    /// whether the target's runtime type may decide the exposure instead.
+    /// </summary>
+    /// <remarks>
+    /// Resolved once per exposed type: reflection (interface scan + generic instantiation + Activator) runs only on
+    /// the first sighting, every later wrapper creation is a dictionary read. Deliberately not GetOrAdd with a
+    /// lambda: a lambda parameter carries no [DynamicallyAccessedMembers], so <paramref name="type"/>'s annotation
+    /// is lost at the closure boundary and the interface scan inside reads as unannotated in every trimming build.
+    /// </remarks>
+    internal static ExposureResolution ResolveExposure(
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces | DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.PublicProperties)] Type type)
     {
-        result = null;
+        if (_exposureResolution.TryGetValue(type, out var resolution))
+        {
+            return resolution;
+        }
 
-        // resolved once per exposed type: reflection (interface scan + generic instantiation +
-        // Activator) runs only on the first sighting, every later wrapper creation is a single
-        // virtual call into the cached factory.
-        //
-        // Deliberately not GetOrAdd with a lambda: a lambda parameter carries no
-        // [DynamicallyAccessedMembers], so `type`'s annotation is lost at the closure boundary and the
-        // interface scan inside reads as unannotated in every trimming build. Resolving in this method
-        // keeps the annotated parameter in scope. A cached miss is stored as null and TryGetValue reports
-        // it, so a type that is not array-like is resolved once and not once per crossing.
-        if (!_arrayLikeWrapperResolution.TryGetValue(type, out var factory))
+        var descriptor = TypeDescriptor.Get(type);
+        ArrayLikeWrapperFactory? factory;
+        if (descriptor.IsAddressedByKeyOnly)
+        {
+            // a dictionary whose list holds its entries (JObject's JProperty nodes) is an object to script,
+            // not a view of that list: no factory is built, and the IList fallback below is not taken (#4501)
+            factory = NoArrayLikeViewFactory.Instance;
+        }
+        else
         {
             try
             {
@@ -213,11 +378,60 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
                 // or to a plain ObjectWrapper when the target is not even an IList
                 factory = null;
             }
-
-            // GetOrAdd's value overload rather than TryAdd, so that a race still hands every caller the
-            // same factory the dictionary holds - which is what the factory overload guaranteed.
-            factory = _arrayLikeWrapperResolution.GetOrAdd(type, factory);
         }
+
+        // GetOrAdd's value overload rather than TryAdd, so that a race still hands every caller the
+        // same resolution the dictionary holds - which is what the factory overload guaranteed.
+        return _exposureResolution.GetOrAdd(type, new ExposureResolution(type, descriptor, factory));
+    }
+
+    /// <summary>
+    /// Whether <paramref name="wrapper"/> is what wrapping its target under <paramref name="exposedType"/> builds,
+    /// although its <see cref="ClrType"/> is another type: the runtime type that exposure defers to (#4524).
+    /// </summary>
+    /// <remarks>
+    /// The identity caches match a wrapper to the type its target is crossing as, and for a deferring exposure that
+    /// is not the wrapper's own type. Asked only once a cached wrapper's type has already differed, so an ordinary
+    /// lookup never reaches it.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static bool IsDeferredExposureOf(ObjectWrapper wrapper, Type exposedType)
+    {
+        var runtimeType = wrapper.ClrType;
+        if (!ReferenceEquals(runtimeType, wrapper.Target.GetType()))
+        {
+            return false;
+        }
+
+        if (!_exposureResolution.TryGetValue(exposedType, out var resolution))
+        {
+            // JsonNode is never resolved: CreateWithReflection exposes every node as its runtime type
+            return SystemTextJsonNodes.IsJsonNode(exposedType);
+        }
+
+        if (!resolution.RuntimeTypeMayDecide
+            || (wrapper.Target is not IList && !resolution.NonListTargetsMayDefer))
+        {
+            return false;
+        }
+
+        if (!resolution.TryGetMemoized(runtimeType, out var exposure))
+        {
+            // the wrapper's own descriptor is the runtime type's, which is what Decide reads
+            exposure = resolution.Decide(runtimeType, wrapper._typeDescriptor);
+        }
+
+        return exposure == DeclaredTypeExposure.Runtime;
+    }
+
+    private static bool TryBuildArrayLikeWrapper(
+        Engine engine,
+        object target,
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces | DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.PublicProperties)] Type type,
+        ArrayLikeWrapperFactory? factory,
+        [NotNullWhen(true)] out ArrayLikeWrapper? result)
+    {
+        result = null;
 
         // IsInstanceOfType is what keeps the factory's cast honest. Every factory casts the target to the
         // contract the exposed type named - (T[]), (IList<T>), (IReadOnlyList<T>) - and until the exposed
@@ -227,6 +441,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
         // InvalidCastException out of a wrapper creation.
         if (factory is not null && type.IsInstanceOfType(target))
         {
+            // null from NoArrayLikeViewFactory, and the caller wraps the target as an ordinary object
             result = factory.Create(engine, target, type);
         }
         else if (target is IList list)
@@ -389,7 +604,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
     private static EnumerableSnapshotFactory ResolveEnumerableSnapshotFactory(
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)] Type type)
     {
-        // resolved out of the lambda for the reason TryBuildArrayLikeWrapper's is: an annotated Type does
+        // resolved out of the lambda for the reason ResolveExposure's is: an annotated Type does
         // not survive the closure boundary, so the interface scan below read as unannotated.
         if (_enumerableSnapshotResolution.TryGetValue(type, out var cached))
         {
@@ -426,7 +641,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
     public object Target { get; }
     public Type ClrType { get; }
 
-    internal override bool IsArrayLike => _typeDescriptor.IsArrayLike;
+    internal bool IsArrayLike => _typeDescriptor.IsArrayLike;
 
     /// <summary>
     /// Whether reading indices <c>0..length-1</c> off this wrapper produces the target's elements.
@@ -437,9 +652,11 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
     /// <see cref="IReadOnlyCollection{T}"/> are all count-and-enumerate contracts with no index in them:
     /// <see cref="Queue{T}"/>, <see cref="Stack{T}"/>, <see cref="LinkedList{T}"/> and
     /// <see cref="HashSet{T}"/> are every one of them array-like with no element at index 0. An indexed lane
-    /// must gate on this rather than on array-likeness (#3302).
+    /// must gate on this rather than on array-likeness (#3302). A list addressed by its keys alone, such as
+    /// Newtonsoft's <c>JObject</c>, has none either, although its target is an <see cref="IList"/> (#4501).
     /// </remarks>
-    internal virtual bool HasIndexedElements => (_typeDescriptor.IsIntegerIndexed || Target is IList) && IndexedElementsExposed;
+    internal virtual bool HasIndexedElements
+        => (_typeDescriptor.IsIntegerIndexed || (Target is IList && !_typeDescriptor.IsAddressedByKeyOnly)) && IndexedElementsExposed;
 
     /// <summary>
     /// Whether the host's <see cref="TypeResolver.MemberFilter"/> admits the indexer an indexed lane would
@@ -453,8 +670,41 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
     // A wrapper's Symbol.iterator is never the array iterator — it enumerates the CLR target — so the
     // index-reading fast path this enables (array destructuring) is indistinguishable from running that
     // iterator only where index reads reproduce what enumeration yields. For a countable but non-indexable
-    // collection they do not: [...queue] yields the elements while every index reads undefined.
-    internal override bool HasOriginalIterator => IsArrayLike && HasIndexedElements;
+    // collection they do not: [...queue] yields the elements while every index reads undefined. Nor do they
+    // once %ArrayIteratorPrototype%.next is replaced: the iterator inherits it, so every other lane over the
+    // wrapper calls the replacement (sebastienros/jint#4418). Until a script touches one, that is one byte test. Nor
+    // once a script has given the wrapper a Symbol.iterator of its own, which GetIterator reads and calls
+    // (sebastienros/jint#4427); until anything has stored a symbol on the wrapper, that is one null test. It reads
+    // no @@iterator, so it hands the caller's GetIterator nothing.
+    internal override bool HasOriginalIterator(out JsValue? iteratorMethod)
+    {
+        iteratorMethod = null;
+        return IsArrayLike
+               && HasIndexedElements
+               && (_symbols is null || OwnIteratorIsMaterialized())
+               && (!_engine._arrayIteratorNextMayBeReplaced || _engine.Realm.Intrinsics.Array.PrototypeObject.ArrayIteratorsStepNatively());
+    }
+
+    /// <summary>
+    /// Whether the <c>@@iterator</c> GetIterator (https://tc39.es/ecma262/#sec-getiterator) would read off this wrapper
+    /// is the one <see cref="GetOwnProperty(JsValue)"/> materializes: none is stored, so the read would materialize it,
+    /// or a data property holds a function over <see cref="Iterator"/>, which enumerates whatever wrapper it is called
+    /// on. An accessor answers false without being run, so its getter runs once, in the caller's GetIterator
+    /// (sebastienros/jint#4427).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool OwnIteratorIsMaterialized()
+    {
+        if (!_symbols!.TryGetValue(GlobalSymbolRegistry.Iterator, out var descriptor))
+        {
+            // unless it was deleted from a non-extensible wrapper, when the read reaches the prototype instead
+            return (_projectionTakeover & ProjectionTakeover.IteratorDeleted) == ProjectionTakeover.None;
+        }
+
+        return !descriptor.IsAccessorDescriptor()
+               && descriptor.Value is ClrFunction function
+               && ReferenceEquals(function._func, _iteratorFunction);
+    }
 
     internal override bool IsIntegerIndexedArray => _typeDescriptor.IsIntegerIndexed;
 
@@ -510,8 +760,8 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
             return ElementKey.Position;
         }
 
-        // a symbol names no position, and a dictionary-shaped target (e.g. Newtonsoft's JObject: both
-        // IDictionary<string,_> and IList<_>) answers a string key from its own keys rather than by index
+        // a symbol names no position, and a dictionary-shaped target (both IDictionary<string,_> and a list of
+        // its values) answers a string key from its own keys rather than by index
         if (property is not JsString jsString || _typeDescriptor.IsDictionary)
         {
             return ElementKey.None;
@@ -711,7 +961,10 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
                 // CanPut logic
                 if (!accessor.Writable || !_engine.Options.Interop.AllowWrite)
                 {
-                    return false;
+                    // a name the dictionary cannot hold as a key resolves to an indexer that writes nothing
+                    return accessor is IndexerAccessor { KeyCannotBeAnEntry: true }
+                           && _engine.Options.Interop.AllowWrite
+                           && SetKeyTheDictionaryCannotHold(property, member, value, receiver);
                 }
 
                 if (!Extensible)
@@ -720,8 +973,8 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
                     return false;
                 }
 
-                accessor.SetValue(_engine, Target, member, value);
-                return true;
+                // false when a dictionary refused the entry as read-only
+                return accessor.SetValue(_engine, Target, member, value);
             }
         }
         else if (property is JsSymbol jsSymbol)
@@ -734,7 +987,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
 
             return false;
         }
-        else if (ReferenceEquals(receiver, this) && _typeDescriptor.IsNonStringKeyedGenericDictionary)
+        else if (ReferenceEquals(receiver, this) && _typeDescriptor.IsNonStringKeyedGenericDictionary && !StoresDefinedProperty(property))
         {
             // non-string-keyed CLR generic dictionary (e.g. Dictionary<TestModel, string>).
             // Matches the receiver gate in Get: when [[Set]] arrives via Proxy/Reflect.set with a
@@ -767,6 +1020,36 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
         }
 
         return SetSlow(property, value);
+    }
+
+    /// <summary>
+    /// [[Set]] under <see cref="Options.InteropOptions.AllowWrite"/> for a name a non-string-keyed dictionary
+    /// cannot hold as a key, such as <c>"expando"</c> on a <c>Dictionary&lt;int, string&gt;</c> (#4518). It
+    /// cannot be an entry, so it is what a name the CLR type has no member for is on any wrapper: a property of
+    /// the wrapper itself, through the ordinary algorithm
+    /// (https://tc39.es/ecma262/#sec-ordinarysetwithowndescriptor). That is also what a symbol key is on the same
+    /// wrapper, and what the name is on a dictionary that implements only the generic contract.
+    /// </summary>
+    /// <remarks>
+    /// Two things differ from the <see cref="ConstantValueAccessor.NullAccessor"/> lane in <see cref="Set"/>.
+    /// It is reached only under <c>AllowWrite</c>, so without it the write stays refused, as every write to a
+    /// string-keyed dictionary is. And <see cref="Options.InteropOptions.ThrowOnUnresolvedMember"/> raises
+    /// nothing, as it raises nothing for the same name's read on a dictionary.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool SetKeyTheDictionaryCannotHold(JsValue property, string member, JsValue value, JsValue receiver)
+    {
+        // The writable-filtered resolution passes over a CLR member that cannot be written and lands on the
+        // indexer, so ask again without the requirement, as the NullAccessor lane does: a member answering
+        // the name (Count) refuses the write like a non-writable property would.
+        var answering = ResolveMemberAccessor(member, MemberResolutionRequirement.None);
+        if (answering is not IndexerAccessor { KeyCannotBeAnEntry: true }
+            && !ReferenceEquals(answering, ConstantValueAccessor.NullAccessor))
+        {
+            return false;
+        }
+
+        return base.Set(property, value, receiver);
     }
 
     /// <summary>
@@ -812,6 +1095,13 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
         }
 
         var ownDesc = GetOwnProperty(property);
+        if (ownDesc is ReflectionDescriptor reflected)
+        {
+            // a read stores an indexer's descriptor here, and the dictionary behind it may refuse the write as
+            // read-only, which the Value setter below cannot report (#4518)
+            return reflected.TrySetValue(value);
+        }
+
         ownDesc.Value = value;
         return true;
     }
@@ -821,8 +1111,9 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
         // whatever this defines lands in _properties, which is consulted ahead of the dictionary lane from
         // here on, so the memo must not answer for it any more
         DropCrossingMemo();
+        _storesDefinedProperties = true;
 
-        if (_typeDescriptor.IsStringKeyedGenericDictionary && property.IsString() && !TryGetProperty(property, out _))
+        if (_typeDescriptor.IsGenericDictionary && property.IsString() && !TryGetProperty(property, out _))
         {
             // For dictionary-backed objects, GetOwnProperty returns fresh descriptors that are not stored
             // in _properties. ValidateAndApplyPropertyDescriptor mutates descriptors in-place, so mutations
@@ -834,7 +1125,293 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
             }
         }
 
-        return base.DefineOwnProperty(property, desc);
+        if (!base.DefineOwnProperty(property, desc))
+        {
+            return false;
+        }
+
+        ListIfProjection(property);
+        return true;
+    }
+
+    /// <summary>
+    /// Makes the wrapper non-extensible, after which it lists every property it projects among its own keys, and a
+    /// collection view or a dictionary lists its members as well.
+    /// </summary>
+    /// <remarks>
+    /// The projections are the <c>length</c> forwarder of a collection, <c>toJSON</c>, <c>Symbol.iterator</c>,
+    /// <c>Symbol.dispose</c> and <c>Symbol.asyncDispose</c>. An extensible wrapper lists one only after the script
+    /// redefines it, and an extensible view or dictionary lists only its contents, so <c>Object.freeze</c>,
+    /// <c>Object.seal</c>, <c>Object.isFrozen</c> and <c>Object.isSealed</c> reach all of them.
+    /// </remarks>
+    public override bool PreventExtensions()
+    {
+        // https://tc39.es/ecma262/#sec-ordinarypreventextensions. A non-extensible object's [[OwnPropertyKeys]] must
+        // list exactly the own properties its [[GetOwnProperty]] answers
+        // (https://tc39.es/ecma262/#sec-invariants-of-the-essential-internal-methods), and SetIntegrityLevel and
+        // TestIntegrityLevel read that list right after this returns. The lazy projections are made here, once, while
+        // the wrapper is still the extensible one they belong to; a later call only marks what is stored, so it never
+        // brings back a projection the script deleted from a non-extensible wrapper.
+        var wasExtensible = Extensible;
+        if (!base.PreventExtensions())
+        {
+            return false;
+        }
+
+        ListEveryProjection(materialize: wasExtensible);
+        if (KeysAreContents)
+        {
+            // the members join the keys in GetOwnPropertyKeysWithListedOwnKeys
+            _hasListedOwnKeys = true;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Whether the target's own keys are its contents rather than its members: a dictionary's entries, or a
+    /// collection view's positions. A member of such a wrapper is non-enumerable, and is listed among its keys only
+    /// once the wrapper is non-extensible.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="ArrayLikeWrapper"/> is the only type deriving from this one, which is what lets the exact type test
+    /// stand for it: the JIT folds it to one method-table comparison.
+    /// </remarks>
+    private bool KeysAreContents => _typeDescriptor.IsDictionary || GetType() != typeof(ObjectWrapper);
+
+    /// <summary>
+    /// Whether <paramref name="property"/> names a property this wrapper projects itself, which its target does not
+    /// report: the <c>length</c> forwarder, <c>toJSON</c>, <c>@@iterator</c>, <c>@@dispose</c> or
+    /// <c>@@asyncDispose</c>.
+    /// </summary>
+    private bool IsProjection(JsValue property)
+    {
+        if (property is JsSymbol)
+        {
+            return (property == GlobalSymbolRegistry.Iterator && _typeDescriptor.Iterable)
+                   || (property == GlobalSymbolRegistry.Dispose && _typeDescriptor.IsDisposable)
+                   || (property == GlobalSymbolRegistry.AsyncDispose && _typeDescriptor.IsAsyncDisposable);
+        }
+
+        return property is JsString name
+               && ((_typeDescriptor.LengthProperty is not null && CommonProperties.Length.Equals(name))
+                   || (_typeDescriptor.ToJsonMethod is not null && string.Equals(name.ToString(), "toJSON", StringComparison.Ordinal)));
+    }
+
+    /// <summary>
+    /// Lists the projection <paramref name="property"/> names, if it is one, after a <c>[[DefineOwnProperty]]</c> that
+    /// succeeded on it. Out of line: <see cref="DefineOwnProperty"/> calls it for every key it defines, and only a
+    /// projection's name gets past the first test.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void ListIfProjection(JsValue property)
+    {
+        if (!IsProjection(property))
+        {
+            return;
+        }
+
+        if (TryGetProperty(property, out var stored))
+        {
+            if (CommonProperties.Length.Equals(property) && !IsLengthForwarder(stored))
+            {
+                // Of the projections only length has lanes that answer without asking what is stored: toJSON is read
+                // like any member, and the symbols are only ever read from the store. A define that leaves the
+                // forwarder's getter in place, which is what Object.freeze and Object.seal do, keeps those lanes:
+                // the getter answers what they do.
+                _projectionTakeover |= ProjectionTakeover.Length;
+            }
+
+            ListAsOwnKey(stored);
+        }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="descriptor"/> is an accessor over the <c>length</c> forwarder's getter, which answers
+    /// the count of whatever wrapper it is called on.
+    /// </summary>
+    private static bool IsLengthForwarder(PropertyDescriptor descriptor)
+        => descriptor.IsAccessorDescriptor()
+           && descriptor.Get is ClrFunction getter
+           && ReferenceEquals(getter._func, _lengthFunction);
+
+    /// <summary>
+    /// The bit recording that <paramref name="property"/>, a projection this wrapper makes again on a read, was
+    /// deleted from it; <see cref="ProjectionTakeover.None"/> for anything else.
+    /// </summary>
+    private ProjectionTakeover DeletedProjectionBit(JsValue property)
+    {
+        if (property is JsSymbol)
+        {
+            return property == GlobalSymbolRegistry.Iterator && _typeDescriptor.Iterable
+                ? ProjectionTakeover.IteratorDeleted
+                : ProjectionTakeover.None;
+        }
+
+        if (property is not JsString name)
+        {
+            return ProjectionTakeover.None;
+        }
+
+        if (_typeDescriptor.LengthProperty is not null && CommonProperties.Length.Equals(name))
+        {
+            return ProjectionTakeover.LengthDeleted;
+        }
+
+        return _typeDescriptor.ToJsonMethod is not null && string.Equals(name.ToString(), "toJSON", StringComparison.Ordinal)
+            ? ProjectionTakeover.ToJsonDeleted
+            : ProjectionTakeover.None;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="property"/> names a projection or a member the script deleted from this wrapper once it
+    /// was non-extensible, which <see cref="GetOwnProperty(JsValue)"/> must therefore not make or resolve again.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool WasDeletedWhileNonExtensible(JsValue property)
+    {
+        var bit = DeletedProjectionBit(property);
+        if (bit != ProjectionTakeover.None)
+        {
+            return (_projectionTakeover & bit) != ProjectionTakeover.None;
+        }
+
+        return (_projectionTakeover & ProjectionTakeover.MemberDeleted) != ProjectionTakeover.None
+               && property is JsString name
+               && _membersDeletedWhileNonExtensible.TryGetValue(this, out var names)
+               && names.Contains(name.ToString());
+    }
+
+    /// <summary>
+    /// Records what removing <paramref name="property"/> from the wrapper did to its projections and members. Called
+    /// once the removal happened, by every lane that removes.
+    /// </summary>
+    /// <remarks>
+    /// An extensible wrapper makes a deleted projection again on the next read, as it always has, and a deleted
+    /// <c>length</c> reads the count again; a deleted member is resolved from the CLR type again. A non-extensible one
+    /// may not gain a property (https://tc39.es/ecma262/#sec-invariants-of-the-essential-internal-methods), so it
+    /// remembers which projection or member is gone, and a read reaches the prototype from then on. Nothing can define
+    /// the name again on it, so the record is never cleared.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void NoteRemoved(JsValue property)
+    {
+        var bit = DeletedProjectionBit(property);
+        if (bit == ProjectionTakeover.None)
+        {
+            if (!Extensible && property is JsString name)
+            {
+                NoteMemberRemoved(name.ToString());
+            }
+
+            return;
+        }
+
+        if (Extensible)
+        {
+            if (bit == ProjectionTakeover.LengthDeleted)
+            {
+                _projectionTakeover &= ~ProjectionTakeover.Length;
+            }
+
+            return;
+        }
+
+        _projectionTakeover |= bit;
+        if (bit == ProjectionTakeover.LengthDeleted)
+        {
+            _projectionTakeover |= ProjectionTakeover.Length;
+        }
+
+        // a plain wrapper's target reports a toJSON method among its keys, which the listed lane leaves out from now
+        // on; every projection of a non-extensible wrapper is listed already, so this is normally set
+        _hasListedOwnKeys = true;
+    }
+
+    /// <summary>
+    /// Records that <paramref name="member"/> was removed from this non-extensible wrapper, when the name is one
+    /// <see cref="GetOwnProperty(JsValue)"/> would otherwise resolve from the CLR type again: a method, the only kind
+    /// of member reported configurable, or a member the script had redefined.
+    /// </summary>
+    /// <remarks>
+    /// A name the CLR type has no member for needs no record, nothing being there to resolve, and neither does an
+    /// indexer's: what it answers for is an entry or an element, which the removal took from the target itself, or
+    /// which the host may add back to it.
+    /// </remarks>
+    private void NoteMemberRemoved(string member)
+    {
+        var accessor = ResolveMemberAccessor(member, MemberResolutionRequirement.None);
+        if (ReferenceEquals(accessor, ConstantValueAccessor.NullAccessor) || accessor is IndexerAccessor)
+        {
+            return;
+        }
+
+        _membersDeletedWhileNonExtensible.GetValue(this, static _ => new HashSet<string>(StringComparer.Ordinal)).Add(member);
+        _projectionTakeover |= ProjectionTakeover.MemberDeleted;
+
+        // a plain wrapper's target reports the member among its keys, which the listed lane leaves out from now on
+        _hasListedOwnKeys = true;
+    }
+
+    /// <summary>
+    /// Lists every projection this wrapper stores, first making the lazy ones (the <c>length</c> forwarder and
+    /// <c>@@iterator</c>) when <paramref name="materialize"/> says the wrapper has only now stopped being extensible.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void ListEveryProjection(bool materialize)
+    {
+        if (materialize)
+        {
+            if (_lengthPropertyPending)
+            {
+                MaterializeLengthProperty();
+            }
+
+            if (_typeDescriptor.Iterable && !TryGetProperty(GlobalSymbolRegistry.Iterator, out _))
+            {
+                // the read materializes it, as it would have on any later read
+                GetOwnProperty(GlobalSymbolRegistry.Iterator);
+            }
+        }
+
+        if (_typeDescriptor.LengthProperty is not null)
+        {
+            ListIfStored(CommonProperties.Length);
+        }
+
+        if (_typeDescriptor.ToJsonMethod is not null)
+        {
+            ListIfStored(JsString.Create("toJSON"));
+        }
+
+        if (_typeDescriptor.Iterable)
+        {
+            ListIfStored(GlobalSymbolRegistry.Iterator);
+        }
+
+        if (_typeDescriptor.IsDisposable)
+        {
+            ListIfStored(GlobalSymbolRegistry.Dispose);
+        }
+
+        if (_typeDescriptor.IsAsyncDisposable)
+        {
+            ListIfStored(GlobalSymbolRegistry.AsyncDispose);
+        }
+    }
+
+    private void ListIfStored(JsValue property)
+    {
+        if (TryGetProperty(property, out var stored))
+        {
+            ListAsOwnKey(stored);
+        }
+    }
+
+    private void ListAsOwnKey(PropertyDescriptor descriptor)
+    {
+        descriptor._flags |= PropertyDescriptor.ListedOnWrapper;
+        _hasListedOwnKeys = true;
     }
 
     public override object ToObject() => Target;
@@ -843,10 +1420,143 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
     {
         // same reason as DefineOwnProperty: a descriptor in _properties outranks the memo from now on
         DropCrossingMemo();
+        _storesDefinedProperties = true;
+
+        // ValidateAndApplyPropertyDescriptor stores through here for two things: a property GetOwnProperty did not
+        // answer, which it is creating, and one it did, which a redefinition replaces (data to accessor and back, or an
+        // accessor given a new get or set, which arrives as a copy). Only the first is a key of the script's own, so
+        // only a creation is marked here. A replacement keeps whatever the entry it replaces was: the script's stays the
+        // script's, because the copy constructors carry the attributes and nothing else; a listed projection stays
+        // listed; and a CLR member, element or entry stays the wrapper's. Each of those is stored before anything can
+        // redefine it: GetOwnProperty caches a member it resolves, DefineOwnProperty stores a dictionary entry first,
+        // and a projection is stored when it is made, all through SetProperty, which never reaches here. A projection
+        // the script redefines is listed by DefineOwnProperty once the redefinition succeeds, whichever way it was
+        // applied: in place, or through a replacement stored here.
+        if (TryGetProperty(property, out var current))
+        {
+            desc._flags |= current._flags & PropertyDescriptor.ListedOnWrapper;
+        }
+        else
+        {
+            desc._flags |= PropertyDescriptor.ListedOnWrapper;
+            _hasListedOwnKeys = true;
+        }
+
         base.SetOwnProperty(property, desc);
     }
 
-    public override void RemoveOwnProperty(JsValue property)
+    /// <summary>
+    /// Deletes the property as an ordinary object does, and refuses an entry the wrapped dictionary will not remove.
+    /// </summary>
+    public override bool Delete(JsValue property)
+    {
+        // https://tc39.es/ecma262/#sec-ordinarydelete, except that an entry a read-only dictionary refuses to
+        // remove is refused rather than reported deleted
+        var descriptor = GetOwnProperty(property);
+        if (ReferenceEquals(descriptor, PropertyDescriptor.Undefined))
+        {
+            return true;
+        }
+
+        // ObjectInstance.Delete calls RemoveOwnProperty virtually. This calls its body directly, which skips
+        // nothing because RemoveOwnProperty is sealed here, and the body can report a refusal.
+        return descriptor.Configurable && RemoveOwnPropertyUnlessRefused(property);
+    }
+
+    /// <summary>
+    /// Removes the property, and under <see cref="Options.InteropOptions.AllowWrite"/> the dictionary entry it
+    /// names. Nothing is removed when the dictionary holds the entry and refuses to remove it.
+    /// </summary>
+    /// <remarks>
+    /// Sealed so that <see cref="Delete"/> may call the body directly: no subclass outside the assembly can
+    /// exist, the constructor being internal, and none inside it overrides this.
+    /// </remarks>
+    public sealed override void RemoveOwnProperty(JsValue property) => RemoveOwnPropertyUnlessRefused(property);
+
+    /// <summary>
+    /// <see cref="RemoveOwnProperty"/>, answering <see langword="false"/>, with nothing removed, when the
+    /// dictionary holds the entry and refuses to remove it.
+    /// </summary>
+    private bool RemoveOwnPropertyUnlessRefused(JsValue property)
+    {
+        ForgetResolvedProperty(property);
+
+        if (_engine.Options.Interop.AllowWrite)
+        {
+            if (property is JsString jsString && _typeDescriptor.IsStringKeyedGenericDictionary)
+            {
+                if (!RemoveEntryUnlessRefused(jsString.ToString()))
+                {
+                    return false;
+                }
+            }
+            else if (property is JsString name && _typeDescriptor.IsNonStringKeyedGenericDictionary)
+            {
+                // "5" on a Dictionary<int, T> names the entry GetOwnProperty describes, so it is the entry that goes
+                if (TryGetEntryKey(ResolveMemberAccessor(name.ToString(), MemberResolutionRequirement.None), out var entryKey)
+                    && !RemoveEntryUnlessRefused(entryKey))
+                {
+                    return false;
+                }
+            }
+            else if (!property.IsString()
+                && !property.IsSymbol()
+                && _typeDescriptor.IsNonStringKeyedGenericDictionary
+                && TryConvertJsValueToDictionaryKey(property, _typeDescriptor.GenericDictionaryKeyType!, out var clrKey)
+                && !RemoveEntryUnlessRefused(clrKey!))
+            {
+                return false;
+            }
+        }
+
+        // also remove from _properties cache to avoid stale entries
+        base.RemoveOwnProperty(property);
+        NoteRemoved(property);
+        return true;
+    }
+
+    /// <summary>
+    /// Removes the dictionary's entry under <paramref name="key"/>, answering <see langword="false"/> only when it
+    /// holds one and refuses to remove it.
+    /// </summary>
+    private bool RemoveEntryUnlessRefused(object key)
+    {
+        var removed = _typeDescriptor.TryRemoveDictionaryValue(Target, key);
+        _engine.CheckAmortizedConstraintsAtHostBoundary();
+        return removed || !HoldsDictionaryKey(key);
+    }
+
+    /// <summary>
+    /// Whether a dictionary that refused a removal holds <paramref name="key"/>: only an entry is refused, and a
+    /// property the script defined on the wrapper is removed as on any object.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool HoldsDictionaryKey(object key)
+    {
+        var contains = _typeDescriptor.ContainsDictionaryKey(Target, key);
+        _engine.CheckAmortizedConstraintsAtHostBoundary();
+        return contains;
+    }
+
+    /// <summary>
+    /// Removes an own property from this wrapper alone, leaving the target untouched: what
+    /// <see cref="RemoveOwnProperty"/> does when <see cref="Options.InteropOptions.AllowWrite"/> is off. For a
+    /// lane that must not change the target whatever the options say.
+    /// </summary>
+    private protected void RemoveOwnPropertyFromWrapper(JsValue property)
+    {
+        ForgetResolvedProperty(property);
+        base.RemoveOwnProperty(property);
+        NoteRemoved(property);
+    }
+
+    /// <summary>
+    /// Whether <c>length</c> is not the forwarder any more, so a lane that would answer it from the collection's
+    /// count must leave it to the property that is there.
+    /// </summary>
+    private protected bool LengthTakenOver => (_projectionTakeover & ProjectionTakeover.Length) != ProjectionTakeover.None;
+
+    private void ForgetResolvedProperty(JsValue property)
     {
         if (property is JsString removedKey)
         {
@@ -859,26 +1569,6 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
             // eagerly-created one did: the property is gone and does not come back
             _lengthPropertyPending = false;
         }
-
-        if (_engine.Options.Interop.AllowWrite)
-        {
-            if (property is JsString jsString && _typeDescriptor.IsStringKeyedGenericDictionary)
-            {
-                _typeDescriptor.TryRemoveDictionaryValue(Target, jsString.ToString());
-                _engine.CheckAmortizedConstraintsAtHostBoundary();
-            }
-            else if (!property.IsString()
-                && !property.IsSymbol()
-                && _typeDescriptor.IsNonStringKeyedGenericDictionary
-                && TryConvertJsValueToDictionaryKey(property, _typeDescriptor.GenericDictionaryKeyType!, out var clrKey))
-            {
-                _typeDescriptor.TryRemoveDictionaryValue(Target, clrKey!);
-                _engine.CheckAmortizedConstraintsAtHostBoundary();
-            }
-        }
-
-        // also remove from _properties cache to avoid stale entries
-        base.RemoveOwnProperty(property);
     }
 
     public override bool HasProperty(JsValue property)
@@ -886,6 +1576,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
         if (!property.IsString()
             && !property.IsSymbol()
             && _typeDescriptor.IsNonStringKeyedGenericDictionary
+            && !StoresDefinedProperty(property)
             && TryConvertJsValueToDictionaryKey(property, _typeDescriptor.GenericDictionaryKeyType!, out var clrKey))
         {
             // Prototype chain is intentionally skipped: non-string non-symbol keys can't resolve
@@ -955,7 +1646,10 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
             // try some fast paths
             if (!_typeDescriptor.IsDictionary)
             {
-                if (Target is ICollection c && CommonProperties.Length.Equals(property))
+                if (Target is ICollection c
+                    && CommonProperties.Length.Equals(property)
+                    // the script's length, if it took the forwarder over, is read below like any stored property
+                    && (_projectionTakeover & ProjectionTakeover.Length) == ProjectionTakeover.None)
                 {
                     var count = c.Count;
                     _engine.CheckAmortizedConstraintsAtHostBoundary();
@@ -999,12 +1693,19 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
                         return converted;
                     }
                 }
+                else if (_typeDescriptor.IsNonStringKeyedGenericDictionary && TryGetEntryValue(property, out var entry))
+                {
+                    // "5" on a Dictionary<int, T>: the entry's value, with no descriptor built for it, as the
+                    // string-keyed lane above answers; a miss takes the slow path below, as it always has
+                    return entry;
+                }
             }
         }
         else if (ReferenceEquals(receiver, this)
             && _typeDescriptor.IsNonStringKeyedGenericDictionary
             && !property.IsSymbol()
             && !property.IsString()
+            && !StoresDefinedProperty(property)
             && TryConvertJsValueToDictionaryKey(property, _typeDescriptor.GenericDictionaryKeyType!, out var clrKey))
         {
             // Prototype chain is intentionally skipped on miss: non-string non-symbol keys can't
@@ -1060,17 +1761,312 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
         return protoResult;
     }
 
+    /// <summary>
+    /// The target's keys (its members, a collection's positions or a dictionary's entries), then the keys the wrapper
+    /// lists of its own: the projections the script redefined, or all of them once the wrapper is non-extensible, and
+    /// the properties the script created on it.
+    /// </summary>
     public override List<JsValue> GetOwnPropertyKeys(Types types = Types.Empty | Types.String | Types.Symbol)
+        => _hasListedOwnKeys ? GetOwnPropertyKeysWithListedOwnKeys(types) : [.. EnumerateOwnPropertyKeys(types)];
+
+    /// <summary>
+    /// <see cref="GetOwnPropertyKeys"/> for a wrapper that lists keys of its own, out of line. Nearly every wrapper
+    /// never does, and for those <see cref="GetOwnPropertyKeys"/> is the body it had before such keys were listed
+    /// plus a single test, with no local kept live across a call.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private List<JsValue> GetOwnPropertyKeysWithListedOwnKeys(Types types)
     {
-        return [.. EnumerateOwnPropertyKeys(types)];
+        List<JsValue> targetKeys = [.. EnumerateOwnPropertyKeys(types)];
+        if (_projectionTakeover > ProjectionTakeover.Length)
+        {
+            // a plain wrapper's target reports its members by name, a public toJSON method among them, and one may
+            // have been deleted
+            targetKeys.RemoveAll(WasDeletedWhileNonExtensible);
+        }
+
+        var targetKeyCount = targetKeys.Count;
+        if ((types & Types.String) != Types.Empty
+            && !Extensible
+            && KeysAreContents
+            && ReferenceEquals(_engine.Options.Interop.ObjectWrapperReportedPropertyKeys, Options.InteropOptions._defaultReportedPropertyKeys))
+        {
+            AddMembersOfANonExtensibleWrapper(targetKeys);
+        }
+
+        return AddListedOwnKeys(targetKeys, types, targetKeyCount);
     }
 
-    private IEnumerable<JsValue> EnumerateOwnPropertyKeys(Types types)
+    /// <summary>
+    /// Adds the members a non-extensible view or dictionary describes to <paramref name="targetKeys"/>, after its
+    /// contents, in the order a plain wrapper lists its members.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// An extensible view or dictionary lists its contents alone, and leaves its members out, as an array lists its
+    /// positions and not its methods. A non-extensible one may not: its <c>[[OwnPropertyKeys]]</c> must list exactly
+    /// the own properties <c>[[GetOwnProperty]]</c> answers
+    /// (https://tc39.es/ecma262/#sec-invariants-of-the-essential-internal-methods), and it answers for every member
+    /// the CLR type has.
+    /// </para>
+    /// <para>
+    /// A member is listed only when <see cref="GetOwnProperty(JsValue)"/> answers it, which leaves out one the script
+    /// deleted, and a key the target reports already is not listed again: an entry spelled like a member, which is
+    /// what the wrapper answers for that name. The projections and the script's own keys are listed after this, so a
+    /// public <c>toJSON</c> method, which the wrapper projects, and a name the script created are left to them. A host
+    /// that replaced <see cref="Options.InteropOptions.ObjectWrapperReportedPropertyKeys"/> owns the key set, and the
+    /// caller does not reach this.
+    /// </para>
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void AddMembersOfANonExtensibleWrapper(List<JsValue> targetKeys)
+    {
+        HashSet<JsValue>? reported = null;
+        foreach (var name in EnumerateOwnPropertyKeys(Types.String, membersOnly: true))
+        {
+            if (IsProjection(name) || (reported ??= [.. targetKeys]).Contains(name))
+            {
+                continue;
+            }
+
+            var descriptor = GetOwnProperty(name, MemberResolutionRequirement.None, throwOnError: false);
+            if (ReferenceEquals(descriptor, PropertyDescriptor.Undefined)
+                || (descriptor._flags & PropertyDescriptor.ListedOnWrapper) != PropertyFlag.None)
+            {
+                continue;
+            }
+
+            targetKeys.Add(name);
+            reported.Add(name);
+        }
+    }
+
+    /// <summary>
+    /// Adds the keys this wrapper lists of its own to <paramref name="targetKeys"/>, in
+    /// <see href="https://tc39.es/ecma262/#sec-ordinaryownpropertykeys">OrdinaryOwnPropertyKeys</see> order over
+    /// both lists, with the target's keys taken as the oldest and the projections as older than the script's keys.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The target's own keys are never reordered. When they are already in that order the result is exactly that
+    /// order: an array-like view's positions, a plain wrapper's member names (never an array index), and a
+    /// dictionary that enumerates its numeric keys first and ascending. The script's array indices join the
+    /// target's leading run of ascending indices, and lead the list when it has none. The listed projections follow
+    /// the target's keys, strings with the strings and symbols with the symbols, each in the order the wrapper made
+    /// them: they belong to the wrapper from its creation, as an array's <c>length</c> does, so which was read first
+    /// does not move them. The script's other strings follow, and its symbols come last, each in creation order. A
+    /// dictionary that enumerates its keys in some other order keeps it.
+    /// </para>
+    /// <para>
+    /// A view never contributes an index of the script's: its positions are its elements, and
+    /// <see cref="ArrayLikeWrapper.DefineOwnProperty"/> refuses every other index. No key is listed twice: one the
+    /// target reports as well, such as an entry a host added to a dictionary after the script defined that key,
+    /// keeps the target's place. Every key listed is one <see cref="GetOwnProperty(JsValue)"/> answers, which is
+    /// what lets <c>Object.seal</c> and <c>Object.freeze</c> redefine each of them.
+    /// </para>
+    /// <para>
+    /// <paramref name="targetKeyCount"/> is how many of <paramref name="targetKeys"/> the target reported, ahead of
+    /// the members a non-extensible view or dictionary lists after them; for a view, that is its positions.
+    /// </para>
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private List<JsValue> AddListedOwnKeys(List<JsValue> targetKeys, Types types, int targetKeyCount)
+    {
+        var includeStrings = (types & Types.String) != Types.Empty;
+        var includeSymbols = (types & Types.Symbol) != Types.Empty;
+
+        // The marked entries, strings then symbols, each store in its insertion order, which is creation order: a
+        // deleted entry leaves no slot an add would reuse, so a property defined again comes after every one it now
+        // follows. The projections are taken ahead of the rest, keeping that order among themselves. Collected
+        // before anything below asks GetOwnProperty, so no store is walked while it is read.
+        List<JsValue>? projections = null;
+        List<JsValue>? others = null;
+        if (includeStrings && _properties is not null)
+        {
+            foreach (var pair in _properties)
+            {
+                if ((pair.Value._flags & PropertyDescriptor.ListedOnWrapper) != PropertyFlag.None)
+                {
+                    JsValue key = JsString.Create(pair.Key.Name);
+                    if (IsProjection(key))
+                    {
+                        (projections ??= []).Add(key);
+                    }
+                    else
+                    {
+                        (others ??= []).Add(key);
+                    }
+                }
+            }
+        }
+
+        if (includeSymbols && _symbols is not null)
+        {
+            foreach (var pair in _symbols)
+            {
+                if ((pair.Value._flags & PropertyDescriptor.ListedOnWrapper) != PropertyFlag.None)
+                {
+                    if (IsProjection(pair.Key))
+                    {
+                        (projections ??= []).Add(pair.Key);
+                    }
+                    else
+                    {
+                        (others ??= []).Add(pair.Key);
+                    }
+                }
+            }
+        }
+
+        var listedKeys = projections;
+        if (listedKeys is null)
+        {
+            listedKeys = others;
+        }
+        else if (others is not null)
+        {
+            listedKeys.AddRange(others);
+        }
+
+        if (listedKeys is null)
+        {
+            // every property the wrapper listed has been deleted again
+            return targetKeys;
+        }
+
+        // A view reports the positions 0..n-1 and nothing else, unless the host replaced its key set, so a key of the
+        // script's can repeat one only by being such a position, and the view needs no set of its keys to tell.
+        var targetReportsOnlyPositions = this is ArrayLikeWrapper
+                                         && !_typeDescriptor.IsDictionary
+                                         && ReferenceEquals(_engine.Options.Interop.ObjectWrapperReportedPropertyKeys, Options.InteropOptions._defaultReportedPropertyKeys);
+        HashSet<JsValue>? reported = null;
+
+        List<uint>? indices = null;
+        List<JsValue>? names = null;
+        List<JsValue>? symbols = null;
+
+        foreach (var key in listedKeys)
+        {
+            var isSymbol = key.IsSymbol();
+            if (isSymbol ? !includeSymbols : !includeStrings)
+            {
+                continue;
+            }
+
+            var index = isSymbol ? uint.MaxValue : ArrayInstance.ParseArrayIndex(key.ToString());
+            if (targetReportsOnlyPositions)
+            {
+                // a name is never one of the positions, and AddMembersOfANonExtensibleWrapper leaves a listed one out
+                if (index < (uint) targetKeyCount)
+                {
+                    continue;
+                }
+            }
+            else if ((reported ??= [.. targetKeys]).Contains(key))
+            {
+                continue;
+            }
+
+            if (ReferenceEquals(GetOwnProperty(key), PropertyDescriptor.Undefined))
+            {
+                // a position of the script's on a view that has since shrunk below it
+                continue;
+            }
+
+            if (isSymbol)
+            {
+                (symbols ??= []).Add(key);
+            }
+            else if (index != uint.MaxValue)
+            {
+                (indices ??= []).Add(index);
+            }
+            else
+            {
+                (names ??= []).Add(key);
+            }
+        }
+
+        var keys = targetKeys;
+        if (indices is not null)
+        {
+            keys = MergeScriptDefinedIndices(targetKeys, indices);
+        }
+
+        if (names is not null)
+        {
+            keys.AddRange(names);
+        }
+
+        if (symbols is not null)
+        {
+            keys.AddRange(symbols);
+        }
+
+        return keys;
+    }
+
+    /// <summary>
+    /// Merges the script's array <paramref name="indices"/> into the leading run of ascending indices
+    /// <paramref name="targetKeys"/> starts with, leaving every target key where the target put it.
+    /// </summary>
+    private static List<JsValue> MergeScriptDefinedIndices(List<JsValue> targetKeys, List<uint> indices)
+    {
+        indices.Sort();
+
+        var run = 0;
+        var previous = -1L;
+        while (run < targetKeys.Count)
+        {
+            var index = targetKeys[run] is JsString key ? ArrayInstance.ParseArrayIndex(key.ToString()) : uint.MaxValue;
+            if (index == uint.MaxValue || index <= previous)
+            {
+                break;
+            }
+
+            previous = index;
+            run++;
+        }
+
+        var merged = new List<JsValue>(targetKeys.Count + indices.Count);
+        var next = 0;
+        for (var i = 0; i < run; i++)
+        {
+            var targetIndex = ArrayInstance.ParseArrayIndex(targetKeys[i].ToString());
+            while (next < indices.Count && indices[next] < targetIndex)
+            {
+                merged.Add(JsString.Create(indices[next++]));
+            }
+
+            merged.Add(targetKeys[i]);
+        }
+
+        while (next < indices.Count)
+        {
+            merged.Add(JsString.Create(indices[next++]));
+        }
+
+        for (var i = run; i < targetKeys.Count; i++)
+        {
+            merged.Add(targetKeys[i]);
+        }
+
+        return merged;
+    }
+
+    /// <summary>
+    /// The target's own keys: a dictionary's entries, a view's positions, or a plain wrapper's members; or, with
+    /// <paramref name="membersOnly"/>, the members whatever the target is.
+    /// </summary>
+    private IEnumerable<JsValue> EnumerateOwnPropertyKeys(Types types, bool membersOnly = false)
     {
         // prefer object order, add possible other properties after
         var includeStrings = (types & Types.String) != Types.Empty;
 
-        if (includeStrings)
+        // the contents a dictionary or a view reports in place of its members
+        var includeContents = includeStrings && !membersOnly;
+
+        if (includeContents)
         {
             var customKeys = _engine.Options.Interop.ObjectWrapperReportedPropertyKeys(_engine, Target);
             if (customKeys is not null)
@@ -1085,9 +2081,14 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
             }
         }
 
-        if (includeStrings && _typeDescriptor.IsStringKeyedGenericDictionary) // expando object for instance
+        if (includeContents && _typeDescriptor.IsStringKeyedGenericDictionary) // expando object for instance
         {
-            var keys = (ICollection<string>) _typeDescriptor.KeysAccessor!.GetValue(Target)!;
+            // IReadOnlyDictionary<,>.Keys is the one the descriptor may have found, and what ImmutableDictionary and
+            // ImmutableSortedDictionary return through it is an iterator, not a collection. The collection test comes
+            // first because IEnumerable<out T> is variant, so a cast to it costs a CastCache probe where the exact
+            // ICollection<T> test is an interface-map scan, and a Dictionary's keys are a collection.
+            var keysValue = _typeDescriptor.KeysAccessor!.GetValue(Target)!;
+            IEnumerable<string> keys = keysValue as ICollection<string> ?? (IEnumerable<string>) keysValue;
             _engine.CheckAmortizedConstraintsAtHostBoundary();
             // each step pulls from the user dictionary's key enumerator
             foreach (var key in keys)
@@ -1096,7 +2097,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
                 yield return JsString.Create(key);
             }
         }
-        else if (includeStrings && Target is IDictionary dictionary)
+        else if (includeContents && Target is IDictionary dictionary)
         {
             // we take values exposed as dictionary keys only; each step pulls from the user enumerator
             foreach (var key in dictionary.Keys)
@@ -1110,15 +2111,31 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
                 }
             }
         }
-        else if (includeStrings && this is ArrayLikeWrapper arrayLike)
+        else if (includeContents && _typeDescriptor.IsNonStringKeyedGenericDictionary && _typeDescriptor.KeysAccessor is { } keysAccessor)
+        {
+            // a non-string-keyed dictionary implementing only the generic contracts lists its keys as the branch
+            // above does, not its CLR members: every other lane answers the keys (#4527)
+            var keys = (IEnumerable) keysAccessor.GetValue(Target)!;
+            _engine.CheckAmortizedConstraintsAtHostBoundary();
+            foreach (var key in keys)
+            {
+                _engine.CheckAmortizedConstraintsAtHostBoundary();
+                if (key is not null
+                    && _engine._typeConverter.TryConvert(key, typeof(string), CultureInfo.InvariantCulture, out var stringKey))
+                {
+                    yield return JsString.Create((string) stringKey!);
+                }
+            }
+        }
+        else if (includeContents && this is ArrayLikeWrapper arrayLike)
         {
             // array-like views enumerate like JS arrays: index keys, not reflected CLR member names —
             // Object.keys / for-in / spread over a wrapped array or list must yield "0".."n-1"
             // (members like Length or Count stay accessible, they just don't enumerate). Dictionary-shaped
-            // targets (e.g. Newtonsoft's JObject, which is both IDictionary<string,_> and IList<_>)
-            // are handled by the dictionary branches above. A view whose indexer the host's member filter
-            // rejects has no element properties to report, which is the answer Object.keys already gave -
-            // every key it yielded was dropped again by the enumerability probe (#3558).
+            // targets (both IDictionary<string,_> and a list of their values) are handled by the dictionary
+            // branches above. A view whose indexer the host's member filter rejects has no element properties
+            // to report, which is the answer Object.keys already gave - every key it yielded was dropped again
+            // by the enumerability probe (#3558).
             var length = arrayLike.HasIndexedElements ? arrayLike.Length : 0;
             for (var i = 0; i < length; i++)
             {
@@ -1129,50 +2146,188 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
         {
             var interopOptions = _engine.Options.Interop;
 
-            // we take properties, fields and methods
+            // we take properties, fields and methods, each name once: a method's overloads, and a member a derived type
+            // hides with `new`, are one property (https://tc39.es/ecma262/#sec-invariants-of-the-essential-internal-methods).
+            // Only a name reflection returns more than once is checked, so a type with none lists as it always has.
             if ((interopOptions.ObjectWrapperReportedMemberTypes & MemberTypes.Property) == MemberTypes.Property)
             {
-                foreach (var p in ClrType.GetProperties(interopOptions.ObjectWrapperReportedPropertyBindingFlags))
+                var flags = interopOptions.ObjectWrapperReportedPropertyBindingFlags;
+                var properties = InDeclarationOrder(ClrType.GetProperties(flags));
+                var repeated = RepeatedNames(MemberTypes.Property, flags, properties);
+                for (var i = 0; i < properties.Length; i++)
                 {
-                    if (!interopOptions.TypeResolver.Filter(_engine, ClrType, p))
+                    if (IsReportedMember(properties[i]) && (repeated is null || !IsReportedEarlier(properties, i, repeated)))
                     {
-                        continue;
-                    }
-
-                    var indexParameters = p.GetIndexParameters();
-                    if (indexParameters.Length == 0)
-                    {
-                        yield return JsString.Create(p.Name);
+                        yield return JsString.Create(properties[i].Name);
                     }
                 }
             }
 
             if ((interopOptions.ObjectWrapperReportedMemberTypes & MemberTypes.Field) == MemberTypes.Field)
             {
-                foreach (var f in ClrType.GetFields(interopOptions.ObjectWrapperReportedFieldBindingFlags))
+                var flags = interopOptions.ObjectWrapperReportedFieldBindingFlags;
+                var fields = InDeclarationOrder(ClrType.GetFields(flags));
+                var repeated = RepeatedNames(MemberTypes.Field, flags, fields);
+                for (var i = 0; i < fields.Length; i++)
                 {
-                    if (!interopOptions.TypeResolver.Filter(_engine, ClrType, f))
+                    if (IsReportedMember(fields[i]) && (repeated is null || !IsReportedEarlier(fields, i, repeated)))
                     {
-                        continue;
+                        yield return JsString.Create(fields[i].Name);
                     }
-
-                    yield return JsString.Create(f.Name);
                 }
             }
 
             if ((interopOptions.ObjectWrapperReportedMemberTypes & MemberTypes.Method) == MemberTypes.Method)
             {
-                foreach (var m in ClrType.GetMethods(interopOptions.ObjectWrapperReportedMethodBindingFlags))
+                var flags = interopOptions.ObjectWrapperReportedMethodBindingFlags;
+                var methods = InDeclarationOrder(ClrType.GetMethods(flags));
+                var repeated = RepeatedNames(MemberTypes.Method, flags, methods);
+                for (var i = 0; i < methods.Length; i++)
                 {
-                    // we won't report anything from base object as it would usually not be something to expect from JS perspective
-                    if (m.DeclaringType == typeof(object) || m.IsSpecialName || !interopOptions.TypeResolver.Filter(_engine, ClrType, m))
+                    if (IsReportedMember(methods[i]) && (repeated is null || !IsReportedEarlier(methods, i, repeated)))
                     {
-                        continue;
+                        yield return JsString.Create(methods[i].Name);
                     }
-
-                    yield return JsString.Create(m.Name);
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// For each type, member kind and binding flags, the names reflection returns more than once, or
+    /// <see langword="null"/> when every name is returned once.
+    /// </summary>
+    /// <remarks>
+    /// Answered from what reflection returns, before the host's member filter, so it does not depend on the engine and
+    /// is shared process-wide, as the type descriptors are. It is a superset of the names the listing can repeat.
+    /// </remarks>
+    private static readonly ConcurrentDictionary<(Type Type, MemberTypes Kind, BindingFlags Flags), HashSet<string>?> _repeatedMemberNames = new();
+
+    /// <summary>
+    /// The names <paramref name="members"/>, which reflection returned for this wrapper's type, a member kind and
+    /// <paramref name="flags"/>, holds more than once: a method's overloads, and a member a derived type hides with
+    /// <c>new</c>. <see langword="null"/> when there is none, which is the common case.
+    /// </summary>
+    private HashSet<string>? RepeatedNames(MemberTypes kind, BindingFlags flags, MemberInfo[] members)
+    {
+        if (members.Length < 2)
+        {
+            return null;
+        }
+
+        var key = (ClrType, kind, flags);
+        if (!_repeatedMemberNames.TryGetValue(key, out var names))
+        {
+            names = FindRepeatedNames(members);
+            _repeatedMemberNames.TryAdd(key, names);
+        }
+
+        return names;
+    }
+
+    private static HashSet<string>? FindRepeatedNames(MemberInfo[] members)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string>? repeated = null;
+        foreach (var member in members)
+        {
+            if (!seen.Add(member.Name))
+            {
+                (repeated ??= new HashSet<string>(StringComparer.Ordinal)).Add(member.Name);
+            }
+        }
+
+        return repeated;
+    }
+
+    /// <summary>
+    /// Whether the member key enumeration reports <paramref name="member"/>: one the host's member filter admits, and
+    /// for a property one that is not an indexer, for a method one not declared on <see cref="object"/> and not a
+    /// property or event accessor.
+    /// </summary>
+    private bool IsReportedMember(MemberInfo member)
+    {
+        // we won't report anything from base object as it would usually not be something to expect from JS perspective
+        if (member is MethodInfo method && (method.DeclaringType == typeof(object) || method.IsSpecialName))
+        {
+            return false;
+        }
+
+        if (!_engine.Options.Interop.TypeResolver.Filter(_engine, ClrType, member))
+        {
+            return false;
+        }
+
+        return member is not PropertyInfo property || property.GetIndexParameters().Length == 0;
+    }
+
+    /// <summary>
+    /// Whether a member ahead of <c>members[index]</c> has its name and is reported, so that the name was listed
+    /// already. Looks only when the name is one of the <paramref name="repeated"/> names, and asks the reported test
+    /// only of a member spelled the same, which is an overload or a hidden member.
+    /// </summary>
+    private bool IsReportedEarlier(MemberInfo[] members, int index, HashSet<string> repeated)
+    {
+        var name = members[index].Name;
+        if (!repeated.Contains(name))
+        {
+            return false;
+        }
+
+        for (var i = 0; i < index; i++)
+        {
+            if (string.Equals(members[i].Name, name, StringComparison.Ordinal) && IsReportedMember(members[i]))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Orders reflected members the most-derived declaring type first, then by metadata token, which is the order
+    /// .NET reports them in.
+    /// </summary>
+    /// <remarks>
+    /// <c>GetProperties</c>, <c>GetFields</c> and <c>GetMethods</c> promise no order, and .NET Framework keeps none:
+    /// its member cache is held weakly and refilled in the order members are next asked for by name, so
+    /// <c>Reflect.ownKeys</c> over one wrapper answered differently before and after a <c>ContainsKey</c> call
+    /// once a collection ran in between. The returned array is the caller's own copy, so it is sorted in place.
+    /// </remarks>
+    private static T[] InDeclarationOrder<T>(T[] members) where T : MemberInfo
+    {
+        if (members.Length > 1)
+        {
+            Array.Sort(members, MemberDeclarationOrder<T>.Comparison);
+        }
+
+        return members;
+    }
+
+    private static class MemberDeclarationOrder<T> where T : MemberInfo
+    {
+        internal static readonly Comparison<T> Comparison = static (left, right) =>
+        {
+            if (ReferenceEquals(left.DeclaringType, right.DeclaringType))
+            {
+                return left.MetadataToken.CompareTo(right.MetadataToken);
+            }
+
+            // the deeper declaring type is the more derived one, and .NET lists its members first
+            var depth = InheritanceDepth(right.DeclaringType).CompareTo(InheritanceDepth(left.DeclaringType));
+            return depth != 0 ? depth : left.MetadataToken.CompareTo(right.MetadataToken);
+        };
+
+        private static int InheritanceDepth(Type? type)
+        {
+            var depth = 0;
+            for (; type is not null; type = type.BaseType)
+            {
+                depth++;
+            }
+
+            return depth;
         }
     }
 
@@ -1222,7 +2377,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
             _engine.CheckAmortizedConstraintsAtHostBoundary();
             if (contains)
             {
-                // DictionaryMemberFlags is Enumerable for every key; only configurability varies.
+                // DictionaryMemberFlags is Enumerable for every key; only writability and configurability vary.
                 return OwnPropertyProbe.Enumerable;
             }
         }
@@ -1251,12 +2406,14 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
         // if we have array-like or dictionary or expando, we can provide iterator
         if (property.IsSymbol())
         {
-            if (property == GlobalSymbolRegistry.Iterator && _typeDescriptor.Iterable)
+            if (property == GlobalSymbolRegistry.Iterator
+                && _typeDescriptor.Iterable
+                && (_projectionTakeover & ProjectionTakeover.IteratorDeleted) == ProjectionTakeover.None)
             {
                 var iteratorFunction = new ClrFunction(
                     Engine,
                     "iterator",
-                    Iterator,
+                    _iteratorFunction,
                     1,
                     PropertyFlag.Configurable);
 
@@ -1272,21 +2429,9 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
         if (!property.IsString() && _typeDescriptor.IsNonStringKeyedGenericDictionary)
         {
             // non-string-keyed CLR generic dictionary — resolve via underlying CLR key, not string
-            if (TryConvertJsValueToDictionaryKey(property, _typeDescriptor.GenericDictionaryKeyType!, out var clrKey))
-            {
-                var found = _typeDescriptor.TryGetDictionaryValue(Target, clrKey!, out var raw);
-                _engine.CheckAmortizedConstraintsAtHostBoundary();
-                if (found)
-                {
-                    var flags = PropertyFlag.Enumerable;
-                    if (_engine.Options.Interop.AllowWrite)
-                    {
-                        flags |= PropertyFlag.Configurable;
-                    }
-                    return new PropertyDescriptor(FromObject(_engine, raw), flags);
-                }
-            }
-            return PropertyDescriptor.Undefined;
+            return TryConvertJsValueToDictionaryKey(property, _typeDescriptor.GenericDictionaryKeyType!, out var clrKey)
+                ? DescribeEntry(clrKey!)
+                : PropertyDescriptor.Undefined;
         }
 
         var member = property.ToString();
@@ -1330,6 +2475,12 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
             return PropertyDescriptor.Undefined;
         }
 
+        if (_projectionTakeover > ProjectionTakeover.Length && WasDeletedWhileNonExtensible(property))
+        {
+            // toJSON, or an array's length, which resolution below would answer from the CLR type again
+            return PropertyDescriptor.Undefined;
+        }
+
         var result = Engine.Options.Interop.MemberAccessor(Engine, Target, member);
         Engine.CheckAmortizedConstraintsAtHostBoundary();
         if (result is not null)
@@ -1368,6 +2519,15 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
             return PropertyDescriptor.Undefined;
         }
 
+        if (_typeDescriptor.IsNonStringKeyedGenericDictionary && TryGetEntryKey(accessor, out var entryKey))
+        {
+            // The name spells one of the dictionary's keys, "5" on a Dictionary<int, T>: what it answers for is an
+            // entry, which is a data property as a string-keyed dictionary's entry is, and never the indexer's
+            // accessor pair. It is not stored either: the dictionary is asked each time, so an entry the host has
+            // removed since is no longer an own property.
+            return DescribeEntry(entryKey);
+        }
+
         // A member resolving purely to registered extension methods must not shadow a same-named
         // Array.prototype native on an indexed array-like view (#2976): return Undefined WITHOUT
         // caching, so the outer Get falls through to the attached prototype and a later mutation of
@@ -1389,7 +2549,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
             }
         }
 
-        var descriptor = accessor.CreatePropertyDescriptor(_engine, Target, member, enumerable: !isDictionary);
+        var descriptor = accessor.CreatePropertyDescriptor(_engine, Target, member, enumerable: !isDictionary && IsEnumerableMember(accessor, member));
         if (descriptor is ReflectionDescriptor reflectionDescriptor)
         {
             reflectionDescriptor.AttachOwner(this);
@@ -1406,18 +2566,105 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
     }
 
     /// <summary>
-    /// The flags a dictionary-backed member is reported with. Configurability follows
-    /// <see cref="Options.InteropOptions.AllowWrite"/>, exactly as it did before the memo existed.
+    /// Whether the descriptor <paramref name="accessor"/> makes for <paramref name="member"/> is enumerable: always on a
+    /// wrapper whose keys are its members, and on one whose keys are its contents only when the name reads an entry.
+    /// </summary>
+    /// <remarks>
+    /// A view enumerates its positions and a dictionary its entries, and a non-extensible one lists its members among
+    /// its keys, so a member is non-enumerable there, as an array's methods are; a string-keyed dictionary's caller
+    /// answers that without asking. The exception is a member whose accessor probes an indexer taking the name first,
+    /// as on a <see cref="Hashtable"/>: when the target holds an entry under the name, that entry is what the name
+    /// reads, and it is enumerable. An indexer's own descriptor, an element or an entry, is enumerable whatever this
+    /// says.
+    /// </remarks>
+    private bool IsEnumerableMember(ReflectionAccessor accessor, string member)
+        => !KeysAreContents || accessor.IndexerAnswers(Target, member);
+
+    /// <summary>
+    /// The flags a dictionary entry is reported with, whatever its key type: enumerable, and writable and configurable
+    /// exactly when script may change the entry - <see cref="Options.InteropOptions.AllowWrite"/> is on and the
+    /// dictionary accepts writes (<see cref="TypeDescriptor.AcceptsEntryWrites"/>). That is what the wrapper's own
+    /// [[Set]] and [[Delete]] do with the entry, so <c>Object.freeze</c>, <c>Object.isFrozen</c> and
+    /// <c>Object.defineProperty</c> read the same answer they act on
+    /// (https://tc39.es/ecma262/#sec-validateandapplypropertydescriptor).
     /// </summary>
     private PropertyFlag DictionaryMemberFlags()
+        => _engine.Options.Interop.AllowWrite && _typeDescriptor.AcceptsEntryWrites(Target)
+            ? PropertyFlag.ConfigurableEnumerableWritable
+            : PropertyFlag.Enumerable;
+
+    /// <summary>
+    /// The descriptor of the entry a non-string-keyed dictionary holds under <paramref name="key"/>, or
+    /// <see cref="PropertyDescriptor.Undefined"/> when it holds none.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private PropertyDescriptor DescribeEntry(object key)
     {
-        var flags = PropertyFlag.Enumerable;
-        if (_engine.Options.Interop.AllowWrite)
+        var found = _typeDescriptor.TryGetDictionaryValue(Target, key, out var raw);
+        _engine.CheckAmortizedConstraintsAtHostBoundary();
+        return found
+            ? new PropertyDescriptor(FromObject(_engine, raw), DictionaryMemberFlags())
+            : PropertyDescriptor.Undefined;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="property"/> names a property stored on the wrapper by <c>[[DefineOwnProperty]]</c> -
+    /// <c>Object.defineProperty</c>, <c>Object.freeze</c>, <c>Object.seal</c> - or by the host, which the number-key
+    /// lanes of a non-string-keyed dictionary leave to the ordinary path, as the string-key lanes do.
+    /// </summary>
+    private bool StoresDefinedProperty(JsValue property) => _storesDefinedProperties && TryGetProperty(property, out _);
+
+    /// <summary>
+    /// The key of the entry <paramref name="accessor"/> stands for: on a non-string-keyed generic dictionary, a name
+    /// that resolved to an indexer with a key of the dictionary's own key type, as <c>"5"</c> does on a
+    /// <c>Dictionary&lt;int, T&gt;</c>. The name was converted to that key by the resolver, once per type and name.
+    /// </summary>
+    private bool TryGetEntryKey(ReflectionAccessor accessor, [NotNullWhen(true)] out object? key)
+    {
+        if (accessor is IndexerAccessor { KeyCannotBeAnEntry: false, Key: { } candidate }
+            && _typeDescriptor.GenericDictionaryKeyType!.IsInstanceOfType(candidate))
         {
-            flags |= PropertyFlag.Configurable;
+            key = candidate;
+            return true;
         }
 
-        return flags;
+        key = null;
+        return false;
+    }
+
+    /// <summary>
+    /// [[Get]]'s lane for an entry of a non-string-keyed dictionary named by a string, such as <c>x[5]</c> on a
+    /// <c>Dictionary&lt;int, T&gt;</c>: the entry's value, read without building its descriptor. Declines, leaving the
+    /// answer to <see cref="GetOwnProperty(JsValue, MemberResolutionRequirement, bool)"/> wherever that would consult
+    /// something else first - a host member accessor, a prototype method preferred - and for a key the dictionary does
+    /// not hold. A property stored on the wrapper answers first, as it does there.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool TryGetEntryValue(JsValue property, out JsValue value)
+    {
+        if (TryGetProperty(property, out var stored))
+        {
+            // what the slow path answers first, a member resolved earlier included, answered here without asking twice
+            value = UnwrapJsValue(stored, this);
+            return true;
+        }
+
+        var interop = _engine.Options.Interop;
+        if (!interop.PreferJsPrototypeMethods
+            && ReferenceEquals(interop.MemberAccessor, Options.InteropOptions._defaultMemberAccessor)
+            && TryGetEntryKey(ResolveMemberAccessor(property.ToString(), MemberResolutionRequirement.Readable), out var key))
+        {
+            var found = _typeDescriptor.TryGetDictionaryValue(Target, key, out var raw);
+            _engine.CheckAmortizedConstraintsAtHostBoundary();
+            if (found)
+            {
+                value = FromObject(_engine, raw);
+                return true;
+            }
+        }
+
+        value = Undefined;
+        return false;
     }
 
     /// <summary>
@@ -1442,8 +2689,9 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
     /// <para>
     /// Also the escape hatch for a subclass whose write path does not reach <see cref="Set"/>'s per-key
     /// eviction — <see cref="ArrayLikeWrapper"/> serves length and fixed-size index writes itself. Such a
-    /// target only ever carries a memo when it is dictionary-shaped as well (Newtonsoft's <c>JObject</c> is
-    /// both), which is exactly when a length write can invalidate arbitrary keys.
+    /// target only ever carries a memo when it is dictionary-shaped as well, which is exactly when a length write
+    /// can invalidate arbitrary keys. Newtonsoft's <c>JObject</c> is not such a target: it is wrapped as an ordinary
+    /// object (#4501).
     /// </para>
     /// </summary>
     private protected void DropCrossingMemo() => _crossingMemo = null;
@@ -1465,7 +2713,8 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
     /// <item>the target is a dictionary (member values are dynamic; descriptors are created fresh per access),</item>
     /// <item>a custom <see cref="Options.InteropOptions.MemberAccessor"/> is configured (stay conservative),</item>
     /// <item>the name is <c>length</c> on an <see cref="ICollection"/> target (<see cref="Get"/> serves the live count ahead of any stored descriptor),</item>
-    /// <item>the member has not been resolved-and-stored yet — the caller's slow path performs the store (bumping the version) so a later populate succeeds.</item>
+    /// <item>the member has not been resolved-and-stored yet — the caller's slow path performs the store (bumping the version) so a later populate succeeds,</item>
+    /// <item>the descriptor's write can be refused (a dictionary's indexer, see <see cref="ReflectionDescriptor.WriteCanBeRefused"/>), which only <see cref="Set"/> can report.</item>
     /// </list>
     /// </remarks>
     internal PropertyDescriptor? TryGetInlineCacheableDescriptor(JsString property)
@@ -1483,14 +2732,33 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
             return null;
         }
 
-        if (!_properties.TryGetValue(property.ToString(), out var descriptor)
-            || ReferenceEquals(descriptor, PropertyDescriptor.Undefined))
+        if (!_properties.TryGetValue(property.ToString(), out var descriptor))
         {
             return null;
         }
 
-        return descriptor;
+        return CacheableOrNull(descriptor);
     }
+
+    /// <summary>
+    /// <paramref name="descriptor"/>, or <see langword="null"/> when it is <see cref="PropertyDescriptor.Undefined"/>
+    /// or a write through it can be refused, which the member lane, writing through <c>Value</c>, cannot report.
+    /// </summary>
+    /// <remarks>
+    /// A dictionary is declined before this, but a member resolved against the runtime type (the exposed type
+    /// having none) can still be a dictionary's indexer, so the descriptor is asked as well. This runs when the
+    /// lane populates: once per call site and wrapper, or per access at a site that sees a different stored
+    /// wrapper each time. The read lane populates through here too, so reads of that rare shape also go uncached;
+    /// they still answer correctly, through <see cref="Get"/>. Out of line, and with the <c>Undefined</c> test
+    /// that used to be inline, because <see cref="TryGetInlineCacheableDescriptor"/> is inlined into the
+    /// interpreter's member read lane, which every wrapper read runs, a dictionary's included: the inlined copy
+    /// stays no larger than before the refusal test, so that lane keeps its size and its code placement (#4518).
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static PropertyDescriptor? CacheableOrNull(PropertyDescriptor descriptor)
+        => ReferenceEquals(descriptor, PropertyDescriptor.Undefined) || descriptor is ReflectionDescriptor { WriteCanBeRefused: true }
+            ? null
+            : descriptor;
 
     // need to be public for advanced cases like RavenDB yielding properties from CLR objects
     public static PropertyDescriptor GetPropertyDescriptor(Engine engine, object target, MemberInfo member)
@@ -1527,6 +2795,12 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
         return type;
     }
 
+    /// <summary>
+    /// The one delegate every wrapper's materialized <c>@@iterator</c> calls, which is how
+    /// <see cref="OwnIteratorIsMaterialized"/> recognizes that function.
+    /// </summary>
+    private static readonly JsCallDelegate _iteratorFunction = Iterator;
+
     private static JsValue Iterator(JsValue thisObject, JsCallArguments arguments)
     {
         var wrapper = UnwrapReceiver(thisObject, "[Symbol.iterator]");
@@ -1540,11 +2814,17 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
     {
         _lengthPropertyPending = false;
         // create a forwarder to produce length from Count or Length if one of them is present
-        var functionInstance = new ClrFunction(_engine, "length", GetLength);
+        var functionInstance = new ClrFunction(_engine, "length", _lengthFunction);
         var descriptor = new GetSetPropertyDescriptor(functionInstance, Undefined, PropertyFlag.Configurable);
         SetProperty(KnownKeys.Length, descriptor);
         return descriptor;
     }
+
+    /// <summary>
+    /// The <c>length</c> forwarder's getter, one delegate for every wrapper so that <see cref="IsLengthForwarder"/>
+    /// can recognize it.
+    /// </summary>
+    private static readonly JsCallDelegate _lengthFunction = GetLength;
 
     private static JsNumber GetLength(JsValue thisObject, JsCallArguments arguments)
     {
@@ -1561,7 +2841,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
     private static ObjectWrapper UnwrapReceiver(JsValue thisObject, string functionName)
     {
         var current = thisObject;
-        while (current is JsProxy proxy)
+        while (JsProxy.TryAs(current, out var proxy))
         {
             if (proxy.IsRevoked)
             {
@@ -1617,6 +2897,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
     {
         private readonly ObjectWrapper _target;
         private readonly IEnumerator<JsValue> _enumerator;
+        private bool _released;
 
         public DictionaryIterator(Engine engine, ObjectWrapper target) : base(engine)
         {
@@ -1624,28 +2905,53 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
             _enumerator = target.EnumerateOwnPropertyKeys(Types.String).GetEnumerator();
         }
 
-        public override bool TryIteratorStep(out ObjectInstance nextItem)
+        /// <summary>
+        /// The native close IteratorClose reaches when a loop over the dictionary is left early, after a <c>return</c>
+        /// or in place of one (https://tc39.es/ecma262/#sec-iteratorclose): the key sequence is suspended inside its
+        /// <c>foreach</c> over the host's keys, and disposing it is what disposes the host's key enumerator
+        /// (sebastienros/jint#4410, sebastienros/jint#4406). One that runs to the end needs nothing more, since the
+        /// sequence's own <c>foreach</c> has disposed it by then. Once only: a close through a CreateAsyncFromSyncIterator
+        /// wrapper can reach it from the wrapper's <c>return</c> and from the loop's close both.
+        /// </summary>
+        private protected override void CloseNativeState(CompletionType completion)
         {
-            var hasNext = _enumerator.MoveNext();
+            if (_released)
+            {
+                return;
+            }
+
+            _released = true;
             try
             {
+                _enumerator.Dispose();
+            }
+            catch (Exception e) when (completion == CompletionType.Throw && !Throw.MustPropagateHostException(e))
+            {
+                // IteratorClose step 5: the throw that is closing the iterator wins over the host's.
+            }
+        }
+
+        public override bool TryIteratorStep(out ObjectInstance nextItem)
+        {
+            try
+            {
+                var hasNext = _enumerator.MoveNext();
                 _engine.CheckAmortizedConstraintsAtHostBoundary();
+                if (hasNext)
+                {
+                    var key = _enumerator.Current;
+                    nextItem = IteratorResult.CreateKeyValueIteratorPosition(_engine, key, _target.Get(key));
+                    return true;
+                }
             }
             catch
             {
-                // for-of only starts closing the iterator record after the first successful
-                // step, so dispose the user's enumerator here or it would leak
-                _enumerator.Dispose();
+                // A step that throws completes IteratorStepValue abruptly, which marks the record done, so no
+                // IteratorClose follows: dispose the key sequence here, as a foreach would (sebastienros/jint#4410).
+                // A failed key read has disposed it already; a failed value read leaves it suspended in its foreach.
+                // The native close, never IteratorClose: no `return` is read or called for a step that failed.
+                CloseNativeState(CompletionType.Throw);
                 throw;
-            }
-
-            if (hasNext)
-            {
-                var key = _enumerator.Current;
-                var value = _target.Get(key);
-
-                nextItem = IteratorResult.CreateKeyValueIteratorPosition(_engine, key, value);
-                return true;
             }
 
             nextItem = IteratorResult.CreateKeyValueIteratorPosition(_engine);
@@ -1655,43 +2961,85 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
 
     private sealed class EnumerableIterator : IteratorInstance
     {
-        private readonly IEnumerator _enumerator;
+        // The host's enumerator until it is released, then ReleasedEnumerator.Instance, which answers done; a step
+        // after the release therefore costs what any step costs and touches nothing the host has disposed.
+        private IEnumerator _enumerator;
 
         public EnumerableIterator(Engine engine, IEnumerable target) : base(engine)
         {
             _enumerator = target.GetEnumerator();
         }
 
-        public override void Close(CompletionType completion)
+        // The native close IteratorClose reaches when the iterator is left early, after a `return` or in place of one
+        // (sebastienros/jint#4406). Release disposes once, however often this is reached.
+        private protected override void CloseNativeState(CompletionType completion)
         {
-            (_enumerator as IDisposable)?.Dispose();
-            base.Close(completion);
+            try
+            {
+                Release();
+            }
+            catch (Exception e) when (completion == CompletionType.Throw && !Throw.MustPropagateHostException(e))
+            {
+                // IteratorClose step 5 (https://tc39.es/ecma262/#sec-iteratorclose): the throw that is closing the
+                // iterator wins over one from the host's Dispose.
+            }
         }
 
         public override bool TryIteratorStep(out ObjectInstance nextItem)
         {
-            var hasNext = _enumerator.MoveNext();
             try
             {
+                var hasNext = _enumerator.MoveNext();
                 _engine.CheckAmortizedConstraintsAtHostBoundary();
+                if (hasNext)
+                {
+                    nextItem = IteratorResult.CreateValueIteratorPosition(_engine, FromObject(_engine, _enumerator.Current));
+                    return true;
+                }
             }
             catch
             {
-                // for-of only starts closing the iterator record after the first successful
-                // step, so dispose the user's enumerator here or it would leak
-                Close(CompletionType.Throw);
+                // A step that throws - the host's MoveNext or Current, the conversion, a constraint - completes
+                // IteratorStepValue abruptly, which marks the record done, so no IteratorClose follows: dispose the
+                // host's enumerator here, as a foreach does when MoveNext throws (sebastienros/jint#4410). The native
+                // close, never IteratorClose: no `return` is read or called for a step that failed.
+                CloseNativeState(CompletionType.Throw);
                 throw;
             }
 
-            if (hasNext)
-            {
-                var value = _enumerator.Current;
-                nextItem = IteratorResult.CreateValueIteratorPosition(_engine, FromObject(_engine, value));
-                return true;
-            }
-
+            // Done. IteratorClose runs only for an abrupt completion (https://tc39.es/ecma262/#sec-iteratorclose), so
+            // nothing else releases the host's enumerator, which a C# foreach disposes at this point too
+            // (sebastienros/jint#4410).
+            Release();
             nextItem = IteratorResult.CreateKeyValueIteratorPosition(_engine);
             return false;
+        }
+
+        // Disposes the host's enumerator once, whichever of the end, a close or a failed step comes first. Out of line,
+        // so the step that every iteration takes keeps the size it had.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void Release()
+        {
+            var enumerator = _enumerator;
+            if (enumerator is not ReleasedEnumerator)
+            {
+                _enumerator = ReleasedEnumerator.Instance;
+                (enumerator as IDisposable)?.Dispose();
+            }
+        }
+
+        private sealed class ReleasedEnumerator : IEnumerator
+        {
+            internal static readonly ReleasedEnumerator Instance = new();
+
+            // Never read: MoveNext answers false.
+            public object Current => Undefined;
+
+            public bool MoveNext() => false;
+
+            public void Reset()
+            {
+            }
         }
     }
 }

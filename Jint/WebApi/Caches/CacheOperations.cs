@@ -1,5 +1,6 @@
 #if NET8_0_OR_GREATER
 using Jint.Native;
+using Jint.Native.Array;
 using Jint.Native.Promise;
 using Jint.Runtime;
 using Jint.WebApi.Abort;
@@ -70,7 +71,9 @@ internal static class CacheOperations
     /// </summary>
     internal static JsResponse HydrateResponse(Engine engine, Realm realm, CachedResponse cached)
     {
-        var headers = realm.Intrinsics.Headers.CreateInstance(Hydrate(cached.Headers));
+        var headers = realm.Intrinsics.Headers.CreateInstance(Hydrate(
+            cached.Headers,
+            EnforcesForbiddenHeaders(engine) ? static (name, _) => FetchValues.IsForbiddenResponseHeaderName(name) : null));
         headers.List.Guard = HeadersGuard.Immutable;
 
         var response = new JsResponse(engine, headers)
@@ -103,7 +106,9 @@ internal static class CacheOperations
             return null;
         }
 
-        var headers = realm.Intrinsics.Headers.CreateInstance(Hydrate(cached.Headers));
+        var headers = realm.Intrinsics.Headers.CreateInstance(Hydrate(
+            cached.Headers,
+            EnforcesForbiddenHeaders(engine) ? FetchValues.IsForbiddenRequestHeader : null));
         headers.List.Guard = HeadersGuard.Immutable;
 
         return new JsRequest(engine, headers)
@@ -127,13 +132,26 @@ internal static class CacheOperations
     /// <c>Headers</c> object assumes those invariants. It is dropped only from the JavaScript object: the
     /// stored record is what the matching algorithm reads, so a dropped header still varies what it varies.
     /// </remarks>
-    private static HeaderList Hydrate(IReadOnlyList<CachedHeader> headers)
+    /// <summary>
+    /// Whether a stored entry is held to the forbidden header lists as it is handed back to script.
+    /// </summary>
+    /// <remarks>
+    /// What this engine stores has already been filtered, but the provider is a host seam: a store shared
+    /// with an engine that does not enforce the lists, or written before it did, can hold a
+    /// <c>Set-Cookie</c> or a <c>Cookie</c> that a browser's script must never see or resend.
+    /// </remarks>
+    private static bool EnforcesForbiddenHeaders(Engine engine)
+        => engine._webApi?.FetchNetwork.EnforceForbiddenHeaders == true;
+
+    private static HeaderList Hydrate(IReadOnlyList<CachedHeader> headers, Func<string, string, bool>? forbidden)
     {
         var list = new HeaderList();
         for (var i = 0; i < headers.Count; i++)
         {
             var header = headers[i];
-            if (HeaderList.IsName(header.Name) && HeaderList.IsValue(header.Value))
+            if (HeaderList.IsName(header.Name)
+                && HeaderList.IsValue(header.Value)
+                && forbidden?.Invoke(header.Name, header.Value) != true)
             {
                 list.Append(header.Name, header.Value);
             }
@@ -270,6 +288,13 @@ internal static class CacheOperations
             if (!selected)
             {
                 continue;
+            }
+
+            // matchAll() hands out as many responses as the script stored; match() takes the first only
+            // (sebastienros/jint#4505).
+            if (!stopAtFirst)
+            {
+                ArrayInstance.ValidateListLength(engine, (ulong) responses.Count + 1);
             }
 
             responses.Add(HydrateResponse(engine, realm, entry.Response));

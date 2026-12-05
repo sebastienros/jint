@@ -13,10 +13,10 @@ Benchmarks use [BenchmarkDotNet](https://benchmarkdotnet.org/) and live in `Jint
 
 ```bash
 # List, then run a class, a method, or a wildcard match
-dotnet run -c Release --project Jint.Benchmark\Jint.Benchmark.csproj -- --list flat
-dotnet run -c Release --project Jint.Benchmark\Jint.Benchmark.csproj -- --filter "Jint.Benchmark.EngineConstructionBenchmark"
-dotnet run -c Release --project Jint.Benchmark\Jint.Benchmark.csproj -- --filter "*EngineConstructionBenchmark.BuildEngine"
-dotnet run -c Release --project Jint.Benchmark\Jint.Benchmark.csproj -- --filter "*Array*"
+dotnet run -c Release -f net10.0 --project Jint.Benchmark\Jint.Benchmark.csproj -- --list flat
+dotnet run -c Release -f net10.0 --project Jint.Benchmark\Jint.Benchmark.csproj -- --filter "Jint.Benchmark.EngineConstructionBenchmark"
+dotnet run -c Release -f net10.0 --project Jint.Benchmark\Jint.Benchmark.csproj -- --filter "*EngineConstructionBenchmark.BuildEngine"
+dotnet run -c Release -f net10.0 --project Jint.Benchmark\Jint.Benchmark.csproj -- --filter "*Array*"
 ```
 
 Running everything is slow — filter unless you need the full set.
@@ -25,7 +25,7 @@ Running everything is slow — filter unless you need the full set.
 >
 > A job named on the command line **replaces** this project's configured job rather than joining it. That is a deliberate behaviour of `JintBenchmarkConfig.Create(args)` and not BenchmarkDotNet's own: BDN merges `--job short` into the config it is handed, so before the replacement a "smoke test" ran the row **twice** — once short and once in full — and cost more than the measurement it was standing in for. The replacement also drops the affinity, GC and power-plan settings the configured job carries, which is why the run announces that nothing is pinned and no number from it may be quoted.
 
-The cross-engine comparison (`EngineComparisonBenchmark`) has its own notes and published results in [`Jint.Benchmark/README.md`](README.md). Run it from the `Jint.Benchmark` directory so the `Scripts/*.js` files resolve: `dotnet run -c Release -- --allCategories EngineComparison`.
+The cross-engine comparison (`EngineComparisonBenchmark`) has its own notes and published results in [`Jint.Benchmark/README.md`](README.md). Run it from the `Jint.Benchmark` directory so the `Scripts/*.js` files resolve: `dotnet run -c Release -f net10.0 -- --allCategories EngineComparison`.
 
 ### The measurement environment
 
@@ -73,7 +73,7 @@ The same row measured StdDev 1.946 ms and looked bimodal on a machine that was q
 
 **Comparing two builds:** BDN runs all of job A then all of job B, so anything that drifts between those two windows becomes a systematic between-arm bias (BDN issue #2004 is that symptom). `Jint.Benchmark/measure-paired.ps1` interleaves the two worktrees round by round, alternating order, and reports the per-round *difference* with a percentile bootstrap CI — the paired ("duet") design, reported in the literature as 2.3–12.5× more accurate than measuring the two separately. **A row is a regression only when its CI excludes zero.** It also **fails loudly**, because the failure mode that actually happens is silent: BenchmarkDotNet writes microseconds with a Greek mu and its CSV carries ~40 job-characteristic and ratio columns, either of which can make every row fail to parse or fail to pair while the script still prints a table and exits 0. So a round whose side parsed nothing aborts naming the artifacts directory, and the run exits non-zero when a row paired in fewer than half the rounds, was seen on only one side, or the table came out empty. `./measure-paired.ps1 -SelfTest` runs the parser and the pairing/statistics pipeline against inline CSV fixtures — no worktrees, no benchmarks — and is the check to run after touching the script.
 
-**The standard PR gate is `./measure-paired.ps1 -Baseline <main worktree> -Candidate <change worktree> -Suite SunSpider,Dromaeo -Rounds 6`** (add `AsyncAwait` for promise/async work). `-Suite` maps each name to an exact class filter (`Jint.Benchmark.DromaeoBenchmark.*`); keep `-Filter` for one-off rows. **Never gate on a raw glob such as `'*Dromaeo*'`: BenchmarkDotNet's glob matches `[Params]` values too**, so it also selected every `EngineComparisonBenchmark` row whose script is `dromaeo-*`, for every engine — a gate that should have taken two hours took six, and nothing said so until it ended. The same property is useful on purpose: `-Filter '*SunSpiderBenchmark.Run*access-nbody*'` is exactly one row. So before round 1 the script asks both worktrees which rows the filters select (`Program.cs --list-cases`; BDN's own `--list flat` prints methods only and hides the parameter rows), prints them by class, and stops when the sides disagree or a class was reached only through a parameter value (`-Force` overrides; `-PreflightOnly` stops there). After each round it prints the projected total and ETA, and after round 1 it aborts when that exceeds `-MaxHours` (default 3).
+**The standard PR gate is `./measure-paired.ps1 -Baseline <main worktree> -Candidate <change worktree> -Suite SunSpider,Dromaeo -Rounds 6`** (add `AsyncAwait` for promise/async work). `-Suite` maps each name to an exact class filter (`Jint.Benchmark.DromaeoBenchmark.*`); keep `-Filter` for one-off rows. **Never gate on a raw glob such as `'*Dromaeo*'`: BenchmarkDotNet's glob matches `[Params]` values too**, so it also selected every `EngineComparisonBenchmark` row whose script is `dromaeo-*`, for every engine — a gate that should have taken two hours took six, and nothing said so until it ended. The same property is useful on purpose: `-Filter '*SunSpiderBenchmark.Run*access-nbody*'` is exactly one row. So before round 1 the script asks both worktrees which rows the filters select (`Program.cs --list-cases`; BDN's own `--list flat` prints methods only and hides the parameter rows), prints them by class, and stops when the sides disagree or a class was reached only through a parameter value (`-Force` overrides; `-PreflightOnly` stops there). After each round it prints the projected total and ETA, and after round 1 it aborts when that exceeds `-MaxHours` (default 3). Both worktrees are built and run for `-Framework` (default `net10.0`, as in the commands above): `Jint.Benchmark` also targets `net11.0`, and `dotnet run` refuses a multi-targeted project without one.
 
 Validated with an A/A run (the same worktree as both sides, six rounds), which correctly reported *no change* on both rows and calibrates the detection floor:
 
@@ -104,6 +104,22 @@ Kept because it is what the two rules above look like when they decide a real ch
 | `BrowserPropertyReadBenchmark.PlainProperty` | −0.72% | [−1.65, +2.35] | 1/6 | control |
 
 **Removing one of the two probes is below what a six-round paired benchmark on this hardware can resolve**, so the change did not ship; what the probes are and why neither is deletable is in [`Jint/Constraints/AGENTS.md`](../Jint/Constraints/AGENTS.md#gotchas). Two things to take from the table beyond that verdict. `DataPropertyRead` is a plain data-property read that never reaches the changed method, and it read **slower, 6/6, with an interval excluding zero** — the second such artefact this campaign caught on a row that provably cannot execute the change, so a full-sign-agreement exclusion of zero at six rounds is still not proof on its own. And it was only visible *because* the class carried a floor row that cannot execute the change: without it the same offset would have been read off the subject row as a result. **Put a control row in every class you add**, sized like the others, and pick it so that the change under test cannot reach it.
+
+### Diffing generated code
+
+When a result moves and the cause may be codegen (inlining, loop placement), diff the disassembly of the measured method before and after. These are diagnostic switches and work with the shipped runtime:
+
+| Variable | Effect |
+| --- | --- |
+| `DOTNET_JitDisasm="<method>"` | Print the method's code; accepts `Type:Method` and `*` wildcards. |
+| `DOTNET_JitDisasmDiffable=1` | Stable output without addresses, so two runs diff cleanly. |
+| `DOTNET_JitDisasmOnlyOptimized=1` | Only Tier1 and FullOpts code. |
+| `DOTNET_JitStdOutFile=<path>` | Write to a file instead of stdout. |
+| `DOTNET_JitDisasmSummary=1` | List every jitted method with its tier. |
+
+A method is compiled several times as it tiers up: judge the final tier (`; Tier1 code` or `; FullOpts code`), never `; Tier0 code`. Set the variables only for the measured process, not for `dotnet run`, which would also dump the SDK's own methods. A method that gets inlined has no listing of its own.
+
+Outside reference for profiling on Linux (`dotnet-counters`, `dotnet-trace`, `perf` flame graphs): [EgorBo/BlazingFastDotnet](https://github.com/EgorBo/BlazingFastDotnet). Its runtime "magic knobs" are host settings, and a gate must never use them, because gates run the default job.
 
 ### Adding a new benchmark
 

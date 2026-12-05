@@ -11,6 +11,23 @@ public class PropertyDescriptor
 {
     public static readonly PropertyDescriptor Undefined = new UndefinedPropertyDescriptor();
 
+    /// <summary>
+    /// An internal bit, not a <see cref="PropertyFlag"/> member, on a data descriptor whose owner has to see every write
+    /// to it: the member-write cache, which otherwise stores into a writable data descriptor directly
+    /// (<c>JintMemberExpression.TryAssignFast</c>), leaves it to [[Set]], which ends in the owner's DefineOwnProperty. It
+    /// changes no attribute. %ArrayIteratorPrototype%'s own <c>next</c> carries it (sebastienros/jint#4418).
+    /// </summary>
+    internal const PropertyFlag WritesThroughDefineOwnProperty = (PropertyFlag) 64;
+
+    /// <summary>
+    /// An internal bit, not a <see cref="PropertyFlag"/> member, on a descriptor a CLR object's wrapper lists among its
+    /// own keys beside its target's: one a script created (sebastienros/jint#4503), and a projection the script
+    /// redefined or the wrapper made while becoming non-extensible (sebastienros/jint#4528). A resolved member, an
+    /// entry and an untouched projection stay unmarked. It is what tells <c>ObjectWrapper.GetOwnPropertyKeys</c> which
+    /// stored keys to list, and changes no attribute.
+    /// </summary>
+    internal const PropertyFlag ListedOnWrapper = (PropertyFlag) 128;
+
     internal PropertyFlag _flags;
     internal JsValue? _value;
 
@@ -428,11 +445,16 @@ public class PropertyDescriptor
             writable = TypeConverter.ToBoolean(obj.Get(CommonProperties.Writable));
         }
 
+        // Steps 11-14: each accessor is checked right after it is read, before the next field is looked at.
         JsValue? get = null;
         var hasGet = obj.HasProperty(CommonProperties.Get);
         if (hasGet)
         {
             get = obj.Get(CommonProperties.Get);
+            if (!get.IsUndefined() && get is not ICallable)
+            {
+                Throw.TypeError(realm, "Getter must be a function");
+            }
         }
 
         JsValue? set = null;
@@ -440,6 +462,10 @@ public class PropertyDescriptor
         if (hasSet)
         {
             set = obj.Get(CommonProperties.Set);
+            if (!set.IsUndefined() && set is not ICallable)
+            {
+                Throw.TypeError(realm, "Setter must be a function");
+            }
         }
 
         if ((hasValue || hasWritable) && (hasGet || hasSet))
@@ -476,21 +502,11 @@ public class PropertyDescriptor
 
         if (hasGet)
         {
-            if (!get!.IsUndefined() && get is not ICallable)
-            {
-                Throw.TypeError(realm, "Getter must be a function");
-            }
-
             ((GetSetPropertyDescriptor) desc).SetGet(get!);
         }
 
         if (hasSet)
         {
-            if (!set!.IsUndefined() && set is not ICallable)
-            {
-                Throw.TypeError(realm, "Setter must be a function");
-            }
-
             ((GetSetPropertyDescriptor) desc).SetSet(set!);
         }
 

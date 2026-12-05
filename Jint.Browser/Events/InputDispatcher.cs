@@ -56,7 +56,7 @@ internal static partial class InputDispatcher
         // is what makes a click on a <span> inside a <button> focus the button.
         if (target.Node is Element clicked && NearestFocusable(dom, clicked) is { } focusTarget)
         {
-            FocusController.Focus(dom, focusTarget);
+            FocusController.Focus(dom, focusTarget, FocusOrigin.Pointer);
         }
 
         DispatchClickEvent(target, options, trusted: true);
@@ -76,6 +76,8 @@ internal static partial class InputDispatcher
     /// </summary>
     /// <param name="runtime">The page, which owns the document, the layout and the focus.</param>
     /// <param name="input">Where, which button, and how many clicks.</param>
+    /// <param name="expectedClickTarget">When supplied, restricts a successful result to clicks within this element.</param>
+    /// <returns>Whether a primary click was dispatched within the expected target, if supplied.</returns>
     /// <remarks>
     /// <para>
     /// <b>The four sequences.</b> A move is <c>pointermove</c> then <c>mousemove</c>. A press is
@@ -100,79 +102,108 @@ internal static partial class InputDispatcher
     /// <b>A move fires no boundary events</b> — no <c>pointerover</c>, <c>mouseover</c>, <c>mouseout</c>,
     /// <c>mouseenter</c> or <c>mouseleave</c>. Those need the pointer's <i>previous</i> position and the
     /// ancestor chains of both elements, which is a second piece of state and a second algorithm; a client's
-    /// <c>hover</c> sends one move, so what it drives today is a <c>mousemove</c> listener and not a
-    /// hover menu written against <c>mouseenter</c>. Stated rather than approximated: firing <c>mouseover</c>
+    /// <c>hover</c> sends one move, so what it drives today is a <c>mousemove</c> listener and the
+    /// <c>:hover</c> pseudo-class (<see cref="BrowserEventRealm.MouseHoverTarget"/>), not a hover menu
+    /// written against <c>mouseenter</c>. Stated rather than approximated: firing <c>mouseover</c>
     /// on every move without the matching <c>mouseout</c> would be worse than firing neither.
     /// </para>
     /// </remarks>
-    internal static void DispatchMouse(PageRuntime runtime, in MouseInput input)
+    internal static bool DispatchMouse(PageRuntime runtime, in MouseInput input, Element? expectedClickTarget = null)
     {
         if (runtime.Document is not { } document)
         {
-            return;
+            return false;
         }
 
         var dom = runtime.Dom;
         var events = BrowserEventRealm.Of(dom.Engine);
-        var layout = runtime.Layout.Current();
+        var layout = runtime.Layout.ReadPoint();
 
         var hit = layout.ElementFromPoint(input.X, input.Y) ?? document.DocumentElement;
         if (hit is null)
         {
-            return;
+            return false;
         }
 
         var target = dom.WrapNode(hit);
         var options = input.ToClickOptions();
 
+        // Everything this hit test measures is measured before anything changes. Moving :hover below is a
+        // style change, and it ends the query the hit test ran on: a box read from it afterwards would be a
+        // read of a stale query, which the CSS read witness refuses with an exception rather than answering.
+        var hitBox = layout.ClientBoxOf(hit);
+        var imagePoint = input.Kind == MouseInputKind.Released ? ImagePointOf(hit, input.X, input.Y, layout.ClientBoxOf) : null;
+
+        // https://html.spec.whatwg.org/multipage/semantics-other.html#selector-hover — every mouse event
+        // tells the page where the pointer is, and :hover follows it before any listener runs.
+        events.MouseHoverTarget = hit;
+
         switch (input.Kind)
         {
             case MouseInputKind.Moved:
-                Pointer(target, "pointermove", options, cancelable: true, layout);
+                // A drag under way turns the mouse's moves into drag events; no mouse event goes with them.
+                if (MoveDrag(dom, events, hit, input, options))
+                {
+                    return false;
+                }
+
+                Pointer(target, "pointermove", options, cancelable: true, hitBox);
                 Mouse(target, "mousemove", options, cancelable: true);
-                return;
+                return false;
 
             case MouseInputKind.Pressed:
-                Pointer(target, "pointerdown", options, cancelable: true, layout);
+                Pointer(target, "pointerdown", options, cancelable: true, hitBox);
 
-                if (Mouse(target, "mousedown", options, cancelable: true)
-                    && NearestFocusable(dom, hit) is { } focusTarget)
+                if (Mouse(target, "mousedown", options, cancelable: true))
                 {
-                    FocusController.Focus(dom, focusTarget);
+                    if (NearestFocusable(dom, hit) is { } focusTarget)
+                    {
+                        FocusController.Focus(dom, focusTarget, FocusOrigin.Pointer);
+                    }
+
+                    // A cancelled mousedown starts no drag, as in every browser.
+                    ArmDrag(events, hit, input);
+                }
+                else
+                {
+                    events.Drag = null;
                 }
 
                 events.MousePressTarget = hit;
-                return;
+                return false;
 
             case MouseInputKind.Released:
+                if (ReleaseDrag(dom, events, options))
+                {
+                    return false;
+                }
+
                 // https://html.spec.whatwg.org/multipage/input.html#image-button-state-(type=image) — an
                 // image button's selected coordinate is measured from the hit test that already preceded
                 // every listener, because the activation behaviour that reads it runs after all three of
                 // them and any one of them may move, adopt or detach the input first. Nothing is selected
                 // by measuring: the activation behaviour promotes it, or nothing does.
-                events.PendingImagePoint = ImagePointOf(hit, input.X, input.Y, layout);
+                events.PendingImagePoint = imagePoint;
 
                 try
                 {
-                    Release(dom, events, target, hit, options, input, layout);
+                    return Release(dom, events, target, hit, options, input, hitBox, expectedClickTarget);
                 }
                 finally
                 {
                     events.PendingImagePoint = null;
                 }
 
-                return;
-
             case MouseInputKind.Wheel:
-                if (Wheel(target, options, input.DeltaX, input.DeltaY, layout))
+                if (Wheel(target, options, input.DeltaX, input.DeltaY, hitBox))
                 {
                     runtime.Layout.ScrollBy(input.DeltaY);
                 }
 
-                return;
+                return false;
 
             default:
-                return;
+                return false;
         }
     }
 
@@ -180,16 +211,17 @@ internal static partial class InputDispatcher
     /// The release half of <see cref="DispatchMouse"/>: <c>pointerup</c>, <c>mouseup</c>, and then either the
     /// context menu the secondary button opens or the click the press and the release share.
     /// </summary>
-    private static void Release(
+    private static bool Release(
         DomRealm dom,
         BrowserEventRealm events,
         DomNodeObject target,
         Element hit,
         in ClickOptions options,
         in MouseInput input,
-        FlatLayout layout)
+        FlatBox? hitBox,
+        Element? expectedClickTarget)
     {
-        Pointer(target, "pointerup", options, cancelable: true, layout);
+        Pointer(target, "pointerup", options, cancelable: true, hitBox);
         Mouse(target, "mouseup", options, cancelable: true);
 
         var clicked = dom.WrapNode(CommonAncestor(events.MousePressTarget, hit) ?? hit);
@@ -200,20 +232,32 @@ internal static partial class InputDispatcher
         if (input.Button == SecondaryButton)
         {
             Mouse(clicked, "contextmenu", options, cancelable: true);
-            return;
+            return false;
         }
 
         if (input.Button != PrimaryButton)
         {
-            return;
+            return false;
         }
 
+        var matches = expectedClickTarget is null || IsWithin(dom.Engine, clicked.Node, expectedClickTarget);
         DispatchClickEvent(clicked, options, trusted: true);
 
         if (input.ClickCount == 2)
         {
             Mouse(clicked, "dblclick", options, cancelable: true);
         }
+        return matches;
+    }
+
+    internal static bool IsWithin(Engine engine, Node? node, Element expected)
+    {
+        while (node is not null && !ReferenceEquals(node, expected))
+        {
+            engine.Constraints.Check();
+            node = node.ParentNode ?? (node is ShadowRoot shadow ? shadow.Host : null);
+        }
+        return node is not null;
     }
 
     /// <summary>
@@ -235,7 +279,7 @@ internal static partial class InputDispatcher
     /// mouse events are dispatched at.
     /// </para>
     /// </remarks>
-    private static (Element Image, int X, int Y)? ImagePointOf(Element hit, double x, double y, FlatLayout layout)
+    private static (Element Image, int X, int Y)? ImagePointOf(Element hit, double x, double y, Func<Element, FlatBox?> clientBox)
     {
         for (var element = hit; element is not null; element = (element.ParentNode as Element))
         {
@@ -244,7 +288,7 @@ internal static partial class InputDispatcher
                 continue;
             }
 
-            if (layout.ClientBoxOf(image) is not { } box)
+            if (clientBox(image) is not { } box)
             {
                 return null;
             }
@@ -274,10 +318,10 @@ internal static partial class InputDispatcher
     }
 
     /// <summary>Dispatches one <c>PointerEvent</c>, answering whether nothing cancelled it.</summary>
-    private static bool Pointer(DomNodeObject target, string type, in ClickOptions options, bool cancelable, FlatLayout layout)
+    private static bool Pointer(DomNodeObject target, string type, in ClickOptions options, bool cancelable, FlatBox? targetBox)
     {
         var ev = PointerEvent(target, type, options, cancelable);
-        PrepareOffsets(ev, target, layout);
+        PrepareOffsets(ev, targetBox);
         return target.DispatchEvent(ev);
     }
 
@@ -301,7 +345,7 @@ internal static partial class InputDispatcher
     }
 
     /// <summary>Dispatches one <c>WheelEvent</c>, answering whether nothing cancelled it.</summary>
-    private static bool Wheel(DomNodeObject target, in ClickOptions options, double deltaX, double deltaY, FlatLayout layout)
+    private static bool Wheel(DomNodeObject target, in ClickOptions options, double deltaX, double deltaY, FlatBox? targetBox)
     {
         var realm = BrowserEventRealm.Of(target.DomRealm.Engine);
         var ev = new JsWheelEvent(
@@ -322,16 +366,16 @@ internal static partial class InputDispatcher
 
         ev._prototype = realm.PrototypeOf(BrowserEventInterfaces.WheelEvent);
         ev.IsTrusted = true;
-        PrepareOffsets(ev, target, layout);
+        PrepareOffsets(ev, targetBox);
         return target.DispatchEvent(ev);
     }
 
-    private static void PrepareOffsets(JsMouseEvent ev, DomNodeObject target, FlatLayout layout)
+    private static void PrepareOffsets(JsMouseEvent ev, FlatBox? targetBox)
     {
-        // The hit-test query precedes every listener. Reuse it only for the first event: a pointer
-        // listener can move the target before the following mouse/click event begins. Keeping just
-        // these numbers adds no layout walk and retains no query across a callback.
-        if (target.Node is Element element && layout.ClientBoxOf(element) is { } box)
+        // The box is the hit-test query's, read before any listener ran and before :hover moved. Only the
+        // first event uses it: a pointer listener can move the target before the following mouse/click
+        // event begins. Keeping just these numbers adds no layout walk and retains no query across a callback.
+        if (targetBox is { } box)
         {
             ev.PrepareOffsets(ev.ClientX - box.X, ev.ClientY - box.Y);
         }
@@ -504,16 +548,36 @@ internal static partial class InputDispatcher
 
         var dom = runtime.Dom;
         var realm = BrowserEventRealm.Of(dom.Engine);
+
+        // https://drafts.csswg.org/selectors-4/#the-focus-visible-pseudo — a key press, modifiers included as
+        // in Chromium, makes the focused element indicate its focus before any listener hears the key.
+        if (kind is KeyInputKind.KeyDown or KeyInputKind.RawKeyDown)
+        {
+            FocusController.NoteKeyPress(realm);
+        }
+
         var focused = FocusController.InteractionTarget(realm, document);
 
         if (focused is null)
         {
+            realm.SpacePressTarget = null;
             return;
         }
 
         if (kind == KeyInputKind.KeyUp)
         {
-            dom.WrapNode(focused).DispatchEvent(KeyEvent(dom, realm, "keyup", options, cancelable: true));
+            var allowed = dom.WrapNode(focused).DispatchEvent(KeyEvent(dom, realm, "keyup", options, cancelable: true));
+            if (options.Key == " ")
+            {
+                var pressed = realm.SpacePressTarget;
+                realm.SpacePressTarget = null;
+                if (allowed && ReferenceEquals(pressed, focused) && ActivatesFromKey(dom, focused, options.Key)
+                    && ReferenceEquals(FocusController.InteractionTarget(realm, document), focused))
+                {
+                    DispatchClickEvent(dom.WrapNode(focused),
+                        ClickOptions.Synthetic with { Detail = 0, Modifiers = options.Modifiers }, trusted: true);
+                }
+            }
             return;
         }
 
@@ -527,6 +591,8 @@ internal static partial class InputDispatcher
             return;
         }
 
+        if (options.Key == " ") realm.SpacePressTarget = null;
+
         if (!dom.WrapNode(focused).DispatchEvent(KeyEvent(dom, realm, "keydown", options, cancelable: true)))
         {
             return;
@@ -539,7 +605,53 @@ internal static partial class InputDispatcher
             return;
         }
 
+        // https://w3c.github.io/uievents/#event-type-keydown — keyboard activation uses the same click
+        // default action as a pointer, without hit testing. Enter activates on down; Space waits for up.
+        if (ActivatesFromKey(dom, focused, options.Key)
+            && ReferenceEquals(FocusController.InteractionTarget(realm, document), focused))
+        {
+            if (options.Key == "Enter")
+                DispatchClickEvent(dom.WrapNode(focused),
+                    ClickOptions.Synthetic with { Detail = 0, Modifiers = options.Modifiers }, trusted: true);
+            else
+                realm.SpacePressTarget = focused;
+            return;
+        }
+
         RunDefaultAction(dom, document, focused, options, allowInsertion: kind == KeyInputKind.KeyDown);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="key"/> runs the focused element's activation behaviour through a click — the
+    /// keyboard activation every engine gives a control the user can press.
+    /// </summary>
+    /// <remarks>
+    /// <kbd>Enter</kbd> and <kbd>Space</kbd> both press a button and the summary for its parent
+    /// <c>&lt;details&gt;</c>; only <kbd>Space</kbd> presses a checkbox or a radio button, as in every engine —
+    /// <kbd>Enter</kbd> there is not a toggle. Any other <c>&lt;summary&gt;</c> has no activation behaviour, so
+    /// it is not pressed and its keys keep their ordinary default action.
+    /// </remarks>
+    private static bool ActivatesFromKey(DomRealm dom, Element element, string key)
+    {
+        if (key is not ("Enter" or " ") || element.NamespaceUri != Namespaces.Html)
+        {
+            return false;
+        }
+
+        var activates = element.LocalName switch
+        {
+            "button" => true,
+            "summary" => ActivationBehaviors.IsSummaryForItsParentDetails(element),
+            "input" => EventDom.InputType(element) switch
+            {
+                "button" or "submit" or "reset" or "image" => true,
+                "checkbox" or "radio" => key == " ",
+                _ => false,
+            },
+            _ => false,
+        };
+
+        return activates && !EventDom.Disabled(dom, element);
     }
 
     /// <summary>Dispatches <c>keypress</c>, answering whether nothing cancelled it.</summary>
@@ -567,6 +679,13 @@ internal static partial class InputDispatcher
         {
             case "Tab":
                 MoveFocus(dom, document, focused, backwards: (options.Modifiers & EventModifiers.Shift) != EventModifiers.None);
+                return;
+
+            case "ArrowDown" or "ArrowRight" or "ArrowUp" or "ArrowLeft"
+                when EventDom.IsHtml(focused, "input") && EventDom.InputType(focused) == "radio":
+                // Only a key going down gets here, a client's rawKeyDown included: Playwright sends a key that
+                // produces no text that way.
+                SelectAdjacentRadio(dom, focused, options.Key);
                 return;
 
             case "Enter" when EventDom.IsHtml(focused, "input") && TextEditing.IsEditable(dom, focused):
@@ -608,11 +727,69 @@ internal static partial class InputDispatcher
     /// https://html.spec.whatwg.org/multipage/interaction.html#sequential-focus-navigation — <kbd>Tab</kbd>,
     /// and <kbd>Shift</kbd>+<kbd>Tab</kbd> the other way.
     /// </summary>
+    /// <remarks>
+    /// Past the last element (or before the first) focus leaves the document, as Chromium hands it to its own
+    /// controls: the element loses focus with its <c>blur</c> and <c>focusout</c>, <c>activeElement</c> is the
+    /// body, and the next <kbd>Tab</kbd> starts over from the first element.
+    /// </remarks>
+    /// <summary>
+    /// An arrow key on a radio button selects the next or previous one of its group, as every engine does:
+    /// <kbd>ArrowDown</kbd> and <kbd>ArrowRight</kbd> move forward in tree order, <kbd>ArrowUp</kbd> and
+    /// <kbd>ArrowLeft</kbd> back, the horizontal pair swapped in a right-to-left control, wrapping at either end and
+    /// skipping disabled or unrendered buttons. The one reached is focused and clicked (Blink's
+    /// <c>RadioInputType::HandleKeydownEvent</c> dispatches a simulated click), so its activation behaviour checks it
+    /// and fires <c>input</c> and <c>change</c>.
+    /// </summary>
+    private static void SelectAdjacentRadio(DomRealm dom, Element focused, string key)
+    {
+        if (EventDom.Disabled(dom, focused))
+        {
+            return;
+        }
+
+        var rtl = key is "ArrowLeft" or "ArrowRight"
+            && Dom.Views.CssCascade.Of(focused) is { } style
+            && Dom.Views.CssCascade.ValueOf(style, "direction") == "rtl";
+        var forward = key is "ArrowDown" || (key == "ArrowRight") != rtl;
+        var group = HtmlCheckableState.SnapshotRadioGroup(focused, dom.CancellationToken);
+        var index = -1;
+        for (var i = 0; i < group.Count; i++)
+        {
+            if (ReferenceEquals(group[i], focused))
+            {
+                index = i;
+                break;
+            }
+        }
+
+        if (index < 0 || group.Count < 2)
+        {
+            return;
+        }
+
+        for (var step = 1; step < group.Count; step++)
+        {
+            var candidate = group[(index + (forward ? step : group.Count - step)) % group.Count];
+            if (EventDom.Disabled(dom, candidate) || !FocusController.IsBeingRendered(dom, candidate))
+            {
+                continue;
+            }
+
+            FocusController.Focus(dom, candidate, FocusOrigin.Keyboard);
+            DispatchClickEvent(dom.WrapNode(candidate), ClickOptions.Synthetic with { Detail = 0 }, trusted: true);
+            return;
+        }
+    }
+
     private static void MoveFocus(DomRealm dom, Document document, Element from, bool backwards)
     {
         if (FocusController.NextInTabOrder(dom, document, from, backwards) is { } next)
         {
-            FocusController.Focus(dom, next);
+            FocusController.Focus(dom, next, FocusOrigin.Keyboard);
+        }
+        else
+        {
+            FocusController.Blur(dom, from);
         }
     }
 
@@ -851,6 +1028,9 @@ internal readonly record struct KeyOptions(
     /// <summary>One key with no modifiers, which is what a test and a plain <c>Input.dispatchKeyEvent</c> send.</summary>
     internal static KeyOptions For(string key) => new(key, "", "", 0, false, EventModifiers.None, null);
 
+    /// <summary>A printable key can occupy two UTF-16 code units for one supplementary scalar.</summary>
+    internal bool IsCharacter => Key.Length == 1 || (Key.Length == 2 && char.IsSurrogatePair(Key, 0));
+
     /// <summary>
     /// The text this key produces: what the client said, or the <c>key</c> itself when it is one character,
     /// which is how a key that produces a character is told from a named one.
@@ -870,7 +1050,7 @@ internal readonly record struct KeyOptions(
             }
 
             var shortcut = (Modifiers & (EventModifiers.Control | EventModifiers.Meta)) != EventModifiers.None;
-            return Key.Length == 1 && !shortcut ? Key : "";
+            return IsCharacter && !shortcut ? Key : "";
         }
     }
 

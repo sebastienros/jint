@@ -49,6 +49,14 @@ public sealed class Element : Node
 
     internal bool WasInserted { get; set; }
 
+    // The token of the HTML tree builder whose stack of open elements holds this element, else
+    // zero. It occupies existing field padding, so an element is no larger.
+    internal int OpenElementsMark;
+
+    // What the HTML tree builder's stack bookkeeping asks of this element's namespace and name,
+    // computed on first use and never changing; zero until then. It also fits existing padding.
+    internal byte StackFlags;
+
     internal HtmlElementState? GetHtmlState()
         => NamespaceUri == Namespaces.Html ? ElementRare.HtmlState ??= new HtmlElementState(this) : null;
     internal HtmlOptionCore GetOptionCore(CancellationToken token = default)
@@ -273,7 +281,7 @@ public sealed class Element : Node
             previous.OwnerElement = null;
             attribute.OwnerElement = this;
             attribute.Rehome(OwnerDocument!);
-            OwnerDocument!.MarkMutation();
+            OwnerDocument!.MarkMutation(this, NativeMutationKind.Attributes, attribute.LocalName);
             OwnerDocument.MarkIdAttributeMutation(attribute.NamespaceUri, attribute.LocalName);
             HtmlFormAssociation.AttributeChanged(this, attribute.NamespaceUri, attribute.LocalName,
                 oldValue, attribute.Value);
@@ -320,7 +328,7 @@ public sealed class Element : Node
         RemoveAttributeSlot(attribute);
         ResetAttributeStructureIdentity();
         attribute.OwnerElement = null;
-        OwnerDocument!.MarkMutation();
+        OwnerDocument!.MarkMutation(this, NativeMutationKind.Attributes, attribute.LocalName);
         OwnerDocument.MarkIdAttributeMutation(attribute.NamespaceUri, attribute.LocalName);
         HtmlFormAssociation.AttributeChanged(this, attribute.NamespaceUri, attribute.LocalName,
             attribute.Value, null);
@@ -509,7 +517,7 @@ public sealed class Element : Node
         attribute.OwnerElement = this;
         attribute.Rehome(OwnerDocument!);
         ScriptAttributeAdded(attribute);
-        OwnerDocument!.MarkMutation();
+        OwnerDocument!.MarkMutation(this, NativeMutationKind.Attributes, attribute.LocalName);
         OwnerDocument.MarkIdAttributeMutation(attribute.NamespaceUri, attribute.LocalName);
         HtmlFormAssociation.AttributeChanged(this, attribute.NamespaceUri, attribute.LocalName,
             null, attribute.Value);

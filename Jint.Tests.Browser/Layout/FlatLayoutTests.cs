@@ -26,6 +26,56 @@ public class FlatLayoutTests
     private const int Row = 16;
 
     [Test]
+    public async Task NearestScrollOfAVisibleTargetDoesNotPrepareUnrelatedHitTestBoxes()
+    {
+        await using var browser = new global::Jint.Browser.Browser(
+            new BrowserOptions { Viewport = new Viewport(800, 64) });
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<style>#unrelated{display:block}</style><button id='target'>Save</button>"
+            + "<main id='unrelated'>" + string.Concat(Enumerable.Repeat("<div>row</div>", 100)) + "</main>");
+        var used = await page.RunOnLoopAsync(engine =>
+        {
+            var runtime = PageRuntime.Find(engine)!;
+            var document = runtime.Document!;
+            var tracker = new CssRuleUsageTracker();
+            tracker.Rebind(document);
+            CssRuleUsage.Arm(tracker);
+            try
+            {
+                runtime.Layout.ScrollIntoView(DomDocumentReads.ById(runtime.Dom, document, "target")!, "nearest");
+                return tracker.TakeDelta().Select(rule => rule.SelectorText).ToArray();
+            }
+            finally { CssRuleUsage.Disarm(tracker); }
+        });
+        used.Should().NotContain("#unrelated");
+        (await page.EvaluateAsync<double>("scrollY")).Should().Be(0);
+        page.Errors.Should().BeEmpty();
+    }
+
+    [Test]
+    public async Task TargetScrollClampsAfterDocumentShrinkAndHandlesNonfiniteOffsets()
+    {
+        await using var browser = new global::Jint.Browser.Browser(
+            new BrowserOptions { Viewport = new Viewport(800, 64) });
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync(Rows(20));
+        (await page.EvaluateAsync<string>("""
+            (() => {
+              const out=[];
+              scrollTo(0, Infinity); out.push(scrollY);
+              scrollTo(0, NaN); out.push(scrollY);
+              scrollTo(0, -Infinity); out.push(scrollY);
+              scrollTo(0, 1000); out.push(scrollY);
+              document.body.innerHTML='<button id="short">Save</button>';
+              document.getElementById('short').scrollIntoView({block:'nearest'});
+              out.push(scrollY);
+              return out.join(',');
+            })()
+            """)).Should().Be("288,0,0,288,0");
+        page.Errors.Should().BeEmpty();
+    }
+
+    [Test]
     public async Task AnUnscrolledRectangleDoesNotMatchUnrelatedDocumentBranches()
     {
         await using var browser = new global::Jint.Browser.Browser();
@@ -225,7 +275,7 @@ public class FlatLayoutTests
         {
             var runtime = PageRuntime.Find(engine)!;
             var before = runtime.Layout.Current().Count;
-            runtime.SetViewport(new Viewport(400, 800));
+            page.Emulation.SetViewport(new Viewport(400, 800), runtime);
             return before - runtime.Layout.Current().Count;
         })).Should().Be(1);
         page.Errors.Should().BeEmpty();
@@ -272,7 +322,7 @@ public class FlatLayoutTests
 
         await page.RunOnLoopAsync(engine =>
         {
-            PageRuntime.Find(engine)!.SetViewport(new Viewport(0, 64));
+            page.Emulation.SetViewport(new Viewport(0, 64), PageRuntime.Find(engine));
             return 0;
         });
         (await page.EvaluateAsync<string>("getComputedStyle(document.getElementById('target')).width")).Should().Be("0px");
@@ -311,11 +361,10 @@ public class FlatLayoutTests
             <div id="shown">a</div>
             <div id="hidden" hidden><span id="child">b</span></div>
             <div id="none" style="display: none">c</div>
-            <div id="invisible" style="visibility: hidden">d</div>
             <script id="code">void 0;</script>
             """);
 
-        foreach (var id in new[] { "hidden", "child", "none", "invisible", "code" })
+        foreach (var id in new[] { "hidden", "child", "none", "code" })
         {
             (await Rect(page, $"document.getElementById('{id}')")).Should().Be("0,0,0,0", "'{0}' is not rendered", id);
             (await page.EvaluateAsync<int>($"document.getElementById('{id}').getClientRects().length"))
@@ -325,6 +374,347 @@ public class FlatLayoutTests
 
         // And the one that is rendered still is, on the row right after the body.
         (await Rect(page, "document.getElementById('shown')")).Should().Be($"0,{2 * Row},1280,{Row}");
+    }
+
+    /// <summary>
+    /// https://www.w3.org/TR/CSS2/visufx.html#visibility — a <c>visibility: hidden</c> box is invisible but
+    /// still affects layout, so hiding one moves nothing after it; a hit test passes through it.
+    /// </summary>
+    [Test]
+    public async Task AnInvisibleBoxKeepsItsPlaceAndIsNotHit()
+    {
+        await using var browser = new global::Jint.Browser.Browser();
+        var page = await browser.NewPageAsync();
+
+        await page.SetContentAsync(
+            """
+            <div id="wrapper"><div id="invisible" style="visibility: hidden">d</div></div>
+            <div id="overlay" style="position: absolute; visibility: hidden">out of flow</div>
+            <div id="layer" style="visibility: hidden"><span id="caret" style="position: absolute">|</span></div>
+            <div id="after">e</div>
+            """);
+
+        (await Rect(page, "document.getElementById('invisible')")).Should().Be($"0,{3 * Row},1280,{Row}");
+        (await page.EvaluateAsync<int>("document.getElementById('invisible').getClientRects().length")).Should().Be(1);
+
+        // An out-of-flow one takes no space in a browser, so it has no rows to keep.
+        (await page.EvaluateAsync<int>("document.getElementById('overlay').getClientRects().length")).Should().Be(0);
+
+        // One hidden with its layer keeps its rows, as the layer does, so showing the layer moves nothing.
+        (await page.EvaluateAsync<int>("document.getElementById('caret').getClientRects().length")).Should().Be(1);
+        (await Rect(page, "document.getElementById('after')")).Should().Be($"0,{6 * Row},1280,{Row}");
+        (await page.EvaluateAsync<string>($"document.elementFromPoint(640, {3.5 * Row}).id")).Should().Be("wrapper");
+
+        // Showing it again moves nothing either.
+        await page.EvaluateAsync("document.getElementById('invisible').style.visibility = 'visible'; document.getElementById('layer').style.visibility = 'visible'");
+        (await Rect(page, "document.getElementById('after')")).Should().Be($"0,{6 * Row},1280,{Row}");
+        (await page.EvaluateAsync<string>($"document.elementFromPoint(640, {3.5 * Row}).id")).Should().Be("invisible");
+    }
+
+    /// <summary>
+    /// https://www.w3.org/TR/CSS2/visudet.html#abs-non-replaced-height — an absolutely positioned box with its
+    /// top and bottom set and an auto height ends its bottom offset above its containing block's bottom: a
+    /// caption laid over a card's artwork with <c>inset: 1rem 1rem 3.25rem</c> stays clear of the badge below it.
+    /// </summary>
+    [TestCase("0", 0)]
+    [TestCase("48px", 48)]
+    [TestCase("3rem", 48)]
+    [TestCase("25%", 48)]
+    public async Task AStretchedPositionedBoxEndsAtItsBottomOffset(string bottom, int offset)
+    {
+        await using var browser = new global::Jint.Browser.Browser();
+        var page = await browser.NewPageAsync();
+
+        await page.SetContentAsync(
+            $"""
+            <div id="host" style="position: relative"><div id="layer" style="position: absolute; top: 0; bottom: {bottom}">x</div>{Rows(10)}</div>
+            """);
+
+        // The host is its own row, the layer's and ten more: 192 px, of which 25% is 48 px.
+        var host = await page.EvaluateAsync<double>("document.getElementById('host').getBoundingClientRect().bottom");
+        var layer = await page.EvaluateAsync<double>("document.getElementById('layer').getBoundingClientRect().bottom");
+        (await page.EvaluateAsync<double>("document.getElementById('host').getBoundingClientRect().height")).Should().Be(12 * Row);
+        layer.Should().Be(host - offset);
+    }
+
+    /// <summary>
+    /// A radio laid over its label with <c>position: absolute; inset: 0; height: 100%</c>, beside the label's icon,
+    /// as on a sort control: the flat model stacks the two in rows, and its hit test does not paint a positioned
+    /// box above the content after it, so the radio keeps its own row and a click on it reaches it.
+    /// </summary>
+    [Test]
+    public async Task AnInputLaidOverItsLabelWithAPercentageHeightStaysClickable()
+    {
+        await using var browser = new global::Jint.Browser.Browser();
+        var page = await browser.NewPageAsync();
+
+        await page.SetContentAsync(
+            """
+            <label style="position: relative; display: grid; width: 1.75rem; height: 1.75rem">
+              <input type="radio" id="radio" name="sort" style="position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0">
+              <span id="icon" style="display: block; width: 18px; height: 18px">i</span>
+            </label>
+            """);
+
+        await page.ClickAsync("#radio");
+        (await page.EvaluateAsync<bool>("document.getElementById('radio').checked")).Should().BeTrue();
+    }
+
+    /// <summary>
+    /// https://www.w3.org/TR/CSS2/visudet.html#abs-non-replaced-width — an absolutely positioned box takes its
+    /// width, min-width and max-width in any unit getComputedStyle resolves to pixels, not only in px: a dropdown
+    /// panel with <c>width: 15rem</c> is 240 px wide rather than shrinking to one row.
+    /// </summary>
+    [TestCase("width: 15rem", 240)]
+    [TestCase("width: calc(10rem + 16px)", 176)]
+    [TestCase("width: 15rem; max-width: calc(100vw - 1200px)", 80)]
+    [TestCase("width: 2px; min-width: 20vw", 256)]
+    [TestCase("width: 10em; font-size: 20px", 200)]
+    public async Task APositionedBoxTakesItsWidthInAnyAbsoluteUnit(string style, int width)
+    {
+        await using var browser = new global::Jint.Browser.Browser();
+        var page = await browser.NewPageAsync();
+
+        await page.SetContentAsync(
+            $"""
+            <div style="position: relative"><span>anchor</span><div id="panel" style="position: absolute; top: 100%; left: 0; {style}">menu</div></div>
+            """);
+
+        (await page.EvaluateAsync<double>("document.getElementById('panel').getBoundingClientRect().width")).Should().Be(width);
+    }
+
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/rendering.html#the-details-and-summary-elements — a closed
+    /// <c>&lt;details&gt;</c> shows its summary alone: its content is <c>content-visibility: hidden</c>, so it is
+    /// neither hit nor visible to <c>checkVisibility()</c>, and the details is no taller than its summary. A
+    /// second summary is content like the rest. Opening it, by script or by a click on its summary, gives the
+    /// content its rows again.
+    /// </summary>
+    [Test]
+    public async Task AClosedDetailsShowsOnlyItsSummary()
+    {
+        await using var browser = new global::Jint.Browser.Browser();
+        var page = await browser.NewPageAsync();
+
+        await page.SetContentAsync(
+            """
+            <details id="details"><summary id="summary">Language</summary><div id="panel"><label><input type="checkbox" id="box"> C#</label></div><summary id="second">More</summary></details>
+            <div id="after">after</div>
+            """);
+
+        // html, body, details, its summary, then what follows.
+        (await Rect(page, "document.getElementById('after')")).Should().Be($"0,{4 * Row},1280,{Row}");
+        (await Rect(page, "document.getElementById('details')")).Should().Be($"0,{2 * Row},1280,{2 * Row}");
+        (await page.EvaluateAsync<int>("document.getElementById('panel').getClientRects().length")).Should().Be(0);
+        (await page.EvaluateAsync<int>("document.getElementById('second').getClientRects().length")).Should().Be(0);
+        (await page.EvaluateAsync<bool>("document.getElementById('box').checkVisibility()")).Should().BeFalse();
+        (await page.EvaluateAsync<bool>("document.getElementById('summary').checkVisibility()")).Should().BeTrue();
+        (await page.EvaluateAsync<string>($"document.elementFromPoint(640, {3.5 * Row}).id")).Should().Be("summary");
+        (await page.EvaluateAsync<string>($"document.elementFromPoint(640, {4.5 * Row}).id")).Should().Be("after");
+
+        // Opened by script: details, summary, panel, label, checkbox, second summary.
+        await page.EvaluateAsync("document.getElementById('details').open = true");
+        (await Rect(page, "document.getElementById('after')")).Should().Be($"0,{8 * Row},1280,{Row}");
+        (await page.EvaluateAsync<bool>("document.getElementById('box').checkVisibility()")).Should().BeTrue();
+        (await page.EvaluateAsync<string>($"document.elementFromPoint(640, {4.5 * Row}).id")).Should().NotBe("after");
+
+        // Closed and opened again by its summary's activation behaviour.
+        await page.EvaluateAsync("document.getElementById('details').removeAttribute('open')");
+        (await Rect(page, "document.getElementById('after')")).Should().Be($"0,{4 * Row},1280,{Row}");
+        await page.ClickAsync("#summary");
+        (await page.EvaluateAsync<bool>("document.getElementById('details').open")).Should().BeTrue();
+        (await Rect(page, "document.getElementById('after')")).Should().Be($"0,{8 * Row},1280,{Row}");
+    }
+
+    /// <summary>
+    /// A closed dropdown's absolutely positioned panel lies over the open dropdown beside it, as on a filter bar
+    /// whose panels sit at their details' left edge: a click on the open panel's checkbox reaches the checkbox.
+    /// </summary>
+    [Test]
+    public async Task AClosedDetailsPanelDoesNotInterceptAClickOnTheOpenOne()
+    {
+        await using var browser = new global::Jint.Browser.Browser();
+        var page = await browser.NewPageAsync();
+
+        await page.SetContentAsync(
+            """
+            <style>.bar { display: flex } details { position: relative; width: 50px } .panel { position: absolute; top: 100%; left: 0; width: 200px }</style>
+            <div class="bar">
+              <details open><summary>Type</summary><div class="panel"><label><input type="checkbox" id="quickstart"> Quickstart</label></div></details>
+              <details id="language"><summary>Language</summary><div class="panel" id="closed"><label><input type="checkbox"> C#</label><label><input type="checkbox"> Go</label></div></details>
+            </div>
+            """);
+
+        await page.ClickAsync("#quickstart");
+        (await page.EvaluateAsync<bool>("document.getElementById('quickstart').checked")).Should().BeTrue();
+        (await page.EvaluateAsync<int>("document.getElementById('closed').getClientRects().length")).Should().Be(0);
+    }
+
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/rendering.html#hidden-elements — the <c>hidden</c> attribute is the UA
+    /// sheet's <c>display: none</c>, which an author rule overrides: a search box shown while the page loads with
+    /// <c>display: block !important</c> keeps its box, and <c>checkVisibility()</c> says so. A plain
+    /// <c>hidden</c>, and <c>hidden="until-found"</c> (content-visibility: hidden), still have none.
+    /// </summary>
+    [Test]
+    public async Task AnAuthorRuleOverridesTheHiddenAttribute()
+    {
+        await using var browser = new global::Jint.Browser.Browser();
+        var page = await browser.NewPageAsync();
+
+        await page.SetContentAsync(
+            """
+            <style>.loading[hidden] { display: block !important }</style>
+            <div id="shown" class="loading" hidden>search</div>
+            <div id="gone" hidden>gone</div>
+            <div id="found" hidden="until-found">found</div>
+            <div id="after">after</div>
+            """);
+
+        (await Rect(page, "document.getElementById('shown')")).Should().Be($"0,{2 * Row},1280,{Row}");
+        (await Rect(page, "document.getElementById('after')")).Should().Be($"0,{3 * Row},1280,{Row}");
+        (await page.EvaluateAsync<int>("document.getElementById('gone').getClientRects().length")).Should().Be(0);
+        (await page.EvaluateAsync<int>("document.getElementById('found').getClientRects().length")).Should().Be(0);
+        (await page.EvaluateAsync<bool>("document.getElementById('shown').checkVisibility()")).Should().BeTrue();
+        (await page.EvaluateAsync<bool>("document.getElementById('gone').checkVisibility()")).Should().BeFalse();
+
+        // Without the author rule the attribute hides it again.
+        await page.EvaluateAsync("document.getElementById('shown').classList.remove('loading')");
+        (await page.EvaluateAsync<int>("document.getElementById('shown').getClientRects().length")).Should().Be(0);
+        (await Rect(page, "document.getElementById('after')")).Should().Be($"0,{2 * Row},1280,{Row}");
+    }
+
+    /// <summary>
+    /// https://drafts.csswg.org/css-sizing-4/#aspect-ratio — a box with an authored aspect ratio and an auto height
+    /// is its used width divided by the ratio, reported exactly, and takes the rows that height covers: a card's
+    /// 16:9 image header as wide as the card. Taller content still wins, and an authored height is kept.
+    /// </summary>
+    [TestCase("aspect-ratio: 16 / 9", 180)]
+    [TestCase("aspect-ratio: 16/9", 180)]
+    [TestCase("aspect-ratio: auto 2 / 1", 160)]
+    [TestCase("aspect-ratio: 1.6", 200)]
+    [TestCase("aspect-ratio: 10", 48)]
+    [TestCase("aspect-ratio: 16 / 9; height: 40px", 48)]
+    public async Task AnAspectRatioGivesABoxItsHeight(string style, double height)
+    {
+        await using var browser = new global::Jint.Browser.Browser();
+        var page = await browser.NewPageAsync();
+
+        await page.SetContentAsync(
+            $"""
+            <div style="width: 320px"><div id="art" style="{style}"><b>a</b><b>b</b></div><p id="after">after</p></div>
+            """);
+
+        // html, body, the card, then the header at 3 rows; its content is three rows (48 px).
+        (await Rect(page, "document.getElementById('art')")).Should().Be($"0,{3 * Row},320,{height}");
+        // What follows it starts where it ends.
+        (await Rect(page, "document.getElementById('after')")).Should().Be($"0,{(3 * Row) + height},320,{Row}");
+        (await page.EvaluateAsync<string>($"document.elementFromPoint(100, {(3 * Row) + height + 4}).id")).Should().Be("after");
+
+        // The space below its content is the header's own.
+        if (height > 3 * Row)
+        {
+            (await page.EvaluateAsync<string>($"document.elementFromPoint(100, {(3 * Row) + height - 4}).id")).Should().Be("art");
+        }
+    }
+
+    /// <summary>
+    /// https://www.w3.org/TR/CSS2/visudet.html#abs-non-replaced-height — an absolutely positioned box with a
+    /// <c>top</c> sits that far below its containing block's top, and one with only a <c>bottom</c> ends that far
+    /// above its bottom, its descendants with it: badges laid along the bottom of a card's 16:9 header. One the
+    /// inset would move out of its containing block — a dropdown panel at <c>top: 100%</c> — keeps its row.
+    /// </summary>
+    [Test]
+    public async Task AnAbsoluteBoxIsPlacedByItsVerticalInsetInsideItsContainingBlock()
+    {
+        await using var browser = new global::Jint.Browser.Browser();
+        var page = await browser.NewPageAsync();
+
+        await page.SetContentAsync(
+            """
+            <div style="width: 320px"><div id="art" style="position: relative; aspect-ratio: 16 / 9">
+              <div id="caption" style="position: absolute; top: 40px">caption</div>
+              <div id="badges" style="position: absolute; bottom: 12px; left: 12px"><span id="kind">kind</span></div>
+              <div id="menu" style="position: absolute; top: 100%">menu</div>
+            </div></div>
+            """);
+
+        // html, body, the card, then the header at 48 px, 180 px tall.
+        (await Rect(page, "document.getElementById('art')")).Should().Be($"0,{3 * Row},320,180");
+        (await page.EvaluateAsync<double>("document.getElementById('caption').getBoundingClientRect().top")).Should().Be((3 * Row) + 40);
+
+        // The badges are two rows: their own and the kind's. They end 12 px above the header's bottom.
+        var bottom = (3 * Row) + 180 - 12;
+        (await page.EvaluateAsync<double>("document.getElementById('badges').getBoundingClientRect().bottom")).Should().Be(bottom);
+        (await page.EvaluateAsync<double>("document.getElementById('kind').getBoundingClientRect().top")).Should().Be(bottom - Row);
+        (await page.EvaluateAsync<string>($"document.elementFromPoint(20, {bottom - 4}).id")).Should().Be("kind");
+
+        // top: 100% would put it below the header, so it keeps its row, the header's fourth.
+        (await page.EvaluateAsync<double>("document.getElementById('menu').getBoundingClientRect().top")).Should().Be((3 * Row) + (4 * Row));
+    }
+
+    /// <summary>
+    /// https://www.w3.org/TR/CSS2/visudet.html#containing-block-details — a box's children are laid out in its
+    /// content box, inset by its left and right padding and border, and an authored width sizes the content under
+    /// the initial <c>box-sizing: content-box</c> and the whole box under <c>border-box</c>. A border with no style
+    /// draws nothing and insets nothing.
+    /// </summary>
+    [Test]
+    public async Task ChildrenAreLaidOutInTheirParentsContentBox()
+    {
+        await using var browser = new global::Jint.Browser.Browser();
+        var page = await browser.NewPageAsync();
+
+        await page.SetContentAsync(
+            """
+            <div id="card" style="width: 20rem; border: 1px solid; padding: 0 1rem"><p id="copy">copy</p></div>
+            <div id="sized" style="width: 100px; padding: 0 10px; border-left: 2px solid">x</div>
+            <div id="sizedBox" style="box-sizing: border-box; width: 100px; padding: 0 10px"><b id="inner">x</b></div>
+            <div id="unstyled" style="border-left-width: 6px; padding-left: 4px"><b id="plain">x</b></div>
+            <div style="display: flex; box-sizing: border-box; width: 200px; padding-left: 8px"><span id="item" style="flex: 1">i</span></div>
+            <nav style="display: flex"><button id="first" style="box-sizing: border-box; min-width: 2.5rem; padding: 0 0.65rem; border: 1px solid"><span id="icon" style="display: block">i</span></button></nav>
+            """);
+
+        static string Box(double x, double width) => $"{x},{width}";
+        async Task<string> XAndWidth(string id)
+            => await page.EvaluateAsync<string>($"(() => {{ const r = document.getElementById('{id}').getBoundingClientRect(); const round = (v) => Math.round(v * 100) / 100; return round(r.x) + ',' + round(r.width); }})()") ?? "";
+
+        (await XAndWidth("card")).Should().Be(Box(0, 320 + 32 + 2));
+        (await XAndWidth("copy")).Should().Be(Box(17, 320));
+        (await XAndWidth("sized")).Should().Be(Box(0, 100 + 20 + 2));
+        (await XAndWidth("sizedBox")).Should().Be(Box(0, 100));
+        (await XAndWidth("inner")).Should().Be(Box(10, 80));
+        (await XAndWidth("plain")).Should().Be(Box(4, 1276));
+        (await XAndWidth("item")).Should().Be(Box(8, 192));
+
+        // A flex item's min-width in rem holds, and its content box is what its padding and border leave.
+        (await XAndWidth("first")).Should().Be(Box(0, 40));
+        (await XAndWidth("icon")).Should().Be(Box(11.4, 17.2));
+    }
+
+    /// <summary>
+    /// https://drafts.csswg.org/css-grid-2/#layout-algorithm — a grid item is as wide as the column tracks it
+    /// spans and the gaps between them, whether the track count and the span come from a var() or not.
+    /// </summary>
+    [TestCase("repeat(4, 1fr)", "span 2")]
+    [TestCase("repeat( var(--columns), 1fr)", "span var(--width)")]
+    public async Task AGridItemIsAsWideAsTheTracksItSpans(string columns, string span)
+    {
+        await using var browser = new global::Jint.Browser.Browser();
+        var page = await browser.NewPageAsync();
+
+        await page.SetContentAsync(
+            $$"""
+            <style>
+              #grid { --columns: 4; display: grid; grid-template-columns: {{columns}}; grid-gap: 1rem }
+              #wide { --width: 2; grid-column: {{span}} }
+            </style>
+            <div id="grid"><div id="one">a</div><div id="wide">b</div></div>
+            """);
+
+        // (1280 - 3 × 16) / 4 = 308 per track.
+        (await page.EvaluateAsync<double>("document.getElementById('one').getBoundingClientRect().width")).Should().Be(308);
+        (await page.EvaluateAsync<double>("document.getElementById('wide').getBoundingClientRect().width")).Should().Be(632);
     }
 
     [Test]
@@ -486,6 +876,31 @@ public class FlatLayoutTests
         // …and 'end' puts it against the bottom of the window instead.
         await page.EvaluateAsync("document.getElementById('r15').scrollIntoView({ block: 'end' })");
         (await page.EvaluateAsync<double>("window.scrollY")).Should().Be((18 * Row) - 64);
+    }
+
+    /// <summary>
+    /// https://drafts.csswg.org/css-scroll-snap-1/#scroll-padding — <c>scrollIntoView</c> aligns within the
+    /// scrollport shrunk by the root's scroll-padding, and the target's scroll-margin grows its box: a page with a
+    /// fixed header sets <c>scroll-padding-top</c> so an anchor lands below the header.
+    /// </summary>
+    [TestCase("html { scroll-padding-top: 2rem }", "", 17 * Row - 32, 32)]
+    [TestCase("html { scroll-padding-top: 25% }", "", 17 * Row - 32, 32)]
+    [TestCase("", "#r15 { scroll-margin-top: 8px }", 17 * Row - 8, 8)]
+    [TestCase("html { scroll-padding-top: 16px }", "#r15 { scroll-margin-top: 8px }", 17 * Row - 24, 24)]
+    public async Task ScrollIntoViewHonoursScrollPaddingAndScrollMargin(string padding, string margin, int scrollY, int top)
+    {
+        await using var browser = new global::Jint.Browser.Browser(new BrowserOptions { Viewport = new Viewport(800, 128) });
+        var page = await browser.NewPageAsync();
+
+        await page.SetContentAsync($"<style>{padding} {margin}</style>{Rows(40)}");
+
+        await page.EvaluateAsync("document.getElementById('r15').scrollIntoView()");
+        (await page.EvaluateAsync<double>("window.scrollY")).Should().Be(scrollY);
+        (await page.EvaluateAsync<double>("document.getElementById('r15').getBoundingClientRect().top")).Should().Be(top);
+
+        // 'end' keeps the bottom padding clear too.
+        await page.EvaluateAsync("document.documentElement.style.scrollPaddingBottom = '32px'; document.getElementById('r15').scrollIntoView({ block: 'end' })");
+        (await page.EvaluateAsync<double>("document.getElementById('r15').getBoundingClientRect().bottom")).Should().Be(128 - 32);
     }
 
     [Test]

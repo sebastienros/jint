@@ -17,6 +17,10 @@ public sealed class Text : Node
 
     internal Text(Document owner, string data) : base(owner) =>
         _data = new StringSliceStorage(new StringSlice(data ?? throw new ArgumentNullException(nameof(data))));
+
+    // A parser's fresh node with its first run of source text: nothing has observed the node yet, so
+    // this is the state an empty node reaches after AppendParsedData, without that path's bookkeeping.
+    internal Text(Document owner, StringSlice data) : base(owner) => _data = new StringSliceStorage(data);
     public override NodeType NodeType => NodeType.Text;
     internal int DataLength => _parsedStorage is null ? _data.Length : _parsedLength;
     internal ReadOnlySpan<char> DataSpan => _parsedStorage is null ? _data.Span : _parsedStorage.AsSpan(0, _parsedLength);
@@ -62,7 +66,7 @@ public sealed class Text : Node
         _parsedStorage = null;
         _parsedLength = 0;
         _cachedParsedData = null;
-        OwnerDocument!.MarkMutation();
+        OwnerDocument!.MarkMutation(this, NativeMutationKind.CharacterData);
         if (ParentNode is { } parent) HtmlTextAreaMutations.ChildrenChanged(parent);
         MutationTracking.QueueCharacterData(this, oldValue, matches);
     }
@@ -144,7 +148,7 @@ public sealed class Text : Node
             _parsedLength = newLength;
             _data = new StringSliceStorage(source);
             _cachedParsedData = null;
-            OwnerDocument!.MarkMutation();
+            OwnerDocument!.MarkMutation(this, NativeMutationKind.CharacterData);
             if (ParentNode is { } parent) HtmlTextAreaMutations.ChildrenChanged(parent, mayShorten: false);
             MutationTracking.QueueCharacterData(this, oldValue, matches);
 
@@ -182,7 +186,7 @@ public sealed class Comment : Node
         var oldValue = matches?.NeedsOldValue == true ? _data : null;
         LiveTraversalTracking.ReplaceData(this, offset, count, insertedLength);
         _data = value;
-        OwnerDocument!.MarkMutation();
+        OwnerDocument!.MarkMutation(this, NativeMutationKind.CharacterData);
         if (ParentNode is { } parent) HtmlTextAreaMutations.ChildrenChanged(parent);
         MutationTracking.QueueCharacterData(this, oldValue, matches);
     }
@@ -228,7 +232,7 @@ public sealed class CDataSection : Node
         var oldValue = matches?.NeedsOldValue == true ? _data : null;
         LiveTraversalTracking.ReplaceData(this, offset, count, insertedLength);
         _data = value;
-        OwnerDocument!.MarkMutation();
+        OwnerDocument!.MarkMutation(this, NativeMutationKind.CharacterData);
         if (ParentNode is { } parent) HtmlTextAreaMutations.ChildrenChanged(parent);
         MutationTracking.QueueCharacterData(this, oldValue, matches);
     }
@@ -365,7 +369,7 @@ public sealed partial class ProcessingInstruction : Node
         LiveTraversalTracking.ReplaceData(this, offset, count, insertedLength);
         _data = value;
         if (!preserveAttributes) InvalidateAttributes();
-        OwnerDocument!.MarkMutation();
+        OwnerDocument!.MarkMutation(this, NativeMutationKind.CharacterData);
         if (ParentNode is { } parent) HtmlTextAreaMutations.ChildrenChanged(parent);
         MutationTracking.QueueCharacterData(this, oldValue, matches);
     }

@@ -138,35 +138,22 @@ public sealed class JsonParser
     private const int InternedValueSlots = 256; // power of two, indexed by hash & (InternedValueSlots - 1)
     private InternedValueEntry[]? _internedValues;
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool IsDecimalDigit(char ch)
-    {
-        // * For characters, which are before the '0', the equation will be negative and then wrap
-        //   around because of the unsigned short cast
-        // * For characters, which are after the '9', the equation will be positive, but >  9
-        // * For digits, the equation will be between int(0) and int(9)
-        return ((uint) (ch - '0')) <= 9;
-    }
+    // Both tables are sized to the document rather than allocated at their full size: a document of n
+    // characters holds fewer than n / 4 keys (the shortest member, `"":0,`, is five characters) and as
+    // few string values, so a small document such as a configuration blob or a request's locals cannot
+    // use more than a handful of slots, yet paid for 2 x 256 entries on every parse. The floor keeps
+    // collisions rare for a small document; the cap stays the table size a large payload always had.
+    private const int MinInternedSlots = 16;
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool IsLowerCaseHexAlpha(char ch)
+    private static int InternedSlotsFor(int documentLength, int maxSlots)
     {
-        return ((uint) (ch - 'a')) <= 5;
-    }
+        var slots = MinInternedSlots;
+        while (slots < maxSlots && slots * 8 < documentLength)
+        {
+            slots <<= 1;
+        }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool IsUpperCaseHexAlpha(char ch)
-    {
-        return ((uint) (ch - 'A')) <= 5;
-    }
-
-    private static bool IsHexDigit(char ch)
-    {
-        return
-            IsDecimalDigit(ch) ||
-            IsLowerCaseHexAlpha(ch) ||
-            IsUpperCaseHexAlpha(ch)
-            ;
+        return slots;
     }
 
     /// <summary>
@@ -179,6 +166,7 @@ public sealed class JsonParser
     /// language's, so NBSP, U+FEFF and the two line separators end a JSON document rather than pad it. Do
     /// not widen this to the language set to make the two agree.
     /// </remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool IsWhiteSpace(char ch)
     {
         return (ch == ' ') ||
@@ -193,7 +181,7 @@ public sealed class JsonParser
 
         for (int i = 0; i < 4; ++i)
         {
-            if (_index < _length && IsHexDigit(source[_index]))
+            if (_index < _length && source[_index].IsHexDigit())
             {
                 char ch = char.ToLower(source[_index++], CultureInfo.InvariantCulture);
                 code = code * 16 + "0123456789abcdef".IndexOf(ch);
@@ -290,13 +278,13 @@ public sealed class JsonParser
             {
                 canBeInteger = false;
                 // decimal number starts with '0' such as '09' is illegal.
-                if (ch > 0 && IsDecimalDigit(ch))
+                if (ch > 0 && ch.IsDecimalDigit())
                 {
                     ThrowError(_index, Messages.UnexpectedToken, ch);
                 }
             }
 
-            while (IsDecimalDigit((ch = source.CharCodeAt(_index))))
+            while ((ch = source.CharCodeAt(_index)).IsDecimalDigit())
             {
                 sb.Append(ch);
                 _index++;
@@ -310,12 +298,12 @@ public sealed class JsonParser
             _index++;
 
             // the JSON grammar requires at least one digit after the decimal point ('1.' is illegal)
-            if (!IsDecimalDigit(source.CharCodeAt(_index)))
+            if (!source.CharCodeAt(_index).IsDecimalDigit())
             {
                 ThrowError(_index, Messages.UnexpectedToken, source.CharCodeAt(_index));
             }
 
-            while (IsDecimalDigit((ch = source.CharCodeAt(_index))))
+            while ((ch = source.CharCodeAt(_index)).IsDecimalDigit())
             {
                 sb.Append(ch);
                 _index++;
@@ -332,9 +320,9 @@ public sealed class JsonParser
                 sb.Append(ch);
                 ch = source.CharCodeAt(++_index);
             }
-            if (IsDecimalDigit(ch))
+            if (ch.IsDecimalDigit())
             {
-                while (IsDecimalDigit(ch = source.CharCodeAt(_index)))
+                while ((ch = source.CharCodeAt(_index)).IsDecimalDigit())
                 {
                     sb.Append(ch);
                     _index++;
@@ -594,8 +582,8 @@ public sealed class JsonParser
         }
 
         var hash = Hash.GetFNVHashCode(span);
-        var entries = _internedKeys ??= new InternedKeyEntry[InternedKeySlots];
-        ref var entry = ref entries[hash & (InternedKeySlots - 1)];
+        var entries = _internedKeys ??= new InternedKeyEntry[InternedSlotsFor(_length, InternedKeySlots)];
+        ref var entry = ref entries[hash & (entries.Length - 1)];
         if (entry.Hash == hash && entry.Name is not null && span.SequenceEqual(entry.Name.AsSpan()))
         {
             return new InternedKey(entry.Name, entry.Value);
@@ -625,8 +613,8 @@ public sealed class JsonParser
         }
 
         var hash = Hash.GetFNVHashCode(span);
-        var entries = _internedValues ??= new InternedValueEntry[InternedValueSlots];
-        ref var entry = ref entries[hash & (InternedValueSlots - 1)];
+        var entries = _internedValues ??= new InternedValueEntry[InternedSlotsFor(_length, InternedValueSlots)];
+        ref var entry = ref entries[hash & (entries.Length - 1)];
         if (entry.Hash == hash && entry.Text is not null && span.SequenceEqual(entry.Text.AsSpan()))
         {
             return new InternedValue(entry.Text, entry.Value);
@@ -661,14 +649,14 @@ public sealed class JsonParser
 
         if (ch == '-') // Negative Number
         {
-            if (IsDecimalDigit(source.CharCodeAt(_index + 1)))
+            if (source.CharCodeAt(_index + 1).IsDecimalDigit())
             {
                 return ScanNumericLiteral(source);
             }
             return ScanPunctuator(source);
         }
 
-        if (IsDecimalDigit(ch))
+        if (ch.IsDecimalDigit())
         {
             return ScanNumericLiteral(source);
         }
@@ -1155,13 +1143,29 @@ public sealed class JsonParser
         _length = code.Length;
         _lookahead = null!;
         _shapeBudget = ShapeTransitionBudget;
+        // A table sized for a smaller document is dropped rather than cleared, so the next intern
+        // allocates one sized for this document.
         if (_internedKeys is not null)
         {
-            System.Array.Clear(_internedKeys, 0, _internedKeys.Length);
+            if (_internedKeys.Length < InternedSlotsFor(code.Length, InternedKeySlots))
+            {
+                _internedKeys = null;
+            }
+            else
+            {
+                System.Array.Clear(_internedKeys, 0, _internedKeys.Length);
+            }
         }
         if (_internedValues is not null)
         {
-            System.Array.Clear(_internedValues, 0, _internedValues.Length);
+            if (_internedValues.Length < InternedSlotsFor(code.Length, InternedValueSlots))
+            {
+                _internedValues = null;
+            }
+            else
+            {
+                System.Array.Clear(_internedValues, 0, _internedValues.Length);
+            }
         }
         _expectKey = false;
 

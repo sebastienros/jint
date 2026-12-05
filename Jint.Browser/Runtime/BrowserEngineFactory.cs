@@ -1,6 +1,7 @@
 using Jint.Browser.Dom;
 using Jint.Browser.Workers;
 using Jint.Constraints;
+using Jint.DevTools;
 using Jint.WebApi;
 
 namespace Jint.Browser.Runtime;
@@ -54,7 +55,8 @@ internal static class BrowserEngineFactory
             request.Requests,
             request.Emulation,
             request.Url,
-            options.MaxSubresourceBytes);
+            options.MaxSubresourceBytes,
+            options.ShareParsedScripts);
 
         var engine = new Engine(o =>
         {
@@ -153,6 +155,12 @@ internal static class BrowserEngineFactory
                 o.WebApi.Console.Sink = new PageRecorder.Console(recorder);
             }
 
+            if (options.ConsoleSinkDecorator is { } decorateConsole)
+            {
+                o.WebApi.Console.Sink = decorateConsole(o.WebApi.Console.Sink)
+                    ?? throw new InvalidOperationException("The console sink decorator must return a non-null sink.");
+            }
+
             ConfigureFetch(o, request, origin);
 
             o.WebApi.Workers.Provider = request.Workers;
@@ -164,6 +172,17 @@ internal static class BrowserEngineFactory
             foreach (var configure in options.EngineConfiguration)
             {
                 configure(o);
+            }
+
+            // https://chromedevtools.github.io/devtools-protocol/tot/Runtime/#event-consoleAPICalled: a page
+            // target is adopted after its engine is built and re-adopts every document's engine, so the sink
+            // a target binds to has to be there already, wrapping whatever the page and the host installed.
+            // Outermost and last, so that it sees what every decorator and host callback produced, and
+            // skipped when a host's own callback already called UseDevTools. Until a client attaches it only
+            // forwards, and asks the engine for no stack trace the inner sink did not want (#4589).
+            if (o.WebApi.Console.Sink is not DevToolsConsoleSink)
+            {
+                o.WebApi.Console.Sink = new DevToolsConsoleSink(o.WebApi.Console.Sink);
             }
         });
 
@@ -202,6 +221,17 @@ internal static class BrowserEngineFactory
         fetch.CookieJar = request.Network.CookieJar;
         fetch.HttpCache = request.Network.HttpCache;
         fetch.Observer = request.Requests;
+
+        // A page's script is not the user: it may not set Host, Cookie, Origin and the rest of the
+        // forbidden request-headers, nor read a Set-Cookie off a response. Core fetch leaves both to the
+        // host, because server-side they are exactly what a script needs; a page is where they belong.
+        fetch.EnforceForbiddenHeaders = true;
+
+        // And it is held to the same-origin policy: a fetch, an XMLHttpRequest or an EventSource that leaves the
+        // document's origin is CORS-checked, preflighted where it must be, and read through the CORS or opaque
+        // filter. So is a module script, which is a cors-mode fetch; the document and its classic subresources are
+        // this package's own loads and are not.
+        fetch.EnforceCors = true;
 
         // The socket half of the same recorder. Two engine seams, one page-side consumer: a socket is not a
         // request, so it takes no entry in the log and only reaches the Network domain's own four events.

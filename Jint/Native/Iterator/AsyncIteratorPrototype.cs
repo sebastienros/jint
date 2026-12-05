@@ -1,3 +1,6 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
+using Jint.Native.Array;
 using Jint.Native.Number;
 using Jint.Native.Object;
 using Jint.Native.Promise;
@@ -100,13 +103,14 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
     {
         // See the identical helper on IteratorPrototype: step 4 runs before innerResult is
         // inspected, so neither the GetMethod of step 2 nor the call of step 3.c may replace the
-        // error that triggered the close.
+        // error that triggered the close - but an exception that ends the run, a constraint that
+        // tripped inside "return", is no such error and propagates (Throw.MustPropagateHostException).
         ICallable? returnMethod;
         try
         {
             returnMethod = obj.GetMethod(CommonProperties.Return);
         }
-        catch when (completionType == CompletionType.Throw)
+        catch (Exception e) when (completionType == CompletionType.Throw && !Throw.MustPropagateHostException(e))
         {
             return;
         }
@@ -120,7 +124,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
         {
             returnMethod.Call(obj, Arguments.Empty);
         }
-        catch when (completionType == CompletionType.Throw)
+        catch (Exception e) when (completionType == CompletionType.Throw && !Throw.MustPropagateHostException(e))
         {
             // Ignore errors from return when completion is throw
         }
@@ -212,27 +216,34 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
     // ---- Shared async iteration infrastructure ----
 
     /// <summary>
-    /// Calls the underlying iterator's next() and normalizes the result as a promise.
-    /// Returns null and rejects the capability on failure.
+    /// A consuming method's <c>Await(? IteratorNext(iterated))</c>: calls the [[NextMethod]] that GetIteratorDirect read
+    /// once (https://tc39.es/ecma262/#sec-getiteratordirect), never <c>next</c> read again (sebastienros/jint#4419), and
+    /// normalizes the result as a promise. Returns null and rejects the capability on failure: a host exception from the
+    /// step, such as a CLR collection's <c>MoveNext</c>, included, when the engine's interop exception handler converts
+    /// it (<see cref="IteratorInstance.TryConvertHostException"/>). A later step runs inside a promise reaction, whose
+    /// conversion would reach no one and leave the promise pending (sebastienros/jint#4500). Declined by the handler, it
+    /// propagates as it is.
     /// </summary>
     private JsPromise? CallIteratorNext(IteratorInstance.ObjectIterator iterated, PromiseCapability promiseCapability)
     {
         try
         {
-            var target = iterated.Instance;
-            var nextMethod = target.Get(CommonProperties.Next);
-            if (nextMethod is not ICallable callable)
-            {
-                Throw.TypeError(_realm, "Iterator does not have a next method");
-                return null;
-            }
-
-            var result = callable.Call(target, Arguments.Empty);
+            var result = iterated.CallNextMethod();
             return (JsPromise) _engine.Realm.Intrinsics.Promise.PromiseResolve(result);
         }
         catch (JavaScriptException ex)
         {
             promiseCapability.Reject(ex.Error);
+            return null;
+        }
+        catch (Exception e) when (!Throw.MustPropagateHostException(e))
+        {
+            if (!IteratorInstance.TryConvertHostException(_engine, e, out var error))
+            {
+                throw;
+            }
+
+            promiseCapability.Reject(error);
             return null;
         }
     }
@@ -297,7 +308,9 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
 
     /// <summary>
     /// Chains on a promise result from a callback (predicate/reducer/procedure), then invokes
-    /// the handler with the resolved value. Rejects and closes the iterator on failure.
+    /// the handler with the resolved value. A rejection is IfAbruptCloseAsyncIterator
+    /// (https://tc39.es/proposal-async-iterator-helpers/#sec-ifabruptcloseasynciterator): the iterator is closed with the
+    /// throw completion, and the capability rejects once what <c>return</c> answered has settled.
     /// </summary>
     private void ChainCallbackResult(
         IteratorInstance.ObjectIterator iterated,
@@ -315,8 +328,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
 
         var onRejected = new ClrFunction(_engine, "", (_, innerArgs) =>
         {
-            try { iterated.Close(CompletionType.Throw); } catch { /* ignore */ }
-            promiseCapability.Reject(innerArgs.At(0));
+            iterated.AsyncIteratorClose(CompletionType.Throw, innerArgs.At(0), promiseCapability);
             return Undefined;
         }, 1, PropertyFlag.Configurable);
 
@@ -477,8 +489,8 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
                 }
                 catch (JavaScriptException ex)
                 {
-                    try { iterated.Close(CompletionType.Throw); } catch { /* ignore */ }
-                    cap.Reject(ex.Error);
+                    // IfAbruptCloseAsyncIterator(result, iterated).
+                    iterated.AsyncIteratorClose(CompletionType.Throw, ex.Error, cap);
                     return;
                 }
 
@@ -520,9 +532,31 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
             },
             onValue: (value, _, _) =>
             {
+                if (_engine._hasMaxArraySize && (uint) items.Count >= _engine.Options.Constraints.MaxArraySize)
+                {
+                    StopCollectionPastMaxArraySize(iterated, items.Count);
+                }
+
                 items.Add(value);
                 AsyncCollectLoop(iterated, items, promiseCapability);
             });
+    }
+
+    /// <summary>
+    /// <c>toArray</c> has been handed one value more than <c>MaxArraySize</c> allows: the iterator is closed with a throw
+    /// completion, as an abrupt completion of the built-in's own closes it
+    /// (https://tc39.es/ecma262/#sec-asynciteratorclose), and the run ends in the same exception every other array
+    /// past the limit raises (sebastienros/jint#4520). The close is started and not awaited: the promise of
+    /// <c>toArray</c> is never settled, because the exception ends the run, and a throw completion lets that win over
+    /// what <c>return</c> answers, as it does everywhere a built-in leaves by a throw. Out of line, so that the common
+    /// path of the loop is as it was.
+    /// </summary>
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void StopCollectionPastMaxArraySize(IteratorInstance.ObjectIterator iterated, int count)
+    {
+        iterated.AsyncIteratorClose(CompletionType.Throw, static _ => { });
+        ArrayInstance.ThrowMaximumArraySizeReachedException(_engine, (ulong) count + 1);
     }
 
     [JsFunction]
@@ -539,6 +573,12 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
         return promiseCapability.PromiseInstance;
     }
 
+    /// <summary>
+    /// https://tc39.es/proposal-async-iterator-helpers/#sec-asynciteratorprototype.some: finishing early is
+    /// <c>return ? AsyncIteratorClose(iterated, NormalCompletion(true))</c>, so the promise settles with true only once
+    /// what <c>return</c> answered has settled, and rejects if it threw, rejected or answered something other than an
+    /// object (sebastienros/jint#4500).
+    /// </summary>
     [JsFunction]
     private JsValue Some(JsValue thisObject, JsValue predicateArg)
     {
@@ -551,14 +591,19 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
             shouldStop: (resolved, value, cap) =>
             {
                 if (!TypeConverter.ToBoolean(resolved)) return false;
-                try { iterated.Close(CompletionType.Normal); } catch { /* ignore */ }
-                cap.Resolve(JsBoolean.True);
+                iterated.AsyncIteratorClose(CompletionType.Normal, JsBoolean.True, cap);
                 return true;
             });
 
         return promiseCapability.PromiseInstance;
     }
 
+    /// <summary>
+    /// https://tc39.es/proposal-async-iterator-helpers/#sec-asynciteratorprototype.every: finishing early is
+    /// <c>return ? AsyncIteratorClose(iterated, NormalCompletion(false))</c>, so the promise settles with false only once
+    /// what <c>return</c> answered has settled, and rejects if it threw, rejected or answered something other than an
+    /// object (sebastienros/jint#4500).
+    /// </summary>
     [JsFunction]
     private JsValue Every(JsValue thisObject, JsValue predicateArg)
     {
@@ -571,14 +616,19 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
             shouldStop: (resolved, value, cap) =>
             {
                 if (TypeConverter.ToBoolean(resolved)) return false;
-                try { iterated.Close(CompletionType.Normal); } catch { /* ignore */ }
-                cap.Resolve(JsBoolean.False);
+                iterated.AsyncIteratorClose(CompletionType.Normal, JsBoolean.False, cap);
                 return true;
             });
 
         return promiseCapability.PromiseInstance;
     }
 
+    /// <summary>
+    /// https://tc39.es/proposal-async-iterator-helpers/#sec-asynciteratorprototype.find: finishing early is
+    /// <c>return ? AsyncIteratorClose(iterated, NormalCompletion(value))</c>, so the promise settles with the value only once
+    /// what <c>return</c> answered has settled, and rejects if it threw, rejected or answered something other than an
+    /// object (sebastienros/jint#4500).
+    /// </summary>
     [JsFunction]
     private JsValue Find(JsValue thisObject, JsValue predicateArg)
     {
@@ -591,8 +641,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
             shouldStop: (resolved, value, cap) =>
             {
                 if (!TypeConverter.ToBoolean(resolved)) return false;
-                try { iterated.Close(CompletionType.Normal); } catch { /* ignore */ }
-                cap.Resolve(value);
+                iterated.AsyncIteratorClose(CompletionType.Normal, value, cap);
                 return true;
             });
 
@@ -623,8 +672,8 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
                 }
                 catch (JavaScriptException ex)
                 {
-                    try { iterated.Close(CompletionType.Throw); } catch { /* ignore */ }
-                    cap.Reject(ex.Error);
+                    // IfAbruptCloseAsyncIterator(result, iterated).
+                    iterated.AsyncIteratorClose(CompletionType.Throw, ex.Error, cap);
                     return;
                 }
 

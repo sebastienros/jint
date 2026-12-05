@@ -5,6 +5,11 @@ permissions:
 
 on:
   workflow_call:
+    inputs:
+      # The Native AOT leg is the slow half of this job, so only release.yml turns it on.
+      native-aot:
+        type: boolean
+        default: false
 
 jobs:
   packed-consumer:
@@ -16,14 +21,13 @@ jobs:
         # Exercise both a preserved prerelease and GA Browser's experimental parser dependency.
         version: [5.0.0-consumer-smoke, 5.0.0]
     steps:
+    - name: Checkout source code
+      uses: actions/checkout@v7
     - name: Setup NET
       uses: actions/setup-dotnet@v6
       with:
-        dotnet-version: |
-          8.0
-          10.0
-    - name: Checkout source code
-      uses: actions/checkout@v7
+        global-json-file: global.json
+        dotnet-version: 10.0
     - name: Setup Python
       uses: actions/setup-python@v7
       with:
@@ -39,12 +43,12 @@ jobs:
             -o artifacts/html-parser-package-consumer/feed
         done
         python3 tools/html-parser-package-consumer/verify_packages.py feed \
-          --version "$PACKAGE_VERSION" --framework net8.0 --framework net10.0 >> "$GITHUB_ENV"
+          --version "$PACKAGE_VERSION" --framework net10.0 --framework net11.0 >> "$GITHUB_ENV"
     - name: Build and run both packaged consumers
       run: |
         set -euo pipefail
         project=tools/html-parser-package-consumer/HtmlParserPackageConsumer.csproj
-        for framework in net8.0 net10.0; do
+        for framework in net10.0 net11.0; do
           dotnet build "$project" -c Release -f "$framework" -p:IncludeBrowser=true \
             -p:HtmlParserPackageVersion="$PARSER_PACKAGE_VERSION" -p:BrowserPackageVersion="$BROWSER_PACKAGE_VERSION"
           python3 tools/html-parser-package-consumer/verify_packages.py restore \
@@ -54,6 +58,7 @@ jobs:
           grep -q '^BROWSER PACKAGE PROBE PASSED$' "$framework.log"
         done
     - name: Ensure the Native AOT toolchain is present
+      if: inputs.native-aot
       run: |
         if command -v clang > /dev/null && dpkg -s zlib1g-dev > /dev/null 2>&1; then
           echo "Native AOT toolchain already present"
@@ -63,6 +68,7 @@ jobs:
         fi
     # Browser does not claim general AOT compatibility. The native leg proves the parser's own claim.
     - name: Publish and run the packed parser with Native AOT
+      if: inputs.native-aot
       run: |
         set -euo pipefail
         rm -rf tools/html-parser-package-consumer/bin tools/html-parser-package-consumer/obj artifacts/html-parser-package-consumer/packages

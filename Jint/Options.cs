@@ -618,13 +618,6 @@ public sealed partial class Options
     /// Called by the <see cref="Engine"/> instance that loads this <see cref="Options" />
     /// once it is loaded.
     /// </summary>
-    [UnconditionalSuppressMessage("Trimming", "IL2026:RequiresUnreferencedCode",
-        Justification = "The three reflection-dependent registrations below - System, importNamespace and " +
-                        "clrHelper - are installed only when the host set Interop.Enabled, which is the gate " +
-                        "they belong to. The setter cannot carry [RequiresUnreferencedCode] (it would warn on " +
-                        "= false as well), so docs/guide/migrating-to-v5.md section 6.3 states the requirement and " +
-                        "Options.AllowClr, the way a host normally opens the gate, carries the attribute. " +
-                        "Warning here as well would report Jint's own file for a decision made in the host's.")]
     internal void Apply(Engine engine)
     {
         // Modules must exist before the configuration callbacks run: a host's
@@ -665,24 +658,7 @@ public sealed partial class Options
             OptionsExtensions.ReapplyUntrustedCodeOptions(this, engine, limits);
         }
 
-        // add missing bits if needed
-        if (Interop.Enabled)
-        {
-            var typeResolutionPolicy = new ClrTypeResolutionPolicy(Interop);
-
-            engine.Realm.GlobalObject.SetProperty("System", new PropertyDescriptor(new NamespaceReference(engine, "System", typeResolutionPolicy), PropertyFlag.AllForbidden));
-
-            engine.Realm.GlobalObject.SetProperty("importNamespace", new PropertyDescriptor(new ClrFunction(
-                    engine,
-                    "importNamespace",
-                    (_, arguments) => new NamespaceReference(
-                        engine,
-                        arguments.At(0).IsNullOrUndefined() ? null : TypeConverter.ToString(arguments.At(0)),
-                        typeResolutionPolicy)),
-                PropertyFlag.AllForbidden));
-
-            engine.Realm.GlobalObject.SetProperty("clrHelper", new PropertyDescriptor(ObjectWrapper.Create(engine, new ClrHelper(Interop, typeResolutionPolicy)), PropertyFlag.AllForbidden));
-        }
+        HostInterop.Instance.ApplyOptions(this, engine);
 
 #if NET8_0_OR_GREATER
         // Opt-in WHATWG web APIs. Deliberately after the configuration callbacks above, so that a global a
@@ -707,7 +683,7 @@ public sealed partial class Options
 
         if (Interop.ExtensionMethodTypes.Count > 0)
         {
-            AttachExtensionMethodsToPrototypes(engine);
+            HostInterop.Instance.AttachExtensionMethods(engine);
         }
 
         if (Modules.RegisterRequire)
@@ -723,6 +699,42 @@ public sealed partial class Options
                     }),
                 PropertyFlag.AllForbidden));
         }
+    }
+
+    internal void ApplyReflectionInterop(Engine engine)
+    {
+        // The lambda below captures the engine parameter, and C# allocates that closure on entry to the
+        // method that owns the parameter. Keeping it in its own method means an engine without
+        // Interop.Enabled allocates nothing here.
+        if (Interop.Enabled)
+        {
+            InstallClrGlobals(engine);
+        }
+    }
+
+    [UnconditionalSuppressMessage("Trimming", "IL2026:RequiresUnreferencedCode",
+        Justification = "The three reflection-dependent registrations below - System, importNamespace and " +
+                        "clrHelper - are installed only when the host set Interop.Enabled, which is the gate " +
+                        "they belong to. The setter cannot carry [RequiresUnreferencedCode] (it would warn on " +
+                        "= false as well), so docs/guide/migrating-to-v5.md section 6.3 states the requirement and " +
+                        "Options.AllowClr, the way a host normally opens the gate, carries the attribute. " +
+                        "Warning here as well would report Jint's own file for a decision made in the host's.")]
+    private void InstallClrGlobals(Engine engine)
+    {
+        var typeResolutionPolicy = new ClrTypeResolutionPolicy(Interop);
+
+        engine.Realm.GlobalObject.SetProperty("System", new PropertyDescriptor(new NamespaceReference(engine, "System", typeResolutionPolicy), PropertyFlag.AllForbidden));
+
+        engine.Realm.GlobalObject.SetProperty("importNamespace", new PropertyDescriptor(new ClrFunction(
+                engine,
+                "importNamespace",
+                (_, arguments) => new NamespaceReference(
+                    engine,
+                    arguments.At(0).IsNullOrUndefined() ? null : TypeConverter.ToString(arguments.At(0)),
+                    typeResolutionPolicy)),
+            PropertyFlag.AllForbidden));
+
+        engine.Realm.GlobalObject.SetProperty("clrHelper", new PropertyDescriptor(ObjectWrapper.Create(engine, new ClrHelper(Interop, typeResolutionPolicy)), PropertyFlag.AllForbidden));
     }
 
     internal Options CreateEngineOptions()
@@ -761,7 +773,7 @@ public sealed partial class Options
         return clone;
     }
 
-    private static void AttachExtensionMethodsToPrototypes(Engine engine)
+    internal static void AttachReflectedExtensionMethodsToPrototypes(Engine engine)
     {
         AttachExtensionMethodsToPrototype(engine, engine.Realm.Intrinsics.Array.PrototypeObject, typeof(Array));
         AttachExtensionMethodsToPrototype(engine, engine.Realm.Intrinsics.Boolean.PrototypeObject, typeof(bool));
@@ -931,8 +943,11 @@ public sealed partial class Options
         public bool AllowGetType { get; set { ThrowIfReadOnly(); field = value; } }
 
         /// <summary>
-        /// Whether Jint should allow resolving or wrapping types from the <c>System.Reflection</c> namespace.
-        /// Defaults to false. A <see cref="TypeReference"/> explicitly exported by the host remains an explicit
+        /// Whether Jint should allow resolving or wrapping types from the <c>System.Reflection</c> namespace, and
+        /// the runtime handles (<see cref="RuntimeTypeHandle"/>, <see cref="RuntimeMethodHandle"/>,
+        /// <see cref="RuntimeFieldHandle"/>, <see cref="ModuleHandle"/>) that resolve to them. Defaults to false,
+        /// and then a projected <see cref="Type"/> also hides the members that invoke through reflection or hand out
+        /// a handle, and a refused value is a <c>TypeError</c> script can catch. A <see cref="TypeReference"/> explicitly exported by the host remains an explicit
         /// capability and is not subject to namespace-resolution policy.
         /// </summary>
         /// <remarks>
@@ -946,8 +961,14 @@ public sealed partial class Options
         /// indexers, and collection entries. Defaults to false.
         /// </summary>
         /// <remarks>
+        /// <para>
         /// This option controls the wrapper's write operations. It does not prevent scripts from calling CLR
         /// methods or extension methods whose implementations mutate host state.
+        /// </para>
+        /// <para>
+        /// It does not decide whether the wrapper's own properties can be deleted: a property a script defines on a
+        /// wrapper can be deleted whenever it is configurable, whatever this option says.
+        /// </para>
         /// </remarks>
         public bool AllowWrite { get; set { ThrowIfReadOnly(); field = value; } }
 
@@ -955,8 +976,16 @@ public sealed partial class Options
         /// Whether operator overloading resolution is allowed, defaults to false.
         /// </summary>
         /// <remarks>
+        /// <para>
+        /// An operator expression selects a CLR operator only when at least one operand is a host object, a CLR
+        /// object projected into script; the other operand may be any value, so a host <c>operator +(T, double)</c>
+        /// answers <c>v + 1</c>. Values the engine creates - a BigInt, a number, a string, a symbol, a Date, a
+        /// String object - keep their ECMAScript meaning even though their CLR form declares operators of its own.
+        /// </para>
+        /// <para>
         /// Read once per engine, at the end of construction and so after any callback registered with
         /// <c>Options.Configure</c> has run.
+        /// </para>
         /// </remarks>
         public bool AllowOperatorOverloading { get; set { ThrowIfReadOnly(); field = value; } }
 

@@ -180,7 +180,10 @@ interop, or arbitrary code execution with the worker's identity.
   and projected members.
 - `AllowGetType` does not expose the static `System.Type.GetType(string)` family. Its
   `clrHelper` type-widening operations also enforce the namespace type policy.
-- `AllowSystemReflection` gates namespace discovery and wrapping for `System.Reflection`.
+- `AllowSystemReflection` gates namespace discovery and wrapping for `System.Reflection` and for the runtime
+  handles (`RuntimeTypeHandle`, `RuntimeMethodHandle`, `RuntimeFieldHandle`, `ModuleHandle`). While it is off, a
+  projected `Type` hides its reflection-invocation and handle-shaped members, and a refused value is a catchable
+  `TypeError` (migration guide §4.261). `Type.GetTypeArray` is hidden with `GetType` while `AllowGetType` is off.
 - `ForUntrustedCode` resets all three controls and removes configured assemblies.
 - `ExposeDetailedResolutionErrors` is disabled by default.
 

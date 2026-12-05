@@ -34,8 +34,9 @@ two different things, or be told different things about one document:
 | `serve --http-cache`, including protocol-created contexts | `BrowserOptions.ConfigureContext` | context construction before its network position is created | reaching into `PageNetwork`, or sharing one persistent identity across incognito contexts |
 | `click`, `fill`, `type`, `press`, `select`, `hover`, `scroll` | `Page.ClickAsync` and its siblings | `Events/InputDispatcher`, `Layout/`, `ActivationBehaviors.SelectOption` — the `Input` domain's own paths | a third input implementation, or `element.click()`, which is untrusted |
 | `back`, `forward`, `reload` | `Page.GoBackAsync`, `GoForwardAsync`, `ReloadAsync` | `Runtime/SessionHistory` and the navigation gate | `evaluate("history.back()")`, which answers before the traversal commits |
+| `getByRole`/`getByLabel`/`getByText` in a ported suite (#4624) | `role=`, `label=`, `text=`, `aria/` and `>>` in every `Page` target | `AccessibilityTree.Query` — the snapshot's own role, name and hidden walk — and `Accessibility/TextQuery` | a snapshot per lookup, or a JavaScript search on `aria-label`/`textContent` through `WaitForAsync` |
 
-**A target is a selector or a `ref=`**, and `Runtime/ElementLocator` is the one place that decides: an agent
+**A target is a selector, a `ref=` or a role/label/text locator**, and `Runtime/ElementLocator` is the one place that decides: an agent
 reading `- button "Save" [ref=42]` out of a snapshot has no selector to write. The number is the
 accessibility tree's own identifier and **deliberately not the protocol's `backendNodeId`** — that one is
 `DevTools/DomNodeTracker`'s, which belongs to a page *target*, and a caller with no client attached has none.
@@ -56,7 +57,8 @@ which is the opposite of every other command here and is why it takes `--trusted
 (the plugin is [`tools/wpt-scoreboard/`](../tools/wpt-scoreboard/README.md)). It needed no new seam — but it
 did need two options to *not* be defaults, and the reasons are worth knowing before either is changed.
 `--max-task-duration 0` is passed because a five-second turn cuts a legitimately slow conformance file
-mid-script, and `--untrusted` is deliberately **not**, because `ForUntrustedContent` applies
+mid-script, even past `serve`'s own two-minute default (#4619: above any client's timeout, finite so a killed
+client cannot leave a page spinning for ever) — and `--untrusted` is deliberately **not**, because `ForUntrustedContent` applies
 `UntrustedCodeLimits.Default` — one second per engine entry, 50 000 statements, 10 000-element arrays,
 recursion depth 64, and four more — and no option here can move any of the eight it sets. A measurement taken under that profile
 would be a report on the profile.
@@ -95,7 +97,7 @@ would be a report on the profile.
 
 ### Packaging
 
-`PackAsTool` with `ToolCommandName` `jint-browser`. Ordinary builds keep `net8.0;net10.0` for the
+`PackAsTool` with `ToolCommandName` `jint-browser`. Ordinary builds keep `net10.0;net11.0` for the
 in-process tests; **distribution sets `BrowserToolNative=true`**, selects `net10.0` and uses .NET 10's
 platform-specific Native AOT tool format. Installation requires the .NET 10 SDK, execution no runtime.
 
@@ -109,18 +111,19 @@ platform-specific Native AOT tool format. Installation requires the .NET 10 SDK,
   osx-arm64, about 8% larger and up to 6% faster on extraction and script workloads. The instruction set is
   left at the RID default — `apple-m1` measured no gain, and a higher x64 level would drop older CPUs.
   Server GC was measured too and rejected: 2–5.6× the peak memory for at most 13% on the largest page.
-- **`browser-tool.yml` is reused by the build and release publishing workflows.** Each of the six OS/architecture
+- **`browser-tool.yml` is reused by the release workflow, and can be dispatched by hand.** Each of the six OS/architecture
   legs packs a RID implementation and the selection manifest, installs from a source-mapped local feed,
   and runs `Tool/PublishedToolTests` against the installed executable. The tests cover extraction, scripts,
   CSS, XML, XPath, globalization, CDP and MCP. Set `JINT_BROWSER_TOOL` and `JINT_BROWSER_TOOL_VERSION` to
   reproduce; without them those process tests are skipped rather than passed.
-  Pull requests do not run this six-leg native distribution matrix; publishing workflows validate the
-  packages and executables before they are pushed.
+  Neither pull requests nor pushes to `main` run this six-leg native distribution matrix; `release.yml`
+  validates the packages and executables before they are pushed.
   On Windows the SDK installs a **`.cmd` launcher**, not an `.exe` shim. The workflow checks that
   launcher's version and argument forwarding, then discovers the native `.exe` inside the installation
   for the process tests, so `cmd.exe` does not reparse their multiline JavaScript. The standalone download
   is still an `.exe`; its extension is not the installed command's extension.
-- **`build.yml` and `release.yml` publish the same seven tool packages**, at the libraries' version:
+- **`release.yml` publishes seven tool packages**, at the libraries' version (`build.yml`'s Feedz
+  previews instead pack the managed, framework-dependent tool — one package, no Native AOT):
   six RID packages first, then `Jint.Browser.Tool`'s manifest. The manifest alone is not an installable
   distribution. Publishing a GitHub release attaches the six single executables and `SHA256SUMS`, without
   publishing NuGet again. The nuget.org trusted-publishing policy for `release.yml` / environment `nuget`

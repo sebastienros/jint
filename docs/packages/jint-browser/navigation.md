@@ -20,6 +20,17 @@ The timeout covers fetching, parsing, and waiting. `NavigationFailedException` m
 
 `PageResponse` exposes the final URL, status, status text, headers, redirect state, and `Ok`.
 
+`BrowserContextOptions.BaseUrl` names a server once for every page of a context: a relative address passed to
+`NavigateAsync` or `WaitForUrlAsync(string)` resolves against it with the URL standard's rules, so
+`NavigateAsync("/admin")` keeps its host. It is the host's address bar only; links, forms and `location`
+writes resolve against the document, and an absolute address is used as given.
+
+```csharp
+var context = await browser.NewContextAsync(new BrowserContextOptions { BaseUrl = "http://127.0.0.1:5000" });
+var page = await context.NewPageAsync();
+await page.NavigateAsync("/login");
+```
+
 ## Script-triggered navigation
 
 Arm the wait before triggering a navigation that does not return its own task:
@@ -31,6 +42,16 @@ await navigated;
 ```
 
 `ClickAsync`, `PressAsync`, and `SubmitFormAsync` capture and await navigation they directly cause.
+
+JavaScript URLs run their percent-decoded source in the active document. Canceling a link's click prevents
+that execution. A non-string result leaves the document and URL unchanged; a string result replaces the
+document as HTML at the existing URL, without fetching or adding a history entry. Scripting policy and
+cross-page origin checks still apply.
+
+Same-origin child windows support `location.assign()`, `location.replace()`, `location.reload()` and
+`location.href` assignment through the existing frame loader. The iframe's `src` attribute and the parent
+document are unchanged. Child session history and stable WindowProxy identity across navigation remain
+unsupported; retain the iframe element and read its current `contentWindow` after loading.
 
 ## History
 

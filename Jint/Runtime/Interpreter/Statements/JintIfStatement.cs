@@ -21,6 +21,17 @@ internal sealed class JintIfStatement : JintStatement<IfStatement>
         _alternateIsFunctionDecl = statement.Alternate?.Type == NodeType.FunctionDeclaration;
     }
 
+    /// <summary>
+    /// An <c>if</c> whose <c>else if</c> is already built; see <c>JintStatement.BuildIf</c>.
+    /// </summary>
+    internal JintIfStatement(IfStatement statement, JintStatement elseIf) : base(statement)
+    {
+        _statementConsequent = new ProbablyBlockStatement(statement.Consequent);
+        _test = JintExpression.Build(statement.Test);
+        _alternate = new ProbablyBlockStatement(elseIf);
+        _consequentIsFunctionDecl = statement.Consequent.Type == NodeType.FunctionDeclaration;
+    }
+
     protected override Completion ExecuteInternal(EvaluationContext context)
     {
         Completion result;
@@ -139,6 +150,7 @@ internal sealed class JintIfStatement : JintStatement<IfStatement>
                 // this may CREATE a binding in the pre-existing var env (sloppy set-on-missing)
                 // — invalidate pinned nested-global chain memos
                 engine._envBindingInjectionEpoch++;
+                engine.NoteInjectedBinding(fn);
                 varEnv.SetMutableBinding(fn, fo, strict: false);
             }
         }

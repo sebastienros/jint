@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Jint.Native;
 using Jint.Runtime.Environments;
 using Environment = Jint.Runtime.Environments.Environment;
@@ -30,10 +31,11 @@ internal sealed class JintIdentifierExpression : JintExpression
     private SlotChainMemo? _slotChainMemo;
 
     // Version-based inline cache for global bindings: when resolution (from any scope depth)
-    // lands on a plain writable data property of the real GlobalObject, remember the
-    // descriptor. Valid while the global object's own-property shape and the set of global
-    // lexical declarations are unchanged AND a bounded walk from the current env reaches the
-    // global env without an intermediate that could own the name — value writes mutate the
+    // lands on a plain data property of the real GlobalObject, remember the descriptor; see
+    // TryRememberGlobalBinding for which ones qualify and why writers re-check Writable. Valid
+    // while the global object's own-property shape and the set of global lexical declarations
+    // are unchanged AND a bounded walk from the current env reaches the global env without an
+    // intermediate that could own the name — value writes and value redefinitions mutate the
     // descriptor in place and bump neither version. Mirrors JintMemberExpression's read cache.
     internal GlobalEnvironment? _cachedGlobalEnv;
     private Runtime.Descriptors.PropertyDescriptor? _cachedGlobalDescriptor;
@@ -74,10 +76,24 @@ internal sealed class JintIdentifierExpression : JintExpression
         }
     }
 
+    // An `undefined` read the static analysis did not fold, which a resolution reaching the global's own
+    // `undefined` may fold at run time (TryFoldUndefinedAtRunTime). Decided once, here, so every other
+    // identifier pays nothing; cleared for good when a resolution shows the site's chain always crosses a
+    // `with` or an eval's environment.
+    private bool _mayFoldUndefinedAtRunTime;
+
     public JintIdentifierExpression(Identifier expression) : base(expression)
     {
-        _identifier = expression.UserData as Environment.BindingName
-            ?? new Environment.BindingName(expression.Name);
+        var identifier = expression.UserData as Environment.BindingName;
+        if (identifier?.CalculatedValue is null && string.Equals(expression.Name, "undefined", StringComparison.Ordinal))
+        {
+            // A name of its own, never the analysed program's: that one is shared by every identifier of the name
+            // in the program, and by every engine running it, and a run-time fold is this site's alone.
+            identifier = new Environment.BindingName(expression.Name);
+            _mayFoldUndefinedAtRunTime = true;
+        }
+
+        _identifier = identifier ?? new Environment.BindingName(expression.Name);
     }
 
     // Separate slot-location cache for the unboxed numeric read (WS-5); kept apart from the
@@ -186,15 +202,17 @@ internal sealed class JintIdentifierExpression : JintExpression
                 var idx = _cachedSlotIndex;
                 if (slots is not null && (uint) idx < (uint) slots.Length)
                 {
+                    // PeekValue rather than Value: an owned string is marked by HandOn below, which tests the
+                    // value's _type bit in place of the arguments type test this lane always made.
                     ref var binding = ref slots[idx];
                     value = binding.HasReferenceValue
-                        ? binding.Value
+                        ? binding.PeekValue
                         : DeclarativeEnvironment.MaterializeUnboxedOrNull(ref binding);
                     if (value is null)
                     {
                         ThrowNotInitialized(engine);
                     }
-                    return MaterializeIfArguments(value);
+                    return HandOn(value);
                 }
                 // stale slot metadata for a reachable env — fall through to full resolution
             }
@@ -215,7 +233,7 @@ internal sealed class JintIdentifierExpression : JintExpression
                 {
                     ThrowNotInitialized(engine);
                 }
-                return MaterializeIfArguments(value);
+                return HandOn(value);
             }
         }
 
@@ -262,6 +280,11 @@ internal sealed class JintIdentifierExpression : JintExpression
                 // No hop restriction: the validator re-walks with shadow probes on every read,
                 // so nested-scope reads of globals (loop bodies, closures) can use the cache.
                 TryRememberGlobalBinding(globalEnv);
+
+                if (_mayFoldUndefinedAtRunTime)
+                {
+                    TryFoldUndefinedAtRunTime(engine, env, globalEnv);
+                }
             }
 
             if (value is null)
@@ -275,7 +298,7 @@ internal sealed class JintIdentifierExpression : JintExpression
             value = engine.GetValue(reference, returnReferenceToPool: true);
         }
 
-        return MaterializeIfArguments(value);
+        return HandOn(value);
     }
 
     /// <summary>
@@ -285,7 +308,8 @@ internal sealed class JintIdentifierExpression : JintExpression
     /// without passing an environment that could own the name (mirrors the slot-cache walk:
     /// with-objects and declarative envs holding the binding — e.g. sloppy direct eval injected
     /// a var — bail to full resolution; the per-read probes are what make nested-scope use
-    /// safe). Returns the cached plain writable data descriptor, or null on miss.
+    /// safe). Returns the cached plain data descriptor, or null on miss; it may be non-writable, so a
+    /// writer checks <see cref="Runtime.Descriptors.PropertyDescriptor.Writable"/> on what it gets.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal Runtime.Descriptors.PropertyDescriptor? TryGetValidatedGlobalDescriptor(Engine engine, Environment env)
@@ -391,12 +415,15 @@ internal sealed class JintIdentifierExpression : JintExpression
     }
 
     /// <summary>
-    /// Caches the resolved global binding when it is a plain writable data property on the
-    /// real GlobalObject (no CustomValue indirection — materialized lazy built-ins qualify,
-    /// live accessor-like descriptors never do) and no lexical declaration shadows it. Reads
-    /// may then use the descriptor directly while the versions hold; writers must re-check
-    /// <see cref="Runtime.Descriptors.PropertyDescriptor.Writable"/> through the cached
-    /// reference because defineProperty flips flags in place without bumping the versions.
+    /// Caches the resolved global binding when it is a plain data property on the real
+    /// GlobalObject (no CustomValue indirection — materialized lazy built-ins qualify, live
+    /// accessor-like descriptors never do) and no lexical declaration shadows it. Writable or
+    /// not: a read only takes the descriptor's value, so <c>undefined</c>, <c>NaN</c>,
+    /// <c>Infinity</c> and a host's read-only global are cached for reads like any other. Every
+    /// writer re-checks <see cref="Runtime.Descriptors.PropertyDescriptor.Writable"/> through the
+    /// cached reference before it stores — defineProperty flips flags in place without bumping
+    /// the versions, so a cached descriptor can be or become non-writable — and takes the full
+    /// path when it is not, which throws in strict code and ignores the write in sloppy code.
     /// Re-probing the global's own storage here is also what keeps a name resolved from the
     /// global's prototype chain out of the cache: a prototype mutation bumps no global version,
     /// so caching such a descriptor would serve stale values.
@@ -426,7 +453,6 @@ internal sealed class JintIdentifierExpression : JintExpression
 
         if (descriptor is not null
             && descriptor.IsDataDescriptor()
-            && descriptor.Writable
             && (descriptor._flags & Runtime.Descriptors.PropertyFlag.CustomJsValue) == Runtime.Descriptors.PropertyFlag.None)
         {
             _cachedGlobalEnv = globalEnv;
@@ -436,15 +462,105 @@ internal sealed class JintIdentifierExpression : JintExpression
         }
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static JsValue MaterializeIfArguments(JsValue value)
+    /// <summary>
+    /// Folds this <c>undefined</c> read for the reads after it, as the static analysis folds an analysed program's
+    /// (<see cref="Environment.BindingName.CalculatedValue"/>), once a full resolution has reached the global
+    /// environment. The global's own <c>undefined</c> is non-writable and non-configurable
+    /// (https://tc39.es/ecma262/#sec-undefined), so only a binding of that name between the read and the global
+    /// can give it another value; the global's lexical record cannot gain one (a <c>let</c>, <c>const</c> or
+    /// <c>class</c> of that name is a SyntaxError by HasRestrictedGlobalProperty), and a global function of that
+    /// name is a TypeError (CanDeclareGlobalFunction). The declarations between a site and the global are fixed by
+    /// where the site is, with three exceptions, each handled. A <c>with</c> object's names are not, so a chain
+    /// crossing one is never folded. A direct eval's code is shared, through the eval cache, by callers whose
+    /// chains differ, and so is every function it declares, so a chain crossing an eval's environment is never
+    /// folded either; a prepared script the debugger evaluates is shared the same way, which is why
+    /// <see cref="Engine.DisableRuntimeUndefinedFolds"/> turns the fold off for its engine. And a sloppy direct eval,
+    /// or an Annex B function alias, can add a binding to an environment that already exists: every place that may
+    /// add one named <c>undefined</c> calls <see cref="Engine.InvalidateRuntimeUndefinedFolds"/>, which is why every
+    /// fold is registered with the engine — the reads it serves validate nothing.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void TryFoldUndefinedAtRunTime(Engine engine, Environment env, GlobalEnvironment globalEnv)
     {
-        // make sure arguments access freezes state
+        if (engine._runtimeUndefinedFoldsDisabled)
+        {
+            return;
+        }
+
+        for (Environment? search = env; !ReferenceEquals(search, globalEnv); search = search._outerEnv)
+        {
+            if (search is null)
+            {
+                return;
+            }
+
+            if (search is ObjectEnvironment || search is DeclarativeEnvironment { _evalEnvironment: true })
+            {
+                // where the site is decides this, so it is decided for good
+                _mayFoldUndefinedAtRunTime = false;
+                return;
+            }
+        }
+
+        if (globalEnv._globalObject is not { } globalObject
+            || globalEnv._declarativeRecord.HasBinding(KnownKeys.Undefined))
+        {
+            return;
+        }
+
+        var descriptor = globalObject.GetOwnProperty(KnownKeys.Undefined);
+        if (!descriptor.IsDataDescriptor()
+            || descriptor.Configurable
+            || descriptor.Writable
+            || (descriptor._flags & Runtime.Descriptors.PropertyFlag.CustomJsValue) != Runtime.Descriptors.PropertyFlag.None
+            || descriptor._value is not JsUndefined)
+        {
+            return;
+        }
+
+        _identifier.SetFoldsToUndefined(true);
+        engine.RegisterRuntimeUndefinedFold(this);
+    }
+
+    /// <summary>
+    /// Ends a run-time fold, for <see cref="Engine.InvalidateRuntimeUndefinedFolds"/>. The global-binding cache is
+    /// dropped too, so the next read resolves in full and may fold again rather than settling on the cache.
+    /// </summary>
+    internal void DropRuntimeUndefinedFold()
+    {
+        _identifier.SetFoldsToUndefined(false);
+        _cachedGlobalEnv = null;
+    }
+
+    /// <summary>
+    /// Every value this read returns comes through here, and the two kinds a read must act on carry
+    /// <see cref="InternalTypes.ReadHook"/>: an arguments object (materialized, so the frame's pooled
+    /// one is not reused under whoever now holds it) and a string a binding owns (marked shared, so the
+    /// binding's next <c>+=</c> allocates rather than extending what this read hands on). One test of the
+    /// value's _type, which is what the arguments type test it replaced cost.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static JsValue HandOn(JsValue value)
+    {
+        if ((value._type & InternalTypes.ReadHook) != InternalTypes.Empty)
+        {
+            OnReadHook(value);
+        }
+
+        return value;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void OnReadHook(JsValue value)
+    {
         if (value is JsArguments argumentsInstance)
         {
             argumentsInstance.Materialize();
         }
-        return value;
+        else if (value is JsString.ConcatenatedString owned)
+        {
+            owned.MarkShared();
+        }
     }
 
     [DoesNotReturn]
@@ -468,4 +584,66 @@ internal sealed class JintIdentifierExpression : JintExpression
     private bool _isCallee;
 
     internal void MarkAsCallee() => _isCallee = true;
+}
+
+/// <summary>
+/// A write through <see cref="JintIdentifierExpression"/>'s global-binding cache that runs user code between validating
+/// the cached descriptor and storing into it: an assignment's right-hand side or a declaration's initializer
+/// (https://tc39.es/ecma262/#sec-assignment-operators-runtime-semantics-evaluation), or the conversion of an update's
+/// object operand (https://tc39.es/ecma262/#sec-postfix-increment-operator-runtime-semantics-evaluation). That code can
+/// make the global read-only, delete it or turn it into an accessor, and PutValue (https://tc39.es/ecma262/#sec-putvalue)
+/// sees the property as it is afterwards, so the store into the descriptor is only PutValue's while the descriptor is
+/// still the property's and still writable.
+/// </summary>
+[StructLayout(LayoutKind.Auto)]
+internal readonly struct CachedGlobalWrite
+{
+    private readonly GlobalEnvironment _environment;
+    private readonly Runtime.Descriptors.PropertyDescriptor _descriptor;
+    private readonly uint _shapeVersion;
+    private readonly int _lexicalVersion;
+
+    /// <summary>
+    /// Takes the two versions the validation compared, before the user code runs. They are taken from the environment
+    /// rather than from the identifier's cache, which the user code may fill again for a new property by evaluating
+    /// the same node.
+    /// </summary>
+    internal CachedGlobalWrite(GlobalEnvironment environment, Runtime.Descriptors.PropertyDescriptor descriptor)
+    {
+        _environment = environment;
+        _descriptor = descriptor;
+        _shapeVersion = environment._global._propertiesVersion;
+        _lexicalVersion = environment._lexicalMutations;
+    }
+
+    /// <summary>
+    /// Stores into the descriptor while neither version has moved and it is still writable (defineProperty flips the
+    /// flag in place and moves neither version); otherwise completes the write through the SetMutableBinding of the
+    /// global environment the reference resolved to (https://tc39.es/ecma262/#sec-global-environment-records-setmutablebinding-n-v-s).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void Complete(Environment.BindingName name, JsValue value, bool strict)
+    {
+        var environment = _environment;
+        var descriptor = _descriptor;
+        if (environment._global._propertiesVersion == _shapeVersion
+            && environment._lexicalMutations == _lexicalVersion
+            && descriptor.Writable)
+        {
+            descriptor._value = value;
+            return;
+        }
+
+        CompleteThroughBinding(environment, name, value, strict);
+    }
+
+    /// <summary>
+    /// The full path: a TypeError in strict code and nothing in sloppy code for a read-only global, a ReferenceError in
+    /// strict code and a new property in sloppy code for a deleted one, the setter for an accessor.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void CompleteThroughBinding(GlobalEnvironment environment, Environment.BindingName name, JsValue value, bool strict)
+    {
+        environment.SetMutableBinding(name, value, strict);
+    }
 }

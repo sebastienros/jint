@@ -5,8 +5,8 @@ description: Bump Jint's pinned tc39/test262 SHA in Jint.Tests.Test262/Test262Ha
 
 # Updating the pinned test262 suite
 
-The visible change is one line — `SuiteGitSha` in `Jint.Tests.Test262/Test262Harness.settings.json`.
-Treat it as a **code** change anyway. Upstream lands tests for normative changes that Jint has not
+The visible change is two lines — `SuiteGitSha` in `Jint.Tests.Test262/Test262Harness.settings.json` and the
+corpus digest `CorpusContentSha256` in `Jint.Tests.Test262/State.cs`. Treat it as a **code** change anyway. Upstream lands tests for normative changes that Jint has not
 implemented, and those turn green features red. The whole job is triaging the range before you run
 anything, then fixing the engine — never the tests.
 
@@ -25,17 +25,18 @@ anything, then fixing the engine — never the tests.
 | Thing | Where |
 | --- | --- |
 | The pin | `Jint.Tests.Test262/Test262Harness.settings.json` → `SuiteGitSha` |
+| The pinned corpus's digest | `Jint.Tests.Test262/State.cs` → `CorpusContentSha256` (see [step 4](#4-bump-build-run)) |
 | Local suite checkout (read-only aid) | `../test262` — `origin` = your fork, `upstream` = `tc39/test262` |
 | Generator | `dotnet test262 generate`, from `Jint.Tests.Test262/.config/dotnet-tools.json` |
-| Generated tests | `Jint.Tests.Test262/Generated/` — **gitignored**, so the committed diff stays one line |
+| Generated tests | `Jint.Tests.Test262/Generated/` — **gitignored**, so they never show in the committed diff |
 
 The runner does **not** read `../test262`. `State.Test262StreamLoader` downloads the suite from GitHub at
 `SuiteGitSha`, so the local checkout exists only so you can read the range. Fetch it anyway — you cannot
 triage without it.
 
-The `GenerateTestSuite` MSBuild target hashes the settings file into `Generated/.settings.hash`. Change any
-byte of the settings and the next build wipes `Generated/` and regenerates. So: never pass `--no-build`, and
-if you suspect a stale generation, check the hash file rather than guessing.
+The `GenerateTestSuite` MSBuild target hashes the settings file and the tool manifest into
+`Generated/.settings.hash`. Change any byte of either and the next build wipes `Generated/` and regenerates.
+So: never pass `--no-build`, and if you suspect a stale generation, check the hash file rather than guessing.
 
 ## 1. Establish the range
 
@@ -111,9 +112,17 @@ When you implement one:
 ## 4. Bump, build, run
 
 ```bash
-# edit SuiteGitSha, then:
-dotnet test -c Release Jint.Tests.Test262/Jint.Tests.Test262.csproj
+# edit SuiteGitSha and CorpusContentSha256 (below), then:
+dotnet test -c Release --project Jint.Tests.Test262/Jint.Tests.Test262.csproj
 ```
+
+`CorpusContentSha256` is a canonical SHA-256 over every `harness/` and `test/` path of the downloaded archive and
+each file's own SHA-256 (`Test262CorpusAcquisition.ComputeDigest`). With the old value the runner refuses the
+corpus: one case fails with `Test262CorpusUnavailableException`, naming the digest it got, and every other case is
+skipped — so a run of 18 passed and 103k skipped is a refused corpus, not a green one. Do not paste that reported
+value in unchecked: compute it from the reviewed commit in `../test262` and require the two to agree. `git archive`
+needs `-c core.autocrlf=false`, or a Windows checkout hands it CRLF files and a different digest. Run the same
+computation on the old pin first; it must reproduce the old constant, which proves the computation.
 
 The build regenerates before it compiles; no separate generate step. ~3 minutes, ~99.9k tests. No runner
 timeout needed — the engine defaults to 30 s per test.
@@ -129,8 +138,8 @@ A negative parse test appears **twice** per file (strict + sloppy). Deleted upst
 Then, because a spec fix moves engine behaviour that unit tests pin:
 
 ```bash
-dotnet test -c Release Jint.Tests/Jint.Tests.csproj
-dotnet test -c Release Jint.Tests.PublicInterface/Jint.Tests.PublicInterface.csproj
+dotnet test -c Release --project Jint.Tests/Jint.Tests.csproj
+dotnet test -c Release --project Jint.Tests.PublicInterface/Jint.Tests.PublicInterface.csproj
 ```
 
 ## 5. Fixing what fails
@@ -141,7 +150,7 @@ internals; a crash on an input no test262 test exercises still needs a pin).
 
 ## 6. Decide whether there is a PR at all
 
-If the suite is green with only the pin moved, there is nothing to ship but a one-line pin bump — say so and
+If the suite is green with only the pin moved, there is nothing to ship but the pin and its digest — say so and
 ask before opening a PR. A bump that needs engine fixes is a real PR: pin + fix + regression tests, targeting
 `sebastienros/jint` `main`.
 

@@ -63,6 +63,13 @@ internal sealed class FetchRequestSnapshot
 
     internal string Mode { get; init; } = "cors";
 
+    /// <summary>
+    /// https://fetch.spec.whatwg.org/#use-cors-preflight-flag — preflight a CORS request even when a simple
+    /// form could have sent it, which is what an <c>XMLHttpRequest</c> with upload listeners asks for: its
+    /// progress events would otherwise report on an upload the other origin never agreed to receive.
+    /// </summary>
+    internal bool UseCorsPreflight { get; init; }
+
     internal required string Method { get; init; }
 
     internal required UrlRecord Url { get; init; }
@@ -131,6 +138,18 @@ internal sealed class FetchPolicy
 
     /// <summary>The host's cookie store, or <see langword="null"/> when it granted none.</summary>
     internal CookieJar? CookieJar { get; init; }
+
+    /// <summary>
+    /// Whether a hop that leaves <see cref="Origin"/> is held to the CORS protocol: a preflight where one is
+    /// needed, the CORS check on every response, and the tainting the script's response is filtered by. A
+    /// missing <see cref="Origin"/> is an opaque one, which every URL is cross-origin to.
+    /// </summary>
+    /// <remarks>
+    /// Set by the lanes a page's script drives — <c>fetch</c>, <c>XMLHttpRequest</c>, <c>EventSource</c> — when
+    /// <c>Options.WebApi.Fetch.EnforceCors</c> is on, and by a browser host for the module scripts it loads,
+    /// which are <c>cors</c>-mode fetches. A document and a classic subresource pass through untouched.
+    /// </remarks>
+    internal bool EnforceCors { get; init; }
 
     /// <summary>
     /// The <c>User-Agent</c> a hop carries when the request named none itself, or <see langword="null"/> to
@@ -240,6 +259,16 @@ internal sealed class FetchExchange : IDisposable
     /// </remarks>
     internal FetchTiming? Timing { get; init; }
 
+    /// <summary>
+    /// The filter the script's view of this response goes through — always <see cref="ResponseTainting.Basic"/>
+    /// unless the policy enforced CORS. The response itself is never filtered: the jar, the cache and the
+    /// observer read it whole.
+    /// </summary>
+    internal ResponseTainting Tainting { get; init; }
+
+    /// <summary>Whether the request's credentials mode was <c>include</c>, which the CORS filter reads.</summary>
+    internal bool IncludeCredentials { get; init; }
+
     public void Dispose() => Response.Dispose();
 }
 
@@ -268,6 +297,12 @@ internal sealed class FetchResponseSnapshot
     internal required string Url { get; init; }
 
     internal required bool Redirected { get; init; }
+
+    /// <summary>
+    /// <see cref="ResponseTainting.Cors"/> for a CORS-filtered response, <see cref="ResponseTainting.Opaque"/> for
+    /// an opaque one — whose status, headers, URL and body this snapshot has already emptied.
+    /// </summary>
+    internal ResponseTainting Tainting { get; init; }
 }
 
 /// <summary>
@@ -518,6 +553,11 @@ internal static class FetchTransport
                 FromCache = exchange.FromCache,
                 Revalidated = exchange.Revalidated,
 
+                // The host's substitute is read through the filter the request was tainted with, as a
+                // request-stage Fulfill is.
+                Tainting = exchange.Tainting,
+                IncludeCredentials = exchange.IncludeCredentials,
+
                 // The hop that produced the response being replaced really was sent, so its timing is kept:
                 // what the observer substituted is the answer, not the round trip.
                 Timing = exchange.Timing,
@@ -647,6 +687,14 @@ internal static class FetchTransport
         // nothing new to answer with and a loop is worse than delivering the 401.
         var authRetried = false;
 
+        // https://fetch.spec.whatwg.org/#concept-request-response-tainting and the tainted origin flag. Both are
+        // sticky across hops — a chain that left the origin and came back is still read through the filter it
+        // was tainted with — and both stay at their defaults unless the policy enforces CORS.
+        var tainting = ResponseTainting.Basic;
+        var taintedOrigin = false;
+        var includeCredentials = string.Equals(request.Credentials, JsRequest.CredentialsInclude, StringComparison.Ordinal);
+        string? corsOrigin = null;
+
         while (true)
         {
             request.ResourceTiming?.StartHop();
@@ -659,11 +707,40 @@ internal static class FetchTransport
                 throw new FetchFailureException(FetchFailureKind.PolicyDenied, $"The fetch policy refused '{url.Serialize()}'.");
             }
 
+            if (policy.EnforceCors)
+            {
+                // https://fetch.spec.whatwg.org/#concept-main-fetch step 12, re-run per hop because a redirect
+                // re-enters main fetch.
+                var leavesOrigin = !IsRequestOrigin(policy, url);
+                if (string.Equals(request.Mode, "no-cors", StringComparison.Ordinal))
+                {
+                    if (leavesOrigin || tainting != ResponseTainting.Basic)
+                    {
+                        if (!string.Equals(request.Redirect, JsRequest.RedirectFollow, StringComparison.Ordinal))
+                        {
+                            throw new FetchFailureException(FetchFailureKind.PolicyDenied, "A no-cors request that leaves its origin must follow redirects.");
+                        }
+
+                        tainting = ResponseTainting.Opaque;
+                    }
+                }
+                else if (string.Equals(request.Mode, "cors", StringComparison.Ordinal)
+                    && (leavesOrigin || tainting == ResponseTainting.Cors))
+                {
+                    tainting = ResponseTainting.Cors;
+                }
+
+                // https://fetch.spec.whatwg.org/#byte-serializing-a-request-origin: a tainted or opaque origin
+                // is serialized as `null`.
+                corsOrigin = taintedOrigin || policy.Origin is null ? "null" : policy.Origin.SerializeOrigin();
+            }
+
             // The headers the engine appends for this hop and this hop alone. They are recomputed against the
             // hop's own URL rather than carried forward, which is what makes a cross-origin redirect narrow
             // the Referer, re-decide the Origin, and ask the jar for the new host's cookies instead.
             var effective = new List<HeaderEntry>(headers);
-            var computedReferrer = Append(effective, request, policy, referrer, url, uri, method);
+            var computedReferrer = Append(effective, request, policy, referrer, url, uri, method,
+                tainting == ResponseTainting.Cors ? corsOrigin : null);
 
             if (observation is not null)
             {
@@ -677,7 +754,9 @@ internal static class FetchTransport
 
                     if (interception.Kind == FetchInterceptionKind.Fulfill)
                     {
-                        return Fulfil(interception, method, url, uri, redirectCount, hasCrossOriginRedirect);
+                        // A host's own answer is not CORS-checked — it is the host speaking, not the origin — but
+                        // the script still reads it through the filter the request was tainted with.
+                        return Fulfil(interception, method, url, uri, redirectCount, hasCrossOriginRedirect, tainting, includeCredentials);
                     }
 
                     // Continue: the rewrites apply to the hop that was answered, and the next hop is computed
@@ -720,6 +799,13 @@ internal static class FetchTransport
             if (request.Mode is "same-origin" && (policy.SameOriginReference is null || !IsSameOrigin(policy.SameOriginReference, url)))
                 throw new FetchFailureException(FetchFailureKind.PolicyDenied, "A same-origin request crossed origins.");
             cancellationToken.ThrowIfCancellationRequested();
+
+            // https://fetch.spec.whatwg.org/#concept-http-fetch step 4.1: a request a simple form could not have
+            // sent is asked about first, so a server that never opted in never sees it at all.
+            if (tainting == ResponseTainting.Cors)
+            {
+                await PreflightAsync(client, uri, method, request, effective, corsOrigin!, includeCredentials, cancellationToken).ConfigureAwait(false);
+            }
             HttpResponseMessage response;
             var fromCache = false;
             var revalidated = false;
@@ -775,6 +861,15 @@ internal static class FetchTransport
                 // Set-Cookie is the shape this exists for.
                 if (!fromCache) StoreCookies(request, policy, url, uri, response);
 
+                // https://fetch.spec.whatwg.org/#concept-http-fetch step 4.3: every response a CORS-tainted
+                // request reaches — a redirect's and a cached one's included — must name the request's origin.
+                if (tainting == ResponseTainting.Cors && !FetchCors.Check(response, corsOrigin!, includeCredentials))
+                {
+                    throw new FetchFailureException(
+                        FetchFailureKind.PolicyDenied,
+                        $"The response from '{uri}' did not pass the CORS check for origin '{corsOrigin}'.");
+                }
+
                 // https://fetch.spec.whatwg.org/#concept-http-fetch step 6, the three redirect modes. "manual"
                 // is Node's reading of it: the redirect response itself is handed to the script, Location and
                 // all, rather than a browser's opaque-redirect filtered response — which exists to hide a
@@ -786,8 +881,16 @@ internal static class FetchTransport
                 // per-hop request ask and not beside the final-response one: a 401 on a document fetch, on a
                 // subresource and on an XMLHttpRequest all pass through here, and only fetch() takes the lane
                 // AnswerResponseAsync is asked in.
+                // https://fetch.spec.whatwg.org/#http-network-or-cache-fetch step 14: only when the response
+                // tainting is not "cors" and credentials may be included - the latter only where the policy
+                // enforces CORS, because an engine with no origin includes no same-origin credentials at all
+                // and its host's observer must still be asked. A CORS request was preflighted for
+                // the headers script set, not for an Authorization the host adds, and a "*" answer would hand
+                // the authenticated response to another origin's script.
                 if (status == UnauthorizedStatus
                     && !authRetried
+                    && tainting != ResponseTainting.Cors
+                    && (!policy.EnforceCors || CredentialsAllow(request.Credentials, policy, url))
                     && observation is not null
                     && ReadChallenge(response) is { } challenge
                     && await AuthorizeAsync(observation, challenge, uri, headers, cancellationToken).ConfigureAwait(false))
@@ -824,6 +927,8 @@ internal static class FetchTransport
                         Timing = timing,
                         FromCache = fromCache,
                         Revalidated = revalidated,
+                        Tainting = tainting,
+                        IncludeCredentials = includeCredentials,
                     };
                 }
 
@@ -850,6 +955,8 @@ internal static class FetchTransport
                         Timing = timing,
                         FromCache = fromCache,
                         Revalidated = revalidated,
+                        Tainting = tainting,
+                        IncludeCredentials = includeCredentials,
                     };
                 }
 
@@ -860,6 +967,18 @@ internal static class FetchTransport
                 {
                     redirectResponse = Observed(observation, response, uri, isRedirect: true, fromInterception: false, timing: timing);
                     observation.Response(redirectResponse);
+                }
+
+                // https://fetch.spec.whatwg.org/#http-redirect-fetch step 6: "If locationURL's scheme is not an
+                // HTTP(S) scheme, then return a network error." Held here, whatever AllowedSchemes says, for the
+                // two schemes the engine answers itself: scheme fetch answers a blob: or data: URL for a
+                // request's own URL only, so a redirect to one must neither be answered nor be handed to an
+                // HttpClient. Any other scheme is still AllowedSchemes's to refuse, on the next hop.
+                if (location.Scheme is "blob" or DataUrl.Scheme)
+                {
+                    throw new FetchFailureException(
+                        FetchFailureKind.Network,
+                        $"'{uri}' answered a redirect to a {location.Scheme}: URL, which is never followed.");
                 }
 
                 // https://fetch.spec.whatwg.org/#http-redirect-fetch step 12: "If internalResponse's status
@@ -878,6 +997,24 @@ internal static class FetchTransport
                     throw new FetchFailureException(
                         FetchFailureKind.RedirectLimit,
                         $"The request to '{request.Url.Serialize()}' exceeded the limit of {policy.MaxRedirects} redirects.");
+                }
+
+                if (policy.EnforceCors)
+                {
+                    // https://fetch.spec.whatwg.org/#http-redirect-fetch steps 8 and 9.
+                    if (location.IncludesCredentials
+                        && (tainting == ResponseTainting.Cors
+                            || (string.Equals(request.Mode, "cors", StringComparison.Ordinal) && !IsRequestOrigin(policy, location))))
+                    {
+                        throw new FetchFailureException(FetchFailureKind.PolicyDenied, $"'{uri}' redirected a CORS request to a URL that includes credentials.");
+                    }
+
+                    // https://fetch.spec.whatwg.org/#concept-main-fetch, the tainted origin flag: a hop that is
+                    // itself cross-origin and redirects to yet another origin leaves the request's origin `null`.
+                    if (!IsSameOrigin(url, location) && !IsRequestOrigin(policy, url))
+                    {
+                        taintedOrigin = true;
+                    }
                 }
 
                 Rewrite(status, ref method, ref body, ref content, headers, url, location);
@@ -1076,7 +1213,8 @@ internal static class FetchTransport
         UrlRecord? referrer,
         UrlRecord url,
         Uri uri,
-        string method)
+        string method,
+        string? corsOrigin)
     {
         var computed = FetchReferrer.Determine(referrer, url, request.ReferrerPolicy);
         if (computed is not null && !Contains(headers, "referer"))
@@ -1084,7 +1222,9 @@ internal static class FetchTransport
             headers.Add(new HeaderEntry("referer", computed));
         }
 
-        var origin = FetchReferrer.DetermineOrigin(policy.Origin, url, method, request.ReferrerPolicy);
+        // https://fetch.spec.whatwg.org/#append-a-request-origin-header step 2: a CORS-tainted request always
+        // names its origin, a GET's included, because that is what the server's CORS answer is checked against.
+        var origin = corsOrigin ?? FetchReferrer.DetermineOrigin(policy.Origin, url, method, request.ReferrerPolicy);
         if (origin is not null && !Contains(headers, "origin"))
         {
             headers.Add(new HeaderEntry("origin", origin));
@@ -1269,7 +1409,15 @@ internal static class FetchTransport
     /// A fulfilled response ends the chain whatever its status: the redirect loop follows what the network
     /// said, and an observer that wants a redirect followed answers the hop after it too.
     /// </remarks>
-    private static FetchExchange Fulfil(FetchInterception interception, string method, UrlRecord url, Uri uri, int redirectCount, bool hasCrossOriginRedirect)
+    private static FetchExchange Fulfil(
+        FetchInterception interception,
+        string method,
+        UrlRecord url,
+        Uri uri,
+        int redirectCount,
+        bool hasCrossOriginRedirect,
+        ResponseTainting tainting,
+        bool includeCredentials)
     {
         return new FetchExchange
         {
@@ -1281,6 +1429,8 @@ internal static class FetchTransport
             RedirectCount = redirectCount,
             HasCrossOriginRedirect = hasCrossOriginRedirect,
             FromInterception = true,
+            Tainting = tainting,
+            IncludeCredentials = includeCredentials,
 
             // Timing stays null on purpose: nothing was sent, so there is no send to time, and a
             // zero-length one would report a socket that was never opened as an instant round trip.
@@ -1409,6 +1559,80 @@ internal static class FetchTransport
 
             return false;
         });
+    }
+
+    /// <summary>
+    /// Whether <paramref name="url"/> is same origin with the request's origin — never, for an opaque one,
+    /// which is what a policy that names no <see cref="FetchPolicy.Origin"/> has.
+    /// </summary>
+    private static bool IsRequestOrigin(FetchPolicy policy, UrlRecord url)
+        => policy.Origin is { } origin
+        && !string.Equals(origin.SerializeOrigin(), "null", StringComparison.Ordinal)
+        && IsSameOrigin(origin, url);
+
+    /// <summary>
+    /// https://fetch.spec.whatwg.org/#cors-preflight-fetch — an <c>OPTIONS</c> request asking whether the
+    /// actual one may be sent, made only when the actual request is not one a simple form could have made.
+    /// </summary>
+    /// <remarks>
+    /// It carries no credentials and is never cached, observed or redirected: a preflight that answers anything
+    /// but an ok status passing the CORS check is a network error, and the actual request is never sent. There
+    /// is no preflight cache, so every such request is asked about afresh.
+    /// </remarks>
+    private static async Task PreflightAsync(
+        HttpClient client,
+        Uri uri,
+        string method,
+        FetchRequestSnapshot request,
+        List<HeaderEntry> effective,
+        string corsOrigin,
+        bool includeCredentials,
+        CancellationToken cancellationToken)
+    {
+        // Computed over the request's own header list — what the script set — not over what the engine appends
+        // per hop, which is the user agent's and is never unsafe.
+        var unsafeNames = FetchCors.UnsafeRequestHeaderNames(request.Headers);
+        if (!request.UseCorsPreflight && FetchCors.IsSafelistedMethod(method) && unsafeNames.Count == 0 && request.BodyContent is null)
+        {
+            return;
+        }
+
+        using var preflight = new HttpRequestMessage(HttpMethod.Options, uri);
+        preflight.Headers.TryAddWithoutValidation("accept", "*/*");
+        preflight.Headers.TryAddWithoutValidation("access-control-request-method", method);
+        if (unsafeNames.Count != 0)
+        {
+            preflight.Headers.TryAddWithoutValidation("access-control-request-headers", string.Join(',', unsafeNames));
+        }
+
+        preflight.Headers.TryAddWithoutValidation("origin", corsOrigin);
+        foreach (var header in effective)
+        {
+            if (header.LowerName is "referer" or "user-agent")
+            {
+                preflight.Headers.TryAddWithoutValidation(header.LowerName, header.Value);
+            }
+        }
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await client.SendAsync(preflight, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw new FetchFailureException(FetchFailureKind.Network, $"The CORS preflight to '{uri}' failed: {ex.Message}", ex);
+        }
+
+        using (response)
+        {
+            if (!FetchCors.PreflightAllows(response, corsOrigin, includeCredentials, method, unsafeNames))
+            {
+                throw new FetchFailureException(
+                    FetchFailureKind.PolicyDenied,
+                    $"The CORS preflight to '{uri}' did not allow {method} from origin '{corsOrigin}'.");
+            }
+        }
     }
 
     /// <summary>
@@ -1581,6 +1805,25 @@ internal static class FetchTransport
             Timing = exchange.Timing,
         });
 
+        // https://fetch.spec.whatwg.org/#concept-filtered-response-opaque: a no-cors response from another
+        // origin is a status of 0 with no headers, no URL and no body — the page may use it (hand it to a cache)
+        // but learns nothing from it. Its bytes are never read: the connection closes with them unread.
+        if (exchange.Tainting == ResponseTainting.Opaque)
+        {
+            observation?.Completed(0);
+            resourceTiming?.Complete(0);
+            return new FetchResponseSnapshot
+            {
+                Status = 0,
+                StatusText = string.Empty,
+                Headers = [],
+                Body = null,
+                Url = string.Empty,
+                Redirected = false,
+                Tainting = ResponseTainting.Opaque,
+            };
+        }
+
         // https://fetch.spec.whatwg.org/#concept-main-fetch step 22: "If response is not a network error and
         // either request's method is `HEAD` or `CONNECT`, or internalResponse's status is a null body status,
         // set internalResponse's body to null and disregard any enqueuing toward it (if any)." The method half
@@ -1595,6 +1838,13 @@ internal static class FetchTransport
         if (hasBody && declaredLength is { } length && length > policy.MaxResponseBytes)
         {
             throw TooLarge(policy);
+        }
+
+        if (exchange.Tainting == ResponseTainting.Cors)
+        {
+            // https://fetch.spec.whatwg.org/#concept-filtered-response-cors, applied to the script's copy only:
+            // the observer above was told the whole list.
+            FetchCors.FilterResponseHeaders(headers, exchange.IncludeCredentials);
         }
 
         FetchBodyStream? body = null;
@@ -1630,6 +1880,7 @@ internal static class FetchTransport
             Body = body,
             Url = url.Serialize(excludeFragment: true),
             Redirected = exchange.Redirected,
+            Tainting = exchange.Tainting,
         };
     }
 

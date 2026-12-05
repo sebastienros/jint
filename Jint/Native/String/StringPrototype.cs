@@ -4,6 +4,9 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+#if NET11_0_OR_GREATER
+using System.Text.Unicode;
+#endif
 using Jint.Extensions;
 using Jint.Native.Intl;
 using Jint.Native.Json;
@@ -1226,18 +1229,17 @@ internal sealed partial class StringPrototype : StringInstance
         // Coerce into a number, true will become 1
         var lim = limit.IsUndefined() ? uint.MaxValue : TypeConverter.ToUint32(limit);
 
-        // Per spec, if we got here the separator didn't have @@split, so just ToString it.
-        // Don't call IsRegExp - it would be an observable extra property access (@@match).
+        // Step 6: ? ToString(separator). If we got here the separator has no @@split, so it is converted
+        // exactly once, before the zero-limit return, and a RegExp is no exception (its toString reads
+        // "source" and "flags"). Don't call IsRegExp - it would be an observable extra property access (@@match).
+        // SplitWithStringSeparator takes the converted JsString, so its own ToString does not convert again.
         if (separator.IsNull())
         {
             separator = "null";
         }
         else if (!separator.IsUndefined())
         {
-            if (separator is not JsRegExp)
-            {
-                separator = TypeConverter.ToJsString(separator); // Coerce into a string, for an object call toString()
-            }
+            separator = TypeConverter.ToJsString(separator); // Coerce into a string, for an object call toString()
         }
 
         if (lim == 0)
@@ -1255,17 +1257,57 @@ internal sealed partial class StringPrototype : StringInstance
         return SplitWithStringSeparator(_engine, _realm, separator, s, lim);
     }
 
+    /// <summary>
+    /// Writes one single-character string per code unit of <paramref name="s"/> into <paramref name="items"/>, which
+    /// the caller allocated as exactly <c>new JsValue[n]</c>, checking the constraints once per
+    /// <see cref="ConstraintCheckInterval"/> elements.
+    /// </summary>
+    private static void FillWithCodeUnits(Engine engine, string s, JsValue[] items)
+    {
+        for (var start = 0; start < items.Length; start += ConstraintCheckInterval)
+        {
+            if (start > 0)
+            {
+                engine.Constraints.Check();
+            }
+
+            var end = System.Math.Min(start + ConstraintCheckInterval, items.Length);
+            for (var i = start; i < end; i++)
+            {
+                Arguments.WriteNoTypeCheck(items, i, JsString.Create(s[i]));
+            }
+        }
+    }
+
     internal static JsValue SplitWithStringSeparator(Engine engine, Realm realm, JsValue separator, string s, uint lim)
     {
         var sep = TypeConverter.ToString(separator);
 
         if (sep.Length == 0)
         {
-            // split("") yields the individual UTF-16 code units. Build the result array directly at
-            // exact capacity from the cached single-char JsStrings (JsString.Create(char)), skipping
-            // the intermediate segment list and its per-char string allocations for cached chars.
+            // https://tc39.es/ecma262/#sec-string.prototype.split step 10: with an empty separator the result holds
+            // the first lim UTF-16 code units of the subject, one element each. A surrogate pair is two elements and
+            // a lone surrogate is one. The elements are the cached single-character JsStrings
+            // (JsString.Create(char)), written straight into the exact-size store the result array then owns.
             var count = (uint) System.Math.Min((long) s.Length, lim);
-            var emptyResult = realm.Intrinsics.Array.ArrayCreate(count);
+            var arrayConstructor = realm.Intrinsics.Array;
+            if (count == 0)
+            {
+                return arrayConstructor.ArrayCreate(0);
+            }
+
+            if (count < Jint.Native.Array.ArrayInstance.MaxDenseArrayLengthInternal)
+            {
+                // The ownership-taking constructor does not validate its length, so the MaxArraySize check ArrayCreate
+                // makes is made here, before the store is allocated.
+                arrayConstructor.ValidateElementCount(count);
+                var items = new JsValue[count];
+                FillWithCodeUnits(engine, s, items);
+                return new JsArray(arrayConstructor, items);
+            }
+
+            // Past the dense limit the array has to be sparse-backed, which only element writes through ArrayCreate give.
+            var emptyResult = arrayConstructor.ArrayCreate(count);
             for (var i = 0; i < count; i++)
             {
                 if (i > 0 && i % ConstraintCheckInterval == 0)
@@ -1750,13 +1792,11 @@ internal sealed partial class StringPrototype : StringInstance
     [RequireObjectCoercible]
     private JsValue Concat(JsValue thisObject, [Rest] ReadOnlySpan<JsValue> arguments)
     {
+        // Append returns a new string and leaves its receiver as it was, so the receiver is the starting
+        // point as it stands.
         if (thisObject is not JsString jsString)
         {
-            jsString = new JsString.ConcatenatedString(TypeConverter.ToString(thisObject));
-        }
-        else
-        {
-            jsString = jsString.EnsureCapacity(0);
+            jsString = JsString.Create(TypeConverter.ToString(thisObject));
         }
 
         foreach (var argument in arguments)
@@ -1804,9 +1844,13 @@ internal sealed partial class StringPrototype : StringInstance
     }
 
     [StructLayout(LayoutKind.Auto)]
-    private readonly record struct CodePointResult(int CodePoint, int CodeUnitCount, bool IsUnpairedSurrogate);
+    internal readonly record struct CodePointResult(int CodePoint, int CodeUnitCount, bool IsUnpairedSurrogate);
 
-    private static CodePointResult CodePointAt(string s, int position)
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-codepointat, which <c>codePointAt</c>, <c>toWellFormed</c> and the string iterator
+    /// (<see cref="Jint.Native.Iterator.IteratorInstance.StringIterator"/>) all step by.
+    /// </summary>
+    internal static CodePointResult CodePointAt(string s, int position)
     {
         var size = s.Length;
         var first = s.CharCodeAt(position);
@@ -2109,7 +2153,80 @@ internal sealed partial class StringPrototype : StringInstance
                 break;
         }
 
-        return str.Normalize(nf);
+        return NormalizeCodePoints(str, nf);
+    }
+
+    /// <summary>
+    /// Normalizes <paramref name="s"/> as the sequence of code points
+    /// https://tc39.es/ecma262/#sec-string.prototype.normalize reads it as, lone surrogates included.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="string.Normalize(NormalizationForm)"/> refuses a lone surrogate with an <see cref="ArgumentException"/>,
+    /// which used to escape the engine, and so does the noncharacter U+FFFE. Both are code points of canonical combining
+    /// class 0 with no decomposition that compose with nothing, so every form leaves them in place and nothing is
+    /// reordered or composed across them: normalizing each run between them on its own, keeping them in between, is
+    /// the whole answer.
+    /// </remarks>
+    internal static string NormalizeCodePoints(string s, NormalizationForm form)
+    {
+        if (!s.AsSpan().ContainsAnyInRange('\uD800', '\uDFFF') && s.IndexOf(NonCharacterFFFE) < 0)
+        {
+            return NormalizeRun(s, form);
+        }
+
+        var result = new StringBuilder(s.Length);
+        var runStart = 0;
+        for (var i = 0; i < s.Length; i++)
+        {
+            var c = s[i];
+            if (c != NonCharacterFFFE)
+            {
+                if (!char.IsSurrogate(c))
+                {
+                    continue;
+                }
+
+                if (char.IsHighSurrogate(c) && i + 1 < s.Length && char.IsLowSurrogate(s[i + 1]))
+                {
+                    i++;
+                    continue;
+                }
+            }
+
+            if (i > runStart)
+            {
+                result.Append(NormalizeRun(s.Substring(runStart, i - runStart), form));
+            }
+
+            result.Append(c);
+            runStart = i + 1;
+        }
+
+        if (runStart < s.Length)
+        {
+            result.Append(NormalizeRun(s.Substring(runStart), form));
+        }
+
+        return result.ToString();
+    }
+
+    /// <summary>U+FFFE, a noncharacter <see cref="string.Normalize(NormalizationForm)"/> refuses as it refuses a lone surrogate.</summary>
+    private const char NonCharacterFFFE = '\uFFFE';
+
+    /// <summary>
+    /// Normalizes one run that holds no lone surrogate and no U+FFFE, and returns it unchanged in the one case the
+    /// platform's normalizer still refuses it, so that no input a script can build reaches the host as a CLR exception.
+    /// </summary>
+    private static string NormalizeRun(string run, NormalizationForm form)
+    {
+        try
+        {
+            return run.Normalize(form);
+        }
+        catch (ArgumentException)
+        {
+            return run;
+        }
     }
 
     /// <summary>
@@ -2166,7 +2283,7 @@ internal sealed partial class StringPrototype : StringInstance
     {
         var s = TypeConverter.ToString(thisObject);
 
-        return IsStringWellFormedUnicode(s);
+        return Utf16.IsValid(s.AsSpan());
     }
 
     [JsFunction]
@@ -2178,7 +2295,7 @@ internal sealed partial class StringPrototype : StringInstance
         // An already well-formed string maps to the same sequence of code units, so there is nothing
         // to rebuild — hand back the receiver's own string instead of copying it through the builder.
         // This is the overwhelmingly common case, and it was previously paying a full copy.
-        if (IsStringWellFormedUnicode(s))
+        if (Utf16.IndexOfInvalidSubsequence(s.AsSpan()) < 0)
         {
             return thisObject.IsString() ? thisObject : JsString.Create(s);
         }
@@ -2209,40 +2326,5 @@ internal sealed partial class StringPrototype : StringInstance
         }
 
         return result.ToString();
-    }
-
-    private static bool IsStringWellFormedUnicode(string s)
-    {
-        // Only a surrogate code unit can make a string ill-formed, and most strings contain none.
-        // One vectorized range scan settles those, leaving the pairing walk below for the rest.
-        if (!s.AsSpan().ContainsAnyInRange('\uD800', '\uDFFF'))
-        {
-            return true;
-        }
-
-        for (var i = 0; i < s.Length; ++i)
-        {
-            var isSurrogate = (s.CharCodeAt(i) & 0xF800) == 0xD800;
-            if (!isSurrogate)
-            {
-                continue;
-            }
-
-            var isLeadingSurrogate = s.CharCodeAt(i) < 0xDC00;
-            if (!isLeadingSurrogate)
-            {
-                return false; // unpaired trailing surrogate
-            }
-
-            var isFollowedByTrailingSurrogate = i + 1 < s.Length && (s.CharCodeAt(i + 1) & 0xFC00) == 0xDC00;
-            if (!isFollowedByTrailingSurrogate)
-            {
-                return false; // unpaired leading surrogate
-            }
-
-            ++i;
-        }
-
-        return true;
     }
 }

@@ -13,7 +13,7 @@ works for a host with no pages at all: an Orchard or Elsa host can attach Chrome
 The page-level domains belong to `Jint.Browser`, which combines the native `Jint.HtmlParser` DOM with the Jint
 JavaScript engine.
 
-The package is `net8.0;net10.0`, the same floor `Jint/WebApi/` sits on and for the same reason: host surface
+The package is `net10.0;net11.0`: host surface
 built on the modern BCL, not engine surface a `netstandard` consumer resolves. Unlike the web APIs there is
 **no `#if` anywhere in it**, and `PublicApiTest.NoSourceFileIsGatedByTargetFramework` says so — that is what
 lets one public-API baseline cover both assets.
@@ -97,7 +97,7 @@ transfer objects and generators do not chain, `Jint.SourceGenerators` is `netsta
 Six things about the emitted code are decisions rather than accidents:
 
 - **A CDP `enum` becomes `string` plus a `<Type>Values` class of `const string`s**, never a C# enum.
-  `JsonStringEnumMemberName` is .NET 9+ and `net8.0` has to compile; string constants are also what a
+  String constants preserve the protocol's string vocabulary and are also what a
   protocol that gains a value in a bump degrades into gracefully.
 - **Everything is `global::`-qualified.** The data transfer objects live in `Jint.DevTools.Protocol.Runtime`,
   `.Console`, `.Debugger` and so on, where an unqualified `Console` or `Runtime` binds to the namespace.
@@ -259,9 +259,26 @@ Not oversights, and not to be added without a decision:
 - **HTTP beyond the `/json` documents.** `Transport/HttpRequestHead.cs` is not an HTTP server and must not
   become one: no bodies, no chunked encoding, no keep-alive.
 
+### The request gate comes before everything else on the port
+
+`Transport/RequestGate.cs` answers `403` to a request whose `Host` is not an IP literal, `localhost`, the
+listening name or one in `AllowedHostNames`, and to one whose `Origin` is not in `AllowedOrigins` — Chrome's
+remote-debugging checks, against a web page reaching the loopback endpoint by DNS rebinding or by a
+WebSocket, which CORS does not cover. It runs in `WebSocketServerTransport.ServeAsync` before the route, the
+upgrade and every document, `/json/new` and `/json/close` included. Three rules:
+
+- **A request with no `Origin` must stay accepted.** Every protocol client sends none; a browser always sends
+  one. Refusing the absence fails Puppeteer, Playwright and chromedp, not an attacker.
+- **A new path on the port goes behind the gate**, not beside it. A handler that answers before it, or a
+  second listener, reopens the endpoint to every page the user has open. `RequestGateTests` is the raw-socket
+  proof; an `HttpClient` cannot send the `Host` headers it needs.
+- **An endpoint that acts without an identifier answers `PUT` only.** A cross-site `<img>` or form sends a
+  `GET` or a simple `POST` with an IP-literal `Host` and no `Origin`, which the gate passes; `/json/new` is
+  therefore `405` for anything but `PUT`, as in Chrome since 111.
+
 ### Test strategy
 
-`Jint.Tests.DevTools` is NUnit plus AwesomeAssertions on `net8.0;net10.0`, and it is signed because
+`Jint.Tests.DevTools` is NUnit plus AwesomeAssertions on `net10.0;net11.0`, and it is signed because
 everything it tests is `internal`.
 
 - **Protocol tests assert text, not objects.** A client library matches on `id`, `error.code` and — for a

@@ -291,38 +291,31 @@ public static class TypeConverter
             }
         }
 
-        if (input.Length > 2 && firstChar == '0' && char.IsLetter(input[1]))
+        double n;
+        char ch;
+
+        if (input.Length > 2 && firstChar == '0' && (ch = (char) (input[1] | 0x20)).IsInRange('b', 'x'))
         {
-            var fromBase = input[1] switch
+            var fromBase = ch switch
             {
-                'x' or 'X' => 16,
-                'o' or 'O' => 8,
-                'b' or 'B' => 2,
+                'x' => 16,
+                'o' => 8,
+                'b' => 2,
                 _ => 0
             };
 
             if (fromBase > 0)
             {
-                try
-                {
-                    return Convert.ToInt32(input.Substring(2), fromBase);
-                }
-                catch
-                {
-                    return double.NaN;
-                }
+                return NumberParser.TryParseRadixInteger(input.AsSpan(2), fromBase, exact: true, out n)
+                    ? n
+                    : double.NaN;
             }
         }
 
         // Not double.TryParse: .NET Framework's is not IEEE correctly-rounded, fails rather than
         // saturating on overflow, and loses the sign of a negative zero, so Number('...') would answer
         // three different questions depending on which target framework an embedder loaded.
-        if (NumberParser.TryParseDouble(input.AsSpan(), out var n))
-        {
-            return n;
-        }
-
-        return double.NaN;
+        return NumberParser.TryParseDouble(input.AsSpan(), out n) ? n : double.NaN;
     }
 
     /// <summary>
@@ -500,20 +493,9 @@ public static class TypeConverter
             }
         }
 
-        var number = ToNumber(o);
-        if (double.IsNaN(number) || number == 0 || double.IsInfinity(number))
-        {
-            return 0;
-        }
-
-        var intValue = Math.Floor(Math.Abs(number));
-        if (number < 0)
-        {
-            intValue *= -1;
-        }
-
-        var int16Bit = intValue % 65_536; // 2^16
-        return (ushort) int16Bit;
+        // The low 16 bits of ToInt32 (the value modulo 2^32) are the value modulo 2^16. A CLR (ushort) cast of
+        // the double itself is not: from .NET 11 it saturates, so -1 became 0 rather than 65535.
+        return (ushort) ToInt32(ToNumber(o));
     }
 
     /// <summary>
@@ -523,7 +505,7 @@ public static class TypeConverter
     {
         return o._type == InternalTypes.Integer
             ? (short) o.AsInteger()
-            : (short) (long) ToNumber(o);
+            : (short) ToInt32(ToNumber(o));
     }
 
     /// <summary>
@@ -533,7 +515,7 @@ public static class TypeConverter
     {
         return o._type == InternalTypes.Integer
             ? (sbyte) o.AsInteger()
-            : (sbyte) (long) ToNumber(o);
+            : (sbyte) ToInt32(ToNumber(o));
     }
 
     /// <summary>
@@ -543,7 +525,7 @@ public static class TypeConverter
     {
         return o._type == InternalTypes.Integer
             ? (byte) o.AsInteger()
-            : (byte) (long) ToNumber(o);
+            : (byte) ToInt32(ToNumber(o));
     }
 
     /// <summary>
@@ -811,7 +793,10 @@ public static class TypeConverter
     {
         if (value is JsNumber jsNumber)
         {
-            return jsNumber._value;
+            // A Number key stands for the String ToPropertyKey makes of it, and ToString(-0) is "0": only the
+            // String "-0" is the canonical numeric string for -0. Adding +0 maps -0 to +0 and leaves every
+            // other value, NaN included, as it is, without a branch.
+            return jsNumber._value + 0d;
         }
 
         if (value is JsString jsString)
@@ -953,7 +938,11 @@ public static class TypeConverter
         // (double.Epsilon * 100, i.e. ~4.94e-322) instead classified every subnormal below it as the
         // integer zero, so String(Number.MIN_VALUE) answered "0" while (5e-324).toString(), which does
         // not come through here, answered "5e-324". JSON.stringify had the same hole.
-        return d > long.MinValue && d < long.MaxValue && d % 1 == 0;
+        // The range is the safe integers, not the long range: above 2^53 an integral double's exact
+        // value is not its shortest round-tripping spelling, which is what Number::toString produces
+        // (https://tc39.es/ecma262/#sec-numeric-types-number-tostring) - 2 ** 60 is "1152921504606847000",
+        // not the "1152921504606846976" a long prints.
+        return d >= -NumberConstructor.MaxSafeInteger && d <= NumberConstructor.MaxSafeInteger && d % 1 == 0;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

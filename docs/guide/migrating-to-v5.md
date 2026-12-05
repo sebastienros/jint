@@ -23,11 +23,21 @@ withdrawn before it ships. Anything not listed here is intended to keep working 
 | `net472` | — | **added** |
 | `netstandard2.0` | yes | yes |
 | `netstandard2.1` | yes | yes |
-| `net8.0` | yes | yes |
+| `net8.0` | yes | **dropped** |
 | `net10.0` | yes | yes |
+| `net11.0` | — | **added** |
 
 > **Status: landed** ([#3296](https://github.com/sebastienros/jint/pull/3296)). `Jint/Jint.csproj`
-> targets `net472;netstandard2.0;netstandard2.1;net8.0;net10.0`.
+> targets `net472;netstandard2.0;netstandard2.1;net10.0;net11.0`.
+
+The dedicated `net8.0` asset is removed as .NET 8 leaves support. Modern libraries and their tests
+target .NET 10 and .NET 11; Jint retains its .NET Standard assets for downlevel embedders.
+Building the repository requires the .NET 11 SDK selected by `global.json` (11.0.100 or a later feature band).
+
+The .NET 11 asset also tightens `DecompressionStream` to the Compression Standard: truncated input,
+trailing bytes, and concatenated gzip members now error both sides with a `TypeError`. Supply one complete
+member per stream and handle rejection from the writable and readable sides. The .NET 10 asset retains its
+previous lenient stream-based decoder; valid compressed input works on both targets.
 
 The `netstandard` and modern .NET targets are deliberately kept. `netstandard2.0` in particular is
 what game engines and other embedded runtimes resolve against, and it costs far more to drop than
@@ -4157,10 +4167,10 @@ number on `net472` and on the `netstandard` assets loaded there:
 1.95232124646081910e-200 === Number('1.95232124646081910e-200');
 ```
 
-The literal now reads its own digits through the same `NumberParser` §4.90 gave the string lanes, so all
-four routes to a Number denote one double on every target framework. Measured over 2000 random literals per
-shape on `net472`, the number that were not the nearest double, with `net8.0` and `net10.0` at zero for
-every row and all rows zero afterwards:
+The literal is now read by a correctly rounded decimal reader — Jint's own `NumberParser` at first, and
+Acornima's scanner since 1.9.0 — so all four routes to a Number denote one double on every target
+framework. Measured over 2000 random literals per shape on `net472`, the number that were not the nearest
+double, with `net8.0` and `net10.0` at zero for every row and all rows zero afterwards:
 
 | literal shape | 5.0 on `net472` |
 | --- | --- |
@@ -4247,12 +4257,12 @@ one it owed nothing to the platform — every target framework was wrong in the 
 
 Measured over 500 random literals per shape, and identical on `net472`, `net8.0` and `net10.0`, the number
 that were not the nearest double: 28 of 17 hexadecimal digits, 25 of 20, 24 of 60; 35 of 25 octal digits
-and 43 of 90; 77 of 70 binary digits and 62 of 200. All zero afterwards. `AstExtensions.NearestDouble`
-re-reads such a literal's own text — every radix a literal can be written in is a power of two, so the
-exact value is the digits' own bits and rounding them costs no big-integer arithmetic.
+and 43 of 90; 77 of 70 binary digits and 62 of 200. All zero afterwards. Every radix a literal can be
+written in is a power of two, so the exact value is the digits' own bits and rounding them costs no
+big-integer arithmetic; since Acornima 1.9.0 the scanner does that itself.
 
-**A wide sloppy-mode legacy octal literal moved further than one ULP**, because the scanner does not fall
-back to `double` accumulation for that spelling at all — it abandons the octal reading and re-reads the
+**A wide sloppy-mode legacy octal literal moved further than one ULP**, because the scanner did not fall
+back to `double` accumulation for that spelling at all — it abandoned the octal reading and re-read the
 digits as decimal, which is the wrong base:
 
 ```js
@@ -6292,6 +6302,3351 @@ Not changed: `gregory` and `iso8601`, the Chinese and Dangi calendars' lane, and
 is written in its Gregorian year with the Gregorian era where ICU writes one of the 232 earlier eras (`1850 AD` for
 `Kaei 3`). Hebrew dates in `he` and `yi`, which CLDR writes in Hebrew numerals, are written in the formatter's digits.
 
+### 4.155 An `await` or `yield` on the right-hand side of a destructuring assignment no longer replays the body ([#4273](https://github.com/sebastienros/jint/issues/4273))
+
+The one consumer of the suspension placeholder that
+[§4.137](#4-137-an-await-or-yield-inside-an-optional-chain-or-a-computed-member-access-no-longer-replays-the-body-4086)
+did not reach was the destructuring *assignment* itself — the pattern as an assignment target,
+`({ a } = await p)` or `[a] = await p`, as opposed to a declaration (`const { a } = await p`), a plain
+assignment or a member target, all of which were already right. It destructured the placeholder as though it
+were the awaited value, which raised the same swallowed `TypeError` and lost the resume position the same way,
+so the resume started again from the first statement:
+
+```js
+var log = [];
+var a = null;
+async function m() {
+    log.push("pre");
+    ({ a } = await Promise.resolve({ a: 1 }));
+    log.push("post");
+    return a;
+}
+
+// 4.16.x / earlier 5.0: log is 'pre,pre,post' - one extra 'pre' per awaited destructuring assignment
+// 5.x:                  log is 'pre,post'
+```
+
+Inside a loop it is the iteration that repeats (`it0,it0,it1,it1,…`), and behind a re-entrancy guard the
+replay takes the early return, so the assignment never happens at all. The answer itself was right in every
+shape — the memoized await makes the replayed `await` return instantly — which is why the defect showed only
+in the side effects.
+
+In a generator the placeholder is the yielded operand rather than `undefined`, so `({ a } = yield src)` did
+not throw: it destructured `src` during the suspension, running its getters and writing `a` before `next()`
+had been given the value `a` was due, and `[b] = yield 1` threw `TypeError: The value is not iterable`
+straight out of `next()`. Both now wait for the resume, as a declaration always did.
+
+### 4.156 `fetch()` and `XMLHttpRequest` answer a `data:` URL ([#4270](https://github.com/sebastienros/jint/issues/4270))
+
+Earlier previews rejected `fetch('data:…')` with a `TypeError` and failed an `XMLHttpRequest` to one, unless
+the host added `data` to `AllowedSchemes` and served it from its own `HttpClient`. Now the engine answers it
+itself, as it already answered a `blob:` URL: a 200 `OK` whose only header is the `Content-Type` the URL names
+and whose body is the URL's decoded bytes — no I/O, and no network grant needed for `XMLHttpRequest`.
+
+So `AllowedSchemes`, `UrlFilter`, `MaxConcurrentRequests` and a `FetchObserver` never see a `data:` URL, and
+**a host that narrowed `AllowedSchemes` or set a `UrlFilter` now lets one through** where it used to be refused.
+What does bound it is `MaxResponseBytes`, on the decoded body: over the limit, the request fails as a body over
+the limit from the network does. A redirect to a `data:` or `blob:` URL is always a network error, whatever
+`AllowedSchemes` holds. There is no switch to refuse `data:` again; a host that must, wraps `fetch` in script.
+
+### 4.157 A string stays the string it was when script appends to where it came from ([#4259](https://github.com/sebastienros/jint/issues/4259))
+
+`s += t` appended into the string `s` held, which was correct only while nothing else held that string. Copying it
+at a declaration, an identifier assignment, an argument or a `return` kept that true there, but not for a member
+assignment, a built-in that copies values (`slice`, `concat`, spread, `Array.from`, `Object.assign`,
+`Object.values`, `filter`, …), or any value handed to the host. Each of those saw its text change when script
+appended to the original:
+
+```js
+var s = 'a'; s += 'b';
+var o = {}; o.p = s;            // or a.slice(), [...a], Object.assign({}, x), …
+s += 'c';
+o.p;                            // 4.16.x / earlier 5.0: "abc"    5.x: "ab"
+```
+
+```csharp
+var result = engine.Evaluate("var s = 'a'; s += 'b'; s += 'c'; s");
+engine.Execute("s += 'd'");
+result.AsString();              // 4.16.x / earlier 5.0: "abcd"   5.x: "abc"
+```
+
+The same held for `Engine.GetValue`, a property or array element read through `Get`, a descriptor's `Value`, an
+argument a built-in passes to a host delegate (`a.forEach(hostDelegate)`), a `JsValue` host property, a module
+export, and a string passed to a second engine. Now a string never changes once anything can hold it: a `+=` on a
+function or block variable still extends the string in place while that variable is the only place holding it, and
+every other `+=` produces a new string sharing its characters with the one it extended. A host may read a string on
+any thread, even while its engine keeps running (see [Thread safety](thread-safety.md#values-and-construction)).
+
+**What could break:**
+
+- **A host that expected a held string to follow later appends** was relying on the bug; read the binding again.
+- **`LimitMemory` charges more for some `+=` loops.** An append to a property or array element (`o.p += x`), to a
+  script's or a module's top-level variable, inside a generator or an async function, or to a variable read since
+  its last append (`while (s.length < n) s += x`) allocates a 48-byte value (on 64-bit) where it used to append into
+  a builder. `LimitMemory` counts the bytes an operation allocates, so 300,000 such appends in one operation are
+  charged about 14 MB more than before, most of `ForUntrustedCode`'s 16 MB budget. An append to a function or block
+  variable, including one a direct `eval` declared inside a function, costs what it did.
+- **Copying a string no longer copies its text.** `var t = s`, passing `s` to a function or returning it used to
+  copy the whole text of a `+=` result; it now costs nothing, and so does `s += x; t = s` in a loop, which was
+  quadratic.
+
+### 4.158 `EventSource` answers a `data:` URL ([#4283](https://github.com/sebastienros/jint/issues/4283))
+
+Earlier previews failed `new EventSource('data:…')` with an `error` event and `CLOSED`, unless the host added
+`data` to `AllowedSchemes` — and then sent the URL to its own `HttpClient`. Now the engine answers it as `fetch`
+does since §4.156: a `text/event-stream` URL is announced (`open`), its decoded body is parsed into `message`
+events, and the end of the body reestablishes the connection, so **the same URL replays every reconnection
+time** — three seconds, or what a `retry:` field says — until the script calls `close()`. Any other MIME type
+fails the connection, as a network response of that type does.
+
+`AllowedSchemes`, `UrlFilter`, `MaxConcurrentRequests` and a `FetchObserver` never see a `data:` event stream,
+so **a host that narrowed `AllowedSchemes` or set a `UrlFilter` now lets one through**. `MaxResponseBytes`
+bounds its decoded body whole, not one event at a time as on a network stream: over it, the connection fails
+and is not retried. The replay waits on the timer queue, so an engine nobody pumps replays nothing.
+
+### 4.159 `XMLHttpRequest`'s text response honours a byte order mark ([#4282](https://github.com/sebastienros/jint/issues/4282))
+
+Earlier previews decoded `responseText` — and `response` for the `""` and `"text"` response types, and the text
+`Options.WebApi.Xhr.DocumentParser` is handed — with the response's charset alone. Now it runs the Encoding
+Standard's [decode](https://encoding.spec.whatwg.org/#decode), as `FileReader.readAsText` already did: a body that
+starts with a byte order mark is decoded in the encoding the mark names, whatever the charset said, and the mark
+is removed.
+
+So a body beginning `EF BB BF` under `charset=windows-1252` used to read `ï»¿` followed by mojibake and now reads
+as UTF-8; one beginning `FF FE` or `FE FF` under a UTF-8 charset, or under a label the engine does not know such as
+`utf-32`, used to read `U+FFFD U+FFFD …` and now reads as UTF-16LE or UTF-16BE. A body without a mark decodes
+exactly as before, and `responseType = "json"` is unchanged: it ignores the charset and strips only a UTF-8 mark,
+as the standard says. There is no switch back; a host that needs the bytes as sent reads
+`responseType = "arraybuffer"`.
+
+### 4.160 `XMLHttpRequest`'s final encoding, HTML documents and `DocumentParser` follow the standard ([#4295](https://github.com/sebastienros/jint/issues/4295))
+
+Three changes, each what the [XMLHttpRequest Standard](https://xhr.spec.whatwg.org/) says:
+
+- **`overrideMimeType()` without a charset keeps the response's.** The response's charset is the label, and an
+  override replaces it only with a charset of its own. So `overrideMimeType('text/plain')` on a response labelled
+  `charset=windows-1252` now decodes as windows-1252 where it used to decode as UTF-8. An override that names a
+  charset still wins, even one that names no encoding, which still falls back to UTF-8.
+- **An HTML document is prescanned for its declaration.** When neither the response nor the override names a
+  usable charset, the first 1024 bytes are searched for `<meta charset>` or `<meta http-equiv="Content-Type"
+  content="…; charset=…">`, as HTML does, and the text handed to `Options.WebApi.Xhr.DocumentParser` is decoded
+  with what that finds before falling back to UTF-8. A byte order mark still wins. `responseText` is unchanged:
+  the text response has no prescan.
+- **`DocumentParser` is called only for a document the standard would build.** That is an HTML or XML MIME type
+  (`text/html`, `text/xml`, `application/xml`, any `+xml` subtype), and for HTML only under
+  `responseType = "document"`. `responseXML` of an HTML response read with the default response type is now
+  `null` where it used to be whatever the delegate built, and any other media type answers `null` without a
+  call. A host that read HTML through `responseXML` sets `responseType = "document"` first.
+
+### 4.162 `EventSource` answers a `blob:` URL ([#4299](https://github.com/sebastienros/jint/issues/4299))
+
+Earlier previews failed `new EventSource(URL.createObjectURL(blob))` with an `error` event and `CLOSED`, unless
+the host added `blob` to `AllowedSchemes` — and then sent the URL to its own `HttpClient`, which cannot resolve
+it. Now the engine answers it from its blob URL store, as `fetch` and `XMLHttpRequest` do, and as it answers a
+`data:` URL since §4.158: a `text/event-stream` blob is announced (`open`), its bytes are parsed into `message`
+events, and the end of the body reestablishes the connection, so **the blob replays every reconnection time**
+until the script calls `close()` or revokes the URL. Any other blob type fails the connection.
+
+The store is asked when the constructor runs, so revoking the URL on the next line still delivers the first pass,
+and again on every reconnection: **a URL revoked since fails the connection** rather than retrying. A URL this
+engine never minted — another engine's or a worker's — fails it at once, as `fetch` rejects one.
+
+`AllowedSchemes`, `UrlFilter`, `MaxConcurrentRequests` and a `FetchObserver` never see a `blob:` event stream,
+so **a host that set a `UrlFilter` now lets one through**. `MaxResponseBytes` bounds the blob's bytes whole, which
+`fetch` does not do for a blob URL: over it, the connection fails and is not retried.
+
+### 4.163 A compound assignment to a variable keeps the value it read when its right-hand side suspends ([#4268](https://github.com/sebastienros/jint/issues/4268))
+
+A compound assignment reads its left-hand side before it evaluates the right-hand side. When the left-hand side
+was a variable and the right-hand side suspended on a `yield` or an `await`, Jint read the variable a second time
+on resume, so a write made while the function was suspended leaked into the result:
+
+```js
+function* g() {
+    var n = 1;
+    const inc = () => { n += 10; };
+    n += (yield inc);
+    return n;
+}
+var it = g();
+it.next().value();   // n becomes 11 while g is suspended
+it.next(5).value;    // 4.16.x / earlier 5.0: 16    5.x: 6
+```
+
+Every compound operator did it (`-=`, `*=`, `**=`, `<<=`, `&=`, …), in generators, async functions, async
+generators and a module's top-level `await`, for a local, captured, global or `with`-scope variable. The logical
+forms re-tested the new value, so `n ??= await x` returned and kept a value written while it was suspended instead
+of assigning `x`. A property target (`o.n += yield inc`) and the spelled-out form (`n = n + (yield inc)`) were
+already right. A script that relied on the second read must now read the variable after the assignment.
+
+### 4.164 DevTools honours URL-scoped network conditions, so PuppeteerSharp's `BlockList` and `Allowlist` reach a page's own requests ([#4297](https://github.com/sebastienros/jint/issues/4297))
+
+Earlier previews refused every `Network.emulateNetworkConditionsByRule` entry with a non-empty `urlPattern`
+(`-32000`). PuppeteerSharp's `BlockList` and `Allowlist` send only such entries and log the refusal rather than
+throw, so the client refused a blocked `GoToAsync` itself while the page's own `fetch`, `XMLHttpRequest` and
+subresource requests to a blocked URL still went out.
+
+Now each `urlPattern` is matched as Chrome matches it: URLPattern constructor-string syntax, absolute, compared
+case-sensitively against every redirect hop, and the first entry that matches decides. A matched request that is
+offline fails with `net::ERR_INTERNET_DISCONNECTED` before any connection is opened. A pattern that does not
+parse, is relative or contains a regexp group is refused with `-32602 Pattern "…" failed to parse as a
+URLPattern.`, as Chrome refuses it, and the conditions in force stay as they were. There is no switch back: a host
+that wants a page's own requests left alone leaves `BlockList` and `Allowlist` unset, which also drops the
+client's own navigation check.
+
+### 4.165 DevTools reads `Network.setBlockedURLs` as Chrome reads it: URLPattern entries first, then unanchored globs ([#4307](https://github.com/sebastienros/jint/issues/4307))
+
+Earlier previews read both members of `Network.setBlockedURLs` as one `*` glob anchored at both ends, and dropped
+every `urlPatterns` entry whose `block` was `false`. So `https://example.com/:path` blocked nothing, an allowance
+was ignored, and a deprecated `urls` entry with no `*` had to equal the whole URL.
+
+Now each `urlPatterns` entry is URLPattern constructor-string syntax, as the protocol says. It must be absolute,
+and it is compared case-sensitively against every redirect hop, as for `emulateNetworkConditionsByRule` (§4.164).
+**The first entry that matches decides**: `block: true` refuses the request, and `block: false` lets it through,
+even when a later entry or a glob would refuse it. A request no entry matches is then checked against `urls`,
+read as Chromium's own glob: `*` is any run of characters, and **the glob is unanchored at both ends**. So
+`tracker.js` now blocks every URL that contains it, and any URL an old anchored glob blocked is still blocked. A
+blocked request still fails with `net::ERR_BLOCKED_BY_CLIENT` and `blockedReason: "inspector"`.
+
+A command whose `urlPatterns` holds an entry that does not parse, is relative, is empty or contains a regexp group
+is now refused with `-32602 Pattern "…" failed to parse as a URLPattern.`, Chrome's answer, and the block in force
+stays as it was. A client that sent a glob there must move it to `urls` or rewrite it in URLPattern syntax; the
+protocol's own example is `*://*:*/*.css`.
+
+### 4.166 A generator's `return()` no longer finishes the expression its `yield` is in ([#4304](https://github.com/sebastienros/jint/issues/4304))
+
+`return(value)` on a generator suspended at a `yield` resumes it with a return completion, which leaves the
+enclosing expression at once: nothing after the `yield` runs, only the `finally` blocks around it. Jint handed
+`value` back from the `yield` as if `next(value)` had been called, let the expression finish with it, and ended the
+generator only at the end of the statement:
+
+```js
+var log = [];
+function* g() {
+    var n = 1;
+    try { n += yield 0; } finally { log.push("n=" + n); }
+}
+var it = g();
+it.next();
+it.return(3);   // 4.16.x / earlier 5.0: log is ["n=4"]    5.x: ["n=1"]
+```
+
+The same happened wherever a `yield` sits inside an expression or a statement's head: a compound or logical
+assignment to a variable or a property stored the combined value, a call ran its function, an operator, a template
+or a destructuring pattern converted `value` (running its `valueOf`, `toString` or iterator), `if`, `while`, `for`
+and `switch` tested `value` and took a branch, `yield (yield x)` yielded again so `return()` answered
+`done: false`, and `n += yield* inner()` stored after the delegate's `return()`. In an async generator a plain
+assignment and a `var` declaration stored `value` too. A `yield` that is the whole body of a brace-less `while` or
+`do`-`while` (`while (true) yield i++;`) ignored `return()` altogether and yielded again, so a `for`-`of` leaving
+early, or `const [a, b] = gen()`, never closed the generator or ran its `finally`.
+
+Two neighbours changed with it. An async generator whose `return(value)` arrived at a `yield` that was the only
+statement of a `try` block with a `finally` resolved `{ value: undefined, done: true }`; it now resolves
+`{ value, done: true }`. And once a `yield*` or an iterator destructuring pattern had taken a `return()` or a
+`throw()`, the next `next(v)` resumed the next `yield` (one in a `finally`, say) as that `return()` or `throw()`
+again; it now hands it `v`. `throw(value)` was already raised at the `yield` and is unchanged. A script that read,
+in a `finally`, a value the interrupted expression used to write must now write it before the `yield`.
+
+### 4.167 DevTools matches `Fetch.enable`'s `urlPattern` as Chrome does: `?`, backslash escapes, and no fragment ([#4311](https://github.com/sebastienros/jint/issues/4311))
+
+Earlier previews read `RequestPattern.urlPattern` as a glob in which only `*` was special, anchored at both ends.
+A `?` and a backslash were literal characters, the URL was matched with its fragment, and an empty `urlPattern`
+paused every request.
+
+Now it is matched as Chromium matches it, with `base::MatchPattern`. `*` is any run of characters, and `?` is **at
+most one** character, either one or none. That is what Chrome does, although the protocol's description says
+"exactly one". A backslash makes the next character literal, so `\*`, `\?` and `\\` match a star, a question mark
+and a backslash. The pattern still covers the whole URL and still compares case-sensitively, but it no longer
+sees the fragment. Each piece between wildcards is taken at the first place it fits, as Chrome takes it. **An
+empty `urlPattern` now matches no request**; omit the member to get `*`.
+
+So `*.js?v=*`, which paused only `app.js?v=3`, now also pauses `app.jsXv=3` and `app.jsv=3`; write `*.js\?v=*` to
+match only a literal `?`. A pattern that relied on a literal backslash must double it. A pattern written for a path now also
+pauses that path with a `#fragment`, and a pattern that names a fragment matches nothing. There is no switch back.
+
+### 4.168 A declaration list resumes at the declarator that suspended, so the ones before it run once ([#4324](https://github.com/sebastienros/jint/issues/4324))
+
+In 4.16 a `let`, `const` or `var` statement with several declarators — `let a = await f(), s = side(), b = await g();`
+— re-ran its earlier declarators every time an `await` (or a `yield`) in a later declarator of the same list
+resumed: the engine resumes a suspended body by replaying the statement it suspended in, and the declaration
+statement replayed from its first declarator. The awaits that had already completed came back from a memo, so
+the answer looked right; what ran again was every declarator that did *not* await — its side effects, and a
+`let`/`const` initialized again with whatever it produced the second time. `let t = mint(), a = await f();`
+left `t` holding the second token minted. In an async generator the same list never finished: the replayed
+`await` suspended again and the replayed `yield` yielded again, so every `next()` answered the same value.
+Bundlers produce this shape routinely, since minifiers merge consecutive declarations into one list.
+
+Now each declarator runs once, as in every other engine: the resume continues at the declarator that
+suspended. A script that split such lists into one statement per declarator to work around this can stop.
+There is no switch back.
+
+### 4.169 A destructuring pattern resumes at the element that suspended, so its iterator steps once ([#4313](https://github.com/sebastienros/jint/issues/4313))
+
+In 4.16 a destructuring pattern whose default, computed key, member target or nested pattern held an `await` or a
+`yield` replayed from its first element every time that suspension resumed. An array pattern over an iterator was
+stepped again for every element before the suspended one, so the elements after it were bound to the wrong values;
+an object pattern read every property before the suspended one a second time, getters and all; and the assignment,
+declaration or `catch` clause around the pattern evaluated its right-hand side again:
+
+```js
+var a, b;
+var it = (function* () { [a = yield 0, b] = iterable(); })();   // iterable() steps undefined, 2
+it.next();
+it.next(5);   // 4.16.x / earlier 5.0: a = 2, b = undefined and a third step    5.x: a = 5, b = 2
+```
+
+A `throw()` at such a `yield` could be lost outright, because the re-stepped value no longer needed the default
+that held it, and a `return()` there closed only the outer of two nested iterators. The same pattern in a
+`for`-`of` head stepped the loop's own iterator again on the first iteration, and a `catch` parameter whose default
+suspended ran the `catch` block before the binding had finished, which failed with a `ReferenceError`.
+
+Now each element steps the iterator once and each property is read once, as in every other engine: the resume
+continues at the element or property that suspended, with whatever it had already read, and the right-hand side
+is not evaluated again. Patterns with no `await` or `yield` in them take the same path as before. There is no
+switch back.
+
+### 4.170 A call whose argument suspends resumes with the function it resolved, so its callee runs once ([#4314](https://github.com/sebastienros/jint/issues/4314))
+
+A call works out its function and its `this` value before it evaluates its arguments. In 4.16, when an argument
+suspended on an `await` or a `yield`, the resume evaluated the callee again. The arguments that had already run
+were kept, but everything in the callee ran once more for every suspension: the inner call of a chain, a getter
+on the method, and a computed key.
+
+```js
+var log = [];
+var o = { m(x) { log.push("m(" + x + ")"); return o; } };
+var it = (function* () { o.m(1).m(yield 0).m(3); })();
+it.next();
+it.next(2);   // 4.16.x / earlier 5.0: log is m(1),m(1),m(2),m(3)    5.x: m(1),m(2),m(3)
+```
+
+So `t.m((t = other, await x))` called `other.m` with `this` set to `other`, where every other engine calls the
+original method on the original `t`. `new (factory().C)(await x)` ran `factory()` twice. The same happened with
+an optional call (`o?.m(1).m(await x)`) and with spread arguments. In an async generator a chain that awaits in
+one call and yields in a later one (`o.m(await a).m(yield b)`) never finished, because each replay of the callee
+awaited again. A direct `eval` whose argument suspended ran its code once at the suspension and once more on the
+resume. A `super(…)` call in an async arrow function inside a constructor built the parent at the suspension,
+with the suspended argument missing, and the resume then threw `ReferenceError`.
+
+Now each call resolves its callee once and resumes in its arguments. A `throw()` or `return()` resumption, or a
+rejected `await`, leaves the call without running the callee again. A script that read the callee a second time
+to see a change made while it was suspended must now read it itself after the call. There is no switch back.
+
+### 4.171 An async generator's `return(value)` awaits `value` at the `yield`, before the `finally` blocks run ([#4315](https://github.com/sebastienros/jint/issues/4315))
+
+`return(value)` on an async generator suspended at a `yield` resumes it at that `yield`, and the first thing the
+`yield` does is await `value`. In 4.16 the body resumed inside the `return()` call itself and `value` was awaited only
+once the body had finished, so the `finally` blocks ran before the caller's next statement, and a rejected `value`
+skipped every `catch` and rejected the request:
+
+```js
+var log = [];
+var g = (async function* () {
+    try { yield 0; } catch (e) { log.push("caught " + e); } finally { log.push("fin"); }
+})();
+await g.next();
+await g.return(Promise.reject("X")).then(r => log.push(JSON.stringify(r)), e => log.push("rejected " + e));
+// 4.16.x / earlier 5.0: ["fin", "rejected X"]    5.x: ["caught X", "fin", "{\"done\":true}"]
+```
+
+Now the body resumes a microtask after the `return()` call (one more for a thenable), the `finally` blocks run with
+the awaited value, and a rejection is thrown at the `yield`, where a `catch` around it handles it like any other
+throw: the generator carries on, and may yield again. Inside a `yield*` the delegate's `return()` is called with the
+awaited value, and a rejection is handed to the delegate's `throw()`.
+
+Three neighbours changed with it, all in when an async generator's return settles. `return(promise)` on a generator
+that has not started or has finished, and a `return promise;` statement in the body, settled two microtasks later than
+they should. A `return promise;` after a `yield*` had finished answered `{ value: promise, done: true }` without
+awaiting the promise. And a `next()` sent to a `yield*` whose delegate had answered a `throw()` or a `return()` with a
+value was forwarded to the delegate as that `throw()` or `return()` again; it is now a `next()`. A script that relied
+on the `finally` blocks having run by the time `return()` returned must await the request instead. There is no switch
+back.
+
+### 4.172 DevTools `Fetch.enable` with `patterns: []` intercepts nothing, and a request's URL is reported without its fragment ([#4319](https://github.com/sebastienros/jint/issues/4319))
+
+Two more places where the DevTools `Fetch` domain differed from Chromium.
+
+`Fetch.enable` treated an explicit empty `patterns: []` like an omitted `patterns`, so it paused every request. Now, as in
+Chromium, an omitted `patterns` still means "intercept everything" (it is the protocol's `*`), while **`patterns: []`
+intercepts nothing**, and a client that sends it no longer sees any `Fetch.requestPaused`. `patterns: []` together with
+`handleAuthRequests: true` is refused with `-32602` ("Can't specify empty patterns with handleAuth set"), since no
+challenge could be matched to a pattern.
+
+`Fetch.requestPaused` reported `request.url` with its `#fragment` and no `urlFragment`. Now `request.url` is the URL
+**without** its fragment and the fragment is sent separately as `request.urlFragment`, including the leading `#`;
+a request with no fragment has no `urlFragment` member. `Network.requestWillBeSent` shares the same `Network.Request`
+shape, and follows the same rule. A client that read the fragment out of `request.url` must read `request.urlFragment`
+instead, or concatenate the two. There is no switch back.
+
+### 4.173 An async generator's `return expr;` awaits `expr` in the statement, before the `finally` blocks run ([#4332](https://github.com/sebastienros/jint/issues/4332))
+
+In an async generator, `return expr;` awaits `expr` before the return leaves the statement. Jint awaited it only once
+the body had finished, so the `finally` blocks around the `return` ran inside the `next()` call that reached it, and a
+rejected `expr` skipped every `catch` and rejected the request:
+
+```js
+var log = [];
+async function* g() {
+    try { return Promise.reject("X"); } catch (e) { log.push("caught " + e); } finally { log.push("fin"); }
+}
+var p = g().next().then(r => log.push(JSON.stringify(r)), e => log.push("rejected " + e));
+log.push("called");
+await p;
+// earlier 5.0: ["fin", "called", "rejected X"]    5.x: ["called", "caught X", "fin", "{\"done\":true}"]
+```
+
+Now the statement suspends the generator on the await, as an `await` expression does: the `finally` blocks, the
+iterator close of a `for`-`of` the `return` leaves, the disposal of its `using` declarations and the generator's own
+completion all come a microtask later (one more for a thenable), and a rejection is thrown at the `return`, where a
+`catch` around it handles it like any other throw. A literal operand is awaited as well, so
+`try { return 1; } finally { … }` runs its `finally` a microtask later, and a promise whose `constructor` getter throws
+is thrown at the `return`. Where nothing runs between the `return` and the end of the generator, the request settles
+when it did before. `return;`, which has no operand, and the `return` of a function nested inside an async generator
+are not affected. A script that relied on the `finally` blocks having run by the time `next()` returned must await the
+request instead. There is no switch back.
+
+### 4.174 A block's `await using` in an async generator suspends the generator while it disposes ([#4355](https://github.com/sebastienros/jint/issues/4355))
+
+When a block ends, it disposes its `await using` resources and awaits each result. In an async function that await
+suspended the function, but in an async generator Jint waited for the result on the spot. It ran the host's job queue
+inside the `next()` call, so the rest of the body ran before the caller's next statement, and jobs the caller had
+queued earlier ran in the middle of the request:
+
+```js
+var log = [];
+async function* g() {
+    { await using r = { [Symbol.asyncDispose]() { log.push("dispose"); } }; }
+    log.push("after");
+}
+var p = g().next();
+log.push("called");
+await p;
+// earlier 5.0: ["dispose", "after", "called"]    5.x: ["dispose", "called", "after"]
+```
+
+Now each of those awaits suspends the generator the way an `await` expression does. This holds for a block in a loop
+body, a `catch` or a `finally`, and for a block that a `return()` or a `throw()` resumption leaves. The request
+settles a microtask later for each await, and a request made meanwhile queues behind it. A dispose that throws or
+rejects is thrown from the block, or wrapped in a `SuppressedError` over the block's own throw, as before.
+
+Two neighbours changed with it. A `return()` request whose block then has a dispose throw no longer completes the
+generator with the return value. The throw replaces the return, and a `catch` around the block now sees it, in a
+generator of either kind. And a `using` resource disposed after a `null` or `undefined` `await using` waits a
+microtask first, as the specification's DisposeResources step 4.d says, every time that happens, where Jint waited
+only the first time. In `{ using a = …; await using x = null; using b = …; await using y = null; }`, `a` is now
+disposed a microtask after `b` rather than together with it, in async functions too.
+
+A script that relied on the rest of the body having run by the time `next()` returned must await the request instead.
+There is no switch back.
+
+### 4.175 Operator chains and `else if` chains no longer count against the 256-level nesting limit ([#4356](https://github.com/sebastienros/jint/issues/4356))
+
+A script or function whose syntax tree was more than 256 levels deep failed with a `ScriptPreparationException`,
+"Script nesting exceeds maximum depth of 256 levels". The count included every operand of an operator chain and
+every arm of an `else if` chain, so ordinary generated code reached it. A proxy auto-config file is the usual case:
+
+```js
+function FindProxyForURL(url, host) {
+    if (shExpMatch(host, "*.a.example") || shExpMatch(host, "*.b.example") || /* … 300 terms … */)
+        return "PROXY proxy.example:8080";
+    return "DIRECT";
+}
+// earlier 5.0: ScriptPreparationException    5.x: runs
+```
+
+Those two shapes no longer count. A chain of binary or logical operators (`||`, `??`, `+`, `<`, …) and an `else if`
+chain are bounded by the thread's stack instead, and probe it every 64 levels as they run. Every other kind of
+nesting keeps the limit, with the same message. That covers blocks, member and call chains, unary operators, nested
+literals and arguments, because nothing probes the stack while they are evaluated.
+
+How long a chain may be depends on the thread. On a 1 MB stack, an `||` chain of about 2,900 operands runs, and so
+does an `else if` chain of about 1,500 arms. On a 16 MB stack the figures are about 52,000 and 27,000. Past the
+`else if` figure the parser runs out of stack first, and fails as it did before.
+
+A chain too long to prepare fails with a `ScriptPreparationException`, "Script nesting is too deep: preparing it
+would exhaust the stack", when the script or module holding it is prepared or started. `Engine.PrepareScript` and
+`Engine.PrepareModule` analyse every function up front, so there a function too deep fails the same way, wrapped as
+before. Otherwise a function's body is analysed and built when the function is first called, or its `length` first
+read, and a chain too long for that fails with a `RangeError: Maximum call stack size exceeded` instead, whoever
+calls it: the script can catch it, and a host calling through `Invoke` or `Call` receives it as a
+`JavaScriptException`. Anything else first built while script runs, such as a block in a `catch`, fails the same way.
+An async function returns a promise rejected with that `RangeError`, and a promise executor rejects its promise, as
+they do when the script throws one. A chain that is prepared but too long to run throws the same `RangeError` as it
+runs, and so does a chain run near the bottom of the stack, from a deep recursion. With `MaxExecutionStackCount` set, it moves to a fresh stack, as a call does. Before, a
+chain of 200 operands could overflow the native stack there and end the process.
+
+A script that a host callback runs with `Execute` or `Evaluate` is an entry of its own. If it is too deep, the
+`ScriptPreparationException` reaches that host code, as before, not the script that called the host.
+
+There is no switch back. A host that relied on the limit to bound untrusted input still has it for every other kind
+of nesting; to bound a chain, use `MaxSourceLength` and `MaxNodeCount` on the parsing options.
+
+### 4.176 A `for (using …; …; …)` loop disposes its header's resources once it ends, and throws what the dispose throws ([#4359](https://github.com/sebastienros/jint/issues/4359))
+
+A `for` loop whose header declares `using` or `await using` disposed those resources whenever the statement was left,
+including at every `await` or `yield` inside the loop, and threw away what the dispose produced. An `await using`
+header was never awaited, a `using` header was disposed at the first suspension while the loop went on using it, and a
+dispose that threw was swallowed:
+
+```js
+var log = [];
+try {
+    for (using x = { [Symbol.dispose]() { log.push("dispose"); throw "D"; } }; log.length < 1; ) { log.push("body"); }
+} catch (e) { log.push("caught " + e); }
+// earlier 5.0: ["body", "dispose"]    5.x: ["body", "dispose", "caught D"]
+```
+
+Now the resources are disposed once, when the loop ends or a declarator of the header throws, as the specification's
+ForLoopEvaluation says. Each `await using` result is awaited, which suspends the async function or async generator, so
+the statement after the loop runs a microtask later for each await. A dispose that throws or rejects is thrown from the
+loop, or wrapped in a `SuppressedError` over the loop's own throw, and so reaches `Execute` and `Evaluate` when nothing
+catches it. As with a block, a `return()` request whose loop then has a dispose throw no longer completes the generator
+with the return value.
+
+A host exception or a constraint (`LimitStatements`, a timeout, cancellation) that ends the script inside such a loop no
+longer runs its dispose methods on the way out, which a block never did. There is no switch back.
+
+### 4.177 `await` reads a promise's `constructor`, so a subclass's promise settles two microtasks later ([#4361](https://github.com/sebastienros/jint/issues/4361))
+
+`await p` starts by resolving `p` against `%Promise%`, which reads `p.constructor`. A promise whose `constructor` is
+`Promise` is awaited as it is. Any other promise is wrapped in a new `Promise`, and the wrapper reaches it through its
+`then`. Several places that await skipped that read whenever `p` was a promise. So a `constructor` getter never ran,
+and a promise subclass was awaited as if it were a plain `Promise`:
+
+```js
+var log = [];
+var p = Promise.resolve(1);
+Object.defineProperty(p, "constructor", { get() { log.push("get"); throw "C"; } });
+(async () => { try { await p; } catch (e) { log.push("caught " + e); } })();
+log.push("called");
+// earlier 5.0: ["called"]    5.x: ["get", "caught C", "called"]
+```
+
+The places that skipped it now make the read: an `await` expression, including one at the top level of a module, an
+async generator's `yield*`, `for await`'s close, and the disposal of `await using` resources in a block, a loop, a
+function body or a module. A getter that throws makes the `await` throw on the spot, where a `catch` around it sees it.
+A subclass instance, or a promise from another realm, settles the `await` two microtasks later than it did, and its
+`then` is now called, as it is in other engines. An untouched promise is awaited exactly as before, and the read is
+skipped for it, so nothing about it is observable.
+
+An async generator's `yield`, `return` statement and `return()` already made the read. At a `yield`, though, a getter
+that throws left the request pending for good; it is now thrown at the `yield`. There is no switch back.
+
+### 4.178 An arrow whose whole body is a direct `eval` keeps its parameters for what the eval creates ([#4366](https://github.com/sebastienros/jint/issues/4366))
+
+In 4.16, when an arrow's concise body was itself a direct `eval` call, the engine did not see the `eval`. It emptied
+the arrow's environment on return, to reuse it for the next call, so a function created by that `eval` lost the
+arrow's parameters. Reading one threw a `ReferenceError`; in sloppy code, assigning one created a global of that name.
+A block body, a function expression, an `eval` anywhere below the body's root, an async arrow and an arrow with a
+destructuring, rest or default parameter were not affected:
+
+```js
+const f = (log => eval('(function () { return log; })'))(42);
+f(); // 4.16: ReferenceError: log is not defined    5.x: 42
+```
+
+Now such an arrow gets a new environment on every call, as its block-bodied form `log => { return eval(...); }`
+does, and the function the `eval` returns reads the parameter as in other engines. There is no switch back.
+
+### 4.179 An async generator's `yield` of a rejected promise throws at the `yield` ([#4369](https://github.com/sebastienros/jint/issues/4369))
+
+In an async generator, `yield p` awaits `p` before it yields anything. In 4.16, when `p` rejected, the generator
+completed and the pending request was rejected on the spot. No `catch` or `finally` around the `yield` ran, and neither
+did the close of a `for`-`of` loop around it or the disposal of a `using` resource in scope:
+
+```js
+var log = [];
+async function* g() {
+    try { yield Promise.reject("X"); } catch (e) { log.push("caught " + e); } finally { log.push("fin"); }
+    yield "after";
+}
+await g().next().then(r => log.push(JSON.stringify(r)), e => log.push("rejected " + e));
+// 4.16.x / earlier 5.0: ["rejected X"]    5.x: ["caught X", "fin", "{\"value\":\"after\",\"done\":false}"]
+```
+
+Now the rejection is thrown at the `yield`, in the microtask where an `await` of the same promise would throw. A
+`catch` around it handles it like any other throw: the generator carries on, and the request is answered by what the
+body does next, which is its next `yield`, its return, or a throw nothing catches. Only that last case still rejects
+the request and completes the generator, after the `finally` blocks, iterator closes and disposals on the way out. A
+`yield*` whose delegate is an async generator sees the delegate behave the same way.
+
+One neighbour changed with it. Requests made while an async generator is busy queue behind the one it is serving.
+Once the generator completed, only the first of them was answered, and the rest stayed pending for good. Now each is
+answered in turn: a `next()` with `{ value: undefined, done: true }`, a `throw()` with its rejection, and a `return()`
+once its value is awaited. There is no switch back.
+
+### 4.180 An `import()` whose options suspend evaluates its specifier once, and a suspended operand starts no load ([#4335](https://github.com/sebastienros/jint/issues/4335))
+
+`import(specifier, options)` evaluates the specifier, then the options, and only then asks the host for the module.
+In 4.16, when the options suspended on an `await` or a `yield`, the resume evaluated the specifier again, so every
+call and getter in it ran once more for every suspension:
+
+```js
+let calls = 0;
+const spec = () => { calls++; return "./m.js"; };
+async function f() {
+  await import(spec(), await Promise.resolve({}));
+  return calls;   // 4.16.x / earlier 5.0: 2    5.x: 1
+}
+```
+
+In an async function or an async generator, a suspension in either operand also failed to stop the call. It went on
+to ask the host for the module, with the suspension's placeholder in place of the operand not yet produced.
+`import(await name)` asked the module loader for a module named `undefined` before the real one, and
+`import(name, { with: { type: await t } })` asked for `name` without its import attributes. A synchronous
+`IModuleLoader` that throws for a specifier it does not know made that first request's exception escape the host's
+`Evaluate` call; one that answers it saw a request the script never made. A generator's `yield` already stopped the
+call there.
+
+Now the specifier is evaluated once, the resume goes back into the options with it, and the loader is handed only the
+requests the script makes. The same holds for `import.defer(…)` and `import.source(…)`, whose one operand is the
+specifier. There is no switch back.
+
+### 4.181 A `for await` loop left by a throw awaits its iterator's `return()` before the throw moves on ([#4354](https://github.com/sebastienros/jint/issues/4354))
+
+A `for await` loop that ends early calls its iterator's `return()` and awaits what it answers. Then it hands on
+whatever ended the loop. In 4.16, a loop ended by a throw skipped that await, so the throw reached the next `catch` a
+microtask early. A `return()` that answered with a thenable never had its `then` called, and one that answered with a
+rejected promise left that rejection unhandled:
+
+```js
+var log = [];
+var src = { [Symbol.asyncIterator]() { return {
+  next() { return { value: 1, done: false }; },
+  return() { log.push("return"); return {}; } }; } };
+(async () => { try { for await (var x of src) throw "E"; } catch (e) { log.push("caught"); } })();
+Promise.resolve().then(() => log.push("t1")).then(() => log.push("t2"));
+// 4.16.x / earlier 5.0: ["return", "caught", "t1", "t2"]    5.x: ["return", "t1", "caught", "t2"]
+```
+
+Now the throw waits for that await, as it does in other engines. A value or a native promise costs one microtask, and a
+thenable costs two and has its `then` called. Whatever the promise settles with, the loop's own throw is still the one
+handed on. A rejected promise is now handled, so `engine.Tasks.PromiseRejectionTracker` no longer reports it and no
+`unhandledrejection` event fires for it. The throw still moves on at once when nothing is awaited: when there is no
+`return()`, when reading or calling it throws, or when its promise's `constructor` getter throws.
+
+This covers every way a throw leaves the loop: a `throw` in the body, a call that throws, a destructuring or an
+assignment target in the loop head that throws, and a `using` or `await using` disposal that throws. It applies in
+async functions, async generators and at the top level of a module. There is no switch back.
+
+### 4.182 A module whose only `await` is an `await using` is evaluated asynchronously ([#4367](https://github.com/sebastienros/jint/issues/4367))
+
+A module has top-level await when its body contains `await` outside every function, and an `await using` declaration
+contains it. In 4.16, Jint looked only for an `await` expression or a `for await`, so a module whose only `await` was
+an `await using` declaration was evaluated as a synchronous module. Its disposal waited for each result on the spot,
+running the host's job queue inside the module's evaluation, and a module importing it ran straight after its body:
+
+```js
+// module "m"
+globalThis.log = [];
+Promise.resolve().then(() => log.push("tick"));
+await using r = { [Symbol.asyncDispose]() { log.push("dispose"); } };
+
+// module "main"
+import "m";
+log.push("main");
+// 4.16.x / earlier 5.0: ["dispose", "main", "tick"]    5.x: ["dispose", "tick", "main"]
+```
+
+Now such a module is evaluated asynchronously, wherever the declaration sits: as a statement, in a block, a `for` header
+or a `for`-`of` head, even in a branch that never runs. Each disposal is awaited as an `await` expression is. A module
+importing it runs once the disposal has settled, and a module imported after it is evaluated while the disposal is
+pending. A dispose that throws or rejects rejects the module's evaluation, which `Engine.Modules.Import` throws as
+before, but that sibling has already run. `import defer` evaluates such a module up front, as it does any module with
+top-level await, rather than on first access to its namespace. A promise a dispose method returns is resolved as
+§4.177 describes, so a `constructor` getter that throws now rejects the module. For a host, such a module is now a
+top-level-await module: `ModuleRecord.Evaluate()` returns a pending promise that needs the event loop pumped, and a
+blocking `Engine.Modules.Import` of it from inside an event-loop job waits out `PromiseTimeout` and throws, where it
+used to complete. There is no switch back.
+
+### 4.183 A `for (await using … of …)` loop in an async generator suspends while it disposes, and a suspended body keeps its resource ([#4358](https://github.com/sebastienros/jint/issues/4358))
+
+A `for`-`of` or `for await` loop whose head declares `using` or `await using` disposes each iteration's resource
+when that iteration's body completes, and awaits each `await using` result. In an async function that await
+suspended the function, but in an async generator Jint waited for the result on the spot. It ran the host's job
+queue inside the `next()` call, so the rest of the body ran before the caller's next statement. A dispose whose
+promise settled a microtask later could not settle there, and the request was rejected once
+`Options.Constraints.PromiseTimeout` had passed:
+
+```js
+var log = [];
+async function* g() {
+    for (await using x of [{ [Symbol.asyncDispose]() { log.push("dispose"); } }]) { log.push("body"); }
+    log.push("after");
+}
+var p = g().next();
+log.push("called");
+await p;
+// 4.16.x / earlier 5.0: ["body", "dispose", "after", "called"]    5.x: ["body", "dispose", "called", "after"]
+```
+
+Now each of those awaits suspends the generator the way an `await` expression does, as a block's `await using`
+does since §4.174. The request settles a microtask later for each await, and a request made meanwhile queues behind
+it. A dispose that throws or rejects is thrown from the loop, or wrapped in a `SuppressedError` over the body's own
+throw, as before. A `return()` request whose iteration then has an `await using` dispose reject no longer completes
+the generator with the return value: the rejection replaces it, and a `catch` around the loop sees it. Since §4.185
+the same holds for a dispose that throws without being awaited
+([#4360](https://github.com/sebastienros/jint/issues/4360)).
+
+Four neighbours changed with it:
+
+- In every kind of function, a body that suspended at an `await` or a `yield` had its iteration's resource disposed
+  at the suspension, while the body went on to use it. Now the resource is disposed once the body completes, whether
+  it runs to its end or a `return()` or `throw()` resumption ends it. In
+  `function* g() { for (using x of xs) { yield x; use(x); } }`, `x` is no longer disposed before `use(x)` runs.
+- In an async function, once an `await using` dispose had made the loop wait, a `continue` naming an enclosing loop's
+  label went on with the inner loop's next iteration. Now it continues the labelled loop.
+- In the same position, a `break`, a `return` or a labelled jump closed the iterator and swallowed whatever its
+  `return()` threw, and a `return()` answering something other than an object. Now the throw, or a `TypeError`,
+  replaces the loop's completion, as it does when no dispose had to wait.
+- With an `Interop.ExceptionHandler` that catches it, a CLR exception that escaped untranslated from the rest of an
+  async function's body, once a block's or a `for` header's dispose await had resumed it, was dropped, and the
+  function's promise never settled. Now it reaches the host, as one escaping after an `await` does.
+
+A brace-less body, such as `for (using x of xs) yield x;`, that a `return()` or `throw()` resumption ends at its
+`yield` used to have its resource disposed at that `yield`. Since §4.185 it is disposed once the resumption has ended
+the body, as a braced body's is ([#4393](https://github.com/sebastienros/jint/issues/4393)).
+
+A script that relied on the rest of the body having run by the time `next()` returned must await the request instead.
+There is no switch back.
+
+### 4.184 A class whose `extends` clause or computed key suspends resumes where it suspended ([#4395](https://github.com/sebastienros/jint/issues/4395))
+
+A class's `extends` clause and its computed keys run in the frame around the class. An `await` or a `yield` in them
+suspends that frame, and the resume should continue inside the class. In 4.16, it did not. In an async function, an
+`await` in the `extends` clause made the whole function body run again from its first statement. In a generator, a
+`yield` there made `next()` throw `TypeError: super class is not a constructor`:
+
+```js
+const log = [];
+async function f() {
+  log.push("start");
+  class C extends (await Promise.resolve(Object)) {}
+  log.push("end");
+}
+f();
+// once the job queue has drained:
+// 4.16.x / earlier 5.0: ["start", "start", "end"]    5.x: ["start", "end"]
+```
+
+A suspended computed key stopped the class, but the resume rebuilt the class from the start. The `extends` clause and
+the keys before the suspended one ran again. The class's name was bound to `undefined` while the frame was suspended,
+where reading it should throw a `ReferenceError`. In an async function, what ran after the class still ran in strict
+mode, and a closure created before the class could see a different binding from the one the class was assigned to.
+`V = class V extends (await b) {}` threw a `ReferenceError`. Now the class resumes where it suspended, and its name is
+bound once it is defined. Each part runs once, in async functions, generators and async generators.
+
+A decorator's expression runs in that frame too, before anything of the class exists. In 4.16, an `await` in one made
+an async function run again from its first statement, as above. Now the class stops at the decorator and continues
+there once its value is in, so the class is defined once and each decorator is evaluated and applied once. §4.187 says
+what that took, and when a module whose only `await` is in a decorator is asynchronous.
+
+A module has top-level await when its body has an `await` outside every function. An `await` in a class's `extends`
+clause or in one of its computed keys counts, but one in a method, a field initializer or a static block does not. In
+4.16, Jint did not look inside classes at all. A module whose only `await` was there was evaluated as a synchronous
+module, so a module importing it ran straight after its body:
+
+```js
+// module "m"
+globalThis.log = [];
+Promise.resolve().then(() => log.push("t1")).then(() => log.push("t2"));
+export class C extends (await Object) {}
+log.push("m");
+
+// module "main"
+import "m";
+log.push("main");
+// 4.16.x / earlier 5.0: ["m", "main", "t1", "t2"]    5.x: ["t1", "m", "t2", "main"]
+```
+
+Now such a module is evaluated asynchronously, as §4.182 describes for `await using`. For a host it is a
+top-level-await module, with the same consequences.
+
+Two neighbours changed with it. When the `extends` clause throws, the class's own scope is left before a `catch` runs.
+So a `catch` that reads a name the class also uses gets the outer binding, not a `ReferenceError`. And a getter, a
+setter or a generator method in an object literal whose computed key awaits no longer adds a property named
+`"undefined"` next to its own. There is no switch back.
+
+### 4.185 A brace-less `for (using … of …)` body that throws disposes its resource ([#4393](https://github.com/sebastienros/jint/issues/4393))
+
+A `for`-`of` or `for await` loop whose head declares `using` or `await using` disposes each iteration's resource
+once that iteration's body completes, however it completes, and only then closes the iterator. A body without braces
+that threw from inside an expression skipped that dispose: a call that throws, a `TypeError` such as `undefined.p`, an
+`if` whose test throws, a nested loop whose head throws. So did a generator's `return()` or `throw()` resumption at a
+`yield` in such a body, which since §4.183 left the resource undisposed, where 4.16 disposed it at the `yield` before
+the resumption arrived:
+
+```js
+var log = [];
+var res = { [Symbol.dispose]() { log.push("disposed"); } };
+function f() { throw new Error("E"); }
+try { for (using x of [res]) f(); } catch (e) { log.push("caught"); }
+// 4.16.x / earlier 5.0: ["caught"]    5.x: ["disposed", "caught"]
+```
+
+Now such a body is disposed for exactly as the same statement in braces is. The dispose runs with the body's throw
+or return completion. A dispose that throws over a throw is wrapped in a `SuppressedError`, and one that throws over a
+`return()` replaces it, so a `catch` around the loop sees it. An `await using` result is awaited, suspending the
+async function or async generator, before the iterator is closed and the throw moves on. A `throw` statement as the
+body was always disposed for and is unchanged. A constraint, a cancellation or a host exception still leaves the loop
+without disposing, as it leaves a block.
+
+With it, a `return()` resumption whose iteration's dispose then throws without being awaited no longer completes the
+generator with the return value, braces or not: the dispose's throw replaces it, as a rejected `await using` dispose's
+already did ([#4360](https://github.com/sebastienros/jint/issues/4360)):
+
+```js
+var log = [];
+function* g() {
+    try { for (using x of [{ [Symbol.dispose]() { throw "D"; } }]) { yield 1; } } catch (e) { log.push("caught " + e); }
+}
+var it = g(); it.next();
+it.return(5);
+// 4.16.x / earlier 5.0: [] and {value: 5, done: true}    5.x: ["caught D"] and {value: undefined, done: true}
+```
+
+There is no switch back.
+
+### 4.186 A `for await` loop left by an async generator's `return()` awaits its iterator's `return()` ([#4391](https://github.com/sebastienros/jint/issues/4391))
+
+When an async generator's `return(value)` resumes it at a `yield` inside a `for await` loop, the loop ends with that
+return. It calls its iterator's `return()` and awaits what that answers, as §4.181 describes for a throw. In 4.16 and
+earlier 5.0 builds, this loop skipped the await, with or without braces around its body. The generator finished and
+`return(value)` settled a microtask early, or two early when `return()` answered a thenable. A rejected promise from
+`return()` was dropped. So was a promise of a non-object, which is a `TypeError`. Either way, the request resolved
+with `{ value, done: true }`:
+
+```js
+var log = [];
+var src = { [Symbol.asyncIterator]() { return {
+  next() { return Promise.resolve({ value: 1, done: false }); },
+  return() { log.push("return"); return Promise.reject("R"); } }; } };
+async function* g() { for await (var x of src) { yield x; } }
+var it = g();
+it.next().then(() => it.return(5)).then(r => log.push("resolved " + r.value), e => log.push("rejected " + e));
+// 4.16.x / earlier 5.0: ["return", "resolved 5"]    5.x: ["return", "rejected R"]
+```
+
+Now the return waits for that await, as a `return` statement in the loop's body always did. A rejection, a throw
+from `return()` or a non-object it settles with replaces the return, so a `catch` around the loop sees it, and
+otherwise rejects the request. An enclosing `finally` runs after the await. This applies to every loop head, including
+`using` and `await using`, where the iteration's resource is disposed before the close. It applies to a sync iterable
+under `for await` too: its close goes through `%AsyncFromSyncIteratorPrototype%.return`, which always answers a
+promise, so even a loop over an array is one microtask later. A rejected promise is now handled, so
+`engine.Tasks.PromiseRejectionTracker` no longer reports it. Nothing changes when there is no `return()`, when reading
+or calling it throws, or for a sync generator's `for`-`of`. There is no switch back.
+
+### 4.187 A suspended decorator resumes at itself, and an `await` in a class's own decorator is top-level ([#4399](https://github.com/sebastienros/jint/issues/4399))
+
+A class's decorators run in the frame around the class, before anything of the class exists. Since §4.184, an `await`
+or a `yield` in one stops the class until its value is in. Earlier 5.0 builds then evaluated the decorators again from
+the first one. The decorators before the one that suspended ran twice, and so did the part of it before its `await`:
+
+```js
+const log = [];
+async function f() {
+  @(log.push("a"), (c) => c) @(log.push("b"), await ((c) => c)) class C {}
+  log.push("end");
+}
+f();
+// once the job queue has drained:
+// earlier 5.0: ["a", "b", "a", "b", "end"]    5.x: ["a", "b", "end"]
+```
+
+A `yield*` in an earlier decorator started its delegation over. A generator that evaluated such a class in a loop also
+kept a little more memory on every iteration until it finished. Now the class continues at the decorator that
+suspended, and each decorator expression is evaluated once, in async functions, generators and async generators.
+
+A module has top-level await when its body has an `await` outside every function (§4.182). The decorators proposal puts
+a class's own decorators outside the class body, where that search finds an `await` as it finds one in the `extends`
+clause. In 4.16 and earlier 5.0, such a module was evaluated synchronously:
+
+```js
+// module "m"
+globalThis.log = [];
+Promise.resolve().then(() => log.push("t1")).then(() => log.push("t2"));
+export default @(await ((c) => c)) class {}
+log.push("m");
+
+// module "main"
+import "m";
+log.push("main");
+// 4.16.x / earlier 5.0: ["m", "main", "t1", "t2"]    5.x: ["t1", "m", "t2", "main"]
+```
+
+Now it is evaluated asynchronously, with the consequences §4.182 describes. An `await` in the decorator of a method, a
+field or an accessor still does not make a module asynchronous, because the proposal leaves those decorators out of the
+search; such an `await` is then settled on the spot, blocking until its promise settles, as before. There is no switch
+back.
+
+### 4.188 A `for await` loop over a built-in iterator awaits each value, and a replaced `next` is called on every built-in iterator ([#4392](https://github.com/sebastienros/jint/issues/4392))
+
+A `for await` loop over an object with no `Symbol.asyncIterator` wraps the object's sync iterator in an async one.
+That wrapper awaits each value before the body sees it, and the loop awaits the wrapper's `return()` when it ends
+early. A plain array, a string or a generator always went through it. In 4.16 and earlier 5.0 builds, a built-in
+iterator object did not: `arr.values()`, `arr.keys()`, `arr.entries()`, a typed array's iterators, `map.entries()` and
+the other Map and Set iterators, a string's `[Symbol.iterator]()`, `str.matchAll(re)`, a segments iterator, and the
+`entries()`, `keys()` and `values()` of `Headers`, `FormData` and `URLSearchParams`. Jint stepped such an
+iterator directly, so a promise it held reached the body unawaited, and each step and the close ran a microtask early:
+
+```js
+var log = [];
+(async () => { for await (var x of [Promise.resolve(1)].values()) log.push(typeof x); })();
+Promise.resolve().then(() => log.push("t1")).then(() => log.push("t2"));
+// once the job queue has drained:
+// 4.16.x / earlier 5.0: ["object", "t1", "t2"]    5.x: ["t1", "number", "t2"]
+```
+
+Now these iterators go through the wrapper too, as they do in other engines. Each step costs two microtasks and an
+early close one, as for the array itself. A rejected promise among the values is thrown from the loop. A `return`
+method the script gave the iterator object is called when the loop ends by `break`, `return` or a throw from the
+body, and its answer is awaited, so a rejection or a non-object answer replaces a `break`. It is still not called when
+the loop ends because an iterated promise rejected, where other engines call it. A `Symbol.asyncIterator` or
+`Symbol.iterator` method the script gave the object is called, where Jint used to ignore both.
+
+A `next` method the script replaced is now called too. Jint steps a built-in iterator natively only while reading its
+`next` would find the built-in one, but in 4.16 only the array and typed-array iterators checked. The Map, Set, string,
+`matchAll`, segments and web-API iterators, and the iterator of a wrapped CLR collection, were stepped natively whatever
+their `next` was, whether the script set one on the iterator or replaced the one on its prototype:
+
+```js
+var s = new Set([1, 2]);
+Object.getPrototypeOf(s.values()).next = function () { return { value: undefined, done: true }; };
+[...s]
+// 4.16.x / earlier 5.0: [1, 2]    5.x: []
+```
+
+This applies wherever an iterator is taken from such an object: spread, `Array.from`, destructuring, `new Map()` and
+`new Set()`, `Promise.all`, a `for`-`of` over the collection, and the `for await` above. Destructuring a CLR list
+(`const [a] = list`) still reads it by index and calls no `next`. A `for`-`of` whose operand is the iterator object
+itself, and spread and `for`-`of` over a string primitive, ignored a replaced `next` too until §4.195. There is no
+switch back.
+
+### 4.189 A replaced `next` is read once, and a `for await` loop left early disposes a CLR enumerator ([#4408](https://github.com/sebastienros/jint/issues/4408))
+
+Taking an iterator from an object reads the iterator's `next` method once, and every step then calls what was read. In
+4.16 and earlier 5.0 builds, Jint read `next` a second time when the first read found a replacement. That happened for
+the array and typed-array iterators and, once §4.188 made the other built-in iterators check their `next`, for any of
+them that had a property of its own. A getter or a `Proxy` trap on `next` ran twice:
+
+```js
+var reads = 0;
+var it = [1, 2].values();
+var next = it.next.bind(it);
+Object.defineProperty(it, "next", { get() { reads++; return next; } });
+[...it];
+reads
+// 4.16.x / earlier 5.0: 2    5.x: 1
+```
+
+Now `next` is read once wherever §4.188 says a replacement is called.
+
+A `for await` loop over a wrapped CLR collection now disposes the collection's `IEnumerator` when it ends early, by
+`break`, `return` or a throw from the body, as a `for`-`of` loop does. In 4.16 and earlier 5.0 the `for await` loop left
+it undisposed, so a `finally` block in a C# iterator method never ran. The same now holds for an async generator's
+`return()` while it is suspended in such a loop, for `yield*` over the collection in an async generator, and for
+`Array.fromAsync` when its mapping function throws. There is no switch back.
+
+### 4.190 A decorator is evaluated where the decorators spec text puts it, and called with its receiver ([#4403](https://github.com/sebastienros/jint/issues/4403))
+
+Jint now follows the decorators spec text ([tc39/ecma262#2417](https://github.com/tc39/ecma262/pull/2417)) in four
+places where 4.16 and earlier 5.0 builds did not.
+
+**Order.** A class's own decorators are still evaluated first. The decorators of a method, a field or an accessor were
+evaluated with them, before the `extends` clause. Now each element's decorators are evaluated after the `extends`
+clause and the elements before it, just before the element's key:
+
+```js
+const log = [];
+const d = (name) => (log.push(name), () => {});
+@(d("class")) class C extends (log.push("extends"), Object) {
+  @(d("m")) static [(log.push("key m"), "m")]() {}
+}
+// 4.16.x / earlier 5.0: ["class", "m", "extends", "key m"]    5.x: ["class", "extends", "m", "key m"]
+```
+
+**Scope.** An element's decorators are evaluated in the class's own scope, as its computed keys are. Reading the
+class's name there throws a `ReferenceError`. It used to read whatever the name meant around the class. A private name
+used there is the class's own. It used to resolve against the scope around the class: to the private name of an
+enclosing class with the same name, or, with no enclosing class, to a `NullReferenceException` out of `Execute`.
+
+**Strictness.** A class's own decorators run as the code around the class does, so they are sloppy in a sloppy script.
+They used to run as strict code. So did an arrow function created in one:
+
+```js
+// a sloppy script
+@(registered = (c) => c) class C {}
+typeof registered
+// 4.16.x / earlier 5.0: ReferenceError: registered is not defined    5.x: "function"
+```
+
+The rest of the class is strict, as before: the `extends` clause, the elements' decorators and the body. The spec text
+calls every part of a class strict mode code, but test262 and Jint's parser treat the class's own decorator list as
+part of the code around it, and Jint follows test262.
+
+**Receiver.** A decorator is called with the `this` a call through the same expression would get. `@obj.dec` and
+`@(obj.dec)` call `dec` with `obj`, and an identifier found through a `with` object is called with that object. All
+of these used to get `undefined`. `@dec`, `@make()` and `@(0, obj.dec)` still get `undefined`:
+
+```js
+const registry = { classes: [], add(c) { this.classes.push(c); } };
+@registry.add class C {}
+registry.classes.length
+// 4.16.x / earlier 5.0: TypeError    5.x: 1
+```
+
+§4.184 and §4.187 describe a decorator as running before anything of the class exists; that now holds for the
+class's own decorators only. When a decorator is applied is §4.194. There is no switch back.
+
+### 4.191 `DataView.prototype.byteLength` and `byteOffset` answer 0 for an out-of-bounds view instead of throwing ([#4411](https://github.com/sebastienros/jint/pull/4411))
+
+A `DataView` is out of bounds when its buffer is detached, or when a resizable buffer shrinks below the view. In 4.16
+and earlier 5.0 builds, reading `byteLength` or `byteOffset` of such a view threw a `TypeError`, as ECMAScript 2024
+specified. [tc39/ecma262#3972](https://github.com/tc39/ecma262/pull/3972) changed both getters to answer `+0`
+instead, and test262 now asserts it:
+
+```js
+var buffer = new ArrayBuffer(8);
+var view = new DataView(buffer, 4, 2);
+buffer.transfer();
+[view.byteLength, view.byteOffset]
+// 4.16.x / earlier 5.0: TypeError    5.x: [0, 0]
+```
+
+Every read and write through the view still throws a `TypeError`. Once a resizable buffer grows back, both getters
+report the view's real size and offset again. A script that put a `try` around `view.byteLength` to find out whether
+the buffer was detached should read `view.buffer.detached` instead. There is no switch back.
+
+### 4.192 `Intl.Locale.prototype.getTextInfo().direction` is the script's direction, and can be `undefined` ([#4411](https://github.com/sebastienros/jint/pull/4411))
+
+In 4.16 and earlier 5.0 builds, `direction` was the .NET culture's `TextInfo.IsRightToLeft`, so it depended on the
+machine's globalization data. It ignored a script subtag that disagreed with the language and answered `"ltr"` for any
+tag the culture data did not know. ECMA-402's
+[TextDirectionOfLocale](https://tc39.es/ecma402/#sec-textdirectionoflocale) takes the locale's script subtag, or its
+likely script when it has none, and reads that script's direction from CLDR's script metadata. A script whose
+direction is unknown or unlisted, or a language with no likely script, answers `undefined`:
+
+```js
+["en-Arab", "tlh", "und-Zyyy", "ar-Zxxx"].map(t => String(new Intl.Locale(t).getTextInfo().direction))
+// 4.16.x / earlier 5.0: ["ltr", "ltr", "ltr", "ltr"]    5.x: ["rtl", "undefined", "undefined", "undefined"]
+```
+
+The answer no longer depends on the machine, and `"ar"`, `"he"`, `"fa"` or `"en"` answer as they did. The result
+still has its own `direction` property when its value is `undefined`. There is no switch back.
+
+### 4.193 A `finally` block runs when the `catch` parameter's binding throws ([#4336](https://github.com/sebastienros/jint/issues/4336))
+
+When a `catch` clause's parameter cannot be bound, for example because it destructures `null` or a default
+initializer throws, the `finally` block of the same `try` statement now runs before the error leaves it. In 4.16 and
+earlier 5.0 builds, the error escaped the `try` statement straight away and the `finally` block was skipped:
+
+```js
+const log = [];
+try {
+  try { throw null; }
+  catch ({ x }) { log.push("catch"); }
+  finally { log.push("finally"); }
+} catch (e) {
+  log.push(e.constructor.name);
+}
+log.join(",")
+// 4.16.x / earlier 5.0: "TypeError"    5.x: "finally,TypeError"
+```
+
+The `catch` block itself still does not run, and the error that leaves the `try` statement is the same one, unless
+the `finally` block replaces it with its own `return`, `throw`, `break` or `continue`. The same holds in a generator
+or an async function, including when the parameter's pattern suspends on a `yield` or an `await` before it throws.
+There is no switch back.
+
+### 4.194 Decorators are applied when the decorators spec text applies them, and a decorator's context has `access` ([#4413](https://github.com/sebastienros/jint/issues/4413))
+
+§4.190 moved where a decorator is *evaluated*. This moves when it is *applied*, and what the context object a
+decorator gets holds, to the decorators spec text ([tc39/ecma262#2417](https://github.com/tc39/ecma262/pull/2417)).
+
+**Element decorators run after every element is evaluated.** Each element's decorators used to run as soon as that
+element was defined, between the keys of the elements around it. Now every key and every decorator expression is
+evaluated first. Then the decorators are applied in four groups: static methods, getters, setters and accessors; the
+instance ones; static fields; instance fields. Each group runs in source order:
+
+```js
+const log = [];
+const d = (name) => () => { log.push(name); };
+class C {
+  @(d("field")) x;
+  @(d("method")) m() {}
+  @(d("static method")) static s() {}
+}
+// 4.16.x / earlier 5.0: ["field", "method", "static method"]    5.x: ["static method", "method", "field"]
+```
+
+The initializers that the decorators of a field or an accessor return now run outermost first. With
+`@a @b x = 1`, `a`'s initializer gets `1` and `b`'s gets what `a`'s returned. It used to be the other way round.
+This is what the spec text intends rather than what its steps say. Read literally, they run the field's own
+initializer after the decorators', so its value always wins: `@add1 @times2 x = 3` would give `3`.
+[tc39/proposal-decorators#569](https://github.com/tc39/proposal-decorators/issues/569) reports that as a bug in the
+text. Jint gives the intended `8`, as Babel and the test262 tests proposed for decorators do.
+
+**Class decorators run before the static fields and blocks.** They used to run last, so a static field or a static
+block saw the undecorated class, both as `this` and through the class's own name. Methods saw it through the name too.
+Now the class binding holds the class that the decorators returned, and the static fields and blocks run against
+that class. A static field is defined on the decorated class, not on the class it replaced:
+
+```js
+let inside;
+const replace = (c) => class extends c {};
+@replace class C {
+  static { inside = this; }
+}
+inside === C
+// 4.16.x / earlier 5.0: false    5.x: true
+```
+
+The `addInitializer` callbacks of a class's static half now run where the spec text puts them. A static method's run
+before the static fields, a static field's right after that field, and the class's own after the last static block.
+They used to run together after the static blocks. The instance-side callbacks are §4.197.
+
+**The context object.** An element's context now has an `access` object. It has `get` for a field, method, getter
+or accessor, and `set` for a field, setter or accessor. It always has `has`. Each takes the object to read, write or
+check, through the element's key or its private name. The context's members come in the spec text's order: `kind`,
+`access`, `static`, `private`, `name`, `addInitializer`. A class's context has only `kind`, `name` and
+`addInitializer`; it used to have `static` and `private` as well. A private element's `name` now includes the `#`
+(`"#x"`, not `"x"`). Calling `addInitializer` after its decorator has returned throws a `TypeError`. So does an
+accessor decorator that returns a `get` or a `set` that is not a function, where Jint used to keep the value. A
+non-function `init`, and a return value that is neither an object nor `undefined`, already threw.
+
+There is no switch back.
+
+### 4.195 A `for`-`of` over an iterator object calls its `Symbol.iterator` and `next`, and iterating a string calls a replaced `next` ([#4405](https://github.com/sebastienros/jint/issues/4405))
+
+Taking an iterator from an object calls the object's `Symbol.iterator` method and reads `next` off what it returns. A
+built-in iterator object inherits its `Symbol.iterator` from `Iterator.prototype`, and that method returns the iterator
+itself. In 4.16 and earlier 5.0 builds, a `for`-`of` loop whose operand was a built-in iterator object (`arr.values()`,
+`map.entries()`, `str.matchAll(re)` and the others §4.188 lists) used the object as its iterator without reading
+either. A `Symbol.iterator` method the script gave the object or one of its prototypes was never called, and neither was
+a `next` the script set on the iterator or on its prototype:
+
+```js
+var a = [1, 2].values();
+a[Symbol.iterator] = () => [9].values();
+var log = [];
+for (var x of a) log.push(x);
+log
+// 4.16.x / earlier 5.0: [1, 2]    5.x: [9]
+```
+
+Now the loop calls whatever `Symbol.iterator` resolves to, as spread, `Array.from` and destructuring of the iterator
+object already did. It throws a `TypeError` when that method is missing, is not callable or returns a non-object, where
+the loop used to iterate the object anyway.
+
+Spread, `for`-`of`, `Array.from`, destructuring, `new Set()` and `yield*` over a string primitive iterate its
+characters without creating a string iterator object. In 4.16 and earlier 5.0 builds they did so even when the script
+had replaced `next` on the string iterator prototype. Now that `next` is called:
+
+```js
+Object.getPrototypeOf(""[Symbol.iterator]()).next = () => ({ done: true });
+[..."ab"]
+// 4.16.x / earlier 5.0: ["a", "b"]    5.x: []
+```
+
+An iterator object or a string whose `Symbol.iterator` and `next` are the built-in ones is still stepped natively.
+There is no switch back.
+
+### 4.196 A `for await` loop and `Array.fromAsync` call the `next` they read once, and a CLR enumerator that runs out is disposed ([#4410](https://github.com/sebastienros/jint/issues/4410))
+
+A `for await` loop and `Array.fromAsync` read the iterator's `next` method once, when they take the iterator, and
+every step calls what was read. In 4.16 and earlier 5.0 builds, both read `next` again on every step. A getter on
+`next` ran once more per step, and a `next` replaced during the loop was called from the following step on:
+
+```js
+var reads = 0, i = 0;
+var source = { [Symbol.asyncIterator]() {
+  return { get next() { reads++; return () => Promise.resolve({ value: ++i, done: i > 3 }); } };
+} };
+(async () => { for await (var x of source); })();
+// once the job queue has drained:
+// 4.16.x / earlier 5.0: reads === 5    5.x: reads === 1
+```
+
+This applies to whatever a `Symbol.asyncIterator` method answers, an async generator object and a built-in iterator
+among them. An object with only a `Symbol.iterator` already had its `next` read once. A `next` that was not a function
+when it was read now fails the first step with a `TypeError`, even if the object has a callable `next` by then.
+
+A wrapped CLR collection's `IEnumerator` is now disposed when the iteration runs out, as a C# `foreach` disposes it.
+In 4.16 and earlier 5.0 builds only an iteration that ended early disposed it, so an enumerator that releases a
+reader, a connection or a lock in `Dispose` still held it after a `for`-`of`, a spread or `Array.from` had run to the
+end. A C# iterator method's `finally` was not affected, since it runs when the method runs out. A step after the end
+answers done without calling `MoveNext` on the disposed enumerator. A loop over a wrapped dictionary that ends early
+now disposes the enumerator over the dictionary's keys, which it never did: a `break`, a `return` or a throw from the
+body, or a destructuring that reads fewer entries than the dictionary has. So does `Array.fromAsync` whose mapping
+function throws, when a `Symbol.asyncIterator` method answered a CLR collection's iterator. A step that throws — the
+host's `MoveNext` or `Current`, or a dictionary's value read — now disposes the enumerator as well, and the iterator
+answers done from then on. A `Dispose` that throws while a destructuring or `Array.from` is already leaving by a throw
+no longer replaces that throw, as it already did not for a `for`-`of`. There is no switch back.
+
+### 4.197 A decorator's instance `addInitializer` callbacks run where the decorators spec text puts them, and leave no `"undefined"` property ([#4421](https://github.com/sebastienros/jint/issues/4421))
+
+The callbacks that an instance element's decorators pass to `context.addInitializer` now run where the decorators
+spec text ([tc39/ecma262#2417](https://github.com/tc39/ecma262/pull/2417)) runs them as an instance is initialized.
+Those of a method, a getter or a setter run before the instance fields are defined. Those of a field or an
+`accessor` run right after that field or accessor is initialized. In 4.16 and earlier 5.0 builds they all ran after
+the last instance field. Jint ran them through an extra field with no name, so every instance of such a class also
+got an own property named `"undefined"`:
+
+```js
+const log = [];
+const init = (name) => (value, context) => { context.addInitializer(() => log.push("init " + name)); };
+class C {
+  @init("m") m() {}
+  @init("x") x = log.push("x");
+  y = log.push("y");
+}
+const c = new C();
+[log.join(), Object.hasOwn(c, "undefined")]
+// 4.16.x / earlier 5.0: ["x,y,init m,init x", true]    5.x: ["init m,x,init x,y", false]
+```
+
+A base class runs them before its constructor body, and a derived class when `super()` returns, as it does its
+fields. A callback that throws now ends the construction before the fields after it are defined. A callback that
+freezes the instance once its last field is defined no longer makes the construction throw, as it did when the frozen
+instance was then given its `"undefined"` property. There is no switch back.
+
+### 4.198 Closing a built-in iterator calls a `return` the script added ([#4406](https://github.com/sebastienros/jint/issues/4406))
+
+A loop or a destructuring that stops before an iterator is done closes it: it reads `return` off the iterator and
+calls it. No built-in iterator has a `return`, but a script can add one, on the iterator itself, on its prototype, on
+`Iterator.prototype` or on `Object.prototype`. In 4.16 and earlier 5.0 builds Jint never looked for one when it closed
+a built-in iterator: one over an array, a typed array, a `Map`, a `Set` or a string, one from `matchAll`, from
+`Intl.Segmenter`, from a wrapped CLR collection, or from `Headers`, `FormData` or `URLSearchParams`:
+
+```js
+var log = [];
+Object.getPrototypeOf([].values()).return = function () { log.push("closed"); return {}; };
+for (var x of [1, 2]) break;
+var [a] = [1, 2];
+log
+// 4.16.x / earlier 5.0: []    5.x: ["closed", "closed"]
+```
+
+The `return` is now called by:
+
+- a `for`-`of` left by `break`, `return`, a throw or a `continue` to an outer loop, and a generator's `return()` while
+  it is suspended inside one;
+- a destructuring or a function parameter's array pattern that stops before the end, including an empty pattern;
+- `Array.from` whose mapping function throws, and the other built-ins that close an iterator on failure;
+- `yield*` handed a `throw()` its delegate has no `throw` for;
+- a `for await` over a sync iterable whose element is a rejected promise;
+- a `for await` whose `Symbol.asyncIterator` method answers a built-in iterator.
+
+A `return` that throws, that is not a function, or that answers something other than an object now makes such a
+close throw, unless the loop is already leaving by a throw, which wins. A `for`-`in` loop still closes nothing, and
+neither does an iteration that runs to its end. `Math.sumPrecise` and the `entryTypes` list of
+`PerformanceObserver.prototype.observe` used to close the iterator after it had run out. Now they close it only when
+they throw.
+
+To call the `return`, destructuring an array (`var [a] = arr`) and an array parameter (`function f([a])`) now create
+the array's iterator whenever a `return` is on its chain. Without one, they still read the array by index. The
+iterator for a string primitive inherits the string iterator prototype, as the specified one does, so it never finds
+a `return` set on `%ArrayIteratorPrototype%`. Neither does an `Intl.Segmenter` segments iterator, which inherits a
+prototype of its own since §4.204.
+
+A function parameter's array pattern now steps its iterator one element at a time. Each element's default is
+evaluated before the next step, and the iterator is closed only after every default has run, or with the throw of a
+default that throws. In 4.16 and earlier 5.0 builds it took every element before running any default, and closed the
+iterator before the defaults:
+
+```js
+var log = [];
+var iterable = { [Symbol.iterator]() { return {
+  next() { log.push("next"); return { value: undefined, done: false }; },
+  return() { log.push("return"); return {}; } }; } };
+(function ([a = log.push("default a"), b = log.push("default b")]) {})(iterable);
+log
+// 4.16.x / earlier 5.0: ["next", "next", "return", "default a", "default b"]
+// 5.x: ["next", "default a", "next", "default b", "return"]
+```
+
+Such a pattern that runs its iterator to the end no longer closes it. In 4.16 and earlier 5.0 builds it called
+`return` after the iterator had answered done, for any iterator that had a `return`. An empty pattern
+(`function f([])`) now closes the iterator, which it never did.
+
+A wrapped CLR collection's iterator still disposes its `IEnumerator` when it is closed. When the script has given it a
+`return`, the `return` is called first and the enumerator is disposed after it, also when the `return` throws or
+answers something other than an object. A `for await` disposes once the promise the `return` answered has settled. In
+4.16 and earlier 5.0 builds the enumerator was disposed and the `return` never called. The iterator answers done from
+then on, so a later loop over the same iterator object finds nothing to step.
+
+If `Dispose` throws while a throw is already leaving the close, the `Dispose` exception is discarded and that throw
+wins. The throw can be the loop's own, what the `return` threw, or the `TypeError` for its non-object answer. A
+`yield*` in an async generator that closes a CLR collection's iterator for want of a `throw` now disposes it too. A
+step that throws still disposes the enumerator and calls no `return`. There is no switch back.
+
+### 4.199 Spread and array destructuring call a replaced `next` on the array iterator prototype ([#4418](https://github.com/sebastienros/jint/issues/4418))
+
+Spreading or destructuring an array takes an iterator from it: `Array.prototype.values` answers an array iterator, and
+every step calls the `next` read off that iterator. In 4.16 and earlier 5.0 builds, spread in an array literal, a call
+or `new`, and array destructuring in a declaration, an assignment, a parameter, a `for`-`of` head or a `catch`
+parameter read the array by index whenever its `Symbol.iterator` was `Array.prototype.values`. A `next` the script had
+put on the array iterator prototype was never called:
+
+```js
+Object.getPrototypeOf([][Symbol.iterator]()).next = () => ({ done: true });
+var arr = [1, 2];
+var [x] = arr;
+[[...arr], x]
+// 4.16.x / earlier 5.0: [[1, 2], 1]    5.x: [[], undefined]
+```
+
+Now they call it, as `for`-`of`, `Array.from`, `new Set()` and `yield*` over an array already did, and a getter on
+`next` runs once per destructuring as it did once per spread. The same holds for destructuring a host
+`ArrayLikeObject` whose `Symbol.iterator` is `Array.prototype.values`, and a wrapped CLR list, whose iterator inherits
+that `next`. An array whose `Symbol.iterator` and `next` are both the built-in ones is still read by index. There is no
+switch back.
+
+### 4.200 `yield*` calls the `next` it read once ([#4424](https://github.com/sebastienros/jint/issues/4424))
+
+`yield*` reads its delegate's `next` once, when it takes the iterator, and every step calls what was read. Before,
+`yield*` read `next` a second time before the first step for some delegates Jint steps natively. In 4.16 those were
+the iterators of an array, a typed array and an `arguments` object. Earlier 5.0 builds added a built-in iterator object
+that has a property of its own, such as a `Set`, `Map`, string or CLR collection iterator, which 4.16 read once. A
+getter on `next` ran twice, and a `next` replaced while the first read ran was the one called:
+
+```js
+var P = Object.getPrototypeOf([][Symbol.iterator]());
+var d = Object.getOwnPropertyDescriptor(P, "next");
+var reads = 0;
+Object.defineProperty(P, "next", { get() { reads++; return d.value; }, configurable: true });
+for (var x of (function* () { yield* [1, 2]; })());
+reads
+// 4.16.x / earlier 5.0: 2    5.x: 1
+```
+
+An async generator read it twice as well when a `Symbol.asyncIterator` method answered such an iterator. A `next` that
+was not a function when it was read now fails the first step with a `TypeError`, even if the delegate has a callable
+`next` by then. There is no switch back.
+
+### 4.201 Returning from a generator suspended in `yield*` disposes a CLR collection's enumerator ([#4429](https://github.com/sebastienros/jint/issues/4429))
+
+A generator suspended in `yield*` passes a `return()` on to the delegate: it calls the delegate's `return`, or finishes
+with the value it was given when there is none. In 4.16 and earlier 5.0 builds, a delegate that was a wrapped CLR
+collection, or an iterator it handed out, kept its `IEnumerator` undisposed after that, in a generator and in an async
+generator. The one exception was an async generator delegating to the collection itself with no `return` on its
+iterator:
+
+```js
+// host: engine.SetValue("list", list);   // an IEnumerable whose enumerator counts its Dispose calls
+function* g() { yield* list; }
+const it = g(); it.next(); it.return(1);
+// 4.16.x / earlier 5.0: not disposed    5.x: disposed once
+```
+
+Now the enumerator is disposed when the delegation ends: at once if there is no `return`, and otherwise after the
+`return` answers done, throws, or answers something other than an object. An async generator disposes it once that
+answer has settled. A `return` that answers not done keeps the delegation going, so the enumerator stays for the
+steps after it. If `Dispose` throws while the `return`'s throw or `TypeError` is leaving, that throw wins. There is no
+switch back.
+
+### 4.202 The async iterator helpers call the `next` they read once ([#4419](https://github.com/sebastienros/jint/issues/4419))
+
+The `AsyncIterator.prototype` helpers read the iterator's `next` method once, when they take the iterator, and every
+step calls what was read. That covers `map`, `filter`, `take`, `drop`, `flatMap`, `reduce`, `toArray`, `forEach`,
+`some`, `every` and `find`, and the wrapper `AsyncIterator.from` answers. In 4.16 and earlier 5.0 builds they read
+`next` again on every step. A getter on `next` ran once more per step, and a `next` replaced during the iteration was
+called from the following step on:
+
+```js
+var reads = 0, i = 0;
+var source = { get next() { reads++; return () => Promise.resolve({ value: ++i, done: i > 3 }); } };
+AsyncIterator.prototype.toArray.call(source);
+// once the job queue has drained:
+// 4.16.x / earlier 5.0: reads === 5    5.x: reads === 1
+```
+
+A `next` that was not a function when it was read now fails the first step with a `TypeError`, even if the object has
+a callable `next` by then. `AsyncIterator.from` now reads `next` before it checks whether the iterator is already an
+`AsyncIterator`, and also when it then answers that iterator itself; it used to read `next` only to wrap one. The
+`Iterator.prototype` helpers and `Iterator.from` already read it once.
+
+`flatMap` steps each inner iterator through the `next` it read once too. A mapper answering an object with no `next`
+and no iterator method now rejects the step with a `TypeError` and closes the source iterator; in 4.16 and earlier 5.0
+builds that object was skipped. After an inner iterator's `next` throws, `return()` on the helper no longer calls that
+inner iterator's `return`. There is no switch back.
+
+### 4.203 `Intl.DurationFormat` shows a unit by default where the spec says `"always"` ([#4434](https://github.com/sebastienros/jint/pull/4434))
+
+`Intl.DurationFormat` now resolves each unit's `*Display` option the way
+[GetDurationUnitOptions](https://tc39.es/ecma402/#sec-getdurationunitoptions) does. A unit's default display is `"always"`
+in three cases: when its own style option was given (`{ hours: 'long' }`), when it is hours, minutes or seconds under
+`style: 'digital'`, and when it is minutes or seconds after a numeric unit (`{ hours: 'numeric' }`). In 4.16 and earlier
+5.0 builds every `*Display` option defaulted to `"auto"`, so a zero unit in those positions was left out, and
+`resolvedOptions()` reported `"auto"`:
+
+```js
+new Intl.DurationFormat('en', { style: 'digital' }).format({ seconds: 1 });
+// 4.16.x / earlier 5.0: "00:01"         5.x: "0:00:01"
+new Intl.DurationFormat('en', { hours: 'numeric' }).format({ hours: 1 });
+// 4.16.x / earlier 5.0: "1"             5.x: "1:00:00"
+new Intl.DurationFormat('en', { hours: 'long' }).format({ minutes: 1 });
+// 4.16.x / earlier 5.0: "1 min"         5.x: "0 hours, 1 min"
+```
+
+A fractional sub-second unit set to `"always"`, such as `{ milliseconds: 'numeric', millisecondsDisplay: 'always' }` or
+`{ style: 'digital', millisecondsDisplay: 'always' }`, now throws a `RangeError` from the constructor, as the spec and
+V8 do; it used to be accepted. There is no switch back.
+
+### 4.204 `Iterator.prototype` has no `next`, and a segments iterator has a prototype of its own ([#4407](https://github.com/sebastienros/jint/issues/4407))
+
+Each built-in iterator prototype has a `next` of its own: the array iterator prototype, the `Map`, `Set`, string and
+`matchAll` iterator prototypes, and those of `Headers`, `FormData` and `URLSearchParams`. `Iterator.prototype`, which
+they all inherit, has none. In 4.16 and earlier 5.0 builds it had one too. Deleting a kind's `next` uncovered it, so the
+iterators of that kind went on iterating, and a class extending `Iterator` inherited it:
+
+```js
+delete Object.getPrototypeOf([].values()).next;
+[...[1, 2]]
+// 4.16.x / earlier 5.0: [1, 2]    5.x: TypeError
+Object.hasOwn(Iterator.prototype, "next")
+// 4.16.x / earlier 5.0: true    5.x: false
+```
+
+Now a deleted `next` leaves nothing to inherit. A loop, a spread, a destructuring, `Array.from` or `yield*` over such an
+iterator throws a `TypeError`, unless the script has put a `next` higher up the chain, which is then called.
+
+An `Intl.Segmenter` segments iterator now inherits a prototype of its own. Its `Symbol.toStringTag` is
+`"Segmenter String Iterator"`, and it inherits `Iterator.prototype`. In 4.16 and earlier 5.0 builds the iterator
+inherited the array iterator prototype:
+
+```js
+var it = new Intl.Segmenter().segment("ab")[Symbol.iterator]();
+Object.prototype.toString.call(it)
+// 4.16.x / earlier 5.0: "[object Array Iterator]"    5.x: "[object Segmenter String Iterator]"
+```
+
+So a `next` or a `return` set on the array iterator prototype no longer reaches a segments iterator, and one set on the
+segments iterator's prototype no longer reaches an array. The prototype is the one of the realm whose
+`Intl.Segmenter.prototype.segment` created the segments object. It used to be the array iterator prototype of whichever
+realm was running. There is no switch back.
+
+### 4.205 Spread and array destructuring read an array's `Symbol.iterator` once ([#4426](https://github.com/sebastienros/jint/issues/4426))
+
+Taking an iterator from a value reads its `Symbol.iterator` once and calls what that read found. In 4.16 and earlier
+5.0 builds, spread over an array (in an array literal, a call, `new` or `super(...)`) read it twice, once to take the
+iterator and once more to check whether the array could be read by index. Array destructuring (in a declaration, an
+assignment, a parameter, a `for`-`of` head or a `catch` parameter) read it twice when it was not
+`Array.prototype.values`:
+
+```js
+let reads = 0;
+const arr = [1, 2];
+const values = arr[Symbol.iterator];
+Object.defineProperty(arr, Symbol.iterator, { get() { reads++; return values; } });
+[...arr];
+reads
+// 4.16.x / earlier 5.0: 2    5.x: 1
+```
+
+A getter on `Symbol.iterator` now runs once per spread or destructuring. What it answers is what iterates, even if a
+second read would have answered something else. Before, a spread whose getter answered a method of the script's
+first and then `Array.prototype.values` called that method and then read the array by index anyway. A destructuring
+read the array's iterator from the second answer.
+
+The check now runs after the read. Destructuring therefore calls a `next` or a `return` that the getter put on the
+array iterator prototype while it ran. Before, the check had already passed, and the array was read by index. The same
+holds for a host `ArrayLikeObject` whose `Symbol.iterator` is `Array.prototype.values`. An array whose
+`Symbol.iterator` and iterator `next` are both the built-in ones is still read by index. There is no switch back.
+
+### 4.206 `Intl.ListFormat` iterates its argument as the spec says, and calls the `next` it read once ([#4438](https://github.com/sebastienros/jint/issues/4438))
+
+`Intl.ListFormat.prototype.format` and `formatToParts` take an iterator from their argument, read its `next` method
+once, and call what was read on every step. In 4.16 and earlier 5.0 builds they read `next` again on every step, so a
+getter on `next` ran once more per step and a `next` replaced during the iteration was called from the following step
+on:
+
+```js
+var reads = 0, it = ['a', 'b'].values(), next = it.next.bind(it);
+Object.defineProperty(it, 'next', { get() { reads++; return next; } });
+new Intl.ListFormat('en').format({ [Symbol.iterator]() { return it; } });
+reads
+// 4.16.x / earlier 5.0: 3    5.x: 1
+```
+
+Every argument but `undefined` now goes through its `Symbol.iterator`, which changes what some arguments produce:
+
+- A string is split by code point, not by UTF-16 code unit: `format('a😀')` is `'a and 😀'`, where it used to format
+  the two halves of the emoji as separate elements.
+- An array is read through its iterator, so a replaced `Symbol.iterator` or array iterator `next` is called, and
+  elements added during the iteration are included.
+- An object with no `Symbol.iterator`, such as `{ length: 2, 0: 'a', 1: 'b' }`, throws a `TypeError`. It used to be
+  formatted as an array-like.
+- A `Symbol.iterator` that answers a primitive, and a `next` that answers one, throw a `TypeError`. Both used to end the
+  list quietly.
+
+A non-string element still throws a `TypeError` and closes the iterator. The `TypeError` is now what is thrown even
+when the iterator's `return` throws, and a `return` added to the array iterator prototype is called for an array.
+There is no switch back.
+
+### 4.209 Array destructuring calls a `Symbol.iterator` the script gave a wrapped CLR collection ([#4427](https://github.com/sebastienros/jint/issues/4427))
+
+Array destructuring takes an iterator from its value: it reads the value's `Symbol.iterator` and calls what it found.
+In 4.16 and earlier 5.0 builds, destructuring a wrapped CLR list, array or other indexed collection (in a
+declaration, an assignment, a `for`-`of` head or a `catch` parameter) read the collection by index, even after the
+script had given the wrapper a `Symbol.iterator` of its own. It could do that with `Object.defineProperty`, or by
+assignment when `Options.Interop.AllowWrite` is set. The script's method was never called:
+
+```js
+// host: engine.SetValue("list", new List<int> { 1, 2 });
+Object.defineProperty(list, Symbol.iterator, { value: function* () { yield 9; }, configurable: true });
+const [a] = list;
+[a, ...list]
+// 4.16.x / earlier 5.0: [1, 9]    5.x: [9, 9]
+```
+
+Now destructuring calls it, as spread, a function parameter, `for`-`of` and `Array.from` already did, and a getter
+there runs once. Once the property is deleted, the wrapper's own iterator, which enumerates the collection, comes
+back. A wrapper whose `Symbol.iterator` is still its own is still read by index. There is no switch back.
+
+### 4.210 The web APIs read `Symbol.iterator` once to tell a sequence from the alternative, and `Headers` refuses a non-callable one ([#4449](https://github.com/sebastienros/jint/issues/4449))
+
+Several web APIs take either a sequence or something else in the same argument. They read the argument's
+`Symbol.iterator` once to decide, and iterate with the method that read found. Earlier previews read it a second
+time to take the iterator, so a getter on `Symbol.iterator` ran twice:
+
+```js
+let reads = 0;
+const init = [["a", "1"]];
+const it = init[Symbol.iterator];
+Object.defineProperty(init, Symbol.iterator, { get() { reads++; return it; } });
+new Headers(init);
+reads
+// earlier previews: 2    5.x: 1
+```
+
+The arguments that changed are:
+
+- the `Headers` constructor's argument, and the `headers` member of `new Request`, `new Response` and `fetch`;
+- the transfer list of `MessagePort.prototype.postMessage`, `Worker.prototype.postMessage` and a dedicated worker's
+  `postMessage`;
+- the `WebSocket` constructor's `protocols`;
+- `IDBDatabase.prototype.transaction`'s store names, and the key path of `createObjectStore` and `createIndex`.
+
+A getter that answers a method on the first read and `undefined` on a later one now iterates with that method. Before,
+the second read found nothing and threw a `TypeError`.
+
+`Headers` also checks what the read found the way the rest already did. A `Symbol.iterator` that is neither callable
+nor `undefined` or `null`, such as `42`, now throws a `TypeError` (a rejection from `fetch`). Before, the argument was
+read as a record of its own properties. `undefined` and `null` still select the record. Node's `Headers` reads such an
+argument as a record too; WebIDL's union conversion says it is a `TypeError`. There is no switch back.
+
+### 4.211 A thrown primitive's stack trace has every frame it was thrown through ([#4461](https://github.com/sebastienros/jint/issues/4461))
+
+A throw leaves each function body it passes through as a new exception, and each of those used to build the
+stack trace again when the thrown value was a primitive. An object or an error carries the trace built where it
+was thrown; a primitive had nowhere to keep one. By the time the throw reached the host, the frames it had left
+were gone:
+
+```js
+// app.js
+function parse(text) {
+    throw 'bad input';
+}
+function load() {
+    return parse('');
+}
+// main.js
+load();
+// earlier previews: "    at app.js:2:11"
+// 5.x:              "    at parse (app.js:2:11)
+    at load (app.js:5:12)
+    at main.js:1:1"
+```
+
+The trace is now built once, where the throw first leaves a function body, and the throw carries it from there,
+so a primitive reports the same frames an object or an error thrown at the same place reports. Building it at
+every body also rendered every frame still on the stack each time, so a primitive thrown through d frames cost
+O(d²): at a depth of 4,000 a single throw took over a second, even when a script caught it.
+
+**What could break:** a test comparing `JavaScriptException.JavaScriptStackTrace` against a hard-coded string
+for a thrown primitive, which now has the frames between the throw and the host. A thrown object, a thrown error
+and a primitive thrown again with `throw e` are unchanged: the last is a new throw, and its trace starts where it
+was thrown again. `Options.Interop.BuildCallStackHandler` is asked for the frames of one trace per throw, instead
+of one trace for every body the throw leaves.
+
+### 4.212 IANA Link names resolve without system aliases and use their target's metazone ([#4479](https://github.com/sebastienros/jint/issues/4479))
+
+IANA Link names such as `US/Eastern`, `GB` and `Europe/Kiev` now resolve when the system's time-zone database
+does not install the Link itself. `Intl.DateTimeFormat` also gets its `timeZoneName` from CLDR metazone data,
+so output changes for about 100 Link names on every platform (`Eastern` becomes `EST`, `Kiev` becomes `EET`).
+Links that cross a country boundary keep their own names: `Indian/Reunion` formats as `Réunion Time`, not
+`Gulf Standard Time`.
+
+Temporal resolves the same Link names on .NET Framework, where these IDs previously raised a `RangeError`.
+The legacy POSIX IDs `CST6CDT`, `EST5EDT`, `MST7MDT` and `PST8PDT` also resolve on systems without
+`tzdata-legacy`, using the corresponding US zone as an approximation; their rules match from 1967 onward.
+There is no switch back.
+
+### 4.213 A template literal with a long substitution returns a deferred string ([#4460](https://github.com/sebastienros/jint/issues/4460))
+
+A template literal now joins a substitution that is already a long string the way `+` does (§4.27): once the
+result reaches 512 characters it is kept as a deferred two-operand node rather than copied into the growing
+text, so an accumulating template (`` s = `${s}x` ``) is linear rather than quadratic, and prepending
+(`` s = `x${s}` ``) stops copying the whole left operand on every iteration.
+
+**What could break:** the same three host-visible effects §4.27 lists for `+`, and nothing a script can see —
+the value is the string it stands for for equality, `length`, every `String.prototype` method and
+`JSON.stringify`:
+
+- `` engine.Evaluate("`${big}`") `` may hand back a `JsString` **subclass** (a `RopeString`). `is JsString`,
+  `AsString()`, `ToString()` and `ToObject()` are unaffected, but an exact-type test
+  (`result.GetType() == typeof(JsString)`) now fails for one more shape.
+- The result keeps its substitutions alive until something reads its text; reading it once
+  (`AsString()` is enough) drops those references.
+- Under `LimitMemory` the deferred node is charged when it is built, for its shorter operand, rather than for
+  the full copy.
+
+See §4.27 for the details, which apply here unchanged.
+
+### 4.214 A `yield*` whose delegation ended by a throw starts again, and `throw()` disposes a CLR collection's enumerator ([#4440](https://github.com/sebastienros/jint/issues/4440))
+
+Every evaluation of `yield*` gets a fresh iterator from its operand. In 4.16 and earlier 5.0 builds, a delegation that
+ended with a throw stayed attached to the generator. That happened when the delegate's `next`, `throw` or `return`
+threw, or answered something other than an object. The next time the same `yield*` ran, in a loop around a
+`try`/`catch`, it resumed the delegate that had failed and never read its new operand:
+
+```js
+function* thrower() { throw 'boom'; }
+function* g() { for (let i = 0; i < 2; i++) { try { yield* (i === 0 ? thrower() : [1, 2]); } catch {} } }
+[...g()];
+// 4.16.x / earlier 5.0: []    5.x: [1, 2]
+```
+
+The same holds in an async generator whose delegate's methods throw. A delegation that a constraint or a host
+exception ends no longer keeps the delegate alive either.
+
+A generator suspended in `yield*` passes a `throw()` on to the delegate's `throw`. When the delegate is a wrapped CLR
+collection, or an iterator it handed out, and a script `throw` on it (or on `%ArrayIteratorPrototype%`) ends the
+delegation, the `IEnumerator` is now disposed. The delegation ends when that `throw` answers done, throws, or answers
+something other than an object. This is the same rule as for `return()` in [§4.201](#4-201-returning-from-a-generator-suspended-in-yield-disposes-a-clr-collection-s-enumerator-4429).
+A `throw` that answers not done keeps the delegation going, and the enumerator stays for the steps after it. If
+`Dispose` throws while the `throw`'s own throw or `TypeError` is leaving, that throw wins.
+
+In an async generator, a delegate with no `throw` is closed before `yield*` throws its `TypeError`. If its `return`
+throws during that close, the `return`'s error now propagates instead of the `TypeError`, as it already did in a
+generator. There is no switch back.
+
+### 4.215 `AsyncIterator.prototype.flatMap` awaits a sync iterable's values, `AsyncIterator.from` takes a string, and a failed step leaves the source open ([#4439](https://github.com/sebastienros/jint/issues/4439))
+
+When a `flatMap` mapper returns a sync iterable, such as an array, a promise among its values is awaited. In 4.16 and
+earlier 5.0 builds the promise itself came out as the value. `AsyncIterator.from` now iterates a string by code points;
+it used to throw a `TypeError`. The iterator method a string uses is called on a `String` object, not on the primitive:
+
+```js
+await AsyncIterator.from([1, 2]).flatMap(x => [Promise.resolve(x), x * 10]).toArray();
+// 4.16.x / earlier 5.0: [Promise, 10, Promise, 20]    5.x: [1, 10, 2, 20]
+await AsyncIterator.from('ab').toArray();
+// 4.16.x / earlier 5.0: TypeError                     5.x: ['a', 'b']
+```
+
+`map`, `filter`, `take`, `drop` and `flatMap` no longer call the source iterator's `return` when the source's own step
+fails. That is, when its `next` throws, the promise it returns rejects or settles to something other than an object,
+or its result's `done` or `value` getter throws. The helper rejects with that error, and a `return()` on the helper
+afterwards does not close the source either. A mapper or predicate that throws, or a promise one of them returns that
+rejects, still closes the source. `reduce`, `toArray`, `forEach`, `some`, `every` and `find` already behaved this way.
+
+In `flatMap`, an inner async iterator whose step settles to something other than an object now rejects with a
+`TypeError` and closes the source iterator. It used to end the inner iterator, and `flatMap` went on to the source's
+next value. Calling `return()` on the helper while it is inside a sync iterable whose `return` throws now closes the
+source, as it already did for an async inner iterator whose `return` rejects. It used to leave the source open. There
+is no switch back.
+
+Whether that `return()` resolves or rejects was left open here. It now rejects, for either kind of inner iterator,
+because the inner iterator's close is awaited:
+[§4.226](#4-226-the-async-iterator-helpers-await-what-the-source-s-return-answers-when-they-close-it-4500).
+
+### 4.216 A wrapped CLR collection deletes a configurable property the script defined on it ([#4457](https://github.com/sebastienros/jint/issues/4457))
+
+A wrapped CLR list, array or other indexed collection refused `delete` for every property it had in three cases:
+when `Options.Interop.AllowWrite` was off (the 5.x default), when the collection was read-only (such as
+`ReadOnlyCollection<T>`, `ImmutableArray<T>` or a bare `IReadOnlyList<T>`), and after `Object.preventExtensions`
+or `Object.freeze`. That included properties the script had defined itself:
+
+```js
+// host: engine.SetValue("list", new List<int> { 1, 2 });   // default options
+Object.defineProperty(list, Symbol.iterator, { value: function* () { yield 9; }, configurable: true });
+delete list[Symbol.iterator]
+// earlier previews: false, and [...list] stays [9]    5.x: true, and [...list] is [1, 2] again
+```
+
+Now only the collection's contents are refused in those cases: an element, and an entry of a dictionary-shaped
+collection, such as a host type that is both a dictionary and a list of its values. (Newtonsoft's `JObject` is not
+one: it is wrapped as a dictionary, see [§4.222](#4-222-an-index-on-a-wrapped-jobject-is-one-more-of-its-keys-4501).)
+Deleting one still returns `false` (a `TypeError` in strict mode), and
+the collection does not change. Every other property follows the ordinary `delete` rules: removed if it is
+configurable, refused if it is not. Extensibility does not matter, so `Object.preventExtensions` no longer stops
+a configurable property from being deleted. A plain wrapped object, and a writable collection under `AllowWrite`,
+already behaved this way.
+
+`Object.freeze` and `Object.seal` do stop it: they make the property non-configurable, because the wrapper lists it
+among its own keys. That holds for a property the script created
+([§4.223](#4-223-a-wrapped-clr-object-lists-the-properties-the-script-defined-on-it-4503)), and for something the
+wrapper projects itself, such as the `Symbol.iterator` in the example above, the `length` forwarder or
+`Symbol.dispose`
+([§4.243](#4-243-a-wrapped-clr-object-lists-a-projection-once-the-script-redefines-it-or-the-object-stops-being-extensible-4528)).
+
+The same rules apply to what the wrapper itself puts on a collection. `delete list.Contains` and
+`delete list.length` now return `true`. The method is back on the next read. So is the count for a collection
+that implements `ICollection`; on any other collection, `length` then reads `Array.prototype.length`. A
+reflected property such as `Count` is non-configurable, so deleting it still returns `false`. There is no
+switch back.
+
+### 4.217 `Promise.all`, `Promise.allSettled` and other built-ins refuse an array past `MaxArraySize` ([#4493](https://github.com/sebastienros/jint/issues/4493))
+
+`Options.Constraints.MaxArraySize` bounds every array a script can build from a count, and ends the run with
+`MemoryLimitExceededException` past it. Several built-ins copied a finished list into their result array through
+`ArrayConstructor.ConstructFast` and skipped that check, so a script could be handed an array larger than the host
+allowed. With `MaxArraySize = 10_000`, a generator yielding 10,001 resolved promises passed to `Promise.all` used
+to resolve with a 10,001-element array:
+
+```js
+function* elements(n) { for (let i = 0; i < n; i++) yield Promise.resolve(i); }
+Promise.all(elements(10001));
+// earlier previews: resolves with an array of 10,001 elements
+// 5.x:              MemoryLimitExceededException out of Evaluate / Execute
+```
+
+`ConstructFast` now makes the same check and throws the same exception, with the same message, as `Array(n)` does.
+The built-ins that reach it are `Promise.all` and `Promise.allSettled`, `Iterator.prototype.chunks` and `windows`
+for a chunk or window larger than the limit, `Object.getOwnPropertyNames` and `Object.getOwnPropertySymbols` for an
+object with more keys than the limit, a call made with more arguments than the limit through a `Proxy` `apply` or
+`construct` trap, and the web APIs that hand a list to script: `FormData.getAll`, `performance.getEntries` and its
+siblings, the `ports` of a `MessageEvent`, and the lists the `Jint.Browser` package builds the same way (observer
+records, animations, cookies, navigation entries, client rects). The exception is thrown out of the call that builds
+the array. For `Promise.all` and `Promise.allSettled` that is the resolve function of the last element to settle, so
+it comes out of `Evaluate`, `Execute` or whatever else drains the event loop. `Promise.any`'s `errors` array was
+already bounded the same way, and still is.
+
+**What could break:** a host that set a finite `MaxArraySize`, or runs `Options.ForUntrustedCode`, and relied on one
+of these returning a larger array. A host with no `MaxArraySize` (`uint.MaxValue`, the default) is unchanged. A host
+calling the public `ArrayConstructor.ConstructFast(JsValue[])` with more elements than the limit now gets the exception
+instead of the array. An array of exactly `MaxArraySize` elements is still allowed. There is no switch back: a host
+that must hand script a larger array raises `MaxArraySize`, or builds the array with `new JsArray(engine, items)`,
+which takes the host's array as it is.
+
+### 4.218 `for await` throws when a step settles to something other than an object ([#4489](https://github.com/sebastienros/jint/issues/4489))
+
+A `for await` loop awaits what `next` answers, and fails with a `TypeError` when that settles to something other
+than an object. Before, Jint called `next` again instead, for as long as the step went on settling to a primitive,
+so the run never finished:
+
+```js
+const iterator = { next() { return Promise.resolve(5); } };   // or `return 5;`, `undefined`, `null`, a symbol
+for await (const x of { [Symbol.asyncIterator]() { return iterator; } }) { }
+// 4.x / earlier 5.0: calls next() without end    5.x: TypeError: Iterator result 5 is not an object
+```
+
+This happened on the first step and on any step after one that gave a value, in an async function, in an async
+generator and in a module's top-level `for await`. Each step was a promise job that the entry's own drain went on
+running, so `LimitStatements`, `LimitExecutionTime`, `LimitMemory`, `ObserveCancellation` and an `*Async` entry's
+token ended the run with their own exception. Nothing else did: a default engine spun at a flat working set, and
+neither `MaxRecursionDepth` nor `PromiseTimeout` ever fired.
+
+The loop now throws at the step that settled to something other than an object, without calling `next` again,
+and the iterator is not closed: its `return` is not called, as for a `next` that throws. A sync iterable reaching
+`for await` through its `Symbol.iterator` already failed this way. There is no switch back.
+
+### 4.219 An async generator keeps its place in the statements around a `for await` ([#4504](https://github.com/sebastienros/jint/issues/4504))
+
+Jint resumes a generator by replaying its body. Each statement on the way back in, such as a `for`, `while`,
+`if`, `switch` or `try`, checks whether the generator was suspended inside it. In an async generator, the
+await of each `for await` step did not record where the generator was suspended. So every statement around
+the loop treated the resume as a fresh entry. A `for` ran its init again, went back to its first value, and
+repeated its last round forever. A `while`, `if` or `switch` ran its test again after the body had changed
+what the test reads, so it left the iteration early or took the other branch. A `try` whose `catch` or
+`finally` held the loop ran its block again. The program from the issue:
+
+```js
+async function* g() {
+    for (let round = 0; round < 2; round++) {
+        log.push('round ' + round);
+        for await (const x of [1]) { }
+    }
+}
+// 4.17.x / earlier previews: round 0, round 1, round 1, round 1, ... and the generator never finishes
+// 5.x:                       round 0, round 1, as Node reports
+```
+
+Async functions and sync generators already behaved correctly and are unchanged. Nothing bounded the runaway
+on a default engine. With `LimitStatements`, `LimitExecutionTime`, `LimitMemory` or cancellation configured,
+the run used to end with that constraint's exception; it now completes. There is no switch back.
+
+### 4.220 A web API that fails to convert an element of a sequence closes the iterator ([#4431](https://github.com/sebastienros/jint/issues/4431))
+
+When a web API converts an iterable argument to a sequence and an element fails to convert, it now calls the
+iterator's `return` once before the error propagates, so a generator's `finally` runs. A `next` that throws, and a
+sequence that runs out, still call nothing. Most conversions already worked this way. These did not:
+
+```js
+let closed = false;
+function* parts() { try { yield 'a'; yield Symbol(); } finally { closed = true; } }
+try { new Blob(parts()); } catch { }   // TypeError: a Symbol is not a BlobPart
+closed
+// earlier previews: false    5.x: true
+```
+
+- `new Blob` and `new File`'s parts.
+- The sequence form of the `Headers` constructor's argument, which `new Request`, `new Response` and `fetch` share for
+  their `headers`, and the sequence form of `new URLSearchParams`. When an element of a header or pair fails to
+  convert, that pair's iterator is closed and then the outer one. The outer one is also closed when a header or pair
+  is not iterable, or when its own `next` throws.
+- In `Jint.Browser`: the `DOMMatrix` and `DOMMatrixReadOnly` constructors, `getHighEntropyValues`'s hints, a
+  `Notification`'s `vibrate`, `getHTML`'s `shadowRoots`, the lists in a `Sanitizer` configuration, and a keyframes
+  argument (`new KeyframeEffect`, `animate`, `setKeyframes`).
+
+Four conversions closed when they should not have: `IDBDatabase.prototype.transaction`'s store names, the key path of
+`createObjectStore` and `createIndex`, and in `Jint.Browser` `setLineDash` and `roundRect`'s radii. They called
+`return` after `next` had thrown, and no longer do.
+
+`Headers` and `URLSearchParams` also convert their whole sequence before they check it, as WebIDL orders it. Every
+pair is read to its end and every element converted, and only then is a pair refused for not having two items, or a
+header for its name or value. That refusal calls no `return`, since both iterators are done by then. Before,
+`Headers` stopped a pair at its third element and closed both iterators, and both constructors refused a pair as soon
+as they reached it, so the elements after it were never read. A pair that fails to convert after a refused one now
+throws its own error, not the refusal's `TypeError`.
+
+WebIDL's text has no close ([whatwg/webidl#895](https://github.com/whatwg/webidl/issues/895)); Jint follows
+[whatwg/webidl#1662](https://github.com/whatwg/webidl/pull/1662), which proposes one, as Safari already behaves. There
+is no switch back.
+
+### 4.221 Argument lists built from a spread or an array-like refuse more elements than `MaxArraySize` ([#4505](https://github.com/sebastienros/jint/issues/4505))
+
+`Options.Constraints.MaxArraySize` bounds every array a script can build from a count (§4.217). An argument list was
+not bounded. A spread, or an array-like handed to `apply`, could build a list of any length, and the rest parameter
+and the `arguments` object made from it were just as long. With `MaxArraySize = 10_000`:
+
+```js
+const a = Array.from({ length: 10000 }, (_, i) => i);
+function f(...r) { return r.length; }
+f(...a, ...a);                          // earlier previews: 20000
+                                        // 5.x:              MemoryLimitExceededException
+f.apply(null, { length: 50_000_000 });  // earlier previews: allocates a 50,000,000-element list, then calls
+                                        // 5.x:              MemoryLimitExceededException, before allocating
+```
+
+These lists are now held to the limit, and refused with the same exception and message as `Array(n)`:
+
+- **A spread in a call, `new` or `super`:** the whole list counts, including the arguments written beside the
+  spreads. An array's spread is refused before it is copied. An iterator's is refused at the element that would take
+  the list past the limit, and the iterator is closed there instead of being stepped to its end.
+- **An array literal with a spread**, `[...a, ...b]`, which builds its elements the same way.
+- **`Function.prototype.apply`, `Reflect.apply` and `Reflect.construct`:** the list made from an array-like is
+  refused when its `length` is read, before the list is allocated and before any element is read. A script `Proxy`
+  `ownKeys` trap's result is read the same way. A host `ProxyHandler`'s `OwnKeys` list is not counted: the host has
+  already built it.
+- **A bound function:** the list made from its bound arguments and the call's own, which a chain of `bind` calls
+  adds up.
+- **The web APIs that list what script stored:**
+  - `Headers.prototype.getSetCookie` and `URLSearchParams.prototype.getAll`;
+  - `caches.keys()`, and `keys()` / `matchAll()` on a `Cache`;
+  - `indexedDB.databases()`, and `getAll` / `getAllKeys` on an object store or an index;
+  - an array key, and an object store's or index's array `keyPath`;
+  - in the `Jint.Browser` package, a canvas context's `getLineDash()` and the lists in a `Sanitizer`'s `get()`.
+
+  An array key or a key path is as long as the array the writing engine was given. Several engines can share an
+  origin's store (the `Jint.Browser` package does), so the limit that applies is the reading engine's.
+
+The exception comes out of the call that builds the list. `indexedDB.databases()`, `getAll` and `getAllKeys` build
+theirs in a task, so for them it comes out of `Evaluate`, `Execute` or whatever else runs the event loop.
+
+A list written out in the source is not counted: `f(1, 2, 3)` and `[1, 2, 3]` are no longer than the script, and a
+call without a spread pays nothing for the bound. A host passing its own argument array (`engine.Invoke`,
+`JsValue.Call`) is not checked either, except where a bound function adds its bound arguments to it.
+
+**What could break:**
+
+- **A finite limit:** a host that set a finite `MaxArraySize`, or runs `Options.ForUntrustedCode` (whose limit is
+  10,000), and a script that spreads or applies more elements than that. The arguments beside a spread count, so
+  under a limit of 10,000, `console.log('values', ...a)` is refused for a 10,000-element `a`.
+- **A script `Proxy`'s `ownKeys` trap** returning an array-like longer than the limit now throws
+  `MemoryLimitExceededException`. Before, it threw a `TypeError` for an element that is not a key, or went on.
+
+A host with no `MaxArraySize` (`uint.MaxValue`, the default) is unchanged, and a list of exactly `MaxArraySize`
+elements is still allowed. There is no switch back.
+
+### 4.222 An index on a wrapped `JObject` is one more of its keys ([#4501](https://github.com/sebastienros/jint/issues/4501))
+
+Newtonsoft's `JObject` is a string-keyed dictionary and also an `IList<JToken>`, and its list holds `JProperty`
+nodes, not values. Jint wrapped it as a view of that list, so a number key read the list while every key
+enumeration listed the dictionary's keys. Writes and deletes reached the list too, and the `JObject` threw:
+
+```js
+// host: engine.SetValue("jobj", JObject.Parse("{ \"a\": 1 }"));
+jobj[0]                                   // earlier previews: the "a": 1 JProperty      5.x: undefined
+0 in jobj                                 // earlier previews: true                      5.x: false
+Object.getOwnPropertyDescriptor(jobj, 0)  // earlier previews: a getter returning it     5.x: undefined
+delete jobj[0]                            // AllowWrite: ArgumentException out of Evaluate   5.x: true
+jobj[0] = 5                               // AllowWrite: ArgumentException out of Evaluate   5.x: adds the key "0"
+Array.prototype.slice.call(jobj)          // InvalidOperationException out of Evaluate       5.x: []
+```
+
+A string such as `jobj["0"]` that the object did not hold reached the list the same way. Now `0` and `"0"` are one
+key, read, tested, written and deleted through the dictionary like any other, so `jobj[0]` reads a `"0"` key when
+the object has one. `OrderedDictionary<string, TValue>` (.NET 9 and later) has the same shape, and so does
+System.Text.Json's `JsonObject` from System.Text.Json 9 on: the version .NET 9 and later ship, and the package on any
+target framework, .NET Framework and .NET 8 included. Their lists hold `KeyValuePair` entries, and they change the
+same way. So a `JsonObject` now behaves as it did with System.Text.Json 8 and earlier, which is what a .NET 8
+application that references no newer package still runs. Such an object is wrapped the way a
+`Dictionary<string, TValue>` is, which changes three more things:
+
+- its prototype is `Object.prototype` rather than `Array.prototype`, so `jobj.length` is `undefined` unless the
+  object has a `length` key, and `jobj.forEach` and the other array methods are gone. They used to run over the
+  `JProperty` nodes; use `Object.entries(jobj)`, `for…in` or `for…of` (which yields `[key, value]` pairs) instead;
+- under `AllowWrite`, `jobj.length = 0` writes the key `length`. It used to remove every property;
+- under `AllowWrite`, `Object.preventExtensions(jobj)` no longer stops `delete jobj.a`, as it does not for a plain
+  dictionary. `Object.freeze` and `Object.seal` still do, and with `AllowWrite` off every key is still refused.
+  This is the one place [§4.216](#4-216-a-wrapped-clr-collection-deletes-a-configurable-property-the-script-defined-on-it-4457)
+  no longer describes a `JObject`.
+
+**What could break:** script that read a `JObject`'s `JProperty` nodes by position or through `Array.prototype`
+methods, script that relied on its `Array.prototype`, and a host `catch` written for the CLR exceptions above.
+A `JArray` is unchanged. So is a host type that is a dictionary and a list of its own values and declares an
+integer indexer itself; one whose list is reachable only through the interface, as `JObject`'s is, now behaves like
+`JObject`. There is no switch back. A host that needs the entries by position can hand script
+`jobj.Properties().ToList()`.
+
+### 4.223 A wrapped CLR object lists the properties the script defined on it ([#4503](https://github.com/sebastienros/jint/issues/4503))
+
+A wrapped CLR object listed only its target's keys: the members of a plain object, the positions of a list or
+array, the entries of a dictionary. A property the script defined on the wrapper itself, string or symbol, was
+never listed, so everything that reads an object's own keys missed it:
+
+```js
+// host: engine.SetValue("host", new List<int> { 1, 2 });   // or any other wrapped object
+Object.defineProperty(host, 'tag', { value: 1, enumerable: true, configurable: true, writable: true });
+Reflect.ownKeys(host)        // earlier previews: ['0', '1']                  5.x: ['0', '1', 'tag']
+Object.freeze(host);
+delete host.tag              // earlier previews: true, and isFrozen was true  5.x: false
+```
+
+The script's keys now follow the target's: `Reflect.ownKeys`, `Object.getOwnPropertyNames` and
+`getOwnPropertySymbols`, `Object.keys` / `values` / `entries`, `Object.assign`, spread, `for..in`,
+`JSON.stringify` and `ObjectInstance.GetOwnProperties` on the host side all see them. `Object.freeze` and
+`Object.seal` make them non-configurable, so `delete` refuses them afterwards and `Object.isFrozen` /
+`isSealed` stop answering `true` while one is still configurable. A symbol a script assigns (`host[sym] = 1`) is
+created only where `Options.Interop.AllowWrite` allows it, as before, and is listed when it is.
+
+The order is the one an ordinary object has: integer indices ascending, then strings in creation order, then
+symbols in creation order, with the target's keys counted as the oldest. The target's own keys are never
+reordered. A view lists its positions first and never gains an index of the script's: its positions are its
+elements, and it refuses to define any other index. A plain wrapper's member names are never indices, so a
+script's index such as `'0'` comes ahead of them. A dictionary keeps the order it enumerates its own keys in,
+numeric ones included, exactly as before; the script's indices join a leading run of ascending numeric keys,
+and lead the list when there is none.
+
+No key is listed twice. A CLR member, element or entry the script redefines is still the target's and stays where
+the target lists it, which on an extensible view means not at all for a member such as `Contains` (a non-extensible
+view lists its members,
+[§4.249](#4-249-a-wrapped-clr-object-s-member-deleted-once-it-is-non-extensible-stays-deleted-and-a-non-extensible-view-or-dictionary-lists-its-members-4682)). A key the script defined
+that a dictionary later gains as an entry is listed once, in the dictionary's place. `for..of` over a dictionary
+still yields only its entries.
+
+A reflected member the target does not report, such as `ToString`, is not listed, as before. Neither is what the
+wrapper projects itself, the `length` forwarder, `Symbol.iterator`, `Symbol.dispose` and `Symbol.asyncDispose`, while
+the script has not redefined it and the wrapper is extensible. (A plain wrapper does list a public `toJSON` method,
+once, because its target reports its methods by name.) A projection the script redefines, and every projection of
+a non-extensible wrapper, is listed
+([§4.243](#4-243-a-wrapped-clr-object-lists-a-projection-once-the-script-redefines-it-or-the-object-stops-being-extensible-4528)).
+
+What happens when the script deletes a projection and then defines a property of that name depends on whether the
+wrapper rebuilds the projection:
+- **It does not rebuild:** `Symbol.dispose`, `Symbol.asyncDispose`, and the `length` forwarder of a collection with
+  no `Length` member (a `List<T>`, whose count is `Count`). The new property is the script's own: it is listed, and
+  `Object.freeze` reaches it.
+- **It rebuilds on the next read**, and the define is that read: `Symbol.iterator` is materialized again, and
+  `toJSON`, a reflected member such as `ToString`, and `length` on an array resolve from the CLR type again. So the
+  define redefines what the wrapper rebuilt. A projection is then listed, as any redefined projection is; a
+  reflected member is listed only where it was before.
+
+Properties a host stores with `DefineOwnPropertyUnchecked`, which bypasses `[[DefineOwnProperty]]`, are not listed
+either, whether or not the script has defined properties of its own.
+
+**What could break:** `JSON.stringify`, `Object.keys`, `Object.assign`, spread and `for..in` over a wrapped object
+or dictionary now include an enumerable property the script defined on it, and `Object.getOwnPropertyNames` and
+`Reflect.ownKeys` include a non-enumerable one too. A script that relied on the first group skipping it defines it
+non-enumerable; one that relied on `Reflect.ownKeys` skipping it keeps it on an object of its own. There is no
+switch back.
+
+### 4.224 `yield*` in an async generator awaits the delegate's `return` before `throw()` fails ([#4498](https://github.com/sebastienros/jint/issues/4498))
+
+An async generator suspended in `yield*` and resumed with `throw()` closes a delegate that has no `throw` method, and
+then throws a `TypeError`. The close now awaits what the delegate's `return` answered, as a `for await` that leaves
+its loop early already did. In 4.x and earlier 5.0 builds Jint called `return` and threw the `TypeError` at once:
+
+```js
+const it = { next() { return { value: 1, done: false }; }, return() { return Promise.reject('R'); } };
+const g = (async function* () { yield* { [Symbol.asyncIterator]() { return it; } }; })();
+await g.next();
+await g.throw('T');
+// 4.x / earlier 5.0: rejects with TypeError    5.x: rejects with 'R'
+```
+
+What the `yield*` throws now depends on how that answer settles. A rejection is thrown as it is, and so is an error
+from reading the promise's `constructor`. An answer that settles to something other than an object throws a
+`TypeError` for that. Only an object lets the close complete, and then the `TypeError` for the missing `throw`
+follows. A thenable's `then` is called, where it used to be ignored. Except for an error from `constructor`, which is
+thrown inside the call, the error reaches a `catch` around the `yield*` one microtask after the `throw()` call (two for
+a thenable), as in V8, where it used to arrive inside the call. A `next()` made meanwhile waits for it.
+
+A wrapped CLR collection's iterator returned from a script's `Symbol.asyncIterator` is disposed once that answer has
+settled, not when `return` is called. A delegate with no `return` still throws the `TypeError` at once, and a
+generator's `yield*` is unchanged: its close awaits nothing. There is no switch back.
+
+### 4.225 `Jint.Browser` iterates `attributeFilter` and `threshold`, and refuses a string where it wants a sequence ([#4492](https://github.com/sebastienros/jint/issues/4492))
+
+`MutationObserver.prototype.observe`'s `attributeFilter` and the `IntersectionObserver` constructor's `threshold` are
+now converted the way WebIDL converts a sequence: through `Symbol.iterator`, read once. They used to read `length` and
+the indices, so an iterable that is not an array converted to nothing, and an object with a `length` passed as one:
+
+```js
+observer.observe(element, { attributeFilter: new Set(['a']) });
+// earlier previews: an empty filter, so no attribute is recorded    5.x: records `a`
+new IntersectionObserver(callback, { threshold: new Set([0.5]) }).thresholds
+// earlier previews: [0]    5.x: [0.5]
+new IntersectionObserver(callback, { threshold: { valueOf() { return 0.5; } } }).thresholds
+// earlier previews: [0]    5.x: [0.5]
+```
+
+- An `attributeFilter` that is not iterable is now a `TypeError`, and that includes an array-like object
+  (`{ length: 1, 0: 'a' }` used to be `['a']`). So is `attributeFilter: null`, which used to count as no filter. WebIDL
+  makes any value that is not an object a `TypeError`, and Chromium throws too. Leave the member out, or pass
+  `undefined`, for no filter.
+- `threshold` takes a number or a sequence of numbers. An object with no `Symbol.iterator` is now converted to a
+  number, so an array-like object is `NaN`. A threshold that is `NaN` or infinite, alone or in a sequence, is now a
+  `TypeError`, as WebIDL's `double` requires. It used to be a `RangeError`. A finite threshold outside 0 to 1 is still a
+  `RangeError`. The whole options object is converted before `rootMargin` is parsed, so a `threshold` iterator runs, and
+  a non-finite threshold throws its `TypeError`, before a malformed `rootMargin` throws its `SyntaxError`.
+
+These conversions iterated a string by code point instead of refusing it: `observedAttributes` and `disabledFeatures`
+in `customElements.define`, a `TouchEvent`'s `touches`, `targetTouches` and `changedTouches`, a `FontFaceSetLoadEvent`'s
+`fontfaces`, and the ARIA element arrays such as `ariaControlsElements`. A string is now a `TypeError`. Before, an
+empty string was an empty list, and a non-empty one observed one attribute per character:
+
+```js
+customElements.define('x-a', class extends HTMLElement {
+    static get observedAttributes() { return 'abc'; }
+    attributeChangedCallback() { }
+});
+// earlier previews: defined, observing `a`, `b` and `c`    5.x: TypeError, and nothing is defined
+```
+
+Every answer above is what Chromium gives (Microsoft Edge 156). The messages for a value that is not a sequence, an
+object with no `Symbol.iterator` and a non-finite threshold are Chromium's too. One behavioural difference remains, the close rule
+in §4.220: when an element of `attributeFilter` or `threshold` fails to convert, Jint calls the iterator's `return`,
+which Chromium does not. There is no switch back.
+
+### 4.226 The async iterator helpers await what the source's `return` answers when they close it ([#4500](https://github.com/sebastienros/jint/issues/4500))
+
+When `take` reaches its limit, or `some`, `every` or `find` finishes early, the helper closes the source iterator
+and waits for what its `return` answers before it settles. If `return` throws, the promise it answers rejects, or that
+promise settles to something other than an object, the helper rejects with that error. A `TypeError` is used for a
+non-object answer. Before, Jint called `return`, ignored whatever happened, and resolved at once. The sync
+`Iterator.prototype` helpers already behaved this way:
+
+```js
+const source = { next() { return Promise.resolve({ value: 1, done: false }); }, return() { throw new RangeError('r'); } };
+await AsyncIterator.prototype.take.call(source, 0).next();
+// 4.x / earlier 5.0: { value: undefined, done: true }    5.x: rejects with the RangeError
+await AsyncIterator.prototype.some.call(source, () => true);
+// 4.x / earlier 5.0: true                                5.x: rejects with the RangeError
+// the same for return() { return Promise.reject(new RangeError('r')); }, and for return() { return 5; } (a TypeError)
+```
+
+A mapper, predicate or reducer that throws or rejects still makes the helper, or the consuming method, reject with
+that error, whatever `return` does. It now rejects only once what `return` answered has settled. If `return` answers
+a thenable, its `then` is now called. A helper's `return()` now also rejects with a `TypeError` when the source's
+`return` answers something that is not an object.
+
+`flatMap`'s `return()`, called while an inner iterator is open, closes that inner iterator first and waits for it.
+Only then does it close the source. If the inner iterator's `return` throws, rejects or answers something other than
+an object, the source is still closed, and `return()` rejects with the inner error. This follows
+[tc39/proposal-async-iterator-helpers#30](https://github.com/tc39/proposal-async-iterator-helpers/issues/30), which
+is the order a nested `for await` closes in. It replaces the stale proposal text, which [§4.215](#4-215-asynciterator-prototype-flatmap-awaits-a-sync-iterable-s-values-asynciterator-from-takes-a-string-and-a-failed-step-leaves-the-source-open-4439)
+left open. Before, the inner iterator was closed synchronously and `return()` resolved. Also, a `flatMap` whose inner
+step failed because the promise it answered has a throwing `constructor` no longer calls that inner iterator's
+`return` from a later `return()`.
+
+A `return()` that comes in while one of a helper's steps is still in flight now completes the helper for good. The
+step still answers its value, and a later `next()` answers `{ done: true }`. Before, the step put the helper back in
+its suspended state, so that `next()` called the closed source's `next` again.
+
+The source is now closed through the same steps a `for await` loop uses. **What could break:**
+
+- A host that hands a wrapped CLR collection's iterator straight to one of these helpers sees its enumerator disposed
+  once `return`'s answer has settled, instead of when `return` is called. A helper's `return()` now disposes it too,
+  which it did not do before.
+- A host `Dispose` that throws now propagates, as it does when a `for … of` loop is left by `break`. That includes a
+  source with no `return` at all, when `take` reaches its limit or `some`, `every` or `find` stops early. Before, it was
+  swallowed.
+- Under `CatchClrExceptions`, that exception rejects the promise the helper or method answered, with the converted
+  error. So does one from the enumerator's `MoveNext`. Before, a step taken inside a promise reaction left the promise
+  pending. A step taken directly by a `next()` call let the exception reach the host unconverted.
+- A constraint that trips inside the source's `return` while a callback's error is closing it now ends the run.
+  Before, it was swallowed.
+
+There is no switch back.
+
+### 4.227 The `SuppressedError` that disposal builds has no own `message`, and belongs to the realm of the code disposing ([#4494](https://github.com/sebastienros/jint/issues/4494))
+
+When a dispose method throws over an earlier throw, `using`, `await using`, `DisposableStack.prototype.dispose` and
+`AsyncDisposableStack.prototype.disposeAsync` throw a `SuppressedError` with `error` and `suppressed` and nothing
+else, as [DisposeResources](https://tc39.es/ecma262/#sec-disposeresources) says. It used to carry an own `message`
+of `""`, which only the constructor defines:
+
+```js
+let e;
+try { using a = { [Symbol.dispose]() { throw 1; } }; throw 2; } catch (x) { e = x; }
+Object.hasOwn(e, 'message')   // 4.x / earlier previews: true    5.x: false
+Object.getOwnPropertyNames(e) // 4.x / earlier previews: ['message', 'error', 'suppressed']    5.x: ['error', 'suppressed']
+e.message                     // '' in both: it inherits `SuppressedError.prototype.message`
+```
+
+`e.message`, `String(e)` and `JavaScriptException.Message` read the same as before; only code that lists or
+copies an error's own properties sees the difference. `new SuppressedError(error, suppressed, "")` still defines
+its own `message`. Node gives the error a message of its own wording, which the specification does not.
+
+The error is also built in the realm of the code that is disposing. In a second realm (a `ShadowRealm`, or a child frame's window in `Jint.Browser`)
+it used to belong to whichever realm was running when the dispose settled, so an `await using` in a function of
+another realm resumed from a job, an async generator's `await using`, and a generator's `using` whose body had been
+left gave a main-realm `SuppressedError`, and a stack's `dispose` called another realm's built-in gave the caller's.
+Those now answer `instanceof` with the realm of the function, generator or built-in. There is no switch back.
+
+### 4.228 A built-in iterator's `next` steps only an iterator of its own kind ([#4451](https://github.com/sebastienros/jint/issues/4451))
+
+Each built-in iterator prototype's `next` now throws a `TypeError` when its receiver is an iterator of another kind.
+That covers the iterators of arrays, `Map`, `Set`, strings, `matchAll` and `Intl.Segmenter` segments, and those of
+`Headers`, `FormData` and `URLSearchParams`. In 4.16 and earlier 5.0 builds any built-in iterator was accepted and
+stepped:
+
+```js
+const arrayNext = Object.getPrototypeOf([].values()).next;
+arrayNext.call(new Map([[1, 2]]).entries())
+// 4.16.x / earlier 5.0: { value: [1, 2], done: false }    5.x: TypeError
+```
+
+The array iterator's `next` still steps the iterators of typed arrays, array-likes and wrapped CLR collections, which
+inherit its prototype. The same kind's `next` from another realm is accepted too.
+
+Loops follow the same rule. An iterator moved onto another kind's prototype, or a kind's prototype given another
+kind's `next`, now throws at the first step of a `for…of`, a spread, `Array.from`, a destructuring, `yield*` or a
+`for await`. Before, it iterated as if nothing had changed:
+
+```js
+const it = new Set([1, 2]).values();
+Object.setPrototypeOf(it, Object.getPrototypeOf([].values()));
+[...it]
+// 4.16.x / earlier 5.0: [1, 2]    5.x: TypeError
+```
+
+A host or script that borrowed one kind's `next` to step another kind's iterator must call that iterator's own `next`.
+There is no switch back.
+
+### 4.229 `new Notification` converts each entry of `actions` as a `NotificationAction` ([#4516](https://github.com/sebastienros/jint/issues/4516))
+
+`Jint.Browser` used to count the entries of `actions` and convert none of them. Each entry is now converted as a
+`NotificationAction` dictionary, with the members Chromium's IDL gives it: `action` and `title` are required
+`DOMString`s, `icon` is an optional `USVString`, `placeholder` an optional `DOMString?` and `type` a
+`NotificationActionType` (`"button"` or `"text"`, `"button"` when absent). They are read in lexicographic order
+(`action`, `icon`, `placeholder`, `title`, `type`), each converted as it is read, so a getter runs once per entry:
+
+```js
+try { new Notification('t', { actions: [{ action: 'open' }] }); } catch (e) { e.message; }
+// earlier previews: "Actions are only supported for persistent notifications ..."
+// 5.x: "Failed to read the 'actions' property from 'NotificationOptions': Failed to read the 'title' property from 'NotificationAction': Required member is undefined."
+```
+
+- An entry that is not an object, or that lacks `action` or `title`, is a `TypeError` naming the member, as in Chromium.
+  It was a `TypeError` before as well, since a non-persistent notification refuses any non-empty list, but never for
+  this reason. That refusal still follows the conversion, so a list that converts keeps throwing it.
+- A `type` that is neither `"button"` nor `"text"` is a `TypeError` naming the member and the enumeration, as in Chromium.
+  It is read last, so an entry missing `title` fails before its `type` is read.
+- A member whose conversion throws now propagates what it threw: a `Symbol`, or a `toString` that throws. Chromium
+  prefixes a `Symbol`'s message with the member it was reading; Jint's is the bare `TypeError`.
+- A failing entry stops the options conversion where it is. `actions` is the first member WebIDL reads, so `body`,
+  `data` and the rest are no longer read, and the entries after the failing one are no longer taken from the iterator.
+- A failing entry calls the iterator's `return` once before the error propagates, as in §4.220, which Chromium does
+  not. A `next` that throws, and a list that runs out, still call nothing.
+- A value that is not a sequence has Chromium's messages: "The provided value cannot be converted to a sequence."
+  for a value that is not an object, and "The object must have a callable @@iterator property." for one with no
+  `Symbol.iterator`.
+
+The answers are Chromium's (Microsoft Edge 156), including which members it reads. The standard's `NotificationAction`
+has a `navigate` member that Chromium does not read, and neither does Jint, so a getter on it never runs. Nothing of an
+action is stored: a non-persistent notification refuses a non-empty list, and `actions` reads back as an empty frozen
+array. There is no switch back.
+
+### 4.230 A wrapped dictionary keeps a name it cannot hold as a key on the wrapper, and a read-only one refuses a write ([#4518](https://github.com/sebastienros/jint/issues/4518))
+
+Under `Options.Interop.AllowWrite`, assigning a name to a wrapped dictionary whose key type is not `string` let the
+dictionary's own exception out of `Evaluate` when the name did not convert to that key type: an `ArgumentException`
+from a `Dictionary<int, string>`, a `NotSupportedException` from a `ReadOnlyDictionary<int, string>`. Script could not
+catch it. The name reached the dictionary through the non-generic `IDictionary` indexer every base class library
+dictionary implements, which refuses a key of the wrong type. Now the name is a property of the wrapper, as a name
+with no CLR member is on any wrapped object, and as it already was on a dictionary that implements only the generic
+`IDictionary<TKey, TValue>`:
+
+```js
+// host: engine.SetValue("d", new Dictionary<int, string> { [1] = "a" });   AllowWrite = true
+d.expando = 2;
+d.expando
+// earlier previews: ArgumentException out of Evaluate    5.x: 2, and the dictionary still holds one entry
+```
+
+- It is an ordinary property. `in`, `hasOwnProperty`, `Object.getOwnPropertyDescriptor` and `delete` see it,
+  `Object.preventExtensions` stops it being added, and the host's dictionary never holds it.
+  `Options.Interop.ThrowOnUnresolvedMember` raises nothing for it, as it raises nothing when script reads the same
+  name.
+- It is listed like any property the script creates on a wrapper
+  ([§4.223](#4-223-a-wrapped-clr-object-lists-the-properties-the-script-defined-on-it-4503)): `Object.keys`,
+  `for..in`, `Reflect.ownKeys`, `Object.entries`, spread and `JSON.stringify` yield it after the dictionary's entries,
+  in creation order, a symbol last, and `delete` forgets it. An array index the key type cannot hold, such as
+  `'3000000000'` for an `int` key, sorts among the leading indices as on any object. A name the dictionary refused is
+  never listed.
+- A name that is a read-only member of the dictionary, such as `Count`, is refused instead: `false` from
+  `Reflect.set`, and a `TypeError` in strict mode. It used to reach the indexer too.
+- A name that converts to the key type is still an entry: `"5"` and `"-1"` for an `int` key, `"Monday"` for a
+  `DayOfWeek` key, `"2020-01-01"` for a `DateTime` key. A `Guid`-shaped string is not one, because the default
+  converter makes no `Guid` from a string.
+- Without `AllowWrite` nothing changes. The assignment is refused, as every assignment to a string-keyed dictionary
+  is, and `Object.defineProperty` defines the property on the wrapper, as it did before in both modes.
+
+A read-only dictionary now refuses a write or `delete` of an entry under `AllowWrite`, instead of letting its
+`NotSupportedException` out of `Evaluate`, raw or wrapped in a `TargetInvocationException`. That applies to
+`ReadOnlyDictionary`, `ImmutableDictionary`, `ImmutableSortedDictionary`, `FrozenDictionary`, and any
+`IDictionary` or `IDictionary<TKey, TValue>` that throws it. `Reflect.set` and `Reflect.deleteProperty` return
+`false`, an assignment or `delete` in strict mode is a `TypeError`, and the dictionary does not change:
+
+```js
+// host: engine.SetValue("d", new ReadOnlyDictionary<int, string>(new Dictionary<int, string> { [1] = "a" }));
+d[5] = 'b';      // earlier previews: TargetInvocationException out of Evaluate    5.x: refused
+delete d[1]     // earlier previews: TargetInvocationException out of Evaluate    5.x: false
+```
+
+- **Only a dictionary refuses.** A keyed host type that is not one (an indexer and a `ContainsKey`, but no
+  dictionary interface) has no read-only contract, so its setter's `NotSupportedException` still reaches the host
+  unwrapped, as before, whichever way the script writes.
+- **The host's exception handler is no longer asked about it.** The exception from a string-named write, such
+  as `d.k = 'z'` through a dictionary's indexer whose setter throws, reached `Options.Interop.ExceptionHandler`. Under
+  `CatchClrExceptions` (or a handler that answers `true`) script saw a catchable `Error`. A refusal is not an
+  error, so sloppy mode now raises nothing and strict mode raises the `TypeError` above. The number-key write
+  and `delete` never reached the handler.
+- **`PlatformNotSupportedException` is not a refusal**, although it derives from `NotSupportedException`. It is
+  one of the exceptions the engine always lets through to the host, and it does so here as before:
+  unwrapped from a string-named write, inside the `TargetInvocationException` from a number-key write or a
+  `delete`.
+- **`IReadOnlyDictionary<TKey, TValue>` alone has no `Remove`.** A `delete` of one of its entries used to answer
+  `true` and leave the entry where it was; it answers `false` now. A property the script defined on such a
+  wrapper is still deleted as on any object.
+- **`ObjectWrapper` overrides `Delete`** for the refusal, and seals its `RemoveOwnProperty` override. Neither
+  can break a host, because `ObjectWrapper`'s constructor is internal and so nothing outside Jint derives from it.
+
+A non-string-keyed `ImmutableDictionary` or
+`ImmutableSortedDictionary` no longer throws `InvalidCastException` when script reads a name it cannot hold as a
+key: the name reads `undefined`, in both modes.
+
+There is no switch back.
+
+### 4.232 An execution constraint that trips inside an iterator's `return` ends the run while a throw is closing the iterator ([#4547](https://github.com/sebastienros/jint/pull/4547))
+
+A loop, a destructuring pattern or a built-in that is left by a throw closes its iterator by calling `return`, and the
+spec has the throw win over anything `return` throws. Jint let it win over everything, including the exception of an
+execution constraint that tripped while `return` ran. So the limit was spent and the script carried on:
+
+```js
+const it = { [Symbol.iterator]() { return { next() { return { done: false }; }, return() { for (;;) {} } }; } };
+try { for (const x of it) throw new Error('body'); } catch (e) { }
+'finished'
+// LimitExecutionTime(300 ms)    earlier builds: 'finished'    5.x: TimeoutException out of Evaluate
+```
+
+Whether the run ended anyway depended on what came after. A time limit or a cancellation is checked every 64
+statements, so a script with fewer than that left finished normally. `MaxRecursionDepth` and `MaxArraySize` fire once,
+and were simply lost. A statement limit fired again on the next statement, but a script whose error escaped handed the
+host that error, a `JavaScriptException`, in place of `StatementsCountOverflowException`. Only a memory limit, which is
+checked again as the entry ends, was never lost outright.
+
+The exception now reaches the host from every close a throw performs: `for`-`of` and `for await` (a sync iterable in a
+`for await`, and a `for (await using …)` whose dispose rejects, included), array destructuring in a declaration, an
+assignment or a parameter list, a generator closed while it is suspended in `yield*`, `Array.from`, `Array.fromAsync`,
+the `Map`, `Set`, `WeakMap` and `WeakSet` constructors, `Object.fromEntries`, `Promise.all`, `allSettled`, `any` and
+`race`, the iterator helpers (the async ones' argument checks included), `Iterator.zip` and `Iterator.zipKeyed`, and
+the web APIs that convert a sequence. The rule is the one a host function's boundary already follows: an exception that
+ends the run is never converted or discarded. That is the whole of this list:
+
+- the bounds: `StatementsCountOverflowException`, `MemoryLimitExceededException` (`LimitMemory` and `MaxArraySize`),
+  `ExecutionCanceledException`, `RecursionDepthOverflowException`, `RegexMatchTimeoutException`, and the
+  `TimeoutException` and `OperationCanceledException` that Jint itself raises;
+- the limits on what a run builds: `ParsingLimitException`, `ResultLimitExceededException` and
+  `ModuleGraphLimitException`;
+- any `PlatformNotSupportedException` or `OutOfMemoryException`.
+
+What a script can catch is still discarded, as the spec says: a `throw` in `return`, and the `RangeError` of
+`StackOverflowGuard`. So is any other host exception from a CLR `return` or `Dispose`, a host's own `TimeoutException`
+included: only one Jint raised counts as the time limit.
+
+Three closes on the same paths changed with it, all visible to script. `Iterator.zip` with `mode: 'longest'` and a
+`padding` that is not iterable (no `Symbol.iterator`, or one answering a primitive) called each collected iterator's
+`return` twice, and now calls it once, in reverse order. A zip whose step failed closes its other members while it is
+still executing, so a member's `return` that calls the zip's own `return()` or `next()` now gets a `TypeError`, as the
+spec's GeneratorValidate requires. It used to be answered `done`, and a member could have its `return` called twice.
+And a generator resumed with `return()` at a `yield` that is a `for`-`of` loop's whole body
+(`for (let x of it) yield x;`), whose iterator's `return` then throws, left the loop's bindings in scope for the
+`catch` around the loop. The spec leaves the loop's scope before it closes the iterator, and so does Jint now.
+
+**What could break:** apart from those three, nothing a script can observe, except that it no longer completes. A host
+whose scripts kept running past a bound because the bound tripped inside a `return` now gets the bound's exception
+instead. There is no switch back: a constraint a `return` could hide bounded nothing.
+
+### 4.233 An elision in an array pattern steps the iterator without reading `value` ([#4556](https://github.com/sebastienros/jint/pull/4556))
+
+An elision (`[, a]`, `[a, , b]`, `[,]`) skips one step of the iterator, and the spec performs IteratorStep for it, which
+calls `next` and reads `done` and nothing else. Jint stepped it the way it steps an element that binds, and read the
+step result's `value` as well. A getter on `value` therefore ran once for each hole, and one that threw failed a pattern
+that bound nothing from that step:
+
+```js
+const log = [];
+const it = {
+  [Symbol.iterator]() { return this; },
+  next() { return { done: false, get value() { log.push('value'); return 1; } }; },
+  return() { return {}; }
+};
+const [, a] = it;
+log.length
+// 4.16.x / earlier 5.0: 2    5.x: 1
+```
+
+The rule holds wherever an array pattern is evaluated: a declaration, an assignment, a parameter list, a `for`-`of` head,
+a `catch` parameter, and a pattern with an `await` or a `yield` in it. An element that binds still reads `value`, and a
+hole the iterator has already finished at does not step it at all, as before. An array pattern over an unmodified array,
+and over a built-in iterator whose result has no `value` a script could observe, behaves as it did. There is no switch
+back.
+
+### 4.234 `Iterator.prototype.drop` skips its first `limit` elements without reading `value` ([#4558](https://github.com/sebastienros/jint/pull/4558))
+
+`drop(limit)` throws away the first `limit` elements of the iterator it wraps, and the spec steps each of them with
+IteratorStep, which calls `next` and reads `done` and nothing else. Only an element `drop` keeps is stepped with
+IteratorStepValue, which reads `value` after `done`. Jint stepped the skipped elements the way it steps the kept ones,
+and read the step result's `value` as well. A getter or a Proxy trap on `value` therefore ran once for each skipped
+element, and one that threw failed a `drop` that never kept that element:
+
+```js
+const log = [];
+const it = {
+  [Symbol.iterator]() { return this; },
+  next() { return { done: false, get value() { log.push('value'); return 1; } }; },
+  return() { return {}; }
+};
+Iterator.from(it).drop(1).next();
+log.length
+// 4.16.x / earlier 5.0: 2    5.x: 1
+```
+
+The elements `drop` keeps still read `value`, an iterator that finishes while `drop` is skipping is still not closed, and
+`drop` over a built-in iterator (an array's, a `Set`'s, a `Map`'s, a string's, a generator's), whose results have no
+`value` a script could observe, behaves as it did. No other iterator helper changed: each already read `value` exactly
+where its steps perform IteratorStepValue, and `AsyncIterator.prototype.drop` already skipped without reading it. There
+is no switch back.
+
+### 4.235 A parameter's array pattern over an array reads only the elements it steps to ([#4559](https://github.com/sebastienros/jint/pull/4559))
+
+An array pattern in a parameter list, over an array whose iterator is the built-in one, stands for that iterator: each
+element makes one step, which reads the array's `length` and then the element at the next index, and it steps only
+after the element before it has bound. Jint copied the whole array before binding anything. A getter at an index past
+the pattern therefore ran, and one that threw failed a call that bound nothing from it; a getter inside the pattern ran
+before the initializers of the elements ahead of it; and an initializer that pushed to or popped from the array was
+invisible to the elements after it, a rest element included:
+
+```js
+const log = [];
+const arr = [1, 2];
+Object.defineProperty(arr, 2, { get() { log.push('get 2'); return 3; } });
+(function ([a]) {})(arr);
+log.length
+// 4.16.x / earlier 5.0: 1    5.x: 0
+
+const grow = [undefined];
+(function ([a = grow.push('pushed'), b]) { return b; })(grow)
+// 4.16.x / earlier 5.0: undefined    5.x: 'pushed'
+```
+
+This holds for every function a parameter list belongs to: a function, an arrow, a method, a class constructor, and
+the async and generator forms of each. A rest element reads the length again at each step, so a getter that grows or
+shrinks the array while the rest collects changes what it collects. A getter an array inherits from `Array.prototype`
+at an index past the pattern no longer runs either, and an array whose `length` is `2 ** 32 - 1`, over which any such
+pattern used to throw a CLR `OverflowException` out of `Execute`, now binds, a rest collecting it under the engine's
+constraints. Otherwise a parameter pattern over an array that holds no getter and that no initializer changes binds
+what it did, and declarations and assignments follow in 4.236. There is no switch back.
+
+### 4.236 A declaration's or an assignment's array pattern over an array reads only the elements it steps to ([#4564](https://github.com/sebastienros/jint/pull/4564))
+
+An array pattern in a declaration, an assignment, a `for`-`of` head or a `catch` parameter, over an array whose
+iterator is the built-in one, stands for that iterator just as a parameter's does (4.235): each element makes one step,
+which reads the array's `length` and then the element at the next index, or reports done once the index reaches the
+length, and after that no element reads anything. Jint read the element at each element's own index whatever the
+length. An index past the end therefore fell through to the prototype chain, so a getter `Array.prototype` held there
+ran and its answer was bound; an element after the end bound whatever an initializer, a getter or a setter had pushed
+onto the array since; and a rest element collected up to the length from before its first read:
+
+```js
+Object.defineProperty(Array.prototype, 1, { get() { return 7; }, configurable: true });
+var [a, b] = [1];
+b
+// 4.16.x / earlier 5.0: 7    5.x: undefined
+
+const arr = [1];
+const [x, y = arr.push(8, 9), z] = arr;
+z
+// 4.16.x / earlier 5.0: 9    5.x: undefined
+```
+
+A host `ArrayLikeObject` whose prototype gives it the array iterator is read the same way: its `length` at every
+step, and an element with one `[[Get]]` and no `[[HasProperty]]` before it. An array whose prototype chain holds a
+`Proxy` now sees the traps Jint's own array iterator causes, for a hole the proxy's `get` trap alone (4.237), where it
+saw a `has` trap before. A rest element over an array whose reads may run script, such as one whose length runs past
+its stored elements (`new Array(n)`), one with an accessor or a frozen one, now checks the engine's constraints as it
+collects, and a parameter's rest is now bounded by `MaxArraySize` as a declaration's always was.
+Otherwise a pattern over an array that holds no getter and that nothing changes while it binds binds what it did.
+There is no switch back.
+
+### 4.237 A hole in an array is read through an exotic prototype's own `[[Get]]` ([#4566](https://github.com/sebastienros/jint/pull/4566))
+
+A read of an index an array does not hold, a hole or an index past the end, goes on to the array's prototype chain,
+and the spec asks the prototype's `[[Get]]` with the array as the receiver. Jint walked the chain itself, asking each
+object on it for an own property. That is the same thing only while every object on the chain reads like an ordinary
+one. With a Proxy on the chain the read ran the proxy's `getOwnPropertyDescriptor` and `getPrototypeOf` traps instead
+of its `get` trap. With a typed array on the chain, whose `[[Get]]` answers every numeric key itself, an index on
+`Object.prototype` showed through it:
+
+```js
+const log = [];
+const arr = [1, , 3];
+Object.setPrototypeOf(arr, new Proxy(Array.prototype, {
+  get(t, k, r) { log.push('get ' + String(k)); return k === '1' ? 'P' : Reflect.get(t, k, r); },
+  getOwnPropertyDescriptor(t, k) { log.push('gopd ' + String(k)); return Reflect.getOwnPropertyDescriptor(t, k); },
+  getPrototypeOf(t) { log.push('getPrototypeOf'); return Reflect.getPrototypeOf(t); }
+}));
+log.length = 0; arr[1]; log.join()
+// 4.16.x / earlier 5.0: 'gopd 1,getPrototypeOf,get 1'    5.x: 'get 1'
+log.length = 0; [...arr].join()
+// 4.16.x / earlier 5.0: '1,,3'    5.x: '1,P,3'
+
+const typed = [1, , 3];
+Object.setPrototypeOf(typed, Object.create(new Int8Array(0)));
+Object.prototype[1] = 'o';
+typed[1]
+// 4.16.x / earlier 5.0: 'o'    5.x: undefined
+```
+
+These readers now ask an exotic prototype its `[[Get]]` and nothing else:
+
+- a computed member read and `Reflect.get`;
+- the array iterator's values and entries, which is what `for`-`of`, spread and `Array.from` over an array use;
+- `join`, `at`, `find`, `findIndex`, `findLast` and `findLastIndex`;
+- an array pattern: a parameter's, a declaration's and an assignment's (4.235, 4.236);
+- from C#, the `JsArray` indexer, its enumerator and `ToArray()`.
+
+A host `ObjectInstance` on the chain that overrides `Get` is now asked for the index, with the array as the receiver,
+instead of being probed for an own property and passed over. A getter on an ordinary prototype runs with the array as
+its receiver, as before.
+
+The array iterator's keys (`arr.keys()`) no longer read the element at each step, which they never needed to. A getter
+at an index, own or inherited, therefore no longer runs while the keys are listed.
+
+The `Array.prototype` methods whose spec asks `HasProperty` before `Get` (`forEach`, `map`, `filter`, `some`, `every`,
+`reduce`, `indexOf` and the rest) still ask both, so a Proxy prototype sees its `has` trap first. So does
+`ArrayInstance.TryGetValue(uint, out JsValue)`, which stays hole-aware: it reports `false` when `HasProperty` does, and
+otherwise returns what `Get` returns. An array whose prototype chain is the intrinsic `Array.prototype` and
+`Object.prototype`, with no index on either, reads what it did. There is no switch back.
+
+### 4.238 A CDP evaluation stopped by an execution limit is a thrown error naming it, and `jint-browser serve` allows two minutes per task ([#4619](https://github.com/sebastienros/jint/issues/4619))
+
+**What a client is told.** `Runtime.evaluate`, `Runtime.callFunctionOn` and `Runtime.runScript` answer a script that
+an execution limit stopped — a page's `BrowserOptions.MaxTaskDuration` or `MemoryLimit`, or an engine's
+`LimitExecutionTime`, `LimitStatements`, `LimitMemory` or `MaxRecursionDepth` — with `exceptionDetails` carrying an
+`Error` whose description names the limit, for a page
+`Error: Task exceeded MaxTaskDuration (5s): … Raise BrowserOptions.MaxTaskDuration (jint-browser --max-task-duration)`.
+They used to answer `-32000 "Command timed out"` at exactly the budget, because the mailbox read the limit's
+`TimeoutException` as its own command timeout, and Playwright reports any such protocol error from an evaluation as
+*"Execution context was destroyed, most likely because of a navigation"*. The context is not destroyed: the next
+command runs in the same document. A command awaiting a promise whose reaction the limit discarded with the turn's
+checkpoint is answered the same way rather than never. Every other command stopped by a limit is a `-32000` whose
+message names it.
+
+**`serve`'s default.** Trusted pages under `jint-browser serve` get two minutes per task unless
+`--max-task-duration` says otherwise: past any protocol client's own timeout, since Chromium has no per-task
+ceiling, and still finite so a page a killed client left running cannot spin for ever. `--untrusted` keeps its
+profile's ceiling; `fetch` and `eval` keep five seconds; `BrowserOptions.MaxTaskDuration`'s own default is
+unchanged. Pass `--max-task-duration 5s` for the old one, or `0` for none.
+
+**Named access on the window.** A name that `EventTarget.prototype` or `Object.prototype` owns is no longer looked
+up among the document's elements, which is WebIDL's named property visibility: `<div id="hasOwnProperty">` no longer
+shadows `hasOwnProperty`, and is not listed by `Object.getOwnPropertyNames` of the named-properties object. Every
+bare call to an inherited global used to walk the whole document first.
+
+### 4.239 A wrapped CLR object lists its reflected members in declaration order on .NET Framework too ([#4638](https://github.com/sebastienros/jint/pull/4638))
+
+`Reflect.ownKeys`, `Object.getOwnPropertyNames`, `Object.keys` and `for..in` over an `ObjectWrapper` list its
+properties, then its fields, then its methods, each the most-derived type's first and in declaration order. That is
+the order .NET already reported, so nothing changes there. On .NET Framework the order was whatever its reflection
+cache held: a member somebody had looked up by name came first, so two listings of one wrapper could disagree, with a
+`ContainsKey` call or a garbage collection in between. A host that sorted the keys itself is unaffected.
+
+### 4.240 `toSorted`, `toReversed`, `with`, `sort`, `Array.from` and the `toArray` helpers refuse a list past `MaxArraySize` ([#4520](https://github.com/sebastienros/jint/issues/4520))
+
+`Options.Constraints.MaxArraySize` bounds every array a script can build from a count (§4.217, §4.221). A few
+built-ins still built one past it, from an array-like's `length` or from the values an iterator yields. With
+`MaxArraySize = 4`:
+
+```js
+Array.prototype.toSorted.call({ length: 10 });
+// earlier previews: an array of 10 elements
+// 5.x:              MemoryLimitExceededException ("The array size 10 is larger than maximum allowed (4)")
+```
+
+Each of these now ends the run with that exception, where it used to return an array or an unbounded list:
+
+- `Array.prototype.toSorted`, `toReversed` and `with` on an array-like whose `length` is past the limit. The
+  exception comes where the specification sizes the result (`ArrayCreate(len)`), before any element is read.
+- `Array.prototype.sort` on an array-like that reports more elements present than the limit. A sparse array-like
+  with a large `length` and few elements still sorts.
+- `Array.from`, `Iterator.prototype.toArray` and `AsyncIterator.prototype.toArray` over an iterator that yields more
+  values than the limit. The collection stops at the first value that does not fit and closes the iterator, as the
+  built-in's own abrupt completion does, so a generator's `finally` runs and an infinite one no longer fills memory.
+  For `AsyncIterator.prototype.toArray` the exception comes out of whatever drains the event loop, and the promise
+  it returned never settles.
+
+`toSpliced`, `Array.from` over an array-like, and the lists `Object.groupBy` and `Map.groupBy` build were already
+bounded and are unchanged.
+
+**What could break:** a host that set a finite `MaxArraySize`, or runs `Options.ForUntrustedCode`, and relied on one
+of these returning a larger array. `sort` of a real array that a host built longer than the limit with
+`new JsArray(engine, items)` now throws too. A host with no `MaxArraySize` (`uint.MaxValue`, the default) is unchanged,
+and a list of exactly `MaxArraySize` elements is still allowed. There is no switch back: raise `MaxArraySize`.
+
+### 4.241 A `JObject` or `JArray` that crosses as `JToken` is the object it is as itself ([#4524](https://github.com/sebastienros/jint/issues/4524))
+
+[§4.222](#4-222-an-index-on-a-wrapped-jobject-is-one-more-of-its-keys-4501) made a wrapped `JObject` a keyed object,
+but only when it crossed as `JObject`. A member typed `JToken` (a POCO property, a method such as `SelectToken`, a
+field), `JContainer`, `object` or `IDictionary<string, JToken>` wrapped it against that declared type, and none of
+those is a dictionary whose list Jint knew to ignore. So it was still a view of its `JProperty` nodes:
+
+```js
+// host: engine.SetValue("host", new { Data = (JToken) JObject.Parse("{ \"a\": 1, \"b\": 2 }") });
+Object.keys(host.Data)          // earlier previews: InvalidOperationException out of Evaluate   5.x: ["a", "b"]
+JSON.stringify(host.Data)       // earlier previews: InvalidOperationException                   5.x: {"a":1,"b":2}
+Object.getPrototypeOf(host.Data) === Object.prototype  // earlier previews: false (Array.prototype)  5.x: true
+Array.prototype.slice.call(host.Data).length           // earlier previews: 2 (the JProperty nodes)   5.x: 0
+```
+
+Typed `object` or `IDictionary<string, JToken>`, reads by key already worked, but the object was on
+`Array.prototype` with a `length` of 0, and under `AllowWrite` a delete answered `false`. A `JArray` typed `JToken`
+was a list, but every name that is not an index went through `JToken`'s object indexer, and `JArray`'s throws
+`ArgumentException`: `x.foo`, `x.push(3)` and `JSON.stringify(x)` (which looks up `toJSON`) threw out of `Evaluate`,
+and `x[0] = 7` under `AllowWrite` was silently dropped.
+
+Now a list that crosses as a class it derives from (`JToken`, `JContainer`) is wrapped as its own type. A `JObject`
+that crosses as `object` or as an interface other than a list interface is wrapped as `JObject`, and one that crosses
+as `IDictionary<string, JToken>` keeps that exposure without the list view. Every one of these answers what the
+`JObject` or the `JArray` answers when it crosses as itself, as [§4.222](#4-222-an-index-on-a-wrapped-jobject-is-one-more-of-its-keys-4501)
+describes for a `JObject`. Reading the same member twice still hands script the same wrapper. A `JValue` crossed as
+its value before and still does.
+
+**What could break:** script that read a `JObject`'s `JProperty` nodes by position through such a member, or relied
+on it being on `Array.prototype`, and a host `catch` written for the exceptions above. What did not change: a list
+declared as a list interface (`IList<T>`, `IReadOnlyList<T>`, `IList`) keeps the view it names, so a `JObject`
+handed over as `IList<JToken>` is still a list of its nodes; a list declared as an interface that is not a list is
+wrapped as before unless its runtime type is addressed by key alone, as `JObject`, `OrderedDictionary<string, TValue>`
+and System.Text.Json 9's `JsonObject` are; and an object that is not a list is wrapped as before whatever it is
+declared as. The same holds for any host type, not only Newtonsoft's: a host list type that crosses as a base class
+is wrapped as its own type, with its own list view. A list declared as `object` is wrapped as its runtime type, as
+[§4.247](#4-247-a-list-typed-object-is-the-list-it-is-as-itself-and-a-jsonnode-member-is-one-wrapper) describes.
+There is no switch back.
+
+### 4.242 An `OrderedDictionary<int, TValue>` is the keyed object a `Dictionary<int, TValue>` is ([#4527](https://github.com/sebastienros/jint/issues/4527))
+
+[§4.222](#4-222-an-index-on-a-wrapped-jobject-is-one-more-of-its-keys-4501) applied to string-keyed dictionaries
+only. A dictionary with any other key type that is also a list of its entries, such as `OrderedDictionary<int, TValue>`
+(.NET 9 and later), was still wrapped as a view of that list, while `Reflect.ownKeys` listed its keys:
+
+```js
+// host: engine.SetValue("x", new OrderedDictionary<int, string> { [5] = "a", [7] = "b" });
+x[0]              // earlier previews: the KeyValuePair at position 0    5.x: undefined
+x[5]              // earlier previews: undefined (past the list's end)   5.x: "a"
+x["5"], 5 in x    // "a", true before and after
+Reflect.ownKeys(x)                       // ["5", "7"] before and after
+Array.prototype.slice.call(x).length     // earlier previews: 2 (the entries)   5.x: 0
+```
+
+Under `AllowWrite`, `x[0] = "z"` was an `InvalidCastException` out of `Evaluate` (the string converted to a
+`KeyValuePair` for position 0), and `delete x[5]` answered `true` with the entry still there.
+
+Now such a type answers every lane the way a `Dictionary<int, TValue>` holding the same entries does: reads, `in`,
+`hasOwnProperty`, `Reflect.ownKeys`, `for..in`, `JSON.stringify`, writes and deletes under `AllowWrite`, and
+`x["5"]` reads the same key as `x[5]`. Through a member, the [§4.241](#4-241-a-jobject-or-jarray-that-crosses-as-jtoken-is-the-object-it-is-as-itself-4524)
+rules apply unchanged. A host dictionary with a non-string key that implements only the generic dictionary contracts,
+and not the non-generic `IDictionary`, now lists its keys from `Reflect.ownKeys`, `Object.keys`, `for..in` and
+`JSON.stringify`, where it listed its CLR members (`Keys`, `Values`, `Count`, ...) before.
+
+**What could break:** script that read an `OrderedDictionary<TKey, TValue>` with a non-string key by position, or
+relied on it being on `Array.prototype`, a host `catch` written for the exception above, and script that enumerated
+the CLR members of such a generic-only dictionary. What did not change: `Dictionary<TKey, TValue>`, `SortedList<TKey, TValue>` and
+`SortedDictionary<TKey, TValue>`, which are no list; a member declared as a list interface (`IList<T>`,
+`IReadOnlyList<T>`, `IList`) keeps the list view it names; and a dictionary whose list holds its values and that
+declares an integer indexer of its own for that list, other than the one taking its key, keeps its positions.
+`GetAt` and `SetAt` remain callable for positional access. There is no switch back.
+
+### 4.243 A wrapped CLR object lists a projection once the script redefines it or the object stops being extensible ([#4528](https://github.com/sebastienros/jint/issues/4528))
+
+A wrapped CLR object makes a few properties of its own that its target does not report: the `length` forwarder of a
+list or array, `Symbol.iterator` on anything enumerable, `toJSON` on a type with a public `toJSON()` method, and
+`Symbol.dispose` / `Symbol.asyncDispose` on an `IDisposable` / `IAsyncDisposable`. None of them was ever listed. A
+script could make one non-configurable without `Reflect.ownKeys` showing it, and `Object.freeze` and `Object.seal`
+left them configurable while `Object.isFrozen` and `isSealed` answered `true`:
+
+```js
+// host: engine.SetValue("list", new List<int> { 1, 2 }); engine.SetValue("stream", new MemoryStream());
+Object.defineProperty(list, Symbol.iterator, { value: function* () { }, configurable: false });
+Reflect.ownKeys(list)        // earlier previews: ['0', '1']          5.x: ['0', '1', Symbol(Symbol.iterator)]
+Object.freeze(stream);
+Object.getOwnPropertyDescriptor(stream, Symbol.dispose).configurable
+                             // earlier previews: true, though isFrozen was true    5.x: false
+```
+
+A projection is now listed in two cases:
+- **The script redefines it** through `Object.defineProperty`, `Reflect.defineProperty` or anything else that reaches
+  `[[DefineOwnProperty]]`. Deleting it takes it off the list again.
+- **The wrapper becomes non-extensible**, through `Object.preventExtensions`, `Object.seal` or `Object.freeze`. Every
+  projection is listed from then on, so `seal` and `freeze` make each of them non-configurable, and `isSealed` and
+  `isFrozen` check each of them.
+
+An extensible wrapper whose projections the script has not redefined lists exactly what it did before, and on it a
+reflected member such as `Count` or `ToString` is still not listed. A listed projection follows the target's keys and
+comes ahead of the properties the script created, as an array's `length` does: `Reflect.ownKeys` over a frozen
+`List<int> { 1, 2 }` is `['0', '1', 'length', Symbol(Symbol.iterator)]` with the list's members, which a
+non-extensible view lists since
+[§4.249](#4-249-a-wrapped-clr-object-s-member-deleted-once-it-is-non-extensible-stays-deleted-and-a-non-extensible-view-or-dictionary-lists-its-members-4682),
+between `'1'` and `'length'`. The projections are non-enumerable, so
+`Object.keys`, `for..in`, `Object.assign`, spread and `JSON.stringify` do not change. `Reflect.ownKeys`,
+`Object.getOwnPropertyNames`, `Object.getOwnPropertySymbols`, and `GetOwnPropertyKeys` / `GetOwnProperties` on the host
+side include them. An `ownKeys` trap of a proxy over such a wrapper that leaves one out now throws a `TypeError`.
+
+**What could break:** over a sealed, frozen or non-extensible wrapper, or one whose projection the script redefined,
+`Reflect.ownKeys` now includes a symbol, so a script that calls `.join()` on that list throws. Map the keys through
+`String` first. `Object.isSealed` and `Object.isFrozen` now answer `false` for a wrapper with projections that was
+only made non-extensible, because its projections are still configurable. There is no switch back.
+
+### 4.244 A wrapped CLR object keeps a projection the script redefined or deleted, instead of making it again from the CLR side ([#4678](https://github.com/sebastienros/jint/pull/4678))
+
+Two lanes of a wrapped CLR object answered a projection (see
+[§4.243](#4-243-a-wrapped-clr-object-lists-a-projection-once-the-script-redefines-it-or-the-object-stops-being-extensible-4528))
+from the CLR side after the script had taken it over.
+
+**A `length` the script redefined is what reads and writes reach.** A read of `length` on a collection that
+implements `ICollection` (a list, an array, a `Queue<T>`, a `ReadOnlyCollection<T>`) answered `Count` without looking
+at the property the script had stored, while `Object.getOwnPropertyDescriptor` reported the script's. A write to it
+resized the list:
+
+```js
+// host: engine.SetValue("list", new List<int> { 1, 2, 3 });   // AllowWrite on
+Object.defineProperty(list, 'length', { value: 7, writable: true, configurable: true });
+list.length                  // earlier previews: 3      5.x: 7
+list.length = 1              // earlier previews: the list loses two elements, and list.length is 1
+                             // 5.x: the property is 1, and the list keeps its three elements
+```
+
+The same holds for a `length` the script redefined as an accessor, froze, or defined after deleting the forwarder of a
+collection that has no `Length` member.
+
+**A projection deleted from a non-extensible wrapper stays deleted.** A non-extensible object may not gain a property,
+but the next read made `Symbol.iterator` again, and resolved `toJSON`, or an array's `length`, from the CLR type
+again. Now the read reaches the prototype, as it does on an ordinary object:
+
+```js
+// host: engine.SetValue("dict", new Dictionary<string, int> { ["a"] = 1 });
+Object.preventExtensions(dict);
+delete dict[Symbol.iterator];
+[...dict]                    // earlier previews: [['a', 1]]    5.x: TypeError, dict is not iterable
+```
+
+On a list or an array the read finds `Array.prototype[Symbol.iterator]` and `Array.prototype.length` (`0`). On an
+extensible wrapper nothing changes: a deleted projection is made again on the next read, and a deleted `length` reads
+`Count` again.
+
+**What could break:** a script that redefines `length` on a wrapped collection and expects reads to go on answering
+the count, or a write to resize the collection. Leave the forwarder alone, or delete the redefinition, after which a
+read answers `Count` again. There is no switch back.
+
+### 4.245 A wrapped dictionary's entry is a data property, writable and configurable where the host allows it to change ([#4679](https://github.com/sebastienros/jint/pull/4679))
+
+An entry of a wrapped dictionary whose key type is not `string` (`Dictionary<int, T>`, `Dictionary<long, T>`,
+`IReadOnlyDictionary<int, T>`, a `DayOfWeek`-keyed one, and so on) reported the indexer's accessor pair:
+`Object.getOwnPropertyDescriptor` returned `get` and `set` functions and no `value`, and the entry was never
+configurable, so `delete d[5]` answered `false` and kept it and `Object.defineProperty` threw. A string-keyed
+dictionary's entry was already a data property, but it reported `writable: false` even when an assignment would change
+it. Now every entry is a data property whatever the key type, as the same key on an ordinary object is:
+
+```js
+// host: engine.SetValue("d", new Dictionary<int, string> { [5] = "a" });   AllowWrite = true
+Object.getOwnPropertyDescriptor(d, 5)
+// earlier previews: { get: f, set: f, enumerable: true, configurable: false }
+// 5.x:              { value: 'a', writable: true, enumerable: true, configurable: true }
+delete d[5]     // earlier previews: false, the entry stays    5.x: true, the dictionary no longer holds 5
+```
+
+- **`writable` and `configurable` say whether script may change the entry**: both are `true` under
+  `Options.Interop.AllowWrite` when the dictionary accepts writes, and both are `false` without `AllowWrite`, for an
+  `IReadOnlyDictionary<TKey, TValue>` that is not also an `IDictionary<TKey, TValue>`, and for a dictionary that
+  reports itself read-only (`ReadOnlyDictionary`, `ImmutableDictionary`, `FrozenDictionary`). `enumerable` is `true`.
+  That applies to string keys too, so `writable` of a string-keyed entry changes from `false` to `true` under
+  `AllowWrite`, and `configurable` of a read-only dictionary's entry changes from `true` to `false`.
+- **`Object.freeze`, `Object.isFrozen` and `Object.defineProperty` read the same answer.** Freezing makes each entry
+  non-writable and non-configurable, as for a string-keyed dictionary. `Object.defineProperty` over a read-only
+  dictionary's entry now throws a `TypeError` for a new value, where it used to define a property on the wrapper that
+  shadowed the entry; over a writable entry it defines that property, now for any key type, and `d[5]` reads it.
+- **The entry is the dictionary's at the moment it is asked.** A non-string-keyed entry's descriptor used to be
+  stored on the wrapper by the first read, so an entry the host removed afterwards stayed an own property: `5 in d`
+  answered `true` and `d[5]` read `undefined`. Neither happens now.
+- Reads, writes and enumeration of entries do not change, nor do the dictionary's own members, such as `Count`.
+  A non-generic `IDictionary` such as `Hashtable` keeps its accessor pair.
+
+There is no switch back.
+
+### 4.246 `Array.fromAsync` hands its mapper the iterator's value as it is, and awaits the source's `return` when it closes it ([#4526](https://github.com/sebastienros/jint/issues/4526))
+
+Over an async iterable, `Array.fromAsync`'s mapper is now called with each value the iterator answered, without
+awaiting it first; only what the mapper returns is awaited. In 4.x and earlier 5.0 builds Jint awaited the value
+before calling the mapper. That differed from V8 and from the specification:
+
+```js
+const it = { [Symbol.asyncIterator]() { let done = false; return {
+  next() { const r = { value: Promise.resolve(7), done }; done = true; return r; } }; } };
+await Array.fromAsync(it, v => typeof v);
+// 4.x / earlier 5.0: ['number']    5.x: ['object']
+```
+
+A promise that rejects is now handed to the mapper too. It used to reject the result and close the source. Values
+from a sync iterable are still awaited as they were, by the async-from-sync wrapper, and a call without a mapper never
+awaited them.
+
+When the mapper throws or rejects, or storing an element fails, the source's `return` is called as before. What it
+answers is now awaited before the result rejects, and a thenable's `then` is called. The result still rejects with the
+mapper's error, whatever `return` answers, but one microtask later than before for a plain object (two for a
+thenable). A wrapped CLR collection's iterator is disposed once that answer has settled, not when `return` is called.
+Each element also settles one microtask earlier than before, so the result settles at the same turn as V8's.
+
+An iterator result whose `done` or `value` getter throws now rejects the result with that error, and the source is
+not closed. The result used to stay pending forever. `value` is no longer read from the result that says `done`.
+There is no switch back.
+
+### 4.247 A list typed `object` is the list it is as itself, and a `JsonNode` member is one wrapper
+
+Three follow-ups to [§4.241](#4-241-a-jobject-or-jarray-that-crosses-as-jtoken-is-the-object-it-is-as-itself-4524)
+and [§4.242](#4-242-an-ordereddictionary-int-tvalue-is-the-keyed-object-a-dictionary-int-tvalue-is-4527).
+
+**A list that crosses through a member typed `object`** (a property, a method's return value, a field) was wrapped
+as the non-generic list view, not the typed view it gets when it crosses as itself. Reads worked, but writes handed
+the list the raw script value:
+
+```js
+// host: engine.SetValue("host", new { Items = (object) new List<int> { 1, 2 } }), with AllowWrite
+host.Items[0] = 7     // earlier previews: ArgumentException out of Evaluate ("7" is not an Int32)   5.x: 7
+host.Items.push(3)    // earlier previews: the same ArgumentException                               5.x: 3
+// a JArray typed object: earlier previews "Argument is not a JToken"                              5.x: as a JArray
+```
+
+Now a target declared as `object`, through a member or through `ObjectWrapper.Create(engine, target, typeof(object))`,
+is wrapped exactly as if it crossed as its runtime type, which is the type `ObjectWrapper.ClrType` already reported.
+A value read out of a `Dictionary<string, object>` crossed as its runtime type before and still does.
+
+**A `JsonObject` or `JsonArray` that crosses through a member typed `JsonNode`** was wrapped as its own type, but
+the wrapper caches (`TrackObjectWrapperIdentity`, `CacheRecentObjectWrappers`) compared it with `JsonNode` and missed,
+so every read built a new wrapper. Reading the member twice now hands script the same wrapper.
+
+**A dictionary that is a list of its entries through the generic `IList<KeyValuePair<TKey, TValue>>` alone**, not
+the non-generic `IList`, and that crosses as `ICollection<KeyValuePair<TKey, TValue>>` or
+`IReadOnlyCollection<KeyValuePair<TKey, TValue>>`, was wrapped as that collection's count-only view: on
+`Array.prototype`, with a `length`, and `JSON.stringify` giving `[null,null]`. It is now the keyed object it is as
+itself, as a `JObject` typed `ICollection<JToken>` already was.
+
+**What could break:** a host `catch` written for the exceptions above. What did not change: an ordinary dictionary
+or set declared as a collection interface keeps that view, a list declared as a list interface keeps the view it
+names, and an object that is not a list is wrapped as before whatever it is declared as. There is no switch back.
+
+### 4.248 On .NET Framework and `netstandard`, a System.Text.Json `JsonValue` crosses as the primitive it holds ([#4681](https://github.com/sebastienros/jint/issues/4681))
+
+On .NET 10 and later a `JsonValue` has always crossed into script as the number, string, boolean or null it holds.
+On the `net472`, `netstandard2.0` and `netstandard2.1` assets it was wrapped as a CLR object. Jint does not reference
+System.Text.Json there, so nothing recognized the type. That broke every JSON document a host handed script:
+
+```js
+// host: engine.SetValue("obj", JsonNode.Parse("""{"a":1,"b":"x","c":[1,2]}"""))
+typeof obj.a             // earlier previews on net472: "object"                          5.x: "number"
+obj.b === 'x'            // earlier previews on net472: false                             5.x: true
+JSON.stringify(obj)      // earlier previews on net472: TypeError "Cyclic reference detected."
+                         // 5.x: {"a":1,"b":"x","c":[1,2]}
+```
+
+Those assets now recognize a `JsonValue` by its type name, once per runtime type, and convert it by the rules the
+.NET 10 asset uses, NaN, the infinities and `-0` included. Jint still takes no dependency on the System.Text.Json
+package.
+
+Two fixes reach every target framework, .NET 10 included:
+
+- **A `float` NaN or infinity** (`JsonValue.Create(float.NaN)`) threw an `ArgumentException` out of the conversion,
+  because the JSON writer has no spelling for it. It now crosses as `NaN`, `Infinity` or `-Infinity`, as a `double`
+  one already did.
+- **A `JsonValue` created around a CLR object or collection** (`JsonValue.Create(new Poco())`,
+  `JsonValue.Create(new[] { 1, 2 })`) ended the process on .NET 10 with a stack overflow: its conversion converted
+  the same value again. It holds no primitive, so it is now wrapped like any other CLR object, on every target.
+
+**What could break:** script, or an `ObjectConverter`, that handled the wrapper. A converter that turned `JsonValue`
+into a primitive itself still works: registered converters run before Jint's own conversion. There is no switch back.
+
+### 4.249 A wrapped CLR object's member deleted once it is non-extensible stays deleted, and a non-extensible view or dictionary lists its members ([#4682](https://github.com/sebastienros/jint/issues/4682))
+
+A member a wrapped CLR object resolves from its type, such as a method, broke two rules of a non-extensible object
+([§6.1.7.3](https://tc39.es/ecma262/#sec-invariants-of-the-essential-internal-methods)), as
+[§4.244](#4-244-a-wrapped-clr-object-keeps-a-projection-the-script-redefined-or-deleted-instead-of-making-it-again-from-the-clr-side-4678)
+fixed for the projections.
+
+**A member deleted from a non-extensible wrapper stays deleted.** A method is reported configurable, and `delete`
+answered `true`, but the next read resolved it from the CLR type again:
+
+```js
+// host: engine.SetValue("list", new List<int> { 1, 2 }); engine.SetValue("poco", new Poco()); // string Hello()
+Object.preventExtensions(poco);
+delete poco.Hello            // true, as before
+typeof poco.Hello            // earlier previews: 'function'    5.x: 'undefined'
+'Hello' in poco              // earlier previews: true          5.x: false
+```
+
+The read reaches the prototype, as it does on an ordinary object, and `Object.defineProperty` or a write cannot put the
+member back. A proxy whose `deleteProperty` trap forwards to such a wrapper no longer throws a `TypeError`. A member
+reported non-configurable, such as a property, is not deleted, as before. On an extensible wrapper nothing changes: a
+deleted member is resolved again on the next read.
+
+**A non-extensible view or dictionary lists its members.** A list or array view lists its positions, and a dictionary
+its entries, and neither listed `Contains`, `Count`, `ContainsKey` or any other member, though
+`Object.getOwnPropertyDescriptor` describes each. Once the wrapper is non-extensible (`Object.preventExtensions`,
+`Object.seal`, `Object.freeze`) they are listed, after the positions or entries and ahead of the projections:
+
+```js
+Object.freeze(list);
+Reflect.ownKeys(list)        // earlier previews: ['0', '1', 'length', Symbol(Symbol.iterator)]
+                             // 5.x: ['0', '1', 'Capacity', 'Count', 'Add', ..., 'length', Symbol(Symbol.iterator)]
+Object.getOwnPropertyDescriptor(list, 'Contains').configurable
+                             // earlier previews: true, though isFrozen was true    5.x: false
+```
+
+So `Object.freeze` and `Object.seal` reach every member, and `isFrozen` and `isSealed` check each of them. A proxy's
+`ownKeys` trap over such a wrapper may report a member `getOwnPropertyDescriptor` describes, which threw a
+`TypeError` before. A member is listed under its CLR name; a lowerCamel spelling the resolver also answers, such as
+`contains`, is not. An extensible view or dictionary lists exactly what it did before.
+
+**Each name is listed once.** A plain wrapper listed an overloaded method once per overload, so `Reflect.ownKeys` over
+an object with `Hello()` and `Hello(string)` gave `['Hello', 'Hello']`, and a forwarding `ownKeys` trap threw.
+
+**A member of a view or a dictionary is non-enumerable.** A string-keyed dictionary's members already were. A list's
+`Count` and `Capacity`, an array's `Length`, and the properties of a dictionary of any other key type reported
+`enumerable: true`, which no enumeration showed because none listed them. They report `false` now, so `Object.keys`,
+`for..in`, spread, `Object.assign` and `JSON.stringify` over a frozen view or dictionary still give its positions or
+entries alone. On a `Hashtable`, a key spelled like a member, such as `Values`, is still that entry, and enumerable.
+
+**What could break:** `Reflect.ownKeys` and `Object.getOwnPropertyNames` over a sealed, frozen or non-extensible view
+or dictionary now include its members; filter on `Object.keys` for the contents alone. A script that read
+`Object.getOwnPropertyDescriptor(list, 'Count').enumerable` reads `false`. A script that deletes a member from a
+non-extensible wrapper and then reads it gets `undefined`. There is no switch back.
+
+### 4.250 `Intl.Segmenter` finds words by the Unicode word boundary rules ([#4683](https://github.com/sebastienros/jint/issues/4683))
+
+`Intl.Segmenter` with `granularity: "word"` now applies the word boundary rules of
+[UAX #29](https://www.unicode.org/reports/tr29/#Word_Boundary_Rules) as ICU's root rules tailor them, the way V8 and
+SpiderMonkey do, with Unicode 17.0 data of its own. In 4.x and earlier 5.0 builds it joined letters, digits, `'` and
+`-` by a rule of its own, so a host that counts or indexes the words of a text gets different words:
+
+| Input | 4.x / earlier 5.0 | 5.x and Node 26 |
+| --- | --- | --- |
+| `e-mail me` | `e-mail`, ` `, `me` | `e`, `-`, `mail`, ` `, `me` |
+| `a.b` / `x@y.com` | `a`, `.`, `b` / `x`, `@`, `y`, `.`, `com` | `a.b` / `x`, `@`, `y.com` |
+| `don’t` (U+2019) | `don`, `’`, `t` | `don’t` |
+| `a_b` | `a`, `_`, `b` | `a_b` |
+| `thumbs 👍🏽 up` on `net472` | the emoji split in two | the emoji one segment |
+
+`isWordLike` is ICU's rule status: true for a segment that ends with a letter, a number, kana or an ideograph, so
+`__` and `Ⓜ` are now word-like and `々` alone is not. The segments are the same on every target framework; they used
+to follow the runtime's own Unicode data, which on `net472` predates emoji sequences and many scripts. ICU splits a
+run of Chinese, Japanese, Thai, Lao, Khmer or Myanmar text into words with a dictionary that Jint does not have, so
+such a run is still one word-like segment, as it was before. There is no switch back.
+
+### 4.251 A string iterates by code point, not by grapheme cluster ([#4228](https://github.com/sebastienros/jint/issues/4228))
+
+Iterating a string now yields one element per code point, as the specification and every other engine do: a
+surrogate pair is one element, and every other code unit is one element, a lone surrogate included. In 4.x and
+earlier 5.0 builds Jint yielded one element per .NET text element, which joins a CRLF, a letter and its combining
+marks, or an emoji sequence held together by U+200D (zero width joiner) into one element:
+
+```js
+[...'\r\n'].length                         // 4.x / earlier 5.0: 1    5.x: 2
+Array.from('e\u0301').length               // 4.x / earlier 5.0: 1    5.x: 2
+[...'\u{1F468}\u200D\u{1F469}'].length     // 4.x / earlier 5.0: 1    5.x: 3
+const [first] = '\r\n'; first              // 4.x / earlier 5.0: '\r\n'    5.x: '\r'
+```
+
+Every consumer of the string iterator changes with it: `for…of`, `for await…of`, spread, `Array.from`,
+`Array.fromAsync`, array destructuring, `new Set(string)`, `Iterator.from(string)`, `yield*` over a string, and
+`String.prototype[Symbol.iterator]` called directly. The old answers also depended on the runtime: .NET Framework kept a CRLF and an emoji
+sequence apart and joined only combining marks, while .NET 5 and later join all three. Every target now gives the same
+answer.
+
+**What could break:** a script that counted user-perceived characters with `[...s].length` or walked them with
+`for…of`. Splitting text into what a reader sees as characters is `Intl.Segmenter` with
+`{ granularity: 'grapheme' }`, which follows the same Unicode rules on every target framework
+([§4.252](#4-252-intl-segmenter-finds-grapheme-clusters-by-the-unicode-rules-the-same-on-every-target-framework)).
+There is no switch back.
+
+### 4.252 `Intl.Segmenter` finds grapheme clusters by the Unicode rules, the same on every target framework
+
+`Intl.Segmenter` with `granularity: "grapheme"`, the default, now applies the extended grapheme cluster rules of
+[UAX #29](https://www.unicode.org/reports/tr29/#Grapheme_Cluster_Boundary_Rules) with Unicode 17.0 data of its own,
+as ICU and therefore V8 and SpiderMonkey do. It used to return .NET's text elements (`StringInfo`), which follow the
+runtime's own Unicode data. On `net472` that data predates emoji sequences, CR LF and conjoining Hangul jamo, so a host
+that counts or indexes the characters a user sees gets different segments there:
+
+| Input (code points) | `net472` before | `net10.0`, `net11.0` before | 5.x on every target, and Node 26 |
+| --- | --- | --- | --- |
+| U+1F44D U+1F3FD (thumbs up, skin tone) | 2 segments | 1 | 1 |
+| U+1F469 U+200D U+1F4BB (woman technologist) | 3 segments | 1 | 1 |
+| U+1F1EB U+1F1EE (flag of Finland) | 2 segments | 1 | 1 |
+| `\r\n` | 2 segments | 1 | 1 |
+| U+1100 U+1161 U+11A8 (Hangul jamo) | 3 segments | 1 | 1 |
+| U+0600 `a` (Arabic number sign, a prepended mark) | 2 segments | 1 | 1 |
+| U+1E4D0 U+0301 (a Nag Mundari letter, a mark) | 2 segments | 1 | 1 |
+| U+0915 U+094D U+0937 (Devanagari conjunct) | 2 segments | 2 | 1 |
+
+The last row is GB9c, which no .NET runtime applies: a consonant joined to the one before it by a virama is one
+cluster, in Devanagari, Bengali, Gujarati, Oriya, Telugu, Malayalam, Khmer, Myanmar, Balinese and the other scripts
+Unicode marks `Indic_Conjunct_Break`, on every target framework. A lone surrogate is a segment of its own unless a mark
+follows it, as in Node. There is no switch back.
+
+### 4.253 A Chinese or Dangi narrow weekday is CLDR's, and `DefaultCldrProvider` narrows a name to its first grapheme cluster
+
+`Intl.DateTimeFormat` with `calendar: "chinese"` or `"dangi"` and `weekday: "narrow"` now writes CLDR's narrow weekday
+names, the ones the Gregorian formatter already wrote and ICU writes for every calendar: the stand-alone names when the
+weekday is the only field, the format ones beside another field. It used to write `DefaultCldrProvider`'s narrow names,
+which are derived from .NET's culture data and differ from CLDR, and from one target framework to the next:
+
+| Locale, weekday | `net472` before | `net10.0`, `net11.0` before | 5.x on every target, and Node 26 |
+| --- | --- | --- | --- |
+| `vi`, Monday | `H` | `T` | `T2` |
+| `ca`, Monday | `D` | `D` | `dl.` |
+| `he`, Monday | U+05D1 | U+05D1 | U+05D1 U+05F3 |
+| `ccp`, Thursday | U+1111D U+11133 | U+1111D U+11133 U+11122 U+11128 | U+1111D U+11133 U+11122 U+11128 |
+
+Over every culture .NET knows, the lane now matches Node wherever the Gregorian lane does: 6,162 of 6,223 names on
+`net10.0` (5,928 before) and 6,278 of 6,384 on `net472` (4,049 before). The names that still differ are tags Jint
+resolves to other CLDR data than ICU does, `jv-Java` and `tzm-Arab` among them, and they differ in the Gregorian lane
+too. A host's narrow weekdays still take CLDR's place when they differ from `DefaultCldrProvider.Instance`'s.
+
+`DefaultCldrProvider.GetMonthNames(locale, "narrow", calendar)`, and `GetWeekdayNames(locale, "narrow")` where .NET's
+narrowest names are its short ones, now cut a name after its first extended grapheme cluster
+([UAX #29](https://www.unicode.org/reports/tr29/#Grapheme_Cluster_Boundary_Rules), as in [§4.252](#4-252-intl-segmenter-finds-grapheme-clusters-by-the-unicode-rules-the-same-on-every-target-framework))
+rather than its first `StringInfo` text element, so a conjunct or a letter with its mark stays whole on every target
+framework: on Windows `km`'s narrow December is U+1792 U+17D2 U+1793 U+17BC on `net10.0` (U+1792 U+17D2 before), and `ccp`'s
+narrow Thursday the whole conjunct on `net472`. A derived provider that compares against these answers sees the new
+ones. There is no switch back.
+
+### 4.254 With operator overloading on, a BigInt, a string or a Date keeps its own operators ([#4737](https://github.com/sebastienros/jint/pull/4737))
+
+With `Options.Interop.AllowOperatorOverloading = true`, an operator expression asked the CLR operator lookup about
+every pair of operands, and the lookup reads each operand's CLR form. A value the engine created has one with operators
+of its own: a BigInt is a `System.Numerics.BigInteger`, a string a `System.String`, a Date a `System.DateTime`. So
+those operators answered in place of the specification's:
+
+| Expression, with `a = 5n` | Node, and now with or without the option | Before, with the option on |
+| --- | --- | --- |
+| `a + 1n`, `-a`, `a << 2n`, `c += 1n` | a `bigint` | an `object` wrapping the `BigInteger` |
+| `a + 1`, `a * 1.5` | `TypeError` | `6`, `5`, as wrapped `BigInteger`s |
+| `+a`, `a >>> 1n` | `TypeError` | a wrapped `BigInteger` |
+| `new Date(86400000) - new Date(0)` | `86400000` | a wrapped `TimeSpan` |
+| `new String('a') == new String('a')` | `false` | `true` |
+| `Symbol.iterator == Symbol.iterator` | `true` | `ArgumentException` out of `Evaluate` |
+
+A CLR operator is now selected only when at least one operand is a host object, a CLR object projected into script.
+The other operand may be anything, so a host `operator +(T, double)`, `(string, T)` or `(T, BigInteger)` still answers
+`v + 1`, `'s' + v` and `v * 3n`, and two host objects still use `operator ==(T, T)`.
+
+**What could break:** script that read a BigInt result's CLR members, or relied on `date1 - date2` being a `TimeSpan`.
+Expose a host method for that instead. Nothing changes for `AllowOperatorOverloading = false`.
+
+### 4.255 A projected `System.Type` no longer exposes its reflection-invocation members unless system reflection is enabled
+
+A host that exposes a `System.Type` to script - as a property, a field, a method return value, or
+`Engine.SetValue(name, (object) aType)` - still crosses it as a wrapped object, and its ordinary members
+(`Name`, `FullName`, `IsAbstract`, ...) read as before. What changed is that the members that *invoke or
+instantiate through reflection* - `Type.InvokeMember` chief among them, and `Invoke`, `CreateInstance`,
+`CreateDelegate`, `GetValue`/`SetValue`, `MakeGenericType`/`MakeGenericMethod` on a reflection type - are now
+hidden, reading as `undefined`, while `Interop.AllowSystemReflection` is off, which it is by default and under
+`ForUntrustedCode`.
+
+`Type.InvokeMember` returned its call's result directly, so unlike a returned `MethodInfo` or `Assembly` -
+which the engine already refused to cross while reflection was off - it never passed through that guard, and
+script holding any projected `Type` could invoke arbitrary CLR members by reflection (reading environment
+variables, calling static methods) regardless of `AllowGetType`, `AllowSystemReflection` or `ForUntrustedCode`.
+The hiding also covers the copies of these members script reaches them through: the `System.Reflection.IReflect`
+interface that `System.Type` implements, and the .NET Framework `_Type`/`_MethodBase` COM mirror interfaces.
+
+Set `Interop.AllowSystemReflection = true` to expose the invocation surface again; nothing else changes, and a
+host that never projected a `Type` is unaffected.
+### 4.256 A projected object no longer resolves the nested types of its class, and a type reference inside an array or object crosses as a function
+
+Two ways a projected CLR object handed script more than the host projected are closed.
+
+**An instance no longer answers a nested type.** Reading `instance.Nested` on a wrapped CLR object, where
+`Nested` is a public nested type of the object's class, used to return a type reference to it - constructors and
+static members included - even with CLR access off. C# has no `instance.Nested` either, and every `List<T>` and
+`Dictionary<TKey, TValue>` declares a public `Enumerator`, so any projected collection was a type reference away.
+It now reads as `undefined`. A nested type is still reached through its declaring type's own type reference,
+`SomeType.Nested`, as before: export that with `TypeReference.CreateTypeReference` or reach it through
+`importNamespace`.
+
+**A type reference in an array or object crosses as the function it is.** A bare type reference passed to a CLR
+parameter of type `object` crosses as a host-callable delegate. One inside an array or an object, such as
+`host.Put([SomeType])`, used to cross as its `System.Type` instead, so any CLR member that stores an `object` and
+returns it, `Dictionary<string, object>.Add` among them, gave script a wrapped `System.Type`. It now crosses as
+the same delegate a bare one does.
+
+**What could break:** script that read a nested type through an instance, or a host that expected the
+`System.Type` inside an array or object script passed it. Take the type from its declaring type reference, or
+pass the type from the host side.
+### 4.257 `normalize`, `localeCompare` and `Intl.Collator` accept a lone surrogate, and a Lithuanian upper-casing keeps a leading dot above
+
+Three string operations threw a raw CLR exception, which escaped `Evaluate` past a `catch (JavaScriptException)`
+and past the script's own `try`/`catch`, on input any script can build.
+
+- `String.prototype.normalize` normalizes the string as the code points the specification reads it as, so a lone
+  surrogate stays where it is and the runs on either side of it are normalized: `'\uD800'.normalize()` is
+  `'\uD800'`. It threw `ArgumentException`.
+- `String.prototype.localeCompare`, `Intl.Collator.prototype.compare` and a `sort` given that comparator normalize
+  the same way before comparing. They threw `ArgumentException` for a lone surrogate on either side.
+- `toLocaleUpperCase('lt')` keeps a U+0307 COMBINING DOT ABOVE that starts the string, since nothing soft-dotted
+  precedes it. It threw `IndexOutOfRangeException`.
+
+**What could break:** nothing that worked before; each of these inputs threw.
+
+### 4.258 A `Jint.Browser` page can no longer set a forbidden request header or read a `Set-Cookie` ([#4751](https://github.com/sebastienros/jint/pull/4751))
+
+A page's script, and its workers' scripts, are now held to the Fetch Standard's
+[forbidden request-header](https://fetch.spec.whatwg.org/#forbidden-request-header) and
+[forbidden response-header name](https://fetch.spec.whatwg.org/#forbidden-response-header-name) lists, as a
+browser's are. Before, a page could put `Host`, `Cookie`, `Origin`, `Referer`, `Content-Length`, a `Sec-` or
+`Proxy-` header and the rest of the list on the wire, and could read every `Set-Cookie` — an `HttpOnly` one
+included — through `response.headers`, `getSetCookie()`, `getResponseHeader` and `getAllResponseHeaders`.
+
+- `fetch`, `new Request(…)`, a request's `headers.append`/`set`/`delete` and `XMLHttpRequest.setRequestHeader`
+  silently drop a forbidden request header, as the standard's `request` guard does; the engine's own `Origin`,
+  `Referer` and `Cookie` are still sent.
+- A fetched response, an `XMLHttpRequest`'s response headers and `new Response(…, { headers })` never carry
+  `Set-Cookie` or `Set-Cookie2`. The context's cookie jar still stores them, the request log and the DevTools
+  `Network` domain still show them, and `HttpOnly` cookies are still sent.
+
+An engine that is not a `Jint.Browser` page is unchanged: core `fetch` and `XMLHttpRequest` run server-side,
+where those headers are exactly what a script needs, and enforce neither list.
+
+**What could break:** a page script that set one of those headers, or parsed `Set-Cookie` off a response. Set a
+request header from the host instead — a `Page.RouteAsync` handler or the DevTools `Fetch` domain — and read
+cookies through `BrowserContext.CookieJar`.
+
+### 4.259 A `Jint.Browser` page's cross-origin `fetch`, `XMLHttpRequest` and `EventSource` follow CORS ([#4753](https://github.com/sebastienros/jint/pull/4753))
+
+A request a page's script (or its worker's) makes to another origin is now held to the
+[CORS protocol](https://fetch.spec.whatwg.org/#http-cors-protocol). Before, the page read any origin's
+response whole, including a credentialed one that carried that origin's `HttpOnly` session.
+
+- A cross-origin request sends `Origin`, a `GET` included. It fails with `TypeError: Failed to fetch` (an
+  `XMLHttpRequest` fires `error`, an `EventSource` fires `error`) unless every response it reaches carries
+  `Access-Control-Allow-Origin` naming the page's origin — or `*` for a request without credentials — and,
+  for `credentials: "include"` / `withCredentials`, `Access-Control-Allow-Credentials: true`.
+- A request a simple form could not have sent — a method other than `GET`, `HEAD` or `POST`, or a header
+  outside the CORS safelist such as `Content-Type: application/json` — is preceded by an `OPTIONS`
+  preflight, and is never sent when the preflight's `Access-Control-Allow-Methods`/`-Headers` do not allow it.
+- What script reads of an allowed response is CORS-filtered: `response.type` is `"cors"`, and only the
+  safelisted headers and those `Access-Control-Expose-Headers` names are visible.
+- `mode: "no-cors"` keeps only safelisted headers and `GET`/`HEAD`/`POST`, and answers an opaque response
+  (`type: "opaque"`, status 0, no headers, no body).
+
+A module script - a page's `<script type=module>` or `import()`, and a worker's `import` - is a `cors`-mode
+fetch too, so a cross-origin one needs `Access-Control-Allow-Origin`.
+
+Same-origin requests, the document, its classic subresources, and any request a host answers
+through `Page.RouteAsync` or the DevTools `Fetch` domain are unchanged. An engine that is not a
+`Jint.Browser` page is unchanged: it has no origin, and reads every response whole.
+
+**What could break:** a page whose script reads another origin that does not send CORS headers. Make that
+origin send them, or have the host fetch it and answer the page through a `Page.RouteAsync` route.
+
+### 4.260 The DevTools endpoint refuses a request a web page sent: a foreign `Host`, an unlisted `Origin`, or `/json/new` without `PUT` ([#4752](https://github.com/sebastienros/jint/pull/4752))
+
+`DevToolsServer` — and so `jint-browser serve` and `Jint.Browser`'s CDP endpoint — served `/json`,
+`/json/list`, `/json/version`, `/json/new` and `/json/close` and accepted the WebSocket upgrade whatever the
+`Host` and `Origin` headers said. A web page open in the user's browser could therefore open a socket to the
+loopback port, which CORS does not cover, or reach the documents by DNS rebinding, and call
+`Runtime.evaluate` in the host process.
+
+Every request on the port now passes Chrome's remote-debugging checks first, and a refused one is answered
+`403 Forbidden` with a plain-text reason:
+
+| Header | Accepted | Refused |
+| --- | --- | --- |
+| `Host` | absent; an IP address (`127.0.0.1:9222`, `[::1]:9222`); `localhost`; the name `DevToolsServerOptions.Host` was set to; a name in the new `AllowedHostNames` | any other name, a repeated header |
+| `Origin` | absent; `devtools://devtools`, Chrome's bundled front end; a value in the new `AllowedOrigins`; anything when `AllowedOrigins` contains `*` | any other value, including `null` and an empty one; a repeated header |
+
+Puppeteer, Playwright, chromedp, PuppeteerSharp and `ClientWebSocket` send no `Origin` and connect to
+`127.0.0.1` or `localhost`, so they are unaffected. Both lists are empty by default and read when the server
+is constructed; a blank entry, or a host name with a port, throws `ArgumentException` there.
+
+`/json/new` answers only `PUT`, as Chrome's does since version 111: a `GET`, `POST` or any other method is
+`405 Method Not Allowed` with `Allow: PUT`, so a cross-site `<img>` or form cannot create a target.
+
+**What could break:** a client that runs in a web page, such as a DevTools front end served from a web
+origin, a client whose WebSocket library adds an `Origin` header of its own, and a client
+that reaches the server by a host name. Restore any of them with
+`options.AllowedOrigins.Add("<the origin the 403 names>")` or `options.AllowedHostNames.Add("jint-debug")`;
+`jint-browser serve` takes `--allow-origin` and `--allow-host`, each repeatable. A client that sent
+`GET /json/new` sends `PUT /json/new` instead.
+
+### 4.261 A reflection value is refused with a catchable `TypeError`, and the runtime handles count as reflection ([#4754](https://github.com/sebastienros/jint/pull/4754))
+
+While `Interop.AllowSystemReflection` is off, which it is by default and under `ForUntrustedCode`, two things
+change.
+
+**The refusal is a `TypeError`.** A value from a `System.Reflection` namespace - a `MethodInfo`, an `Assembly`,
+a `Module` - crossing into script, whether a host member returns it or the host passes it to `Engine.SetValue`
+or `JsValue.FromObject`, threw a raw `InvalidOperationException`, which escaped `Evaluate` past the script's own
+`try`/`catch` and past a host `catch (JavaScriptException)`. It is now a `TypeError` with the same message,
+`Cannot access System.Reflection namespace, check Engine's interop options`, which script can catch and which
+reaches the host as a `JavaScriptException` - out of `Engine.SetValue` and `JsValue.FromObject` too.
+
+**The runtime handles are refused the same way.** `RuntimeTypeHandle`, `RuntimeMethodHandle`,
+`RuntimeFieldHandle` and `ModuleHandle` live in namespace `System`, so they used to cross as wrapped objects,
+though each resolves to the next and back to a `Type`, a `MethodBase` or a `FieldInfo`. A value of one is now
+refused like a `MethodInfo`, and a projected `System.Type` (or a type reference to it) hides the members that
+hand one out or resolve one, reading as `undefined`: `TypeHandle`, `GetTypeHandle`, `GetTypeFromHandle`, and
+the COM lookups `GetTypeFromProgID` and `GetTypeFromCLSID`, and the .NET Framework `ReflectionOnlyGetType`,
+with the `get_` getter of each property; the matching `MethodHandle`, `FieldHandle`, `ModuleHandle`,
+`GetMethodFromHandle` and `GetFieldFromHandle` on the other reflection types are hidden as well.
+
+**`Type.GetTypeArray` follows `AllowGetType`.** It answers the runtime type of each object it is given, which is
+`GetType()` by another name, so while `Interop.AllowGetType` is off (the default) it reads as `undefined` on a
+projected `System.Type` and on a type reference to it, as `GetType` does.
+
+**What could break:** a host that caught `InvalidOperationException` for this refusal catches
+`JavaScriptException` instead; script that read a handle, or called one of those members, while reflection was
+off. Set `Interop.AllowSystemReflection = true` to restore both, and `Interop.AllowGetType = true` to restore
+`GetTypeArray`.
+
+### 4.263 `find`, `findIndex`, `findLast`, `findLastIndex`, `toLocaleString` and `toSorted` read every index with `[[Get]]` alone, and `toSorted` reads `length` once ([#4779](https://github.com/sebastienros/jint/issues/4779))
+
+These `Array.prototype` methods read every index from `0` to `length - 1` with a plain `Get`, holes included
+([FindViaPredicate](https://tc39.es/ecma262/#sec-findviapredicate),
+[`toLocaleString`](https://tc39.es/ecma262/#sec-array.prototype.tolocalestring),
+[`toSorted`](https://tc39.es/ecma262/#sec-array.prototype.tosorted) with
+[SortIndexedProperties](https://tc39.es/ecma262/#sec-sortindexedproperties) in read-through-holes mode). Called on an
+array-like that is not one of Jint's own arrays, they asked `[[HasProperty]]` before each `[[Get]]`, and `toSorted`
+read `length` a second time and skipped what `[[HasProperty]]` said was absent. They no longer do:
+
+```js
+var log = [];
+var a = new Proxy([5, 6], {
+  get(t, k, r) { log.push("get " + String(k)); return Reflect.get(t, k, r); },
+  has(t, k) { log.push("has " + String(k)); return Reflect.has(t, k); }
+});
+Array.prototype.find.call(a, () => false);
+log.join(", ");
+// 4.x / earlier 5.0: get length, has 0, get 0, has 1, get 1
+// 5.x:               get length, get 0, get 1
+```
+
+`toSorted` on a receiver whose `length` is a getter, or a Proxy's `get` trap, now runs it once. A hole on an array
+whose prototype is a Proxy or a host object overriding `Get` reaches that object's `get` trap with the array as the
+receiver (it was the prototype before, for `toSorted` and `apply`'s argument list over a dense array).
+
+**What could break:** a host `ObjectInstance` that overrides `HasProperty` and relied on these six methods asking it,
+or a Proxy `has` trap that logged or filtered them. `some`, `every`, `forEach`, `map`, `filter`, `indexOf`,
+`lastIndexOf`, `reduce` and the rest of the methods whose specification asks `HasProperty` still ask both. There is no
+switch back.
+
+### 4.264 An `Intl` constructor reads `locales` before `options`, and `Date.prototype.toLocale*String` leaves `options` to `CreateDateTimeFormat` ([#4778](https://github.com/sebastienros/jint/issues/4778))
+
+`Intl.Collator`, `Intl.NumberFormat`, `Intl.DateTimeFormat`, `Intl.DurationFormat`, `Intl.RelativeTimeFormat`,
+`Intl.PluralRules`, `Intl.ListFormat`, `Intl.Segmenter`, `Intl.DisplayNames` and `Intl.Locale` now take their
+arguments in the order [ECMA-402](https://tc39.es/ecma402/#sec-resolveoptions) gives, which V8, SpiderMonkey and
+JavaScriptCore agree on: `newTarget.prototype`, then `locales`, then `options` (`localeMatcher`, the option for each
+of the keys the locale carries, and the constructor's own options in the order of its steps; `Intl.Collator` reads
+`usage` first). The constructors read `localeMatcher` and a few more options before `locales`, so a `Proxy` or a
+getter saw the reads in another order, and with a throwing `locales` and a throwing `options` the options error won.
+The locales error wins now, and so does a throwing `newTarget.prototype` over both. `Intl.Collator` also reads
+`sensitivity` after `collation`, `numeric` and `caseFirst`, as the specification does, and `Intl.DisplayNames` reads
+`type` once, not twice, and validates `languageDisplay` whatever the type. `Intl.Locale` coerces `options` before it
+tests the tag, so `new Intl.Locale("!!", null)` is a `TypeError` and `new Intl.Locale("!!", {})` a `RangeError`.
+
+`Date.prototype.toLocaleString`, `toLocaleDateString` and `toLocaleTimeString` no longer read `options` themselves to
+decide the defaults, and hand `locales` and `options` to `CreateDateTimeFormat` with the `required` and `defaults`
+the specification names, so each option is read once and after `locales`. Two results follow: `toLocaleDateString`
+with a `timeStyle`, and `toLocaleTimeString` with a `dateStyle`, throw a `TypeError` instead of formatting the style,
+as they do in Node.
+
+**What could break:** script that observes the order of reads of `locales` and `options` (a logging `Proxy`, a getter
+with a side effect), or that passed `timeStyle` to `toLocaleDateString` or `dateStyle` to `toLocaleTimeString`, or a
+`languageDisplay` of an invalid value to a `DisplayNames` of another type than `"language"`. There is nothing to
+switch back: the old order was a deviation from the specification.
+
+### 4.265 `ArrayBuffer` options through a Proxy, `Object.getOwnPropertyNames`/`getOwnPropertySymbols` on a Proxy and a typed array, the order of a `RegExp`'s and an iterator result's keys, `Proxy.revocable`'s keys, and `BigInt == object` ([#4793](https://github.com/sebastienros/jint/issues/4793), [#4796](https://github.com/sebastienros/jint/issues/4796), [#4799](https://github.com/sebastienros/jint/issues/4799), [#4800](https://github.com/sebastienros/jint/issues/4800), [#4801](https://github.com/sebastienros/jint/issues/4801))
+
+Five groups of results a script can observe now match the specification, and V8, SpiderMonkey and JavaScriptCore:
+
+```js
+// 4.x / earlier 5.0                                    // 5.x
+new ArrayBuffer(8, new Proxy({ maxByteLength: 64 }, {})).resizable   // false              -> true
+var s = Symbol(), p = new Proxy({ a: 1, [s]: 2 }, { ownKeys: t => Reflect.ownKeys(t) });
+Object.getOwnPropertyNames(p)                                       // ["a", Symbol()]    -> ["a"]
+Object.getOwnPropertySymbols(p)                                     // ["a", Symbol()]    -> [Symbol()]
+var re = /a/; re[0] = 1; Reflect.ownKeys(re)                        // ["lastIndex", "0"] -> ["0", "lastIndex"]
+Object.keys(Proxy.revocable({}, {}))                                // ["revoke", "proxy"] -> ["proxy", "revoke"]
+1n == { [Symbol.toPrimitive](hint) { return 1n; } }                 // hint "number"      -> hint "default"
+```
+
+- [`GetArrayBufferMaxByteLengthOption`](https://tc39.es/ecma262/#sec-getarraybuffermaxbytelengthoption) reads
+  `maxByteLength` from any Object, so a Proxy, a function or an array passed as the options of `new ArrayBuffer` or
+  `new SharedArrayBuffer` is read (through the `get` trap) and makes the buffer resizable or growable. They were treated as
+  "not an Object" and ignored.
+- [`GetOwnPropertyKeys`](https://tc39.es/ecma262/#sec-getownpropertykeys) keeps only the keys of the requested type, but a
+  Proxy with an `ownKeys` trap and a typed array returned both, so `Object.getOwnPropertyNames` listed symbols,
+  `Object.getOwnPropertySymbols` listed strings, and `for...in` over either could reach a symbol. A host `ProxyHandler.OwnKeys`
+  result is filtered the same way. The trap's result is still validated whole, before it is narrowed.
+- [`OrdinaryOwnPropertyKeys`](https://tc39.es/ecma262/#sec-ordinaryownpropertykeys) lists integer indices first, ascending.
+  A `RegExp` listed `lastIndex` before them, and so did an iterator result (`next()`'s `{ value, done }`) with `value` and
+  `done`. `lastIndex` also no longer appears in `Object.getOwnPropertySymbols(regexp)`.
+- [`Proxy.revocable`](https://tc39.es/ecma262/#sec-proxy.revocable) creates `proxy` before `revoke`, which `Object.keys`,
+  `for...in`, `Object.entries` and `JSON.stringify` show.
+- [`IsLooselyEqual`](https://tc39.es/ecma262/#sec-islooselyequal) converts the object of `bigint == object` with
+  [`ToPrimitive`](https://tc39.es/ecma262/#sec-toprimitive) and no preferred type, as it already did for `object == bigint`
+  and for a Number. A `Symbol.toPrimitive` method sees `"default"` where it saw `"number"`, and a `Date` is compared as its
+  string, so `0n == new Date(0)` is `false`.
+
+**What could break:** script that relied on `getOwnPropertyNames` returning the symbols of a Proxy or a typed array, that read
+`proxy`/`revoke` by position, or whose `Symbol.toPrimitive` branched on the hint of a `BigInt` comparison. A host
+`ProxyHandler.OwnKeys` needs no change. There is nothing to switch back.
+
+### 4.268 `key in array`, a descriptor's `get` and `set`, `Array.fromAsync`, `Reflect.set`, `SharedArrayBuffer.prototype.grow` and `unshift()` run their steps in the specified order ([#4815](https://github.com/sebastienros/jint/issues/4815), [#4816](https://github.com/sebastienros/jint/issues/4816), [#4817](https://github.com/sebastienros/jint/issues/4817), [#4818](https://github.com/sebastienros/jint/issues/4818), [#4819](https://github.com/sebastienros/jint/issues/4819), [#4820](https://github.com/sebastienros/jint/issues/4820))
+
+Six built-ins did their steps in an order a script can see through a `toString`, a `valueOf`, a getter or a Proxy trap, and
+now run them as the specification, and V8, SpiderMonkey and JavaScriptCore, do:
+
+```js
+// 4.x / earlier 5.0                                                     // 5.x
+var n = 0, key = { toString() { n++; return "foo"; } }; key in [];       // n === 2     -> n === 1
+Object.defineProperty({}, "x", new Proxy({ get: 1 }, { has: logKey }))   // ..."get", "set" -> ..."get", then TypeError
+Array.fromAsync.call(C, asyncIterable)                                   // C, @@asyncIterator -> @@asyncIterator, C
+Reflect.set(1, key, 1)                                                   // key.toString(), TypeError -> TypeError
+new SharedArrayBuffer(8).grow(len)                                       // len.valueOf(), TypeError -> TypeError
+Array.prototype.unshift.call(new Proxy([1, 2], logAll))                  // get length, has/get/set 1 and 0, set length -> get length, set length
+```
+
+- [`lval in rval`](https://tc39.es/ecma262/#sec-relational-operators-runtime-semantics-evaluation) is
+  `HasProperty(rval, ? ToPropertyKey(lval))`: an Object key is converted once, before `HasProperty`. An Array, whose own
+  `HasProperty` converted the key again, ran `toString`/`Symbol.toPrimitive` twice. A string, number or symbol key is unchanged.
+- [`ToPropertyDescriptor`](https://tc39.es/ecma262/#sec-topropertydescriptor) rejects a non-callable `get` or `set` as soon as
+  it is read, so a bad `get` no longer lets `has "set"` / `get "set"` run first (visible through a Proxy descriptor, and in every
+  caller: `Object.defineProperty`, `defineProperties`, `Object.create`, `Reflect.defineProperty` and a Proxy trap result). The
+  accessor/data conflict is rejected after both are read, as before.
+- [`Array.fromAsync`](https://tc39.es/ecma262/#sec-array.fromasync) gets the iterator of an async or sync iterable first and
+  calls `this` as a constructor only once it has one. A throwing or non-object `@@asyncIterator` / `@@iterator` method no
+  longer constructs anything.
+- [`Reflect.set`](https://tc39.es/ecma262/#sec-reflect.set) throws `TypeError` for a non-object target before it converts the key,
+  as the other `Reflect` methods already did.
+- [`SharedArrayBuffer.prototype.grow`](https://tc39.es/ecma262/#sec-sharedarraybuffer.prototype.grow) throws `TypeError` for a
+  fixed-length buffer before it converts the new length, as `ArrayBuffer.prototype.resize` does.
+- [`Array.prototype.unshift`](https://tc39.es/ecma262/#sec-array.prototype.unshift) with no arguments only reads and sets `length`;
+  it used to read and write every element back onto itself, which a Proxy, a setter or a frozen array could see.
+
+**What could break:** script whose `toString`/`valueOf`, descriptor getters, Proxy traps or constructor logged or counted these
+calls. A host `ObjectInstance` (other than an `ObjectWrapper`, which still receives the key object so
+`model in dictionary` finds a `Dictionary<Model, _>` entry) whose `HasProperty` expected the *unconverted* Object key from
+`in` now receives the converted string or symbol. There is nothing to switch back.
+
+### 4.269 A throw no longer reads `stack`, so no proxy trap or `stack` getter runs ([#4813](https://github.com/sebastienros/jint/issues/4813))
+
+A [throw](https://tc39.es/ecma262/#sec-throw-statement-runtime-semantics-evaluation) performs no operation on the
+value it throws. Jint asked the value `[[HasProperty]]("stack")` and then `[[Get]]("stack")` to record the call stack a
+host reads, at every function, generator, `eval` and `await` boundary the throw left. A proxy's `has` and `get` traps,
+a `stack` getter and a replaced `Error.prototype.stack` accessor therefore ran on an ordinary `throw`, once per
+boundary, and one that threw replaced the value being thrown:
+
+```js
+var log = [];
+var p = new Proxy({}, { has(t, k) { log.push("has " + String(k)); return Reflect.has(t, k); } });
+function thrower(x) { throw x; }
+try { thrower(p); } catch (e) { e === p; log; }
+
+// 4.x / earlier 5.0: ["has stack"], and one more entry for each function the throw leaves
+// 5.x:               [], as in V8, SpiderMonkey and JavaScriptCore
+```
+
+`stack` is now read from descriptors alone. `JavaScriptException.JavaScriptStackTrace` is unchanged for an ordinary
+error, which reports its own stack from where it was constructed; for a thrown primitive; for a `DOMException`; for a
+`stack` string in a data property, own or inherited, including the one the `stack` setter leaves on an error; and for
+any other object, which reports the stack from where it was thrown.
+
+**What could break:** `JavaScriptStackTrace` no longer comes from a getter or a proxy.
+
+| Thrown | `JavaScriptStackTrace` before | `JavaScriptStackTrace` after |
+| --- | --- | --- |
+| an error whose `stack` is a getter: its own, a subclass's `get stack()`, or a replaced `Error.prototype.stack` | the getter's result | the error's own stack, from where it was constructed |
+| an error with a proxy on its prototype chain | what the traps returned | the error's own stack, from where it was constructed |
+| a proxy, or an object with a `stack` getter or a proxy on its prototype chain | what the traps or the getter returned | the stack from where it was thrown |
+
+A host that wants a script's own rendering reads `stack` from `JavaScriptException.Error` itself, on the engine's
+thread. There is nothing to switch back.
+
+### 4.270 An array pattern asks the value it destructures for `Symbol.iterator` first, and never for `length` before it ([#4814](https://github.com/sebastienros/jint/issues/4814))
+
+An array pattern — in `var`/`let`/`const`, an assignment, a `for`-`of` head or a `catch` parameter — starts with
+[GetIterator](https://tc39.es/ecma262/#sec-getiterator), whose first step reads `Symbol.iterator`; `length` is read
+only by the array iterator's `next`, once per step, and not at all by an iterator of the object's own. Handed anything
+but an array, an arguments object, a typed array, an `ArrayLikeObject` or a CLR collection, Jint read `length` first, to
+decide whether it could read the elements by index. It no longer does:
+
+```js
+var log = [];
+var p = new Proxy([1, 2], {
+  get(t, k, r) { log.push("get " + String(k)); return Reflect.get(t, k, r); },
+  getOwnPropertyDescriptor(t, k) { log.push("getOwnPropertyDescriptor " + String(k)); return Reflect.getOwnPropertyDescriptor(t, k); }
+});
+var [a] = p;
+log.join(", ");
+// 4.x / earlier 5.0: getOwnPropertyDescriptor length, get Symbol(Symbol.iterator), get length, get 0
+// 5.x:               get Symbol(Symbol.iterator), get length, get 0
+
+var [b] = { get length() { throw new Error("read"); }, *[Symbol.iterator]() { yield 1; } };
+// 4.x / earlier 5.0: Error: read
+// 5.x:               b === 1
+```
+
+A `length` getter on such an object, own or inherited, no longer runs, and a host `ObjectInstance` that overrides
+`GetOwnProperty` or `Get` is asked for `Symbol.iterator` and then only for what its iterator reads.
+
+**What could break:** a host object or a Proxy trap that counted, logged or did work on the `length` read an array
+pattern made before asking for the iterator. Arrays, arguments objects, typed arrays, `ArrayLikeObject` and CLR
+collections never made that read, and spread, `for`-`of`, `Array.from` and parameter patterns never did either. There
+is nothing to switch back.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so
@@ -6300,7 +9655,7 @@ none of it changes an engine that does not.
 | Area | Enable with | Reference |
 | --- | --- | --- |
 | WHATWG web APIs — `console`, timers, `URL`, encoding, streams, `fetch`, storage, `WebSocket`, `EventSource`, crypto | `options.UseWebApis(...)` | [Web APIs](web-apis.md) |
-| Web Workers, on a thread you supply | `options.UseWebApis().UseWorkers(provider)` | [Workers](web-apis/workers.md) |
+| Web Workers, on a thread you supply; `WorkerType.Classic = 1` additionally identifies classic scripts supported by Browser's provider (`Module = 0` is unchanged) | `options.UseWebApis().UseWorkers(provider)`; Browser's default provider accepts classic and module dedicated workers and snapshots the browser's navigator languages | [Workers](web-apis/workers.md) |
 | Node compatibility — the `process` shim, `node:` builtin modules | `options.UseNodeProcess()`, `options.UseNodeBuiltinModules()` | [Node compatibility](node-compatibility.md) |
 | Script profiling — a sampling profiler writing [Firefox Profiler](https://profiler.firefox.com) profiles with script / built-in / host-interop frame categories, and an evented one writing speedscope profiles | `options.Profiling.Enabled = true` | [Profiling](profiling.md) |
 | Statement-level code coverage | `options.Coverage.Enabled = true` | [Code coverage](code-coverage.md) |
@@ -6320,7 +9675,7 @@ none of it changes an engine that does not.
 | Reading the body of the response an observer is answering, against a memory allowance you own, without the caller losing a byte | override `OnInterceptedResponseAsync` instead of `OnResponseAsync` | [§5.34](#5-34-a-fetch-observer-can-read-the-body-of-the-response-it-is-answering-3828) |
 | When each hop went out and when its response headers came back, so a host can report a real time to first byte | `ObservedFetchResponse.Timing`, on the observer you already set | [§5.29](#5-29-an-observed-response-says-when-its-hop-went-out-and-when-its-headers-came-back-3701) |
 | The Chrome DevTools Protocol over a WebSocket, so a debugging client can attach to an engine your host is already running | `dotnet add package Jint.DevTools`, then `options.UseDevTools()` | [Jint.DevTools](../packages/jint-devtools/index.md) |
-| A headless browser — the native DOM under Jint, drivable by Puppeteer and Playwright, plus a `jint-browser` command line | `dotnet add package Jint.Browser`, or `dotnet tool install -g Jint.Browser.Tool` | [Jint.Browser](../packages/jint-browser/index.md) |
+| A headless browser — the native DOM under Jint, drivable by Puppeteer and Playwright, plus a `jint-browser` command line; same-origin frame modules now use document-local maps, and same-page messages identify their source window | `dotnet add package Jint.Browser`, or `dotnet tool install -g Jint.Browser.Tool` | [Jint.Browser](../packages/jint-browser/index.md) |
 | A Model Context Protocol server over that browser, so an agent reads a page as its accessibility tree and clicks its way through it | `jint-browser mcp`, or `AddMcpServer().AddJintBrowser()` in a host of your own | [Jint.Browser.Mcp](../packages/jint-browser-mcp/index.md) |
 | The names of the global `let`/`const`/`class` declarations, which `globalThis` does not carry | `engine.Advanced.GetGlobalLexicalNames()` | [§5.27](#5-27-a-host-can-list-the-global-lexical-bindings-3610) |
 | The program a function value was parsed in, so a tooling protocol resolves its script by identity | `function.Program`, beside `FunctionDeclaration` | [§5.28](#5-28-a-function-value-names-the-program-it-was-parsed-in-3666) |
@@ -6883,8 +10238,8 @@ one; `Options.WebApi.Fetch.Timeout` stays CLR-side and is what bounds such an en
 
 `Options.WebApi.Xhr.DocumentParser` is the one new options group: a
 `Func<Engine, string, string, JsValue?>` handed the engine, the decoded body and the final MIME
-type's essence. Without it `responseXML` and `responseType = "document"` answer `null`, because Jint
-parses no markup.
+type's essence, for an HTML or XML response only. Without it `responseXML` and `responseType = "document"`
+answer `null`, because Jint parses no markup.
 
 ### 5.14 A console sink can ask where each message was logged from ([#3635](https://github.com/sebastienros/jint/pull/3635))
 
@@ -7417,8 +10772,10 @@ What the read promises:
   socket again. A success is immutable and reused by every later read.
 - **A failure is thrown, never returned as a short body**, and the read is valid only while the callback is
   running — the context is sealed as soon as it returns.
-- **Nothing is read unless it is asked for.** `fetch`, a document or subresource load, `XMLHttpRequest` and
-  `EventSource` all stay streaming for an observer that does not call `TryReadBodyAsync`.
+- **The observer reads nothing unless it asks.** An observer that does not call `TryReadBodyAsync` leaves
+  the body streaming. After interception returns, `fetch` permits bounded read-ahead: up to a 64 KiB queue
+  plus at most one transport chunk. Small bodies can finish without a consumer; larger unread bodies
+  backpressure the transport. Read-ahead does not mark `bodyUsed` or discard bytes.
 
 A read waits for the whole body, so reading a response that never ends — a server-sent event stream — is
 bounded only by `Options.WebApi.Fetch.Timeout`. Decide per response whether to read.
@@ -7879,6 +11236,50 @@ same way, and it is the way §6.4 already gives:
 If you cannot root the whole assembly, an explicit interface member is reachable again as soon as anything
 in your program names it with a constant token — `typeof(IYourInterface).GetProperties()` is enough,
 because that *is* a request to preserve them.
+
+### 6.8 Reflection-free managed trimming ([#4371](https://github.com/sebastienros/jint/pull/4371))
+
+**New public configuration:** the runtime configuration option `Jint.Runtime.Interop.ReflectionEnabled`. It is
+read once per process, defaults to `true`, and nothing changes for a host that never sets it. A host that talks
+to script only through `JsValue`, `ClrFunction` and explicit `ObjectConverter`s can set it to `false` with
+`Trim="true"`, and a fully trimmed publication then removes Jint's reflection-based CLR projection instead of
+reporting it:
+
+```xml
+<ItemGroup>
+  <RuntimeHostConfigurationOption Include="Jint.Runtime.Interop.ReflectionEnabled" Value="false" Trim="true" />
+</ItemGroup>
+```
+
+Script itself, `JsValue` values and callbacks, explicit `ObjectConverter`s, and booleans, numeric primitives,
+characters and strings through `JsValue.FromObject` keep working. Everything else that would have reflected throws
+`NotSupportedException` with a message naming the switch, and *when* it throws depends on what asked for it:
+
+| what | when it throws |
+| --- | --- |
+| `Interop.Enabled = true`, `AllowClr()`, `Interop.AllowOperatorOverloading = true` | at engine construction |
+| `AddExtensionMethods(...)` | at engine construction |
+| `JsValue.FromObject` over a CLR object no `ObjectConverter` handles | at that conversion |
+| `ObjectWrapper.Create`, including from a custom `WrapObjectHandler` | at that call |
+| an argument that needs coercion, or a return value that is not a scalar | at the call that converts it |
+
+Two registrations **half-work**, and they are the ones to check first:
+
+* **`SetValue(string, Delegate)`** registers, and a call works while every argument already is its parameter's
+  type: `JsValue`, `double`, `bool`, string and integer parameters and an `Action` are fine. An argument that needs
+  coercion — `1.5` for an `int` parameter, `'1'` for a number — throws at the call, and so does a return value that
+  is not a scalar. Register a `ClrFunction` when you need either.
+* **`TypeReference.CreateTypeReference<T>`** and `SetValue(string, Type)` resolve the type and its static members,
+  but `new T()` throws, because the constructed instance has no projection.
+
+Both still reach Jint's reflection lanes directly rather than through the switch, so a trimmed publication that
+uses either keeps the trim-analysis warnings the switch otherwise removes. A strict publication like
+`Jint.TrimmedExample` registers `ClrFunction`s instead.
+
+Operator overloading is not merely rejected at construction: with the switch off, no CLR operator is ever resolved.
+[`Jint.TrimmedExample`](https://github.com/sebastienros/jint/blob/main/Jint.TrimmedExample/README.md) is the
+strict, unrooted publication that checks all of this, and the PR CI leg publishes and runs it. This does not
+qualify Native AOT, and it does not qualify arbitrary or generated CLR wrappers.
 
 ## Keeping this document current
 

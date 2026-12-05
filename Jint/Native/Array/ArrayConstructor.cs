@@ -1,6 +1,7 @@
 #pragma warning disable CA1859 // Use concrete types when possible for improved performance -- most of constructor methods return JsValue
 
 using System.Collections;
+using System.Runtime.CompilerServices;
 using Jint.Native.Function;
 using Jint.Native.Generator;
 using Jint.Native.Iterator;
@@ -100,6 +101,10 @@ public sealed partial class ArrayConstructor : Constructor
 
         var builder = new JsValueListBuilder(16);
         var invoker = callable is not null ? CallbackInvoker.Rent(_engine, callable, 2) : default;
+
+        // The list grows with what the source yields, so the limit is checked as it grows and the iterator is closed
+        // when it is passed, rather than after the source has been drained (sebastienros/jint#4520).
+        var maxLength = _engine.Options.Constraints.MaxArraySize;
         try
         {
             var iterations = 0;
@@ -119,6 +124,11 @@ public sealed partial class ArrayConstructor : Constructor
                     }
 
                     index++;
+
+                    if ((uint) builder.Length >= maxLength)
+                    {
+                        ArrayInstance.ThrowMaximumArraySizeReachedException(_engine, (ulong) builder.Length + 1);
+                    }
 
                     if (callable is not null)
                     {
@@ -249,8 +259,26 @@ public sealed partial class ArrayConstructor : Constructor
         ICallable? usingAsyncIterator,
         ICallable? usingSyncIterator)
     {
-        // ii. Let iteratorRecord be ? GetIterator(asyncItems, async).
-        // We'll handle both async and sync iterators
+        // The iterator record comes first, https://tc39.es/ecma262/#sec-array.fromasync: ? GetIteratorFromMethod
+        // (or CreateAsyncFromSyncIterator around it), and only then does the result get constructed, so a throwing
+        // or non-object iterator method never reaches the constructor.
+        // The loop calls the record's [[NextMethod]], which GetIteratorFromMethod read once, and never reads `next`
+        // again (sebastienros/jint#4410).
+        IteratorInstance iterator;
+        if (usingAsyncIterator is not null)
+        {
+            // Use async iterator directly - GetIterator with Async hint handles the wrapping
+            iterator = asyncItems.GetIterator(_realm, GeneratorKind.Async, usingAsyncIterator);
+        }
+        else
+        {
+            // CreateAsyncFromSyncIterator, https://tc39.es/ecma262/#sec-createasyncfromsynciterator: the record around
+            // the wrapper, whose [[NextMethod]] is the wrapper's own `next`.
+            var syncIterator = asyncItems.GetIterator(_realm, GeneratorKind.Sync, usingSyncIterator!);
+            iterator = new IteratorInstance.ObjectIterator(new AsyncFromSyncIterator(_engine, syncIterator));
+        }
+
+        // If iteratorRecord is not undefined: If IsConstructor(C), let A be ? Construct(C), else ! ArrayCreate(0).
         ObjectInstance instance;
         if (!ReferenceEquals(this, c) && c.IsConstructor)
         {
@@ -262,40 +290,11 @@ public sealed partial class ArrayConstructor : Constructor
         }
 
         var target = ArrayOperations.For(instance, forWrite: true);
-
-        if (usingAsyncIterator is not null)
-        {
-            // Use async iterator directly - GetIterator with Async hint handles the wrapping
-            var iterator = asyncItems.GetIterator(_realm, GeneratorKind.Async, usingAsyncIterator);
-            FromAsyncIteratorLoop(iterator.Instance, target, callable, thisArg, promiseCapability, 0);
-        }
-        else if (usingSyncIterator is not null)
-        {
-            // Wrap sync iterator in async wrapper
-            var syncIterator = asyncItems.GetIterator(_realm, GeneratorKind.Sync, usingSyncIterator);
-            var asyncIterator = new AsyncFromSyncIterator(_engine, syncIterator);
-            FromAsyncIteratorLoop(asyncIterator, target, callable, thisArg, promiseCapability, 0);
-        }
-    }
-
-    private static void AsyncIteratorClose(Engine engine, ObjectInstance iterator)
-    {
-        try
-        {
-            var returnMethod = iterator.GetMethod(CommonProperties.Return);
-            if (returnMethod is not null)
-            {
-                returnMethod.Call(iterator, Arguments.Empty);
-            }
-        }
-        catch (Exception)
-        {
-            // Errors from iterator close are suppressed per spec
-        }
+        FromAsyncIteratorLoop(iterator, target, callable, thisArg, promiseCapability, 0);
     }
 
     private void FromAsyncIteratorLoop(
-        ObjectInstance iterator,
+        IteratorInstance iterator,
         ArrayOperations target,
         ICallable? callable,
         JsValue thisArg,
@@ -304,15 +303,8 @@ public sealed partial class ArrayConstructor : Constructor
     {
         try
         {
-            // Get next method and call it
-            var nextMethod = iterator.Get(CommonProperties.Next);
-            if (nextMethod is not ICallable nextCallable)
-            {
-                promiseCapability.Reject(_realm.Intrinsics.TypeError.Construct("Iterator next is not a function"));
-                return;
-            }
-
-            var next = nextCallable.Call(iterator, Arguments.Empty);
+            // Call(iteratorRecord.[[NextMethod]], iteratorRecord.[[Iterator]])
+            var next = iterator.CallNextMethod();
 
             // The result should be a promise (or wrap it in one)
             var promiseResolve = _realm.Intrinsics.Promise.PromiseResolve(next);
@@ -326,8 +318,22 @@ public sealed partial class ArrayConstructor : Constructor
                     return;
                 }
 
-                var done = TypeConverter.ToBoolean(iterResultObj.Get(CommonProperties.Done));
-                var value = iterResultObj.Get(CommonProperties.Value);
+                // Steps 8.d.vi and 8.d.viii: ? IteratorComplete(nextResult) and ? IteratorValue(nextResult). A getter
+                // that throws rejects the result and leaves the source open; it used to escape this reaction, so the
+                // result never settled (sebastienros/jint#4526).
+                bool done;
+                JsValue value;
+                try
+                {
+                    done = TypeConverter.ToBoolean(iterResultObj.Get(CommonProperties.Done));
+                    value = done ? Undefined : iterResultObj.Get(CommonProperties.Value);
+                }
+                catch (JavaScriptException e)
+                {
+                    promiseCapability.Reject(e.Error);
+                    return;
+                }
+
                 if (done)
                 {
                     // Iteration complete - Set(A, "length", k, true)
@@ -343,8 +349,7 @@ public sealed partial class ArrayConstructor : Constructor
                     return;
                 }
 
-                ProcessAsyncIteratorValue(value, target, callable, thisArg, promiseCapability, capturedK, iterator,
-                    () => FromAsyncIteratorLoop(iterator, target, callable, thisArg, promiseCapability, capturedK + 1));
+                ProcessAsyncIteratorValue(value, target, callable, thisArg, promiseCapability, capturedK, iterator);
             },
             reason => promiseCapability.Reject(reason));
         }
@@ -355,13 +360,16 @@ public sealed partial class ArrayConstructor : Constructor
     }
 
     /// <summary>
-    /// One element of https://tc39.es/proposal-array-from-async/#sec-array.fromAsync step 3.e's repeat loop.
+    /// One turn of https://tc39.es/ecma262/#sec-array.fromasync step 8.d's repeat loop, from step 8.d.ix on: the mapper
+    /// is called with nextValue as the iterator answered it, with no Await of its own (step 8.d.ix.1), and only what it
+    /// answers is awaited (step 8.d.ix.3). Jint used to await nextValue first, so a mapper was handed what a promise settled
+    /// to rather than the promise, a rejected one closed the source instead of reaching it, and every element cost one
+    /// job more than the specification's (sebastienros/jint#4526).
     /// </summary>
     /// <remarks>
-    /// <c>continueLoop</c> is the next turn of that loop, and is invoked directly rather than through a job
-    /// of its own: the loop's only job boundaries are its Awaits, so an extra hop would sever the algorithm
-    /// across jobs the specification does not have. It cannot recurse, because the next turn's own Await
-    /// ends in a <c>PerformPromiseThen</c>, which queues rather than calls.
+    /// The next turn of the loop is called directly rather than through a job of its own: the loop's only job boundaries
+    /// are its Awaits, so an extra hop would sever the algorithm across jobs the specification does not have. It cannot
+    /// recurse, because the next turn's own Await ends in a <c>PerformPromiseThen</c>, which queues rather than calls.
     /// </remarks>
     private void ProcessAsyncIteratorValue(
         JsValue value,
@@ -370,101 +378,65 @@ public sealed partial class ArrayConstructor : Constructor
         JsValue thisArg,
         PromiseCapability promiseCapability,
         ulong k,
-        ObjectInstance iterator,
-        Action continueLoop)
-    {
-        if (callable is not null)
-        {
-            // When mapping, await the value first, then apply mapfn
-            var valuePromise = _realm.Intrinsics.Promise.PromiseResolve(value);
-
-            PromiseOperations.UponPromise(_engine, (JsPromise) valuePromise,
-                resolvedValue => ProcessMappedValue(resolvedValue, target, callable, thisArg, promiseCapability, k, continueLoop, iterator),
-                reason =>
-                {
-                    AsyncIteratorClose(_engine, iterator);
-                    promiseCapability.Reject(reason);
-                });
-        }
-        else
-        {
-            // Per spec 3.j.ii.8: when mapping is false, mappedValue = nextValue (no await)
-            ProcessMappedValue(value, target, callable, thisArg, promiseCapability, k, continueLoop, iterator);
-        }
-    }
-
-    private void ProcessMappedValue(
-        JsValue value,
-        ArrayOperations target,
-        ICallable? callable,
-        JsValue thisArg,
-        PromiseCapability promiseCapability,
-        ulong k,
-        Action continueLoop,
-        ObjectInstance? iterator = null)
+        IteratorInstance iterator)
     {
         try
         {
-            if (callable is not null)
+            if (callable is null)
             {
-                // Apply mapfn - IfAbruptCloseAsyncIterator
-                JsValue mappedValue;
-                try
-                {
-                    mappedValue = callable.Call(thisArg, value, k);
-                }
-                catch (JavaScriptException e)
-                {
-                    if (iterator is not null) AsyncIteratorClose(_engine, iterator);
-                    promiseCapability.Reject(e.Error);
-                    return;
-                }
-
-                // Await the mapped value
-                var mappedPromise = _realm.Intrinsics.Promise.PromiseResolve(mappedValue);
-
-                var capturedIterator = iterator;
-                PromiseOperations.UponPromise(_engine, (JsPromise) mappedPromise, resolvedMapped =>
-                {
-                    try
-                    {
-                        target.CreateDataPropertyOrThrow(k, resolvedMapped);
-                    }
-                    catch (JavaScriptException e2)
-                    {
-                        if (capturedIterator is not null) AsyncIteratorClose(_engine, capturedIterator);
-                        promiseCapability.Reject(e2.Error);
-                        return;
-                    }
-
-                    continueLoop();
-                },
-                reason =>
-                {
-                    if (capturedIterator is not null) AsyncIteratorClose(_engine, capturedIterator);
-                    promiseCapability.Reject(reason);
-                });
-            }
-            else
-            {
+                // Step 8.d.x: mapping is false, so mappedValue is nextValue, stored without an Await.
                 try
                 {
                     target.CreateDataPropertyOrThrow(k, value);
                 }
                 catch (JavaScriptException e)
                 {
-                    if (iterator is not null) AsyncIteratorClose(_engine, iterator);
-                    promiseCapability.Reject(e.Error);
+                    // Step 8.d.xii: IfAbruptCloseAsyncIterator(defineStatus, iteratorRecord).
+                    iterator.AsyncIteratorClose(CompletionType.Throw, e.Error, promiseCapability);
                     return;
                 }
 
-                continueLoop();
+                FromAsyncIteratorLoop(iterator, target, callable, thisArg, promiseCapability, k + 1);
+                return;
             }
+
+            // Step 8.d.ix.1: Let mappedValue be Completion(Call(mapper, thisArg, « nextValue, 𝔽(k) »)).
+            // Step 8.d.ix.2: IfAbruptCloseAsyncIterator(mappedValue, iteratorRecord).
+            JsValue mappedValue;
+            try
+            {
+                mappedValue = callable.Call(thisArg, value, k);
+            }
+            catch (JavaScriptException e)
+            {
+                iterator.AsyncIteratorClose(CompletionType.Throw, e.Error, promiseCapability);
+                return;
+            }
+
+            // Step 8.d.ix.3: Set mappedValue to Completion(Await(mappedValue)). Step 8.d.ix.4: IfAbruptCloseAsyncIterator.
+            var mappedPromise = _realm.Intrinsics.Promise.PromiseResolve(mappedValue);
+
+            PromiseOperations.UponPromise(_engine, (JsPromise) mappedPromise, resolvedMapped =>
+            {
+                // Steps 8.d.xi and 8.d.xii: CreateDataPropertyOrThrow, closing the source if it fails.
+                try
+                {
+                    target.CreateDataPropertyOrThrow(k, resolvedMapped);
+                }
+                catch (JavaScriptException e)
+                {
+                    iterator.AsyncIteratorClose(CompletionType.Throw, e.Error, promiseCapability);
+                    return;
+                }
+
+                FromAsyncIteratorLoop(iterator, target, callable, thisArg, promiseCapability, k + 1);
+            },
+            reason => iterator.AsyncIteratorClose(CompletionType.Throw, reason, promiseCapability));
         }
         catch (JavaScriptException e)
         {
-            if (iterator is not null) AsyncIteratorClose(_engine, iterator);
-            promiseCapability.Reject(e.Error);
+            // The Await's PromiseResolve reading a promise's constructor threw: an abrupt mappedValue, step 8.d.ix.4.
+            iterator.AsyncIteratorClose(CompletionType.Throw, e.Error, promiseCapability);
         }
     }
 
@@ -931,8 +903,14 @@ public sealed partial class ArrayConstructor : Constructor
         return jsArray;
     }
 
+    /// <summary>
+    /// Copies <paramref name="contents"/> into a new array, throwing <see cref="MemoryLimitExceededException"/> past <c>MaxArraySize</c>.
+    /// </summary>
     public JsArray ConstructFast(JsValue[] contents)
     {
+        // The ownership-taking array constructor does not validate its length (see ConstructFromBuilder).
+        ValidateElementCount((uint) contents.Length);
+
         var array = new JsValue[contents.Length];
         System.Array.Copy(contents, array, contents.Length);
         return new JsArray(this, array);
@@ -940,9 +918,27 @@ public sealed partial class ArrayConstructor : Constructor
 
     internal JsArray ConstructFast(List<JsValue> contents)
     {
+        // The ownership-taking array constructor does not validate its length (see ConstructFromBuilder).
+        ValidateElementCount((uint) contents.Count);
+
         var array = new JsValue[contents.Count];
         contents.CopyTo(array);
         return new JsArray(this, array);
+    }
+
+    /// <summary>
+    /// The <c>MaxArraySize</c> check of <c>ArrayCreate</c>, for the constructors that take ownership of (or copy) a
+    /// finished element list and so never reach it. One compare against the configured limit; the throwing path is
+    /// the same helper and message every other array creation uses. A built-in that fills a store of its own to hand to
+    /// the ownership-taking constructor calls it before allocating that store.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void ValidateElementCount(uint length)
+    {
+        if (length > _engine.Options.Constraints.MaxArraySize)
+        {
+            ArrayInstance.ThrowMaximumArraySizeReachedException(_engine, length);
+        }
     }
 
     /// <summary>
@@ -956,10 +952,7 @@ public sealed partial class ArrayConstructor : Constructor
 
         // The ownership-taking constructor skips capacity validation; the incremental
         // write path enforced MaxArraySize through EnsureCapacity, so keep parity here.
-        if (length > _engine.Options.Constraints.MaxArraySize)
-        {
-            ArrayInstance.ThrowMaximumArraySizeReachedException(_engine, length);
-        }
+        ValidateElementCount(length);
 
         if (length < ArrayInstance.MaxDenseArrayLengthInternal)
         {

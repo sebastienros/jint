@@ -1,5 +1,6 @@
 using Jint.HtmlParser;
 using Jint.Browser.Dom;
+using Jint.Browser.Dom.Views;
 using Jint.Browser.Runtime;
 using Jint.Native;
 using Jint.Native.Object;
@@ -49,6 +50,126 @@ internal static class LayoutMembers
             : DomRects.List(realm);
     }
 
+    /// <summary>https://drafts.csswg.org/cssom-view/#dom-element-checkvisibility.</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>Having a box is decided from <c>display</c> alone.</b> <see cref="FlatLayout"/> leaves
+    /// <c>visibility: hidden|collapse</c> elements without a row, because its rows nest and a visible descendant
+    /// of a hidden parent has nowhere to go. CSSOM View step 1 asks whether the element generates a box, and
+    /// <c>visibility: hidden</c> does generate one, so this walks the element and its ancestors for the things
+    /// that really remove one (metadata elements, the <c>hidden</c> attribute, <c>display: none</c>, and
+    /// <c>display: contents</c> on the element itself) instead of asking <c>ClientBoxOf</c>. A detached
+    /// element, or one in a document the page does not display, has no box.
+    /// </para>
+    /// <para>
+    /// Modelled: the box test, <c>opacityProperty</c>/<c>checkOpacity</c> (computed opacity 0 on the element or
+    /// any ancestor), and <c>visibilityProperty</c>/<c>checkVisibilityCSS</c> (computed <c>visibility</c> other
+    /// than <c>visible</c>). Not modelled: <c>content-visibility</c>, which the CSS engine does not compute, so
+    /// step 2 only fires for the content of a closed <c>&lt;details&gt;</c>, which HTML's rendering makes
+    /// <c>content-visibility: hidden</c>, and <c>contentVisibilityAuto</c> is accepted and ignored. The flat tree is
+    /// approximated by the DOM tree plus shadow hosts; slot assignment is not followed. Opacity and
+    /// visibility need the CSS cascade; when it is unavailable those options are ignored.
+    /// </para>
+    /// </remarks>
+    internal static JsValue CheckVisibility(DomRealm realm, Element element, JsValue[] arguments)
+    {
+        var options = arguments.At(0);
+        var checkOpacity = false;
+        var checkVisibility = false;
+        if (!options.IsNullOrUndefined())
+        {
+            if (options is not ObjectInstance dictionary)
+            {
+                Throw.TypeError(realm.OwningRealm, "Failed to execute 'checkVisibility' on 'Element': parameter 1 is not a dictionary.");
+                return JsBoolean.False;
+            }
+
+            // WebIDL dictionary conversion reads every member, in lexicographic order, each an observable [[Get]].
+            var legacyOpacity = TypeConverter.ToBoolean(dictionary.Get("checkOpacity"));
+            var legacyVisibility = TypeConverter.ToBoolean(dictionary.Get("checkVisibilityCSS"));
+            // contentVisibilityAuto: content-visibility is not computed, so there is no skipped subtree.
+            _ = TypeConverter.ToBoolean(dictionary.Get("contentVisibilityAuto"));
+            var opacity = TypeConverter.ToBoolean(dictionary.Get("opacityProperty"));
+            var visibility = TypeConverter.ToBoolean(dictionary.Get("visibilityProperty"));
+            checkOpacity = legacyOpacity || opacity;
+            checkVisibility = legacyVisibility || visibility;
+        }
+
+        return IsCheckVisible(realm, element, checkOpacity, checkVisibility) ? JsBoolean.True : JsBoolean.False;
+    }
+
+    internal static bool IsCheckVisible(DomRealm realm, Element element, bool checkOpacity, bool checkVisibility)
+    {
+        if (PageOf(realm, element) is not { } page || element.OwnerDocument is not { } document)
+        {
+            return false;
+        }
+
+        var visibility = page.Layout.Visibility;
+        var traversal = visibility.CascadeAvailable ? CssCascade.Traversal.Current(document) : null;
+        var connected = false;
+        var first = true;
+        for (Node? node = element; node is not null; node = node is ShadowRoot root ? root.Host : node.ParentNode)
+        {
+            if (node is Document)
+            {
+                connected = ReferenceEquals(node, document);
+                break;
+            }
+
+            if (node is not Element current)
+            {
+                continue;
+            }
+
+            realm.CancellationToken.ThrowIfCancellationRequested();
+            // A closed details' content is content-visibility: hidden, which checkVisibility() always fails.
+            if (FlatLayout.IsMetadata(current) || FlatLayout.IsClosedDetailsContent(current))
+            {
+                return false;
+            }
+
+            // The hidden attribute is the UA sheet's display: none, which an author rule may override; only a
+            // read without the cascade, or hidden=until-found (content-visibility: hidden), takes its word.
+            var hidden = current.GetAttribute("hidden");
+            if (hidden is not null && (!visibility.CascadeAvailable
+                || string.Equals(hidden.Trim(), "until-found", StringComparison.OrdinalIgnoreCase)))
+            {
+                return false;
+            }
+
+            var (display, computedVisibility) = visibility.Style(current, traversal);
+            if (hidden is not null && !visibility.CascadeAvailable)
+            {
+                // The cascade stopped answering on this very element, so the attribute is all there is.
+                return false;
+            }
+            if (string.Equals(display, "none", StringComparison.OrdinalIgnoreCase)
+                || (first && string.Equals(display, "contents", StringComparison.OrdinalIgnoreCase)))
+            {
+                return false;
+            }
+
+            if (first && checkVisibility && computedVisibility is { } v
+                && !string.Equals(v, "visible", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (checkOpacity && traversal is not null
+                && CssCascade.ValueOf(traversal.Of(current), "opacity") is { } opacity
+                && double.TryParse(opacity, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var alpha)
+                && alpha == 0)
+            {
+                return false;
+            }
+
+            first = false;
+        }
+
+        return connected;
+    }
+
     /// <summary>https://drafts.csswg.org/cssom-view/#dom-element-clientwidth.</summary>
     internal static JsValue ClientWidth(DomRealm realm, Element element)
         => JsNumber.Create(IsScrollingElement(element) ? Viewport(realm, element).Width : Round(Extent(realm, element, horizontal: true)));
@@ -96,6 +217,21 @@ internal static class LayoutMembers
     /// <summary>The other half of <see cref="ScrollLeft"/>, which changes nothing.</summary>
     internal static JsValue SetScrollLeft(DomRealm realm, Element element, JsValue[] arguments) => JsValue.Undefined;
 
+    /// <summary>https://drafts.csswg.org/cssom-view/#dom-element-scroll — only the viewport has a scroll range.</summary>
+    internal static JsValue Scroll(DomRealm realm, Element element, JsValue[] arguments, bool relative)
+    {
+        var fallback = relative ? 0 : TypeConverter.ToNumber(ScrollTop(realm, element));
+        var first = arguments.At(0);
+        var top = first is ObjectInstance options ? options.Get("top") : arguments.At(1);
+        var y = top.IsUndefined() ? fallback : TypeConverter.ToNumber(top);
+        if (IsScrollingElement(element) && PageOf(realm, element) is { } page)
+        {
+            if (relative) page.Layout.ScrollBy(y);
+            else page.Layout.ScrollTo(y);
+        }
+        return JsValue.Undefined;
+    }
+
     /// <summary>
     /// https://drafts.csswg.org/cssom-view/#dom-element-clienttop and <c>clientLeft</c>, both always zero.
     /// </summary>
@@ -126,13 +262,14 @@ internal static class LayoutMembers
     /// <summary>https://drafts.csswg.org/cssom-view/#dom-htmlelement-offsetleft.</summary>
     internal static JsValue OffsetLeft(DomRealm realm, Element element)
     {
-        if (Layout(realm, element) is not { } layout || layout.DocumentBoxOf(element) is not { } box)
+        if (PageOf(realm, element)?.Layout.MeasureSizes() is not { } sizes || !sizes.HasBox(element))
         {
             return JsNumber.PositiveZero;
         }
 
-        var parent = OffsetParentOf(element);
-        var origin = parent is not null && layout.DocumentBoxOf(parent) is { } parentBox ? parentBox.X : 0;
+        var parent = OffsetParentOf(element, sizes);
+        var box = sizes.Place(element);
+        var origin = parent is not null ? sizes.Place(parent).X : 0;
         return JsNumber.Create(Round(box.X - origin));
     }
 
@@ -142,32 +279,33 @@ internal static class LayoutMembers
     /// </summary>
     internal static JsValue OffsetTop(DomRealm realm, Element element)
     {
-        if (Layout(realm, element) is not { } layout || layout.DocumentBoxOf(element) is not { } box)
+        if (PageOf(realm, element)?.Layout.MeasureSizes() is not { } sizes || !sizes.HasBox(element))
         {
             return JsNumber.PositiveZero;
         }
 
-        var parent = OffsetParentOf(element);
-        var origin = parent is not null && layout.DocumentBoxOf(parent) is { } parentBox ? parentBox.Y : 0;
+        var parent = OffsetParentOf(element, sizes);
+        var box = sizes.Place(element);
+        var origin = parent is not null ? sizes.Place(parent).Y : 0;
         return JsNumber.Create(Round(box.Y - origin));
     }
 
     /// <summary>
-    /// https://drafts.csswg.org/cssom-view/#dom-htmlelement-offsetparent — the body, or nothing.
+    /// https://drafts.csswg.org/cssom-view/#dom-htmlelement-offsetparent — the nearest positioned ancestor, a table
+    /// cell or table around a static element, or the body.
     /// </summary>
     /// <remarks>
-    /// Nothing here is positioned, so HTML's walk up to the nearest positioned ancestor always ends at the
-    /// body — which is exactly what a browser answers for an unpositioned element. The body itself, the
-    /// document element and an element with no box answer <see langword="null"/>, as they do in Chrome.
+    /// The body itself, the document element, a fixed box and an element with no box answer
+    /// <see langword="null"/>, as they do in Chrome.
     /// </remarks>
     internal static JsValue OffsetParent(DomRealm realm, Element element)
     {
-        if (PageOf(realm, element)?.Layout.MeasureSizes().HasBox(element) != true)
+        if (PageOf(realm, element)?.Layout.MeasureSizes() is not { } sizes || !sizes.HasBox(element))
         {
             return JsValue.Null;
         }
 
-        return OffsetParentOf(element) is { } parent ? realm.WrapNode(parent) : JsValue.Null;
+        return OffsetParentOf(element, sizes) is { } parent ? realm.WrapNode(parent) : JsValue.Null;
     }
 
     /// <summary>https://drafts.csswg.org/cssom-view/#dom-document-elementfrompoint.</summary>
@@ -211,12 +349,42 @@ internal static class LayoutMembers
         => ReferenceEquals(element, element.OwnerDocument?.DocumentElement);
 
     /// <summary>The offset parent of <paramref name="element"/>, which is the body or nothing.</summary>
-    private static Element? OffsetParentOf(Element element)
+    // https://drafts.csswg.org/cssom-view/#dom-htmlelement-offsetparent: null for the body, the root and a fixed box;
+    // else the nearest positioned ancestor — the containing block the layout places an absolute box in — then, for a
+    // static element, the nearest td, th or table; else the body.
+    private static Element? OffsetParentOf(Element element, FlatLayout.SizeQuery? sizes = null)
     {
         var body = element.OwnerDocument is { } owner ? Dom.DomDocumentElements.Body(owner) : null;
-        return body is null || ReferenceEquals(element, body) || ReferenceEquals(element, element.OwnerDocument?.DocumentElement)
-            ? null
-            : body;
+        if (body is null || ReferenceEquals(element, body) || ReferenceEquals(element, element.OwnerDocument?.DocumentElement))
+        {
+            return null;
+        }
+
+        var cascade = sizes?.Cascade;
+        var position = cascade?.LayoutOf(element) is { } style ? CssCascade.ValueOf(style, "position") : null;
+        if (position == "fixed")
+        {
+            return null;
+        }
+
+        if (sizes?.PositionedAncestor(element) is { } positioned)
+        {
+            return positioned;
+        }
+
+        if (position is null or "" or "static")
+        {
+            for (var ancestor = element.ParentNode as Element; ancestor is not null && !ReferenceEquals(ancestor, body);
+                ancestor = ancestor.ParentNode as Element)
+            {
+                if (ancestor.NamespaceUri == Jint.HtmlParser.Namespaces.Html && ancestor.LocalName is "td" or "th" or "table")
+                {
+                    return ancestor;
+                }
+            }
+        }
+
+        return body;
     }
 
     /// <summary>The element's viewport-relative box, or the empty one when it has none.</summary>

@@ -76,14 +76,15 @@ internal sealed partial class PageLayout
     {
         var document = _runtime.Document;
         var traversal = document is not null && Visibility.CascadeAvailable ? CssCascade.Traversal.Current(document) : null;
-        return new(document, Visibility, _runtime.Viewport.Width, traversal, _runtime.Engine.Constraints.Check, _runtime.Dom.CancellationToken);
+        return new(document, Visibility, _runtime.Viewport.Width, traversal, _runtime.Dom.CssCheckpoint, _runtime.Dom.CancellationToken);
     }
 
     private FlatLayout.SizeQuery CreateSizes()
     {
-        var traversal = Visibility.CreateTraversal(_runtime.Document);
-        return traversal?.ReadContext is { } context ? context.MeasureSizes()
-            : new(_runtime.Document, Visibility, _runtime.Viewport.Width, traversal, _runtime.Engine.Constraints.Check, _runtime.Dom.CancellationToken);
+        var traversal = _runtime.Document is { } document && Visibility.CascadeAvailable
+            ? CssCascade.Traversal.Current(document) : null;
+        return traversal?.ReadContext is { } context ? RetainedSizes(context)
+            : new(_runtime.Document, Visibility, _runtime.Viewport.Width, traversal, _runtime.Dom.CssCheckpoint, _runtime.Dom.CancellationToken);
     }
 
     /// <summary>A single rectangle using the same placement and scroll clamp as a complete layout.</summary>
@@ -104,7 +105,17 @@ internal sealed partial class PageLayout
         return box is { } placed ? placed with { Y = placed.Y - _scrollY } : null;
     }
 
-    /// <summary>The layout of the document as it stands, with the current viewport and scroll offset.</summary>
+    /// <summary>Fresh point hit testing without constructing unrelated document boxes.</summary>
+    internal FlatLayout.PointQuery ReadPoint()
+    {
+        Diagnostics?.PointQueryRequested();
+        var sizes = MeasureSizes();
+        if (_scrollY > 0) _scrollY = Math.Min(_scrollY, ScrollMaximum(sizes, _scrollY));
+        var viewport = _runtime.Viewport;
+        return new(sizes, viewport.Width, viewport.Height, _scrollY);
+    }
+
+    /// <summary>The complete layout, including boxes not needed by a single hit test.</summary>
     internal FlatLayout Current()
     {
         var reuse = CanReuse();
@@ -115,7 +126,8 @@ internal sealed partial class PageLayout
 
         var viewport = _runtime.Viewport;
         var sizes = MeasureSizes();
-        var layout = FlatLayout.Of(_runtime.Document, Visibility, viewport.Width, viewport.Height, _scrollY, sizes, _runtime.Engine.Constraints.Check, _runtime.Dom.CancellationToken);
+        Diagnostics?.FullLayoutBuilt();
+        var layout = FlatLayout.Of(_runtime.Document, Visibility, viewport.Width, viewport.Height, _scrollY, sizes, _runtime.Dom.CssCheckpoint, _runtime.Dom.CancellationToken);
 
         // A document that shrank under a scrolled page leaves the offset past its end, so the clamp is read
         // here rather than only written in ScrollTo: what a box answers must agree with what scrollY reads.
@@ -130,7 +142,8 @@ internal sealed partial class PageLayout
         }
 
         _scrollY = clamped;
-        layout = FlatLayout.Of(_runtime.Document, Visibility, viewport.Width, viewport.Height, clamped, sizes, _runtime.Engine.Constraints.Check, _runtime.Dom.CancellationToken);
+        Diagnostics?.FullLayoutBuilt();
+        layout = FlatLayout.Of(_runtime.Document, Visibility, viewport.Width, viewport.Height, clamped, sizes, _runtime.Dom.CssCheckpoint, _runtime.Dom.CancellationToken);
         if (reuse)
         {
             _layout = layout;
@@ -142,8 +155,22 @@ internal sealed partial class PageLayout
     /// https://drafts.csswg.org/cssom-view/#dom-window-scroll — scrolls to <paramref name="y"/>, clamped.
     /// </summary>
     internal void ScrollTo(double y)
+        => ScrollTo(y, ScrollMaximum(MeasureSizes(), y));
+
+    private double ScrollMaximum(FlatLayout.SizeQuery sizes, double requested)
     {
-        var target = double.IsNaN(y) ? 0 : Math.Clamp(y, 0, Current().MaxScrollY);
+        if (double.IsNaN(requested) || requested <= 0) return 0;
+        // A bounded height is sufficient: either it proves the requested offset fits, or it is
+        // the exact shorter extent. No unrelated element positions or hit-test boxes are needed.
+        var viewport = _runtime.Viewport.Height;
+        var height = _runtime.Document?.DocumentElement is { } root
+            ? sizes.HeightUpTo(root, requested + viewport) : 0;
+        return Math.Max(0, height - viewport);
+    }
+
+    private void ScrollTo(double y, double maximum)
+    {
+        var target = double.IsNaN(y) ? 0 : Math.Clamp(y, 0, maximum);
         if (target == _scrollY)
         {
             return;
@@ -172,49 +199,81 @@ internal sealed partial class PageLayout
     /// </remarks>
     internal void ScrollIntoView(Element element, string block)
     {
-        var layout = Current();
-        if (layout.DocumentBoxOf(element) is not { } box)
+        var sizes = MeasureSizes();
+        _scrollY = Math.Min(_scrollY, ScrollMaximum(sizes, _scrollY));
+        if (!sizes.HasBox(element))
         {
             return;
         }
 
-        var top = box.Y;
-        var bottom = box.Bottom;
-        var height = layout.ViewportHeight;
+        var box = sizes.Place(element);
+        var viewport = _runtime.Viewport.Height;
+
+        // https://drafts.csswg.org/css-scroll-snap-1/#scroll-padding and #scroll-margin: the box aligned is the
+        // element's border box grown by its scroll-margin, and it is aligned within the scrollport shrunk by the
+        // scrolling element's scroll-padding — a page with a fixed 64px header sets scroll-padding-top so that
+        // an anchor scrolls below the header rather than under it. Percentages are of the scrollport's height.
+        var root = _runtime.Document?.DocumentElement;
+        var paddingTop = ScrollLength(sizes, root, "scroll-padding-top", viewport);
+        var paddingBottom = ScrollLength(sizes, root, "scroll-padding-bottom", viewport);
+        var top = box.Y - ScrollLength(sizes, element, "scroll-margin-top", viewport);
+        var bottom = box.Bottom + ScrollLength(sizes, element, "scroll-margin-bottom", viewport);
+        var height = Math.Max(0, viewport - paddingTop - paddingBottom);
+        var extent = bottom - top;
+
+        // Every target below is where the shrunk scrollport's top lands; the scroll offset is that less the padding.
+        void Align(double scrollportTop) => ScrollTo(scrollportTop - paddingTop, ScrollMaximum(sizes, scrollportTop - paddingTop));
 
         switch (block)
         {
             case "center":
-                ScrollTo(box.CenterY - (height / 2));
+                Align(((top + bottom) / 2) - (height / 2));
                 return;
 
             case "end":
-                ScrollTo(bottom - height);
+                Align(bottom - height);
                 return;
 
             case "nearest":
-                if (top < _scrollY && bottom > _scrollY + height)
+                var visibleTop = _scrollY + paddingTop;
+                if (top < visibleTop && bottom > visibleTop + height)
                 {
                     return;
                 }
 
-                if ((top < _scrollY && box.Height <= height)
-                    || (bottom > _scrollY + height && box.Height > height))
+                if ((top < visibleTop && extent <= height)
+                    || (bottom > visibleTop + height && extent > height))
                 {
-                    ScrollTo(top);
+                    Align(top);
                 }
-                else if ((bottom > _scrollY + height && box.Height <= height)
-                    || (top < _scrollY && box.Height > height))
+                else if ((bottom > visibleTop + height && extent <= height)
+                    || (top < visibleTop && extent > height))
                 {
-                    ScrollTo(bottom - height);
+                    Align(bottom - height);
                 }
 
                 return;
 
             default:
-                ScrollTo(top);
+                Align(top);
                 return;
         }
+    }
+
+    /// <summary>
+    /// A scroll-padding or scroll-margin longhand of <paramref name="element"/> in pixels, resolved as
+    /// <c>getComputedStyle</c> resolves it, with a percentage of <paramref name="basis"/>; 0 for <c>auto</c>, for
+    /// a negative or unresolvable length, or when the cascade cannot answer.
+    /// </summary>
+    private double ScrollLength(FlatLayout.SizeQuery sizes, Element? element, string name, double basis)
+    {
+        if (element is null || sizes.Cascade is not { } cascade || cascade.Of(element) is not { } style)
+        {
+            return 0;
+        }
+
+        var text = ResolvedLengths.Resolve(name, style.GetNormalizedProperty(name), style, _runtime.Viewport);
+        return FlexRow.Length(text, basis) ?? 0;
     }
 
     private void ScheduleScrollEvent()
@@ -244,6 +303,17 @@ internal sealed partial class PageLayout
 // Opt-in per-page counters for source regression tests, with no callbacks or ambient collector.
 internal sealed class PageLayoutDiagnostics
 {
+    internal long PointQueries { get; private set; }
+    internal long FullLayouts { get; private set; }
     internal long SizeQueryRequests { get; private set; }
+    internal long RetainedQueries { get; private set; }
+    internal long RetainedRowHits { get; private set; }
+    internal Dictionary<string, long> MeasurementDiscardReasons { get; } = new(StringComparer.Ordinal);
     internal void SizeQueryRequested() => SizeQueryRequests++;
+    internal void PointQueryRequested() => PointQueries++;
+    internal void FullLayoutBuilt() => FullLayouts++;
+    internal void MeasurementsRetained() => RetainedQueries++;
+    internal void RetainedRowUsed() => RetainedRowHits++;
+    internal void MeasurementsDiscarded(string reason)
+        => MeasurementDiscardReasons[reason] = MeasurementDiscardReasons.GetValueOrDefault(reason) + 1;
 }

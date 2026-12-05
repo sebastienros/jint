@@ -26,6 +26,8 @@ public sealed partial class Intrinsics
     private PluralRulesConstructor? _pluralRules;
     private RelativeTimeFormatConstructor? _relativeTimeFormat;
     private SegmenterConstructor? _segmenter;
+    private SegmentIteratorPrototype? _segmentIteratorPrototype;
+    private SegmentsPrototype? _segmentsPrototype;
 
     internal IntlInstance Intl =>
         _intl ??= new IntlInstance(_engine, _realm, Object.PrototypeObject);
@@ -59,4 +61,16 @@ public sealed partial class Intrinsics
 
     internal SegmenterConstructor Segmenter =>
         _segmenter ??= new SegmenterConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+
+    /// <summary>
+    /// This realm's %IntlSegmentIteratorPrototype% (https://tc39.es/ecma402/#sec-%intlsegmentiteratorprototype%-object).
+    /// </summary>
+    internal SegmentIteratorPrototype SegmentIteratorPrototype =>
+        _segmentIteratorPrototype ??= new SegmentIteratorPrototype(_engine, _realm, IteratorPrototype);
+
+    /// <summary>
+    /// This realm's %IntlSegmentsPrototype% (https://tc39.es/ecma402/#sec-%intlsegmentsprototype%-object).
+    /// </summary>
+    internal SegmentsPrototype SegmentsPrototype =>
+        _segmentsPrototype ??= new SegmentsPrototype(_engine, _realm, Object.PrototypeObject);
 }

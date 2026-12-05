@@ -41,6 +41,9 @@ namespace Jint.Browser;
 public sealed partial class Page : IAsyncDisposable
 {
     private readonly PageLoop _loop;
+
+    /// <summary>The page's loop, which a parse waiting for a script lets serve the reads a caller is polling with.</summary>
+    internal PageLoop Loop => _loop;
     private readonly PageRecorder _recorder;
     private readonly PageNetworkRecorder _requests;
     private readonly BrowserOptions _options;
@@ -98,8 +101,16 @@ public sealed partial class Page : IAsyncDisposable
         WindowHandle = windowHandle ?? new BrowsingContextHandle();
         _options = options;
         _recorder = recorder;
-        Emulation = new EmulationState(options.Viewport, options.UserAgent) { TouchEnabled = options.HasTouch };
-        _requests = new PageNetworkRecorder(options.MaxRecordedEvents, options.MaxCapturedResponseBytes, () => _loaderId, () => _url);
+        Emulation = new EmulationState(context.Viewport, options.UserAgent) { TouchEnabled = context.HasTouch };
+
+        // The browser's defaults, then the context's over them, before the loop builds the first engine — so
+        // the blank document and the first one navigated to both parse in the emulated media.
+        Emulation.ApplyMediaDefaults(options.MediaEmulation);
+        Emulation.ApplyMediaDefaults(context.MediaEmulation);
+        _requests = new PageNetworkRecorder(options.MaxRecordedEvents, options.MaxCapturedResponseBytes, () => _loaderId, () => _url)
+        {
+            Router = new PageRouter(_routes, context.Routes),
+        };
         _network = context.Network;
         _workers = new ThreadPerWorkerProvider(this, _network, _requests, options);
         _mainFrame = Frame.Detached(this);
@@ -107,7 +118,7 @@ public sealed partial class Page : IAsyncDisposable
             "Jint.Browser page loop",
             options.PumpIdle,
             () => BuildEngine("about:blank", ""),
-            exception => recorder.Add(PumpErrorKind(exception), exception.Message, "PageLoop"),
+            PumpFailed,
             ReportTitleAtEndOfTurn);
 
         // The recorder is built before the page, so it is told here where to read the page's URL from — the
@@ -123,6 +134,8 @@ public sealed partial class Page : IAsyncDisposable
     /// </remarks>
     private void ReportTitleAtEndOfTurn(Engine engine)
     {
+        SignalTurnEnded();
+
         if (_observer is null)
         {
             return;
@@ -152,6 +165,22 @@ public sealed partial class Page : IAsyncDisposable
         observer.TitleChanged(title);
     }
 
+    /// <summary>Records what erupted from the pump, and tells the watcher when it was a budget stopping a task.</summary>
+    /// <remarks>
+    /// Runs on the loop, after the stopped task's bracket has closed and before any other turn opens, which is
+    /// what lets the watcher name the turn that stopped. A protocol command awaiting a promise of that very
+    /// turn is answered from it; see <see cref="IPageObserver.TaskStopped"/>.
+    /// </remarks>
+    private void PumpFailed(Exception exception)
+    {
+        _recorder.Add(PumpErrorKind(exception), exception.Message, "PageLoop");
+
+        if (PageBudget.IsBudgetFailure(exception))
+        {
+            _observer?.TaskStopped(exception);
+        }
+    }
+
     /// <summary>What a page calls something that erupts from its pump rather than from a callback.</summary>
     /// <remarks>
     /// A turn that ran out of its budget is not a callback that threw, and a host reading the log needs to
@@ -169,7 +198,10 @@ public sealed partial class Page : IAsyncDisposable
     /// <remarks>
     /// It outlives every document, because that is what an override means: the engine factory reads it when
     /// it builds the next one, and the window installer reads it on every access. The <c>Emulation</c>
-    /// domain is what writes it, on the loop thread; nothing public exposes it yet.
+    /// domain is what writes it, on the loop thread, and so do the public emulation members —
+    /// <see cref="SetViewportAsync(Jint.Browser.Viewport)"/>, <see cref="SetTouchEmulationAsync"/> and
+    /// <see cref="EmulateMediaAsync"/> — which are mailbox requests over the same state rather than a second
+    /// copy of it.
     /// </remarks>
     internal EmulationState Emulation { get; }
 
@@ -212,6 +244,13 @@ public sealed partial class Page : IAsyncDisposable
 
     /// <summary>What the page's scripts printed, oldest first, formatted the way a console would.</summary>
     public IReadOnlyList<string> ConsoleMessages => _recorder.ConsoleMessages;
+
+    /// <summary>
+    /// What the page's scripts printed, oldest first, each with the level of the <c>console</c> method that
+    /// printed it — so a caller can ask for the errors without parsing text.
+    /// </summary>
+    /// <remarks>The same messages, and the same bound, as <see cref="ConsoleMessages"/>.</remarks>
+    public IReadOnlyList<PageConsoleMessage> ConsoleEntries => _recorder.ConsoleEntries;
 
     /// <summary>Raised when the page calls <c>alert</c>, <c>confirm</c> or <c>prompt</c>.</summary>
     /// <remarks>
@@ -295,7 +334,7 @@ public sealed partial class Page : IAsyncDisposable
     public Task<object?> EvaluateAndAwaitAsync(string script, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(script);
-        return EvaluateAndAwaitCoreAsync(script, static value => value.ToObject(), cancellationToken);
+        return EvaluateAndAwaitCoreAsync(engine => engine.Evaluate(script), static (_, value) => value.ToObject(), cancellationToken);
     }
 
     /// <summary>Evaluates <paramref name="script"/>, awaits a promise result, and converts it to <typeparamref name="T"/>.</summary>
@@ -307,12 +346,12 @@ public sealed partial class Page : IAsyncDisposable
     public Task<T?> EvaluateAndAwaitAsync<T>(string script, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(script);
-        return EvaluateAndAwaitCoreAsync(script, Convert<T>, cancellationToken);
+        return EvaluateAndAwaitCoreAsync(engine => engine.Evaluate(script), static (_, value) => Convert<T>(value), cancellationToken);
     }
 
     private async Task<T> EvaluateAndAwaitCoreAsync<T>(
-        string script,
-        Func<JsValue, T> convert,
+        Func<Engine, JsValue> evaluate,
+        Func<Engine, JsValue, T> convert,
         CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_closed, this);
@@ -325,10 +364,10 @@ public sealed partial class Page : IAsyncDisposable
         await _loop.PostAsync(engine =>
         {
             documentClosing = _loop.DocumentClosing;
-            var value = engine.Evaluate(script);
+            var value = evaluate(engine);
             if (value is not JsPromise promise)
             {
-                completion.TrySetResult(convert(value));
+                completion.TrySetResult(convert(engine, value));
                 return;
             }
 
@@ -336,7 +375,7 @@ public sealed partial class Page : IAsyncDisposable
             {
                 try
                 {
-                    completion.TrySetResult(convert(arguments[0]));
+                    completion.TrySetResult(convert(engine, arguments[0]));
                 }
                 catch (Exception exception)
                 {
@@ -563,7 +602,7 @@ public sealed partial class Page : IAsyncDisposable
     /// </remarks>
     internal Task<T> RunOnLoopAsync<T>(Func<Engine, T> work) => _loop.PostAsync(engine =>
     {
-        using var mutation = PageRuntime.Find(engine)?.Layout.BeginMutation() ?? default;
+        using var mutation = PageRuntime.Find(engine)?.Layout.BeginMutation(unknown: true) ?? default;
         return work(engine);
     });
 
@@ -614,14 +653,6 @@ public sealed partial class Page : IAsyncDisposable
     /// under one identifier, and a failure has to name that one rather than the document still showing.
     /// </remarks>
     internal string PendingLoaderId => _pendingLoaderId;
-
-    /// <summary>The page's viewport, which is a document's rather than the browser's once one overrides it.</summary>
-    internal Task<Viewport> ViewportAsync()
-        => _loop.PostAsync(engine => PageRuntime.Find(engine)?.Viewport ?? _options.Viewport);
-
-    /// <summary>Overrides what the page believes its window to be, announcing the change to its media queries.</summary>
-    internal Task SetViewportAsync(Viewport viewport)
-        => _loop.PostAsync(engine => PageRuntime.Find(engine)?.SetViewport(viewport));
 
     /// <summary>The context's network position, which owns the cookie jar every document read shares.</summary>
     internal PageNetwork Network => _network;
@@ -743,6 +774,7 @@ public sealed partial class Page : IAsyncDisposable
                 // A job that ran out of budget ends; the wait does not, because the next drain gets a budget
                 // of its own and the caller's own ceiling is what bounds this loop.
                 _recorder.Add(PageErrorKind.BudgetExceeded, exception.Message, "PageLoop");
+                _observer?.TaskStopped(exception);
             }
 
             if (engine.Tasks.TimeUntilNextScheduledWork is not { } next)
@@ -773,9 +805,10 @@ public sealed partial class Page : IAsyncDisposable
     }
 
     private static T? Convert<T>(JsValue value)
-    {
-        var converted = value.ToObject();
+        => ConvertResult<T>(value.ToObject());
 
+    private static T? ConvertResult<T>(object? converted)
+    {
         if (converted is null)
         {
             return default;

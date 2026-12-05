@@ -154,6 +154,13 @@ internal sealed partial class SharedArrayBufferPrototype : Prototype
             Throw.TypeError(_realm, "Method SharedArrayBuffer.prototype.grow called on incompatible receiver");
         }
 
+        // Step 2: Perform ? RequireInternalSlot(O, [[ArrayBufferMaxByteLength]]), which only a growable buffer has.
+        // This check must happen before newLength is converted.
+        if (o.IsFixedLengthArrayBuffer)
+        {
+            Throw.TypeError(_realm, "Cannot grow a fixed-length SharedArrayBuffer");
+        }
+
         var newByteLength = TypeConverter.ToIndex(_realm, newLength);
 
         o.AssertNotDetached();

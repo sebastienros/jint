@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 using Jint.Diagnostics;
 using Jint.Native;
@@ -265,6 +266,21 @@ public class JavaScriptException : JintException
         return this;
     }
 
+    /// <summary>
+    /// The call stack recorded for this exception, without falling back to the thrown object's
+    /// <c>stack</c> property as <see cref="JavaScriptStackTrace"/> does.
+    /// </summary>
+    internal string? RecordedCallStack => _jsErrorException.RecordedCallStack;
+
+    /// <summary>
+    /// Gives this exception a call stack recorded earlier for the same throw, rather than building one.
+    /// </summary>
+    internal JavaScriptException SetRecordedCallstack(in SourceLocation location, string callStack)
+    {
+        _jsErrorException.SetRecordedCallstack(in location, callStack);
+        return this;
+    }
+
     public JavaScriptException SetJavaScriptLocation(in SourceLocation location)
     {
         _jsErrorException.SetLocation(in location);
@@ -296,6 +312,14 @@ public class JavaScriptException : JintException
             _location = location;
         }
 
+        internal string? RecordedCallStack => _callStack;
+
+        internal void SetRecordedCallstack(in SourceLocation location, string callStack)
+        {
+            _location = location;
+            _callStack = callStack;
+        }
+
         internal void SetCallstack(Engine engine, in SourceLocation location, bool overwriteExisting)
         {
             _location = location;
@@ -307,33 +331,86 @@ public class JavaScriptException : JintException
                 return;
             }
 
-            // Does the Error object already carry a usable stack? HasProperty walks the prototype chain, and
-            // %Error.prototype% exposes "stack" as an accessor (error-stack-accessor proposal) that returns
-            // undefined for receivers without [[ErrorData]] — e.g. `Object.create(Error.prototype)` subclasses
-            // such as WPT idlharness's IdlHarnessError. Only a string value counts as an existing stack;
-            // anything else falls through to building one, instead of failing AsString() with a CLR
-            // ArgumentException escaping out of an ordinary JavaScript `throw`.
-            var existingStack = !overwriteExisting && errObj.HasProperty(CommonProperties.Stack)
-                ? errObj.Get(CommonProperties.Stack)
-                : JsValue.Undefined;
-            if (existingStack.IsString())
+            if (!overwriteExisting && ExistingStack(errObj) is { } existingStack)
             {
-                _callStack = existingStack.AsString();
+                _callStack = existingStack;
+                return;
             }
-            else
-            {
-                _callStack = engine.CallStack.BuildCallStackString(engine, location);
 
-                // An error's message is served from a virtual field until first materialized. Installing the
-                // stack via a raw store would otherwise land before the message in own-key order; materialize
-                // the message first so it keeps its construction-time position (message then stack).
-                if (errObj is JsError jsError)
+            // The built stack is the host's (JavaScriptStackTrace, GetJavaScriptErrorString), and a thrown object
+            // is left exactly as it was thrown: a property defined here would be an own key the script never
+            // added, written even into a frozen object (issue #4430). An error keeps it in its [[ErrorData]],
+            // where %Error.prototype%'s "stack" accessor reads it and its setter can still replace it; any other
+            // object keeps it in the engine's weak table, so each function body the throw leaves (a new
+            // exception every time) reports the frames from where it was thrown, not only the outermost one.
+            if (errObj is JsError jsError)
+            {
+                // An error whose "stack" does not read as a string (Error.prototype.stack deleted, an own
+                // non-string "stack", a prototype without the accessor) still has the one recorded where it was
+                // thrown; rebuilding it at each later boundary would see fewer frames every time.
+                if (!overwriteExisting && jsError._stack is JsString recordedErrorStack)
                 {
-                    jsError.EnsureMessageMaterialized();
+                    _callStack = recordedErrorStack.ToString();
+                    return;
                 }
 
-                errObj.DefineOwnPropertyUnchecked(CommonProperties.Stack._value, new PropertyDescriptor(_callStack, false, false, false));
+                _callStack = engine.CallStack.BuildCallStackString(engine, location);
+                jsError._stack = JsString.Create(_callStack);
+                jsError._stackCapture = null;
+                return;
             }
+
+            var recorded = engine._thrownObjectStacks ??= new ConditionalWeakTable<ObjectInstance, string>();
+            if (!overwriteExisting && recorded.TryGetValue(errObj, out var recordedStack))
+            {
+                _callStack = recordedStack;
+                return;
+            }
+
+            _callStack = engine.CallStack.BuildCallStackString(engine, location);
+            recorded.Remove(errObj);
+            recorded.Add(errObj, _callStack);
+        }
+
+        /// <summary>
+        /// The stack a thrown object already carries, read without running any script, or <see langword="null"/>
+        /// when it carries none that reads as a string.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// A throw performs no operation on its value (https://tc39.es/ecma262/#sec-throw-statement-runtime-semantics-evaluation),
+        /// and this runs at every function, generator, <c>eval</c> and <c>await</c> boundary the throw leaves: a
+        /// <c>[[HasProperty]]</c> or <c>[[Get]]</c> here is a proxy trap or a getter the script can count, and one
+        /// that throws replaces the value being thrown (issue #4813). So the prototype chain is walked by
+        /// descriptors alone, and a string in a data property is the stack: own or inherited, the one the
+        /// <c>stack</c> setter leaves on an error, or a <c>DOMException</c>'s, which renders on first read.
+        /// </para>
+        /// <para>
+        /// Where only a call could say — an accessor, or a proxy on the walk — an error answers from its
+        /// <c>[[ErrorData]]</c>, which is what the engine's own <c>stack</c> accessor returns and keeps the stack
+        /// from where it was constructed; anything else has none, as that accessor answers for it (an
+        /// <c>Object.create(Error.prototype)</c> such as WPT idlharness's <c>IdlHarnessError</c>). Absent, or not
+        /// a string, is none as well.
+        /// </para>
+        /// </remarks>
+        private static string? ExistingStack(ObjectInstance thrown)
+        {
+            var descriptor = ValueSlotReader.FindOnPrototypeChain(thrown, CommonProperties.Stack);
+
+            // A member of a wrapped CLR object is the host's own code, not script.
+            if (descriptor is ReflectionDescriptor clrMember)
+            {
+                return clrMember.Value is JsString clrStack ? clrStack.ToString() : null;
+            }
+
+            if (descriptor is not null && !descriptor.IsAccessorDescriptor())
+            {
+                return descriptor.Value is JsString ownStack ? ownStack.ToString() : null;
+            }
+
+            return thrown is JsError error && error.StackFromErrorData() is JsString recorded
+                ? recorded.ToString()
+                : null;
         }
 
         /// <summary>

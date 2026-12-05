@@ -1,4 +1,5 @@
 using System.Net.Http;
+using Jint.HtmlParser;
 using Jint.Runtime;
 using Jint.Runtime.Modules;
 using Jint.WebApi.Fetch;
@@ -31,13 +32,14 @@ namespace Jint.Browser.Runtime.Parsing;
 /// <c>./lodash</c> would do.
 /// </para>
 /// </remarks>
-internal sealed class PageModuleScriptLoader : AsyncModuleLoader
+internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLoader
 {
     private readonly PageNetwork _network;
     private readonly PageNetworkRecorder _requests;
     private readonly EmulationState _emulation;
     private readonly Dictionary<string, string> _inline = new(StringComparer.Ordinal);
     private readonly long _maxBytes;
+    private readonly bool _shareParses;
 
     private int _inlineCount;
 
@@ -46,8 +48,10 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader
         PageNetworkRecorder requests,
         EmulationState emulation,
         string documentUrl,
-        long maxBytes)
+        long maxBytes,
+        bool shareParses = false)
     {
+        _shareParses = shareParses;
         _emulation = emulation;
         _network = network;
         _requests = requests;
@@ -55,11 +59,94 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader
         BaseUrl = documentUrl;
     }
 
+    /// <summary>
+    /// Loads a module through the process's parse of its text when <see cref="BrowserOptions.ShareParsedScripts"/>
+    /// allows it, as classic scripts are: an admin's modules are the same programs on every page of a test suite.
+    /// A module that does not parse, or another kind of module, is handed to the engine's own load, which reports
+    /// it the way it always has.
+    /// </summary>
+    void IAsyncModuleLoader.LoadModuleAsync(Engine engine, ResolvedSpecifier resolved, ModuleLoadCompletion completion)
+    {
+        var request = resolved.ModuleRequest;
+        if (!_shareParses || request.IsBytesModule() || request.IsTextModule() || request.IsJsonModule()
+            || !Jint.DevTools.PreparedScriptCache.Suits(engine.Options))
+        {
+            LoadModuleAsync(engine, resolved, completion);
+            return;
+        }
+
+        var retain = engine.Options.RetainFunctionSourceText;
+        var task = LoadModuleContentsAsync(engine, resolved, completion.CancellationToken);
+        if (task.IsCompleted)
+        {
+            Settle(task, resolved, completion, retain);
+            return;
+        }
+
+        _ = task.ContinueWith(
+            t => Settle(t, resolved, completion, retain),
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
+    private static void Settle(Task<string> task, ResolvedSpecifier resolved, ModuleLoadCompletion completion, bool retain)
+    {
+        if (task.IsFaulted)
+        {
+            var exception = task.Exception?.InnerExceptions.Count == 1 ? task.Exception.InnerExceptions[0] : task.Exception;
+            completion.SetError(exception ?? new InvalidOperationException("Module load failed"));
+            return;
+        }
+
+        if (task.IsCanceled)
+        {
+            if (completion.CancellationToken.IsCancellationRequested)
+            {
+                completion.SetConstraintError(new OperationCanceledException(completion.CancelledToken));
+            }
+            else
+            {
+                completion.SetError(new TaskCanceledException(task));
+            }
+
+            return;
+        }
+
+        var code = task.Result;
+        if (code is not null && code.Length >= PreparedModuleCache.MinimumLength)
+        {
+            try
+            {
+                completion.SetSource(code, PreparedModuleCache.GetOrPrepare(code, ModuleFactory.LocationOf(resolved), retain));
+                return;
+            }
+            catch (ScriptPreparationException)
+            {
+            }
+        }
+
+        if (code is null)
+        {
+            completion.SetError(new InvalidOperationException("'LoadModuleContentsAsync' returned null for '" + resolved.ModuleRequest.Specifier + "'."));
+            return;
+        }
+
+        completion.SetSource(code);
+    }
+
     /// <summary>The document's base URL, which relative specifiers resolve against.</summary>
     internal string BaseUrl { get; set; }
 
     /// <summary>The document's import map, or <see langword="null"/> when it declared none.</summary>
     internal ImportMap? Map { get; set; }
+
+    internal Element? ImportMapElement { get; set; }
+
+    internal int PendingScripts { get; set; }
+
+    internal PageModuleScriptLoader ForDocument(string url)
+        => new(_network, _requests, _emulation, url, _maxBytes);
 
     /// <summary>Registers an inline module's source and answers the specifier that names it.</summary>
     internal string AddInline(string source)
@@ -139,20 +226,27 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader
         var client = _network.ClientFor(engine);
         var referrer = UrlParser.Parse(BaseUrl);
 
+        // The document's origin, never its base URL: a <base href> is the page's to choose, so an origin taken
+        // from it would let a page name another origin as its own and skip the CORS check below.
+        var origin = engine._webApi?.FetchNetwork.Origin;
+
         var fetched = await SubresourceFetch.LoadAsync(
             _network,
             client,
             new SubresourceRequest(
                 url,
                 referrer,
-                referrer,
+                origin,
                 _maxBytes,
                 MaxRedirects,
                 RequestInitiator.Subresource,
                 _emulation.EffectiveUserAgent,
                 PageRequestKind.Script,
-                Jint.WebApi.Performance.ResourceTiming.Start(engine, engine._mainRealm,
-                    url.Serialize(excludeFragment: true), "script", referrer?.SerializeOrigin(), JsRequest.CredentialsSameOrigin)),
+                Jint.WebApi.Performance.ResourceTiming.Start(engine, engine.Realm,
+                    url.Serialize(excludeFragment: true), "script", referrer?.SerializeOrigin(), JsRequest.CredentialsSameOrigin),
+                // A module script is fetched in "cors" mode, so a cross-origin one - a JSON or text import
+                // that would hand script the bytes above all - needs the other origin's consent.
+                EnforceCors: true),
             _requests,
             cancellationToken).ConfigureAwait(false);
 

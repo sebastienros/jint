@@ -45,14 +45,17 @@ internal readonly record struct HeaderEntry(string LowerName, string Value);
 /// edits what came off the wire.
 /// </para>
 /// <para>
-/// Only <see cref="Immutable"/> changes behaviour here. The <c>request</c>, <c>request-no-cors</c> and
-/// <c>response</c> guards exist in the standard to enforce the <i>forbidden request-header</i> and
+/// By default only <see cref="Immutable"/> changes behaviour here. The <c>request</c>, <c>request-no-cors</c>
+/// and <c>response</c> guards exist in the standard to enforce the <i>forbidden request-header</i> and
 /// <i>forbidden response-header name</i> lists, which are a browser's protection of headers the user agent
 /// alone controls (<c>Host</c>, <c>Cookie</c>, <c>Origin</c>, …). Jint runs server-side, where those headers
-/// are exactly what a script legitimately needs to set, so the lists are deliberately not enforced — the same
-/// choice Node and Deno make. <c>request-no-cors</c> has no member at all, because the only step that sets it
-/// is the <c>new Request()</c> arm for a request whose mode is <c>no-cors</c>, and <c>RequestInit</c>'s
-/// <c>mode</c> member is accepted and ignored here: there is no origin for a cross-origin mode to mean
+/// are exactly what a script legitimately needs to set, so an engine does not enforce the lists — the same
+/// choice Node and Deno make — unless its host is a browser: <c>Jint.Browser</c> turns the internal
+/// <c>Options.WebApi.Fetch.EnforceForbiddenHeaders</c> on for every page and worker engine, and then the
+/// <c>request</c> and <c>response</c> guards silently drop those names (<see cref="JsHeaders.IgnoredByGuard"/>)
+/// and a fetched response never shows script its <c>Set-Cookie</c>. <see cref="RequestNoCors"/> is set only by
+/// the <c>new Request()</c> arm for a <c>no-cors</c> request in an engine that also enforces CORS
+/// (<c>Options.WebApi.Fetch.EnforceCors</c>); elsewhere there is no origin for a cross-origin mode to mean
 /// anything against.
 /// </para>
 /// <para>
@@ -69,6 +72,13 @@ internal enum HeadersGuard
 
     /// <summary>A <c>Request</c>'s headers.</summary>
     Request,
+
+    /// <summary>
+    /// A <c>no-cors</c> <c>Request</c>'s headers, which keep only the no-CORS-safelisted request-headers. Only an
+    /// engine enforcing CORS sets it — <c>Options.WebApi.Fetch.EnforceCors</c> — because elsewhere
+    /// <c>no-cors</c> means nothing.
+    /// </summary>
+    RequestNoCors,
 
     /// <summary>A <c>Response</c>'s headers.</summary>
     Response,

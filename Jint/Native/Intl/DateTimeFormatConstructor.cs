@@ -1,6 +1,7 @@
 ﻿using System.Buffers;
 using System.Globalization;
 using Jint.Native.Function;
+using Jint.Native.Intl.Data;
 using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
@@ -83,7 +84,9 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
 
     /// <summary>
     /// CreateDateTimeFormat per spec, with optional required/defaults/toLocaleStringTimeZone parameters
-    /// for Temporal toLocaleString support.
+    /// for Temporal toLocaleString support. <paramref name="keepUnrelatedComponents"/> is for
+    /// <c>Date.prototype.toLocale*String</c>, which formats a component of the other half of the date-time
+    /// where a Temporal type drops it.
     /// https://tc39.es/proposal-temporal/#sec-createdatetimeformat
     /// </summary>
     internal JsDateTimeFormat CreateDateTimeFormat(
@@ -92,18 +95,22 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
         JsValue? newTarget = null,
         DateTimeRequired required = DateTimeRequired.Any,
         DateTimeDefaults defaults = DateTimeDefaults.Date,
-        string? toLocaleStringTimeZone = null)
+        string? toLocaleStringTimeZone = null,
+        bool keepUnrelatedComponents = false)
     {
         newTarget ??= this;
 
-        // Get options object
+        // https://tc39.es/ecma402/#sec-createdatetimeformat: OrdinaryCreateFromConstructor reads
+        // newTarget.prototype first, then ResolveOptions canonicalizes locales (step 1) and only then coerces
+        // options (step 3), so a throwing locales argument is the error the caller sees, not an options one.
+        var proto = GetPrototypeFromConstructor(newTarget, static intrinsics => intrinsics.DateTimeFormat.PrototypeObject);
+        var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
         var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);
 
-        // Step 5: Get localeMatcher option first
+        // ResolveOptions step 4: localeMatcher, then the resolution option descriptors (calendar, numberingSystem, hour12, hourCycle)
         var localeMatcher = GetStringOption(optionsObj, "localeMatcher", in LocaleMatcherValues, "best fit") ?? "best fit";
 
         // Resolve locale (uses pre-read localeMatcher)
-        var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
         var availableLocales = IntlUtilities.GetAvailableLocales();
         var resolved = IntlUtilities.ResolveLocale(_engine, availableLocales, requestedLocales, localeMatcher, []);
         var resolvedLocale = resolved.Locale;
@@ -430,7 +437,9 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
         // Per spec GetDateTimeFormat: filter out irrelevant components based on required.
         // For time-only types, date components should not appear in the format.
         // For date-only types, time components should not appear.
-        if (required == DateTimeRequired.Time)
+        // Date.prototype.toLocale*String keeps them: https://tc39.es/ecma402/#sup-date.prototype.tolocaledatestring
+        // formats an hour a script asked for, which only the Temporal types discard.
+        if (!keepUnrelatedComponents && required == DateTimeRequired.Time)
         {
             weekday = null;
             era = null;
@@ -438,7 +447,7 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
             month = null;
             day = null;
         }
-        else if (required is DateTimeRequired.Date or DateTimeRequired.YearMonth or DateTimeRequired.MonthDay)
+        else if (!keepUnrelatedComponents && required is DateTimeRequired.Date or DateTimeRequired.YearMonth or DateTimeRequired.MonthDay)
         {
             dayPeriod = null;
             hour = null;
@@ -450,9 +459,6 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
         // Get DateTimeFormatInfo for the locale
         var culture = IntlUtilities.GetCultureInfo(resolvedLocale) ?? CultureInfo.InvariantCulture;
         var dateTimeFormatInfo = (DateTimeFormatInfo) culture.DateTimeFormat.Clone();
-
-        // Get prototype from newTarget (for cross-realm construction)
-        var proto = GetPrototypeFromConstructor(newTarget, static intrinsics => intrinsics.DateTimeFormat.PrototypeObject);
 
         // https://tc39.es/ecma402/#sec-resolvelocale step 13.c: with no calendar option and no -u-ca-
         // extension, the key starts at keyLocaleData[0] — the locale's own calendar, which the CLDR
@@ -506,12 +512,14 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
         // https://tc39.es/ecma402/#table-datetimeformat-components — "narrow" is a value of weekday in its own
         // right, and there is no .NET pattern letter for it. The Chinese and Dangi lane writes its weekday with "ddd",
         // so a narrow one goes into the abbreviated slot of this formatter's own DateTimeFormatInfo, which that
-        // formatter reads for nothing else. Unlike the block above this reaches the shared singleton's data too:
-        // .NET's narrow weekday names live in a slot no pattern letter reaches. Every other formatter writes CLDR's
-        // narrow names.
+        // formatter reads for nothing else. Unlike the block above this reaches the shared singleton too, because the
+        // names are CLDR's, the ones every other formatter writes, and not the culture's.
         if (lunisolar)
         {
-            namesChanged |= ApplyNarrowWeekdayNames(cldrProvider, dateTimeFormatInfo, resolvedLocale, weekday);
+            var weekdayAlone = era == null && year == null && month == null && day == null && dayPeriod == null
+                               && hour == null && minute == null && second == null && fractionalSecondDigits == null
+                               && timeZoneName == null;
+            namesChanged |= ApplyNarrowWeekdayNames(cldrProvider, dateTimeFormatInfo, resolvedLocale, weekday, weekdayAlone);
         }
 
         // The culture IntlUtilities hands out is read-only and shared process-wide, so a formatter that
@@ -695,27 +703,63 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
     /// formatter, acts only when <c>weekday</c> is <c>"narrow"</c>, and reports whether it wrote anything.
     /// </summary>
     /// <remarks>
-    /// An answer of the wrong length, or none at all, leaves the abbreviated names in place — which is the
-    /// behaviour every release before this one had for a narrow style.
+    /// <para>
+    /// The names are CLDR's narrow weekdays, in the stand-alone context when the weekday is the only field and in the
+    /// format context otherwise, which is what the pattern of every other formatter writes and what ICU writes for these
+    /// two calendars too: a weekday is the same day in every calendar. They used to be the provider's answer, which for
+    /// <see cref="DefaultCldrProvider"/> is derived from .NET's culture data and so differed from CLDR by platform —
+    /// <c>vi</c>'s <c>T</c> for every weekday but Sunday, where CLDR writes <c>T2</c> to <c>T7</c>.
+    /// </para>
+    /// <para>
+    /// A host's answer takes CLDR's place where it differs from <see cref="DefaultCldrProvider.Instance"/>'s, the rule
+    /// <see cref="JsDateTimeFormat"/> applies to every other name a host supplies; an answer of the wrong length is not
+    /// one.
+    /// </para>
     /// </remarks>
     private static bool ApplyNarrowWeekdayNames(
         ICldrProvider provider,
         DateTimeFormatInfo target,
         string locale,
-        string? weekday)
+        string? weekday,
+        bool weekdayAlone)
     {
         if (!string.Equals(weekday, "narrow", StringComparison.Ordinal))
         {
             return false;
         }
 
-        var narrowWeekdays = provider.GetWeekdayNames(locale, "narrow");
-        if (narrowWeekdays is not { Length: 7 })
+        var narrowWeekdays = DateTimePatternGenerator.ForLocale(locale).GetWeekdayNames(
+            weekdayAlone ? DateTimeNameContext.StandAlone : DateTimeNameContext.Format,
+            DateTimeNameWidth.Narrow);
+
+        if (!ReferenceEquals(provider, DefaultCldrProvider.Instance))
+        {
+            var host = provider.GetWeekdayNames(locale, "narrow");
+            if (host is { Length: 7 } && !SameNames(host, DefaultCldrProvider.Instance.GetWeekdayNames(locale, "narrow")))
+            {
+                narrowWeekdays = host;
+            }
+        }
+
+        target.AbbreviatedDayNames = (string[]) narrowWeekdays.Clone();
+        return true;
+    }
+
+    private static bool SameNames(string[] host, string[]? shipped)
+    {
+        if (shipped is null || shipped.Length != host.Length)
         {
             return false;
         }
 
-        target.AbbreviatedDayNames = (string[]) narrowWeekdays.Clone();
+        for (var i = 0; i < host.Length; i++)
+        {
+            if (!string.Equals(host[i], shipped[i], StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
         return true;
     }
 

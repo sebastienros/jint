@@ -1,4 +1,4 @@
-﻿using System.Diagnostics.CodeAnalysis;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -136,20 +136,22 @@ internal static class DefaultObjectConverter
             }
 
 #if NET8_0_OR_GREATER
-            if (value is System.Text.Json.Nodes.JsonValue jsonValue)
+            // a value holding an object or an array is no primitive, and falls through to be wrapped like any object
+            if (value is System.Text.Json.Nodes.JsonValue jsonValue
+                && ConvertSystemTextJsonValue(jsonValue) is { } jsonPrimitive)
             {
-                result = ConvertSystemTextJsonValue(engine, jsonValue);
-                return result is not null;
+                result = jsonPrimitive;
+                return true;
             }
 #endif
 
             var t = value.GetType();
 
-            if (!engine.Options.Interop.AllowSystemReflection
-                && t.Namespace?.StartsWith("System.Reflection", StringComparison.Ordinal) == true)
+            if (!engine.Options.Interop.AllowSystemReflection && IsReflectionValueType(t))
             {
+                // a TypeError, so script's own try/catch and a host's catch (JavaScriptException) both see it
                 const string Message = "Cannot access System.Reflection namespace, check Engine's interop options";
-                Throw.InvalidOperationException(Message);
+                Throw.TypeError(engine.Realm, Message);
             }
 
             // NOTE: enums never reach this point. Every enum is an IConvertible whose GetTypeCode()
@@ -161,7 +163,9 @@ internal static class DefaultObjectConverter
             // valid for the same exposed CLR type — the same object may also cross as an
             // explicit interface/superclass view, which resolves a different member set.
             if (engine._objectWrapperCache?.TryGetValue(value, out var cached) == true
-                && (cached is not ObjectWrapper cachedWrapper || cachedWrapper.ClrType == valueType))
+                && (cached is not ObjectWrapper cachedWrapper
+                    || cachedWrapper.ClrType == valueType
+                    || ObjectWrapper.IsDeferredExposureOf(cachedWrapper, valueType)))
             {
                 result = cached;
             }
@@ -171,6 +175,18 @@ internal static class DefaultObjectConverter
             }
             else
             {
+#if !NET8_0_OR_GREATER
+                // Without a reference to System.Text.Json a JsonValue is known by its type, asked here rather than
+                // beside the typed lane above so that a value the caches answer for pays nothing: a JsonValue is never
+                // cached, being converted rather than wrapped, and every other value reaching this point is about to
+                // be wrapped, which costs far more than one lookup per runtime type.
+                if (SystemTextJsonNodes.TryConvertValue(value, t, out var jsonPrimitive))
+                {
+                    result = jsonPrimitive;
+                    return true;
+                }
+#endif
+
                 var wrapped = engine.Options.Interop.WrapObjectHandler.Invoke(engine, value, type);
 
                 if (ReferenceEquals(wrapped?.GetPrototypeOf(), engine.Realm.Intrinsics.Object.PrototypeObject)
@@ -205,15 +221,39 @@ internal static class DefaultObjectConverter
         return result is not null;
     }
 
+    /// <summary>
+    /// Whether a value of runtime type <paramref name="t"/> is part of the reflection API, and so may not cross into
+    /// script while <see cref="Options.InteropOptions.AllowSystemReflection"/> is off: anything in a
+    /// <c>System.Reflection</c> namespace, and the runtime handles, which live in <c>System</c> yet resolve to and
+    /// from <see cref="System.Reflection.MethodBase"/>, <see cref="System.Reflection.FieldInfo"/> and
+    /// <see cref="System.Reflection.Module"/>. <see cref="RuntimeArgumentHandle"/> is not listed: it is
+    /// byref-like on every runtime, so no value of it is ever boxed into here.
+    /// </summary>
+    private static bool IsReflectionValueType(Type t)
+    {
+        // identity compares, which the JIT folds to pointer tests, ahead of the namespace string test
+        return t == typeof(RuntimeTypeHandle)
+               || t == typeof(RuntimeMethodHandle)
+               || t == typeof(RuntimeFieldHandle)
+               || t == typeof(ModuleHandle)
+               || t.Namespace?.StartsWith("System.Reflection", StringComparison.Ordinal) == true;
+    }
+
 #if NET8_0_OR_GREATER
-    private static JsValue? ConvertSystemTextJsonValue(Engine engine, System.Text.Json.Nodes.JsonNode value)
+    /// <summary>
+    /// The primitive a <c>JsonValue</c> holds, or <see langword="null"/> when it holds an object or an array (a CLR
+    /// object or collection the value was created around), which the caller wraps.
+    /// </summary>
+    /// <remarks>
+    /// Never convert such a value with <see cref="JsValue.FromObject"/>: that comes straight back here, and recurses
+    /// until the process dies of a stack overflow.
+    /// </remarks>
+    private static JsValue? ConvertSystemTextJsonValue(System.Text.Json.Nodes.JsonValue value)
     {
         return value.GetValueKind() switch
         {
-            System.Text.Json.JsonValueKind.Object => JsValue.FromObject(engine, value),
-            System.Text.Json.JsonValueKind.Array => JsValue.FromObject(engine, value),
             System.Text.Json.JsonValueKind.String => JsString.Create(value.ToString()),
-            System.Text.Json.JsonValueKind.Number => ConvertSystemTextJsonNumber((System.Text.Json.Nodes.JsonValue) value),
+            System.Text.Json.JsonValueKind.Number => ConvertSystemTextJsonNumber(value),
             System.Text.Json.JsonValueKind.True => JsBoolean.True,
             System.Text.Json.JsonValueKind.False => JsBoolean.False,
             System.Text.Json.JsonValueKind.Undefined => JsValue.Undefined,
@@ -243,6 +283,12 @@ internal static class DefaultObjectConverter
         if (value.TryGetValue<double>(out var doubleValue))
         {
             return JsNumber.Create(doubleValue);
+        }
+
+        // The JSON text below has no spelling for a float's NaN or infinities: the writer refuses them.
+        if (value.TryGetValue<float>(out var floatValue) && !float.IsFinite(floatValue))
+        {
+            return JsNumber.Create(floatValue);
         }
 
         // A JsonValue built around a CLR number the double conversion declines (a decimal, say) still
@@ -973,9 +1019,12 @@ internal sealed class RecentObjectWrapperCache
                 // the same object can cross under different exposed CLR types (explicit interface /
                 // superclass views resolve different members), so a wrapper is only reusable for the
                 // same exposed type. A mismatched slot is skipped rather than a terminal miss —
-                // wrappers for both views can coexist in the ring.
+                // wrappers for both views can coexist in the ring. A list crossing under a declared type that
+                // defers to its runtime type is wrapped as the latter, which only the slower check recognizes.
                 var wrapper = _wrappers[i];
-                if (wrapper is not ObjectWrapper objectWrapper || objectWrapper.ClrType == clrType)
+                if (wrapper is not ObjectWrapper objectWrapper
+                    || objectWrapper.ClrType == clrType
+                    || ObjectWrapper.IsDeferredExposureOf(objectWrapper, clrType))
                 {
                     return wrapper;
                 }

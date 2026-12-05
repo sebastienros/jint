@@ -180,6 +180,16 @@ internal sealed partial class WebSocketConstructor : Constructor
 
             var factory = state.WebSocketConnections ?? ClientWebSocketConnectionFactory.For(observation is not null);
             connection = factory.Create(uri, protocols, options.MaxResponseBytes, options.UserAgent);
+
+            // https://websockets.spec.whatwg.org/#concept-websocket-establish step 4: the opening handshake's
+            // credentials mode is "include", so it carries the cookies the host's jar holds for the URL — the
+            // http(s) URL the ws(s) one stands for, which is the one the jar knows. A hub behind a login
+            // refuses a handshake without them.
+            if (connection is ClientWebSocketConnection client && state.FetchNetwork.CookieJar is { } jar)
+            {
+                var builder = new UriBuilder(uri) { Scheme = string.Equals(uri.Scheme, "wss", StringComparison.Ordinal) ? Uri.UriSchemeHttps : Uri.UriSchemeHttp, Port = uri.IsDefaultPort ? -1 : uri.Port };
+                client.SetCookieHeader(jar.GetCookieHeader(builder.Uri));
+            }
         }
         else if (observation is not null && Uri.TryCreate(url.Serialize(), UriKind.Absolute, out var refused))
         {
@@ -194,8 +204,9 @@ internal sealed partial class WebSocketConstructor : Constructor
 
     /// <summary>
     /// The <c>(DOMString or sequence&lt;DOMString&gt;)</c> conversion, https://webidl.spec.whatwg.org/#es-union:
-    /// an object with an iterator is the sequence arm, and everything else — including an object without one —
-    /// is stringified into a one-element list. An omitted argument is the IDL default, the empty sequence.
+    /// an object whose <c>@@iterator</c> is a method is the sequence arm, a non-callable <c>@@iterator</c> that is
+    /// not null or undefined throws GetMethod's <c>TypeError</c>, and everything else, including an object without
+    /// one, is stringified into a one-element list. An omitted argument is the IDL default, the empty sequence.
     /// </summary>
     private List<string> ReadProtocols(JsValue protocols)
     {
@@ -206,13 +217,14 @@ internal sealed partial class WebSocketConstructor : Constructor
             return result;
         }
 
-        if (protocols is not ObjectInstance candidate || candidate.GetMethod(GlobalSymbolRegistry.Iterator) is null)
+        // The one read of @@iterator the union conversion makes; the sequence is created from what it found.
+        if (protocols is not ObjectInstance candidate || candidate.GetMethod(GlobalSymbolRegistry.Iterator) is not { } iteratorMethod)
         {
             result.Add(TypeConverter.ToString(protocols));
             return result;
         }
 
-        var iterator = protocols.GetIterator(_realm);
+        var iterator = protocols.GetIterator(_realm, method: iteratorMethod);
         try
         {
             while (iterator.TryIteratorStepValue(out var value))

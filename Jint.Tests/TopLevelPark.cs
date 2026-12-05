@@ -64,6 +64,13 @@ internal sealed class TopLevelPark
     private int _refusedCanaries;
 
     /// <summary>
+    /// The one order <see cref="NextSequence"/> hands out, shared by the park thread and the test's threads.
+    /// </summary>
+    private long _sequence;
+
+    private long _returnedAt;
+
+    /// <summary>
     /// The park this class runs itself.
     /// </summary>
     private TopLevelPark(Engine engine, TimeSpan ceiling, CancellationToken cancellationToken)
@@ -137,17 +144,37 @@ internal sealed class TopLevelPark
     public int RefusedCanaries => Volatile.Read(ref _refusedCanaries);
 
     /// <summary>
+    /// Where the park's return falls in the order <see cref="NextSequence"/> hands out: taken on the park
+    /// thread as the first thing after the engine call returns, and zero until then.
+    /// </summary>
+    public long ReturnedAt => Volatile.Read(ref _returnedAt);
+
+    /// <summary>
+    /// The next position in one order shared by the park thread and every thread of the test, so that a test
+    /// can place an event of its own — a callback starting — before or after the park's return
+    /// (<see cref="ReturnedAt"/>) without comparing clocks.
+    /// </summary>
+    public long NextSequence() => Interlocked.Increment(ref _sequence);
+
+    /// <summary>
     /// Blocks until the park provably owns the engine, which the engine proves by refusing an unrelated
     /// public entry from this thread. Ends on that refusal, on the park returning without ever having owned
     /// the engine — reporting what stopped it rather than hanging — or on <see cref="TestBudgets.WedgeCeiling"/>.
     /// </summary>
-    public void WaitUntilOwningTheEngine()
+    public void WaitUntilOwningTheEngine() => WaitForOwnership(ranOutIsFailure: true);
+
+    private bool WaitForOwnership(bool ranOutIsFailure)
     {
         var elapsed = Stopwatch.StartNew();
         while (!ProbeIsRefused())
         {
             if (Completed.IsCompleted)
             {
+                if (!ranOutIsFailure && Completed.Status == TaskStatus.RanToCompletion)
+                {
+                    return false;
+                }
+
                 // Deliberately not `await Completed`: that throws whatever stopped the park and loses the
                 // sentence saying what was being waited for, which is the whole of what a reader needs here.
                 throw new AssertionException(
@@ -162,6 +189,8 @@ internal sealed class TopLevelPark
 
             Thread.Sleep(ProbeInterval);
         }
+
+        return true;
     }
 
     /// <summary>
@@ -192,7 +221,9 @@ internal sealed class TopLevelPark
     /// whole park — a callback arriving while the park holds the thread between idle waits waits its turn
     /// rather than being refused, measured by holding the engine for a second and a half with the window
     /// open, which admits every one of them — so a single admitted canary settles it for the dispatch that
-    /// follows.
+    /// follows, for as long as the park lasts. A park of a fraction of a second can run out between the canary
+    /// and that dispatch, and the dispatched callback then runs on an engine nobody is parked on; a test using
+    /// such a park places the callback's start against <see cref="ReturnedAt"/> to tell the two apart.
     /// </para>
     /// <para>
     /// The park still running is sampled <em>before</em> each canary, the way <see cref="_probeState"/> is
@@ -208,8 +239,29 @@ internal sealed class TopLevelPark
     /// </param>
     public void WaitUntilAdmittingCallbacks(Action canary)
     {
-        WaitUntilOwningTheEngine();
+        WaitForOwnership(ranOutIsFailure: true);
+        WaitForAdmission(canary, ranOutIsFailure: true);
+    }
 
+    /// <summary>
+    /// <see cref="WaitUntilAdmittingCallbacks"/> for a park whose ceiling is shorter than this observation can
+    /// be promised to take: <see langword="false"/>, rather than a failure, when the park returned normally —
+    /// ran out its own ceiling — before it was seen admitting a callback. Everything else that ends the wait
+    /// early still fails.
+    /// </summary>
+    /// <remarks>
+    /// A park whose ceiling is the wedge ceiling ends before it is observed only on a genuine wedge, so for it
+    /// that ending is a failure. A park of a fraction of a second ends before it is observed whenever this
+    /// thread is descheduled for longer than that, which a loaded runner does: the test can only see the
+    /// park by probing it, and a probe needs this thread to run. Such a park observed nothing and admitted
+    /// nothing, so the honest answer is that this attempt has nothing to report — and the caller, which owns
+    /// the park, decides whether to try again.
+    /// </remarks>
+    public bool TryWaitUntilAdmittingCallbacks(Action canary)
+        => WaitForOwnership(ranOutIsFailure: false) && WaitForAdmission(canary, ranOutIsFailure: false);
+
+    private bool WaitForAdmission(Action canary, bool ranOutIsFailure)
+    {
         var elapsed = Stopwatch.StartNew();
         while (true)
         {
@@ -218,19 +270,29 @@ internal sealed class TopLevelPark
             {
                 if (!parkWasRunning)
                 {
+                    if (!ranOutIsFailure && Completed.Status == TaskStatus.RanToCompletion)
+                    {
+                        return false;
+                    }
+
                     throw new AssertionException(
                         "the canary was admitted by an engine the park had already released, so nothing was "
                         + "observed about the admission window: " + Describe(),
                         Completed.Exception?.GetBaseException());
                 }
 
-                return;
+                return true;
             }
 
             Interlocked.Increment(ref _refusedCanaries);
 
             if (Completed.IsCompleted)
             {
+                if (!ranOutIsFailure && Completed.Status == TaskStatus.RanToCompletion)
+                {
+                    return false;
+                }
+
                 // Deliberately not `await Completed`: see WaitUntilOwningTheEngine.
                 throw new AssertionException(
                     "the park ended without ever admitting a callback: " + Describe(),
@@ -272,6 +334,7 @@ internal sealed class TopLevelPark
             try
             {
                 Reported = _engine.Tasks.WaitForScheduledWork(ceiling, cancellationToken);
+                Volatile.Write(ref _returnedAt, NextSequence());
                 Elapsed = attempt.Elapsed;
                 return;
             }
@@ -279,6 +342,7 @@ internal sealed class TopLevelPark
             {
                 // How a test ends a park it has finished with; what it asserts is what happened while the
                 // park was in force.
+                Volatile.Write(ref _returnedAt, NextSequence());
                 Elapsed = attempt.Elapsed;
                 return;
             }

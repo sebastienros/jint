@@ -2,11 +2,15 @@
 using Jint.Native;
 using Jint.Native.Object;
 using Jint.Runtime.Environments;
+using Jint.Runtime.Modules;
 
 namespace Jint.Runtime;
 
 public sealed class Realm
 {
+    // HTML document settings can supply a module map without changing the engine's default loader.
+    internal IModuleLoader? ModuleLoader;
+
     /// <summary>
     /// The realm's [[TemplateMap]]: the template object canonicalized for each tagged-template Parse Node
     /// (https://tc39.es/ecma262/#sec-gettemplateobject). Weak on both ends, and it has to be.
@@ -49,6 +53,13 @@ public sealed class Realm
     /// only when seen twice, keeping one-shot compilations insert-free.
     /// </summary>
     internal Native.Function.DynamicFunctionCacheKey _dynamicFunctionProbationKey;
+
+    /// <summary>
+    /// Identifies this realm's appends to the characters <see cref="JsString.ConcatenatedString"/> values share:
+    /// only the realm that started a chunk writes into it, so two engines handed one string never write the same
+    /// characters. A token rather than the realm itself, so a string a host keeps does not keep its engine alive.
+    /// </summary>
+    internal readonly object _concatenationOwner = new();
 
 
     // helps when debugging which nested realm we are in...

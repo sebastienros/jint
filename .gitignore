@@ -9,6 +9,7 @@ Jint.Tests/Scripts/
 *.sln.docstates
 
 # Build results
+.dotnet/
 
 [Dd]ebug/
 [Rr]elease/
@@ -173,6 +174,7 @@ Jint.Tests.Test262/Generated
 docs/node_modules/
 docs/.vitepress/cache/
 docs/.vitepress/dist/
+docs/public/playground-runtime/
 
 # Verify.SourceGenerators received snapshots — local-only diffs to inspect, never committed
 *.received.*

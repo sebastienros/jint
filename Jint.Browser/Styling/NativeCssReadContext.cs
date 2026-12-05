@@ -31,6 +31,9 @@ internal sealed class NativeCssReadContext
         _token = token;
     }
 
+    /// <summary>The viewport width the document's boxes are laid out in.</summary>
+    internal double ViewportWidth => _viewportWidth;
+
     internal NativeCssQuery Query { get; }
     internal CssCascade.Traversal Traversal { get; }
     internal bool HasSizeQuery => _sizes is not null;
@@ -44,13 +47,13 @@ internal sealed class NativeCssReadContext
         _token.ThrowIfCancellationRequested();
     }
 
-    internal FlatLayout.SizeQuery MeasureSizes()
+    internal FlatLayout.SizeQuery MeasureSizes(SizeMeasurements? measurements = null, PageLayoutDiagnostics? diagnostics = null)
     {
         try
         {
             Verify();
             // No Visibility.CreateTraversal here: metric callbacks enter the SAME cascade/query.
-            return _sizes ??= new(_document, _visibility, _viewportWidth, Traversal, Verify, _token);
+            return _sizes ??= new(_document, _visibility, _viewportWidth, Traversal, measurements, diagnostics, Verify, _token);
         }
         catch { Discard(); throw; }
     }

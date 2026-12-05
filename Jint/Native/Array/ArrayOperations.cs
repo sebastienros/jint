@@ -120,13 +120,29 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
 
     public abstract JsValue Get(ulong index);
 
+    internal const Types AllElementTypes = Types.Undefined | Types.Null | Types.Boolean | Types.String | Types.Symbol | Types.Number | Types.BigInt | Types.Object;
+
+    /// <summary>
+    /// Reads <c>"length"</c>, then every index below it with <c>Get</c>. A hole reads as whatever <c>Get</c> answers
+    /// for it, never as a skipped index: the algorithms that skip holes ask <see cref="HasProperty"/> themselves.
+    /// </summary>
     public virtual JsValue[] GetAll(
-        Types elementTypes = Types.Undefined | Types.Null | Types.Boolean | Types.String | Types.Symbol | Types.Number | Types.BigInt | Types.Object,
-        bool skipHoles = false,
+        Types elementTypes = AllElementTypes,
+        Realm? errorRealm = null)
+        => GetAllOfLength(GetLongLength(), elementTypes, errorRealm);
+
+    /// <summary>
+    /// <see cref="GetAll"/> for a caller that has already read <c>"length"</c> and must not read it again, as
+    /// SortIndexedProperties does (https://tc39.es/ecma262/#sec-sortindexedproperties, whose <c>len</c> is an argument):
+    /// <c>Array.prototype.toSorted</c> reads the length once, in step 3 of
+    /// https://tc39.es/ecma262/#sec-array.prototype.tosorted, and a getter or a Proxy trap sees the second read.
+    /// </summary>
+    internal virtual JsValue[] GetAllOfLength(
+        ulong length,
+        Types elementTypes = AllElementTypes,
         Realm? errorRealm = null)
     {
         uint writeIndex = 0;
-        var length = GetLongLength();
         if (length > ClrLimits.MaxArrayLength)
         {
             Throw.RangeError(errorRealm ?? Target.Engine.Realm, "Invalid array-like length");
@@ -143,13 +159,62 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
                 Target.Engine.Constraints.Check();
             }
 
-            var jsValue = skipHoles && !HasProperty(i) ? JsValue.Undefined : Get(i);
+            var jsValue = Get(i);
             if ((jsValue.Type & elementTypes) == Types.Empty)
             {
                 Throw.TypeErrorNoEngine("invalid type");
             }
 
             jsValues[writeIndex++] = jsValue;
+        }
+
+        return jsValues;
+    }
+
+    /// <summary>
+    /// <see cref="GetAll"/> for a list a script sized, on an engine with a <c>MaxArraySize</c>: the one read of
+    /// <c>"length"</c>, then the limit, then the elements, so a refused list is never allocated and no element of it
+    /// is read (sebastienros/jint#4505). It is a twin rather than a parameter on <see cref="GetAll"/> because
+    /// <see cref="GetAll"/> is inlined into <c>JsProxy.ValidateOwnKeysTrapResult</c>, and any change to it, a
+    /// signature alone included, moved the inliner's other decisions there and slowed that path. The loop is
+    /// <see cref="GetAllOfLength"/>'s; keep the two in step.
+    /// </summary>
+    internal JsValue[] GetAllWithinLimit(uint maxLength, Types elementTypes, Realm errorRealm)
+    {
+        var length = GetLongLength();
+        if (length > ClrLimits.MaxArrayLength)
+        {
+            Throw.RangeError(errorRealm, "Invalid array-like length");
+        }
+
+        if (length > maxLength)
+        {
+            ArrayInstance.ThrowMaximumArraySizeReachedException(Target.Engine, (uint) length);
+        }
+
+        // An array's "length" is an own data property, so reading it again observes nothing, and the array lane
+        // keeps its dense copy. Any other array-like is read here, once.
+        if (this is JsArrayOperations)
+        {
+            return GetAll(elementTypes, errorRealm);
+        }
+
+        var n = (int) length;
+        var jsValues = new JsValue[n];
+        for (uint i = 0; i < (uint) n; i++)
+        {
+            if (i > 0 && i % Engine.ConstraintCheckInterval == 0)
+            {
+                Target.Engine.Constraints.Check();
+            }
+
+            var jsValue = Get(i);
+            if ((jsValue.Type & elementTypes) == Types.Empty)
+            {
+                Throw.TypeErrorNoEngine("invalid type");
+            }
+
+            jsValues[i] = jsValue;
         }
 
         return jsValues;
@@ -317,20 +382,25 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
 
         public override JsValue Get(ulong index) => _target.Get((uint) index);
 
+        // An array's "length" is an own data property, so this read observes nothing.
         public override JsValue[] GetAll(
             Types elementTypes = Types.Empty | Types.Undefined | Types.Null | Types.Boolean | Types.String | Types.Number | Types.Symbol | Types.BigInt | Types.Object,
-            bool skipHoles = false,
+            Realm? errorRealm = null)
+            => GetAllOfLength(_target.GetLength(), elementTypes, errorRealm);
+
+        internal override JsValue[] GetAllOfLength(
+            ulong n,
+            Types elementTypes = Types.Empty | Types.Undefined | Types.Null | Types.Boolean | Types.String | Types.Number | Types.Symbol | Types.BigInt | Types.Object,
             Realm? errorRealm = null)
         {
-            var n = _target.GetLength();
             if (n > ClrLimits.MaxArrayLength)
             {
                 Throw.RangeError(errorRealm ?? _target.Engine.Realm, "Invalid array-like length");
             }
 
-            if (_target._dense == null || _target._dense.Length < n)
+            if (_target._dense == null || (ulong) _target._dense.Length < n)
             {
-                return base.GetAll(elementTypes, skipHoles, errorRealm);
+                return base.GetAllOfLength(n, elementTypes, errorRealm);
             }
 
             // optimized
@@ -341,7 +411,9 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
                 var value = _target._dense[i];
                 if (value is null)
                 {
-                    value = _target.Prototype?.Get(i) ?? JsValue.Undefined;
+                    // Get(O, k) with the array as the receiver, which is what a getter or a Proxy trap on the
+                    // prototype chain is told.
+                    value = _target.GetElement(i);
                 }
 
                 if ((value.Type & elementTypes) == Types.Empty)
@@ -530,27 +602,28 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
     }
 
     /// <summary>
-    /// Read-only lane over a dense <see cref="JsArray"/>: length and backing store are taken once, so an
-    /// element read is an array index rather than a property lookup.
+    /// Read-only lane over a dense <see cref="JsArray"/>: the length is taken once, as LengthOfArrayLike is,
+    /// and an element read is an index into the array's dense store rather than a property lookup.
     /// <para>
-    /// The snapshot is authoritative only for the elements it <em>contains</em>. A <see langword="null"/> slot
-    /// is a hole — the absence of an own element, not the value <c>undefined</c> — and resolving it is
-    /// <c>Get(O, ToString(k))</c> on the array itself, which is what <c>JsArray.Get(uint)</c> performs. That
-    /// has to happen when the element's turn comes, because a generic that runs user code per element (an
-    /// element's <c>toString</c> under <c>Array.prototype.join</c>, most visibly) can install the index on
-    /// the prototype chain between the snapshot and the read.
+    /// The store is read from the array on every access, never kept: a generic that runs user code per
+    /// element (a <c>forEach</c> callback, an element's <c>toString</c> under <c>join</c>) can replace it —
+    /// <c>unshift</c> and a <c>push</c> past capacity reallocate it, and a far write moves the array to sparse
+    /// storage — and a copy taken when the lane was made then answers about elements the array no longer has
+    /// (sebastienros/jint#4579). A <see langword="null"/> slot is a hole, the absence of an own element and
+    /// not the value <c>undefined</c>; while <c>CanUseFastAccess</c> holds nothing on the
+    /// prototype chain can fill it, and once it does not, or once the array has no dense store, the read is
+    /// the array's own chain-walking one. The flag is re-read on every hole because a side effect during
+    /// the walk is exactly what can clear it.
     /// </para>
     /// </summary>
     private sealed class ArrayReadOperations : ArrayOperations
     {
         private readonly JsArray _target;
-        private readonly JsValue?[] _data;
         private readonly uint _length;
 
         public ArrayReadOperations(JsArray target)
         {
             _target = target;
-            _data = target._dense ?? [];
             _length = target.Length;
         }
 
@@ -568,24 +641,20 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
 
         public override JsValue Get(ulong index)
         {
-            if (index < (ulong) _data.Length)
+            var data = _target._dense;
+            if (data is not null)
             {
-                var value = _data[(int) index];
-                if (value is not null)
+                if (index < (ulong) data.Length && data[(int) index] is { } value)
                 {
                     return value;
                 }
-            }
 
-            // Hole, or past the snapshot: while CanUseFastAccess still holds nothing can shadow the
-            // hole, so the answer is undefined and is given inline - JsArray.Get(uint) would conclude
-            // the same after re-probing the dense store, and its non-inlined call was measured at +55%
-            // on a hole-heavy join. The flag is re-read on every hole because a side effect during this
-            // very join is exactly what can clear it; once it is gone, ask the array for the spec's
-            // real chain-walking read.
-            if (_target.CanUseFastAccess)
-            {
-                return JsValue.Undefined;
+                // Answered inline rather than through JsArray.Get(uint), which would conclude the same after
+                // re-probing the store: its non-inlined call was measured at +55% on a hole-heavy join.
+                if (_target.CanUseFastAccess)
+                {
+                    return JsValue.Undefined;
+                }
             }
 
             return index <= uint.MaxValue ? _target.Get((uint) index) : JsValue.Undefined;
@@ -593,17 +662,49 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
 
         public override bool TryGetValue(ulong index, out JsValue value)
         {
-            if (index < _length)
+            var data = _target._dense;
+            if (data is not null)
             {
-                value = _data[(int) index]!;
-                return value is not null;
+                if (index < (ulong) data.Length && data[(int) index] is { } element)
+                {
+                    value = element;
+                    return true;
+                }
+
+                if (_target.CanUseFastAccess)
+                {
+                    value = JsValue.Undefined;
+                    return false;
+                }
+            }
+
+            if (index <= uint.MaxValue)
+            {
+                return _target.TryGetValue((uint) index, out value);
             }
 
             value = JsValue.Undefined;
             return false;
         }
 
-        public override bool HasProperty(ulong index) => index < _length && _data[index] is not null;
+        public override bool HasProperty(ulong index)
+        {
+            var data = _target._dense;
+            if (data is not null)
+            {
+                if (index < (ulong) data.Length && data[(int) index] is not null)
+                {
+                    return true;
+                }
+
+                if (_target.CanUseFastAccess)
+                {
+                    return false;
+                }
+            }
+
+            return _target.HasProperty(index);
+        }
 
         public override void CreateDataPropertyOrThrow(ulong index, JsValue value) => throw new NotSupportedException();
 

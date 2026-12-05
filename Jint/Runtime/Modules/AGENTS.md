@@ -21,7 +21,15 @@ engine.Modules.Add("lib", builder => builder.ExportType<MyClass>().ExportValue("
 
 `NodeStyleModuleLoader` is opt-in, all-TFM (no gating), implementing Node's [ESM_RESOLVE](https://nodejs.org/api/esm.html#resolution-algorithm-specification) over an on-disk `node_modules` tree, with two rules worth knowing before touching it: the base path bounds the upward walk as well as the reachable files, so nothing above it is read or named in a message; and a bare specifier matching no package is handed back as `SpecifierType.Bare` rather than raising the algorithm's *Module Not Found*, which is the only step deliberately deviated from and the whole reason `Engine.Modules.Add` still works alongside it.
 
+The base-path check is only as good as the string it runs on, so it runs on the path that is opened: a relative or absolute specifier is percent-decoded exactly once, the result goes through `Path.GetFullPath`, and every resolved file leaves through `CreateResolvedFile` (the check, plus a `Uri` whose `LocalPath` round-trips to that same path) and is checked again in `GetLoadableFileName`; extension and index probes are checked before the file system is asked. Never build the uri with a bare `new Uri(path)`: for a path containing `%` it decodes unreserved escapes and collapses dot segments, so a directory literally named `%2e%2e` became `..` after the check had passed, and a file above the base path was read. The check is lexical, as the loader's remarks say: a link inside the base path is followed wherever it points, which pnpm and workspace layouts need; do not document it as resolving links.
+
 ### Asynchronous module loading
+
+Browser child documents can install an internal `Realm.ModuleLoader`. Its resolved-module cache, pending
+loads and non-module referrer keys are partitioned by that realm, while graph limits and cumulative module
+count/source-byte accounting remain engine-wide. Realms without an override retain the engine's default
+loader and map. Deferred completions must re-enter the captured realm before loading dependencies or
+recording a referrer's answer.
 
 `IModuleLoader.LoadModule` has to hand back a parsed `ModuleRecord` there and then, so a host fetching module source over I/O — HTTP, a Vite dev server, an asset pipeline — could only satisfy it by blocking the calling thread, which is not viable on a game loop or a UI thread. The spec has always allowed better: `HostLoadImportedModule` may complete whenever it likes and call `FinishLoadingImportedModule` later. Jint used the spec's names for those hooks but not their shape — there was no load phase at all, and modules were loaded lazily and synchronously from inside `InnerModuleLinking`.
 

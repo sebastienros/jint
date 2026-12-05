@@ -615,7 +615,10 @@ public sealed class GlobalSnapshot
         var i = 0;
         foreach (var pair in dictionary!)
         {
-            captured[i++] = new LexicalBinding(pair.Key, pair.Value);
+            // A copy of the binding struct, which bypasses Binding.Value: detached, so a string the binding owned
+            // could not be extended in place behind the snapshot. The global record never owns one (the += lane
+            // excludes it), so this is the defensive half of that rule.
+            captured[i++] = new LexicalBinding(pair.Key, pair.Value.Detach());
         }
 
         return captured;
@@ -651,6 +654,9 @@ public sealed class GlobalSnapshot
                 _globalEnv._lexicalMutations++;
                 engine._envBindingInjectionEpoch++;
             }
+
+            // the run-time folds of `undefined` validate nothing per read, so they are ended rather than re-checked
+            engine.InvalidateRuntimeUndefinedFolds();
 
             // Same rule, applied to time rather than to storage: the event loop's generation only ever moves
             // forward, so a job stamped by an earlier cycle can never be mistaken for current work. Here

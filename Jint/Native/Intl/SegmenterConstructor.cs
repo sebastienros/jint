@@ -50,26 +50,25 @@ internal sealed partial class SegmenterConstructor : Constructor
         var locales = arguments.At(0);
         var options = arguments.At(1);
 
-        // Get options object (strict - throws TypeError for non-object)
+        // https://tc39.es/ecma402/#sec-intl.segmenter: OrdinaryCreateFromConstructor reads newTarget.prototype
+        // first, then ResolveOptions canonicalizes locales (step 1) and only then reads options (step 3, strict -
+        // throws TypeError for a non-object), so a throwing locales argument is the error the caller sees.
+        var proto = GetPrototypeFromConstructor(newTarget, static intrinsics => intrinsics.Segmenter.PrototypeObject);
+        var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
         var optionsObj = IntlUtilities.GetOptionsObject(_engine, options);
 
-        // Per spec: Get options in the correct order
-        // Step 6: localeMatcher
+        // ResolveOptions step 4: localeMatcher
         var localeMatcher = GetStringOption(optionsObj, "localeMatcher", LocaleMatcherValues, "best fit");
 
         // Step 11: granularity
         var granularity = GetStringOption(optionsObj, "granularity", GranularityValues, "grapheme");
 
         // Resolve locale (don't re-read localeMatcher from options)
-        var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
         var availableLocales = IntlUtilities.GetAvailableLocales();
         var resolved = IntlUtilities.ResolveLocale(_engine, availableLocales, requestedLocales, localeMatcher, []);
 
         // Get CultureInfo for the locale
         var culture = IntlUtilities.GetCultureInfo(resolved.Locale) ?? CultureInfo.InvariantCulture;
-
-        // Get prototype from newTarget (for cross-realm construction)
-        var proto = GetPrototypeFromConstructor(newTarget, static intrinsics => intrinsics.Segmenter.PrototypeObject);
 
         return new JsSegmenter(
             _engine,
