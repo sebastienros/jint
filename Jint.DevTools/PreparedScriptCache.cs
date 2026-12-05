@@ -34,7 +34,7 @@ internal static class PreparedScriptCache
 
     private static readonly TimeSpan DefaultRegexTimeout = new Options().Constraints.RegexTimeout;
 
-    private static readonly object Gate = new();
+    private static readonly Lock Gate = new();
     private static readonly Dictionary<Key, LinkedListNode<Entry>> Entries = new();
     private static readonly LinkedList<Entry> Recency = new();
     private static long _characters;
