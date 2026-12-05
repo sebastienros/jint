@@ -133,6 +133,7 @@ internal static partial class InputDispatcher
         // read of a stale query, which the CSS read witness refuses with an exception rather than answering.
         var hitBox = layout.ClientBoxOf(hit);
         var imagePoint = input.Kind == MouseInputKind.Released ? ImagePointOf(hit, input.X, input.Y, layout.ClientBoxOf) : null;
+        var boxSnapshot = hitBox.HasValue ? runtime.Layout.CaptureBoxSnapshot() : default;
 
         // https://html.spec.whatwg.org/multipage/semantics-other.html#selector-hover — every mouse event
         // tells the page where the pointer is, and :hover follows it before any listener runs.
@@ -148,13 +149,13 @@ internal static partial class InputDispatcher
                 }
 
                 Pointer(target, "pointermove", options, cancelable: true, hitBox);
-                Mouse(target, "mousemove", options, cancelable: true);
+                Mouse(target, "mousemove", options, cancelable: true, runtime.Layout.IsBoxSnapshotCurrent(boxSnapshot) ? hitBox : null);
                 return false;
 
             case MouseInputKind.Pressed:
                 Pointer(target, "pointerdown", options, cancelable: true, hitBox);
 
-                if (Mouse(target, "mousedown", options, cancelable: true))
+                if (Mouse(target, "mousedown", options, cancelable: true, runtime.Layout.IsBoxSnapshotCurrent(boxSnapshot) ? hitBox : null))
                 {
                     if (NearestFocusable(dom, hit) is { } focusTarget)
                     {
@@ -187,7 +188,7 @@ internal static partial class InputDispatcher
 
                 try
                 {
-                    return Release(dom, events, target, hit, options, input, hitBox, expectedClickTarget);
+                    return Release(runtime, dom, events, target, hit, options, input, hitBox, boxSnapshot, expectedClickTarget);
                 }
                 finally
                 {
@@ -212,6 +213,7 @@ internal static partial class InputDispatcher
     /// context menu the secondary button opens or the click the press and the release share.
     /// </summary>
     private static bool Release(
+        PageRuntime runtime,
         DomRealm dom,
         BrowserEventRealm events,
         DomNodeObject target,
@@ -219,19 +221,21 @@ internal static partial class InputDispatcher
         in ClickOptions options,
         in MouseInput input,
         FlatBox? hitBox,
+        in PageLayout.BoxSnapshot boxSnapshot,
         Element? expectedClickTarget)
     {
         Pointer(target, "pointerup", options, cancelable: true, hitBox);
-        Mouse(target, "mouseup", options, cancelable: true);
+        Mouse(target, "mouseup", options, cancelable: true, runtime.Layout.IsBoxSnapshotCurrent(boxSnapshot) ? hitBox : null);
 
         var clicked = dom.WrapNode(CommonAncestor(events.MousePressTarget, hit) ?? hit);
         events.MousePressTarget = null;
+        var clickBox = ReferenceEquals(clicked.Node, hit) && runtime.Layout.IsBoxSnapshotCurrent(boxSnapshot) ? hitBox : null;
 
         // https://w3c.github.io/uievents/#event-type-contextmenu — the secondary button opens a menu
         // rather than activating anything, so no click is dispatched for it at all.
         if (input.Button == SecondaryButton)
         {
-            Mouse(clicked, "contextmenu", options, cancelable: true);
+            Mouse(clicked, "contextmenu", options, cancelable: true, clickBox);
             return false;
         }
 
@@ -241,11 +245,12 @@ internal static partial class InputDispatcher
         }
 
         var matches = expectedClickTarget is null || IsWithin(dom.Engine, clicked.Node, expectedClickTarget);
-        DispatchClickEvent(clicked, options, trusted: true);
+        DispatchClickEvent(clicked, options, trusted: true, clickBox);
 
         if (input.ClickCount == 2)
         {
-            Mouse(clicked, "dblclick", options, cancelable: true);
+            var dblBox = ReferenceEquals(clicked.Node, hit) && runtime.Layout.IsBoxSnapshotCurrent(boxSnapshot) ? hitBox : null;
+            Mouse(clicked, "dblclick", options, cancelable: true, dblBox);
         }
         return matches;
     }
@@ -310,10 +315,11 @@ internal static partial class InputDispatcher
         return distance >= int.MaxValue ? int.MaxValue : (int) distance;
     }
 
-    private static void DispatchClickEvent(DomNodeObject target, in ClickOptions options, bool trusted)
+    private static void DispatchClickEvent(DomNodeObject target, in ClickOptions options, bool trusted, FlatBox? targetBox = null)
     {
         var click = PointerEvent(target, "click", options, cancelable: true);
         click.IsTrusted = trusted;
+        PrepareOffsets(click, targetBox);
         target.DispatchEvent(click);
     }
 
@@ -326,7 +332,7 @@ internal static partial class InputDispatcher
     }
 
     /// <summary>Dispatches one <c>MouseEvent</c>, answering whether nothing cancelled it.</summary>
-    private static bool Mouse(DomNodeObject target, string type, in ClickOptions options, bool cancelable)
+    private static bool Mouse(DomNodeObject target, string type, in ClickOptions options, bool cancelable, FlatBox? targetBox = null)
     {
         var realm = BrowserEventRealm.Of(target.DomRealm.Engine);
         var ev = new JsMouseEvent(
@@ -341,6 +347,7 @@ internal static partial class InputDispatcher
 
         ev._prototype = realm.PrototypeOf(BrowserEventInterfaces.MouseEvent);
         ev.IsTrusted = true;
+        PrepareOffsets(ev, targetBox);
         return target.DispatchEvent(ev);
     }
 

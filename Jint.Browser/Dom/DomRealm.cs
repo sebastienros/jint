@@ -604,6 +604,16 @@ internal sealed class DomRealm
         _cancellation?.Check();
     };
 
+    private Action? _nativeCheckpoint;
+
+    /// <summary>Zero-argument form of <see cref="NativeReadCheckpoint"/> for native selector matching.</summary>
+    internal Action NativeCheckpoint => _nativeCheckpoint ??= () =>
+    {
+        CssCheckpoint();
+        _ = CancellationToken;
+        _cancellation?.Check();
+    };
+
     /// <summary>
     /// The selectors <c>matches</c>, <c>closest</c> and the query methods compiled, by their text; see
     /// <see cref="DomSelectors.Compile"/>.

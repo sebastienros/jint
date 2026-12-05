@@ -317,7 +317,7 @@ internal sealed partial class DomDomain
     /// <summary>The flat viewport-relative box of a node, or <see langword="null"/> when it has none.</summary>
     private FlatBox? BoxOf(object node)
         => node is Element element && Runtime() is { } runtime
-            ? runtime.Layout.Current().ClientBoxOf(element)
+            ? runtime.Layout.ClientBoxOf(element)
             : null;
 
     /// <summary>The page runtime of the document a node belongs to.</summary>

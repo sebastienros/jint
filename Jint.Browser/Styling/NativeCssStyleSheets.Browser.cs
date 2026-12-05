@@ -73,8 +73,10 @@ internal static partial class NativeCssStyleSheets
         CancellationToken cancellationToken = default)
     {
         var token = cancellationToken.CanBeCanceled ? cancellationToken : realm.CancellationToken;
+        var checkpoints = new NativeCssQuery.CheckpointCounter();
         void Check()
         {
+            checkpoints.Count++;
             realm.CancellationToken.ThrowIfCancellationRequested();
             realm.CssCheckpoint();
             checkpoint?.Invoke();
@@ -122,7 +124,8 @@ internal static partial class NativeCssStyleSheets
             realm, BrowserSelectorSemanticRevision.Read(document),
             hover?.OwnerDocument == document ? hover : null,
             focus is not null && FocusController.IsFocusVisible(realm, events, focus));
-        return CreateQuery(document, media, selectors, work, Check, diagnostics);
+        return CreateQuery(document, media, selectors, work, Check, diagnostics, checkpoints,
+            static () => BrowserSelectorSemanticRevision.GlobalEpoch);
     }
 
     internal static (NativeCssQuery Query, SelectorMatchWork Matching) CreateInertQuery(Document document,

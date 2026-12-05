@@ -7,6 +7,9 @@ namespace Jint.Browser.Dom;
 internal static class BrowserSelectorSemanticRevision
 {
     private static readonly ConditionalWeakTable<Document, Revision> Revisions = new();
+    private static long _globalEpoch;
+
+    internal static long GlobalEpoch => Volatile.Read(ref _globalEpoch);
 
     // A selector read on an untouched document neither allocates nor retains an engine.
     internal static ulong Read(Document document)
@@ -17,6 +20,7 @@ internal static class BrowserSelectorSemanticRevision
         var revision = Revisions.GetOrCreateValue(document);
         // Saturation is permanent: no consumer may reuse a view captured at this value.
         if (revision.Value != ulong.MaxValue) revision.Value++;
+        Interlocked.Increment(ref _globalEpoch);
     }
 
     private sealed class Revision

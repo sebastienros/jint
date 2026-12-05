@@ -44,6 +44,87 @@ internal static class DomBindings
         InstallOn(engine, owningRealm, owningRealm.GlobalObject);
     }
 
+    private readonly record struct LazyGlobalEntry(Key Key, JsString Name, Func<DomRealm, JsValue> Factory);
+
+    private static readonly LazyGlobalEntry[] _lazyGlobals = BuildLazyGlobals();
+
+    private static LazyGlobalEntry[] BuildLazyGlobals()
+    {
+        var entries = new List<LazyGlobalEntry>(256);
+
+        foreach (var definition in Interfaces())
+        {
+            if (!definition.HasInterfaceObject)
+            {
+                continue;
+            }
+
+            var captured = definition;
+            Add(entries, definition.Name, r => r.InterfaceObjectOf(captured));
+        }
+
+        foreach (var name in Geometry.GeometryRealm.InterfaceNames)
+        {
+            var captured = name;
+            Add(entries, name, r => r.Geometry.InterfaceObject(captured));
+        }
+
+        AddGeometry(entries, Geometry.GeometryRealm.MatrixAlias);
+        AddGeometry(entries, Geometry.GeometryRealm.SvgMatrixAlias);
+        AddGeometry(entries, "SVGPoint");
+        AddGeometry(entries, "SVGRect");
+
+        foreach (var name in Svg.SvgRealm.InterfaceNames)
+        {
+            var captured = name;
+            Add(entries, name, r => r.Svg.InterfaceObject(captured));
+        }
+
+        foreach (var name in Canvas.CanvasRealm.InterfaceNames)
+        {
+            var captured = name;
+            Add(entries, name, r => r.Canvas.InterfaceObject(captured));
+        }
+
+        foreach (var name in Cookies.CookieRealm.InterfaceNames)
+        {
+            var captured = name;
+            Add(entries, name, r => r.Cookies.InterfaceObject(captured));
+        }
+
+        foreach (var name in Navigation.NavigationRealm.InterfaceNames)
+        {
+            var captured = name;
+            Add(entries, name, r => r.Navigation.InterfaceObject(captured));
+        }
+
+        foreach (var name in Fonts.FontRealm.InterfaceNames)
+        {
+            var captured = name;
+            Add(entries, name, r => r.Fonts.InterfaceObject(captured));
+        }
+
+        foreach (var name in Animations.AnimationRealm.InterfaceNames)
+        {
+            var captured = name;
+            Add(entries, name, r => r.Animations.InterfaceObject(captured));
+        }
+
+        foreach (var factory in DomConstructors.LegacyFactories)
+        {
+            var captured = factory;
+            Add(entries, factory.Name, r => captured.Create(r));
+        }
+
+        return entries.ToArray();
+
+        static void Add(List<LazyGlobalEntry> list, string name, Func<DomRealm, JsValue> factory)
+            => list.Add(new LazyGlobalEntry(name, WebApiRegistration.NameOf(name), factory));
+
+        static void AddGeometry(List<LazyGlobalEntry> list, string name)
+            => Add(list, name, r => r.Geometry.InterfaceObject(name));
+    }
+
     internal static void InstallOn(Engine engine, Realm owningRealm, ObjectInstance global)
     {
         if (engine is null)
@@ -53,115 +134,17 @@ internal static class DomBindings
 
         var realm = DomRealm.Of(engine, owningRealm);
 
-        foreach (var definition in Interfaces())
+        foreach (var entry in _lazyGlobals)
         {
-            if (!definition.HasInterfaceObject)
+            if (global.HasOwnProperty(entry.Name))
             {
                 continue;
             }
 
-            if (global.HasOwnProperty(WebApiRegistration.NameOf(definition.Name)))
-            {
-                continue;
-            }
-
-            var captured = definition;
             global.SetProperty(
-                definition.Name,
-                new LazyPropertyDescriptor<DomRealm>(realm, r => r.InterfaceObjectOf(captured), PropertyFlag.NonEnumerable));
+                entry.Key,
+                new LazyPropertyDescriptor<DomRealm>(realm, entry.Factory, PropertyFlag.NonEnumerable));
         }
-
-        foreach (var name in Geometry.GeometryRealm.InterfaceNames)
-        {
-            InstallGeometry(global, realm, name);
-        }
-
-        InstallGeometry(global, realm, Geometry.GeometryRealm.MatrixAlias);
-        InstallGeometry(global, realm, Geometry.GeometryRealm.SvgMatrixAlias);
-        InstallGeometry(global, realm, "SVGPoint");
-        InstallGeometry(global, realm, "SVGRect");
-
-        foreach (var name in Svg.SvgRealm.InterfaceNames)
-        {
-            if (!global.HasOwnProperty(WebApiRegistration.NameOf(name)))
-            {
-                global.SetProperty(name,
-                    new LazyPropertyDescriptor<DomRealm>(realm, r => r.Svg.InterfaceObject(name), PropertyFlag.NonEnumerable));
-            }
-        }
-
-        foreach (var name in Canvas.CanvasRealm.InterfaceNames)
-        {
-            if (!global.HasOwnProperty(WebApiRegistration.NameOf(name)))
-            {
-                global.SetProperty(name,
-                    new LazyPropertyDescriptor<DomRealm>(realm, r => r.Canvas.InterfaceObject(name), PropertyFlag.NonEnumerable));
-            }
-        }
-
-        foreach (var name in Cookies.CookieRealm.InterfaceNames)
-        {
-            if (!global.HasOwnProperty(WebApiRegistration.NameOf(name)))
-            {
-                global.SetProperty(name,
-                    new LazyPropertyDescriptor<DomRealm>(realm, r => r.Cookies.InterfaceObject(name), PropertyFlag.NonEnumerable));
-            }
-        }
-
-        foreach (var name in Navigation.NavigationRealm.InterfaceNames)
-        {
-            if (!global.HasOwnProperty(WebApiRegistration.NameOf(name)))
-            {
-                global.SetProperty(name,
-                    new LazyPropertyDescriptor<DomRealm>(realm, r => r.Navigation.InterfaceObject(name), PropertyFlag.NonEnumerable));
-            }
-        }
-
-        foreach (var name in Fonts.FontRealm.InterfaceNames)
-        {
-            if (!global.HasOwnProperty(WebApiRegistration.NameOf(name)))
-            {
-                global.SetProperty(
-                    name,
-                    new LazyPropertyDescriptor<DomRealm>(realm, r => r.Fonts.InterfaceObject(name), PropertyFlag.NonEnumerable));
-            }
-        }
-
-        foreach (var name in Animations.AnimationRealm.InterfaceNames)
-        {
-            if (!global.HasOwnProperty(WebApiRegistration.NameOf(name)))
-            {
-                global.SetProperty(
-                    name,
-                    new LazyPropertyDescriptor<DomRealm>(realm, r => r.Animations.InterfaceObject(name), PropertyFlag.NonEnumerable));
-            }
-        }
-
-        foreach (var factory in DomConstructors.LegacyFactories)
-        {
-            if (global.HasOwnProperty(WebApiRegistration.NameOf(factory.Name)))
-            {
-                continue;
-            }
-
-            var captured = factory;
-            global.SetProperty(
-                factory.Name,
-                new LazyPropertyDescriptor<DomRealm>(realm, r => captured.Create(r), PropertyFlag.NonEnumerable));
-        }
-    }
-
-    /// <summary>https://drafts.fxtf.org/geometry/ — the interface objects, built together on first read.</summary>
-    private static void InstallGeometry(ObjectInstance global, DomRealm realm, string name)
-    {
-        if (global.HasOwnProperty(WebApiRegistration.NameOf(name)))
-        {
-            return;
-        }
-
-        global.SetProperty(
-            name,
-            new LazyPropertyDescriptor<DomRealm>(realm, r => r.Geometry.InterfaceObject(name), PropertyFlag.NonEnumerable));
     }
 
     /// <summary>
@@ -205,7 +188,7 @@ internal static class DomBindings
             // One native Element CLR type serves every element interface. A CLR cast alone would
             // admit HTMLInputElement.value on a div; Web IDL's interface brand is immutable native state.
             if (target is HtmlParser.Node or HtmlParser.Attr && wrapper is DomNodeObject node &&
-                member.IndexOf('.') is var separator and >= 0 && !node.Implements(member[..separator]))
+                member.IndexOf('.') is var separator and >= 0 && !node.Implements(member.AsSpan(0, separator)))
             {
                 IllegalInvocation(thisObject, member);
             }

@@ -136,6 +136,27 @@ internal static partial class NativeCssStyleSheets
     internal static CssMutationStamp Stamp(Document document) =>
         Documents.TryGetValue(document, out var resources) ? new(resources.Version) : new(0);
 
+    /// <summary>Captures a direct handle to the document's stylesheet version cell so repeated stamp reads avoid ConditionalWeakTable lookups.</summary>
+    internal static StampReader OpenStamp(Document document) => StampReader.Open(document);
+
+    internal readonly struct StampReader
+    {
+        private readonly Document _document;
+        private readonly Resources? _resources;
+
+        private StampReader(Document document, Resources? resources)
+        {
+            _document = document;
+            _resources = resources;
+        }
+
+        internal static StampReader Open(Document document) =>
+            Documents.TryGetValue(document, out var resources) ? new(document, resources) : new(document, null);
+
+        internal CssMutationStamp Read() =>
+            _resources is not null ? new(_resources.Version) : Stamp(_document);
+    }
+
     internal static ReadOnlyCollection<NativeCssSheet> Get(Document document, CssValueWork work, bool includeShadow = false)
     {
         return Get(document, document, work, includeShadow);

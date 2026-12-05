@@ -117,16 +117,61 @@ public sealed partial class Page
         ArgumentNullException.ThrowIfNull(target);
         ObjectDisposedException.ThrowIf(_closed, this);
 
-        await SettleFrameAsync().ConfigureAwait(false);
-
-        // An attempt that dispatched nothing — no match, no box, another element on top — may be retried while
-        // the context's action timeout lasts; one that dispatched input is never repeated.
-        (bool Clicked, NavigationRequest? Navigation, bool Dispatched) captured = default;
-        await ActAsync(async () =>
+        // Fast path: check for pending animation frames and imminent timers in the same mailbox turn as
+        // the first click attempt. When nothing is pending (the common case), a click completes in one
+        // round trip instead of three.
+        var initial = await _loop.PostAsync(engine =>
         {
-            captured = await _loop.PostAsync(ClickOnce).ConfigureAwait(false);
-            return captured.Clicked || captured.Dispatched;
+            if (PageRuntime.Find(engine) is { } runtime)
+            {
+                if (runtime.AnimationFrames is { HasCallbacks: true } lane)
+                {
+                    return (Settle: 1, Frame: lane.FramesRun, Result: default((bool Clicked, NavigationRequest? Navigation, bool Dispatched)));
+                }
+
+                if (engine._webApi?.TimeUntilNextDueTimer() is { } due && due <= ImminentTimerWindow)
+                {
+                    return (Settle: 2, Frame: -1L, Result: default);
+                }
+            }
+
+            return (Settle: 0, Frame: -1L, Result: ClickOnce(engine));
         }).ConfigureAwait(false);
+
+        (bool Clicked, NavigationRequest? Navigation, bool Dispatched) captured;
+        if (initial.Settle != 0)
+        {
+            if (initial.Settle == 1)
+            {
+                await WaitForAsync(
+                    engine => PageRuntime.Find(engine)?.AnimationFrames.FramesRun ?? long.MaxValue,
+                    run => run > initial.Frame,
+                    FrameSettleTimeout).ConfigureAwait(false);
+            }
+
+            await SettleImminentTimersAsync().ConfigureAwait(false);
+
+            // An attempt that dispatched nothing — no match, no box, another element on top — may be retried while
+            // the context's action timeout lasts; one that dispatched input is never repeated.
+            captured = default;
+            await ActAsync(async () =>
+            {
+                captured = await _loop.PostAsync(ClickOnce).ConfigureAwait(false);
+                return captured.Clicked || captured.Dispatched;
+            }).ConfigureAwait(false);
+        }
+        else
+        {
+            captured = initial.Result;
+            if (!captured.Clicked && !captured.Dispatched)
+            {
+                await ActRetryAsync(async () =>
+                {
+                    captured = await _loop.PostAsync(ClickOnce).ConfigureAwait(false);
+                    return captured.Clicked || captured.Dispatched;
+                }).ConfigureAwait(false);
+            }
+        }
 
         if (captured.Navigation is { } navigation)
         {
@@ -142,9 +187,7 @@ public sealed partial class Page
                 return (false, null, false);
             }
 
-            runtime.Layout.ScrollIntoView(element, "nearest");
-
-            if (runtime.Layout.ClientBoxOf(element) is not { } box)
+            if (runtime.Layout.ScrollIntoView(element, "nearest") is not { } box)
             {
                 return (false, null, false);
             }
@@ -161,13 +204,16 @@ public sealed partial class Page
 
             try
             {
+                var beforeMove = runtime.Layout.CaptureBoxSnapshot();
                 InputDispatcher.DispatchMouse(runtime, new MouseInput(MouseInputKind.Moved, x, y, 0, 0, 0, EventModifiers.None, 0, 0));
 
                 // Moving the pointer moves :hover, and a rule keyed on it can show or hide content around the
                 // element - a toolbar revealed on hover above it - and move it. A user aims at where the element
                 // is once the pointer is over it, as Playwright re-checks its target before pressing, so the press
                 // goes to the element's box after the move, not before it.
-                if (runtime.Layout.ClientBoxOf(element) is { } moved && (moved.X != box.X || moved.Y != box.Y || moved.Width != box.Width || moved.Height != box.Height))
+                if (!runtime.Layout.IsBoxSnapshotCurrent(beforeMove)
+                    && runtime.Layout.ClientBoxOf(element) is { } moved
+                    && (moved.X != box.X || moved.Y != box.Y || moved.Width != box.Width || moved.Height != box.Height))
                 {
                     x = moved.X + (moved.Width / 2);
                     y = moved.Y + (moved.Height / 2);
@@ -268,9 +314,7 @@ public sealed partial class Page
                 return (Tapped: false, Navigation: (NavigationRequest?) null);
             }
 
-            runtime.Layout.ScrollIntoView(element, "nearest");
-
-            if (runtime.Layout.Current().ClientBoxOf(element) is not { } box)
+            if (runtime.Layout.ScrollIntoView(element, "nearest") is not { } box)
             {
                 return (false, null);
             }
@@ -369,7 +413,7 @@ public sealed partial class Page
                 return false;
             }
 
-            if (runtime.Layout.Current().ClientBoxOf(element) is not { } box)
+            if (runtime.Layout.ClientBoxOf(element) is not { } box)
             {
                 return false;
             }
@@ -1157,37 +1201,6 @@ public sealed partial class Page
     }
 
     /// <summary>
-    /// Lets a frame the page asked for run before a click lands: a component that renders in
-    /// <c>requestAnimationFrame</c> — Monaco lays its lines out there once it is created — is not clicked
-    /// half-drawn, which is what Playwright's wait for a box that is stable across frames gives a page too.
-    /// One frame, and only when a callback is waiting for one; a page that requests a frame from every frame
-    /// costs a click one frame, not a timeout.
-    /// </summary>
-    private async Task SettleFrameAsync()
-    {
-        long frame;
-        try
-        {
-            frame = await _loop.PostAsync(engine =>
-                PageRuntime.Find(engine)?.AnimationFrames is { HasCallbacks: true } lane ? lane.FramesRun : -1L).ConfigureAwait(false);
-        }
-        catch (ObjectDisposedException) when (_closed)
-        {
-            return;
-        }
-
-        if (frame >= 0)
-        {
-            await WaitForAsync(
-                engine => PageRuntime.Find(engine)?.AnimationFrames.FramesRun ?? long.MaxValue,
-                run => run > frame,
-                FrameSettleTimeout).ConfigureAwait(false);
-        }
-
-        await SettleImminentTimersAsync().ConfigureAwait(false);
-    }
-
-    /// <summary>
     /// Lets the timers due within a frame run before a click lands, as they do while Playwright waits for the
     /// target's box to be stable across two animation frames. Bootstrap ends a collapse's transition on a timer
     /// due 5 ms after it starts, even when the transition lasts nothing, and ignores a toggle until it has: a click
@@ -1257,6 +1270,11 @@ public sealed partial class Page
             return true;
         }
 
+        return await ActRetryAsync(attempt).ConfigureAwait(false);
+    }
+
+    private async Task<bool> ActRetryAsync(Func<Task<bool>> attempt)
+    {
         var timeout = Context.ActionTimeout;
         if (timeout <= TimeSpan.Zero)
         {

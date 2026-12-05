@@ -77,7 +77,7 @@ internal static class DomSelectors
     /// </remarks>
     internal static CompiledSelector Compile(DomRealm realm, string text)
     {
-        realm.Engine.Constraints.Check();
+        realm.NativeReadCheckpoint(1);
 
         var cache = realm.CompiledSelectors;
         if (cache is not null && cache.TryGetValue(text, out var cached))
@@ -90,7 +90,7 @@ internal static class DomSelectors
             // DOM §4.2.6 scope matching uses an empty namespace-prefix map. The compiler owns
             // forgiving lists, escapes and CSS Syntax's EOF recovery; no text rewriting is needed.
             var program = SelectorCompiler.Compile(text, null, realm.CancellationToken);
-            realm.Engine.Constraints.Check();
+            realm.NativeReadCheckpoint(1);
 
             if (text.Length > MaxCompiledSelectorLength)
             {
@@ -115,7 +115,7 @@ internal static class DomSelectors
     private static SelectorMatchWork Work(DomRealm realm, Node root)
     {
         BrowserSelectorControlFacts.PrepareControlFactsRead(realm, realm.NativeReadCheckpoint, realm.CancellationToken);
-        return new(root, realm.CancellationToken, realm.Engine.Constraints.Check);
+        return new(root, realm.CancellationToken, realm.NativeCheckpoint);
     }
 
     private static SelectorEnvironment Environment(DomRealm realm, Node root)
