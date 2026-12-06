@@ -277,4 +277,34 @@ public sealed class EventHandlerAttributeTests
             })()
             """)).Should().Be("false,true,window.ran = true");
     }
+
+    [Test]
+    public async Task CachedInlineEventHandlerAstsPreservePerElementFormScopeAcrossElementsAndPages()
+    {
+        const string markup =
+            """
+            <script>window.seen = [];</script>
+            <form name="alpha" data-tag="A">
+              <input id="first" name="fieldA" onclick="window.seen.push(this.id + ':' + name + ':' + elements.length)">
+            </form>
+            <form name="beta" data-tag="B">
+              <input id="second" name="fieldB" onclick="window.seen.push(this.id + ':' + name + ':' + elements.length)">
+              <input id="extra" name="fieldExtra">
+            </form>
+            """;
+
+        await using var browser = new Browser();
+        for (var iteration = 0; iteration < 2; iteration++)
+        {
+            var page = await browser.NewPageAsync();
+            await page.SetContentAsync(markup);
+            await page.EvaluateAsync("""
+                document.getElementById('first').dispatchEvent(new MouseEvent('click'));
+                document.getElementById('second').dispatchEvent(new MouseEvent('click'));
+                """);
+            (await page.EvaluateAsync<string>("window.seen.join('|')"))
+                .Should().Be("first:fieldA:1|second:fieldB:2");
+            await page.CloseAsync();
+        }
+    }
 }

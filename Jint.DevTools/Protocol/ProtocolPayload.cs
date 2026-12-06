@@ -310,7 +310,7 @@ internal static class ProtocolPayload
                 switch (prop.Name)
                 {
                     case "value":
-                        value = propVal;
+                        value = propVal.Clone();
                         break;
                     case "unserializableValue":
                         if (propVal.ValueKind == JsonValueKind.Null) break;

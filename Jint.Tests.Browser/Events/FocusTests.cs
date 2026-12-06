@@ -594,4 +594,52 @@ public sealed class FocusTests
         (await page.EvaluateAsync<string>("[document.getElementById('c').checked, document.activeElement.id, window.log.join('|')].join(',')"))
             .Should().Be("true,c,true:1");
     }
+
+    [Test]
+    public async Task SingleElementRenderAndInertChecksRejectHiddenAndInertTargetsAndAllowOffscreenClicks()
+    {
+        await using var browser = new Browser(new BrowserOptions { Viewport = new Viewport(800, 100) });
+        var page = await browser.NewPageAsync();
+        var spacer = string.Concat(Enumerable.Range(0, 20).Select(i => $"<div>row {i}</div>"));
+        await page.SetContentAsync(
+            $$"""
+            <style>.gone { display: none; }</style>
+            <input id="self-inert" inert>
+            <div inert><input id="ancestor-inert"></div>
+            <div id="shadow-host" inert></div>
+            <input id="self-hidden" class="gone">
+            <div class="gone"><input id="ancestor-hidden"></div>
+            {{spacer}}
+            <button id="offscreen" onclick="window.clicked = true">Hit me</button>
+            <script>
+              const shadow = document.getElementById('shadow-host').attachShadow({ mode: 'open' });
+              window.shadowInertInput = document.createElement('input');
+              shadow.appendChild(window.shadowInertInput);
+            </script>
+            """);
+
+        // None of the inert or unrendered controls may receive focus.
+        (await page.EvaluateAsync<string>("""
+            (() => {
+              const ids = ['self-inert', 'ancestor-inert', 'self-hidden', 'ancestor-hidden'];
+              for (const id of ids) {
+                document.getElementById(id).focus();
+                if (document.activeElement !== document.body) return 'focused:' + id;
+              }
+              window.shadowInertInput.focus();
+              if (document.activeElement !== document.body) return 'focused:shadow';
+              return 'none';
+            })()
+            """)).Should().Be("none");
+
+        // FillAsync returns false for hidden and inert inputs (never mutating their values);
+        // ClickAsync scrolls an offscreen button into view and clicks it.
+        (await page.FillAsync("#self-hidden", "nope")).Should().BeFalse();
+        (await page.FillAsync("#ancestor-inert", "nope")).Should().BeFalse();
+        (await page.EvaluateAsync<string>("document.getElementById('self-hidden').value + '|' + document.getElementById('ancestor-inert').value"))
+            .Should().Be("|");
+
+        (await page.ClickAsync("#offscreen")).Should().BeTrue();
+        (await page.EvaluateAsync<bool>("window.clicked === true && window.scrollY > 0")).Should().BeTrue();
+    }
 }

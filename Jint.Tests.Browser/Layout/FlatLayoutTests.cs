@@ -1035,6 +1035,82 @@ public class FlatLayoutTests
         page.Errors.Should().BeEmpty();
     }
 
+    [Test]
+    public async Task TargetedClientBoxMatchesFullLayoutAcrossNestedPositionedHiddenAndScrolledElements()
+    {
+        await using var browser = new global::Jint.Browser.Browser(new BrowserOptions { Viewport = new Viewport(800, 120) });
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync(
+            """
+            <style>
+              .hidden { display: none; }
+              .abs { position: absolute; top: 50px; left: 40px; width: 120px; height: 30px; }
+              .fix { position: fixed; top: 10px; left: 20px; width: 100px; height: 24px; }
+              .sized { width: 300px; height: 40px; }
+            </style>
+            <div id="top" class="sized">top</div>
+            <div class="hidden"><p id="inside-hidden">gone</p></div>
+            <div id="abs" class="abs">abs</div>
+            <div id="fix" class="fix">fix</div>
+            """ + Rows(20));
+
+        await page.EvaluateAsync("window.scrollTo(0, 80)");
+
+        await page.RunOnLoopAsync(engine =>
+        {
+            var runtime = PageRuntime.Find(engine)!;
+            var point = runtime.Layout.ReadPoint();
+            var viewport = runtime.Viewport;
+            var full = global::Jint.Browser.Layout.FlatLayout.Of(runtime.Document, runtime.Layout.Visibility,
+                viewport.Width, viewport.Height, runtime.Layout.ScrollY,
+                checkpoint: engine.Constraints.Check, token: runtime.Dom.CancellationToken);
+
+            var pending = new Stack<global::Jint.HtmlParser.Node>();
+            pending.Push(runtime.Document!);
+            while (pending.TryPop(out var node))
+            {
+                if (node is global::Jint.HtmlParser.Element element)
+                {
+                    point.ClientBoxOf(element).Should().Be(full.ClientBoxOf(element), element.GetAttribute("id") ?? element.LocalName);
+                }
+                for (var child = node.FirstChild; child is not null; child = child.NextSibling)
+                {
+                    pending.Push(child);
+                }
+            }
+            return 0;
+        });
+    }
+
+    [Test]
+    public async Task ScrollIntoViewHonorsDefaultFastPathAndDeclaredScrollMarginOrPadding()
+    {
+        await using var browser = new global::Jint.Browser.Browser(new BrowserOptions { Viewport = new Viewport(800, 100) });
+
+        // Fast path: no scroll-margin or scroll-padding declared anywhere in the document.
+        var plain = await browser.NewPageAsync();
+        await plain.SetContentAsync(Rows(30));
+        var plainScrollY = await plain.EvaluateAsync<double>("""
+            (() => {
+              document.getElementById('r15').scrollIntoView({ block: 'start' });
+              return window.scrollY;
+            })()
+            """);
+        plainScrollY.Should().BeGreaterThan(32);
+
+        // Declared scroll-margin-top and scroll-padding-top must shift the scroll target accordingly.
+        var padded = await browser.NewPageAsync();
+        await padded.SetContentAsync(
+            "<style>html { scroll-padding-top: 20px; } #r15 { scroll-margin-top: 12px; }</style>" + Rows(30));
+        var paddedScrollY = await padded.EvaluateAsync<double>("""
+            (() => {
+              document.getElementById('r15').scrollIntoView({ block: 'start' });
+              return window.scrollY;
+            })()
+            """);
+        paddedScrollY.Should().Be(plainScrollY - 32, "scroll-padding-top (20) + scroll-margin-top (12) reduce the target scrollY by 32px");
+    }
+
     /// <summary>The four numbers of a rectangle, as one string, which makes a failure readable.</summary>
     private static async Task<string> Rect(Page page, string expression)
         => await page.EvaluateAsync<string>(
