@@ -130,7 +130,7 @@ public sealed partial class Page : IAsyncDisposable
 
     private void InitializeLazyAboutBlank(Engine engine)
     {
-        LoadInto(engine, "about:blank", "", response: null, referrer: "", onPhase: null, NextLoaderId(), creator: null);
+        LoadInto(engine, "about:blank", "", response: null, referrer: "", onPhase: null, NextLoaderId(), creator: null, signalNavigation: false);
         RecordFirstHistoryEntry(engine);
     }
 
@@ -698,7 +698,8 @@ public sealed partial class Page : IAsyncDisposable
                 // wants, so the first document reuses it rather than replacing a realm nothing has run in.
                 await page._loop.PostAsync(engine => page.LoadInto(engine, "about:blank", "", response: null,
                     referrer: creator?.Referrer ?? "", onPhase: null, page.NextLoaderId(),
-                    creator: creator is null ? null : new DocumentCreationFacts(creator.Origin, creator.BaseUrl))).ConfigureAwait(false);
+                    creator: creator is null ? null : new DocumentCreationFacts(creator.Origin, creator.BaseUrl),
+                    signalNavigation: false)).ConfigureAwait(false);
                 await page._loop.PostAsync(page.RecordFirstHistoryEntry).ConfigureAwait(false);
             }
         }

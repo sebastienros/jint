@@ -40,6 +40,7 @@ internal sealed class DomRealm
     private ConditionalWeakTable<object, DomRealm>? _creationRealms;
     private ConditionalWeakTable<object, DomRealm>.CreateValueCallback? _creationRealmFactory;
     private ConditionalWeakTable<DomBrowsingContext, DomRealm>? _contexts;
+    private ConditionalWeakTable<Document, Views.CssCascade.Traversal>? _cssTraversals;
     private ConditionalWeakTable<Element, AriaElementReflection.Cache>? _ariaCaches;
     private ConditionalWeakTable<HtmlParser.Css.Model.CssLayerStatementRule, ObjectInstance>? _cssLayerNames;
     private Dictionary<string, JsString>? _htmlUppercasedTagNames;
@@ -47,10 +48,12 @@ internal sealed class DomRealm
     private DomHostHooks _hooks = DomHostHooks.Default;
     private int _maxNodes;
     private bool _scriptingEnabled = true;
+    private bool _canUseNodeHostSlots;
 
     private ConditionalWeakTable<object, ObjectInstance> Wrappers => _principal._wrappers ??= new();
     private ConditionalWeakTable<object, DomRealm> CreationRealms => _principal._creationRealms ??= new();
     private ConditionalWeakTable<DomBrowsingContext, DomRealm> Contexts => _principal._contexts ??= new();
+    internal ConditionalWeakTable<Document, Views.CssCascade.Traversal> CssTraversals => _principal._cssTraversals ??= new();
     private ConditionalWeakTable<object, DomRealm>.CreateValueCallback CreationRealmFactory => _creationRealmFactory ??= EstablishCreationRealm;
 
     private DomRealm(Engine engine, Realm? realm = null, DomRealm? principal = null)
@@ -77,6 +80,19 @@ internal sealed class DomRealm
         _wrappers?.Clear();
         _creationRealms?.Clear();
         _contexts?.Clear();
+        _cssTraversals?.Clear();
+        if (Document is { } document)
+        {
+            if (ReferenceEquals(document._browserCreationRealm, this))
+            {
+                document._browserCreationRealm = null;
+            }
+            if (document._browserWrapper is DomNodeObject wrapper && ReferenceEquals(wrapper.DomRealm._principal, _principal))
+            {
+                document._browserWrapper = null;
+            }
+            document._browserCssTraversal = null;
+        }
         Document = null;
         Engine._browserDomRealm = null;
         Engine._browserPageRuntime = null;
@@ -84,6 +100,14 @@ internal sealed class DomRealm
 
     /// <summary>The engine every object in this realm belongs to.</summary>
     internal Engine Engine { get; }
+
+    /// <summary>
+    /// Whether this engine exclusively owns its native DOM nodes (true for <see cref="Page"/> runtimes, false
+    /// for standalone <see cref="DomBindings"/> where a host may retain a <see cref="Document"/> past engine
+    /// disposal). When false, node-to-wrapper/realm associations stay in <see cref="ConditionalWeakTable{TKey,TValue}"/>s
+    /// owned by this realm so a retained native node can never keep a disposed engine alive.
+    /// </summary>
+    internal bool CanUseNodeHostSlots { get => _principal._canUseNodeHostSlots; set => _principal._canUseNodeHostSlots = value; }
 
     /// <summary>Brackets a Browser-owned native mutation, including reentrant script and failures.</summary>
     internal Layout.PageLayout.MutationScope MutateLayout()
@@ -355,7 +379,7 @@ internal sealed class DomRealm
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool TryGetNodeCreationRealm(Node node, out DomRealm? realm)
     {
-        if (node._browserCreationRealm is DomRealm cached && ReferenceEquals(cached._principal, _principal))
+        if (_principal._canUseNodeHostSlots && node._browserCreationRealm is DomRealm cached && ReferenceEquals(cached._principal, _principal))
         {
             realm = cached;
             return true;
@@ -370,15 +394,18 @@ internal sealed class DomRealm
 
     private DomRealm RecordNodeCreationRealm(Node node, DomRealm target)
     {
-        if (node._browserCreationRealm is DomRealm existing && ReferenceEquals(existing._principal, _principal))
+        if (_principal._canUseNodeHostSlots)
         {
-            return existing;
-        }
-        if (node._browserCreationRealm is null)
-        {
-            target.EstablishCreationRealm(node);
-            node._browserCreationRealm = target;
-            return target;
+            if (node._browserCreationRealm is DomRealm existing && ReferenceEquals(existing._principal, _principal))
+            {
+                return existing;
+            }
+            if (node._browserCreationRealm is null)
+            {
+                target.EstablishCreationRealm(node);
+                node._browserCreationRealm = target;
+                return target;
+            }
         }
         return CreationRealms.GetValue(node, target.CreationRealmFactory);
     }
@@ -601,7 +628,7 @@ internal sealed class DomRealm
 
         if (value is Node fastNode)
         {
-            if (fastNode._browserWrapper is DomNodeObject fastCached && ReferenceEquals(fastCached.DomRealm._principal, _principal))
+            if (_principal._canUseNodeHostSlots && fastNode._browserWrapper is DomNodeObject fastCached && ReferenceEquals(fastCached.DomRealm._principal, _principal))
             {
                 return fastCached;
             }
@@ -796,7 +823,7 @@ internal sealed class DomRealm
     /// <summary>Projects a node, giving back the one wrapper it has for the life of this engine.</summary>
     internal DomNodeObject WrapNode(Node node)
     {
-        if (node._browserWrapper is DomNodeObject fastCached && ReferenceEquals(fastCached.DomRealm._principal, _principal))
+        if (_principal._canUseNodeHostSlots && node._browserWrapper is DomNodeObject fastCached && ReferenceEquals(fastCached.DomRealm._principal, _principal))
         {
             return fastCached;
         }
@@ -938,7 +965,7 @@ internal sealed class DomRealm
     private ObjectInstance Cache(object key, ObjectInstance wrapper)
     {
         ObjectInstance cached;
-        if (key is Node node && wrapper is DomNodeObject nodeWrapper && node._browserWrapper is null)
+        if (_principal._canUseNodeHostSlots && key is Node node && wrapper is DomNodeObject nodeWrapper && node._browserWrapper is null)
         {
             node._browserWrapper = nodeWrapper;
             cached = nodeWrapper;

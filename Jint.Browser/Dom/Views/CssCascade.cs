@@ -38,11 +38,29 @@ internal static class CssCascade
                 BrowserSelectorControlFacts.PrepareControlFactsRead(realm, realm.NativeReadCheckpoint, realm.CancellationToken);
             // Coverage observes matched rules when a view is created; a reused view would skip it.
             // Only this document's coverage needs a fresh view, not a window on another page.
-            if (!CssRuleUsage.IsTrackingDocument(document) && document._browserCssTraversal is Traversal cached && cached.IsReusable(realm))
-                return cached;
+            var canUseDocumentSlot = realm is null || realm.CanUseNodeHostSlots;
+            if (!CssRuleUsage.IsTrackingDocument(document))
+            {
+                if (canUseDocumentSlot)
+                {
+                    if (document._browserCssTraversal is Traversal cached && cached.IsReusable(realm))
+                        return cached;
+                }
+                else if (realm!.CssTraversals.TryGetValue(document, out var cached) && cached.IsReusable(realm))
+                {
+                    return cached;
+                }
+            }
             var created = For(document)!;
             created._realm = realm;
-            document._browserCssTraversal = created;
+            if (canUseDocumentSlot)
+            {
+                document._browserCssTraversal = created;
+            }
+            else
+            {
+                realm!.CssTraversals.AddOrUpdate(document, created);
+            }
             return created;
         }
 

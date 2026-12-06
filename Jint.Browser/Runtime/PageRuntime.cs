@@ -58,6 +58,7 @@ internal sealed class PageRuntime
         Emulation = emulation;
         Media = emulation.MediaEnvironment;
         Dom = DomRealm.Of(engine);
+        Dom.CanUseNodeHostSlots = true;
         Budget = PageBudget.For(engine, options);
         AnimationFrames = new AnimationFrameLane(this);
         DocumentUrl = documentUrl;

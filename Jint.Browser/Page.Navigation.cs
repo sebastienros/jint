@@ -1110,7 +1110,8 @@ public sealed partial class Page
         string loaderId,
         string contentType = Dom.DomContentType.Html,
         DocumentCreationFacts? creator = null,
-        FetchResourceTiming? resourceTiming = null)
+        FetchResourceTiming? resourceTiming = null,
+        bool signalNavigation = true)
     {
         // The previous document goes first, and the page describes nothing until the new one exists. The
         // engine that document belonged to has already been replaced, so nothing can reach it; and a parse
@@ -1152,7 +1153,11 @@ public sealed partial class Page
             // line after it — the wait would answer for the wrong navigation and the page would still be showing
             // the previous document. Waking here means every waiter is woken before any caller can arm one.
             // What a woken waiter then posts queues behind this request, so it still observes the parsed document.
-            SignalNavigation();
+            // Initial about:blank materialization (eager or lazy) is not a navigation and must not wake waiters.
+            if (signalNavigation)
+            {
+                SignalNavigation();
+            }
 
             var load = PageDocument.Load(runtime, markup, url, contentType, phase =>
             {

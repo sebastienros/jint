@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 using Jint.Browser;
 using Jint.Runtime;
@@ -121,21 +122,84 @@ public sealed class PageStackTests
     }
 
     [Test]
-    public async Task SequentialPagesReleaseTheirThreads()
+    public async Task SequentialPagesReuseBoundedPooledThreads()
     {
         await using var browser = new Browser();
+        var observedThreadIds = new HashSet<int>();
         for (var iteration = 0; iteration < 32; iteration++)
         {
             var page = await browser.NewPageAsync();
-            var thread = await page.RunOnLoopAsync(_ => Thread.CurrentThread);
+            var threadId = await page.RunOnLoopAsync(_ => Environment.CurrentManagedThreadId);
+            observedThreadIds.Add(threadId);
             (await page.EvaluateAsync<int>("1 + 1")).Should().Be(2);
 
             await page.CloseAsync();
-
-            // Close signals from the thread's finally; join also waits for the native thread to exit.
-            thread.Join(TimeSpan.FromSeconds(10)).Should().BeTrue();
-            thread.IsAlive.Should().BeFalse();
             browser.Contexts.SelectMany(context => context.Pages).Should().BeEmpty();
+        }
+
+        // Sequential pages reuse pooled 8 MiB workers rather than spawning a fresh OS thread per page.
+        observedThreadIds.Count.Should().BeLessThan(32);
+    }
+
+    [Test]
+    public async Task PooledPageThreadsIsolateCultureAndAsyncLocalState()
+    {
+        var ambient = new AsyncLocal<string?>();
+        var originalCallerCulture = CultureInfo.CurrentCulture;
+        var originalCallerUICulture = CultureInfo.CurrentUICulture;
+
+        try
+        {
+            ambient.Value = "caller-ambient";
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fr-FR");
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("fr-FR");
+
+            await using var browser = new Browser();
+
+            // Page 1: must not inherit caller's AsyncLocal, and mutates thread-ambient state on its loop.
+            var first = await browser.NewPageAsync();
+            var (firstThreadId, firstAmbientBefore, mutatedCulture, mutatedUICulture) = await first.RunOnLoopAsync(_ =>
+            {
+                var before = ambient.Value;
+                var targetCulture = Thread.CurrentThread.CurrentCulture.Name == "de-DE" ? "es-ES" : "de-DE";
+                var targetUICulture = Thread.CurrentThread.CurrentUICulture.Name == "ja-JP" ? "ko-KR" : "ja-JP";
+                ambient.Value = "page-1-leaked";
+                Thread.CurrentThread.CurrentCulture = CultureInfo.GetCultureInfo(targetCulture);
+                Thread.CurrentThread.CurrentUICulture = CultureInfo.GetCultureInfo(targetUICulture);
+                return (Environment.CurrentManagedThreadId, before, targetCulture, targetUICulture);
+            });
+            firstAmbientBefore.Should().BeNull();
+            await first.CloseAsync();
+
+            // Page 2: must observe clean ambient state even when reusing the exact same pooled thread.
+            var reusedSameThread = false;
+            for (var attempt = 0; attempt < 8; attempt++)
+            {
+                var next = await browser.NewPageAsync();
+                var (threadId, ambientAfter, cultureName, uiCultureName) = await next.RunOnLoopAsync(_ => (
+                    Environment.CurrentManagedThreadId,
+                    ambient.Value,
+                    Thread.CurrentThread.CurrentCulture.Name,
+                    Thread.CurrentThread.CurrentUICulture.Name));
+                await next.CloseAsync();
+
+                ambientAfter.Should().BeNull();
+                cultureName.Should().NotBe(mutatedCulture);
+                uiCultureName.Should().NotBe(mutatedUICulture);
+                if (threadId == firstThreadId)
+                {
+                    reusedSameThread = true;
+                    break;
+                }
+            }
+
+            reusedSameThread.Should().BeTrue("sequential pages should reuse the parked pooled worker");
+        }
+        finally
+        {
+            ambient.Value = null;
+            CultureInfo.CurrentCulture = originalCallerCulture;
+            CultureInfo.CurrentUICulture = originalCallerUICulture;
         }
     }
 

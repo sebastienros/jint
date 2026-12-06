@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Threading.Channels;
 using Jint.Runtime;
 
@@ -792,7 +793,10 @@ internal sealed class PageLoop : IDisposable
             }
 
             var created = new PooledWorker(work);
-            created.Thread.Start();
+            using (ExecutionContext.SuppressFlow())
+            {
+                created.Thread.Start();
+            }
             return created.Thread;
         }
 
@@ -834,13 +838,47 @@ internal sealed class PageLoop : IDisposable
 
             private void RunLoop()
             {
+                // Started under ExecutionContext.SuppressFlow(), so the initial context carries no
+                // caller AsyncLocal values. Running each page inside this clean snapshot (and resetting
+                // cultures explicitly in finally) ensures no page can leak ExecutionContext or culture
+                // state into the next page that reuses this worker.
+                var cleanContext = ExecutionContext.Capture();
+                var initialCulture = Thread.CurrentThread.CurrentCulture;
+                var initialUICulture = Thread.CurrentThread.CurrentUICulture;
                 try
                 {
                     while (true)
                     {
                         var work = Volatile.Read(ref _work);
                         Volatile.Write(ref _work, null);
-                        work?.Invoke();
+                        if (work is not null)
+                        {
+                            try
+                            {
+                                if (cleanContext is not null)
+                                {
+                                    ExecutionContext.Run(cleanContext, static state => ((Action) state!).Invoke(), work);
+                                }
+                                else
+                                {
+                                    work();
+                                }
+                            }
+                            finally
+                            {
+                                var targetCulture = CultureInfo.DefaultThreadCurrentCulture ?? initialCulture;
+                                if (!ReferenceEquals(Thread.CurrentThread.CurrentCulture, targetCulture))
+                                {
+                                    Thread.CurrentThread.CurrentCulture = targetCulture;
+                                }
+
+                                var targetUICulture = CultureInfo.DefaultThreadCurrentUICulture ?? initialUICulture;
+                                if (!ReferenceEquals(Thread.CurrentThread.CurrentUICulture, targetUICulture))
+                                {
+                                    Thread.CurrentThread.CurrentUICulture = targetUICulture;
+                                }
+                            }
+                        }
 
                         if (Interlocked.Increment(ref _idleCount) > MaxIdleWorkers)
                         {

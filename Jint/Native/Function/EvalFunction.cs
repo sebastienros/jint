@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Threading;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
@@ -66,16 +67,20 @@ public sealed class EvalFunction : Function
     {
         private const int MaxEntries = 128;
         private const long MaxCachedCharacters = 512 * 1024;
-        private const int GlobalProbationCapacity = 16;
+        private const int GlobalProbationCapacity = 64;
 
         private static readonly Lock _gate = new();
-        private static readonly Dictionary<SharedKey, LinkedListNode<Entry>> _entries = new();
-        private static readonly LinkedList<Entry> _recency = new();
-        private static readonly SharedKey[] _probation = new SharedKey[GlobalProbationCapacity];
-        private static int _probationIndex;
+        private static readonly ConcurrentDictionary<SharedKey, SharedEntry> _entries = new();
+        private static readonly Queue<SharedKey> _evictionQueue = new();
+        private static readonly int[] _probationHashes = new int[GlobalProbationCapacity];
+        private static int _count;
         private static long _characters;
 
-        private readonly record struct Entry(SharedKey Key, SharedParsedEval Value);
+        private sealed class SharedEntry(SharedParsedEval value)
+        {
+            public readonly SharedParsedEval Value = value;
+            public bool RecentlyUsed;
+        }
 
         public static bool TryGet(
             in SharedKey key,
@@ -83,19 +88,19 @@ public sealed class EvalFunction : Function
             in ParsingConstraints parsingConstraints,
             out SharedParsedEval? parsed)
         {
-            lock (_gate)
+            if (Volatile.Read(ref _count) != 0 && _entries.TryGetValue(key, out var entry))
             {
-                if (_entries.TryGetValue(key, out var node))
+                var candidate = entry.Value;
+                if ((ReferenceEquals(candidate.ParserOptions, parserOptions) || candidate.ParserOptions.Equals(parserOptions))
+                    && candidate.ParsingConstraints.Equals(parsingConstraints))
                 {
-                    var candidate = node.Value.Value;
-                    if ((ReferenceEquals(candidate.ParserOptions, parserOptions) || candidate.ParserOptions.Equals(parserOptions))
-                        && candidate.ParsingConstraints.Equals(parsingConstraints))
+                    if (!Volatile.Read(ref entry.RecentlyUsed))
                     {
-                        _recency.Remove(node);
-                        _recency.AddFirst(node);
-                        parsed = candidate;
-                        return true;
+                        Volatile.Write(ref entry.RecentlyUsed, true);
                     }
+
+                    parsed = candidate;
+                    return true;
                 }
             }
 
@@ -105,20 +110,22 @@ public sealed class EvalFunction : Function
 
         public static bool ObserveProbation(in SharedKey key)
         {
-            lock (_gate)
+            // Lock-free direct-mapped hash table so distinct one-shot eval sources never contend
+            // on a global lock and never root transient source strings in probation.
+            var hash = key.GetHashCode();
+            if (hash == 0)
             {
-                for (var i = 0; i < _probation.Length; i++)
-                {
-                    if (_probation[i].Equals(key))
-                    {
-                        return true;
-                    }
-                }
-
-                _probation[_probationIndex] = key;
-                _probationIndex = (_probationIndex + 1) & (GlobalProbationCapacity - 1);
-                return false;
+                hash = 1;
             }
+
+            var slot = hash & (GlobalProbationCapacity - 1);
+            if (Volatile.Read(ref _probationHashes[slot]) == hash)
+            {
+                return true;
+            }
+
+            Volatile.Write(ref _probationHashes[slot], hash);
+            return false;
         }
 
         public static void Put(in SharedKey key, SharedParsedEval value)
@@ -131,23 +138,37 @@ public sealed class EvalFunction : Function
 
             lock (_gate)
             {
-                if (_entries.TryGetValue(key, out var existing))
+                if (_entries.ContainsKey(key))
                 {
-                    _recency.Remove(existing);
-                    _characters -= existing.Value.Key.Source.Length;
-                    _entries.Remove(key);
+                    _entries[key] = new SharedEntry(value);
+                    return;
                 }
 
-                while ((_entries.Count >= MaxEntries || _characters + length > MaxCachedCharacters) && _recency.Last is { } oldest)
+                while ((_entries.Count >= MaxEntries || _characters + length > MaxCachedCharacters) && _evictionQueue.Count > 0)
                 {
-                    _recency.RemoveLast();
-                    _entries.Remove(oldest.Value.Key);
-                    _characters -= oldest.Value.Key.Source.Length;
+                    var candidateKey = _evictionQueue.Dequeue();
+                    if (!_entries.TryGetValue(candidateKey, out var candidateEntry))
+                    {
+                        continue;
+                    }
+
+                    if (Volatile.Read(ref candidateEntry.RecentlyUsed))
+                    {
+                        Volatile.Write(ref candidateEntry.RecentlyUsed, false);
+                        _evictionQueue.Enqueue(candidateKey);
+                        continue;
+                    }
+
+                    if (_entries.TryRemove(candidateKey, out _))
+                    {
+                        _characters -= candidateKey.Source.Length;
+                    }
                 }
 
-                var node = _recency.AddFirst(new Entry(key, value));
-                _entries.Add(key, node);
+                _entries[key] = new SharedEntry(value);
+                _evictionQueue.Enqueue(key);
                 _characters += length;
+                Volatile.Write(ref _count, _entries.Count);
             }
         }
     }
