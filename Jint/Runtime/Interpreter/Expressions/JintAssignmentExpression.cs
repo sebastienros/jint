@@ -17,6 +17,7 @@ internal sealed class JintAssignmentExpression : JintExpression
 
     private readonly JintExpression _right;
     private readonly Operator _operator;
+    private readonly bool _canUseGlobalCompoundLane;
 
     // A primitive literal right-hand side runs no code, evaluated or converted, so a binding that owned its string
     // before it still does after it. Not a regex literal: that is an object, and converting it runs its toString.
@@ -50,6 +51,9 @@ internal sealed class JintAssignmentExpression : JintExpression
 
         _right = Build(expression.Right);
         _operator = expression.Operator;
+        _canUseGlobalCompoundLane = _leftIdentifier is not null
+            && !_leftIdentifier.HasEvalOrArguments
+            && _operator is not (Operator.NullishCoalescingAssignment or Operator.LogicalAndAssignment or Operator.LogicalOrAssignment);
         _rightIsLiteral = expression.Right is Literal
         {
             Kind: TokenKind.StringLiteral or TokenKind.NumericLiteral or TokenKind.BooleanLiteral or TokenKind.NullLiteral or TokenKind.BigIntLiteral
@@ -89,6 +93,15 @@ internal sealed class JintAssignmentExpression : JintExpression
             && (outcome = TryCompoundSlotValue(context, slotEnvironment, fastSlotIndex, out result)) != CompoundOutcome.Declined)
         {
             return outcome == CompoundOutcome.DoneOwned ? HandOut(result) : result;
+        }
+
+        if (_canUseGlobalCompoundLane
+            && _leftIdentifier!._cachedGlobalEnv is not null
+            && engine.ExecutionContext.Suspendable is null
+            && !context.OperatorOverloadingAllowed
+            && TryCompoundGlobal(context, out var globalResult))
+        {
+            return globalResult;
         }
 
         if (_operator == Operator.AdditionAssignment && _leftIdentifier is not null)
@@ -175,7 +188,69 @@ internal sealed class JintAssignmentExpression : JintExpression
         var lref = engine._referencePool.Rent(record, identifier.Value, strict, thisValue: null);
         engine.PutValue(lref, result);
         engine._referencePool.Return(lref);
+
+        if (record is GlobalEnvironment globalEnv)
+        {
+            _leftIdentifier.TryRememberGlobalBinding(globalEnv);
+        }
+
         return result;
+    }
+
+    /// <summary>
+    /// Cached global-binding compound assignment lane (<c>g += rhs</c>, <c>g -= rhs</c>, etc.):
+    /// reads the cached plain data descriptor directly, evaluates the right-hand side once, computes
+    /// the compound result, and stores through <see cref="CachedGlobalWrite"/> so any mutation the
+    /// right-hand side made to the global falls back to <c>GlobalEnvironment.SetMutableBinding</c>.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool TryCompoundGlobal(EvaluationContext context, out JsValue result)
+    {
+        var engine = context.Engine;
+        ref readonly var executionContext = ref engine.ExecutionContext;
+        var env = executionContext.LexicalEnvironment;
+        var strict = executionContext.Strict;
+        var left = _leftIdentifier!;
+
+        var descriptor = left.TryGetValidatedGlobalDescriptor(engine, env);
+        if (descriptor is null || !descriptor.Writable)
+        {
+            result = null!;
+            return false;
+        }
+
+        var write = new CachedGlobalWrite(left._cachedGlobalEnv!, descriptor);
+        var originalLeftValue = descriptor._value!;
+        var rval = _right.GetValue(context);
+
+        JsValue newVal;
+        if (originalLeftValue.IsNumber() && rval.IsNumber())
+        {
+            var lnum = ((JsNumber) originalLeftValue)._value;
+            var rnum = ((JsNumber) rval)._value;
+            newVal = _operator switch
+            {
+                Operator.AdditionAssignment => JsNumber.Create(lnum + rnum),
+                Operator.SubtractionAssignment => JsNumber.Create(lnum - rnum),
+                Operator.MultiplicationAssignment => JsNumber.Create(lnum * rnum),
+                Operator.DivisionAssignment => JsNumber.Create(lnum / rnum),
+                Operator.BitwiseAndAssignment => JsNumber.Create(TypeConverter.ToInt32(lnum) & TypeConverter.ToInt32(rnum)),
+                Operator.BitwiseOrAssignment => JsNumber.Create(TypeConverter.ToInt32(lnum) | TypeConverter.ToInt32(rnum)),
+                Operator.BitwiseXorAssignment => JsNumber.Create(TypeConverter.ToInt32(lnum) ^ TypeConverter.ToInt32(rnum)),
+                Operator.LeftShiftAssignment => JsNumber.Create(TypeConverter.ToInt32(lnum) << (int) (TypeConverter.ToUint32(rnum) & 0x1F)),
+                Operator.RightShiftAssignment => JsNumber.Create(TypeConverter.ToInt32(lnum) >> (int) (TypeConverter.ToUint32(rnum) & 0x1F)),
+                Operator.UnsignedRightShiftAssignment => JsNumber.Create(TypeConverter.ToUint32(lnum) >> (int) (TypeConverter.ToUint32(rnum) & 0x1F)),
+                _ => ComputeCompound(context, originalLeftValue, rval)
+            };
+        }
+        else
+        {
+            newVal = ComputeCompound(context, originalLeftValue, rval);
+        }
+
+        write.Complete(left.Identifier, newVal, strict);
+        result = newVal;
+        return true;
     }
 
     /// <summary>
@@ -331,6 +406,11 @@ internal sealed class JintAssignmentExpression : JintExpression
         }
 
         engine.PutValue(lref, newLeftValue!);
+
+        if (_canUseGlobalCompoundLane && lref.Base is GlobalEnvironment resolvedGlobalEnv)
+        {
+            _leftIdentifier!.TryRememberGlobalBinding(resolvedGlobalEnv);
+        }
 
         engine._referencePool.Return(lref);
         suspendable?.Data.Clear(this);
@@ -537,6 +617,11 @@ internal sealed class JintAssignmentExpression : JintExpression
         context.PrepareFor(_expression);
 
         if (!TryCompoundUnboxed(context)
+            && !(_canUseGlobalCompoundLane
+                && _leftIdentifier!._cachedGlobalEnv is not null
+                && context.Engine.ExecutionContext.Suspendable is null
+                && !context.OperatorOverloadingAllowed
+                && TryCompoundGlobal(context, out _))
             && (_operator != Operator.AdditionAssignment || _leftIdentifier is null || TryAppendToIdentifier(context) is null))
         {
             // straight to the materialized path — TryCompoundUnboxed already ran the same
