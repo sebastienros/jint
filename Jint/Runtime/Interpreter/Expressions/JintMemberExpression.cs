@@ -651,6 +651,27 @@ internal sealed class JintMemberExpression : JintExpression
                 return arrayLikeValue;
             }
 
+            // Fast path for computed string-key reads on plain/shaped JS objects (`table[c]`, `dict[key]`):
+            // avoids renting a Reference, CompleteReadFromReference, and Engine.GetValue.
+            if (baseValue.IsObject()
+                && property is JsString keyString
+                && baseValue.AsObjectNoTypeCheck().TryGetComputedStringPropertyFast(keyString) is { } fastObjValue)
+            {
+                return fastObjValue;
+            }
+
+            // Fast path for in-range string character indexing (`str[i]`): avoids Reference rent/return.
+            if (baseValue is JsString fastStr
+                && property is JsNumber strIndexNumber
+                && strIndexNumber.IsInteger())
+            {
+                var strIndex = strIndexNumber.AsInteger();
+                if ((uint) strIndex < (uint) fastStr.Length)
+                {
+                    return JsString.Create(fastStr[strIndex]);
+                }
+            }
+
             var rentedReference = engine._referencePool.Rent(baseValue, property, engine.ExecutionContext.Strict, thisValue: null);
             return CompleteReadFromReference(context, engine, rentedReference);
         }
