@@ -8,35 +8,50 @@ public class DefaultTimeSystem : ITimeSystem
 {
     private static readonly string[] _defaultFormats = ["yyyy-MM-dd", "yyyy-MM", "yyyy"];
 
-    private static readonly string[] _secondaryFormats =
+    // Secondary formats partitioned by leading shape so inputs that cannot match a bucket
+    // (e.g. "January 1 2001 00:00:00 +0000") skip TryParseExact instead of failing 27 format
+    // comparisons in order. Order within each bucket preserves the original precedence.
+    private static readonly string[] _hyphenSecondaryFormats =
     [
         "yyyy-MM-ddTHH:mm:ss.FFF",
         "yyyy-MM-ddTHH:mm:ss",
         "yyyy-MM-ddTHH:mm",
-
-        // Formats used in DatePrototype toString methods
-        "ddd MMM dd yyyy HH:mm:ss 'GMT'K",
-        "ddd MMM dd yyyy",
-        "HH:mm:ss 'GMT'K",
-
-        // standard formats
         "yyyy-M-dTH:m:s.FFFK",
-        "yyyy/M/dTH:m:s.FFFK",
         "yyyy-M-dTH:m:sK",
-        "yyyy/M/dTH:m:sK",
         "yyyy-M-dTH:mK",
-        "yyyy/M/dTH:mK",
         "yyyy-M-d H:m:s.FFFK",
-        "yyyy/M/d H:m:s.FFFK",
         "yyyy-M-d H:m:sK",
-        "yyyy/M/d H:m:sK",
         "yyyy-M-d H:mK",
-        "yyyy/M/d H:mK",
         "yyyy-M-dK",
-        "yyyy/M/dK",
         "yyyy-MK",
-        "yyyy/MK",
-        "yyyyK",
+        "yyyyK"
+    ];
+
+    private static readonly string[] _slashSecondaryFormats =
+    [
+        "yyyy/M/dTH:m:s.FFFK",
+        "yyyy/M/dTH:m:sK",
+        "yyyy/M/dTH:mK",
+        "yyyy/M/d H:m:s.FFFK",
+        "yyyy/M/d H:m:sK",
+        "yyyy/M/d H:mK",
+        "yyyy/M/dK",
+        "yyyy/MK"
+    ];
+
+    private static readonly string[] _yearOffsetSecondaryFormats = ["yyyyK"];
+
+    private static readonly string[] _clockSecondaryFormats = ["HH:mm:ss 'GMT'K"];
+
+    // Formats used in DatePrototype toString methods (InvariantCulture ddd is always 3 ASCII letters).
+    private static readonly string[] _weekdaySecondaryFormats =
+    [
+        "ddd MMM dd yyyy HH:mm:ss 'GMT'K",
+        "ddd MMM dd yyyy"
+    ];
+
+    private static readonly string[] _timeOnlySecondaryFormats =
+    [
         "THH:mm:ss.FFFK",
         "THH:mm:ssK",
         "THH:mmK",
@@ -189,36 +204,56 @@ public class DefaultTimeSystem : ITimeSystem
         }
 
         date = date.Trim();
-
-        if (!DateTime.TryParseExact(date, _defaultFormats, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var result))
+        if (date.Length == 0)
         {
-            if (!DateTime.TryParseExact(date, _secondaryFormats, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out result))
-            {
-                if (!DateTime.TryParse(date, _parsingCulture, DateTimeStyles.AdjustToUniversal, out result))
-                {
-                    if (!DateTime.TryParse(date, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out result))
-                    {
-                        // fall back to trying with MimeKit
-                        if (DateUtils.TryParse(date, out var mimeKitResult))
-                        {
-                            // Ticks again, and floored the way Math.Floor on the double used to be: the
-                            // same lossy conversion reached this branch too, so "Sat, 15 Jun 5627
-                            // 12:30:13 PST" — a named zone, which only MimeKit parses — came back a
-                            // millisecond early. Floor and truncation differ only below the epoch, and
-                            // only for a sub-millisecond remainder MimeKit cannot produce, but keeping
-                            // the rounding direction means the fix moves nothing but the precision.
-                            var elapsedTicks = mimeKitResult.UtcTicks - DateConstructor.Epoch.Ticks;
-                            epochMilliseconds = elapsedTicks / TimeSpan.TicksPerMillisecond;
-                            if (elapsedTicks < 0 && epochMilliseconds * TimeSpan.TicksPerMillisecond != elapsedTicks)
-                            {
-                                epochMilliseconds--;
-                            }
+            return false;
+        }
 
-                            return true;
+        if (TryParseAsciiFast(date, out var fastUtcMs, out var fastIsLocal))
+        {
+            if (fastIsLocal)
+            {
+                DatePresentation localPres = fastUtcMs;
+                var offset = GetUtcOffset(localPres.Value).TotalMilliseconds;
+                var estimatedUtc = (localPres - offset).Value;
+                var refinedOffset = GetUtcOffset(estimatedUtc).TotalMilliseconds;
+                localPres -= refinedOffset;
+                epochMilliseconds = localPres.Value;
+            }
+            else
+            {
+                epochMilliseconds = fastUtcMs;
+            }
+
+            return true;
+        }
+
+        if (!TryParseExactFast(date, out var result))
+        {
+            if (!DateTime.TryParse(date, _parsingCulture, DateTimeStyles.AdjustToUniversal, out result))
+            {
+                if (!DateTime.TryParse(date, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out result))
+                {
+                    // fall back to trying with MimeKit
+                    if (DateUtils.TryParse(date, out var mimeKitResult))
+                    {
+                        // Ticks again, and floored the way Math.Floor on the double used to be: the
+                        // same lossy conversion reached this branch too, so "Sat, 15 Jun 5627
+                        // 12:30:13 PST" — a named zone, which only MimeKit parses — came back a
+                        // millisecond early. Floor and truncation differ only below the epoch, and
+                        // only for a sub-millisecond remainder MimeKit cannot produce, but keeping
+                        // the rounding direction means the fix moves nothing but the precision.
+                        var elapsedTicks = mimeKitResult.UtcTicks - DateConstructor.Epoch.Ticks;
+                        epochMilliseconds = elapsedTicks / TimeSpan.TicksPerMillisecond;
+                        if (elapsedTicks < 0 && epochMilliseconds * TimeSpan.TicksPerMillisecond != elapsedTicks)
+                        {
+                            epochMilliseconds--;
                         }
 
-                        return false;
+                        return true;
                     }
+
+                    return false;
                 }
             }
         }
@@ -252,6 +287,435 @@ public class DefaultTimeSystem : ITimeSystem
 
         epochMilliseconds = datePresentation.Value;
         return true;
+    }
+
+    private static bool TryParseExactFast(string date, out DateTime result)
+    {
+        var first = date[0];
+        var len = date.Length;
+
+        if ((uint) (first - '0') <= 9)
+        {
+            if ((len == 4 || ((len == 7 || len == 10) && date[4] == '-'))
+                && DateTime.TryParseExact(date, _defaultFormats, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out result))
+            {
+                return true;
+            }
+
+            if (len >= 5)
+            {
+                var sep = date[4];
+                string[]? bucket = sep switch
+                {
+                    '-' => _hyphenSecondaryFormats,
+                    '/' => _slashSecondaryFormats,
+                    'Z' or 'z' or '+' => _yearOffsetSecondaryFormats,
+                    _ => date[2] == ':' ? _clockSecondaryFormats : null
+                };
+
+                if (bucket is not null
+                    && DateTime.TryParseExact(date, bucket, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out result))
+                {
+                    return true;
+                }
+            }
+        }
+        else if (first is 'T' or 't' && len >= 3 && (uint) (date[1] - '0') <= 9)
+        {
+            if (DateTime.TryParseExact(date, _timeOnlySecondaryFormats, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out result))
+            {
+                return true;
+            }
+        }
+        else if (len >= 15 && date[3] == ' '
+            && DateTime.TryParseExact(date, _weekdaySecondaryFormats, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out result))
+        {
+            return true;
+        }
+
+        result = default;
+        return false;
+    }
+
+    /// <summary>
+    /// Fast zero-allocation parser for the two most common ASCII date string shapes:
+    /// ISO-8601 (<c>YYYY-MM-DD</c>, <c>YYYY-MM-DDTHH:mm[:ss[.fff]][Z|±HH:MM]</c>) and
+    /// English month-first strings (<c>Month D[,] YYYY [HH:mm[:ss[.fff]] [Z|GMT|UTC|±HHMM|±HH:MM]]</c>).
+    /// Anything outside these exact shapes returns <c>false</c> and falls through to .NET's parser.
+    /// </summary>
+    private static bool TryParseAsciiFast(string date, out long epochMilliseconds, out bool isLocal)
+    {
+        epochMilliseconds = 0;
+        isLocal = false;
+
+        var span = date.AsSpan();
+        var first = span[0];
+
+        if ((uint) (first - '0') <= 9)
+        {
+            return TryParseIso8601Fast(span, out epochMilliseconds, out isLocal);
+        }
+
+        if ((uint) ((first | 0x20) - 'a') <= ('z' - 'a'))
+        {
+            return TryParseMonthFirstFast(span, out epochMilliseconds, out isLocal);
+        }
+
+        return false;
+    }
+
+    private static bool TryParseIso8601Fast(ReadOnlySpan<char> s, out long epochMilliseconds, out bool isLocal)
+    {
+        epochMilliseconds = 0;
+        isLocal = false;
+
+        // Minimum: "YYYY-MM-DD" (10 chars)
+        if (s.Length < 10 || s[4] != '-' || s[7] != '-')
+        {
+            return false;
+        }
+
+        if (!TryReadDigits(s, 0, 4, out var year)
+            || !TryReadDigits(s, 5, 2, out var month)
+            || !TryReadDigits(s, 8, 2, out var day)
+            || year < 1
+            || (uint) (month - 1) >= 12
+            || (uint) (day - 1) >= (uint) DateTime.DaysInMonth(year, month))
+        {
+            return false;
+        }
+
+        if (s.Length == 10)
+        {
+            // Date-only ISO-8601 forms are UTC per https://tc39.es/ecma262/#sec-date-time-string-format
+            epochMilliseconds = ComputeEpochMs(year, month, day, 0, 0, 0, 0);
+            return true;
+        }
+
+        if (s[10] != 'T')
+        {
+            return false;
+        }
+
+        var pos = 11;
+        if (!TryReadTimeAndOffset(s, ref pos, allowSpaceBeforeOffset: false, requireColonInOffset: true, out var hour, out var minute, out var second, out var millisecond, out var offsetMinutes, out var hasOffset)
+            || pos != s.Length)
+        {
+            return false;
+        }
+
+        var ms = ComputeEpochMs(year, month, day, hour, minute, second, millisecond);
+        if (hasOffset)
+        {
+            epochMilliseconds = ms - offsetMinutes * 60_000L;
+            return true;
+        }
+
+        epochMilliseconds = ms;
+        isLocal = true;
+        return true;
+    }
+
+    private static bool TryParseMonthFirstFast(ReadOnlySpan<char> s, out long epochMilliseconds, out bool isLocal)
+    {
+        epochMilliseconds = 0;
+        isLocal = false;
+
+        // Read ASCII word for English month name (e.g. "January", "Jan", "December", "Dec")
+        var pos = 0;
+        while (pos < s.Length && (uint) ((s[pos] | 0x20) - 'a') <= ('z' - 'a'))
+        {
+            pos++;
+        }
+
+        if (pos < 3 || pos > 9 || pos >= s.Length || s[pos] != ' ')
+        {
+            return false;
+        }
+
+        var month = MatchEnglishMonth(s.Slice(0, pos));
+        if (month == 0)
+        {
+            return false;
+        }
+
+        while (pos < s.Length && s[pos] == ' ')
+        {
+            pos++;
+        }
+
+        // Day: 1-2 digits
+        if (!TryReadVariableDigits(s, ref pos, 1, 2, out var day))
+        {
+            return false;
+        }
+
+        if (pos < s.Length && s[pos] == ',')
+        {
+            pos++;
+        }
+
+        if (pos >= s.Length || s[pos] != ' ')
+        {
+            return false;
+        }
+
+        while (pos < s.Length && s[pos] == ' ')
+        {
+            pos++;
+        }
+
+        // Year: 4 digits (leave 2-digit or out-of-range years to .NET's parser)
+        if (!TryReadVariableDigits(s, ref pos, 4, 4, out var year)
+            || year < 1
+            || (uint) (day - 1) >= (uint) DateTime.DaysInMonth(year, month))
+        {
+            return false;
+        }
+
+        var hour = 0;
+        var minute = 0;
+        var second = 0;
+        var millisecond = 0;
+        var offsetMinutes = 0;
+        var hasOffset = false;
+
+        if (pos < s.Length)
+        {
+            if (s[pos] != ' ')
+            {
+                return false;
+            }
+
+            while (pos < s.Length && s[pos] == ' ')
+            {
+                pos++;
+            }
+
+            if (!TryReadTimeAndOffset(s, ref pos, allowSpaceBeforeOffset: true, requireColonInOffset: false, out hour, out minute, out second, out millisecond, out offsetMinutes, out hasOffset))
+            {
+                return false;
+            }
+
+            if (pos != s.Length)
+            {
+                return false;
+            }
+        }
+
+        var ms = ComputeEpochMs(year, month, day, hour, minute, second, millisecond);
+        if (hasOffset)
+        {
+            epochMilliseconds = ms - offsetMinutes * 60_000L;
+            return true;
+        }
+
+        epochMilliseconds = ms;
+        isLocal = true;
+        return true;
+    }
+
+    private static bool TryReadTimeAndOffset(
+        ReadOnlySpan<char> s,
+        ref int pos,
+        bool allowSpaceBeforeOffset,
+        bool requireColonInOffset,
+        out int hour,
+        out int minute,
+        out int second,
+        out int millisecond,
+        out int offsetMinutes,
+        out bool hasOffset)
+    {
+        hour = 0;
+        minute = 0;
+        second = 0;
+        millisecond = 0;
+        offsetMinutes = 0;
+        hasOffset = false;
+
+        // HH:mm[:ss[.fff]]
+        if (pos + 5 > s.Length
+            || s[pos + 2] != ':'
+            || !TryReadDigits(s, pos, 2, out hour)
+            || !TryReadDigits(s, pos + 3, 2, out minute)
+            || (uint) hour >= 24
+            || (uint) minute >= 60)
+        {
+            return false;
+        }
+
+        pos += 5;
+
+        if (pos < s.Length && s[pos] == ':')
+        {
+            pos++;
+            if (pos + 2 > s.Length || !TryReadDigits(s, pos, 2, out second) || (uint) second >= 60)
+            {
+                return false;
+            }
+
+            pos += 2;
+
+            if (pos < s.Length && s[pos] == '.')
+            {
+                pos++;
+                var fracStart = pos;
+                var frac = 0;
+                var digits = 0;
+                while (pos < s.Length && (uint) (s[pos] - '0') <= 9)
+                {
+                    if (digits < 3)
+                    {
+                        frac = frac * 10 + (s[pos] - '0');
+                    }
+                    digits++;
+                    pos++;
+                }
+
+                if (pos == fracStart || digits > 3)
+                {
+                    // Defer >3 fractional digits to .NET for exact truncation/rounding parity
+                    return false;
+                }
+
+                millisecond = digits switch
+                {
+                    1 => frac * 100,
+                    2 => frac * 10,
+                    _ => frac
+                };
+            }
+        }
+
+        if (allowSpaceBeforeOffset)
+        {
+            while (pos < s.Length && s[pos] == ' ')
+            {
+                pos++;
+            }
+        }
+
+        if (pos == s.Length)
+        {
+            return true;
+        }
+
+        var c = s[pos];
+        if (c is 'Z' or 'z')
+        {
+            pos++;
+            hasOffset = true;
+            return true;
+        }
+
+        if (c is '+' or '-')
+        {
+            var sign = c == '-' ? -1 : 1;
+            pos++;
+            if (pos + 2 > s.Length || !TryReadDigits(s, pos, 2, out var offH) || (uint) offH >= 24)
+            {
+                return false;
+            }
+
+            pos += 2;
+            if (pos < s.Length && s[pos] == ':')
+            {
+                pos++;
+            }
+            else if (requireColonInOffset)
+            {
+                return false;
+            }
+
+            if (pos + 2 > s.Length || !TryReadDigits(s, pos, 2, out var offM) || (uint) offM >= 60)
+            {
+                return false;
+            }
+
+            pos += 2;
+            offsetMinutes = sign * (offH * 60 + offM);
+            hasOffset = true;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static int MatchEnglishMonth(ReadOnlySpan<char> word)
+    {
+        // Fast switch on length + ASCII case-insensitive comparison
+        if (word.Length == 3)
+        {
+            if (word.Equals("Jan".AsSpan(), StringComparison.OrdinalIgnoreCase)) return 1;
+            if (word.Equals("Feb".AsSpan(), StringComparison.OrdinalIgnoreCase)) return 2;
+            if (word.Equals("Mar".AsSpan(), StringComparison.OrdinalIgnoreCase)) return 3;
+            if (word.Equals("Apr".AsSpan(), StringComparison.OrdinalIgnoreCase)) return 4;
+            if (word.Equals("May".AsSpan(), StringComparison.OrdinalIgnoreCase)) return 5;
+            if (word.Equals("Jun".AsSpan(), StringComparison.OrdinalIgnoreCase)) return 6;
+            if (word.Equals("Jul".AsSpan(), StringComparison.OrdinalIgnoreCase)) return 7;
+            if (word.Equals("Aug".AsSpan(), StringComparison.OrdinalIgnoreCase)) return 8;
+            if (word.Equals("Sep".AsSpan(), StringComparison.OrdinalIgnoreCase)) return 9;
+            if (word.Equals("Oct".AsSpan(), StringComparison.OrdinalIgnoreCase)) return 10;
+            if (word.Equals("Nov".AsSpan(), StringComparison.OrdinalIgnoreCase)) return 11;
+            if (word.Equals("Dec".AsSpan(), StringComparison.OrdinalIgnoreCase)) return 12;
+            return 0;
+        }
+
+        if (word.Equals("January".AsSpan(), StringComparison.OrdinalIgnoreCase)) return 1;
+        if (word.Equals("February".AsSpan(), StringComparison.OrdinalIgnoreCase)) return 2;
+        if (word.Equals("March".AsSpan(), StringComparison.OrdinalIgnoreCase)) return 3;
+        if (word.Equals("April".AsSpan(), StringComparison.OrdinalIgnoreCase)) return 4;
+        if (word.Equals("June".AsSpan(), StringComparison.OrdinalIgnoreCase)) return 6;
+        if (word.Equals("July".AsSpan(), StringComparison.OrdinalIgnoreCase)) return 7;
+        if (word.Equals("August".AsSpan(), StringComparison.OrdinalIgnoreCase)) return 8;
+        if (word.Equals("September".AsSpan(), StringComparison.OrdinalIgnoreCase)) return 9;
+        if (word.Equals("October".AsSpan(), StringComparison.OrdinalIgnoreCase)) return 10;
+        if (word.Equals("November".AsSpan(), StringComparison.OrdinalIgnoreCase)) return 11;
+        if (word.Equals("December".AsSpan(), StringComparison.OrdinalIgnoreCase)) return 12;
+        return 0;
+    }
+
+    private static bool TryReadDigits(ReadOnlySpan<char> s, int start, int count, out int value)
+    {
+        value = 0;
+        for (var i = 0; i < count; i++)
+        {
+            var d = (uint) (s[start + i] - '0');
+            if (d > 9)
+            {
+                return false;
+            }
+
+            value = value * 10 + (int) d;
+        }
+
+        return true;
+    }
+
+    private static bool TryReadVariableDigits(ReadOnlySpan<char> s, ref int pos, int minDigits, int maxDigits, out int value)
+    {
+        value = 0;
+        var count = 0;
+        while (pos < s.Length && (uint) (s[pos] - '0') <= 9)
+        {
+            if (count == maxDigits)
+            {
+                return false;
+            }
+
+            value = value * 10 + (s[pos] - '0');
+            count++;
+            pos++;
+        }
+
+        return count >= minDigits;
+    }
+
+    private static long ComputeEpochMs(int year, int month, int day, int hour, int minute, int second, int millisecond)
+    {
+        var dt = new DateTime(year, month, day, hour, minute, second, millisecond, DateTimeKind.Utc);
+        return (dt.Ticks - DateConstructor.Epoch.Ticks) / TimeSpan.TicksPerMillisecond;
     }
 
     public virtual TimeSpan GetUtcOffset(long epochMilliseconds)
