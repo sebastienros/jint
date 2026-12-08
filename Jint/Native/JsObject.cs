@@ -44,6 +44,52 @@ public sealed partial class JsObject : ObjectInstance
         get => _shape!;
     }
 
+    /// <summary>
+    /// Non-virtual extensibility check for sealed <see cref="JsObject"/>, which never overrides
+    /// <see cref="ObjectInstance.IsExtensible"/>.
+    /// </summary>
+    internal bool IsOrdinaryExtensible
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _extensible;
+    }
+
+    /// <summary>
+    /// Applies a pre-validated shape-add transition (from <see cref="Jint.Runtime.Interpreter.Expressions.JintMemberExpression"/>'s
+    /// transition inline cache): writes <paramref name="value"/> into <paramref name="slot"/> and
+    /// advances <c>_shape</c> to <paramref name="targetShape"/> without consulting <c>Shape._transitions</c>.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void ApplyCachedShapeAdd(Shape targetShape, int slot, JsValue value)
+    {
+        if (slot < InlineCapacity)
+        {
+            _inline[slot] = value;
+        }
+        else
+        {
+            WriteOverflowWithGrow(slot - InlineCapacity, value);
+        }
+
+        _shape = targetShape;
+        unchecked { _propertiesVersion++; }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void WriteOverflowWithGrow(int overflowIndex, JsValue value)
+    {
+        if (_overflow is null)
+        {
+            _overflow = new JsValue[4];
+        }
+        else if (overflowIndex >= _overflow.Length)
+        {
+            System.Array.Resize(ref _overflow, _overflow.Length * 2);
+        }
+
+        WriteOverflowUnchecked(_overflow, overflowIndex, value);
+    }
+
     // plain objects have no exotic own keys; shape/dictionary state answers exactly
     internal override bool HasNoEnumerableOwnStringKeys() => HasNoEnumerableOwnStringKeysCore();
 

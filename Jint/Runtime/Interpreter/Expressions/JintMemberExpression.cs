@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using Jint.Native;
 using Jint.Native.Array;
+using Jint.Native.Function;
 using Jint.Native.Object;
 using Jint.Runtime.Descriptors;
 using Jint.Runtime.Environments;
@@ -46,6 +47,22 @@ internal sealed class JintMemberExpression : JintExpression
     // hits across *all* objects of the same layout, not just the previously-seen instance.
     private Shape? _cachedShape;
     private int _cachedShapeSlot;
+
+    // Shape-add transition inline cache for constructor-style property initialization (`this.x = v` on
+    // a ShapeBuilding JsObject where `x` is not yet an own property). Lazily allocated only on sites
+    // that actually add properties to ShapeBuilding objects so read-only member nodes stay compact.
+    private ShapeAddCache? _shapeAddCache;
+
+    private sealed class ShapeAddCache
+    {
+        public Shape FromShape = null!;
+        public Shape ToShape = null!;
+        public int Slot;
+        public ObjectInstance? Proto0;
+        public uint Proto0Version;
+        public ObjectInstance? Proto1;
+        public uint Proto1Version;
+    }
 
     // Prototype-member inline cache: resolves `obj.member` where `member` lives anywhere on obj's prototype
     // chain (arr.push, date.getTime, and — since the chain form below — a getter or method a
@@ -1405,27 +1422,37 @@ internal sealed class JintMemberExpression : JintExpression
             {
                 // Shape-keyed write: shape-mode properties are always writable data, so a slot match is
                 // an in-place store with no descriptor, no hash, no version bump. An absent own property
-                // falls through to PutValue (add / inherited-setter / CreateDataProperty semantics).
+                // on a ShapeBuilding object uses the cached shape-add transition when the prototype chain
+                // is proved free of setters/non-writable properties, otherwise falls through to PutValue.
                 var shapeObj = Unsafe.As<JsObject>(baseObject);
                 var shape = shapeObj.ShapeOf;
-                int slot;
                 if (ReferenceEquals(shape, _cachedShape))
                 {
-                    slot = _cachedShapeSlot;
+                    shapeObj.SetSlot(_cachedShapeSlot, rval);
+                    result = rval;
+                    return true;
                 }
-                else if (shape.TryGetSlot(determinedProperty.ToString(), out slot))
+
+                var addCache = _shapeAddCache;
+                if (addCache is not null
+                    && ReferenceEquals(shape, addCache.FromShape)
+                    && TryApplyCachedShapeAdd(addCache, shapeObj, rval))
+                {
+                    result = rval;
+                    return true;
+                }
+
+                if (shape.TryGetSlot(determinedProperty.ToString(), out var slot))
                 {
                     _cachedShape = shape;
                     _cachedShapeSlot = slot;
-                }
-                else
-                {
-                    slot = -1;
+                    shapeObj.SetSlot(slot, rval);
+                    result = rval;
+                    return true;
                 }
 
-                if (slot >= 0)
+                if (TryPopulateAndApplyShapeAdd(shapeObj, shape, determinedProperty, rval))
                 {
-                    shapeObj.SetSlot(slot, rval);
                     result = rval;
                     return true;
                 }
@@ -1534,5 +1561,109 @@ internal sealed class JintMemberExpression : JintExpression
         engine._referencePool.Return(reference);
         result = rval;
         return true;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryApplyCachedShapeAdd(ShapeAddCache cache, JsObject shapeObj, JsValue value)
+    {
+        if ((shapeObj._type & InternalTypes.ShapeBuilding) == InternalTypes.Empty
+            || !shapeObj.IsOrdinaryExtensible)
+        {
+            return false;
+        }
+
+        var proto0 = cache.Proto0;
+        if (!ReferenceEquals(shapeObj._prototype, proto0))
+        {
+            return false;
+        }
+
+        if (proto0 is not null)
+        {
+            if (proto0._propertiesVersion != cache.Proto0Version)
+            {
+                return false;
+            }
+
+            var proto1 = cache.Proto1;
+            if (!ReferenceEquals(proto0._prototype, proto1))
+            {
+                return false;
+            }
+
+            if (proto1 is not null && (proto1._propertiesVersion != cache.Proto1Version || proto1._prototype is not null))
+            {
+                return false;
+            }
+        }
+
+        shapeObj.ApplyCachedShapeAdd(cache.ToShape, cache.Slot, value);
+        return true;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool TryPopulateAndApplyShapeAdd(JsObject shapeObj, Shape fromShape, JsString determinedProperty, JsValue value)
+    {
+        if ((shapeObj._type & InternalTypes.ShapeBuilding) == InternalTypes.Empty
+            || !shapeObj.IsOrdinaryExtensible)
+        {
+            return false;
+        }
+
+        var keyName = determinedProperty.ToString();
+        if (Shape.IsIntegerIndexLikeKey(keyName))
+        {
+            return false;
+        }
+
+        var proto0 = shapeObj._prototype;
+        ObjectInstance? proto1 = null;
+        uint proto0Version = 0;
+        uint proto1Version = 0;
+
+        if (proto0 is not null)
+        {
+            if (!CanCacheShapeAddPrototypeLink(proto0, determinedProperty))
+            {
+                return false;
+            }
+
+            proto0Version = proto0._propertiesVersion;
+            proto1 = proto0._prototype;
+            if (proto1 is not null)
+            {
+                if (!CanCacheShapeAddPrototypeLink(proto1, determinedProperty)
+                    || proto1._prototype is not null)
+                {
+                    return false;
+                }
+
+                proto1Version = proto1._propertiesVersion;
+            }
+        }
+
+        Key key = keyName;
+        if (!shapeObj.TryShapeAdd(in key, value))
+        {
+            return false;
+        }
+
+        var cache = _shapeAddCache ??= new ShapeAddCache();
+        cache.FromShape = fromShape;
+        cache.ToShape = shapeObj.ShapeOf;
+        cache.Slot = fromShape.SlotCount;
+        cache.Proto0 = proto0;
+        cache.Proto0Version = proto0Version;
+        cache.Proto1 = proto1;
+        cache.Proto1Version = proto1Version;
+        return true;
+    }
+
+    private static bool CanCacheShapeAddPrototypeLink(ObjectInstance link, JsString property)
+    {
+        return (link is JsObject or Prototype || Function.IsDefaultPrototypeObject(link))
+               && (link._type & (InternalTypes.ExoticGet | InternalTypes.OwnValueHook)) == InternalTypes.Empty
+               && ObjectInstance.VersionWitnessesOwnProperty(link, property)
+               && ReferenceEquals(link.GetOwnProperty(property), PropertyDescriptor.Undefined);
     }
 }
