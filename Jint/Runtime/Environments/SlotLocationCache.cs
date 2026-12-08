@@ -169,13 +169,30 @@ internal struct SlotLocationCache
         out int slotIndex)
     {
         var cached = _cachedSlotEnv;
-        if (cached is not null
-            && ReferenceEquals(cached._engine, engine)
-            && CanReachAtOuterHop(engine, env, cached, name.Key, ref _chainMemo))
+        if (cached is not null && ReferenceEquals(cached._engine, engine))
         {
-            slotEnv = cached;
-            slotIndex = _cachedSlotIndex;
-            return true;
+            // Fresh or recursive activation of the same function/loop at hop 0: env is a
+            // different DeclarativeEnvironment sharing the exact same _slotNames array as
+            // cached, so env itself owns the binding at _cachedSlotIndex directly (no
+            // intermediate sits between hop 0 and the reader, and _slotNames maps indices
+            // 1-to-1 to names). Re-pin _cachedSlotEnv so the rest of this activation stays
+            // on TryResolve's inline hop-0 identity lane.
+            if (env is DeclarativeEnvironment denv
+                && denv._slotNames is { } envSlotNames
+                && ReferenceEquals(envSlotNames, cached._slotNames))
+            {
+                _cachedSlotEnv = denv;
+                slotEnv = denv;
+                slotIndex = _cachedSlotIndex;
+                return true;
+            }
+
+            if (CanReachAtOuterHop(engine, env, cached, name.Key, ref _chainMemo))
+            {
+                slotEnv = cached;
+                slotIndex = _cachedSlotIndex;
+                return true;
+            }
         }
 
         // The cached location is not reachable from this chain. Handler trees are shared
