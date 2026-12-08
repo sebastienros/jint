@@ -60,32 +60,35 @@ internal sealed class JintIdentifierExpression : JintExpression
     private const int MaxSlotCacheChainDepth = 4;
 
     /// <summary>
-    /// Memo of a successful nested-scope global walk: from the pinned start environment,
-    /// following the pinned intermediate links, the walk reached the cached GlobalEnvironment
-    /// with no intermediate owning the name. Chain-LINK identity is required, not just the
-    /// start: pooled loop environments are re-attached under different outers across entries,
-    /// so the same start instance can sit on a different chain. Post-creation binding injection
-    /// into a pinned intermediate (sloppy direct eval hoisting, AnnexB function copies) is the
-    /// one mutation identity cannot see — covered by <see cref="Engine._envBindingInjectionEpoch"/>.
-    /// Instances are immutable and published through a single reference field so cross-engine
-    /// shared handler trees observe consistent snapshots; a mismatch falls through to the walk
-    /// and re-publishes (never a permanent decline).
+    /// Memo of a successful nested-scope global walk: from the start environment, following the
+    /// intermediate links, the walk reached the cached GlobalEnvironment with no intermediate
+    /// owning the name. When every intermediate has a <see cref="ScopePath.LayoutToken"/>
+    /// (<see cref="IsLayout"/> is true), the memo stores layout tokens instead of environment
+    /// identities so fresh and recursive activations of the same function hit without re-walking
+    /// or allocating a replacement memo. Otherwise it pins each link by environment identity.
+    /// Post-creation binding injection into any intermediate (sloppy direct eval hoisting, Annex B
+    /// function copies) bumps <see cref="Engine._envBindingInjectionEpoch"/> and marks
+    /// <see cref="DeclarativeEnvironment._hasInjectedBindings"/> (clearing its layout token).
+    /// Instances are immutable and published through a single reference field; a mismatch falls
+    /// through to the walk and re-publishes (never a permanent decline).
     /// </summary>
     private sealed class NestedChainMemo
     {
-        internal readonly Environment Start;
-        internal readonly Environment? Next1;
-        internal readonly Environment? Next2;
-        internal readonly Environment? Next3;
+        internal readonly object Start;
+        internal readonly object? Next1;
+        internal readonly object? Next2;
+        internal readonly object? Next3;
         internal readonly int InjectionEpoch;
+        internal readonly bool IsLayout;
 
-        internal NestedChainMemo(Environment start, Environment? next1, Environment? next2, Environment? next3, int injectionEpoch)
+        internal NestedChainMemo(object start, object? next1, object? next2, object? next3, int injectionEpoch, bool isLayout)
         {
             Start = start;
             Next1 = next1;
             Next2 = next2;
             Next3 = next3;
             InjectionEpoch = injectionEpoch;
+            IsLayout = isLayout;
         }
     }
 
@@ -435,34 +438,78 @@ internal sealed class JintIdentifierExpression : JintExpression
             return null;
         }
 
-        // Chain-shape memo: when the exact pinned chain (every link by identity) still connects
-        // the current env to the global env and no binding has been injected into a pre-existing
-        // environment since (epoch), the per-hop shadow probes of the walk below are provably
-        // still false — the name sets of pinned envs are otherwise immutable.
+        // Chain-shape memo: validates either by per-link layout token (IsLayout == true, so fresh
+        // and recursive activations hit without walking or allocating) or by per-link environment
+        // identity (for chains crossing a dictionary-backed block environment that has no token).
         var memo = _nestedChainMemo;
-        if (memo is not null
-            && ReferenceEquals(env, memo.Start)
-            && engine._envBindingInjectionEpoch == memo.InjectionEpoch)
+        if (memo is not null && engine._envBindingInjectionEpoch == memo.InjectionEpoch)
         {
-            var next = env._outerEnv;
-            if (memo.Next1 is null
-                ? ReferenceEquals(next, cachedGlobalEnv)
-                : ReferenceEquals(next, memo.Next1)
-                  && (memo.Next2 is null
-                      ? ReferenceEquals(memo.Next1._outerEnv, cachedGlobalEnv)
-                      : ReferenceEquals(memo.Next1._outerEnv, memo.Next2)
-                        && (memo.Next3 is null
-                            ? ReferenceEquals(memo.Next2._outerEnv, cachedGlobalEnv)
-                            : ReferenceEquals(memo.Next2._outerEnv, memo.Next3)
-                              && ReferenceEquals(memo.Next3._outerEnv, cachedGlobalEnv))))
+            if (memo.IsLayout)
             {
-                return _cachedGlobalDescriptor;
+                if (ReferenceEquals(ScopePath.LayoutToken(env), memo.Start))
+                {
+                    var next = env._outerEnv;
+                    if (memo.Next1 is null)
+                    {
+                        if (ReferenceEquals(next, cachedGlobalEnv))
+                        {
+                            return _cachedGlobalDescriptor;
+                        }
+                    }
+                    else if (next is not null && ReferenceEquals(ScopePath.LayoutToken(next), memo.Next1))
+                    {
+                        next = next._outerEnv;
+                        if (memo.Next2 is null)
+                        {
+                            if (ReferenceEquals(next, cachedGlobalEnv))
+                            {
+                                return _cachedGlobalDescriptor;
+                            }
+                        }
+                        else if (next is not null && ReferenceEquals(ScopePath.LayoutToken(next), memo.Next2))
+                        {
+                            next = next._outerEnv;
+                            if (memo.Next3 is null)
+                            {
+                                if (ReferenceEquals(next, cachedGlobalEnv))
+                                {
+                                    return _cachedGlobalDescriptor;
+                                }
+                            }
+                            else if (next is not null
+                                     && ReferenceEquals(ScopePath.LayoutToken(next), memo.Next3)
+                                     && ReferenceEquals(next._outerEnv, cachedGlobalEnv))
+                            {
+                                return _cachedGlobalDescriptor;
+                            }
+                        }
+                    }
+                }
+            }
+            else if (ReferenceEquals(env, memo.Start))
+            {
+                var next = env._outerEnv;
+                if (memo.Next1 is null
+                    ? ReferenceEquals(next, cachedGlobalEnv)
+                    : ReferenceEquals(next, memo.Next1)
+                      && (memo.Next2 is null
+                          ? ReferenceEquals(next!._outerEnv, cachedGlobalEnv)
+                          : ReferenceEquals(next!._outerEnv, memo.Next2)
+                            && (memo.Next3 is null
+                                ? ReferenceEquals(next._outerEnv!._outerEnv, cachedGlobalEnv)
+                                : ReferenceEquals(next._outerEnv!._outerEnv, memo.Next3)
+                                  && ReferenceEquals(next._outerEnv._outerEnv!._outerEnv, cachedGlobalEnv))))
+                {
+                    return _cachedGlobalDescriptor;
+                }
             }
         }
 
         var key = _identifier.Key;
         var search = env;
         Environment? next1 = null, next2 = null, next3 = null;
+        object? tok0 = null, tok1 = null, tok2 = null, tok3 = null;
+        var allHaveTokens = true;
         for (var hops = 0; hops < MaxSlotCacheChainDepth; hops++)
         {
             if (search is ObjectEnvironment)
@@ -475,6 +522,25 @@ internal sealed class JintIdentifierExpression : JintExpression
                 return null;
             }
 
+            if (allHaveTokens)
+            {
+                var tok = ScopePath.LayoutToken(search);
+                if (tok is null)
+                {
+                    allHaveTokens = false;
+                }
+                else
+                {
+                    switch (hops)
+                    {
+                        case 0: tok0 = tok; break;
+                        case 1: tok1 = tok; break;
+                        case 2: tok2 = tok; break;
+                        default: tok3 = tok; break;
+                    }
+                }
+            }
+
             search = search._outerEnv;
             if (search is null)
             {
@@ -483,7 +549,9 @@ internal sealed class JintIdentifierExpression : JintExpression
 
             if (ReferenceEquals(search, cachedGlobalEnv))
             {
-                _nestedChainMemo = new NestedChainMemo(env, next1, next2, next3, engine._envBindingInjectionEpoch);
+                _nestedChainMemo = allHaveTokens
+                    ? new NestedChainMemo(tok0!, tok1, tok2, tok3, engine._envBindingInjectionEpoch, isLayout: true)
+                    : new NestedChainMemo(env, next1, next2, next3, engine._envBindingInjectionEpoch, isLayout: false);
                 return _cachedGlobalDescriptor;
             }
 

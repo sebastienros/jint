@@ -63,7 +63,7 @@ internal sealed class ScopePath
     /// environment has none.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static object? LayoutToken(Environment environment)
+    internal static object? LayoutToken(Environment environment)
     {
         if (environment is DeclarativeEnvironment { _hasInjectedBindings: false } declarative)
         {
