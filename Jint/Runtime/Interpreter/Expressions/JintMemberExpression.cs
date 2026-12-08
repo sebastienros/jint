@@ -62,6 +62,10 @@ internal sealed class JintMemberExpression : JintExpression
     // excluded by CanCacheAgainstReceiverVersion and ObjectInstance.VersionWitnessesOwnProperty.
     private ObjectInstance? _cachedProtoReceiver;
     private uint _cachedProtoReceiverVersion;
+    // Shape-keyed receiver guard for the prototype cache: any ShapeMode JsObject carrying this
+    // immutable Shape is guaranteed to lack this site's string property name, letting prototype
+    // method/property reads (e.g. `node.itemCheck()`) hit across distinct instances of the same class.
+    private Shape? _cachedProtoMissShape;
     private ObjectInstance? _cachedProtoHolder;
     private uint _cachedProtoHolderVersion;
     private PropertyDescriptor? _cachedProtoDescriptor;
@@ -86,6 +90,11 @@ internal sealed class JintMemberExpression : JintExpression
     // Whether this node reads the literal name `length`, decided once at build time so that the host
     // array-like lane below costs every other member node a single field test rather than a type check.
     private readonly bool _readsLengthName;
+
+    // Whether this node reads a static string name that a plain JsArray with `_properties == null`
+    // can never own (neither `"length"` nor an array index), letting the prototype cache hit across
+    // distinct JsArray instances (e.g. `arr.push()`, `arr.slice()`).
+    private readonly bool _isNonArrayOwnName;
 
     // Member-call eligibility is a pure function of this node's shape, so it is decided once in the
     // constructor instead of re-deriving four type tests on every call this node is the callee of —
@@ -160,6 +169,11 @@ internal sealed class JintMemberExpression : JintExpression
         _readsLengthName = _propertyExpression is null
                            && _determinedProperty is JsString determinedName
                            && CommonProperties.Length.Equals(determinedName);
+
+        _isNonArrayOwnName = _propertyExpression is null
+                             && _determinedProperty is JsString arrayPropName
+                             && !_readsLengthName
+                             && !ArrayInstance.IsArrayIndex(arrayPropName, out _);
     }
 
     /// <summary>
@@ -526,6 +540,12 @@ internal sealed class JintMemberExpression : JintExpression
                         return shapeObj.GetSlot(_cachedShapeSlot);
                     }
 
+                    if (ReferenceEquals(shape, _cachedProtoMissShape)
+                        && TryReadFromShapePrototypeCache(shapeObj, out var protoValue))
+                    {
+                        return protoValue;
+                    }
+
                     if (shape.TryGetSlot(determinedProperty.ToString(), out var slot))
                     {
                         _cachedShape = shape;
@@ -552,6 +572,12 @@ internal sealed class JintMemberExpression : JintExpression
                     if (ReferenceEquals(lazyShape, _cachedShape))
                     {
                         return lazyObj.GetSlotForRead(_cachedShapeSlot);
+                    }
+
+                    if (ReferenceEquals(lazyShape, _cachedProtoMissShape)
+                        && TryReadFromShapePrototypeCache(lazyObj, out var lazyProtoValue))
+                    {
+                        return lazyProtoValue;
                     }
 
                     if (lazyShape.TryGetSlot(determinedProperty.ToString(), out var lazySlot))
@@ -812,6 +838,12 @@ internal sealed class JintMemberExpression : JintExpression
                     return shapeObj.GetSlot(_cachedShapeSlot);
                 }
 
+                if (ReferenceEquals(shape, _cachedProtoMissShape)
+                    && TryReadFromShapePrototypeCache(shapeObj, out var protoCallee))
+                {
+                    return protoCallee;
+                }
+
                 if (shape.TryGetSlot(determinedProperty.ToString(), out var slot))
                 {
                     _cachedShape = shape;
@@ -833,6 +865,12 @@ internal sealed class JintMemberExpression : JintExpression
                 if (ReferenceEquals(lazyShape, _cachedShape))
                 {
                     return lazyObj.GetSlotForRead(_cachedShapeSlot);
+                }
+
+                if (ReferenceEquals(lazyShape, _cachedProtoMissShape)
+                    && TryReadFromShapePrototypeCache(lazyObj, out var lazyProtoCallee))
+                {
+                    return lazyProtoCallee;
                 }
 
                 if (lazyShape.TryGetSlot(determinedProperty.ToString(), out var lazySlot))
@@ -1093,8 +1131,9 @@ internal sealed class JintMemberExpression : JintExpression
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool TryReadFromPrototypeCache(ObjectInstance baseObject, ObjectInstance holder, out JsValue value)
     {
-        if (ReferenceEquals(baseObject, _cachedProtoReceiver)
-            && baseObject._propertiesVersion == _cachedProtoReceiverVersion)
+        if ((ReferenceEquals(baseObject, _cachedProtoReceiver)
+             && baseObject._propertiesVersion == _cachedProtoReceiverVersion)
+            || (_isNonArrayOwnName && baseObject is JsArray && baseObject._properties is null))
         {
             // GetPrototypeOf(), not the _prototype field: a subclass may shadow the field and override
             // [[GetPrototypeOf]] (e.g. interop instances), and base Get walks via the same accessor. The
@@ -1114,6 +1153,35 @@ internal sealed class JintMemberExpression : JintExpression
                 && holder._propertiesVersion == _cachedProtoHolderVersion)
             {
                 value = ObjectInstance.UnwrapJsValue(_cachedProtoDescriptor!, baseObject);
+                return true;
+            }
+        }
+
+        value = JsValue.Undefined;
+        return false;
+    }
+
+    /// <summary>
+    /// Prototype-cache read for a <see cref="JsObject"/> whose immutable <see cref="Shape"/> matched
+    /// <see cref="_cachedProtoMissShape"/> (proving no own property of this name exists on the receiver).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool TryReadFromShapePrototypeCache(JsObject shapeObj, out JsValue value)
+    {
+        var holder = _cachedProtoHolder;
+        if (holder is not null)
+        {
+            var reached = shapeObj._prototype;
+            var chain = _cachedProtoChain;
+            if (chain is not null)
+            {
+                reached = RevalidateChain(reached, chain);
+            }
+
+            if (ReferenceEquals(reached, holder)
+                && holder._propertiesVersion == _cachedProtoHolderVersion)
+            {
+                value = ObjectInstance.UnwrapJsValue(_cachedProtoDescriptor!, shapeObj);
                 return true;
             }
         }
@@ -1283,6 +1351,9 @@ internal sealed class JintMemberExpression : JintExpression
 
         _cachedProtoReceiver = baseObject;
         _cachedProtoReceiverVersion = baseObject._propertiesVersion;
+        _cachedProtoMissShape = (baseObject._type & InternalTypes.ShapeMode) != InternalTypes.Empty
+            ? Unsafe.As<JsObject>(baseObject).ShapeOf
+            : null;
         _cachedProtoChain = chain;
         _cachedProtoHolder = holder;
         _cachedProtoHolderVersion = holder._propertiesVersion;
@@ -1297,6 +1368,7 @@ internal sealed class JintMemberExpression : JintExpression
     private void DropPrototypeCacheEntry()
     {
         _cachedProtoReceiver = null;
+        _cachedProtoMissShape = null;
         _cachedProtoHolder = null;
         _cachedProtoChain = null;
         _cachedProtoDescriptor = null;
