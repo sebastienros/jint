@@ -1117,7 +1117,19 @@ internal sealed class JintAssignmentExpression : JintExpression
                 return;
             }
 
-            EvaluateInternal(context);
+            if (_structurallyNumeric)
+            {
+                // `x = a op b` has always fallen back without the generic entry; its cost stays exactly that.
+                EvaluateInternal(context);
+                return;
+            }
+
+            // Any other assignment run as a statement reached EvaluateInternal through GetValue and so through
+            // Evaluate, which points the error location at this assignment and puts the previous node back. What an
+            // assignment throws (a const, a binding in its temporal dead zone, an unresolvable name in strict code)
+            // is raised from inside it, and a for update, a tight loop body or one half of a comma sequence has
+            // nothing else pointing the location at it.
+            Evaluate(context);
         }
 
         private bool TryAssignSlotDiscard(EvaluationContext context)

@@ -1754,7 +1754,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return unboxedLeft < unboxedRight;
             }
 
-            if (!context.OperatorOverloadingAllowed && context.Engine.ExecutionContext.Suspendable is null)
+            if (context.CanEvaluateUnboxed)
             {
                 var leftVal = _left.EvaluateNumberOrValue(context, out var leftNum);
                 var rightVal = _right.EvaluateNumberOrValue(context, out var rightNum);
@@ -1833,7 +1833,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return unboxedLeft > unboxedRight;
             }
 
-            if (!context.OperatorOverloadingAllowed && context.Engine.ExecutionContext.Suspendable is null)
+            if (context.CanEvaluateUnboxed)
             {
                 var leftVal = _left.EvaluateNumberOrValue(context, out var leftNum);
                 var rightVal = _right.EvaluateNumberOrValue(context, out var rightNum);
@@ -1918,7 +1918,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return null;
             }
 
-            if (!context.OperatorOverloadingAllowed && context.Engine.ExecutionContext.Suspendable is null)
+            if (context.CanEvaluateUnboxed)
             {
                 return EvaluatePlusNumberOrValue(context, out number);
             }
@@ -1957,7 +1957,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return JsNumber.Create(unboxedLeft + unboxedRight);
             }
 
-            if (!context.OperatorOverloadingAllowed && context.Engine.ExecutionContext.Suspendable is null)
+            if (context.CanEvaluateUnboxed)
             {
                 var val = EvaluatePlusNumberOrValue(context, out var num);
                 return val ?? JsNumber.Create(num);
@@ -2174,9 +2174,7 @@ internal abstract class JintBinaryExpression : JintExpression
 
         internal override JsValue? EvaluateNumberOrValue(EvaluationContext context, out double number)
         {
-            if (_kind == ChainKind.NotString
-                && !context.OperatorOverloadingAllowed
-                && context.Engine.ExecutionContext.Suspendable is null)
+            if (_kind == ChainKind.NotString && context.CanEvaluateUnboxed)
             {
                 return base.EvaluateNumberOrValue(context, out number);
             }
@@ -2593,7 +2591,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return null;
             }
 
-            if (!context.OperatorOverloadingAllowed && context.Engine.ExecutionContext.Suspendable is null)
+            if (context.CanEvaluateUnboxed)
             {
                 return EvaluateMinusNumberOrValue(context, out number);
             }
@@ -2632,7 +2630,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return JsNumber.Create(unboxedLeft - unboxedRight);
             }
 
-            if (!context.OperatorOverloadingAllowed && context.Engine.ExecutionContext.Suspendable is null)
+            if (context.CanEvaluateUnboxed)
             {
                 var val = EvaluateMinusNumberOrValue(context, out var num);
                 return (JsValue?) val ?? JsNumber.Create(num);
@@ -2694,7 +2692,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return null;
             }
 
-            if (!context.OperatorOverloadingAllowed && context.Engine.ExecutionContext.Suspendable is null)
+            if (context.CanEvaluateUnboxed)
             {
                 return EvaluateTimesNumberOrValue(context, out number);
             }
@@ -2735,7 +2733,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return JsNumber.Create(unboxedLeft * unboxedRight);
             }
 
-            if (!context.OperatorOverloadingAllowed && context.Engine.ExecutionContext.Suspendable is null)
+            if (context.CanEvaluateUnboxed)
             {
                 var val = EvaluateTimesNumberOrValue(context, out var num);
                 return (JsValue?) val ?? JsNumber.Create(num);
@@ -2802,7 +2800,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return null;
             }
 
-            if (!context.OperatorOverloadingAllowed && context.Engine.ExecutionContext.Suspendable is null)
+            if (context.CanEvaluateUnboxed)
             {
                 return EvaluateDivideNumberOrValue(context, out number);
             }
@@ -2841,7 +2839,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return JsNumber.Create(unboxedLeft / unboxedRight);
             }
 
-            if (!context.OperatorOverloadingAllowed && context.Engine.ExecutionContext.Suspendable is null)
+            if (context.CanEvaluateUnboxed)
             {
                 var val = EvaluateDivideNumberOrValue(context, out var num);
                 return val ?? JsNumber.Create(num);
@@ -2998,7 +2996,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return _leftFirst ? unboxedLeft >= unboxedRight : unboxedLeft <= unboxedRight;
             }
 
-            if (!context.OperatorOverloadingAllowed && context.Engine.ExecutionContext.Suspendable is null)
+            if (context.CanEvaluateUnboxed)
             {
                 var leftVal = _left.EvaluateNumberOrValue(context, out var leftNum);
                 var rightVal = _right.EvaluateNumberOrValue(context, out var rightNum);
@@ -3257,7 +3255,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return null;
             }
 
-            if (!context.OperatorOverloadingAllowed && context.Engine.ExecutionContext.Suspendable is null)
+            if (context.CanEvaluateUnboxed)
             {
                 return EvaluateModuloNumberOrValue(context, out number);
             }
@@ -3296,7 +3294,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return JsNumber.Create(RemainderUnboxed(unboxedLeft, unboxedRight));
             }
 
-            if (!context.OperatorOverloadingAllowed && context.Engine.ExecutionContext.Suspendable is null)
+            if (context.CanEvaluateUnboxed)
             {
                 var val = EvaluateModuloNumberOrValue(context, out var num);
                 return val ?? JsNumber.Create(num);
@@ -3353,7 +3351,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return null;
             }
 
-            if (!context.OperatorOverloadingAllowed && context.Engine.ExecutionContext.Suspendable is null)
+            if (context.CanEvaluateUnboxed)
             {
                 return EvaluateBitwiseNumberOrValue(context, out number);
             }
@@ -3395,7 +3393,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return EvaluateIntegerBitwise(_operator, leftInt, rightInt);
             }
 
-            if (!context.OperatorOverloadingAllowed && context.Engine.ExecutionContext.Suspendable is null)
+            if (context.CanEvaluateUnboxed)
             {
                 var val = EvaluateBitwiseNumberOrValue(context, out var num);
                 return val ?? JsNumber.Create(num);
