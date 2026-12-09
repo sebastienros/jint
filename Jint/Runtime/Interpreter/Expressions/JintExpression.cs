@@ -153,6 +153,25 @@ internal abstract class JintExpression
     }
 
     /// <summary>
+    /// Evaluates this expression and, when the result is a JavaScript Number, returns
+    /// <see langword="null"/> with the unboxed IEEE-754 value in <paramref name="number"/>
+    /// (avoiding intermediate <see cref="JsNumber"/> allocations). For any non-number result,
+    /// returns the already-evaluated <see cref="JsValue"/> so the expression is never evaluated twice.
+    /// </summary>
+    internal virtual JsValue? EvaluateNumberOrValue(EvaluationContext context, out double number)
+    {
+        var val = GetValue(context);
+        if (val.IsNumber())
+        {
+            number = Unsafe.As<JsNumber>(val)._value;
+            return null;
+        }
+
+        number = 0;
+        return val;
+    }
+
+    /// <summary>
     /// If we'd get Esprima source, we would just refer to it, but this makes error messages easier to decipher.
     /// </summary>
     internal string SourceText => ToString(_expression) ?? "*unknown*";
