@@ -21,6 +21,7 @@ internal sealed class JintCallExpression : JintExpression
     // `_calleeMember` doubles as the already-narrowed receiver for the fast member-call lane.
     private readonly bool _calleeIsSuper;
     private readonly JintMemberExpression? _calleeMember;
+    private readonly bool _calleeMemberFastEligible;
 
     // A bare-name callee other than `eval` (whose direct form needs the reference) and `arguments`.
     private readonly JintIdentifierExpression? _calleeIdentifier;
@@ -112,6 +113,9 @@ internal sealed class JintCallExpression : JintExpression
         _calleeIsSuper = _calleeExpression._expression.Type == NodeType.Super;
         _calleeMember = _calleeExpression as JintMemberExpression;
         _calleeMember?.HandsOnBaseAsReceiver();
+        _calleeMemberFastEligible = _calleeMember is not null
+                                    && _calleeMember.IsFastCallEligible
+                                    && !expression.IsOptional();
         // An optional call (`f?.()`) stays on the Reference path, which owns the short circuit.
         if (_calleeExpression is JintIdentifierExpression { HasEvalOrArguments: false } identifier
             && !expression.IsOptional())
@@ -191,40 +195,42 @@ internal sealed class JintCallExpression : JintExpression
         JsValue func;
         JsValue thisObject;
 
-        // Fast path: obj.method() / this.method() where the receiver is a plain identifier or `this`
-        // and the property is a literal name. Reuse the member expression's own-property inline cache
-        // to resolve the callee and `this` without renting a Reference. Only callables take the fast
-        // path; a non-callable result falls through to the Reference path so the exact "Property 'x'
-        // of object is not a function" error and this-binding are preserved (the identifier/`this`
-        // receiver is side-effect-free, so re-evaluating it on that rare path is unobservable).
-        JsValue? fastFunc = null;
-        var fastThis = JsValue.Undefined;
-        var member = _calleeMember;
-        // Only a resolver watching object/primitive property bases has to disarm this: GetCalleeForCall
-        // returns Undefined for a null/undefined receiver and for a non-callable result, and both of those
-        // fall through to the Reference path where CheckCoercible / TryUnresolvableReference / TryGetCallable
-        // still run.
-        if (member is not null
-            && member.IsFastCallEligible
-            && !engine._resolverWatchesValueBase)
+        // Fast path: non-computed, non-optional member calls (`obj.m()`, `this.left.itemCheck()`,
+        // `arr[i].m()`). Reuses JintMemberExpression's own-property and prototype inline caches to
+        // resolve the callee and `this` without renting a Reference. When the resolved value is not
+        // callable or the base is a non-object that missed the string-method cache, a Reference is
+        // built from the already-evaluated base so the base is never evaluated twice.
+        if (_calleeMemberFastEligible && !engine._resolverWatchesValueBase)
         {
-            fastFunc = member.GetCalleeForCall(context, out fastThis);
+            var member = _calleeMember!;
+            var fastFunc = member.GetCalleeForCall(context, out var fastThis);
             if (suspendable is not null && suspendable.IsSuspended)
             {
-                return fastFunc;
+                return fastFunc ?? JsValue.Undefined;
             }
-            if (!IsCallableFlagged(fastFunc))
-            {
-                fastFunc = null;
-            }
-        }
 
-        if (fastFunc is not null)
-        {
-            func = fastFunc;
-            thisObject = fastThis;
-            referenceRecord = null;
-            reference = fastFunc;
+            if (fastFunc is not null)
+            {
+                func = fastFunc;
+                thisObject = fastThis;
+                if (IsCallableFlagged(func))
+                {
+                    referenceRecord = null;
+                    reference = func;
+                }
+                else
+                {
+                    referenceRecord = engine._referencePool.Rent(fastThis, member.DeterminedPropertyString, engine.ExecutionContext.Strict, thisValue: null);
+                    reference = referenceRecord;
+                }
+            }
+            else
+            {
+                referenceRecord = engine._referencePool.Rent(fastThis, member.DeterminedPropertyString, engine.ExecutionContext.Strict, thisValue: null);
+                func = engine.GetValue(referenceRecord, false);
+                thisObject = referenceRecord.ThisValue;
+                reference = referenceRecord;
+            }
         }
         else if (_calleeIdentifier is { } identifier
                  && !engine._hasWithEnvironment

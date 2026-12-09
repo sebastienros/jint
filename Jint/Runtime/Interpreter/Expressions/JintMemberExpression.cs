@@ -153,7 +153,7 @@ internal sealed class JintMemberExpression : JintExpression
                             && _determinedProperty is JsString
                             && !_memberExpression.Optional
                             && !_objectExpressionCanShortCircuit
-                            && _objectExpression is JintIdentifierExpression or JintThisExpression;
+                            && _objectExpression is not JintSuperExpression;
 
         _stringReceiverCallEligible = _fastCallEligible && !CanBeOwnStringInstanceProperty((JsString) _determinedProperty!);
 
@@ -760,24 +760,24 @@ internal sealed class JintMemberExpression : JintExpression
     /// <summary>
     /// Whether this member expression can serve as a call's callee via <see cref="GetCalleeForCall"/>
     /// without renting a <see cref="Reference"/>: a non-computed, non-optional literal-name property
-    /// access on a side-effect-free, never-suspending base (a plain identifier or <c>this</c>). The
-    /// identifier/<c>this</c> restriction guarantees the base evaluates once with no observable side
-    /// effect, so the call's slow-path fallback (taken when the resolved value is not callable) never
-    /// double-evaluates anything observable.
+    /// access on a non-short-circuiting, non-<c>super</c> base. The base is evaluated once; non-object
+    /// misses return <see langword="null"/> so the caller completes via a rented <see cref="Reference"/>
+    /// built from the already-evaluated base without double-evaluating anything.
     /// </summary>
     internal bool IsFastCallEligible => _fastCallEligible;
 
+    /// <summary>The statically known string property name; valid whenever <see cref="IsFastCallEligible"/> is true.</summary>
+    internal JsString DeterminedPropertyString => (JsString) _determinedProperty!;
+
     /// <summary>
-    /// member call when the receiver is an object, reusing the same version-gated own-property inline
-    /// cache as <see cref="GetValue"/> and avoiding a <see cref="Reference"/> rent. <paramref name="thisObject"/>
-    /// is the receiver value, matching the property-reference this-binding the slow path produces
-    /// (<see cref="Reference.ThisValue"/> is the base). A primitive string receiver resolves the method
-    /// prototype-only via the string-method cache when the name was proven at build time to never be an
-    /// own property of a boxed string; other primitive receivers (and denied/missed string lookups)
-    /// return <see cref="JsValue.Undefined"/> so the caller falls through to the Reference path (which
-    /// never forces lazy-string materialization).
+    /// Resolves a member call's callee and receiver (<paramref name="thisObject"/>) without renting a
+    /// <see cref="Reference"/> on the hot object / primitive-string paths. Returns the resolved callee
+    /// (which may be non-callable; the caller rents a <see cref="Reference"/> for error reporting without
+    /// re-evaluating the base), or <see langword="null"/> when the base was a non-object that missed the
+    /// string-method cache (with <paramref name="thisObject"/> holding the already-evaluated base so the
+    /// caller completes via <see cref="Engine.GetValue(Reference, bool)"/> with no double evaluation).
     /// </summary>
-    internal JsValue GetCalleeForCall(EvaluationContext context, out JsValue thisObject)
+    internal JsValue? GetCalleeForCall(EvaluationContext context, out JsValue thisObject)
     {
         var determinedProperty = (JsString) _determinedProperty!;
 
@@ -791,10 +791,11 @@ internal sealed class JintMemberExpression : JintExpression
         context.LastSyntaxElement = _expression;
 
         // Object receivers take the own-property/prototype cache path below; primitive string receivers
-        // take the prototype-only string-method cache further down. Other primitive receivers
-        // (number/boolean/...) return undefined here so the caller falls through to the Reference path.
-        // The identifier/`this` receiver is side-effect-free, so re-evaluating it on that path is
-        // unobservable.
+        // take the prototype-only string-method cache further down. Every other base (undefined, null,
+        // number, boolean, ...) and a string whose method misses that cache falls out of the bottom with
+        // a null callee and the already-evaluated base in thisObject: the caller completes the call through
+        // a Reference it builds from that value, so the base — which may be any expression, a getter
+        // included — is evaluated exactly once and never again on the fallback.
         if (baseValue.IsObject())
         {
             var baseObject = baseValue.AsObjectNoTypeCheck();
@@ -907,8 +908,8 @@ internal sealed class JintMemberExpression : JintExpression
             }
         }
 
-        thisObject = JsValue.Undefined;
-        return JsValue.Undefined;
+        thisObject = baseValue;
+        return null;
     }
 
     /// <summary>
