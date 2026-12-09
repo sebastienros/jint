@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using Jint.Native;
 using Jint.Native.Function;
+using Jint.Native.Math;
 using Jint.Native.Object;
 using Jint.Runtime.CallStack;
 using Jint.Runtime.Environments;
@@ -51,6 +52,7 @@ internal sealed class JintCallExpression : JintExpression
     // stashed on the AST shared by a Prepared<Script> — see the INVARIANT in JintStatement.Build.
     private Function? _fastCallee;
     private FastCallShape _fastShape;
+    private MathInstance.UnboxedMathOp _unboxedMathOp;
 
     // Argument shape is fixed at build time; only sites the fast lane could ever serve pay any probe.
     private readonly int _argCount;
@@ -162,6 +164,71 @@ internal sealed class JintCallExpression : JintExpression
     /// is waiting for it, and the chain's actual value — <c>undefined</c> — when this is the outermost link.
     /// </summary>
     private JsValue ShortCircuit() => _propagatesShortCircuit ? ShortCircuited : JsValue.Undefined;
+
+    internal override JsValue? EvaluateNumberOrValue(EvaluationContext context, out double number)
+    {
+        var mathOp = _unboxedMathOp;
+        if (mathOp != MathInstance.UnboxedMathOp.None && !_delegatesEvaluation)
+        {
+            var engine = context.Engine;
+            var member = _calleeMember;
+            if (member is not null
+                && member.IsFastCallEligible
+                && !engine._resolverWatchesValueBase
+                && !engine._isDebugMode
+                && engine.ExecutionContext.Suspendable is null
+                && engine._stackGuard.TryEnterOnCurrentStack())
+            {
+                var fastCallee = _fastCallee;
+                var shape = _fastShape;
+                var func = member.GetCalleeForCall(context, out var thisObject);
+                if (ReferenceEquals(func, fastCallee))
+                {
+                    if (mathOp == MathInstance.UnboxedMathOp.Pow)
+                    {
+                        var arg0Val = _arguments.EvaluateNumberOrValue(context, 0, out var arg0);
+                        var arg1Val = _arguments.EvaluateNumberOrValue(context, 1, out var arg1);
+                        if (arg0Val is null && arg1Val is null)
+                        {
+                            number = MathInstance.PowUnboxed(arg0, arg1);
+                            return null;
+                        }
+
+                        var powRes = FastCall(engine, Unsafe.As<Function>(func), shape, thisObject, arg0Val ?? JsNumber.Create(arg0), arg1Val ?? JsNumber.Create(arg1));
+                        if (powRes.IsNumber())
+                        {
+                            number = Unsafe.As<JsNumber>(powRes)._value;
+                            return null;
+                        }
+
+                        number = 0;
+                        return powRes;
+                    }
+                    else
+                    {
+                        var arg0Val = _arguments.EvaluateNumberOrValue(context, 0, out var arg0);
+                        if (arg0Val is null)
+                        {
+                            number = MathInstance.InvokeUnaryUnboxed(mathOp, arg0);
+                            return null;
+                        }
+
+                        var res = FastCall(engine, Unsafe.As<Function>(func), shape, thisObject, arg0Val, JsValue.Undefined);
+                        if (res.IsNumber())
+                        {
+                            number = Unsafe.As<JsNumber>(res)._value;
+                            return null;
+                        }
+
+                        number = 0;
+                        return res;
+                    }
+                }
+            }
+        }
+
+        return base.EvaluateNumberOrValue(context, out number);
+    }
 
     protected override object EvaluateInternal(EvaluationContext context)
     {
@@ -351,6 +418,42 @@ internal sealed class JintCallExpression : JintExpression
             // to invoke — otherwise a re-entrant re-cache could route it under another built-in's
             // Variadic verdict, or elide a frame that error.stack can observe.
             var shape = _fastShape;
+            var mathOp = _unboxedMathOp;
+
+            if (mathOp != MathInstance.UnboxedMathOp.None)
+            {
+                if (mathOp == MathInstance.UnboxedMathOp.Pow)
+                {
+                    var arg0Val = _arguments.EvaluateNumberOrValue(context, 0, out var arg0Num);
+                    var arg1Val = _arguments.EvaluateNumberOrValue(context, 1, out var arg1Num);
+                    if (referenceRecord is not null)
+                    {
+                        engine._referencePool.Return(referenceRecord);
+                    }
+
+                    if (arg0Val is null && arg1Val is null)
+                    {
+                        return JsNumber.Create(MathInstance.PowUnboxed(arg0Num, arg1Num));
+                    }
+
+                    return FastCall(engine, Unsafe.As<Function>(func), shape, thisObject, arg0Val ?? JsNumber.Create(arg0Num), arg1Val ?? JsNumber.Create(arg1Num));
+                }
+                else
+                {
+                    var arg0Val = _arguments.EvaluateNumberOrValue(context, 0, out var arg0Num);
+                    if (referenceRecord is not null)
+                    {
+                        engine._referencePool.Return(referenceRecord);
+                    }
+
+                    if (arg0Val is null)
+                    {
+                        return JsNumber.Create(MathInstance.InvokeUnaryUnboxed(mathOp, arg0Num));
+                    }
+
+                    return FastCall(engine, Unsafe.As<Function>(func), shape, thisObject, arg0Val, JsValue.Undefined);
+                }
+            }
 
             var arg0 = _argCount >= 1 ? _arguments.GetValue(context, 0) : JsValue.Undefined;
             var arg1 = _argCount >= 2 ? _arguments.GetValue(context, 1) : JsValue.Undefined;
@@ -473,6 +576,9 @@ internal sealed class JintCallExpression : JintExpression
             {
                 _fastCallee = functionInstance;
                 _fastShape = functionInstance.GetFastCallShape(_argCount);
+                _unboxedMathOp = _fastShape.Supported
+                    ? engine.Realm.Intrinsics.Math.IdentifyUnboxedMathOp(functionInstance, _argCount)
+                    : MathInstance.UnboxedMathOp.None;
             }
 
             // Same deal for the register lane, in its own slots. Recorded against _regProbedCallee
