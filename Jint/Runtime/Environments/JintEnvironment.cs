@@ -223,6 +223,13 @@ internal static class JintEnvironment
     /// </summary>
     internal static ObjectEnvironment NewObjectEnvironment(Engine engine, ObjectInstance objectInstance, Environment outer, bool provideThis, bool withEnvironment = false)
     {
+        if (withEnvironment)
+        {
+            // Any with-environment, not only a `with` statement's: an HTML event handler content attribute's
+            // scope is built from them too, and its bare-name calls must take the with object as `this`.
+            engine._hasWithEnvironment = true;
+        }
+
         return new ObjectEnvironment(engine, objectInstance, provideThis, withEnvironment)
         {
             _outerEnv = outer
