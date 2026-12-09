@@ -755,6 +755,18 @@ internal abstract partial class IteratorInstance : ObjectInstance
         private uint _fastArrayBound;
         private uint _fastArrayIndex;
 
+        // Shape-mode fast path: a plain JsObject in ShapeMode has exclusively enumerable own string
+        // keys stored in its immutable Shape, so steps read straight out of _keys (a JsValue[] from
+        // Shape.TryGetOrderedKeyStrings) without per-key ProbeOwnPropertyChecked. When the prototype
+        // chain was also proven clean (_fastShapeProtoClean, untouched null / Object.prototype /
+        // empty JsObject), exhaustion finishes immediately without walking Object.prototype. Any
+        // mid-enumeration mutation or non-clean prototype clears _fastShape and resumes the general
+        // loop at the exact (_current, _keys, _index) cursor.
+        private Shape? _fastShape;
+        private ObjectInstance? _fastShapeProto;
+        private uint _fastShapeProtoVersion;
+        private bool _fastShapeProtoClean;
+
         // Keys of the level currently being walked that probed Missing at their turn (deleted or
         // absent before they were reached). Usually null — populated only when a key vanishes
         // mid-enumeration. A shadow set, when it is later built, must treat these as never-present:
@@ -783,6 +795,35 @@ internal abstract partial class IteratorInstance : ObjectInstance
 
         private void InitializeEnumeration(ObjectInstance target)
         {
+            _fastShape = null;
+            _fastShapeProto = null;
+            _fastShapeProtoVersion = 0;
+            _fastShapeProtoClean = false;
+
+            if (target is JsObject shapeObj
+                && (shapeObj._type & InternalTypes.ShapeMode) != InternalTypes.Empty
+                && shapeObj.ShapeOf.TryGetOrderedKeyStrings(out var shapeKeys))
+            {
+                _fastArray = null;
+                _current = shapeObj;
+                _keys = shapeKeys;
+                _fastShape = shapeObj.ShapeOf;
+                var proto = shapeObj._prototype;
+                if (proto is null)
+                {
+                    _fastShapeProtoClean = true;
+                }
+                else if (proto is ObjectPrototype or JsObject
+                         && proto._prototype is null
+                         && proto.HasNoEnumerableOwnStringKeys())
+                {
+                    _fastShapeProto = proto;
+                    _fastShapeProtoVersion = proto._propertiesVersion;
+                    _fastShapeProtoClean = true;
+                }
+                return;
+            }
+
             if (target is JsArray array
                 && array.TryStartForInIndexMode(out var bound)
                 && PrototypeChainHasNoEnumerableStringKeys(array))
@@ -831,6 +872,46 @@ internal abstract partial class IteratorInstance : ObjectInstance
 
         internal override bool TryStepValue([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out JsValue? value)
         {
+            var fastShape = _fastShape;
+            if (fastShape is not null)
+            {
+                var shapeObj = Unsafe.As<JsObject>(_current!);
+                if (ReferenceEquals(shapeObj.ShapeOfOrNull, fastShape))
+                {
+                    var fastKeys = Unsafe.As<JsValue[]>(_keys);
+                    var fastIdx = _index;
+                    if ((uint) fastIdx < (uint) fastKeys.Length)
+                    {
+                        _index = fastIdx + 1;
+                        value = fastKeys[fastIdx];
+                        return true;
+                    }
+
+                    if (_fastShapeProtoClean)
+                    {
+                        var fastProto = _fastShapeProto;
+                        if (fastProto is null
+                            || (ReferenceEquals(shapeObj._prototype, fastProto)
+                                && fastProto._propertiesVersion == _fastShapeProtoVersion
+                                && fastProto._prototype is null))
+                        {
+                            _fastShape = null;
+                            _fastShapeProto = null;
+                            _fastShapeProtoClean = false;
+                            _current = null;
+                            value = null;
+                            return false;
+                        }
+                    }
+                }
+
+                // Shape mutated mid-enumeration or prototype chain needs to be walked:
+                // _current, _keys, and _index are already positioned for the general loop.
+                _fastShape = null;
+                _fastShapeProto = null;
+                _fastShapeProtoClean = false;
+            }
+
             var fastArray = _fastArray;
             if (fastArray is not null)
             {
@@ -1020,6 +1101,10 @@ internal abstract partial class IteratorInstance : ObjectInstance
             _fastArray = null;
             _fastArrayBound = 0;
             _fastArrayIndex = 0;
+            _fastShape = null;
+            _fastShapeProto = null;
+            _fastShapeProtoVersion = 0;
+            _fastShapeProtoClean = false;
         }
     }
 
