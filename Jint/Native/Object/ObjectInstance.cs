@@ -1885,6 +1885,38 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal JsValue? TryGetComputedStringPropertyFast(JsString keyString)
+    {
+        var shapeFlags = _type & (InternalTypes.ShapeMode | InternalTypes.HasLazySlots);
+        if (shapeFlags == InternalTypes.ShapeMode)
+        {
+            var shapeObj = Unsafe.As<JsObject>(this);
+            if (shapeObj.ShapeOf.TryGetSlot(keyString.ToString(), out var slot))
+            {
+                return shapeObj.GetSlot(slot);
+            }
+
+            var proto = GetPrototypeOf();
+            return proto is not null ? proto.Get(keyString, this) : Undefined;
+        }
+
+        if ((_type & (InternalTypes.PlainObject | InternalTypes.BuiltinShapeMode | InternalTypes.ShapeMode)) == InternalTypes.PlainObject
+            && _initialized)
+        {
+            if (_properties is not null
+                && _properties.TryGetValue(keyString.ToString(), out var desc))
+            {
+                return UnwrapJsValue(desc, this);
+            }
+
+            var proto = GetPrototypeOf();
+            return proto is not null ? proto.Get(keyString, this) : Undefined;
+        }
+
+        return null;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool Set(JsValue property, JsValue value)
     {
         if ((_type & (InternalTypes.PlainObject | InternalTypes.BuiltinShapeMode)) == InternalTypes.PlainObject && _initialized && property is JsString jsString)
