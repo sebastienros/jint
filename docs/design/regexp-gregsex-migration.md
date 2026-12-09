@@ -278,6 +278,53 @@ The same run: `AnchoredLiteral` −2.9%, `literal-test` / `literal-replace-g` +1
 Dromaeo `ObjectRegExp` −2.8 … −5.5%, `construct-100` (cache hits) −24.2%. The 22 SunSpider scripts without regexes read
 +0.4 … +5.9% with wide CIs from one slow round; only `math-cordic` (+5.9%, which no change here reaches) excludes zero.
 
+### 5.4 The x64 gate on `401eeeba9`, and gregsex#46
+
+The reviewer's x64 gate (Windows, `measure-paired.ps1` stable mode, 3 rounds) compared `main` at `5d0d79781` with this
+branch merged onto it at `401eeeba9`, over every RegExp class, the regex SunSpider scripts and Dromaeo `ObjectRegExp`.
+Faster in all three rounds: cold compile −33 … −78% on every shape, `template-replace-g` −98.8%, `SplitUnicode`
+−93.4%, `regexp-dna` −58.6%, `MatchGlobal` −32.5%, `string-unpack-code` −15.6%, Dromaeo `ObjectRegExp` −3.0 … −3.4%
+on three of four variants. Slower in all three: `greedy-dotstar-test` +11.6%, `literal-replace-g` +9.9%,
+`literal-test` +7.4%, `icase-literal-test` +4.1%, `string-validate-input` +1.7%.
+
+[sebastienros/gregsex#46](https://github.com/sebastienros/gregsex/pull/46) fixes two causes, both specific to x64:
+
+- **A `.` run's line-terminator search.** .NET packs two vectors of UTF-16 units into one of bytes only when both
+  bounds of `IndexOfAnyExceptInRange` are in 1..254, and the search's upper bound was U+2027, so on x64 it read half the
+  units per step that `IndexOf('\n')` does. It now starts over `0x0E..0xFE` and widens at the first unit from 0xFF to
+  U+2027. Arm64 has no packed search, which is why the M4 Pro never showed the row slower.
+- **The literal plan's rare-character pre-pass.** Its rarity table is for English text: it picks `j` in `abcdefghij`,
+  one unit in 25 of the benchmark's subject, so every search made eight probes before the scan that answered. The
+  pre-pass now ends at a false hit within 256 units, and a pre-pass that ends at its first probe restarts the scan at
+  the caller's start: the same `SearchValues` scan over 64 KiB takes 2.94 to 3.30 µs depending only on which of offsets
+  0–8 it starts from, and .NET's compiled `Regex` starts at 0.
+
+Measured on devbox1 (AMD EPYC 7763, Windows 11, .NET 10), `measure-paired.ps1`, 6 alternating rounds, `main` at
+`5d0d79781` against `401eeeba9` with gregsex#46's code vendored (identical to what GregsEx `0c16c938` syncs):
+
+| Row | vs `main` | 95% CI | vs `401eeeba9` |
+| --- | ---: | --- | ---: |
+| `greedy-dotstar-test` | **−13.7%** | [−15.4, −13.2] | −20.5% |
+| `greedy-dotstar-exec` | **−19.1%** | [−20.2, −14.6] | −19.8% |
+| `literal-test` | +1.0% | [−0.9, +2.3], no change | −8.5% |
+| `literal-replace-g` | −0.3% | [−4.2, +1.9], no change | −8.1% |
+| `icase-literal-test` | +7.5% | [+4.9, +8.8] | +0.4%, no change |
+| `string-validate-input` | +2.0% | [+0.6, +5.9] | −2.3% |
+| `control-indexOf` (no regex code) | −0.2% | [−15.4, +22.4] | +0.3% |
+
+The two rows still slower were already slower at `401eeeba9`:
+
+- **`icase-literal-test`** (`/ZZQ/i`): GregsEx and .NET's compiled `Regex` both scan with the same
+  `SearchValues<string>` (OrdinalIgnoreCase). Compiled `Regex` reaches it as a standalone
+  `SingleStringSearchValuesPackedThreeChars.IndexOf` with synthesized PGO; a call through `IndexOfAny(SearchValues<string>)`
+  gets `IndexOfAnyMultiString` with `IndexOf` inlined and no PGO. Which layout wins depends on the subject's 64-byte
+  alignment (±4–6%), and BenchmarkDotNet put the subject where .NET's wins in every process of both builds. Closing it
+  means owning the vector loop. A probe for the literal's rarest letter in both cases reads −23%, but only because `z`
+  never occurs in the benchmark's subject, and it costs a many-match `replace(/ZAB/gi)` 12.5%; it was not merged.
+- **`string-validate-input`**: an invalid address is rejected before the matcher runs and costs the same on both sides;
+  a valid one costs 2.71 µs against 1.65 µs, about 0.1 µs of it the legacy `RegExp` statics in `test()` and the rest
+  the backtracking interpreter against the compiled `Regex` `main` switches a repeated pattern to.
+
 ## 6. Follow-ups
 
 - **The backtracking ceiling (J5).** [sebastienros/gregsex#4](https://github.com/sebastienros/gregsex/pull/4) made
@@ -296,11 +343,15 @@ Dromaeo `ObjectRegExp` −2.8 … −5.5%, `construct-100` (cache hits) −24.2%
   2.5 times `main`; what is left is per-pattern setup in the compiler and accelerator. After gregsex#22–#24 and the
   cache rework a one-shot pattern costs 44–80% less than on `main` (§5.3), but still allocates more than `main`'s
   .NET `Regex` adaptation (5.0 KB against 1.8 KB for a short literal): a smaller program and accelerator layout.
-- **`greedy-dotstar-test` and `char-split`** stay +8% and +4.5% on Windows x64 (§5.1), where the Apple M4 Pro reads
-  both faster than `main`.
-- **The literal scan** (+14…+15%, §5.3): 3.26 µs over 64 KiB against 2.76 µs for .NET's compiled `Regex`, which
-  `main` upgrades a reused literal to; a bare `SearchValues<string>` is 3.14 µs, and a rare-character search and a
-  two-character `Vector128` search both measured slower. `AnchoredLiteral` is fixed (gregsex#22).
+- **The literal scan and `greedy-dotstar-test`** are fixed on x64 by gregsex#46 (§5.4): the literal rows are level
+  with `main`, `/a.*a/` is 14–19% faster, and `char-split` read −4.5% in the same gate. `AnchoredLiteral` is fixed
+  (gregsex#22).
+- **The case-insensitive literal scan** (`icase-literal-test` +7.5% on x64, §5.4): the remaining gap is the JIT's
+  layout of the BCL's `SearchValues<string>` call, which only a vector loop of GregsEx's own would close.
+- **A short `/a.*a/`**: over a 256-character subject the call costs about 620 ns around a 16 ns scan, +43% against
+  `main` on x64. The fixed cost predates gregsex#46.
+- **A many-match case-insensitive global replace**: `replace(/ZAB/gi)` with about 1,640 matches over 64 KiB read
+  168 µs against 98 µs on `main` in an in-process x64 probe. No gate row covers it yet.
 - **Batches beyond split**: global `match` and plain-string replace still search once per match; the same
   `FindRanges` batch would serve them.
 - **Acornima still validates every regex literal at parse time** (an early error is a parse-time error), so a
