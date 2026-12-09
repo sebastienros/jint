@@ -145,6 +145,26 @@ internal sealed class ExpressionCache
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal JsValue? EvaluateNumberOrValue(EvaluationContext context, int index, out double number)
+    {
+        var entry = _expressions[index];
+        if (entry is JintExpression expression)
+        {
+            return expression.EvaluateNumberOrValue(context, out number);
+        }
+
+        var jsVal = (JsValue) entry!;
+        if (jsVal.IsNumber())
+        {
+            number = Unsafe.As<JsNumber>(jsVal)._value;
+            return null;
+        }
+
+        number = 0;
+        return jsVal;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static JsValue GetValue(EvaluationContext context, object? value)
     {
         return value switch

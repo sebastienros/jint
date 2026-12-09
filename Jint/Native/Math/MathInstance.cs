@@ -12,6 +12,15 @@ internal sealed partial class MathInstance : BuiltinShapeObject
     private readonly Realm _realm;
     private Random? _random;
 
+    // Cached original intrinsic function objects for JintCallExpression's unboxed Math fast lane.
+    private JsValue? _fnSin;
+    private JsValue? _fnCos;
+    private JsValue? _fnSqrt;
+    private JsValue? _fnAbs;
+    private JsValue? _fnFloor;
+    private JsValue? _fnCeil;
+    private JsValue? _fnPow;
+
     [JsProperty(Name = "E", Flags = PropertyFlag.AllForbidden)] private static readonly JsNumber EValue = new(System.Math.E);
     [JsProperty(Name = "LN10", Flags = PropertyFlag.AllForbidden)] private static readonly JsNumber LN10Value = new(System.Math.Log(10));
     [JsProperty(Name = "LN2", Flags = PropertyFlag.AllForbidden)] private static readonly JsNumber LN2Value = new(System.Math.Log(2));
@@ -34,6 +43,164 @@ internal sealed partial class MathInstance : BuiltinShapeObject
         // CreateProperties_Generated installs the built-in shape (this derives from BuiltinShapeObject).
         CreateProperties_Generated();
         CreateSymbols_Generated();
+
+        _fnSin = GetOwnProperty("sin")._value;
+        _fnCos = GetOwnProperty("cos")._value;
+        _fnSqrt = GetOwnProperty("sqrt")._value;
+        _fnAbs = GetOwnProperty("abs")._value;
+        _fnFloor = GetOwnProperty("floor")._value;
+        _fnCeil = GetOwnProperty("ceil")._value;
+        _fnPow = GetOwnProperty("pow")._value;
+    }
+
+    internal enum UnboxedMathOp : byte
+    {
+        None = 0,
+        Sin = 1,
+        Cos = 2,
+        Sqrt = 3,
+        Abs = 4,
+        Floor = 5,
+        Ceil = 6,
+        Pow = 7,
+    }
+
+    internal UnboxedMathOp IdentifyUnboxedMathOp(JsValue callee, int argCount)
+    {
+        EnsureInitialized();
+        if (argCount == 1)
+        {
+            if (ReferenceEquals(callee, _fnSin)) return UnboxedMathOp.Sin;
+            if (ReferenceEquals(callee, _fnCos)) return UnboxedMathOp.Cos;
+            if (ReferenceEquals(callee, _fnSqrt)) return UnboxedMathOp.Sqrt;
+            if (ReferenceEquals(callee, _fnAbs)) return UnboxedMathOp.Abs;
+            if (ReferenceEquals(callee, _fnFloor)) return UnboxedMathOp.Floor;
+            if (ReferenceEquals(callee, _fnCeil)) return UnboxedMathOp.Ceil;
+        }
+        else if (argCount == 2)
+        {
+            if (ReferenceEquals(callee, _fnPow)) return UnboxedMathOp.Pow;
+        }
+
+        return UnboxedMathOp.None;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static double InvokeUnaryUnboxed(UnboxedMathOp op, double x)
+    {
+        switch (op)
+        {
+            case UnboxedMathOp.Sin:
+                if (double.IsNaN(x) || double.IsInfinity(x)) return double.NaN;
+                if (x == 0) return x; // preserves +0 and -0
+                return System.Math.Sin(x);
+            case UnboxedMathOp.Cos:
+                if (double.IsNaN(x) || double.IsInfinity(x)) return double.NaN;
+                if (x == 0) return 1.0;
+                return System.Math.Cos(x);
+            case UnboxedMathOp.Sqrt:
+                return System.Math.Sqrt(x);
+            case UnboxedMathOp.Abs:
+                if (x == 0) return 0.0; // -0 -> +0
+                return System.Math.Abs(x);
+            case UnboxedMathOp.Floor:
+                if (x == 0 || double.IsNaN(x) || double.IsInfinity(x)) return x;
+                return System.Math.Floor(x);
+            case UnboxedMathOp.Ceil:
+                if (x == 0 || double.IsNaN(x) || double.IsInfinity(x)) return x;
+#if NETFRAMEWORK
+                if (x < 0 && x > -1) return -0.0;
+#endif
+                return System.Math.Ceiling(x);
+            default:
+                return double.NaN;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static double PowUnboxed(double x, double y)
+    {
+        if (x > 0 && !double.IsInfinity(x) && y != 0 && !double.IsInfinity(y) && !double.IsNaN(y))
+        {
+            return System.Math.Pow(x, y);
+        }
+
+        if (y == 0)
+        {
+            return 1.0;
+        }
+
+        return HandlePowUnlikelyDouble(y, x);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static double HandlePowUnlikelyDouble(double y, double x)
+    {
+        if (double.IsNaN(y) || double.IsNaN(x))
+        {
+            return double.NaN;
+        }
+
+        var absX = System.Math.Abs(x);
+        if (absX > 1)
+        {
+            if (double.IsPositiveInfinity(y)) return double.PositiveInfinity;
+            if (double.IsNegativeInfinity(y)) return 0.0;
+        }
+
+        if (absX == 1 && double.IsInfinity(y))
+        {
+            return double.NaN;
+        }
+
+        if (absX < 1)
+        {
+            if (double.IsPositiveInfinity(y)) return 0.0;
+            if (double.IsNegativeInfinity(y)) return double.PositiveInfinity;
+        }
+
+        if (double.IsPositiveInfinity(x))
+        {
+            if (y > 0) return double.PositiveInfinity;
+            if (y < 0) return 0.0;
+        }
+
+        if (double.IsNegativeInfinity(x))
+        {
+            if (y > 0)
+            {
+                return System.Math.Abs(y % 2).Equals(1) ? double.NegativeInfinity : double.PositiveInfinity;
+            }
+            if (y < 0)
+            {
+                return System.Math.Abs(y % 2).Equals(1) ? -0.0 : 0.0;
+            }
+        }
+
+        if (NumberInstance.IsPositiveZero(x))
+        {
+            if (y > 0) return 0.0;
+            if (y < 0) return double.PositiveInfinity;
+        }
+
+        if (NumberInstance.IsNegativeZero(x))
+        {
+            if (y > 0)
+            {
+                return System.Math.Abs(y % 2).Equals(1) ? -0.0 : 0.0;
+            }
+            if (y < 0)
+            {
+                return System.Math.Abs(y % 2).Equals(1) ? double.NegativeInfinity : double.PositiveInfinity;
+            }
+        }
+
+        if (x < 0 && !double.IsInfinity(x) && !double.IsInfinity(y) && !TypeConverter.IsIntegralNumber(y))
+        {
+            return double.NaN;
+        }
+
+        return System.Math.Pow(x, y);
     }
 
     [JsFunction(FastCall = true, Leaf = true)]
@@ -585,156 +752,10 @@ internal sealed partial class MathInstance : BuiltinShapeObject
         return lowest;
     }
 
-    [JsFunction]
-    private static JsValue Pow(JsValue thisObject, [ToNumber] double x, [ToNumber] double y)
+    [JsFunction(FastCall = true, Leaf = true)]
+    private static JsNumber Pow(JsValue thisObject, [ToNumber] double x, [ToNumber] double y)
     {
-        // check easy case where values are valid
-        if (x > 1 && y > 1 && x < int.MaxValue && y < int.MaxValue)
-        {
-            return System.Math.Pow(x, y);
-        }
-
-        if (y == 0)
-        {
-            return 1;
-        }
-
-        return HandlePowUnlikely(y, x);
-    }
-
-    private static JsValue HandlePowUnlikely(double y, double x)
-    {
-        if (double.IsNaN(y))
-        {
-            return JsNumber.DoubleNaN;
-        }
-
-        if (double.IsNaN(x))
-        {
-            return JsNumber.DoubleNaN;
-        }
-
-        var absX = System.Math.Abs(x);
-        if (absX > 1)
-        {
-            if (double.IsPositiveInfinity(y))
-            {
-                return JsNumber.DoublePositiveInfinity;
-            }
-
-            if (double.IsNegativeInfinity(y))
-            {
-                return JsNumber.PositiveZero;
-            }
-        }
-
-        if (absX == 1)
-        {
-            if (double.IsInfinity(y))
-            {
-                return JsNumber.DoubleNaN;
-            }
-        }
-
-        if (absX < 1)
-        {
-            if (double.IsPositiveInfinity(y))
-            {
-                return 0;
-            }
-
-            if (double.IsNegativeInfinity(y))
-            {
-                return JsNumber.DoublePositiveInfinity;
-            }
-        }
-
-        if (double.IsPositiveInfinity(x))
-        {
-            if (y > 0)
-            {
-                return JsNumber.DoublePositiveInfinity;
-            }
-
-            if (y < 0)
-            {
-                return JsNumber.PositiveZero;
-            }
-        }
-
-        if (double.IsNegativeInfinity(x))
-        {
-            if (y > 0)
-            {
-                if (System.Math.Abs(y % 2).Equals(1))
-                {
-                    return JsNumber.DoubleNegativeInfinity;
-                }
-
-                return JsNumber.DoublePositiveInfinity;
-            }
-
-            if (y < 0)
-            {
-                if (System.Math.Abs(y % 2).Equals(1))
-                {
-                    return JsNumber.NegativeZero;
-                }
-
-                return JsNumber.PositiveZero;
-            }
-        }
-
-        if (NumberInstance.IsPositiveZero(x))
-        {
-            // If x is +0 and y>0, the result is +0.
-            if (y > 0)
-            {
-                return 0;
-            }
-
-            // If x is +0 and y<0, the result is +∞.
-            if (y < 0)
-            {
-                return JsNumber.DoublePositiveInfinity;
-            }
-        }
-
-
-        if (NumberInstance.IsNegativeZero(x))
-        {
-            if (y > 0)
-            {
-                // If x is −0 and y>0 and y is an odd integer, the result is −0.
-                if (System.Math.Abs(y % 2).Equals(1))
-                {
-                    return JsNumber.NegativeZero;
-                }
-
-                // If x is −0 and y>0 and y is not an odd integer, the result is +0.
-                return JsNumber.PositiveZero;
-            }
-
-            if (y < 0)
-            {
-                // If x is −0 and y<0 and y is an odd integer, the result is −∞.
-                if (System.Math.Abs(y % 2).Equals(1))
-                {
-                    return JsNumber.DoubleNegativeInfinity;
-                }
-
-                // If x is −0 and y<0 and y is not an odd integer, the result is +∞.
-                return JsNumber.DoublePositiveInfinity;
-            }
-        }
-
-        // If x<0 and x is finite and y is finite and y is not an integer, the result is NaN.
-        if (x < 0 && !double.IsInfinity(x) && !double.IsInfinity(y) && !TypeConverter.IsIntegralNumber(y))
-        {
-            return JsNumber.DoubleNaN;
-        }
-
-        return System.Math.Pow(x, y);
+        return JsNumber.Create(PowUnboxed(x, y));
     }
 
     [JsFunction(FastCall = true, Leaf = true)]
@@ -859,21 +880,21 @@ internal sealed partial class MathInstance : BuiltinShapeObject
     // enough that JIT may decline to inline these tiny callees by default. Spec edge cases (NaN,
     // ±0, ±Infinity) are handled by the System.Math implementations themselves for these three.
 
-    [JsFunction]
+    [JsFunction(FastCall = true, Leaf = true)]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static JsValue Sqrt(JsValue thisObject, [ToNumber] double x)
     {
         return System.Math.Sqrt(x);
     }
 
-    [JsFunction]
+    [JsFunction(FastCall = true, Leaf = true)]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static JsValue Tan(JsValue thisObject, [ToNumber] double x)
     {
         return System.Math.Tan(x);
     }
 
-    [JsFunction]
+    [JsFunction(FastCall = true, Leaf = true)]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static JsValue Tanh(JsValue thisObject, [ToNumber] double x)
     {
