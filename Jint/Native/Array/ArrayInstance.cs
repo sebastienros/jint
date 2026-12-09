@@ -885,6 +885,14 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool TryGetArrayIndex(double value, out uint index)
+    {
+        var intValue = (uint) value;
+        index = intValue;
+        return value == intValue && intValue != uint.MaxValue;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool IsArrayIndex(JsValue p, out uint index)
     {
         if (p.IsNumber())

@@ -1189,7 +1189,7 @@ internal sealed class JintAssignmentExpression : JintExpression
             // resolves base+rhs once and stores straight into a live writable data descriptor, otherwise completes
             // through PutValue. Only declines (returns false) before evaluating anything, so the slow path stays sound.
             if (_left is JintMemberExpression memberLeft
-                && memberLeft.TryAssignFast(context, _right, out var fastResult))
+                && memberLeft.TryAssignFast(context, _right, _rightSumOfProducts, out var fastResult))
             {
                 return fastResult;
             }
