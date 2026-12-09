@@ -810,10 +810,25 @@ public sealed partial class Page
         // engine and everything on it. The fragment being non-null is what makes navigating to the same URL
         // without one a reload rather than a no-op — and `location.reload()` says so outright, because the
         // URL it re-navigates to may well carry a fragment already.
-        if (!request.Reload && _load is not null && target.Fragment is not null && PageUrl.IsSameDocument(current, href))
+        // Check _loop.HasEngine as well as _load: a prior navigation with WaitUntil.Commit/DomContentLoaded
+        // may still be finishing LoadInto on the loop thread, so checking _load inside the loop serializes
+        // behind that commit rather than observing a transient null _load from the caller thread.
+        if (!request.Reload && (_load is not null || _loop.HasEngine) && target.Fragment is not null && PageUrl.IsSameDocument(current, href))
         {
-            await _loop.PostAsync(engine => FragmentNavigate(engine, href, request.History)).ConfigureAwait(false);
-            return _response;
+            var handled = await _loop.PostAsync(engine =>
+            {
+                if (_load is null)
+                {
+                    return false;
+                }
+
+                FragmentNavigate(engine, href, request.History);
+                return true;
+            }).ConfigureAwait(false);
+            if (handled)
+            {
+                return _response;
+            }
         }
 
         // Minted here rather than at the commit, because a client is told a navigation started before
@@ -821,7 +836,7 @@ public sealed partial class Page
         var loaderId = NextLoaderId();
         _observer?.NavigationStarted(href, loaderId);
 
-        if (_load is not null)
+        if (_load is not null || _loop.HasEngine)
         {
             var stay = await _loop.PostAsync(FireBeforeUnload).ConfigureAwait(false);
             if (stay && request.Options.AllowCancel)
@@ -889,28 +904,38 @@ public sealed partial class Page
                     ResourceTiming: resourceTiming));
         });
 
-        // The signal for the requested phase, so that WaitUntil.Commit really does answer before the load
-        // events have run. A commit that fails before its phase arrives wins the race and throws.
-        var wanted = signals.For(request.Options.WaitUntil);
-        var finished = await Task.WhenAny(commit, wanted).ConfigureAwait(false);
-
-        if (ReferenceEquals(finished, commit))
+        if (request.Options.WaitUntil == WaitUntilState.Load)
         {
+            // NavigationPhase.Loaded is raised inside PageDocument.Load just before LoadInto publishes
+            // _load and _mainFrame (and Commit fires popstate on traversals). Awaiting commit itself ensures
+            // those fields are published before NavigateAsync returns.
             await commit.ConfigureAwait(false);
         }
         else
         {
-            // The rest of the load runs on; its failure would otherwise be an unobserved faulted task.
-            _ = commit.ContinueWith(
-                static (task, state) =>
-                {
-                    if (task.Exception is { } exception)
+            // The signal for the requested phase, so that WaitUntil.Commit really does answer before the load
+            // events have run. A commit that fails before its phase arrives wins the race and throws.
+            var wanted = signals.For(request.Options.WaitUntil);
+            var finished = await Task.WhenAny(commit, wanted).ConfigureAwait(false);
+
+            if (ReferenceEquals(finished, commit))
+            {
+                await commit.ConfigureAwait(false);
+            }
+            else
+            {
+                // The rest of the load runs on; its failure would otherwise be an unobserved faulted task.
+                _ = commit.ContinueWith(
+                    static (task, state) =>
                     {
-                        ((Page) state!)._recorder.Add(PageErrorKind.ReportedError, exception.GetBaseException().Message, "Navigation");
-                    }
-                },
-                this,
-                TaskScheduler.Default);
+                        if (task.Exception is { } exception)
+                        {
+                            ((Page) state!)._recorder.Add(PageErrorKind.ReportedError, exception.GetBaseException().Message, "Navigation");
+                        }
+                    },
+                    this,
+                    TaskScheduler.Default);
+            }
         }
 
         return response;
@@ -1061,7 +1086,7 @@ public sealed partial class Page
     /// </summary>
     private bool FireBeforeUnload(Engine engine)
     {
-        if (PageRuntime.Find(engine) is not { } runtime || engine._webApi?.GlobalEventTarget is not { } window)
+        if (_load is null || PageRuntime.Find(engine) is not { } runtime || engine._webApi?.GlobalEventTarget is not { } window)
         {
             return false;
         }

@@ -355,6 +355,26 @@ public sealed class NavigationTests
     }
 
     [Test]
+    public async Task BeforeUnloadCancelsImmediatelyAfterCommitPhaseNavigation()
+    {
+        await using var fixture = await LoopbackPage.CreateAsync(server => server
+            .MapHtml("/one.html", "<title>one</title><script>addEventListener('beforeunload', function (e) { e.preventDefault(); })</script>")
+            .MapHtml("/two.html", "<title>two</title>"));
+
+        // Even when the first navigation returns at WaitUntilState.Commit (before LoadInto finishes
+        // publishing _load on the loop), an immediate second navigation must still serialize behind
+        // that commit and observe the registered beforeunload listener.
+        await fixture.Page.NavigateAsync(fixture.Url("/one.html"), new NavigationOptions { WaitUntil = WaitUntilState.Commit });
+
+        var act = async () => await fixture.Page.NavigateAsync(
+            fixture.Url("/two.html"),
+            new NavigationOptions { AllowCancel = true });
+
+        await act.Should().ThrowAsync<NavigationFailedException>();
+        (await fixture.Page.TitleAsync()).Should().Be("one");
+    }
+
+    [Test]
     public async Task AUrlTheContextsFilterRefusesNeverReachesTheSocket()
     {
         await using var fixture = await LoopbackPage.CreateAsync(

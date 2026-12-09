@@ -179,4 +179,19 @@ public sealed class EvalCacheTests
             }
         });
     }
+
+    [Test]
+    public void LargeEvalSourcesAboveSharedThresholdStillEvaluateAndCacheLocally()
+    {
+        // >8 KiB (above SharedCacheMaxSourceLength) and <=32 KiB (within local CacheMaxSourceLength).
+        var padding = new string(' ', 9 * 1024);
+        var source = $"\"use strict\";{padding}var x = 40 + 2; x;";
+
+        using var engine = new Engine();
+        engine.SetValue("src", source);
+        for (var i = 0; i < 4; i++)
+        {
+            engine.Evaluate("eval(src)").AsNumber().Should().Be(42);
+        }
+    }
 }
