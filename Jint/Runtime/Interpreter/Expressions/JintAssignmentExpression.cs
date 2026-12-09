@@ -576,11 +576,10 @@ internal sealed class JintAssignmentExpression : JintExpression
             return TryCompoundSlotValue(context, declarativeEnvironment, slotIndex, out _) != CompoundOutcome.Declined;
         }
 
-        var rval = _right.GetValue(context);
+        var rval = _right.EvaluateNumberOrValue(context, out var right);
 
-        if (rval is JsNumber rightNumber && _operator != Operator.ExponentiationAssignment)
+        if (rval is null && _operator != Operator.ExponentiationAssignment)
         {
-            var right = rightNumber._value;
             double result;
             switch (_operator)
             {
@@ -603,22 +602,22 @@ internal sealed class JintAssignmentExpression : JintExpression
                     result = RemainderUnboxed(left, right);
                     break;
                 case Operator.BitwiseAndAssignment:
-                    result = TypeConverter.ToInt32(left) & TypeConverter.ToInt32(right);
+                    result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.BitwiseAnd, left, right);
                     break;
                 case Operator.BitwiseOrAssignment:
-                    result = TypeConverter.ToInt32(left) | TypeConverter.ToInt32(right);
+                    result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.BitwiseOr, left, right);
                     break;
                 case Operator.BitwiseXorAssignment:
-                    result = TypeConverter.ToInt32(left) ^ TypeConverter.ToInt32(right);
+                    result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.BitwiseXor, left, right);
                     break;
                 case Operator.LeftShiftAssignment:
-                    result = TypeConverter.ToInt32(left) << (int) (TypeConverter.ToUint32(right) & 0x1F);
+                    result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.LeftShift, left, right);
                     break;
                 case Operator.RightShiftAssignment:
-                    result = TypeConverter.ToInt32(left) >> (int) (TypeConverter.ToUint32(right) & 0x1F);
+                    result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.RightShift, left, right);
                     break;
                 case Operator.UnsignedRightShiftAssignment:
-                    result = (uint) TypeConverter.ToInt32(left) >> (int) (TypeConverter.ToUint32(right) & 0x1F);
+                    result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.UnsignedRightShift, left, right);
                     break;
                 default:
                     Throw.NotImplementedException();
@@ -630,7 +629,7 @@ internal sealed class JintAssignmentExpression : JintExpression
         }
 
         // rare: number op= non-number (string concat, BigInt mix error, exponentiation)
-        var newLeftValue = ComputeCompound(context, JsNumber.Create(left), rval);
+        var newLeftValue = ComputeCompound(context, JsNumber.Create(left), rval ?? JsNumber.Create(right));
         declarativeEnvironment.SetMutableBinding(_leftIdentifier.Identifier.Key, newLeftValue, context.Engine.ExecutionContext.Strict);
         return true;
     }
@@ -860,6 +859,7 @@ internal sealed class JintAssignmentExpression : JintExpression
         // arithmetic op. Computed eagerly (from the AST, before the lazy Initialize) so HasDiscardFastPath
         // only routes this shape through EvaluateAndDiscard; every other assignment keeps its exact path.
         private readonly bool _structurallyNumeric;
+        private readonly bool _hasIdentifierLeft;
 
         // Sum-of-products right-hand sides (the 3d-cube matrix kernels) evaluate on raw doubles
         // and box once instead of per binary node; see JintBinaryExpression.SumOfProductsLane.
@@ -875,6 +875,7 @@ internal sealed class JintAssignmentExpression : JintExpression
 
         public SimpleAssignmentExpression(AssignmentExpression expression) : base(expression)
         {
+            _hasIdentifierLeft = expression.Left is Identifier;
             _structurallyNumeric = IsNumericAssignmentShape(expression);
         }
 
@@ -1090,7 +1091,7 @@ internal sealed class JintAssignmentExpression : JintExpression
             return true;
         }
 
-        internal override bool HasDiscardFastPath => _structurallyNumeric;
+        internal override bool HasDiscardFastPath => _hasIdentifierLeft;
 
         internal override void EvaluateAndDiscard(EvaluationContext context)
         {
@@ -1105,7 +1106,76 @@ internal sealed class JintAssignmentExpression : JintExpression
                 return;
             }
 
+            if (_leftIdentifier is not null
+                && _leftIdentifier._cachedGlobalEnv is null
+                && !_evalOrArguments
+                && !_leftIsCoverParenthesized
+                && !_rightIsAnonymousClassExpression
+                && !_rightNeedsFunctionName
+                && TryAssignSlotDiscard(context))
+            {
+                return;
+            }
+
             EvaluateInternal(context);
+        }
+
+        private bool TryAssignSlotDiscard(EvaluationContext context)
+        {
+            var engine = context.Engine;
+            ref readonly var executionContext = ref engine.ExecutionContext;
+            if (executionContext.Suspendable is not null)
+            {
+                return false;
+            }
+
+            if (!_lhsSlotCache.TryResolve(engine, executionContext.LexicalEnvironment, _leftIdentifier!.Identifier, out var environment, out var slotIndex))
+            {
+                return false;
+            }
+
+            var slots = environment._slots;
+            if (slots is null || (uint) slotIndex >= (uint) slots.Length)
+            {
+                return false;
+            }
+
+            ref var binding = ref slots[slotIndex];
+            if (!binding.Mutable || !binding.IsInitialized())
+            {
+                return false;
+            }
+
+            var rval = _right.EvaluateNumberOrValue(context, out var rnum);
+            if (context.IsGeneratorAborted())
+            {
+                return true;
+            }
+
+            if (rval is null)
+            {
+                if (binding.Mutable && binding.IsInitialized())
+                {
+                    binding = binding.WithUnboxedNumber(rnum);
+                }
+                else
+                {
+                    environment.SetMutableBinding(_leftIdentifier.Identifier, JsNumber.Create(rnum), engine.ExecutionContext.Strict);
+                }
+            }
+            else
+            {
+                if (binding.Mutable && binding.IsInitialized())
+                {
+                    binding = binding.ChangeValue(rval);
+                }
+                else
+                {
+                    environment.SetMutableBinding(_leftIdentifier.Identifier, rval, engine.ExecutionContext.Strict);
+                }
+            }
+
+            return true;
         }
 
         /// <summary>
