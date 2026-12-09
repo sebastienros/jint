@@ -791,10 +791,11 @@ internal sealed class JintMemberExpression : JintExpression
         context.LastSyntaxElement = _expression;
 
         // Object receivers take the own-property/prototype cache path below; primitive string receivers
-        // take the prototype-only string-method cache further down. Other primitive receivers
-        // (number/boolean/...) return undefined here so the caller falls through to the Reference path.
-        // The identifier/`this` receiver is side-effect-free, so re-evaluating it on that path is
-        // unobservable.
+        // take the prototype-only string-method cache further down. Every other base (undefined, null,
+        // number, boolean, ...) and a string whose method misses that cache falls out of the bottom with
+        // a null callee and the already-evaluated base in thisObject: the caller completes the call through
+        // a Reference it builds from that value, so the base — which may be any expression, a getter
+        // included — is evaluated exactly once and never again on the fallback.
         if (baseValue.IsObject())
         {
             var baseObject = baseValue.AsObjectNoTypeCheck();
