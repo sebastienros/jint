@@ -80,8 +80,14 @@ public interface ITimeZoneProvider
     /// Gets the identifier of the machine's time zone, which <c>Temporal.Now</c> uses when a script names no zone.
     /// </summary>
     /// <remarks>
-    /// Consulted only for an engine running on <see cref="TimeZoneInfo.Local"/>. An engine given another zone, through
-    /// <see cref="Options.TimeZone"/> or its <see cref="Options.TimeSystem"/>, answers in that zone instead, as <c>Date</c> does.
+    /// <para>
+    /// Consulted only for an engine left on the default <see cref="Options.TimeZone"/>. An engine given another zone,
+    /// through <see cref="Options.TimeZone"/> or its <see cref="Options.TimeSystem"/>, answers in that zone instead, as <c>Date</c> does.
+    /// </para>
+    /// <para>
+    /// That zone is named through <see cref="CanonicalizeTimeZone"/>, which is handed its <see cref="TimeZoneInfo.Id"/> first:
+    /// on Windows that can be a Windows Id, and returning <see langword="null"/> for one lets the engine map it to IANA.
+    /// </para>
     /// </remarks>
     string GetDefaultTimeZone();
 

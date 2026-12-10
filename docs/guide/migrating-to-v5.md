@@ -9647,6 +9647,32 @@ pattern made before asking for the iterator. Arrays, arguments objects, typed ar
 collections never made that read, and spread, `for`-`of`, `Array.from` and parameter patterns never did either. There
 is nothing to switch back.
 
+### 4.271 `Temporal.Now` answers in the zone the engine was given, not the machine's ([#4857](https://github.com/sebastienros/jint/issues/4857))
+
+[SystemTimeZoneIdentifier](https://tc39.es/ecma262/#sec-systemtimezoneidentifier) is the host's zone, and `Date` has
+always read it from `Options.TimeZone` (or `Options.TimeSystem.DefaultTimeZone`). `Temporal.Now` asked the time zone
+provider instead, and `DefaultTimeZoneProvider.GetDefaultTimeZone` answers from `TimeZoneInfo.Local`, so the two
+disagreed whenever a host set a zone:
+
+```c#
+var engine = new Engine(options => options.TimeZone = TimeZoneInfo.Utc);   // on a machine in Helsinki
+engine.Evaluate("new Date().toString()");                     // ... GMT+0000 (Coordinated Universal Time)
+engine.Evaluate("Temporal.Now.zonedDateTimeISO().toString()");
+// 4.x / earlier 5.0: 2026-12-10T08:55:54.726+02:00[EET]
+// 5.x:               2026-12-10T06:55:54.726+00:00[UTC]
+```
+
+`timeZoneId()` and every `*ISO()` form called without a zone now use the engine's zone, named the way the time zone
+provider spells it (`Asia/Tokyo`, `UTC`), as the IANA name of a Windows Id (`Tokyo Standard Time` → `Asia/Tokyo`), or
+by its standard offset when it has neither (a `TimeZoneInfo.CreateCustomTimeZone` zone → `+05:30`). On .NET 8 and later
+on Windows, a machine zone outside `DefaultTimeZoneProvider`'s own table is now named by its IANA name rather than its
+Windows Id, which no `Temporal` constructor accepted.
+
+**What could break:** an engine given a zone no longer answers `Temporal.Now` in the machine's zone, and an
+`ITimeZoneProvider.GetDefaultTimeZone` override is consulted only for an engine left on the default
+`Options.TimeZone`. A script that wants the machine's zone back names it, `Temporal.Now.zonedDateTimeISO("Europe/Helsinki")`;
+a host that wants its provider's default back leaves `Options.TimeZone` alone.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so

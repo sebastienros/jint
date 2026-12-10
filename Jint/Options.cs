@@ -25,6 +25,9 @@ public sealed partial class Options
     private static readonly CultureInfo _defaultCulture = CultureInfo.CurrentCulture;
     private static readonly TimeZoneInfo _defaultTimeZone = TimeZoneInfo.Local;
 
+    /// <summary>The machine's zone as this process first read it, which <see cref="TimeZone"/> defaults to.</summary>
+    internal static TimeZoneInfo DefaultTimeZone => _defaultTimeZone;
+
     private ITimeSystem? _timeSystem;
     internal List<EngineConfiguration> _configurations { get; private set; } = new();
 
