@@ -9722,6 +9722,28 @@ listed by its CLDR name rather than its Windows Id.
 nothing to switch back; a host that wants another name for the machine's zone overrides `GetDefaultTimeZone` with a
 primary identifier.
 
+### 4.274 An `Intl.DateTimeFormat` given no `timeZone` formats in, and reports, the engine's zone
+
+[CreateDateTimeFormat](https://tc39.es/ecma402/#sec-createdatetimeformat) gives a formatter without a `timeZone`
+option the host's zone, which for an engine is `Options.TimeZone` (or `Options.TimeSystem.DefaultTimeZone`), the zone
+`Date` and `Temporal.Now` answer in (§4.271). `format`, `formatToParts`, `formatRange` and `formatRangeToParts` turned
+a `Date` or a time value into the machine's local time instead, read the machine's clock for `format()` with no
+argument, and `resolvedOptions().timeZone` reported the machine's zone - on .NET Framework as its Windows Id:
+
+```c#
+var engine = new Engine(options => options.TimeZone = TimeZoneInfo.Utc);   // on a machine in Helsinki
+engine.Evaluate("new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).format(0)");
+// 4.x / earlier 5.0: "02:00"      5.x: "00:00", as new Date(0).toLocaleTimeString() already said
+engine.Evaluate("new Intl.DateTimeFormat().resolvedOptions().timeZone");
+// 4.x / earlier 5.0: "Europe/Kiev" (net472: "FLE Standard Time")      5.x: "UTC"
+```
+
+The zone is reported as `Temporal.Now.timeZoneId()` names it, so the two agree unless a host overrides
+`ITimeZoneProvider.GetDefaultTimeZone`, which only `Temporal.Now` reads. A formatter given a `timeZone` is unchanged.
+
+**What could break:** an engine given a zone no longer formats `Intl.DateTimeFormat` output in the machine's zone. A
+script that wants the machine's zone back names it in the `timeZone` option.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so
