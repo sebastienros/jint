@@ -171,8 +171,8 @@ internal sealed partial class TemporalNow : BuiltinShapeObject
             return TemporalHelpers.FormatOffsetRounded((long) zone.BaseUtcOffset.TotalMinutes * TemporalHelpers.NanosecondsPerMinute);
         }
 
-        // The answer is a primary identifier, and every alias of UTC has "UTC" as its primary. Other Link names
-        // keep their spelling: the tz database's links join zones across countries (Europe/Amsterdam to
+        // The specification asks for a primary identifier, and every alias of UTC has "UTC" as its primary. Other
+        // Link names keep their spelling: the tz database's links join zones across countries (Europe/Amsterdam to
         // Europe/Brussels), which a primary identifier must not, and Jint holds no table that tells them apart.
         var zoneOfIdentifier = Intl.Data.TimeZoneData.TryGetLinkTarget(identifier, out var target) ? target : identifier;
         return zoneOfIdentifier.Equals("Etc/UTC", StringComparison.OrdinalIgnoreCase)
