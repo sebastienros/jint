@@ -925,8 +925,10 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
         var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var kvp in IanaToWindows)
         {
-            // First IANA name wins for each Windows ID
-            if (!dict.ContainsKey(kvp.Value))
+            // The first Area/Location name wins for each Windows ID, and a bare legacy name only where no city
+            // follows it: FLE Standard Time is Europe/Helsinki, not EET, which tzdata 2024b made a Link to
+            // Europe/Athens.
+            if (!dict.TryGetValue(kvp.Value, out var named) || (!IsAreaLocation(named) && IsAreaLocation(kvp.Key)))
             {
                 dict[kvp.Value] = kvp.Key;
             }
@@ -934,6 +936,8 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
 
         return dict;
     }
+
+    private static bool IsAreaLocation(string ianaId) => ianaId.Contains('/');
 
     private static List<string> BuildAvailableTimeZones()
     {
