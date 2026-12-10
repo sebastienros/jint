@@ -9751,6 +9751,28 @@ to UTC, and a Link name a host's `GetDefaultTimeZone` returns is resolved the wa
 code that compared `Temporal.Now.timeZoneId()` with `Etc/UTC` or another Link name sees its primary identifier. A
 script that wants the machine's zone back names it in the `timeZone` option.
 
+### 4.275 `Intl.DateTimeFormat` converts a named `timeZone` through the engine's time zone provider
+
+An `Intl.DateTimeFormat` given a named `timeZone` looked the zone up with `TimeZoneInfo` itself, and a lookup that failed
+- on .NET Framework, which knows no IANA names, nearly every one - left the time unconverted: the formatter showed the
+UTC wall clock under the zone's name. It now takes the zone's offset from `Options.Temporal.TimeZoneProvider`, the
+resolution `Temporal` uses, which maps IANA names to Windows zones on .NET Framework and is the host's own provider
+when one is installed:
+
+```js
+new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Tokyo", hour: "numeric", minute: "numeric", hourCycle: "h23" }).format(0);
+// 4.x / earlier 5.0 on .NET Framework: "00:00"      5.x: "09:00", as on every other target
+```
+
+A zone that provider cannot resolve is refused at construction with a `RangeError`, as `Temporal` refuses it, rather
+than accepted and formatted in UTC.
+
+**What could break:** on .NET Framework, `Intl.DateTimeFormat` (and `Date.prototype.toLocaleString`) with a `timeZone`
+outside `DefaultTimeZoneProvider`'s IANA-to-Windows table - `Europe/Riga`, `Pacific/Apia` - throws a `RangeError`
+instead of formatting the UTC wall clock. A host that needs those zones there installs a provider that knows them
+(`Options.Temporal.TimeZoneProvider`, for example over NodaTime). A host provider's offsets and refusals now apply
+to `Intl.DateTimeFormat` too.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so

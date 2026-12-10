@@ -696,6 +696,16 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
         return CanonicalizeTimeZone(timeZoneId);
     }
 
+    /// <summary>
+    /// The .NET zone <see cref="Instance"/> resolves an identifier to, the IANA-to-Windows mapping and Link targets
+    /// included: what <c>Intl.DateTimeFormat</c> reads a zone's daylight saving time from when it names it.
+    /// </summary>
+    internal static bool TryFindTimeZone(string timeZoneId, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out TimeZoneInfo? timeZone)
+    {
+        timeZone = Instance.ResolveTimeZone(timeZoneId);
+        return timeZone is not null;
+    }
+
     private TimeZoneInfo? ResolveTimeZone(string timeZoneId)
     {
         if (_timeZoneCache.TryGetValue(timeZoneId, out var cached))

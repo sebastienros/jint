@@ -122,6 +122,27 @@ public class HostLocaleProviderTests
     }
 
     [Test]
+    public void IntlDateTimeFormatTakesAZonesOffsetFromTheTimeZoneProvider()
+    {
+        var engine = new Engine(options => options.Temporal.TimeZoneProvider = new TokyoAnHourAhead());
+
+        engine.Evaluate("new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Tokyo', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).format(0)")
+            .AsString().Should().Be("10:00");
+        engine.Evaluate("Temporal.Instant.fromEpochMilliseconds(0).toZonedDateTimeISO('Asia/Tokyo').hour").AsNumber().Should().Be(10);
+    }
+
+    [Test]
+    public void IntlDateTimeFormatRefusesAZoneTheTimeZoneProviderRefuses()
+    {
+        var engine = new Engine(options => options.Temporal.TimeZoneProvider = new NoRiga());
+
+        engine.Evaluate("try { new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Riga' }); 'accepted' } catch (e) { e.constructor.name }")
+            .AsString().Should().Be("RangeError");
+        engine.Evaluate("new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Helsinki' }).resolvedOptions().timeZone")
+            .AsString().Should().Be("Europe/Helsinki");
+    }
+
+    [Test]
     public void OverridingOneCalendarLeavesTheOtherTenInherited()
     {
         var engine = new Engine(options => options.Temporal.CalendarProvider = new ShiftedHebrewEra());
@@ -633,6 +654,20 @@ file sealed class GermanLists : DefaultCldrProvider
 file sealed class FixedDefaultZone : DefaultTimeZoneProvider
 {
     public override string GetDefaultTimeZone() => "Pacific/Auckland";
+}
+
+/// <summary>One time zone datum — Tokyo's offset, an hour more than its own; the other eight members are inherited.</summary>
+file sealed class TokyoAnHourAhead : DefaultTimeZoneProvider
+{
+    public override long GetOffsetNanosecondsFor(string timeZoneId, BigInteger epochNanoseconds)
+        => timeZoneId == "Asia/Tokyo" ? 10L * 3_600_000_000_000L : base.GetOffsetNanosecondsFor(timeZoneId, epochNanoseconds);
+}
+
+/// <summary>One time zone datum — which zones are valid, all but Riga; the other eight members are inherited.</summary>
+file sealed class NoRiga : DefaultTimeZoneProvider
+{
+    public override bool IsValidTimeZone(string timeZoneId)
+        => timeZoneId != "Europe/Riga" && base.IsValidTimeZone(timeZoneId);
 }
 
 /// <summary>One calendar's ISO-to-fields conversion; the other three members are inherited.</summary>
