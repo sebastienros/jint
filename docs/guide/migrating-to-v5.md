@@ -9673,6 +9673,18 @@ Windows Id, which no `Temporal` constructor accepted.
 `Options.TimeZone`. A script that wants the machine's zone back names it, `Temporal.Now.zonedDateTimeISO("Europe/Helsinki")`;
 a host that wants its provider's default back leaves `Options.TimeZone` alone.
 
+### 4.273 On Windows, `FLE Standard Time` is named `Europe/Helsinki`, not `EET`
+
+`DefaultTimeZoneProvider` names a Windows zone through its own table, and for `FLE Standard Time` - the zone of Finland,
+the Baltic states and Ukraine - that table answered `EET`, which tzdata 2024b made a Link to `Europe/Athens`. It now
+prefers a city name and answers `Europe/Helsinki`, both for the machine's zone (`GetDefaultTimeZone`, and so
+`Temporal.Now.timeZoneId()` on an engine given no zone) and for a zone a host gives the engine by that Windows Id. No
+other Windows zone's name changes.
+
+**What could break:** a script or host that compared `Temporal.Now.timeZoneId()` with `"EET"` on such a machine. The
+zone's offsets are the same; a host that wants the old name derives from `DefaultTimeZoneProvider` and overrides
+`GetDefaultTimeZone`.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so
