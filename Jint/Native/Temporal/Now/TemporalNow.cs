@@ -140,29 +140,44 @@ internal sealed partial class TemporalNow : BuiltinShapeObject
     }
 
     /// <summary>
-    /// The host's current time zone, which <c>Temporal.Now</c> answers in whenever a script names none: the
-    /// zone <c>Date</c> runs on, so that the two always agree about the local time.
+    /// https://tc39.es/ecma262/#sec-systemtimezoneidentifier — the zone <c>Temporal.Now</c> answers in whenever a
+    /// script names none. It is the zone <c>Date</c> runs on, so that the two agree about the local time.
     /// </summary>
     private string SystemTimeZoneIdentifier()
     {
         var provider = _engine.Options.Temporal.TimeZoneProvider;
         var zone = _engine.Options.TimeSystem.DefaultTimeZone;
 
-        // An engine left on the machine's zone asks the provider, which a host may override to name another.
-        if (ReferenceEquals(zone, TimeZoneInfo.Local))
+        // An engine whose host named no zone is on the machine's, and asks the provider, which a host may override
+        // to name another. Options' own default rather than TimeZoneInfo.Local: a ClearCachedData replaces the
+        // latter, and must not move an engine that was never given a zone onto the path below.
+        if (ReferenceEquals(zone, Options.DefaultTimeZone))
         {
             return provider.GetDefaultTimeZone();
         }
 
-        // A zone the host gave the engine, through Options.TimeZone or a time system of its own, is named as
-        // the provider spells its Id, or the IANA name of a Windows Id. A zone with neither, such as one
-        // TimeZoneInfo.CreateCustomTimeZone made, is named by its standard offset.
+        // A zone the host gave the engine, through Options.TimeZone or a time system of its own, is named as the
+        // provider spells its Id, or the IANA name of a Windows Id. A zone with neither, such as one
+        // TimeZoneInfo.CreateCustomTimeZone made, is named by its standard offset, so in its daylight saving time
+        // Date and Temporal.Now part.
         var identifier = provider.CanonicalizeTimeZone(zone.Id);
         if (identifier is null && DefaultTimeZoneProvider.TryGetIanaIdForWindowsId(zone.Id, out var ianaId))
         {
             identifier = provider.CanonicalizeTimeZone(ianaId);
         }
 
-        return identifier ?? TemporalHelpers.FormatOffsetRounded((long) zone.BaseUtcOffset.TotalMinutes * TemporalHelpers.NanosecondsPerMinute);
+        if (identifier is null)
+        {
+            return TemporalHelpers.FormatOffsetRounded((long) zone.BaseUtcOffset.TotalMinutes * TemporalHelpers.NanosecondsPerMinute);
+        }
+
+        // The specification asks for a primary identifier, and every alias of UTC has "UTC" as its primary. Other
+        // Link names keep their spelling: the tz database's links join zones across countries (Europe/Amsterdam to
+        // Europe/Brussels), which a primary identifier must not, and Jint holds no table that tells them apart.
+        var zoneOfIdentifier = Intl.Data.TimeZoneData.TryGetLinkTarget(identifier, out var target) ? target : identifier;
+        return zoneOfIdentifier.Equals("Etc/UTC", StringComparison.OrdinalIgnoreCase)
+               || zoneOfIdentifier.Equals("Etc/GMT", StringComparison.OrdinalIgnoreCase)
+            ? "UTC"
+            : identifier;
     }
 }

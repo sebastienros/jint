@@ -85,6 +85,21 @@ public class TemporalNowTests
         engine.Evaluate("Temporal.Now.zonedDateTimeISO().offset").AsString().Should().Be("+00:00");
     }
 
+    // Every alias of UTC has "UTC" as its primary identifier. Europe/Amsterdam is a tz database Link to
+    // Europe/Brussels, across a border no primary identifier crosses, so it keeps its own name.
+    [Theory]
+    [InlineData("Etc/UTC", "UTC")]
+    [InlineData("Etc/GMT", "UTC")]
+    [InlineData("GMT", "UTC")]
+    [InlineData("Europe/Amsterdam", "Europe/Amsterdam")]
+    public void NamesTheZoneByItsPrimaryIdentifier(string zoneId, string expected)
+    {
+        var zone = TimeZoneInfo.CreateCustomTimeZone(zoneId, TimeSpan.Zero, zoneId, zoneId);
+        var engine = new Engine(options => options.TimeZone = zone);
+
+        engine.Evaluate("Temporal.Now.timeZoneId()").AsString().Should().Be(expected);
+    }
+
     [Fact]
     public void NamesAZoneWithNoIanaNameByItsOffset()
     {
