@@ -9741,7 +9741,12 @@ engine.Evaluate("new Intl.DateTimeFormat().resolvedOptions().timeZone");
 The zone is reported as `Temporal.Now.timeZoneId()` names it, so the two agree unless a host overrides
 `ITimeZoneProvider.GetDefaultTimeZone`, which only `Temporal.Now` reads. A formatter given a `timeZone` is unchanged.
 
-**What could break:** an engine given a zone no longer formats `Intl.DateTimeFormat` output in the machine's zone. A
+Both now answer a primary identifier for the machine's zone too, as [SystemTimeZoneIdentifier](https://tc39.es/ecma262/#sec-systemtimezoneidentifier)
+requires: `Temporal.Now.timeZoneId()` on an engine given no zone is `UTC` rather than `Etc/UTC` on a Linux machine set
+to UTC, and a Link name a host's `GetDefaultTimeZone` returns is resolved the way §4.272 resolves any other.
+
+**What could break:** an engine given a zone no longer formats `Intl.DateTimeFormat` output in the machine's zone, and
+code that compared `Temporal.Now.timeZoneId()` with `Etc/UTC` or another Link name sees its primary identifier. A
 script that wants the machine's zone back names it in the `timeZone` option.
 
 ## 5. New in v5
