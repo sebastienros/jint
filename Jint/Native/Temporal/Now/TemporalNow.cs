@@ -36,11 +36,7 @@ internal sealed partial class TemporalNow : BuiltinShapeObject
     /// https://tc39.es/proposal-temporal/#sec-temporal.now.timezoneid
     /// </summary>
     [JsFunction]
-    private JsString TimeZoneId(JsValue thisObject)
-    {
-        var provider = _engine.Options.Temporal.TimeZoneProvider;
-        return new JsString(provider.GetDefaultTimeZone());
-    }
+    private JsString TimeZoneId(JsValue thisObject) => new(SystemTimeZoneIdentifier());
 
     /// <summary>
     /// https://tc39.es/proposal-temporal/#sec-temporal.now.instant
@@ -137,9 +133,36 @@ internal sealed partial class TemporalNow : BuiltinShapeObject
     {
         if (timeZoneLike.IsUndefined())
         {
-            return _engine.Options.Temporal.TimeZoneProvider.GetDefaultTimeZone();
+            return SystemTimeZoneIdentifier();
         }
 
         return TemporalHelpers.ToTemporalTimeZoneIdentifier(_engine, _realm, timeZoneLike);
+    }
+
+    /// <summary>
+    /// The host's current time zone, which <c>Temporal.Now</c> answers in whenever a script names none: the
+    /// zone <c>Date</c> runs on, so that the two always agree about the local time.
+    /// </summary>
+    private string SystemTimeZoneIdentifier()
+    {
+        var provider = _engine.Options.Temporal.TimeZoneProvider;
+        var zone = _engine.Options.TimeSystem.DefaultTimeZone;
+
+        // An engine left on the machine's zone asks the provider, which a host may override to name another.
+        if (ReferenceEquals(zone, TimeZoneInfo.Local))
+        {
+            return provider.GetDefaultTimeZone();
+        }
+
+        // A zone the host gave the engine, through Options.TimeZone or a time system of its own, is named as
+        // the provider spells its Id, or the IANA name of a Windows Id. A zone with neither, such as one
+        // TimeZoneInfo.CreateCustomTimeZone made, is named by its standard offset.
+        var identifier = provider.CanonicalizeTimeZone(zone.Id);
+        if (identifier is null && DefaultTimeZoneProvider.TryGetIanaIdForWindowsId(zone.Id, out var ianaId))
+        {
+            identifier = provider.CanonicalizeTimeZone(ianaId);
+        }
+
+        return identifier ?? TemporalHelpers.FormatOffsetRounded((long) zone.BaseUtcOffset.TotalMinutes * TemporalHelpers.NanosecondsPerMinute);
     }
 }

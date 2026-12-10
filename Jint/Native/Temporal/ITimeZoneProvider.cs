@@ -77,8 +77,12 @@ public interface ITimeZoneProvider
     IReadOnlyCollection<string> GetAvailableTimeZones();
 
     /// <summary>
-    /// Gets the system's default time zone identifier.
+    /// Gets the identifier of the machine's time zone, which <c>Temporal.Now</c> uses when a script names no zone.
     /// </summary>
+    /// <remarks>
+    /// Consulted only for an engine running on <see cref="TimeZoneInfo.Local"/>. An engine given another zone, through
+    /// <see cref="Options.TimeZone"/> or its <see cref="Options.TimeSystem"/>, answers in that zone instead, as <c>Date</c> does.
+    /// </remarks>
     string GetDefaultTimeZone();
 
     /// <summary>
