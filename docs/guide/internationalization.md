@@ -12,8 +12,8 @@ var engine = new Engine(options =>
 var text = engine.Evaluate("(1234.5).toLocaleString()").AsString();
 ```
 
-`Culture` affects locale-sensitive formatting. `TimeZone` affects date operations that use the engine's default
-zone. Prefer explicit values in deterministic services and tests.
+`Culture` affects locale-sensitive formatting. `TimeZone` is the engine's default zone: `Date` and `Temporal.Now`
+answer in it when a script names no zone. Prefer explicit values in deterministic services and tests.
 
 ## `Intl` and `Temporal` data
 
@@ -34,7 +34,9 @@ var engine = new Engine(options =>
 ```
 
 The calendar provider controls non-ISO arithmetic and the set of recognized calendar identifiers. The CLDR
-provider supplies localized names and patterns for those calendars.
+provider supplies localized names and patterns for those calendars. The time zone provider's `GetDefaultTimeZone`
+names the machine's zone, so it answers only for an engine left on it; an engine given `Options.TimeZone` reports
+that zone instead.
 
 The per-region tables are embedded, from CLDR 48.2: week data, the hour cycles in use, and the calendars in
 use. A CLDR provider can replace each of them, one member per `Intl.Locale` method:

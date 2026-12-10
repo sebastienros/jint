@@ -107,6 +107,21 @@ public class HostLocaleProviderTests
     }
 
     [Test]
+    public void TheZoneTheHostGivesTheEngineWinsOverTheProvidersDefault()
+    {
+        // Date runs on Options.TimeZone, and Temporal.Now has to agree with it: the provider's default names
+        // the machine's zone, so it answers only for an engine left on that zone.
+        var engine = new Engine(options =>
+        {
+            options.Temporal.TimeZoneProvider = new FixedDefaultZone();
+            options.TimeZone = TimeZoneInfo.Utc;
+        });
+
+        engine.Evaluate("Temporal.Now.timeZoneId()").AsString().Should().Be("UTC");
+        engine.Evaluate("Temporal.Now.zonedDateTimeISO().timeZoneId").AsString().Should().Be("UTC");
+    }
+
+    [Test]
     public void OverridingOneCalendarLeavesTheOtherTenInherited()
     {
         var engine = new Engine(options => options.Temporal.CalendarProvider = new ShiftedHebrewEra());
