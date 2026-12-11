@@ -643,37 +643,17 @@ public sealed class DefaultTimeZoneProvider : ITimeZoneProvider
     }
 
     /// <summary>
-    /// Gets the primary IANA identifier for a timezone, resolving aliases.
-    /// E.g., "Asia/Calcutta" → "Asia/Kolkata", "America/Atka" → "America/Adak".
+    /// Gets the primary identifier of a time zone: a Link resolves to a zone in its own country, and every alias of UTC to "UTC".
     /// </summary>
+    /// <remarks>
+    /// <c>Asia/Calcutta</c> answers <c>Asia/Kolkata</c>, while <c>Europe/Amsterdam</c> stays itself although the tz database
+    /// links it to <c>Europe/Brussels</c>. A name only the system knows is its own primary.
+    /// </remarks>
     public string? GetPrimaryTimeZoneIdentifier(string timeZoneId)
     {
         if (string.IsNullOrEmpty(timeZoneId))
         {
             return null;
-        }
-
-        // UTC variants all map to "UTC"
-        if (timeZoneId.Equals("UTC", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("Etc/UTC", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("Etc/GMT", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("Etc/UCT", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("Etc/GMT0", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("Etc/GMT+0", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("Etc/GMT-0", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("Etc/Greenwich", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("Etc/Universal", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("Etc/Zulu", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("UCT", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("GMT", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("GMT+0", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("GMT-0", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("GMT0", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("Greenwich", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("Universal", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("Zulu", StringComparison.OrdinalIgnoreCase))
-        {
-            return "UTC";
         }
 
         // Offset strings are their own primary identifier
@@ -682,20 +662,11 @@ public sealed class DefaultTimeZoneProvider : ITimeZoneProvider
             return CanonicalizeTimeZone(timeZoneId);
         }
 
-#if NET8_0_OR_GREATER
-        // Use .NET's IANA→Windows mapping to find the primary identifier
-        // Both "Asia/Calcutta" and "Asia/Kolkata" map to "India Standard Time"
-        // Then convert back to get the primary IANA name
-        if (TimeZoneInfo.TryConvertIanaIdToWindowsId(timeZoneId, out var windowsId))
+        if (Intl.Data.TimeZoneData.TryGetPrimaryIdentifier(timeZoneId, out var primary))
         {
-            if (TimeZoneInfo.TryConvertWindowsIdToIanaId(windowsId, out var primaryId))
-            {
-                return primaryId;
-            }
+            return primary;
         }
-#endif
 
-        // Fallback: resolve and return canonicalized form
         return CanonicalizeTimeZone(timeZoneId);
     }
 
