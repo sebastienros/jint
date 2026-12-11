@@ -54,6 +54,12 @@ public class TimeZoneLinkNameTests
     public void ALinkNameFormatsAsItsZone(string link, string zone)
     {
         var engine = new Engine();
+        if (!engine.Options.Temporal.TimeZoneProvider.IsValidTimeZone(zone))
+        {
+            // Intl.DateTimeFormat refuses a zone the provider cannot resolve, as on .NET Framework Asia/Ho_Chi_Minh.
+            Assert.Ignore($"{zone} is not a time zone this runtime resolves.");
+        }
+
         const string Format = "new Intl.DateTimeFormat('en', { timeZone: tz, timeZoneName: 'short', hour: 'numeric' }).format(0)";
 
         engine.SetValue("tz", link);
@@ -72,6 +78,13 @@ public class TimeZoneLinkNameTests
     public void CrossCountryLinkUsesItsOwnMetazoneName(string link, string expectedName)
     {
         var engine = new Engine();
+        if (!engine.Options.Temporal.TimeZoneProvider.IsValidTimeZone(link))
+        {
+            // Intl.DateTimeFormat refuses a zone the provider cannot resolve; on .NET Framework that is every IANA
+            // name outside its table, whatever the metazone data would have named it.
+            Assert.Ignore($"{link} is not a time zone this runtime resolves.");
+        }
+
         engine.SetValue("tz", link);
 
         var name = engine.Evaluate("""

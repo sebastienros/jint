@@ -834,38 +834,6 @@ internal static class TimeZoneData
         return primary is not null;
     }
 
-    /// <summary>
-    /// <see cref="TimeZoneInfo.FindSystemTimeZoneById"/>, retried under a Link's target or a legacy zone's
-    /// approximate target when the system does not know the identifier itself. Throws what the system throws for
-    /// the name as given when neither is found.
-    /// </summary>
-    internal static TimeZoneInfo FindSystemTimeZone(string timeZone)
-    {
-        if (TryFindSystemTimeZone(timeZone, out var found))
-        {
-            return found;
-        }
-
-        return TimeZoneInfo.FindSystemTimeZoneById(timeZone);
-    }
-
-    /// <summary>
-    /// Finds a system time zone by ID or by its Link or legacy fallback target without throwing when absent.
-    /// </summary>
-    internal static bool TryFindSystemTimeZone(
-        string timeZone,
-        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out TimeZoneInfo? found)
-    {
-        if (TimeZoneInfo.TryFindSystemTimeZoneById(timeZone, out found)
-            || (TryGetFallbackTarget(timeZone, out var zone) && TimeZoneInfo.TryFindSystemTimeZoneById(zone, out found)))
-        {
-            return true;
-        }
-
-        found = null;
-        return false;
-    }
-
     private static void EnsureLookupInitialized()
     {
         if (_caseInsensitiveLookup != null) return;
