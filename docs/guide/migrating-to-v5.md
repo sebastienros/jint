@@ -9779,9 +9779,10 @@ to `Intl.DateTimeFormat` too.
 primary identifier the implementation supports, and a `zone.tab` name is primary even where tzdata's default build
 links it to another country's zone (§4.272). `DefaultCldrProvider.GetSupportedTimeZones` answered a hand-kept list of
 tzdata's 337 Zones instead, so `Europe/Amsterdam`, `Atlantic/Reykjavik`, `Europe/Bratislava`, `Arctic/Longyearbyen`,
-`Antarctica/Vostok`, the four POSIX Zones and some hundred more were missing. It now answers the 448 primaries of
-its table, and `Intl.supportedValuesOf` keeps those the engine's time zone provider resolves and names by themselves, so
-every zone it lists is one `Intl.DateTimeFormat` and `Temporal` accept, and no two of them are equal:
+`Antarctica/Vostok`, the four POSIX Zones and some hundred more were missing. It now answers the 449 primaries of
+its table (tzdata 2026e), and `Intl.supportedValuesOf` keeps those the engine's time zone provider resolves and
+names by themselves, so every zone it lists is one `Intl.DateTimeFormat` and `Temporal` accept, and no two of them
+are equal:
 
 ```js
 Intl.supportedValuesOf("timeZone").includes("Europe/Amsterdam");
