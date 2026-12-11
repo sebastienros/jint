@@ -9699,6 +9699,29 @@ is the same on every target and operating system. `Temporal.Now.timeZoneId()` fo
 one, or on `GetPrimaryTimeZoneIdentifier` answering the Windows zone's city. A host that wants the old answer derives
 from `DefaultTimeZoneProvider` and overrides `GetPrimaryTimeZoneIdentifier`.
 
+### 4.273 On Windows, a Windows zone is named by its city: `FLE Standard Time` is `Europe/Helsinki`, not `EET`
+
+`DefaultTimeZoneProvider` names a Windows zone through its own table, and took the first name the table listed for it.
+For `FLE Standard Time` - the zone of Finland, the Baltic states and Ukraine - that was `EET`, which tzdata 2024b made a
+Link to `Europe/Athens`; for `W. Europe Standard Time` it was `Antarctica/Troll`, a zone the table maps there only for
+want of a closer one, and whose own rules are UTC+0/+2. It now prefers a city and never names a zone by such an
+approximation, both for the machine's zone (`GetDefaultTimeZone`, so `Temporal.Now.timeZoneId()` on an engine given no
+zone) and for a zone a host gives the engine by its Windows Id:
+
+| Windows zone | Before | After |
+| --- | --- | --- |
+| `FLE Standard Time` | `EET` | `Europe/Helsinki` |
+| `W. Europe Standard Time` | `Antarctica/Troll` | `Europe/Berlin` |
+| `Qyzylorda Standard Time` | `Antarctica/Vostok` | .NET 8 and later: CLDR's name (`Asia/Qyzylorda`); .NET Framework: the Windows Id |
+| `Central Asia Standard Time` | `Asia/Urumqi` | .NET 8 and later: CLDR's name (`Asia/Almaty`); .NET Framework: the Windows Id |
+
+`GetAvailableTimeZones` names the system's zones the same way, so on .NET 8 and later a Windows zone outside the table is
+listed by its CLDR name rather than its Windows Id.
+
+**What could break:** a script or host that compared `Temporal.Now.timeZoneId()` with one of the old names. There is
+nothing to switch back; a host that wants another name for the machine's zone overrides `GetDefaultTimeZone` with a
+primary identifier.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so
