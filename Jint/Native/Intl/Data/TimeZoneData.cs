@@ -37,7 +37,7 @@ internal static class TimeZoneData
         "America/Bogota", "America/Boise", "America/Cambridge_Bay",
         "America/Campo_Grande", "America/Cancun", "America/Caracas", "America/Cayenne",
         "America/Chicago", "America/Chihuahua", "America/Ciudad_Juarez",
-        "America/Costa_Rica", "America/Cuiaba", "America/Danmarkshavn",
+        "America/Costa_Rica", "America/Coyhaique", "America/Cuiaba", "America/Danmarkshavn",
         "America/Dawson", "America/Dawson_Creek", "America/Denver", "America/Detroit",
         "America/Edmonton", "America/Eirunepe", "America/El_Salvador",
         "America/Fort_Nelson", "America/Fortaleza", "America/Glace_Bay",
