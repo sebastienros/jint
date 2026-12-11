@@ -609,6 +609,171 @@ internal static class TimeZoneData
     };
 
     /// <summary>
+    /// The primary identifier of every name in <see cref="AllTimeZones"/> that is not one itself, per
+    /// https://tc39.es/ecma402/#sec-use-of-iana-time-zone-database: "UTC" for every alias of UTC, and for any other
+    /// Link a primary in the same country. A name missing here is its own primary.
+    /// </summary>
+    /// <remarks>
+    /// Not <see cref="LinkTargets"/>: the tz database's default build joins countries (Europe/Amsterdam to
+    /// Europe/Brussels, Atlantic/Reykjavik to Africa/Abidjan), and a name in zone.tab must stay primary. Built from
+    /// CLDR 48.2's <c>common/bcp47/timezone.xml</c>, whose groups never cross a border (a group's <c>iana</c>
+    /// name, else its first alias, following <c>preferred</c> past a deprecated group), checked against tzdata 2026e:
+    /// every Zone and every zone.tab name is primary, which keeps CST6CDT, EST5EDT, MST7MDT and PST8PDT, Zones
+    /// again since 2026e, out of the CLDR groups that still alias them.
+    /// </remarks>
+    internal static readonly Dictionary<string, string> NonPrimaryIdentifiers = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Africa/Asmera"] = "Africa/Asmara",
+        ["Africa/Timbuktu"] = "Africa/Bamako",
+        ["America/Argentina/ComodRivadavia"] = "America/Argentina/Catamarca",
+        ["America/Atka"] = "America/Adak",
+        ["America/Buenos_Aires"] = "America/Argentina/Buenos_Aires",
+        ["America/Catamarca"] = "America/Argentina/Catamarca",
+        ["America/Coral_Harbour"] = "America/Atikokan",
+        ["America/Cordoba"] = "America/Argentina/Cordoba",
+        ["America/Ensenada"] = "America/Tijuana",
+        ["America/Fort_Wayne"] = "America/Indiana/Indianapolis",
+        ["America/Godthab"] = "America/Nuuk",
+        ["America/Indianapolis"] = "America/Indiana/Indianapolis",
+        ["America/Jujuy"] = "America/Argentina/Jujuy",
+        ["America/Knox_IN"] = "America/Indiana/Knox",
+        ["America/Louisville"] = "America/Kentucky/Louisville",
+        ["America/Mendoza"] = "America/Argentina/Mendoza",
+        ["America/Montreal"] = "America/Toronto",
+        ["America/Nipigon"] = "America/Toronto",
+        ["America/Pangnirtung"] = "America/Iqaluit",
+        ["America/Porto_Acre"] = "America/Rio_Branco",
+        ["America/Rainy_River"] = "America/Winnipeg",
+        ["America/Rosario"] = "America/Argentina/Cordoba",
+        ["America/Santa_Isabel"] = "America/Tijuana",
+        ["America/Shiprock"] = "America/Denver",
+        ["America/Thunder_Bay"] = "America/Toronto",
+        ["America/Virgin"] = "America/St_Thomas",
+        ["America/Yellowknife"] = "America/Edmonton",
+        ["Antarctica/South_Pole"] = "Antarctica/McMurdo",
+        ["Asia/Ashkhabad"] = "Asia/Ashgabat",
+        ["Asia/Calcutta"] = "Asia/Kolkata",
+        ["Asia/Choibalsan"] = "Asia/Ulaanbaatar",
+        ["Asia/Chongqing"] = "Asia/Shanghai",
+        ["Asia/Chungking"] = "Asia/Shanghai",
+        ["Asia/Dacca"] = "Asia/Dhaka",
+        ["Asia/Harbin"] = "Asia/Shanghai",
+        ["Asia/Istanbul"] = "Europe/Istanbul",
+        ["Asia/Kashgar"] = "Asia/Urumqi",
+        ["Asia/Katmandu"] = "Asia/Kathmandu",
+        ["Asia/Macao"] = "Asia/Macau",
+        ["Asia/Rangoon"] = "Asia/Yangon",
+        ["Asia/Saigon"] = "Asia/Ho_Chi_Minh",
+        ["Asia/Tel_Aviv"] = "Asia/Jerusalem",
+        ["Asia/Thimbu"] = "Asia/Thimphu",
+        ["Asia/Ujung_Pandang"] = "Asia/Makassar",
+        ["Asia/Ulan_Bator"] = "Asia/Ulaanbaatar",
+        ["Atlantic/Faeroe"] = "Atlantic/Faroe",
+        ["Atlantic/Jan_Mayen"] = "Arctic/Longyearbyen",
+        ["Australia/ACT"] = "Australia/Sydney",
+        ["Australia/Canberra"] = "Australia/Sydney",
+        ["Australia/Currie"] = "Australia/Hobart",
+        ["Australia/LHI"] = "Australia/Lord_Howe",
+        ["Australia/North"] = "Australia/Darwin",
+        ["Australia/NSW"] = "Australia/Sydney",
+        ["Australia/Queensland"] = "Australia/Brisbane",
+        ["Australia/South"] = "Australia/Adelaide",
+        ["Australia/Tasmania"] = "Australia/Hobart",
+        ["Australia/Victoria"] = "Australia/Melbourne",
+        ["Australia/West"] = "Australia/Perth",
+        ["Australia/Yancowinna"] = "Australia/Broken_Hill",
+        ["Brazil/Acre"] = "America/Rio_Branco",
+        ["Brazil/DeNoronha"] = "America/Noronha",
+        ["Brazil/East"] = "America/Sao_Paulo",
+        ["Brazil/West"] = "America/Manaus",
+        ["Canada/Atlantic"] = "America/Halifax",
+        ["Canada/Central"] = "America/Winnipeg",
+        ["Canada/Eastern"] = "America/Toronto",
+        ["Canada/Mountain"] = "America/Edmonton",
+        ["Canada/Newfoundland"] = "America/St_Johns",
+        ["Canada/Pacific"] = "America/Vancouver",
+        ["Canada/Saskatchewan"] = "America/Regina",
+        ["Canada/Yukon"] = "America/Whitehorse",
+        ["CET"] = "Europe/Brussels",
+        ["Chile/Continental"] = "America/Santiago",
+        ["Chile/EasterIsland"] = "Pacific/Easter",
+        ["Cuba"] = "America/Havana",
+        ["EET"] = "Europe/Athens",
+        ["Egypt"] = "Africa/Cairo",
+        ["Eire"] = "Europe/Dublin",
+        ["EST"] = "America/Panama",
+        ["Etc/GMT"] = "UTC",
+        ["Etc/GMT+0"] = "UTC",
+        ["Etc/GMT-0"] = "UTC",
+        ["Etc/GMT0"] = "UTC",
+        ["Etc/Greenwich"] = "UTC",
+        ["Etc/UCT"] = "UTC",
+        ["Etc/Universal"] = "UTC",
+        ["Etc/UTC"] = "UTC",
+        ["Etc/Zulu"] = "UTC",
+        ["Europe/Belfast"] = "Europe/London",
+        ["Europe/Kiev"] = "Europe/Kyiv",
+        ["Europe/Nicosia"] = "Asia/Nicosia",
+        ["Europe/Tiraspol"] = "Europe/Chisinau",
+        ["Europe/Uzhgorod"] = "Europe/Kyiv",
+        ["Europe/Zaporozhye"] = "Europe/Kyiv",
+        ["GB"] = "Europe/London",
+        ["GB-Eire"] = "Europe/London",
+        ["GMT"] = "UTC",
+        ["GMT+0"] = "UTC",
+        ["GMT-0"] = "UTC",
+        ["GMT0"] = "UTC",
+        ["Greenwich"] = "UTC",
+        ["Hongkong"] = "Asia/Hong_Kong",
+        ["HST"] = "Pacific/Honolulu",
+        ["Iceland"] = "Atlantic/Reykjavik",
+        ["Iran"] = "Asia/Tehran",
+        ["Israel"] = "Asia/Jerusalem",
+        ["Jamaica"] = "America/Jamaica",
+        ["Japan"] = "Asia/Tokyo",
+        ["Kwajalein"] = "Pacific/Kwajalein",
+        ["Libya"] = "Africa/Tripoli",
+        ["MET"] = "Europe/Brussels",
+        ["Mexico/BajaNorte"] = "America/Tijuana",
+        ["Mexico/BajaSur"] = "America/Mazatlan",
+        ["Mexico/General"] = "America/Mexico_City",
+        ["MST"] = "America/Phoenix",
+        ["Navajo"] = "America/Denver",
+        ["NZ"] = "Pacific/Auckland",
+        ["NZ-CHAT"] = "Pacific/Chatham",
+        ["Pacific/Enderbury"] = "Pacific/Kanton",
+        ["Pacific/Johnston"] = "Pacific/Honolulu",
+        ["Pacific/Ponape"] = "Pacific/Pohnpei",
+        ["Pacific/Samoa"] = "Pacific/Pago_Pago",
+        ["Pacific/Truk"] = "Pacific/Chuuk",
+        ["Pacific/Yap"] = "Pacific/Chuuk",
+        ["Poland"] = "Europe/Warsaw",
+        ["Portugal"] = "Europe/Lisbon",
+        ["PRC"] = "Asia/Shanghai",
+        ["ROC"] = "Asia/Taipei",
+        ["ROK"] = "Asia/Seoul",
+        ["Singapore"] = "Asia/Singapore",
+        ["Turkey"] = "Europe/Istanbul",
+        ["UCT"] = "UTC",
+        ["Universal"] = "UTC",
+        ["US/Alaska"] = "America/Anchorage",
+        ["US/Aleutian"] = "America/Adak",
+        ["US/Arizona"] = "America/Phoenix",
+        ["US/Central"] = "America/Chicago",
+        ["US/East-Indiana"] = "America/Indiana/Indianapolis",
+        ["US/Eastern"] = "America/New_York",
+        ["US/Hawaii"] = "Pacific/Honolulu",
+        ["US/Indiana-Starke"] = "America/Indiana/Knox",
+        ["US/Michigan"] = "America/Detroit",
+        ["US/Mountain"] = "America/Denver",
+        ["US/Pacific"] = "America/Los_Angeles",
+        ["US/Samoa"] = "Pacific/Pago_Pago",
+        ["W-SU"] = "Europe/Moscow",
+        ["WET"] = "Europe/Lisbon",
+        ["Zulu"] = "UTC",
+    };
+
+    /// <summary>
     /// Gets all supported IANA timezone identifiers (Zone names and Link names).
     /// Used for validation and case-insensitive lookup.
     /// </summary>
@@ -653,6 +818,21 @@ internal static class TimeZoneData
     /// </summary>
     internal static bool TryGetFallbackTarget(string timeZone, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? zone)
         => TryGetLinkTarget(timeZone, out zone) || LegacyZoneFallbackTargets.TryGetValue(timeZone, out zone);
+
+    /// <summary>
+    /// The primary identifier of a name in <see cref="AllTimeZones"/>, in the database's casing, e.g. <c>Asia/Calcutta</c> to
+    /// <c>Asia/Kolkata</c>; <see langword="false"/> for a name the table does not hold.
+    /// </summary>
+    internal static bool TryGetPrimaryIdentifier(string timeZone, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? primary)
+    {
+        if (NonPrimaryIdentifiers.TryGetValue(timeZone, out primary))
+        {
+            return true;
+        }
+
+        primary = FindCanonical(timeZone);
+        return primary is not null;
+    }
 
     /// <summary>
     /// <see cref="TimeZoneInfo.FindSystemTimeZoneById"/>, retried under a Link's target or a legacy zone's

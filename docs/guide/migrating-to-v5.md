@@ -9673,6 +9673,32 @@ Windows Id, which no `Temporal` constructor accepted.
 `Options.TimeZone`. A script that wants the machine's zone back names it, `Temporal.Now.zonedDateTimeISO("Europe/Helsinki")`;
 a host that wants its provider's default back leaves `Options.TimeZone` alone.
 
+### 4.272 Two time zones are equal when they share a primary identifier, and a Link resolves only within its country
+
+[TimeZoneEquals](https://tc39.es/proposal-temporal/#sec-temporal-timezoneequals) compares primary identifiers, and
+[ECMA-402](https://tc39.es/ecma402/#sec-use-of-iana-time-zone-database) makes every Zone and every `zone.tab` name
+primary, resolves every other Link to a zone of its own country, and every alias of UTC to `"UTC"`.
+`DefaultTimeZoneProvider.GetPrimaryTimeZoneIdentifier` instead asked .NET for the Windows zone of a name and back on
+.NET 8 and later, which answers one city per Windows zone, and resolved nothing on .NET Framework:
+
+```js
+const instant = Temporal.Instant.from("2024-01-15T12:00:00Z");
+instant.toZonedDateTimeISO("Europe/Helsinki").equals(instant.toZonedDateTimeISO("Europe/Kyiv"));
+// 4.x / earlier 5.0 on .NET 8+: true      5.x: false
+instant.toZonedDateTimeISO("Europe/Amsterdam").equals(instant.toZonedDateTimeISO("Europe/Berlin"));
+// 4.x / earlier 5.0 on .NET 8+: true      5.x: false
+instant.toZonedDateTimeISO("Asia/Calcutta").equals(instant.toZonedDateTimeISO("Asia/Kolkata"));
+// 4.x / earlier 5.0 on .NET Framework: false      5.x: true
+```
+
+The answer comes from a table built from CLDR's `timezone.xml` and checked against tzdata, not from the machine, so it
+is the same on every target and operating system. `Temporal.Now.timeZoneId()` for a zone the host gave the engine
+(§4.271) is that primary identifier as well: a host zone named `Asia/Calcutta` reports `Asia/Kolkata`.
+
+**What could break:** code that relied on `ZonedDateTime.prototype.equals` treating two zones of one Windows zone as
+one, or on `GetPrimaryTimeZoneIdentifier` answering the Windows zone's city. A host that wants the old answer derives
+from `DefaultTimeZoneProvider` and overrides `GetPrimaryTimeZoneIdentifier`.
+
 ### 4.273 On Windows, a Windows zone is named by its city: `FLE Standard Time` is `Europe/Helsinki`, not `EET`
 
 `DefaultTimeZoneProvider` names a Windows zone through its own table, and took the first name the table listed for it.
