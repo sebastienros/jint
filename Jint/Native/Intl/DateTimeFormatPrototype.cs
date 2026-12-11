@@ -456,7 +456,8 @@ internal sealed partial class DateTimeFormatPrototype : Prototype
             JsPlainYearMonth ym => CreateDateTimeSafe(ym.IsoDate.Year, ym.IsoDate.Month, ym.IsoDate.Day, 12, 0, 0, 0, out originalYear),
             JsPlainMonthDay md => new DateTime(md.IsoDate.Year, md.IsoDate.Month, md.IsoDate.Day, 12, 0, 0, DateTimeKind.Unspecified),
             JsInstant inst => EpochNanosecondsToDateTime(inst.EpochNanoseconds),
-            _ => DateTime.Now
+            // GetTemporalFormatDtf refuses a ZonedDateTime and a Duration before anything is converted.
+            _ => throw new ArgumentException("Not a Temporal value DateTimeFormat formats.", nameof(temporal)),
         };
     }
 
@@ -659,40 +660,16 @@ internal sealed partial class DateTimeFormatPrototype : Prototype
     /// </summary>
     private DateTime ToDateTimeWithOriginalYear(JsValue value, out int? originalYear)
     {
+        // An undefined date is Date.now(), which reads the engine's clock.
         if (value.IsUndefined())
         {
             originalYear = null;
-            return DateTime.Now;
+            return _engine.Options.TimeSystem.GetUtcNow().UtcDateTime;
         }
 
-        if (value is JsDate jsDate)
-        {
-            // ToDateTimeFormattable keeps a Date object as itself where the spec converts it to a
-            // Number, so HandleDateTimeValue's "If x is not a finite Number, throw a RangeError" has to
-            // be made here as well. It reached the Number branch below and nothing else, which was
-            // invisible only because the year the clamp produced for a NaN time value was garbage
-            // either way; decomposing the time value would have answered 1/1/1970 instead.
-            if (double.IsNaN(jsDate.DateValue))
-            {
-                Throw.RangeError(_realm, "Invalid time value");
-            }
-
-            if (!jsDate.DateTimeRangeValid)
-            {
-                return FromTimeValueUtc(jsDate.DateValue, out originalYear);
-            }
-
-            // ECMA-402 requires formatting in local time unless a specific timezone is provided
-            var dateTime = jsDate.ToDateTime();
-            if (dateTime.Kind == DateTimeKind.Utc || dateTime.Kind == DateTimeKind.Unspecified)
-            {
-                dateTime = dateTime.ToLocalTime();
-            }
-            originalYear = null;
-            return dateTime;
-        }
-
-        var timeValue = TypeConverter.ToNumber(value);
+        // ToDateTimeFormattable keeps a Date object as itself where the spec converts it to a Number, so a Date is
+        // read as its time value and checked as a Number is, "If x is not a finite Number, throw a RangeError" included.
+        var timeValue = value is JsDate jsDate ? jsDate.DateValue : TypeConverter.ToNumber(value);
         DatePresentation presentation = timeValue;
         presentation = presentation.TimeClip();
 
@@ -706,8 +683,10 @@ internal sealed partial class DateTimeFormatPrototype : Prototype
             return FromTimeValueUtc(presentation, out originalYear);
         }
 
+        // An instant in UTC, which the formatter shows in its time zone: the one it was given, else the engine's.
+        // Never DateTime.ToLocalTime(), which is the machine's zone whatever the engine was configured with.
         originalYear = null;
-        return presentation.ToDateTime().ToLocalTime();
+        return presentation.ToDateTime();
     }
 
     /// <summary>
@@ -752,29 +731,13 @@ internal sealed partial class DateTimeFormatPrototype : Prototype
 
         result.CreateDataPropertyOrThrow("numberingSystem", dateTimeFormat.NumberingSystem ?? "latn");
 
-        // timeZone is always present - use local timezone if not specified
-        // Convert Windows timezone IDs to IANA format per ECMA-402
-        string timeZoneId;
-        if (dateTimeFormat.TimeZone != null)
-        {
-            // User explicitly specified timezone - preserve as-is
-            timeZoneId = dateTimeFormat.TimeZone;
-        }
-        else
-        {
-            // Default timezone from system - canonicalize Etc/UTC variants to UTC
-            timeZoneId = TimeZoneInfo.Local.Id;
-            // On Linux, TimeZoneInfo.Local.Id often returns "Etc/UTC" which should be
-            // canonicalized to "UTC" for default timezone (but preserved if user-specified)
-            if (string.Equals(timeZoneId, "Etc/UTC", StringComparison.Ordinal) ||
-                string.Equals(timeZoneId, "Etc/UCT", StringComparison.Ordinal) ||
-                string.Equals(timeZoneId, "Etc/Universal", StringComparison.Ordinal) ||
-                string.Equals(timeZoneId, "Etc/Zulu", StringComparison.Ordinal))
-            {
-                timeZoneId = "UTC";
-            }
-        }
-        result.CreateDataPropertyOrThrow("timeZone", ToIanaTimeZoneId(timeZoneId));
+        // timeZone is always present: the one the formatter was given, preserved as written, or else the engine's, which
+        // it formats in, named as Temporal names it (https://tc39.es/ecma402/#sec-createdatetimeformat takes
+        // SystemTimeZoneIdentifier for an undefined timeZone option).
+        var timeZoneId = dateTimeFormat.TimeZone is not null
+            ? ToIanaTimeZoneId(dateTimeFormat.TimeZone)
+            : TemporalHelpers.TimeZoneIdentifierOf(_engine.Options.TimeSystem.DefaultTimeZone, _engine.Options.Temporal.TimeZoneProvider);
+        result.CreateDataPropertyOrThrow("timeZone", timeZoneId);
 
         // hourCycle and hour12 should be returned if hour is present OR if timeStyle is set
         // Per ECMA-402, timeStyle implies hour formatting
@@ -1194,16 +1157,12 @@ internal sealed partial class DateTimeFormatPrototype : Prototype
                 return jsDate.DateValue < 0 ? DateTime.MinValue : DateTime.MaxValue;
             }
 
-            var dt = jsDate.ToDateTime();
+            // A Date is read as its time value, as format() reads it, and handed on as the UTC instant it names.
+            var dt = jsDate.DateValue.ToDateTime();
             if (dt == DateTime.MinValue)
             {
                 // Invalid date
                 Throw.RangeError(_realm, "Invalid time value");
-            }
-            // ECMA-402 requires formatting in local time unless a specific timezone is provided
-            if (dt.Kind == DateTimeKind.Utc || dt.Kind == DateTimeKind.Unspecified)
-            {
-                dt = dt.ToLocalTime();
             }
             return dt;
         }
@@ -1227,7 +1186,9 @@ internal sealed partial class DateTimeFormatPrototype : Prototype
             return DateTime.MaxValue;
         }
 
-        return presentation.ToDateTime().ToLocalTime();
+        // An instant in UTC, which the formatter shows in its time zone: the one it was given, else the engine's.
+        // Never DateTime.ToLocalTime(), which is the machine's zone whatever the engine was configured with.
+        return presentation.ToDateTime();
     }
 
     /// <summary>
