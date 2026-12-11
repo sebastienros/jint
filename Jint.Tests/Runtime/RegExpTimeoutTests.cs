@@ -16,10 +16,11 @@ namespace Jint.Tests.Runtime;
 public class RegExpTimeoutTests
 {
     // Exponential for a backtracker, and no required-text or end-of-input check rejects the subject before it starts.
-    private const string Catastrophic = "^(a+)+b$";
+    // The lookahead keeps the pattern off the linear-time Glushkov DFA (EcmaDfa) so the timeout itself is exercised.
+    private const string Catastrophic = "^((?=a)a+)+b$";
 
     // The same without a capture group, so the split and global lanes that read only match ranges take it.
-    private const string CatastrophicWithoutCaptures = "^(?:a|aa)+b$";
+    private const string CatastrophicWithoutCaptures = "^(?:(?=a)a|aa)+b$";
 
     // A search that has to grow its backtracking storage, so it is retried: the lookahead keeps the pattern on the VM.
     private const string NeedsFrames = "\"(?:[^\"\\\\]|\\\\.)*(?=\")\"";

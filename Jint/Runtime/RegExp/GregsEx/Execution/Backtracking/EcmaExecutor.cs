@@ -71,6 +71,15 @@ internal sealed class EcmaExecutor : IEcmaExecutor
         // Group 0 is never written by the VM, so a pattern without other groups never trails a register.
         _registerTrailPerFrame = Program.GroupCount > 1 ? RegisterEntryWidth * Math.Min(_registerSlots, MaxTrailedRegistersPerFrame) : 0;
         _accelerator = new EcmaAccelerator(program, _caseTables);
+        if (_accelerator.HasDirectPlan)
+        {
+            // Direct plans always answer in TrySearch and never enter SearchMachine.
+            _asciiCanonical = [];
+            _startBits = [];
+            _greedyRun = [];
+            return;
+        }
+
         _asciiCanonical = AsciiCanonical(tables, program.Profile.IsUnicodeAware);
 
         _startBits = BuildStartBits(instructions, program.Profile.IsUnicodeAware, tables);
@@ -312,6 +321,15 @@ internal sealed class EcmaExecutor : IEcmaExecutor
             return Finish(RegexSearchStatus.NoMatch, operation, groups);
         }
 
+        if (hostSized && input.Length <= 128 &&
+            _accelerator.StartAnchoredNonMultiline &&
+            (operation == SearchOperation.Boolean || operation == SearchOperation.Range || Program.GroupCount == 1) &&
+            _accelerator.PositionMatcher is { BooleanDfa: { IsStartAnchored: true } fastAnchoredDfa } &&
+            (operation == SearchOperation.Boolean || fastAnchoredDfa.IsEndAnchored))
+        {
+            return SearchDfaAnchored(fastAnchoredDfa, input, startAt, operation, ref state, groups, out match);
+        }
+
         if (_accelerator.RequiredLiteral is { } reqLit)
         {
             var minReqPos = startAt + _accelerator.RequiredLiteralMinOffset;
@@ -347,6 +365,20 @@ internal sealed class EcmaExecutor : IEcmaExecutor
 
         if (hostSized && _accelerator.PositionMatcher is { } positions)
         {
+            if (positions.BooleanDfa is { } dfa)
+            {
+                if ((dfa.IsStartAnchored || sticky) &&
+                    (operation == SearchOperation.Boolean || (dfa.IsEndAnchored && (operation == SearchOperation.Range || Program.GroupCount == 1))))
+                {
+                    return SearchDfaAnchored(dfa, input, startAt, operation, ref state, groups, out match);
+                }
+
+                if (operation == SearchOperation.Boolean && !sticky && !dfa.IsStartAnchored && dfa.CanRunUnanchored)
+                {
+                    return SearchDfaUnanchored(dfa, input, startAt, lastStart, operation, ref state, groups, out match);
+                }
+            }
+
             return SearchPositions(positions, input, startAt, lastStart, sticky, operation, frames, ref state, groups, out match);
         }
 
@@ -621,6 +653,124 @@ internal sealed class EcmaExecutor : IEcmaExecutor
 
             candidate++;
         }
+    }
+
+    private RegexSearchStatus SearchDfaAnchored(EcmaPositionMatcher.EcmaDfa dfa, ReadOnlySpan<char> input, int startAt,
+        SearchOperation operation, ref RunState state, Span<RegexCapture> groups, out RegexMatchRange match)
+    {
+        match = default;
+        if (dfa.IsStartAnchored && startAt > 0)
+        {
+            if (!EcmaAccelerator.TryChargeFast(ref state, startAt, input.Length, 1))
+            {
+                return Finish(FailureStatus(state), operation, groups);
+            }
+
+            return Finish(RegexSearchStatus.NoMatch, operation, groups);
+        }
+
+        var end = dfa.MatchAnchored(input, startAt, ref state, out var steps);
+        if (end == EcmaPositionMatcher.BudgetFailure || !state.TryCharge(TaskWidth + steps, startAt))
+        {
+            return Finish(FailureStatus(state), operation, groups);
+        }
+
+        if (end >= 0)
+        {
+            if (operation != SearchOperation.Boolean)
+            {
+                match = new(startAt, input.Length - startAt);
+                if (operation == SearchOperation.Captures)
+                {
+                    groups[0] = new(true, startAt, match.Length);
+                }
+            }
+
+            return RegexSearchStatus.Match;
+        }
+
+        return Finish(RegexSearchStatus.NoMatch, operation, groups);
+    }
+
+    private RegexSearchStatus SearchDfaUnanchored(EcmaPositionMatcher.EcmaDfa dfa, ReadOnlySpan<char> input, int startAt, int lastStart,
+        SearchOperation operation, ref RunState state, Span<RegexCapture> groups, out RegexMatchRange match)
+    {
+        match = default;
+        var hasPrefilter = !dfa.StartAcceptAtEnd &&
+            (_accelerator.PrefixLiteral is not null || _accelerator.FirstStrings is not null ||
+             _accelerator.FirstChars is not null || _accelerator.FirstUnits is not null || _accelerator.FirstSet is not null);
+        if (!hasPrefilter)
+        {
+            var end = dfa.MatchUnanchored(input, startAt, lastStart, ref state, out var steps);
+            if (end == EcmaPositionMatcher.BudgetFailure || !state.TryCharge(TaskWidth + steps, startAt))
+            {
+                return Finish(FailureStatus(state), operation, groups);
+            }
+
+            return end >= 0 ? RegexSearchStatus.Match : Finish(RegexSearchStatus.NoMatch, operation, groups);
+        }
+
+        var pos = startAt;
+        var pendingSteps = 0;
+        while (pos < input.Length)
+        {
+            var candidate = Advance(input, pos, ref state);
+            if (candidate < 0)
+            {
+                if (pendingSteps > 0 && !state.TryCharge(pendingSteps, pos))
+                {
+                    return Finish(FailureStatus(state), operation, groups);
+                }
+
+                return Finish(candidate == NoCandidate ? RegexSearchStatus.NoMatch : FailureStatus(state), operation, groups);
+            }
+
+            if (candidate > lastStart)
+            {
+                if (pendingSteps > 0 && !state.TryCharge(pendingSteps, candidate))
+                {
+                    return Finish(FailureStatus(state), operation, groups);
+                }
+
+                return Finish(RegexSearchStatus.NoMatch, operation, groups);
+            }
+
+            var result = dfa.RunUnanchoredUntilIdle(input, candidate, ref state, out pos, out var steps);
+            if (result == EcmaPositionMatcher.BudgetFailure)
+            {
+                return Finish(FailureStatus(state), operation, groups);
+            }
+
+            pendingSteps += steps;
+            if (result == EcmaPositionMatcher.EcmaDfa.ReturnedToIdle)
+            {
+                if (pendingSteps >= 4096)
+                {
+                    if (!state.TryCharge(pendingSteps, pos))
+                    {
+                        return Finish(FailureStatus(state), operation, groups);
+                    }
+
+                    pendingSteps = 0;
+                }
+
+                continue;
+            }
+
+            if (!state.TryCharge(TaskWidth + pendingSteps, candidate))
+            {
+                return Finish(FailureStatus(state), operation, groups);
+            }
+
+            return result >= 0 ? RegexSearchStatus.Match : Finish(RegexSearchStatus.NoMatch, operation, groups);
+        }
+
+        if (pendingSteps > 0 && !state.TryCharge(pendingSteps, pos))
+        {
+            return Finish(FailureStatus(state), operation, groups);
+        }
+
+        return Finish(RegexSearchStatus.NoMatch, operation, groups);
     }
 
     private RegexSearchStatus Finish(RegexSearchStatus status, SearchOperation operation, Span<RegexCapture> groups)

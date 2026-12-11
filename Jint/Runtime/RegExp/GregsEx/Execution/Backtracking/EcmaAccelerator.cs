@@ -13,6 +13,11 @@ using Jint.Runtime.RegExp.GregsEx.Contracts;
 using Jint.Runtime.RegExp.GregsEx.Contracts.EcmaScript;
 using Jint.Runtime.RegExp.GregsEx.Text;
 using ExecutionState = Jint.Runtime.RegExp.GregsEx.Contracts.RunState;
+#if NET8_0_OR_GREATER
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
+#endif
 
 namespace Jint.Runtime.RegExp.GregsEx.Execution.Backtracking;
 
@@ -543,9 +548,36 @@ internal sealed class EcmaFastSet
         if (SearchValues is { } sv)
         {
             var limit = maxCount >= 0 && maxCount < span.Length ? maxCount : span.Length;
+            if (limit == 0)
+            {
+                unitLength = 0;
+                return 0;
+            }
+
+            if (!StopsAtLineTerminatorsOnly)
+            {
+                // Short runs (0..3 units: \s*, \d+, short tokens) avoid the virtual SearchValues call.
+                var i = 0;
+                var fastLimit = limit < 4 ? limit : 4;
+                while (i < fastLimit && MatchesSingleChar(span[i]))
+                {
+                    i++;
+                }
+
+                if (i < 4 || i == limit)
+                {
+                    unitLength = i;
+                    return i;
+                }
+
+                var tail = span.Slice(i, limit - i);
+                var tailStop = !IsNegatedSearchValues ? tail.IndexOfAnyExcept(sv) : tail.IndexOfAny(sv);
+                unitLength = tailStop < 0 ? limit : i + tailStop;
+                return unitLength;
+            }
+
             var slice = span.Slice(0, limit);
-            var stop = !IsNegatedSearchValues ? slice.IndexOfAnyExcept(sv) :
-                StopsAtLineTerminatorsOnly ? IndexOfLineTerminator(slice, sv) : slice.IndexOfAny(sv);
+            var stop = IndexOfLineTerminator(slice, sv);
             unitLength = stop < 0 ? limit : stop;
             return unitLength;
         }
@@ -755,6 +787,12 @@ internal sealed class EcmaAccelerator
     private readonly bool _hasEndAnchor;
     private readonly bool _endMultiline;
     private readonly string _literal = string.Empty;
+    private readonly bool _literalIgnoreCase;
+    private readonly bool _literalHasTwoAnchors;
+    private readonly int _literalAnchor0Offset;
+    private readonly int _literalAnchor1Offset;
+    private readonly char _literalAnchor0Char;
+    private readonly char _literalAnchor1Char;
     private readonly bool _hasRareLiteralChar;
     private readonly char _literalRareChar;
     private readonly int _literalRareOffset;
@@ -762,6 +800,8 @@ internal sealed class EcmaAccelerator
     private readonly bool _literalLeadBoundary;
     private readonly bool _literalTrailBoundary;
     private readonly string[] _altBranches = [];
+    private readonly bool _altIgnoreCase;
+    private readonly int _altUniformLength;
     private readonly StringSearchValues? _altSearchValues;
     private readonly SearchValues<char>? _altFirstCharValues;
     private readonly EcmaFastSet? _repeatSet;
@@ -896,10 +936,12 @@ internal sealed class EcmaAccelerator
         _program = program;
         _caseTables = caseTables;
         var nodes = WithoutCaselessIgnoreCase(program.Nodes, program.Profile.IsUnicodeAware, caseTables);
-        FastSets = new EcmaFastSet?[nodes.Length];
-        NonNullable = new bool[nodes.Length];
-        var minLengths = new int[nodes.Length];
-        var hasAmbiguousRepeat = new bool[nodes.Length];
+        var hasSets = program.Sets.Length > 0;
+        FastSets = hasSets ? new EcmaFastSet?[nodes.Length] : [];
+        NonNullable = [];
+
+        Span<int> minLengths = nodes.Length <= 128 ? stackalloc int[nodes.Length] : new int[nodes.Length];
+        Span<bool> hasAmbiguousRepeat = nodes.Length <= 128 ? stackalloc bool[nodes.Length] : new bool[nodes.Length];
 
         var hasBackref = false;
         // A lone surrogate literal in a Unicode-aware pattern matches a lone surrogate code point only,
@@ -937,7 +979,6 @@ internal sealed class EcmaAccelerator
                 _ => 0
             };
             minLengths[i] = minLen;
-            NonNullable[i] = minLen > 0;
 
             var ambig = n.Kind switch
             {
@@ -953,19 +994,21 @@ internal sealed class EcmaAccelerator
         HasBackreferences = hasBackref;
         if (loneSurrogateLiteral)
         {
+            NonNullable = BuildNonNullable(minLengths);
             return;
         }
 
         // Try building direct whole-pattern plans
         if (TryBuildLiteralPlan(nodes, out _hasStartAnchor, out _startMultiline, out _hasEndAnchor, out _endMultiline,
-            out _literal, out _hasRareLiteralChar, out _literalRareChar, out _literalRareOffset, out _literalCaptures,
-            out _literalLeadBoundary, out _literalTrailBoundary))
+            out _literal, out _literalIgnoreCase, out _literalHasTwoAnchors, out _literalAnchor0Offset, out _literalAnchor1Offset,
+            out _literalAnchor0Char, out _literalAnchor1Char, out _hasRareLiteralChar, out _literalRareChar, out _literalRareOffset,
+            out _literalCaptures, out _literalLeadBoundary, out _literalTrailBoundary))
         {
             _planKind = PlanKind.Literal;
             return;
         }
 
-        if (TryBuildLiteralAlternationPlan(nodes, out _altBranches, out _altSearchValues, out _altFirstCharValues))
+        if (TryBuildLiteralAlternationPlan(nodes, out _altBranches, out _altIgnoreCase, out _altUniformLength, out _altSearchValues, out _altFirstCharValues))
         {
             _planKind = PlanKind.LiteralAlternation;
             return;
@@ -989,6 +1032,8 @@ internal sealed class EcmaAccelerator
             _planKind = PlanKind.AtomicSequence;
             return;
         }
+
+        NonNullable = BuildNonNullable(minLengths);
 
         // General VM prefilters
         var root = program.Root;
@@ -1154,6 +1199,19 @@ internal sealed class EcmaAccelerator
         return true;
     }
 
+    private static bool[] BuildNonNullable(ReadOnlySpan<int> minLengths)
+    {
+        var result = new bool[minLengths.Length];
+        for (var i = 0; i < minLengths.Length; i++)
+        {
+            result[i] = minLengths[i] > 0;
+        }
+        return result;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsAsciiLetter(int c) => (uint)((c | 0x20) - 'a') <= ('z' - 'a');
+
     private static int GetCharRarityScore(char c)
     {
         if (c >= 0x80)
@@ -1171,11 +1229,6 @@ internal sealed class EcmaAccelerator
             return 85;
         }
 
-        if (c is 'z' or 'q' or 'x' or 'j' or 'k' or 'v')
-        {
-            return 80;
-        }
-
         if (c is >= '0' and <= '9')
         {
             return 75;
@@ -1184,6 +1237,18 @@ internal sealed class EcmaAccelerator
         if (c is '=' or '@' or '#' or '$' or '%' or '^' or '&' or '*' or '+' or '?' or '~' or '|' or '\\' or '/')
         {
             return 70;
+        }
+
+        if (c is >= 'a' and <= 'z')
+        {
+            return c switch
+            {
+                'z' => 66, 'q' => 65, 'x' => 64, 'j' => 63, 'k' => 62, 'v' => 61,
+                'w' => 55, 'y' => 54, 'b' => 53, 'g' => 52, 'f' => 51, 'p' => 50,
+                'm' => 49, 'c' => 48, 'd' => 47, 'u' => 46, 'l' => 45, 'r' => 44,
+                'h' => 43, 's' => 42, 'n' => 41, 'i' => 38, 'o' => 37, 't' => 36,
+                'a' => 35, _ => 30 // 'e'
+            };
         }
 
         if (c is '_' or ':' or ';' or '<' or '>' or '[' or ']' or '{' or '}' or '(' or ')')
@@ -1201,7 +1266,7 @@ internal sealed class EcmaAccelerator
             return 0;
         }
 
-        return 10; // ordinary lowercase letters
+        return 15;
     }
 
     private static int ScoreAnchorLiteral(string lit)
@@ -1223,6 +1288,9 @@ internal sealed class EcmaAccelerator
         out bool hasStart, out bool startMl,
         out bool hasEnd, out bool endMl,
         out string literal,
+        out bool ignoreCase,
+        out bool hasTwoAnchors, out int anchor0Offset, out int anchor1Offset,
+        out char anchor0Char, out char anchor1Char,
         out bool hasRareChar, out char rareChar, out int rareOffset,
         out CaptureSlice[] captures,
         out bool leadBoundary, out bool trailBoundary)
@@ -1234,6 +1302,12 @@ internal sealed class EcmaAccelerator
         hasEnd = false;
         endMl = false;
         literal = string.Empty;
+        ignoreCase = false;
+        hasTwoAnchors = false;
+        anchor0Offset = 0;
+        anchor1Offset = 0;
+        anchor0Char = '\0';
+        anchor1Char = '\0';
         hasRareChar = false;
         rareChar = '\0';
         rareOffset = 0;
@@ -1241,8 +1315,11 @@ internal sealed class EcmaAccelerator
 
         var sb = new ValueStringBuilder();
         string text;
-        var caps = new List<CaptureSlice>();
+        List<CaptureSlice>? caps = _program.GroupCount > 1 ? new List<CaptureSlice>(_program.GroupCount - 1) : null;
         var seenChar = false;
+        var hasIgnoreCase = false;
+        var hasCaseSensitiveCased = false;
+        var unicodeAware = _program.Profile.IsUnicodeAware;
         try
         {
             // \b on either side of the literal (/\bkeyword\b/, the packer's replace) is checked at each hit instead of
@@ -1265,7 +1342,8 @@ internal sealed class EcmaAccelerator
 
             for (var i = first; i <= last; i++)
             {
-                if (!WalkLiteralNode(nodes, items[i], ref sb, caps, ref hasStart, ref startMl, ref hasEnd, ref endMl, ref seenChar))
+                if (!WalkLiteralNode(nodes, items[i], ref sb, caps, ref hasStart, ref startMl, ref hasEnd, ref endMl,
+                    ref seenChar, ref hasIgnoreCase, ref hasCaseSensitiveCased))
                 {
                     return false;
                 }
@@ -1274,6 +1352,26 @@ internal sealed class EcmaAccelerator
             if ((leadBoundary || trailBoundary) && (hasStart || hasEnd || sb.Length == 0))
             {
                 return false;
+            }
+
+            if (hasIgnoreCase)
+            {
+                if (hasCaseSensitiveCased)
+                {
+                    return false;
+                }
+
+                // OrdinalIgnoreCase agrees with ECMAScript Canonicalize on ASCII literals (excluding k/s under u/v,
+                // which fold with KELVIN SIGN and LATIN SMALL LETTER LONG S).
+                var span = sb.AsSpan();
+                for (var i = 0; i < span.Length; i++)
+                {
+                    var c = span[i];
+                    if (c >= 0x80 || (unicodeAware && c is 'k' or 'K' or 's' or 'S'))
+                    {
+                        return false;
+                    }
+                }
             }
 
             text = sb.ToString();
@@ -1289,9 +1387,74 @@ internal sealed class EcmaAccelerator
         }
 
         literal = text;
-        captures = caps.ToArray();
+        ignoreCase = hasIgnoreCase;
+        captures = caps is { Count: > 0 } ? caps.ToArray() : [];
 
-        if (text.Length >= 4)
+        if (text.Length >= 2)
+        {
+            // Pick the two rarest characters (preferring distinct characters and wider offset separation on ties)
+            // for the packed two-anchor SIMD scan. PackUnsignedSaturate is exact for code units 0x01..0xFE.
+            var bestIdx0 = -1;
+            var bestScore0 = -1;
+            var maxChar = hasIgnoreCase ? '\u007F' : '\u00FE';
+            for (var i = 0; i < text.Length; i++)
+            {
+                var c = text[i];
+                if (c < 1 || c > maxChar)
+                {
+                    continue;
+                }
+
+                var score = GetCharRarityScore(hasIgnoreCase ? (char)(c | 0x20) : c);
+                if (score > bestScore0)
+                {
+                    bestScore0 = score;
+                    bestIdx0 = i;
+                }
+            }
+
+            if (bestIdx0 >= 0)
+            {
+                var c0Fold = hasIgnoreCase && IsAsciiLetter(text[bestIdx0]) ? (char)(text[bestIdx0] | 0x20) : text[bestIdx0];
+                var bestIdx1 = -1;
+                var bestRank1 = -1;
+                for (var i = 0; i < text.Length; i++)
+                {
+                    if (i == bestIdx0)
+                    {
+                        continue;
+                    }
+
+                    var c = text[i];
+                    if (c < 1 || c > maxChar)
+                    {
+                        continue;
+                    }
+
+                    var cFold = hasIgnoreCase && IsAsciiLetter(c) ? (char)(c | 0x20) : c;
+                    var distinctBonus = cFold != c0Fold ? 1000 : 0;
+                    var score = GetCharRarityScore(hasIgnoreCase ? (char)(c | 0x20) : c);
+                    var dist = Math.Abs(i - bestIdx0);
+                    var rank = distinctBonus + score * 16 + Math.Min(dist, 15);
+                    if (rank > bestRank1)
+                    {
+                        bestRank1 = rank;
+                        bestIdx1 = i;
+                    }
+                }
+
+                if (bestIdx1 >= 0)
+                {
+                    hasTwoAnchors = true;
+                    anchor0Offset = bestIdx0;
+                    anchor1Offset = bestIdx1;
+                    anchor0Char = text[bestIdx0];
+                    anchor1Char = text[bestIdx1];
+                }
+            }
+        }
+
+        if (!hasIgnoreCase && text.Length >= 4)
         {
             var bestScore = 0;
             var bestIdx = -1;
@@ -1322,10 +1485,11 @@ internal sealed class EcmaAccelerator
 
     private static bool WalkLiteralNode(
         ReadOnlySpan<EcmaNode> nodes, int id,
-        ref ValueStringBuilder sb, List<CaptureSlice> caps,
+        ref ValueStringBuilder sb, List<CaptureSlice>? caps,
         ref bool hasStart, ref bool startMl,
         ref bool hasEnd, ref bool endMl,
-        ref bool seenChar)
+        ref bool seenChar,
+        ref bool hasIgnoreCase, ref bool hasCaseSensitiveCased)
     {
         var n = nodes[id];
         switch (n.Kind)
@@ -1351,9 +1515,18 @@ internal sealed class EcmaAccelerator
                 endMl = (n.EffectiveFlags & EcmaScriptFlags.Multiline) != 0;
                 return true;
             case EcmaNodeKind.Literal:
-                if (hasEnd || (n.EffectiveFlags & EcmaScriptFlags.IgnoreCase) != 0)
+                if (hasEnd)
                 {
                     return false;
+                }
+
+                if ((n.EffectiveFlags & EcmaScriptFlags.IgnoreCase) != 0)
+                {
+                    hasIgnoreCase = true;
+                }
+                else if (IsAsciiLetter(n.Value) || n.Value >= 0x80)
+                {
+                    hasCaseSensitiveCased = true;
                 }
 
                 seenChar = true;
@@ -1366,7 +1539,8 @@ internal sealed class EcmaAccelerator
                 }
 
                 var capStart = sb.Length;
-                if (!WalkLiteralNode(nodes, n.X, ref sb, caps, ref hasStart, ref startMl, ref hasEnd, ref endMl, ref seenChar))
+                if (!WalkLiteralNode(nodes, n.X, ref sb, caps, ref hasStart, ref startMl, ref hasEnd, ref endMl,
+                    ref seenChar, ref hasIgnoreCase, ref hasCaseSensitiveCased))
                 {
                     return false;
                 }
@@ -1376,11 +1550,13 @@ internal sealed class EcmaAccelerator
                     return false;
                 }
 
-                caps.Add(new(n.Value, capStart, sb.Length - capStart));
+                caps!.Add(new(n.Value, capStart, sb.Length - capStart));
                 return true;
             case EcmaNodeKind.Sequence:
-                return WalkLiteralNode(nodes, n.X, ref sb, caps, ref hasStart, ref startMl, ref hasEnd, ref endMl, ref seenChar) &&
-                       WalkLiteralNode(nodes, n.Y, ref sb, caps, ref hasStart, ref startMl, ref hasEnd, ref endMl, ref seenChar);
+                return WalkLiteralNode(nodes, n.X, ref sb, caps, ref hasStart, ref startMl, ref hasEnd, ref endMl,
+                           ref seenChar, ref hasIgnoreCase, ref hasCaseSensitiveCased) &&
+                       WalkLiteralNode(nodes, n.Y, ref sb, caps, ref hasStart, ref startMl, ref hasEnd, ref endMl,
+                           ref seenChar, ref hasIgnoreCase, ref hasCaseSensitiveCased);
             default:
                 return false;
         }
@@ -1389,10 +1565,14 @@ internal sealed class EcmaAccelerator
     private bool TryBuildLiteralAlternationPlan(
         ReadOnlySpan<EcmaNode> nodes,
         out string[] branches,
+        out bool ignoreCase,
+        out int uniformLength,
         out StringSearchValues? searchValues,
         out SearchValues<char>? firstCharValues)
     {
         branches = [];
+        ignoreCase = false;
+        uniformLength = 0;
         searchValues = null;
         firstCharValues = null;
         if (_program.GroupCount != 1)
@@ -1406,20 +1586,35 @@ internal sealed class EcmaAccelerator
         }
 
         var list = new List<string>();
-        if (!CollectAltBranches(nodes, _program.Root, list) || list.Count < 2)
+        var unicodeAware = _program.Profile.IsUnicodeAware;
+        var hasIgnoreCase = false;
+        var hasCaseSensitiveCased = false;
+        if (!CollectExactAltBranches(nodes, _program.Root, list, unicodeAware, ref hasIgnoreCase, ref hasCaseSensitiveCased) || list.Count < 2)
         {
             return false;
         }
 
-        var allRareFirst = true;
+        if (hasIgnoreCase && hasCaseSensitiveCased)
+        {
+            return false;
+        }
+
+        var allRareFirst = !hasIgnoreCase;
         Span<char> distinctFirst = stackalloc char[5];
         var distinctCount = 0;
+        var firstLen = list[0].Length;
+        var uniform = firstLen > 0;
 
         foreach (var b in list)
         {
             if (b.Length == 0 || !IsUnicodeSafeLiteral(b))
             {
                 return false;
+            }
+
+            if (b.Length != firstLen)
+            {
+                uniform = false;
             }
 
             if (allRareFirst)
@@ -1452,12 +1647,115 @@ internal sealed class EcmaAccelerator
             }
         }
         branches = list.ToArray();
-        searchValues = StringSearch.Create(branches);
+        ignoreCase = hasIgnoreCase;
+        uniformLength = uniform ? firstLen : 0;
+        searchValues = StringSearch.Create(branches, hasIgnoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
         if (allRareFirst && distinctCount is >= 1 and <= 5)
         {
             firstCharValues = SearchValues.Create(distinctFirst.Slice(0, distinctCount));
         }
 
+        return true;
+    }
+
+    private bool CollectExactAltBranches(
+        ReadOnlySpan<EcmaNode> nodes, int id, List<string> branches, bool unicodeAware,
+        ref bool hasIgnoreCase, ref bool hasCaseSensitiveCased)
+    {
+        var n = nodes[id];
+        if (n.Kind == EcmaNodeKind.Alternative)
+        {
+            return CollectExactAltBranches(nodes, n.X, branches, unicodeAware, ref hasIgnoreCase, ref hasCaseSensitiveCased) &&
+                   CollectExactAltBranches(nodes, n.Y, branches, unicodeAware, ref hasIgnoreCase, ref hasCaseSensitiveCased);
+        }
+
+        var items = new List<int>();
+        FlattenSequence(nodes, id, items);
+        if (items.Count == 0)
+        {
+            return false;
+        }
+
+        var expanded = new List<string> { string.Empty };
+        var members = new List<int>();
+        foreach (var itemId in items)
+        {
+            var item = nodes[itemId];
+            members.Clear();
+            var atomIgnoreCase = (item.EffectiveFlags & EcmaScriptFlags.IgnoreCase) != 0;
+            if (item.Kind == EcmaNodeKind.Literal)
+            {
+                members.Add(item.Value);
+            }
+            else if (item.Kind == EcmaNodeKind.Set && _program.Sets[item.Value] is { StringCount: 0 } set)
+            {
+                foreach (var interval in _program.Intervals.Slice(set.IntervalOffset, set.IntervalCount))
+                {
+                    for (var point = interval.First; point <= interval.Last && members.Count <= MaxStringsPerBranch; point++)
+                    {
+                        members.Add(point);
+                    }
+                }
+            }
+            else
+            {
+                return false;
+            }
+
+            if (members.Count == 0 || expanded.Count * members.Count > MaxStringsPerBranch)
+            {
+                return false;
+            }
+
+            if (atomIgnoreCase)
+            {
+                if (!AdmitsPrefilter(members, ignoreCase: true, unicodeAware))
+                {
+                    return false;
+                }
+
+                hasIgnoreCase = true;
+            }
+            else
+            {
+                foreach (var point in members)
+                {
+                    if (point > 0xFFFF || point is >= 0xD800 and <= 0xDFFF)
+                    {
+                        return false;
+                    }
+
+                    if (IsAsciiLetter(point) || point >= 0x80)
+                    {
+                        hasCaseSensitiveCased = true;
+                    }
+                }
+            }
+
+            if (members.Count == 1 && expanded.Count == 1)
+            {
+                expanded[0] += (char)members[0];
+            }
+            else
+            {
+                var next = new List<string>(expanded.Count * members.Count);
+                foreach (var prefix in expanded)
+                {
+                    foreach (var member in members)
+                    {
+                        next.Add(prefix + (char)member);
+                    }
+                }
+                expanded = next;
+            }
+        }
+
+        if (expanded[0].Length == 0 || branches.Count + expanded.Count > MaxFirstStrings)
+        {
+            return false;
+        }
+
+        branches.AddRange(expanded);
         return true;
     }
 
@@ -1560,19 +1858,29 @@ internal sealed class EcmaAccelerator
             capGroup = nodes[coreId].Value;
             coreId = nodes[coreId].X;
         }
-        var rep = nodes[coreId];
-        if (rep.Kind != EcmaNodeKind.Repeat || rep.Lazy || rep.Min < 1)
+
+        var core = nodes[coreId];
+        int setNodeId;
+        int repMin;
+        int repMax;
+        if (core.Kind == EcmaNodeKind.Set)
+        {
+            setNodeId = coreId;
+            repMin = 1;
+            repMax = 1;
+        }
+        else if (core.Kind == EcmaNodeKind.Repeat && !core.Lazy && core.Min >= 1 && nodes[core.X].Kind == EcmaNodeKind.Set)
+        {
+            setNodeId = core.X;
+            repMin = core.Min;
+            repMax = core.Max;
+        }
+        else
         {
             return false;
         }
 
-        var setNode = nodes[rep.X];
-        if (setNode.Kind != EcmaNodeKind.Set)
-        {
-            return false;
-        }
-
-        var fs = FastSets[rep.X];
+        var fs = FastSets[setNodeId];
         if (fs is null || fs.BmpBits is null || fs.Slice.StringCount != 0)
         {
             return false;
@@ -1603,14 +1911,14 @@ internal sealed class EcmaAccelerator
             return false;
         }
 
-        if ((leadBoundary || trailBoundary) && (hasStart || rep.Max != -1 || !IsExactlyAsciiWordClass(fs)))
+        if ((leadBoundary || trailBoundary) && (hasStart || repMax != -1 || !IsExactlyAsciiWordClass(fs)))
         {
             return false;
         }
 
         fastSet = fs;
-        min = rep.Min;
-        max = rep.Max;
+        min = repMin;
+        max = repMax;
         return true;
     }
 
@@ -2619,7 +2927,7 @@ internal sealed class EcmaAccelerator
 
     private bool TryExtractRequiredLiteral(
         ReadOnlySpan<EcmaNode> nodes, int root,
-        int[] minLengths, bool[] hasAmbiguousRepeat,
+        ReadOnlySpan<int> minLengths, ReadOnlySpan<bool> hasAmbiguousRepeat,
         out string? reqLit, out int reqMinOffset)
     {
         reqLit = null;
@@ -2714,6 +3022,10 @@ internal sealed class EcmaAccelerator
         }
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool LiteralEquals(ReadOnlySpan<char> candidate, ReadOnlySpan<char> lit)
+        => _literalIgnoreCase ? candidate.Equals(lit, StringComparison.OrdinalIgnoreCase) : candidate.SequenceEqual(lit);
+
     private RegexSearchStatus ExecuteLiteral(
         ReadOnlySpan<char> input, int startAt, bool sticky,
         SearchOperation operation, ref ExecutionState state,
@@ -2746,7 +3058,7 @@ internal sealed class EcmaAccelerator
                 return FinishFailure(state, operation, groups);
             }
 
-            if (!input.Slice(pos, litLen).SequenceEqual(lit))
+            if (!LiteralEquals(input.Slice(pos, litLen), lit))
             {
                 return FinishNoMatch(operation, groups);
             }
@@ -2770,7 +3082,7 @@ internal sealed class EcmaAccelerator
                 return FinishFailure(state, operation, groups);
             }
 
-            if (!input.Slice(0, litLen).SequenceEqual(lit))
+            if (!LiteralEquals(input.Slice(0, litLen), lit))
             {
                 return FinishNoMatch(operation, groups);
             }
@@ -2800,7 +3112,7 @@ internal sealed class EcmaAccelerator
                 return FinishNoMatch(operation, groups);
             }
 
-            if (!input.Slice(startAt, litLen).SequenceEqual(lit))
+            if (!LiteralEquals(input.Slice(startAt, litLen), lit))
             {
                 return FinishNoMatch(operation, groups);
             }
@@ -2814,10 +3126,589 @@ internal sealed class EcmaAccelerator
             return CompleteLiteralMatch(startAt, end, operation, groups, out match);
         }
 
+        // Plain unanchored single-character literal (/a/ in split/replace) stays inline to avoid ScanLiteral's call frame.
+        if (litLen == 1 && !_hasStartAnchor && !_hasEndAnchor)
+        {
+            var c0 = lit[0];
+            var rel = _literalIgnoreCase && IsAsciiLetter(c0)
+                ? input.Slice(startAt).IndexOfAny((char)(c0 | 0x20), (char)(c0 & ~0x20))
+                : input.Slice(startAt).IndexOf(c0);
+            if (rel < 0)
+            {
+                if (!TryChargeFast(ref state, startAt, input.Length, Math.Max(1, input.Length - startAt)))
+                {
+                    return FinishFailure(state, operation, groups);
+                }
+
+                return FinishNoMatch(operation, groups);
+            }
+
+            var pos = startAt + rel;
+            if (!TryChargeFast(ref state, startAt, input.Length, rel + 1))
+            {
+                return FinishFailure(state, operation, groups);
+            }
+
+            return CompleteLiteralMatch(pos, pos + 1, operation, groups, out match);
+        }
+
         return ScanLiteral(input, startAt, operation, ref state, groups, out match);
     }
 
     private const int RareCharMinFalseHitGap = 256;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private int IndexOfLiteral(ReadOnlySpan<char> span, ReadOnlySpan<char> lit)
+    {
+        var litLen = lit.Length;
+        if (litLen == 0)
+        {
+            return 0;
+        }
+
+        if (litLen == 1)
+        {
+            var c0 = lit[0];
+            return _literalIgnoreCase && IsAsciiLetter(c0)
+                ? span.IndexOfAny((char)(c0 | 0x20), (char)(c0 & ~0x20))
+                : span.IndexOf(c0);
+        }
+
+#if NET8_0_OR_GREATER
+        if (_literalHasTwoAnchors && (Avx2.IsSupported || Sse2.IsSupported))
+        {
+            return _literalIgnoreCase
+                ? IndexOfTwoAnchorIgnoreCase(span, lit, _literalAnchor0Offset, _literalAnchor1Offset, _literalAnchor0Char, _literalAnchor1Char)
+                : IndexOfTwoAnchorOrdinal(span, lit, _literalAnchor0Offset, _literalAnchor1Offset, _literalAnchor0Char, _literalAnchor1Char);
+        }
+#endif
+
+        return span.IndexOfAny(_literalSearchValues ??= StringSearch.Create([_literal],
+            _literalIgnoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal));
+    }
+
+#if NET8_0_OR_GREATER
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool VerifyOrdinalAt(ReadOnlySpan<char> span, int pos, ReadOnlySpan<char> lit, int off0, int off1)
+    {
+        if (lit.Length == 2)
+        {
+            return true;
+        }
+
+        if (lit.Length == 3)
+        {
+            var mid = 3 - off0 - off1;
+            return span[pos + mid] == lit[mid];
+        }
+
+        return span.Slice(pos, lit.Length).SequenceEqual(lit);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool VerifyIgnoreCaseAt(ReadOnlySpan<char> span, int pos, ReadOnlySpan<char> lit, int off0, int off1)
+    {
+        if (lit.Length == 2)
+        {
+            return true;
+        }
+
+        if (lit.Length == 3)
+        {
+            var mid = 3 - off0 - off1;
+            var expected = lit[mid];
+            var actual = span[pos + mid];
+            return IsAsciiLetter(expected)
+                ? (actual | 0x20) == (expected | 0x20)
+                : actual == expected;
+        }
+
+        return span.Slice(pos, lit.Length).Equals(lit, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static uint UnswapPackMask(uint mask)
+        => (mask & 0xFF0000FFu) | ((mask & 0x0000FF00u) << 8) | ((mask & 0x00FF0000u) >> 8);
+
+    // Two-anchor SIMD scan for case-sensitive literals whose two anchors lie in 0x01..0xFE.
+    // On AVX2 over >= 64 positions, starts with a 4-load/64-char 1-anchor scan on the rarest char (half the loads,
+    // zero PackUnsignedSaturate) and switches to a 64-char unrolled 2-anchor packed scan after 6 false positives.
+    private static int IndexOfTwoAnchorOrdinal(ReadOnlySpan<char> span, ReadOnlySpan<char> lit, int off0, int off1, char c0, char c1)
+    {
+        var maxStart = span.Length - lit.Length;
+        if (maxStart < 0)
+        {
+            return -1;
+        }
+
+        ref var srcRef = ref Unsafe.As<char, short>(ref MemoryMarshal.GetReference(span));
+        var uOff0 = (nuint)off0;
+        var uOff1 = (nuint)off1;
+
+        if (Avx2.IsSupported && maxStart >= 31)
+        {
+            nuint i = 0;
+            if (maxStart >= 63)
+            {
+                var last64 = (nuint)(maxStart - 63);
+                var t0_16 = Vector256.Create((short)c0);
+                var falsePositives = 0;
+                while (i <= last64)
+                {
+                    var eq0 = Avx2.CompareEqual(Vector256.LoadUnsafe(ref srcRef, i + uOff0), t0_16);
+                    var eq1 = Avx2.CompareEqual(Vector256.LoadUnsafe(ref srcRef, i + uOff0 + 16), t0_16);
+                    var eq2 = Avx2.CompareEqual(Vector256.LoadUnsafe(ref srcRef, i + uOff0 + 32), t0_16);
+                    var eq3 = Avx2.CompareEqual(Vector256.LoadUnsafe(ref srcRef, i + uOff0 + 48), t0_16);
+                    var any = Avx2.Or(Avx2.Or(eq0, eq1), Avx2.Or(eq2, eq3));
+                    if (!Avx.TestZ(any.AsByte(), any.AsByte()))
+                    {
+                        var m01 = (uint)Avx2.MoveMask(Avx2.PackSignedSaturate(eq0, eq1));
+                        if (m01 != 0)
+                        {
+                            m01 = UnswapPackMask(m01);
+                            do
+                            {
+                                var pos = (int)i + BitOperations.TrailingZeroCount(m01);
+                                if (span[pos + off1] == c1 && VerifyOrdinalAt(span, pos, lit, off0, off1))
+                                {
+                                    return pos;
+                                }
+
+                                falsePositives++;
+                                m01 &= m01 - 1;
+                            } while (m01 != 0);
+                        }
+
+                        var m23 = (uint)Avx2.MoveMask(Avx2.PackSignedSaturate(eq2, eq3));
+                        if (m23 != 0)
+                        {
+                            m23 = UnswapPackMask(m23);
+                            do
+                            {
+                                var pos = (int)i + 32 + BitOperations.TrailingZeroCount(m23);
+                                if (span[pos + off1] == c1 && VerifyOrdinalAt(span, pos, lit, off0, off1))
+                                {
+                                    return pos;
+                                }
+
+                                falsePositives++;
+                                m23 &= m23 - 1;
+                            } while (m23 != 0);
+                        }
+
+                        if (falsePositives >= 6)
+                        {
+                            i += 64;
+                            goto TwoAnchorAvx2;
+                        }
+                    }
+
+                    i += 64;
+                }
+
+                goto TailAvx2;
+
+            TwoAnchorAvx2:
+                var t0 = Vector256.Create((byte)c0);
+                var t1 = Vector256.Create((byte)c1);
+                while (i <= last64)
+                {
+                    var p0a = Avx2.PackUnsignedSaturate(
+                        Vector256.LoadUnsafe(ref srcRef, i + uOff0),
+                        Vector256.LoadUnsafe(ref srcRef, i + uOff0 + 16));
+                    var p1a = Avx2.PackUnsignedSaturate(
+                        Vector256.LoadUnsafe(ref srcRef, i + uOff1),
+                        Vector256.LoadUnsafe(ref srcRef, i + uOff1 + 16));
+                    var eqA = Avx2.And(Avx2.CompareEqual(p0a, t0), Avx2.CompareEqual(p1a, t1));
+
+                    var p0b = Avx2.PackUnsignedSaturate(
+                        Vector256.LoadUnsafe(ref srcRef, i + uOff0 + 32),
+                        Vector256.LoadUnsafe(ref srcRef, i + uOff0 + 48));
+                    var p1b = Avx2.PackUnsignedSaturate(
+                        Vector256.LoadUnsafe(ref srcRef, i + uOff1 + 32),
+                        Vector256.LoadUnsafe(ref srcRef, i + uOff1 + 48));
+                    var eqB = Avx2.And(Avx2.CompareEqual(p0b, t0), Avx2.CompareEqual(p1b, t1));
+
+                    var any = Avx2.Or(eqA, eqB);
+                    if (!Avx.TestZ(any, any))
+                    {
+                        var maskA = (uint)Avx2.MoveMask(eqA);
+                        if (maskA != 0)
+                        {
+                            maskA = UnswapPackMask(maskA);
+                            do
+                            {
+                                var pos = (int)i + BitOperations.TrailingZeroCount(maskA);
+                                if (VerifyOrdinalAt(span, pos, lit, off0, off1))
+                                {
+                                    return pos;
+                                }
+
+                                maskA &= maskA - 1;
+                            } while (maskA != 0);
+                        }
+
+                        var maskB = (uint)Avx2.MoveMask(eqB);
+                        if (maskB != 0)
+                        {
+                            maskB = UnswapPackMask(maskB);
+                            do
+                            {
+                                var pos = (int)i + 32 + BitOperations.TrailingZeroCount(maskB);
+                                if (VerifyOrdinalAt(span, pos, lit, off0, off1))
+                                {
+                                    return pos;
+                                }
+
+                                maskB &= maskB - 1;
+                            } while (maskB != 0);
+                        }
+                    }
+
+                    i += 64;
+                }
+            }
+
+        TailAvx2:
+            var vt0 = Vector256.Create((byte)c0);
+            var vt1 = Vector256.Create((byte)c1);
+            var last32 = (nuint)(maxStart - 31);
+            while (true)
+            {
+                if (i > last32)
+                {
+                    i = last32;
+                }
+
+                var p0 = Avx2.PackUnsignedSaturate(
+                    Vector256.LoadUnsafe(ref srcRef, i + uOff0),
+                    Vector256.LoadUnsafe(ref srcRef, i + uOff0 + 16));
+                var p1 = Avx2.PackUnsignedSaturate(
+                    Vector256.LoadUnsafe(ref srcRef, i + uOff1),
+                    Vector256.LoadUnsafe(ref srcRef, i + uOff1 + 16));
+                var eq = Avx2.And(Avx2.CompareEqual(p0, vt0), Avx2.CompareEqual(p1, vt1));
+                var mask = (uint)Avx2.MoveMask(eq);
+                if (mask != 0)
+                {
+                    mask = UnswapPackMask(mask);
+                    do
+                    {
+                        var pos = (int)i + BitOperations.TrailingZeroCount(mask);
+                        if (VerifyOrdinalAt(span, pos, lit, off0, off1))
+                        {
+                            return pos;
+                        }
+
+                        mask &= mask - 1;
+                    } while (mask != 0);
+                }
+
+                if (i == last32)
+                {
+                    return -1;
+                }
+
+                i += 32;
+            }
+        }
+
+        if (Sse2.IsSupported && maxStart >= 15)
+        {
+            var t0 = Vector128.Create((byte)c0);
+            var t1 = Vector128.Create((byte)c1);
+            var last = (nuint)(maxStart - 15);
+            nuint i = 0;
+            while (true)
+            {
+                var p0 = Sse2.PackUnsignedSaturate(
+                    Vector128.LoadUnsafe(ref srcRef, i + uOff0),
+                    Vector128.LoadUnsafe(ref srcRef, i + uOff0 + 8));
+                var p1 = Sse2.PackUnsignedSaturate(
+                    Vector128.LoadUnsafe(ref srcRef, i + uOff1),
+                    Vector128.LoadUnsafe(ref srcRef, i + uOff1 + 8));
+                var eq = Sse2.And(Sse2.CompareEqual(p0, t0), Sse2.CompareEqual(p1, t1));
+                var mask = (uint)Sse2.MoveMask(eq);
+                while (mask != 0)
+                {
+                    var pos = (int)i + BitOperations.TrailingZeroCount(mask);
+                    if (VerifyOrdinalAt(span, pos, lit, off0, off1))
+                    {
+                        return pos;
+                    }
+
+                    mask &= mask - 1;
+                }
+
+                if (i == last)
+                {
+                    return -1;
+                }
+
+                i += 16;
+                if (i > last)
+                {
+                    i = last;
+                }
+            }
+        }
+
+        for (var pos = 0; pos <= maxStart; pos++)
+        {
+            if (span[pos + off0] == c0 && span[pos + off1] == c1 && VerifyOrdinalAt(span, pos, lit, off0, off1))
+            {
+                return pos;
+            }
+        }
+
+        return -1;
+    }
+
+    // Two-anchor SIMD scan for ASCII case-insensitive literals (0x01..0x7F).
+    // Starts in a 4-load/64-char 1-anchor loop on the rarest char (no PackUnsignedSaturate) and switches to a
+    // 64-char unrolled 2-anchor packed loop after 6 false positives.
+    private static int IndexOfTwoAnchorIgnoreCase(ReadOnlySpan<char> span, ReadOnlySpan<char> lit, int off0, int off1, char c0, char c1)
+    {
+        var maxStart = span.Length - lit.Length;
+        if (maxStart < 0)
+        {
+            return -1;
+        }
+
+        var m0Byte = IsAsciiLetter(c0) ? (byte)0x20 : (byte)0x00;
+        var m1Byte = IsAsciiLetter(c1) ? (byte)0x20 : (byte)0x00;
+        var t0Byte = (byte)(c0 | m0Byte);
+        var t1Byte = (byte)(c1 | m1Byte);
+
+        ref var srcRef = ref Unsafe.As<char, short>(ref MemoryMarshal.GetReference(span));
+        var uOff0 = (nuint)off0;
+        var uOff1 = (nuint)off1;
+
+        if (Avx2.IsSupported && maxStart >= 31)
+        {
+            nuint i = 0;
+            if (maxStart >= 63)
+            {
+                var last64 = (nuint)(maxStart - 63);
+                var m0_16 = Vector256.Create((short)m0Byte);
+                var t0_16 = Vector256.Create((short)t0Byte);
+                var falsePositives = 0;
+                while (i <= last64)
+                {
+                    var eq0 = Avx2.CompareEqual(Avx2.Or(Vector256.LoadUnsafe(ref srcRef, i + uOff0), m0_16), t0_16);
+                    var eq1 = Avx2.CompareEqual(Avx2.Or(Vector256.LoadUnsafe(ref srcRef, i + uOff0 + 16), m0_16), t0_16);
+                    var eq2 = Avx2.CompareEqual(Avx2.Or(Vector256.LoadUnsafe(ref srcRef, i + uOff0 + 32), m0_16), t0_16);
+                    var eq3 = Avx2.CompareEqual(Avx2.Or(Vector256.LoadUnsafe(ref srcRef, i + uOff0 + 48), m0_16), t0_16);
+                    var any = Avx2.Or(Avx2.Or(eq0, eq1), Avx2.Or(eq2, eq3));
+                    if (!Avx.TestZ(any.AsByte(), any.AsByte()))
+                    {
+                        var m01 = (uint)Avx2.MoveMask(Avx2.PackSignedSaturate(eq0, eq1));
+                        if (m01 != 0)
+                        {
+                            m01 = UnswapPackMask(m01);
+                            do
+                            {
+                                var pos = (int)i + BitOperations.TrailingZeroCount(m01);
+                                if ((span[pos + off1] | m1Byte) == t1Byte && VerifyIgnoreCaseAt(span, pos, lit, off0, off1))
+                                {
+                                    return pos;
+                                }
+
+                                falsePositives++;
+                                m01 &= m01 - 1;
+                            } while (m01 != 0);
+                        }
+
+                        var m23 = (uint)Avx2.MoveMask(Avx2.PackSignedSaturate(eq2, eq3));
+                        if (m23 != 0)
+                        {
+                            m23 = UnswapPackMask(m23);
+                            do
+                            {
+                                var pos = (int)i + 32 + BitOperations.TrailingZeroCount(m23);
+                                if ((span[pos + off1] | m1Byte) == t1Byte && VerifyIgnoreCaseAt(span, pos, lit, off0, off1))
+                                {
+                                    return pos;
+                                }
+
+                                falsePositives++;
+                                m23 &= m23 - 1;
+                            } while (m23 != 0);
+                        }
+
+                        if (falsePositives >= 6)
+                        {
+                            i += 64;
+                            goto TwoAnchorAvx2;
+                        }
+                    }
+
+                    i += 64;
+                }
+
+                goto TailAvx2;
+
+            TwoAnchorAvx2:
+                var m0 = Vector256.Create(m0Byte);
+                var m1 = Vector256.Create(m1Byte);
+                var t0 = Vector256.Create(t0Byte);
+                var t1 = Vector256.Create(t1Byte);
+                while (i <= last64)
+                {
+                    var p0a = Avx2.Or(Avx2.PackUnsignedSaturate(
+                        Vector256.LoadUnsafe(ref srcRef, i + uOff0),
+                        Vector256.LoadUnsafe(ref srcRef, i + uOff0 + 16)), m0);
+                    var p1a = Avx2.Or(Avx2.PackUnsignedSaturate(
+                        Vector256.LoadUnsafe(ref srcRef, i + uOff1),
+                        Vector256.LoadUnsafe(ref srcRef, i + uOff1 + 16)), m1);
+                    var eqA = Avx2.And(Avx2.CompareEqual(p0a, t0), Avx2.CompareEqual(p1a, t1));
+
+                    var p0b = Avx2.Or(Avx2.PackUnsignedSaturate(
+                        Vector256.LoadUnsafe(ref srcRef, i + uOff0 + 32),
+                        Vector256.LoadUnsafe(ref srcRef, i + uOff0 + 48)), m0);
+                    var p1b = Avx2.Or(Avx2.PackUnsignedSaturate(
+                        Vector256.LoadUnsafe(ref srcRef, i + uOff1 + 32),
+                        Vector256.LoadUnsafe(ref srcRef, i + uOff1 + 48)), m1);
+                    var eqB = Avx2.And(Avx2.CompareEqual(p0b, t0), Avx2.CompareEqual(p1b, t1));
+
+                    var any = Avx2.Or(eqA, eqB);
+                    if (!Avx.TestZ(any, any))
+                    {
+                        var maskA = (uint)Avx2.MoveMask(eqA);
+                        if (maskA != 0)
+                        {
+                            maskA = UnswapPackMask(maskA);
+                            do
+                            {
+                                var pos = (int)i + BitOperations.TrailingZeroCount(maskA);
+                                if (VerifyIgnoreCaseAt(span, pos, lit, off0, off1))
+                                {
+                                    return pos;
+                                }
+
+                                maskA &= maskA - 1;
+                            } while (maskA != 0);
+                        }
+
+                        var maskB = (uint)Avx2.MoveMask(eqB);
+                        if (maskB != 0)
+                        {
+                            maskB = UnswapPackMask(maskB);
+                            do
+                            {
+                                var pos = (int)i + 32 + BitOperations.TrailingZeroCount(maskB);
+                                if (VerifyIgnoreCaseAt(span, pos, lit, off0, off1))
+                                {
+                                    return pos;
+                                }
+
+                                maskB &= maskB - 1;
+                            } while (maskB != 0);
+                        }
+                    }
+
+                    i += 64;
+                }
+            }
+
+        TailAvx2:
+            var vm0 = Vector256.Create(m0Byte);
+            var vm1 = Vector256.Create(m1Byte);
+            var vt0 = Vector256.Create(t0Byte);
+            var vt1 = Vector256.Create(t1Byte);
+            var last32 = (nuint)(maxStart - 31);
+            while (true)
+            {
+                if (i > last32)
+                {
+                    i = last32;
+                }
+
+                var p0 = Avx2.Or(Avx2.PackUnsignedSaturate(
+                    Vector256.LoadUnsafe(ref srcRef, i + uOff0),
+                    Vector256.LoadUnsafe(ref srcRef, i + uOff0 + 16)), vm0);
+                var p1 = Avx2.Or(Avx2.PackUnsignedSaturate(
+                    Vector256.LoadUnsafe(ref srcRef, i + uOff1),
+                    Vector256.LoadUnsafe(ref srcRef, i + uOff1 + 16)), vm1);
+                var eq = Avx2.And(Avx2.CompareEqual(p0, vt0), Avx2.CompareEqual(p1, vt1));
+                var mask = (uint)Avx2.MoveMask(eq);
+                if (mask != 0)
+                {
+                    mask = UnswapPackMask(mask);
+                    do
+                    {
+                        var pos = (int)i + BitOperations.TrailingZeroCount(mask);
+                        if (VerifyIgnoreCaseAt(span, pos, lit, off0, off1))
+                        {
+                            return pos;
+                        }
+
+                        mask &= mask - 1;
+                    } while (mask != 0);
+                }
+
+                if (i == last32)
+                {
+                    return -1;
+                }
+
+                i += 32;
+            }
+        }
+
+        if (Sse2.IsSupported && maxStart >= 15)
+        {
+            var m0 = Vector128.Create(m0Byte);
+            var m1 = Vector128.Create(m1Byte);
+            var t0 = Vector128.Create(t0Byte);
+            var t1 = Vector128.Create(t1Byte);
+            var last = (nuint)(maxStart - 15);
+            nuint i = 0;
+            while (true)
+            {
+                var p0 = Sse2.Or(Sse2.PackUnsignedSaturate(
+                    Vector128.LoadUnsafe(ref srcRef, i + uOff0),
+                    Vector128.LoadUnsafe(ref srcRef, i + uOff0 + 8)), m0);
+                var p1 = Sse2.Or(Sse2.PackUnsignedSaturate(
+                    Vector128.LoadUnsafe(ref srcRef, i + uOff1),
+                    Vector128.LoadUnsafe(ref srcRef, i + uOff1 + 8)), m1);
+                var eq = Sse2.And(Sse2.CompareEqual(p0, t0), Sse2.CompareEqual(p1, t1));
+                var mask = (uint)Sse2.MoveMask(eq);
+                while (mask != 0)
+                {
+                    var pos = (int)i + BitOperations.TrailingZeroCount(mask);
+                    if (VerifyIgnoreCaseAt(span, pos, lit, off0, off1))
+                    {
+                        return pos;
+                    }
+
+                    mask &= mask - 1;
+                }
+
+                if (i == last)
+                {
+                    return -1;
+                }
+
+                i += 16;
+                if (i > last)
+                {
+                    i = last;
+                }
+            }
+        }
+
+        for (var pos = 0; pos <= maxStart; pos++)
+        {
+            if ((span[pos + off0] | m0Byte) == t0Byte && (span[pos + off1] | m1Byte) == t1Byte &&
+                VerifyIgnoreCaseAt(span, pos, lit, off0, off1))
+            {
+                return pos;
+            }
+        }
+
+        return -1;
+    }
+#endif
 
     // The unanchored literal scan, kept out of ExecuteLiteral: its search lanes inline into a frame of several hundred
     // bytes the method zeroes on entry, which every anchored or sticky literal search paid before failing at its one
@@ -2832,16 +3723,13 @@ internal sealed class EcmaAccelerator
         var litLen = lit.Length;
         var searchPos = startAt;
         var maxStartPos = input.Length - litLen;
-        // The rare character is rare in English text, not necessarily in this subject: a false hit within
-        // RareCharMinFalseHitGap units of its probe's start ends the pre-pass. Each probe is a call and a verification,
-        // which cost about what the multi-character scan covers in that distance; /abcdefghij/ over random letters, where
-        // j is one unit in 25, otherwise made eight probes (100 ns) before the scan that answered.
-        // A pre-pass that ends at its first probe gives the multi-character scan the caller's start back, at the cost
-        // of reading again the units its probe covered (fewer than RareCharMinFalseHitGap plus the rare character's
-        // offset). Where a vectorized scan starts decides how its loads fall on cache lines, which moved that scan by up
-        // to 10% over 64 KiB on x64; starting where the caller does starts where .NET Regex's own scan does. Resuming
-        // past the probe's hit instead left /abcdefghij/.test 7% behind .NET's compiled Regex in Jint.
-        if (_hasRareLiteralChar && !_hasStartAnchor && !_hasEndAnchor && maxStartPos - searchPos >= 64)
+        // On platforms without the packed two-anchor SIMD scanner (Arm64, netstandard2.0), a rare-character pre-pass
+        // accelerates case-sensitive literals whose rarest char is sparse in the subject.
+        var useSimdTwoAnchor = false;
+#if NET8_0_OR_GREATER
+        useSimdTwoAnchor = _literalHasTwoAnchors && (Avx2.IsSupported || Sse2.IsSupported);
+#endif
+        if (!useSimdTwoAnchor && _hasRareLiteralChar && !_hasStartAnchor && !_hasEndAnchor && maxStartPos - searchPos >= 64)
         {
             var rareChar = _literalRareChar;
             var rareOff = _literalRareOffset;
@@ -2889,10 +3777,7 @@ internal sealed class EcmaAccelerator
 
         while (searchPos <= maxStartPos)
         {
-            // A single-string SearchValues picks rarer anchor characters than IndexOf(string)'s first/last pair, which
-            // is what .NET Regex searches with; IndexOf(string) took twice as long over common-letter text.
-            var rel = litLen == 0 ? 0 : litLen == 1 ? input.Slice(searchPos).IndexOf(lit[0])
-                : input.Slice(searchPos).IndexOfAny(_literalSearchValues ??= StringSearch.Create([_literal]));
+            var rel = IndexOfLiteral(input.Slice(searchPos), lit);
             if (rel < 0)
             {
                 if (!TryChargeFast(ref state, startAt, input.Length, Math.Max(1, input.Length - startAt)))
@@ -2943,7 +3828,7 @@ internal sealed class EcmaAccelerator
                 return FinishFailure(state, operation, groups);
             }
 
-            if (startAt + litLen <= input.Length && input.Slice(startAt, litLen).SequenceEqual(lit) &&
+            if (startAt + litLen <= input.Length && LiteralEquals(input.Slice(startAt, litLen), lit) &&
                 BoundariesHold(input, startAt, startAt + litLen))
             {
                 return CompleteLiteralMatch(startAt, startAt + litLen, operation, groups, out match);
@@ -2955,8 +3840,7 @@ internal sealed class EcmaAccelerator
         var searchPos = startAt;
         while (searchPos + litLen <= input.Length)
         {
-            var rel = litLen == 1 ? input.Slice(searchPos).IndexOf(lit[0])
-                : input.Slice(searchPos).IndexOfAny(_literalSearchValues ??= StringSearch.Create([_literal]));
+            var rel = IndexOfLiteral(input.Slice(searchPos), lit);
             if (rel < 0)
             {
                 break;
@@ -3024,6 +3908,7 @@ internal sealed class EcmaAccelerator
     {
         match = default;
         var branches = _altBranches;
+        var comparison = _altIgnoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
         if (sticky)
         {
@@ -3031,7 +3916,7 @@ internal sealed class EcmaAccelerator
             for (var i = 0; i < branches.Length; i++)
             {
                 var b = branches[i];
-                if (tail.StartsWith(b.AsSpan()))
+                if (_altIgnoreCase ? tail.StartsWith(b.AsSpan(), comparison) : tail.StartsWith(b.AsSpan()))
                 {
                     if (!TryChargeFast(ref state, startAt, input.Length, Math.Max(1, b.Length)))
                     {
@@ -3101,11 +3986,22 @@ internal sealed class EcmaAccelerator
         }
 
         var pos = searchPos + rel;
+        if (_altUniformLength > 0)
+        {
+            var end = pos + _altUniformLength;
+            if (!TryChargeFast(ref state, startAt, input.Length, Math.Max(1, end - startAt)))
+            {
+                return FinishFailure(state, operation, groups);
+            }
+
+            return CompleteSimpleMatch(pos, end, 0, operation, groups, out match);
+        }
+
         var slice = input.Slice(pos);
         for (var i = 0; i < branches.Length; i++)
         {
             var b = branches[i];
-            if (slice.StartsWith(b.AsSpan()))
+            if (_altIgnoreCase ? slice.StartsWith(b.AsSpan(), comparison) : slice.StartsWith(b.AsSpan()))
             {
                 var end = pos + b.Length;
                 if (!TryChargeFast(ref state, startAt, input.Length, Math.Max(1, end - startAt)))
@@ -3179,6 +4075,28 @@ internal sealed class EcmaAccelerator
             }
 
             return CompleteSimpleMatch(startAt, startAt + unitLen, _repeatCaptureGroup, operation, groups, out match);
+        }
+
+        if (min == 1 && max == 1 && fs.BmpBitsIsExact)
+        {
+            var rel = fs.FindFirst(input.Slice(startAt), _program);
+            if (rel < 0)
+            {
+                if (!TryChargeFast(ref state, startAt, input.Length, Math.Max(1, input.Length - startAt)))
+                {
+                    return FinishFailure(state, operation, groups);
+                }
+
+                return FinishNoMatch(operation, groups);
+            }
+
+            var hit = startAt + rel;
+            if (!TryChargeFast(ref state, startAt, input.Length, rel + 1))
+            {
+                return FinishFailure(state, operation, groups);
+            }
+
+            return CompleteSimpleMatch(hit, hit + 1, _repeatCaptureGroup, operation, groups, out match);
         }
 
         var pos = startAt;

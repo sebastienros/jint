@@ -1,5 +1,10 @@
 #nullable enable
+using System.Threading;
+using System.Buffers;
 using System.Runtime.CompilerServices;
+#if NET8_0_OR_GREATER
+using System.Runtime.InteropServices;
+#endif
 using Jint.Runtime.RegExp.GregsEx.Contracts;
 using Jint.Runtime.RegExp.GregsEx.Contracts.EcmaScript;
 
@@ -36,6 +41,9 @@ internal sealed class EcmaPositionMatcher
     private const int OpClose = 1;
     private const int OpReset = 2;
 
+    // Sentinel for _countedFollowChar when no follow item can ever match at an interior give-back position (e.g. only $).
+    private const int FollowNever = -2;
+
     private readonly EcmaProgram _program;
     // Per position.
     private readonly ulong[] _low;
@@ -50,13 +58,16 @@ internal sealed class EcmaPositionMatcher
     private readonly bool[] _selfRun;
     // Whether the state's first item is the move back to itself with no action or guard, while a later item may take the
     // same units: a run of its class is then measured in one call and kept as one counted choice that gives the run back
-    // a unit at a time (the VM's GreedyRun), where stepping it kept a choice per unit (/a.*a/ over 64 KiB: 60x slower).
+    // using follow-set filtering or a unit at a time (the VM's GreedyRun).
     private readonly bool[] _countedRun;
+    // Per counted-run state: single follow char (0..0xFFFF), FollowNever (-2), or -1 if unfiltered / multi-char.
+    private readonly int[]? _countedFollowChar;
+    private readonly SearchValues<char>?[]? _countedFollowValues;
     // Whether the state's moves have pairwise disjoint classes: then only an acceptance can be a second choice.
     private readonly bool[] _deterministic;
     // Every state deterministic: MatchAt runs the lean one-pass loop, which keeps a single fallback acceptance.
     private readonly bool _onePass;
-    // Per state with no guarded item, 128 entries: the first item an ASCII unit takes, or -1; null for other states.
+    // Per state with no non-GuardEnd guarded item, 128 entries: the first item an ASCII unit takes, or -1; null for other states.
     private readonly short[]?[] _ascii;
     // Per item.
     private readonly int[] _target;
@@ -64,6 +75,9 @@ internal sealed class EcmaPositionMatcher
     private readonly int[] _laterAccept;
     private readonly int[] _actionStart;
     private readonly int[] _actions;
+    // Lazily constructed equivalence-class Glushkov DFA for Boolean and anchored Range searches.
+    private EcmaDfa? _dfa;
+    private int _dfaState;
 
     private EcmaPositionMatcher(EcmaProgram program, Builder b)
     {
@@ -113,6 +127,7 @@ internal sealed class EcmaPositionMatcher
         _actions = new int[actionCount];
         var i = 0;
         var a = 0;
+        var anyCountedRun = false;
         for (var s = 0; s < lists.Length; s++)
         {
             _stateItems[s] = i;
@@ -150,11 +165,21 @@ internal sealed class EcmaPositionMatcher
                 list[0].Actions is null && _runSet[s - 1] is not null && (firstAccept < 0 || _guard[firstAccept] == 0);
             _countedRun[s] = !_selfRun[s] && s > 0 && list.Count > 1 && list[0].Target == s - 1 && list[0].Guard == 0 &&
                 list[0].Actions is null && _runSet[s - 1] is not null;
+            if (_countedRun[s])
+            {
+                anyCountedRun = true;
+            }
         }
 
         _stateItems[lists.Length] = i;
         _actionStart[itemCount] = a;
         _onePass = Array.TrueForAll(_deterministic, d => d);
+
+        if (anyCountedRun)
+        {
+            BuildCountedFollowFilters(lists.Length, out _countedFollowChar, out _countedFollowValues);
+        }
+
         _ascii = new short[]?[lists.Length];
         for (var st = 0; st < lists.Length; st++)
         {
@@ -163,7 +188,8 @@ internal sealed class EcmaPositionMatcher
             var guarded = to - from > short.MaxValue;
             for (var k = from; k < to && !guarded; k++)
             {
-                guarded = _guard[k] != 0;
+                // GuardEnd ($) never holds when (uint) c < 128 because pos < input.Length; other guards depend on context.
+                guarded = (_guard[k] & ~GuardEnd) != 0;
             }
 
             if (guarded || to == from)
@@ -177,6 +203,11 @@ internal sealed class EcmaPositionMatcher
                 table[c] = -1;
                 for (var k = from; k < to; k++)
                 {
+                    if (_guard[k] != 0)
+                    {
+                        continue;
+                    }
+
                     if (_target[k] == Accept || Matches(_target[k], (char) c))
                     {
                         table[c] = (short) k;
@@ -187,6 +218,160 @@ internal sealed class EcmaPositionMatcher
 
             _ascii[st] = table;
         }
+    }
+
+    private void BuildCountedFollowFilters(int stateCount, out int[]? followChar, out SearchValues<char>?[]? followValues)
+    {
+        followChar = null;
+        followValues = null;
+        for (var s = 0; s < stateCount; s++)
+        {
+            if (!_countedRun[s])
+            {
+                continue;
+            }
+
+            var from = _stateItems[s] + 1;
+            var to = _stateItems[s + 1];
+            ulong low = 0, high = 0;
+            var extraNonAscii = -1;
+            var extraCount = 0;
+            var canFilter = true;
+            for (var k = from; k < to; k++)
+            {
+                var guard = _guard[k];
+                if (guard == GuardEnd)
+                {
+                    // Interior give-back positions are strictly < input.Length, so GuardEnd never holds.
+                    continue;
+                }
+
+                var target = _target[k];
+                if (target == Accept)
+                {
+                    canFilter = false;
+                    break;
+                }
+
+                if (_bmp[target] is not null)
+                {
+                    canFilter = false;
+                    break;
+                }
+
+                low |= _low[target];
+                high |= _high[target];
+                var single = _single[target];
+                if (single >= 128)
+                {
+                    if (extraNonAscii < 0)
+                    {
+                        extraNonAscii = single;
+                        extraCount = 1;
+                    }
+                    else if (extraNonAscii != single)
+                    {
+                        canFilter = false;
+                        break;
+                    }
+                }
+            }
+
+            if (!canFilter)
+            {
+                continue;
+            }
+
+            var asciiCount = PopCount64(low) + PopCount64(high);
+            var total = asciiCount + extraCount;
+            if (total == 0)
+            {
+                if (followChar is null)
+                {
+                    followChar = new int[stateCount];
+                    followChar.AsSpan().Fill(-1);
+                }
+
+                followChar[s] = FollowNever;
+            }
+            else if (total == 1)
+            {
+                if (followChar is null)
+                {
+                    followChar = new int[stateCount];
+                    followChar.AsSpan().Fill(-1);
+                }
+
+                followChar[s] = extraCount == 1
+                    ? extraNonAscii
+                    : low != 0 ? TrailingZeroCount64(low) : 64 + TrailingZeroCount64(high);
+            }
+            else
+            {
+                var chars = new char[total];
+                var idx = 0;
+                for (var bits = low; bits != 0; bits &= bits - 1)
+                {
+                    chars[idx++] = (char) TrailingZeroCount64(bits);
+                }
+
+                for (var bits = high; bits != 0; bits &= bits - 1)
+                {
+                    chars[idx++] = (char) (64 + TrailingZeroCount64(bits));
+                }
+
+                if (extraCount == 1)
+                {
+                    chars[idx] = (char) extraNonAscii;
+                }
+
+                followValues ??= new SearchValues<char>?[stateCount];
+                followValues[s] = SearchValues.Create(chars);
+            }
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int PopCount64(ulong value)
+    {
+#if NET8_0_OR_GREATER
+        return System.Numerics.BitOperations.PopCount(value);
+#else
+        value -= (value >> 1) & 0x5555555555555555UL;
+        value = (value & 0x3333333333333333UL) + ((value >> 2) & 0x3333333333333333UL);
+        return (int) ((((value + (value >> 4)) & 0x0F0F0F0F0F0F0F0FUL) * 0x0101010101010101UL) >> 56);
+#endif
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int TrailingZeroCount64(ulong value)
+    {
+#if NET8_0_OR_GREATER
+        return System.Numerics.BitOperations.TrailingZeroCount(value);
+#else
+        var n = 0;
+        if ((value & 0xFFFFFFFFUL) == 0) { n += 32; value >>= 32; }
+        if ((value & 0xFFFFUL) == 0) { n += 16; value >>= 16; }
+        if ((value & 0xFFUL) == 0) { n += 8; value >>= 8; }
+        if ((value & 0xFUL) == 0) { n += 4; value >>= 4; }
+        if ((value & 0x3UL) == 0) { n += 2; value >>= 2; }
+        if ((value & 0x1UL) == 0) { n += 1; }
+        return n;
+#endif
+    }
+
+    internal EcmaDfa? BooleanDfa
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => System.Threading.Volatile.Read(ref _dfaState) != 0 ? _dfa : BuildDfa();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private EcmaDfa? BuildDfa()
+    {
+        _dfa = EcmaDfa.TryCreate(this);
+        System.Threading.Volatile.Write(ref _dfaState, 1);
+        return _dfa;
     }
 
     // Whether the plan may apply, from the node kinds alone: cheap enough for every compile.
@@ -822,12 +1007,95 @@ internal sealed class EcmaPositionMatcher
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal int MatchAt(ReadOnlySpan<char> input, int start, scoped Span<int> allRegisters, ref RunState budget, out int steps)
         => _onePass
-            ? MatchOnePass(input, start, allRegisters, ref budget, out steps)
-            : MatchBacktracking(input, start, allRegisters, ref budget, out steps);
+            ? allRegisters.IsEmpty
+                ? MatchOnePassNoCaptures(input, start, ref budget, out steps)
+                : MatchOnePass(input, start, allRegisters, ref budget, out steps)
+            : allRegisters.IsEmpty
+                ? MatchBacktrackingNoCaptures(input, start, ref budget, out steps)
+                : MatchBacktracking(input, start, allRegisters, ref budget, out steps);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private int Run(int state, ReadOnlySpan<char> input, int pos)
         => _runSet[state - 1]!.CountRun(input.Slice(pos), -1, _program, out _);
+
+    private int MatchOnePassNoCaptures(ReadOnlySpan<char> input, int start, ref RunState budget, out int steps)
+    {
+        var state = 0;
+        var pos = start;
+        var fallbackPos = -1;
+        var count = 0;
+        var len = input.Length;
+        while (true)
+        {
+            if (_selfRun[state])
+            {
+                var run = Run(state, input, pos);
+                if (run > 0)
+                {
+                    pos += run;
+                    count += run;
+                    if (_laterAccept[_stateItems[state]] >= 0)
+                    {
+                        fallbackPos = pos - 1;
+                    }
+                }
+            }
+
+            var c = (uint) pos < (uint) len ? input[pos] : -1;
+            var chosen = -1;
+            if ((uint) c < 128 && _ascii[state] is { } table)
+            {
+                chosen = table[c];
+            }
+            else
+            {
+                var end = _stateItems[state + 1];
+                for (var i = _stateItems[state]; i < end; i++)
+                {
+                    if (Applies(i, c, input, pos))
+                    {
+                        chosen = i;
+                        break;
+                    }
+                }
+            }
+
+            if (chosen < 0)
+            {
+                steps = count;
+                return fallbackPos < 0 ? NoMatch : fallbackPos;
+            }
+
+            var target = _target[chosen];
+            if (target == Accept)
+            {
+                steps = count;
+                return pos;
+            }
+
+            for (var j = _laterAccept[chosen]; j >= 0; j = _laterAccept[j])
+            {
+                if (_guard[j] == 0 || Holds(_guard[j], input, pos))
+                {
+                    fallbackPos = pos;
+                    break;
+                }
+            }
+
+            pos++;
+            state = target + 1;
+            if (++count >= 4096)
+            {
+                if (!ChargeSteps(ref budget, count, pos))
+                {
+                    steps = 0;
+                    return BudgetFailure;
+                }
+
+                count = 0;
+            }
+        }
+    }
 
     // MatchBacktracking where no state has a second move to keep: the only choice is the most recent acceptance ranked
     // below a move taken, kept in locals.
@@ -929,6 +1197,289 @@ internal sealed class EcmaPositionMatcher
             if (saved > 0)
             {
                 Apply(chosen, pos, registers);
+            }
+
+            pos++;
+            state = target + 1;
+            if (++count >= 4096)
+            {
+                if (!ChargeSteps(ref budget, count, pos))
+                {
+                    steps = 0;
+                    return BudgetFailure;
+                }
+
+                count = 0;
+            }
+        }
+    }
+
+    // Specialized MatchBacktracking for Boolean / Range / GroupCount == 1 searches: constant width 3, zero register traffic,
+    // inline 32-choice stackalloc buffer (spills to t_stack only on deep backtracking), and follow-filtered counted-run give-back.
+    private int MatchBacktrackingNoCaptures(ReadOnlySpan<char> input, int start, ref RunState budget, out int steps)
+    {
+        var acceptSp = -1;
+        var acceptPos = 0;
+        Span<int> localStack = stackalloc int[96];
+        int[]? heapStack = null;
+        var stack = localStack;
+        var sp = 0;
+        var state = 0;
+        var pos = start;
+        var count = 0;
+        while (true)
+        {
+            if (_selfRun[state])
+            {
+                var run = Run(state, input, pos);
+                if (run > 0)
+                {
+                    count += run;
+                    pos += run;
+                    var accept = _laterAccept[_stateItems[state]];
+                    if (accept >= 0)
+                    {
+                        acceptSp = sp;
+                        acceptPos = pos - 1;
+                    }
+                }
+            }
+            else if (_countedRun[state])
+            {
+                var run = Run(state, input, pos);
+                if (run > 0)
+                {
+                    if (sp + 3 > stack.Length)
+                    {
+                        heapStack = GrowFromSpan(heapStack, stack, sp, sp + 3);
+                        if (heapStack is null)
+                        {
+                            steps = count;
+                            return GiveUp;
+                        }
+
+                        stack = heapStack;
+                    }
+
+                    stack[sp] = state;
+                    stack[sp + 1] = CountedChoice - pos;
+                    stack[sp + 2] = pos + run - 1;
+                    sp += 3;
+                    count += run;
+                    pos += run;
+                }
+            }
+
+            var chosen = -1;
+            var end = _stateItems[state + 1];
+            var c = (uint) pos < (uint) input.Length ? input[pos] : -1;
+            if ((uint) c < 128 && _ascii[state] is { } table)
+            {
+                chosen = table[c];
+            }
+            else
+            {
+                for (var i = _stateItems[state]; i < end; i++)
+                {
+                    if (Applies(i, c, input, pos))
+                    {
+                        chosen = i;
+                        break;
+                    }
+                }
+            }
+
+            while (true)
+            {
+                if (chosen >= 0)
+                {
+                    break;
+                }
+
+                if (sp == acceptSp)
+                {
+                    steps = count;
+                    return acceptPos;
+                }
+
+                if (sp == 0)
+                {
+                    steps = count;
+                    return NoMatch;
+                }
+
+                sp -= 3;
+                state = stack[sp];
+                chosen = stack[sp + 1];
+                pos = stack[sp + 2];
+
+                end = _stateItems[state + 1];
+                c = (uint) pos < (uint) input.Length ? input[pos] : -1;
+                if (chosen <= CountedChoice)
+                {
+                    var firstPos = CountedChoice - chosen;
+                    var followChar = _countedFollowChar is not null ? _countedFollowChar[state] : -1;
+                    if (followChar == FollowNever)
+                    {
+                        count += pos - firstPos + 1;
+                        chosen = -1;
+                        if (count >= 4096)
+                        {
+                            if (!ChargeSteps(ref budget, count, pos))
+                            {
+                                steps = 0;
+                                return BudgetFailure;
+                            }
+
+                            count = 0;
+                        }
+
+                        continue;
+                    }
+
+                    if (followChar >= 0)
+                    {
+                        var rel = input.Slice(firstPos, pos - firstPos + 1).LastIndexOf((char) followChar);
+                        if (rel < 0)
+                        {
+                            count += pos - firstPos + 1;
+                            chosen = -1;
+                            if (count >= 4096)
+                            {
+                                if (!ChargeSteps(ref budget, count, pos))
+                                {
+                                    steps = 0;
+                                    return BudgetFailure;
+                                }
+
+                                count = 0;
+                            }
+
+                            continue;
+                        }
+
+                        var hitPos = firstPos + rel;
+                        count += pos - hitPos + 1;
+                        pos = hitPos;
+                        c = input[pos];
+                    }
+                    else if (_countedFollowValues is not null && _countedFollowValues[state] is { } followValues)
+                    {
+                        var rel = input.Slice(firstPos, pos - firstPos + 1).LastIndexOfAny(followValues);
+                        if (rel < 0)
+                        {
+                            count += pos - firstPos + 1;
+                            chosen = -1;
+                            if (count >= 4096)
+                            {
+                                if (!ChargeSteps(ref budget, count, pos))
+                                {
+                                    steps = 0;
+                                    return BudgetFailure;
+                                }
+
+                                count = 0;
+                            }
+
+                            continue;
+                        }
+
+                        var hitPos = firstPos + rel;
+                        count += pos - hitPos + 1;
+                        pos = hitPos;
+                        c = input[pos];
+                    }
+                    else
+                    {
+                        count++;
+                    }
+
+                    if (pos > firstPos)
+                    {
+                        stack[sp + 2] = pos - 1;
+                        sp += 3;
+                    }
+
+                    chosen = -1;
+                    for (var i = _stateItems[state] + 1; i < end; i++)
+                    {
+                        if (Applies(i, c, input, pos))
+                        {
+                            chosen = i;
+                            break;
+                        }
+                    }
+
+                    if (chosen < 0 && count >= 4096)
+                    {
+                        if (!ChargeSteps(ref budget, count, pos))
+                        {
+                            steps = 0;
+                            return BudgetFailure;
+                        }
+
+                        count = 0;
+                    }
+                }
+            }
+
+            var target = _target[chosen];
+            if (target == Accept)
+            {
+                steps = count;
+                return pos;
+            }
+
+            var next = -1;
+            if (_deterministic[state])
+            {
+                for (var j = _laterAccept[chosen]; j >= 0; j = _laterAccept[j])
+                {
+                    if (_guard[j] == 0 || Holds(_guard[j], input, pos))
+                    {
+                        next = j;
+                        break;
+                    }
+                }
+            }
+            else
+            {
+                for (var j = chosen + 1; j < end; j++)
+                {
+                    if (Applies(j, c, input, pos))
+                    {
+                        next = j;
+                        break;
+                    }
+                }
+            }
+
+            if (next >= 0)
+            {
+                if (_target[next] == Accept)
+                {
+                    acceptSp = sp;
+                    acceptPos = pos;
+                }
+                else
+                {
+                    if (sp + 3 > stack.Length)
+                    {
+                        heapStack = GrowFromSpan(heapStack, stack, sp, sp + 3);
+                        if (heapStack is null)
+                        {
+                            steps = count;
+                            return GiveUp;
+                        }
+
+                        stack = heapStack;
+                    }
+
+                    stack[sp] = state;
+                    stack[sp + 1] = next;
+                    stack[sp + 2] = pos;
+                    sp += 3;
+                }
             }
 
             pos++;
@@ -1073,16 +1624,92 @@ internal sealed class EcmaPositionMatcher
                 c = (uint) pos < (uint) input.Length ? input[pos] : -1;
                 if (chosen <= CountedChoice)
                 {
-                    // A counted run: give back one unit, staying armed down to its first unit, and try the state's other
-                    // items there. Its move to itself writes nothing, so the registers kept are every position's.
-                    if (pos > CountedChoice - chosen)
+                    // A counted run: jump via follow-filter or give back one unit, staying armed down to its first unit,
+                    // and try the state's other items there. Its move to itself writes nothing, so the registers kept are every position's.
+                    var firstPos = CountedChoice - chosen;
+                    var followChar = _countedFollowChar is not null ? _countedFollowChar[state] : -1;
+                    if (followChar == FollowNever)
+                    {
+                        count += pos - firstPos + 1;
+                        chosen = -1;
+                        if (count >= 4096)
+                        {
+                            if (!ChargeSteps(ref budget, count, pos))
+                            {
+                                steps = 0;
+                                return BudgetFailure;
+                            }
+
+                            count = 0;
+                        }
+
+                        continue;
+                    }
+
+                    if (followChar >= 0)
+                    {
+                        var rel = input.Slice(firstPos, pos - firstPos + 1).LastIndexOf((char) followChar);
+                        if (rel < 0)
+                        {
+                            count += pos - firstPos + 1;
+                            chosen = -1;
+                            if (count >= 4096)
+                            {
+                                if (!ChargeSteps(ref budget, count, pos))
+                                {
+                                    steps = 0;
+                                    return BudgetFailure;
+                                }
+
+                                count = 0;
+                            }
+
+                            continue;
+                        }
+
+                        var hitPos = firstPos + rel;
+                        count += pos - hitPos + 1;
+                        pos = hitPos;
+                        c = input[pos];
+                    }
+                    else if (_countedFollowValues is not null && _countedFollowValues[state] is { } followValues)
+                    {
+                        var rel = input.Slice(firstPos, pos - firstPos + 1).LastIndexOfAny(followValues);
+                        if (rel < 0)
+                        {
+                            count += pos - firstPos + 1;
+                            chosen = -1;
+                            if (count >= 4096)
+                            {
+                                if (!ChargeSteps(ref budget, count, pos))
+                                {
+                                    steps = 0;
+                                    return BudgetFailure;
+                                }
+
+                                count = 0;
+                            }
+
+                            continue;
+                        }
+
+                        var hitPos = firstPos + rel;
+                        count += pos - hitPos + 1;
+                        pos = hitPos;
+                        c = input[pos];
+                    }
+                    else
+                    {
+                        count++;
+                    }
+
+                    if (pos > firstPos)
                     {
                         stack[sp + 2] = pos - 1;
                         sp += width;
                     }
 
                     chosen = -1;
-                    count++;
                     for (var i = _stateItems[state] + 1; i < end; i++)
                     {
                         if (Applies(i, c, input, pos))
@@ -1090,6 +1717,17 @@ internal sealed class EcmaPositionMatcher
                             chosen = i;
                             break;
                         }
+                    }
+
+                    if (chosen < 0 && count >= 4096)
+                    {
+                        if (!ChargeSteps(ref budget, count, pos))
+                        {
+                            steps = 0;
+                            return BudgetFailure;
+                        }
+
+                        count = 0;
                     }
                 }
             }
@@ -1212,6 +1850,33 @@ internal sealed class EcmaPositionMatcher
         return grown;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int[]? GrowFromSpan(int[]? heapStack, ReadOnlySpan<int> current, int used, int needed)
+    {
+        if (heapStack is not null)
+        {
+            return Grow(heapStack, needed);
+        }
+
+        if (needed > MaxStackInts)
+        {
+            return null;
+        }
+
+        var target = t_stack ??= new int[256];
+        if (needed > target.Length)
+        {
+            target = new int[Math.Min(MaxStackInts, Math.Max(needed, target.Length * 2))];
+            if (target.Length <= RetainedStackInts)
+            {
+                t_stack = target;
+            }
+        }
+
+        current.Slice(0, used).CopyTo(target);
+        return target;
+    }
+
     private void Apply(int item, int pos, Span<int> registers)
     {
         var opens = registers.Slice(2 * _program.GroupCount);
@@ -1236,6 +1901,756 @@ internal sealed class EcmaPositionMatcher
 
                     break;
             }
+        }
+    }
+
+    // Bounded equivalence-class Glushkov DFA built lazily from EcmaPositionMatcher.
+    // Answers Boolean searches (both anchored/sticky and unanchored) in linear time with zero backtracking,
+    // and answers end-anchored Range/Captures (GroupCount == 1) searches when every match ends at input.Length.
+    internal sealed class EcmaDfa
+    {
+        private const int MaxDfaPositions = 63;
+        private const int MaxDfaStates = 128;
+        private const int MaxEquivClasses = 64;
+        private const ushort AcceptSentinel = ushort.MaxValue;
+        internal const int ReturnedToIdle = -4;
+
+        private readonly byte[] _asciiClass;
+        private readonly byte _nonAsciiClass;
+        private readonly byte _lineTermClass;
+        private readonly bool _startAcceptImmediate;
+        private readonly bool _startAcceptAtEnd;
+        private readonly bool _anchoredHasImmediateAccept;
+        private readonly int _anchoredStartOffset;
+        private readonly int _anchoredEndAcceptOffset;
+        private readonly ushort[] _anchoredTable;
+        private readonly int _unanchoredEndAcceptOffset;
+        private readonly ushort[]? _unanchoredTable;
+
+        internal bool IsStartAnchored { get; }
+        internal bool IsEndAnchored { get; }
+        internal bool CanRunUnanchored => _unanchoredTable is not null || _startAcceptImmediate;
+        internal bool StartAcceptAtEnd => _startAcceptAtEnd;
+
+        private EcmaDfa(
+            byte[] asciiClass,
+            byte nonAsciiClass,
+            byte lineTermClass,
+            bool isStartAnchored,
+            bool startAcceptImmediate,
+            bool startAcceptAtEnd,
+            bool anchoredHasImmediateAccept,
+            int anchoredStartOffset,
+            int anchoredEndAcceptOffset,
+            ushort[] anchoredTable,
+            int unanchoredEndAcceptOffset,
+            ushort[]? unanchoredTable)
+        {
+            _asciiClass = asciiClass;
+            _nonAsciiClass = nonAsciiClass;
+            _lineTermClass = lineTermClass;
+            IsStartAnchored = isStartAnchored;
+            _startAcceptImmediate = startAcceptImmediate;
+            _startAcceptAtEnd = startAcceptAtEnd;
+            _anchoredHasImmediateAccept = anchoredHasImmediateAccept;
+            IsEndAnchored = !startAcceptImmediate && !anchoredHasImmediateAccept;
+            _anchoredStartOffset = anchoredStartOffset;
+            _anchoredEndAcceptOffset = anchoredEndAcceptOffset;
+            _anchoredTable = anchoredTable;
+            _unanchoredEndAcceptOffset = unanchoredEndAcceptOffset;
+            _unanchoredTable = unanchoredTable;
+        }
+
+        internal static EcmaDfa? TryCreate(EcmaPositionMatcher m)
+        {
+            var positions = m._low.Length;
+            if (positions > MaxDfaPositions)
+            {
+                return null;
+            }
+
+            var stateCount = positions + 1;
+            var isStartAnchored = false;
+            var hasStartItem = false;
+            var moveMask = new ulong[stateCount];
+            var immAcceptMask = 0UL;
+            var endAcceptMask = 0UL;
+
+            for (var s = 0; s < stateCount; s++)
+            {
+                var from = m._stateItems[s];
+                var to = m._stateItems[s + 1];
+                for (var k = from; k < to; k++)
+                {
+                    var g = m._guard[k];
+                    if ((g & ~(GuardStart | GuardEnd)) != 0)
+                    {
+                        return null;
+                    }
+
+                    if (s == 0)
+                    {
+                        var itemAnchored = (g & GuardStart) != 0;
+                        if (!hasStartItem)
+                        {
+                            isStartAnchored = itemAnchored;
+                            hasStartItem = true;
+                        }
+                        else if (isStartAnchored != itemAnchored)
+                        {
+                            // Mixed ^ and unanchored start items (e.g. /^a|b/); decline to keep start semantics uniform.
+                            return null;
+                        }
+                    }
+                    else if ((g & GuardStart) != 0)
+                    {
+                        return null;
+                    }
+
+                    var target = m._target[k];
+                    if (target == Accept)
+                    {
+                        endAcceptMask |= 1UL << s;
+                        if ((g & GuardEnd) == 0)
+                        {
+                            immAcceptMask |= 1UL << s;
+                        }
+                    }
+                    else
+                    {
+                        moveMask[s] |= 1UL << target;
+                    }
+                }
+            }
+
+            // Classify non-ASCII membership of every position.
+            var normalNonAsciiPos = 0UL;
+            var lineTermNonAsciiPos = 0UL;
+            const ulong LineTermWordBits = (1UL << 40) | (1UL << 41); // \u2028 (128*64+40) and \u2029 (128*64+41)
+            for (var p = 0; p < positions; p++)
+            {
+                if (m._single[p] >= 128)
+                {
+                    return null;
+                }
+
+                if (m._bmp[p] is { } bmp)
+                {
+                    var normal = (bmp[2] & 1UL) != 0;
+                    var expectedOther = normal ? ulong.MaxValue : 0UL;
+                    var lineTermVal = bmp[128] & LineTermWordBits;
+                    if (lineTermVal != 0 && lineTermVal != LineTermWordBits)
+                    {
+                        return null;
+                    }
+
+                    var expected128Outside = normal ? ~LineTermWordBits : 0UL;
+                    if ((bmp[128] & ~LineTermWordBits) != expected128Outside)
+                    {
+                        return null;
+                    }
+
+                    for (var w = 2; w < bmp.Length; w++)
+                    {
+                        if (w != 128 && bmp[w] != expectedOther)
+                        {
+                            return null;
+                        }
+                    }
+
+                    if (normal)
+                    {
+                        normalNonAsciiPos |= 1UL << p;
+                    }
+
+                    if (lineTermVal != 0)
+                    {
+                        lineTermNonAsciiPos |= 1UL << p;
+                    }
+                }
+            }
+
+            // Build equivalence classes for ASCII 0..127 plus normal non-ASCII and non-ASCII line terminators.
+            var asciiClass = new byte[128];
+            var classPosMask = new ulong[MaxEquivClasses];
+            var classCount = 0;
+
+            for (var c = 0; c < 128; c++)
+            {
+                var sig = 0UL;
+                var bit = 1UL << (c & 63);
+                if (c < 64)
+                {
+                    for (var p = 0; p < positions; p++)
+                    {
+                        if ((m._low[p] & bit) != 0)
+                        {
+                            sig |= 1UL << p;
+                        }
+                    }
+                }
+                else
+                {
+                    for (var p = 0; p < positions; p++)
+                    {
+                        if ((m._high[p] & bit) != 0)
+                        {
+                            sig |= 1UL << p;
+                        }
+                    }
+                }
+
+                var cls = FindOrAddClass(classPosMask, ref classCount, sig);
+                if (cls < 0)
+                {
+                    return null;
+                }
+
+                asciiClass[c] = (byte) cls;
+            }
+
+            var nonAsciiClassInt = FindOrAddClass(classPosMask, ref classCount, normalNonAsciiPos);
+            if (nonAsciiClassInt < 0)
+            {
+                return null;
+            }
+
+            var lineTermClassInt = FindOrAddClass(classPosMask, ref classCount, lineTermNonAsciiPos);
+            if (lineTermClassInt < 0)
+            {
+                return null;
+            }
+
+            var stride = classCount;
+            var startAcceptImmediate = (immAcceptMask & 1UL) != 0;
+            var startAcceptAtEnd = (endAcceptMask & 1UL) != 0;
+
+            if (!TryBuildTable(moveMask, classPosMask, stride, immAcceptMask, endAcceptMask, unanchored: false,
+                out var anchoredTable, out var anchoredStartOffset, out var anchoredEndAcceptOffset, out var anchoredHasImm))
+            {
+                return null;
+            }
+
+            ushort[]? unanchoredTable = null;
+            var unanchoredEndAcceptOffset = 0;
+            if (!isStartAnchored && !startAcceptImmediate)
+            {
+                if (TryBuildTable(moveMask, classPosMask, stride, immAcceptMask, endAcceptMask, unanchored: true,
+                    out var uTable, out _, out var uEndAcceptOffset, out _))
+                {
+                    unanchoredTable = uTable;
+                    unanchoredEndAcceptOffset = uEndAcceptOffset;
+                }
+            }
+
+            return new EcmaDfa(
+                asciiClass,
+                (byte) nonAsciiClassInt,
+                (byte) lineTermClassInt,
+                isStartAnchored,
+                startAcceptImmediate,
+                startAcceptAtEnd,
+                anchoredHasImm,
+                anchoredStartOffset,
+                anchoredEndAcceptOffset,
+                anchoredTable,
+                unanchoredEndAcceptOffset,
+                unanchoredTable);
+        }
+
+        private static int FindOrAddClass(ulong[] masks, ref int count, ulong sig)
+        {
+            for (var i = 0; i < count; i++)
+            {
+                if (masks[i] == sig)
+                {
+                    return i;
+                }
+            }
+
+            if (count >= MaxEquivClasses)
+            {
+                return -1;
+            }
+
+            masks[count] = sig;
+            return count++;
+        }
+
+        private static bool TryBuildTable(
+            ulong[] moveMask,
+            ulong[] classPosMask,
+            int stride,
+            ulong immAcceptMask,
+            ulong endAcceptMask,
+            bool unanchored,
+            out ushort[] table,
+            out int startOffset,
+            out int endAcceptOffset,
+            out bool hasImmediateAccept)
+        {
+            table = [];
+            startOffset = 0;
+            endAcceptOffset = 0;
+            hasImmediateAccept = false;
+
+            var states = new List<ulong>(16);
+            var map = new Dictionary<ulong, int>(16);
+            if (!unanchored)
+            {
+                // Row 0 is the dead state (mask == 0); row 1 is the start state (mask == 1UL).
+                states.Add(0UL);
+                map[0UL] = 0;
+            }
+
+            var startIdx = states.Count;
+            states.Add(1UL);
+            map[1UL] = startIdx;
+
+            // Raw transitions: -1 for AcceptSentinel, >= 0 for old state index.
+            var rawNext = new List<int>(16 * stride);
+            if (!unanchored)
+            {
+                for (var c = 0; c < stride; c++)
+                {
+                    rawNext.Add(0);
+                }
+            }
+
+            for (var si = startIdx; si < states.Count; si++)
+            {
+                var mask = states[si];
+                var targets = 0UL;
+                for (var bits = mask; bits != 0; bits &= bits - 1)
+                {
+                    targets |= moveMask[TrailingZeroCount64(bits)];
+                }
+
+                for (var cls = 0; cls < stride; cls++)
+                {
+                    var matched = targets & classPosMask[cls];
+                    var nextMask = matched << 1;
+                    if (unanchored)
+                    {
+                        nextMask |= 1UL;
+                    }
+
+                    if (nextMask == 0UL)
+                    {
+                        rawNext.Add(0);
+                    }
+                    else if ((nextMask & immAcceptMask) != 0)
+                    {
+                        hasImmediateAccept = true;
+                        rawNext.Add(-1);
+                    }
+                    else
+                    {
+                        if (!map.TryGetValue(nextMask, out var nextIdx))
+                        {
+                            if (states.Count >= MaxDfaStates)
+                            {
+                                return false;
+                            }
+
+                            nextIdx = states.Count;
+                            states.Add(nextMask);
+                            map[nextMask] = nextIdx;
+                        }
+
+                        rawNext.Add(nextIdx);
+                    }
+                }
+            }
+
+            var totalStates = states.Count;
+            if (totalStates * stride >= AcceptSentinel)
+            {
+                return false;
+            }
+
+            // Reorder states so row 0 stays fixed (dead for anchored, idle/start for unanchored),
+            // non-end-accepting states come next, and end-accepting states come last:
+            // end-of-input acceptance is then a single threshold compare (state >= endAcceptOffset) with no division.
+            var remap = new int[totalStates];
+            remap[0] = 0;
+            int firstEndAcceptIdx;
+            if (unanchored && (states[0] & endAcceptMask) != 0)
+            {
+                // Every unanchored state includes state 0, so every state accepts at end of input.
+                for (var si = 1; si < totalStates; si++)
+                {
+                    remap[si] = si;
+                }
+
+                firstEndAcceptIdx = 0;
+            }
+            else
+            {
+                var nextNonAccept = 1;
+                for (var si = 1; si < totalStates; si++)
+                {
+                    if ((states[si] & endAcceptMask) == 0)
+                    {
+                        remap[si] = nextNonAccept++;
+                    }
+                }
+
+                firstEndAcceptIdx = nextNonAccept;
+                var nextAccept = firstEndAcceptIdx;
+                for (var si = 1; si < totalStates; si++)
+                {
+                    if ((states[si] & endAcceptMask) != 0)
+                    {
+                        remap[si] = nextAccept++;
+                    }
+                }
+            }
+
+            table = new ushort[totalStates * stride];
+            for (var si = 0; si < totalStates; si++)
+            {
+                var dstBase = remap[si] * stride;
+                var srcBase = si * stride;
+                for (var cls = 0; cls < stride; cls++)
+                {
+                    var next = rawNext[srcBase + cls];
+                    table[dstBase + cls] = next < 0 ? AcceptSentinel : (ushort) (remap[next] * stride);
+                }
+            }
+
+            startOffset = remap[startIdx] * stride;
+            endAcceptOffset = firstEndAcceptIdx * stride;
+            return true;
+        }
+
+        // Runs the anchored DFA from start. Returns >= 0 on match (input.Length for IsEndAnchored, or match-detection
+        // position for Boolean), NoMatch (-1), or BudgetFailure (-2).
+        internal int MatchAnchored(ReadOnlySpan<char> input, int start, ref RunState budget, out int steps)
+        {
+            if (_startAcceptImmediate)
+            {
+                steps = 0;
+                return start;
+            }
+
+            var len = input.Length;
+            if (start == len)
+            {
+                steps = 0;
+                return _startAcceptAtEnd ? start : NoMatch;
+            }
+
+            var state = _anchoredStartOffset;
+            var pos = start;
+            var nonAsciiClass = _nonAsciiClass;
+            var lineTermClass = _lineTermClass;
+            var endAcceptOffset = _anchoredEndAcceptOffset;
+
+#if NET8_0_OR_GREATER
+            ref var asciiRef = ref MemoryMarshal.GetArrayDataReference(_asciiClass);
+            ref var tableRef = ref MemoryMarshal.GetArrayDataReference(_anchoredTable);
+            ref var inputRef = ref MemoryMarshal.GetReference(input);
+#else
+            var asciiClass = _asciiClass;
+            var table = _anchoredTable;
+#endif
+
+            if (!_anchoredHasImmediateAccept)
+            {
+                // End-anchored fast path (e.g. ^...$): AcceptSentinel is unreachable, so only dead-state (0) is tested.
+                if (len - pos <= 4096)
+                {
+                    while (pos < len)
+                    {
+#if NET8_0_OR_GREATER
+                        uint c = Unsafe.Add(ref inputRef, pos);
+                        int cls = c < 128
+                            ? Unsafe.Add(ref asciiRef, (nint) c)
+                            : c is '\u2028' or '\u2029' ? lineTermClass : nonAsciiClass;
+                        state = Unsafe.Add(ref tableRef, (nint) (state + cls));
+#else
+                        var c = input[pos];
+                        var cls = c < 128
+                            ? asciiClass[c]
+                            : c is '\u2028' or '\u2029' ? lineTermClass : nonAsciiClass;
+                        state = table[state + cls];
+#endif
+                        if (state == 0)
+                        {
+                            steps = pos - start + 1;
+                            return NoMatch;
+                        }
+
+                        pos++;
+                    }
+
+                    steps = len - start;
+                    return state >= endAcceptOffset ? len : NoMatch;
+                }
+
+                while (pos < len)
+                {
+                    var chunkStart = pos;
+                    var chunkEnd = Math.Min(len, pos + 4096);
+                    while (pos < chunkEnd)
+                    {
+#if NET8_0_OR_GREATER
+                        uint c = Unsafe.Add(ref inputRef, pos);
+                        int cls = c < 128
+                            ? Unsafe.Add(ref asciiRef, (nint) c)
+                            : c is '\u2028' or '\u2029' ? lineTermClass : nonAsciiClass;
+                        state = Unsafe.Add(ref tableRef, (nint) (state + cls));
+#else
+                        var c = input[pos];
+                        var cls = c < 128
+                            ? asciiClass[c]
+                            : c is '\u2028' or '\u2029' ? lineTermClass : nonAsciiClass;
+                        state = table[state + cls];
+#endif
+                        if (state == 0)
+                        {
+                            steps = pos - chunkStart + 1;
+                            return NoMatch;
+                        }
+
+                        pos++;
+                    }
+
+                    if (pos < len)
+                    {
+                        if (!ChargeSteps(ref budget, pos - chunkStart, pos))
+                        {
+                            steps = 0;
+                            return BudgetFailure;
+                        }
+                    }
+                    else
+                    {
+                        steps = pos - chunkStart;
+                        return state >= endAcceptOffset ? len : NoMatch;
+                    }
+                }
+
+                steps = 0;
+                return state >= endAcceptOffset ? len : NoMatch;
+            }
+            else
+            {
+                while (pos < len)
+                {
+                    var chunkStart = pos;
+                    var chunkEnd = Math.Min(len, pos + 4096);
+                    while (pos < chunkEnd)
+                    {
+#if NET8_0_OR_GREATER
+                        uint c = Unsafe.Add(ref inputRef, pos);
+                        int cls = c < 128
+                            ? Unsafe.Add(ref asciiRef, (nint) c)
+                            : c is '\u2028' or '\u2029' ? lineTermClass : nonAsciiClass;
+                        state = Unsafe.Add(ref tableRef, (nint) (state + cls));
+#else
+                        var c = input[pos];
+                        var cls = c < 128
+                            ? asciiClass[c]
+                            : c is '\u2028' or '\u2029' ? lineTermClass : nonAsciiClass;
+                        state = table[state + cls];
+#endif
+                        if (state == 0)
+                        {
+                            steps = pos - chunkStart + 1;
+                            return NoMatch;
+                        }
+
+                        pos++;
+                        if (state == AcceptSentinel)
+                        {
+                            steps = pos - chunkStart;
+                            return pos;
+                        }
+                    }
+
+                    if (pos < len)
+                    {
+                        if (!ChargeSteps(ref budget, pos - chunkStart, pos))
+                        {
+                            steps = 0;
+                            return BudgetFailure;
+                        }
+                    }
+                    else
+                    {
+                        steps = pos - chunkStart;
+                        return state >= endAcceptOffset ? len : NoMatch;
+                    }
+                }
+
+                steps = 0;
+                return state >= endAcceptOffset ? len : NoMatch;
+            }
+        }
+
+        // Runs the unanchored Boolean DFA from start without prefilter breaks.
+        internal int MatchUnanchored(ReadOnlySpan<char> input, int start, int lastStart, ref RunState budget, out int steps)
+        {
+            if (_startAcceptImmediate)
+            {
+                steps = 0;
+                return start;
+            }
+
+            if (start == input.Length)
+            {
+                steps = 0;
+                return _startAcceptAtEnd ? start : NoMatch;
+            }
+
+            var state = 0; // Row 0 = idle/start state.
+            var pos = start;
+            var len = input.Length;
+            var nonAsciiClass = _nonAsciiClass;
+            var lineTermClass = _lineTermClass;
+            var startAcceptAtEnd = _startAcceptAtEnd;
+            var endAcceptOffset = _unanchoredEndAcceptOffset;
+            var table = _unanchoredTable!;
+
+#if NET8_0_OR_GREATER
+            ref var asciiRef = ref MemoryMarshal.GetArrayDataReference(_asciiClass);
+            ref var tableRef = ref MemoryMarshal.GetArrayDataReference(table);
+            ref var inputRef = ref MemoryMarshal.GetReference(input);
+#else
+            var asciiClass = _asciiClass;
+#endif
+
+            while (pos < len)
+            {
+                if (state == 0 && pos > lastStart && !startAcceptAtEnd)
+                {
+                    steps = 0;
+                    return NoMatch;
+                }
+
+                var chunkStart = pos;
+                var chunkEnd = Math.Min(len, pos + 4096);
+                while (pos < chunkEnd)
+                {
+#if NET8_0_OR_GREATER
+                    uint c = Unsafe.Add(ref inputRef, pos);
+                    int cls = c < 128
+                        ? Unsafe.Add(ref asciiRef, (nint) c)
+                        : c is '\u2028' or '\u2029' ? lineTermClass : nonAsciiClass;
+                    state = Unsafe.Add(ref tableRef, (nint) (state + cls));
+#else
+                    var c = input[pos];
+                    var cls = c < 128
+                        ? asciiClass[c]
+                        : c is '\u2028' or '\u2029' ? lineTermClass : nonAsciiClass;
+                    state = table[state + cls];
+#endif
+                    pos++;
+                    if (state == AcceptSentinel)
+                    {
+                        steps = pos - chunkStart;
+                        return pos;
+                    }
+                }
+
+                if (pos < len)
+                {
+                    if (!ChargeSteps(ref budget, pos - chunkStart, pos))
+                    {
+                        steps = 0;
+                        return BudgetFailure;
+                    }
+                }
+                else
+                {
+                    steps = pos - chunkStart;
+                    return state >= endAcceptOffset ? len : NoMatch;
+                }
+            }
+
+            steps = 0;
+            return state >= endAcceptOffset ? len : NoMatch;
+        }
+
+        // Steps the unanchored Boolean DFA starting from idle state (0) at candidate pos (< input.Length)
+        // until it accepts (returns >= 0), hits end of input (returns len or NoMatch), exhausts budget (BudgetFailure),
+        // or returns to idle state 0 (returns ReturnedToIdle with nextPos advanced so caller can SIMD-prefilter again).
+        internal int RunUnanchoredUntilIdle(ReadOnlySpan<char> input, int pos, ref RunState budget, out int nextPos, out int steps)
+        {
+            var len = input.Length;
+            var nonAsciiClass = _nonAsciiClass;
+            var lineTermClass = _lineTermClass;
+            var endAcceptOffset = _unanchoredEndAcceptOffset;
+            var table = _unanchoredTable!;
+
+#if NET8_0_OR_GREATER
+            ref var asciiRef = ref MemoryMarshal.GetArrayDataReference(_asciiClass);
+            ref var tableRef = ref MemoryMarshal.GetArrayDataReference(table);
+            ref var inputRef = ref MemoryMarshal.GetReference(input);
+#else
+            var asciiClass = _asciiClass;
+#endif
+
+            var state = 0;
+            var chunkStart = pos;
+            while (pos < len)
+            {
+                var chunkEnd = Math.Min(len, pos + 4096);
+                while (pos < chunkEnd)
+                {
+#if NET8_0_OR_GREATER
+                    uint c = Unsafe.Add(ref inputRef, pos);
+                    int cls = c < 128
+                        ? Unsafe.Add(ref asciiRef, (nint) c)
+                        : c is '\u2028' or '\u2029' ? lineTermClass : nonAsciiClass;
+                    state = Unsafe.Add(ref tableRef, (nint) (state + cls));
+#else
+                    var c = input[pos];
+                    var cls = c < 128
+                        ? asciiClass[c]
+                        : c is '\u2028' or '\u2029' ? lineTermClass : nonAsciiClass;
+                    state = table[state + cls];
+#endif
+                    pos++;
+                    if (state == AcceptSentinel)
+                    {
+                        steps = pos - chunkStart;
+                        nextPos = pos;
+                        return pos;
+                    }
+
+                    if (state == 0)
+                    {
+                        steps = pos - chunkStart;
+                        nextPos = pos;
+                        return ReturnedToIdle;
+                    }
+                }
+
+                if (pos < len)
+                {
+                    if (!ChargeSteps(ref budget, pos - chunkStart, pos))
+                    {
+                        steps = 0;
+                        nextPos = pos;
+                        return BudgetFailure;
+                    }
+
+                    chunkStart = pos;
+                }
+                else
+                {
+                    steps = pos - chunkStart;
+                    nextPos = pos;
+                    return state >= endAcceptOffset ? len : NoMatch;
+                }
+            }
+
+            steps = 0;
+            nextPos = pos;
+            return state >= endAcceptOffset ? len : NoMatch;
         }
     }
 }

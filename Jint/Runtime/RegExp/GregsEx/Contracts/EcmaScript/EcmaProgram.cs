@@ -227,7 +227,7 @@ internal sealed class EcmaProgram
 
         try
         {
-            var depths = new int[nodes.Length];
+            Span<int> depths = nodes.Length <= 256 ? stackalloc int[nodes.Length] : new int[nodes.Length];
             var captureNodes = 0;
             for (var i = 0; i < nodes.Length; i++)
             {
