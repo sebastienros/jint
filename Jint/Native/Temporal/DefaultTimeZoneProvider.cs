@@ -621,13 +621,25 @@ public sealed class DefaultTimeZoneProvider : ITimeZoneProvider
             return local.Id;
         }
 
-        // Try to find IANA equivalent via cached reverse lookup
-        if (WindowsToIana.TryGetValue(local.Id, out var ianaId))
+        return TryGetIanaIdForWindowsId(local.Id, out var ianaId) ? ianaId : local.Id;
+    }
+
+    /// <summary>
+    /// The IANA name of a Windows time zone Id: this provider's own table first, so a zone keeps the name it
+    /// has always had here, then the CLDR mapping .NET 8 and later carry for every other zone.
+    /// </summary>
+    internal static bool TryGetIanaIdForWindowsId(string windowsId, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? ianaId)
+    {
+        if (WindowsToIana.TryGetValue(windowsId, out ianaId))
         {
-            return ianaId;
+            return true;
         }
 
-        return local.Id;
+#if NET8_0_OR_GREATER
+        return TimeZoneInfo.TryConvertWindowsIdToIanaId(windowsId, out ianaId);
+#else
+        return false;
+#endif
     }
 
     /// <summary>
