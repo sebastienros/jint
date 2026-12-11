@@ -12,8 +12,8 @@ var engine = new Engine(options =>
 var text = engine.Evaluate("(1234.5).toLocaleString()").AsString();
 ```
 
-`Culture` affects locale-sensitive formatting. `TimeZone` is the engine's default zone: `Date` and `Temporal.Now`
-answer in it when a script names no zone. Prefer explicit values in deterministic services and tests.
+`Culture` affects locale-sensitive formatting. `TimeZone` is the engine's default zone: `Date`, `Intl.DateTimeFormat`
+and `Temporal.Now` answer in it when a script names no zone. Prefer explicit values in deterministic services and tests.
 
 ## `Intl` and `Temporal` data
 
