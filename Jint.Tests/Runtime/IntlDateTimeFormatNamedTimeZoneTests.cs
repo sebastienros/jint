@@ -71,6 +71,22 @@ public class IntlDateTimeFormatNamedTimeZoneTests
     }
 #endif
 
+    // CLDR names Europe/London's and Europe/Dublin's summers themselves; their metazone, GMT, has no daylight names, so a
+    // short summer name is CLDR's GMT format - as Node writes them all.
+    [TestCase("Europe/London", "Date.UTC(2024, 0, 15, 12)", "long", "12:00 Greenwich Mean Time")]
+    [TestCase("Europe/London", "Date.UTC(2024, 6, 15, 12)", "long", "13:00 British Summer Time")]
+    [TestCase("Europe/London", "Date.UTC(2024, 0, 15, 12)", "short", "12:00 GMT")]
+    [TestCase("Europe/London", "Date.UTC(2024, 6, 15, 12)", "short", "13:00 GMT+1")]
+    [TestCase("Europe/Dublin", "Date.UTC(2024, 0, 15, 12)", "long", "12:00 Greenwich Mean Time")]
+    [TestCase("Europe/Dublin", "Date.UTC(2024, 6, 15, 12)", "long", "13:00 Irish Standard Time")]
+    [TestCase("Europe/Dublin", "Date.UTC(2024, 0, 15, 12)", "short", "12:00 GMT")]
+    [TestCase("Europe/Dublin", "Date.UTC(2024, 6, 15, 12)", "short", "13:00 GMT+1")]
+    public void NamesAZoneByItsOwnNameBeforeItsMetazones(string timeZone, string instant, string style, string expected)
+    {
+        new Engine().Evaluate($"new Intl.DateTimeFormat('en-US', {{ timeZone: '{timeZone}', {Clock}, timeZoneName: '{style}' }}).format({instant})")
+            .AsString().Should().Be(expected);
+    }
+
     [Test]
     public void EveryFormattingEntryShowsTheZonesWallClock()
     {

@@ -9837,6 +9837,27 @@ before a zone's first rule is known, as before; a host provider is unaffected.
 
 **What could break:** code that relied on the old instants from `getTimeZoneTransition` or `startOfDay()`.
 
+### 4.279 A zone's own CLDR names come before its metazone's, and a name CLDR lacks is written as an offset
+
+CLDR names some zones themselves: Europe/London's summer is British Summer Time and Europe/Dublin's Irish Standard
+Time, though their metazone, GMT, has no daylight names. `Intl.DateTimeFormat` knew only metazone names, and had filled
+GMT's daylight ones in with its standard ones, so London and Dublin were Greenwich Mean Time all year; where CLDR has no
+name for a zone in the form asked for, it wrote the system's instead (Indian/Cocos's short name was `Cocos`):
+
+```js
+new Intl.DateTimeFormat("en-US", { timeZone: "Europe/London", hour: "numeric", minute: "numeric", hourCycle: "h23", timeZoneName: "long" })
+  .format(Date.UTC(2024, 6, 15, 12));
+// 4.x / earlier 5.0: "13:00 Greenwich Mean Time"      5.x: "13:00 British Summer Time"
+```
+
+A zone's own names are now looked up before its metazone's, and a zone CLDR names but not in the form asked for is
+written in CLDR's GMT format, as ICU writes it: London's short summer name is `GMT+1`, Indian/Cocos's `GMT+6:30`. A
+system whose data gives Dublin a negative daylight saving time - tzdata's own does - still has Irish Standard Time in
+summer.
+
+**What could break:** output recorded with the old names: Greenwich Mean Time for London and Dublin in summer, `GMT`
+as London's short summer name, or a short name that was the last part of the zone's identifier.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so
