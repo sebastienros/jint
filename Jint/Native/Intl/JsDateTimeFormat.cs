@@ -347,8 +347,9 @@ internal sealed class JsDateTimeFormat : ObjectInstance
 
     // Per zone, its adjustment rules whose daylight saving time is negative: tzdata's own data gives Europe/Dublin Irish
     // Standard Time as its standard time and its winters' GMT as "daylight", and .NET on a system built from that data
-    // reports it so. CLDR, as .NET's Windows data, names the summer the daylight time; within such a rule the flag is read
-    // the other way round. Most zones have none, which costs one lookup.
+    // reports it so: on Linux, a rule per winter and none for the summers between. CLDR, as .NET's Windows data, names
+    // the summer the daylight time, so within such winters and between them the flag is read the other way round. Most
+    // zones have none, which costs one lookup.
     private static readonly ConditionalWeakTable<TimeZoneInfo, TimeZoneInfo.AdjustmentRule[]> NegativeDaylightRules = new();
 
     /// <summary>
@@ -362,13 +363,25 @@ internal sealed class JsDateTimeFormat : ObjectInstance
         var negative = NegativeDaylightRules.GetValue(zone, static z => System.Array.FindAll(z.GetAdjustmentRules(), static rule => rule.DaylightDelta < TimeSpan.Zero));
         if (negative.Length > 0)
         {
+            // The instant is in such a winter, or in a summer between two of them, each within a year of it.
             var day = (instant.Kind == DateTimeKind.Utc ? TimeZoneInfo.ConvertTimeFromUtc(instant, zone) : instant).Date;
+            var yearBefore = day.Year > 1 ? day.AddYears(-1) : DateTime.MinValue;
+            var yearAfter = day.Year < 9999 ? day.AddYears(1) : DateTime.MaxValue;
+            bool winterBefore = false, winterAfter = false;
             foreach (var rule in negative)
             {
                 if (rule.DateStart <= day && day <= rule.DateEnd)
                 {
                     return !isDst;
                 }
+
+                winterBefore |= rule.DateEnd < day && yearBefore <= rule.DateEnd;
+                winterAfter |= day < rule.DateStart && rule.DateStart <= yearAfter;
+            }
+
+            if (winterBefore && winterAfter)
+            {
+                return !isDst;
             }
         }
 
