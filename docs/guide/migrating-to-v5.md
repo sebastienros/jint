@@ -9817,6 +9817,22 @@ transitions around it and those are under a year apart.
 that writes other offsets than the machine's, the name follows the provider's, and a summer time lasting a year or more
 is named as standard time.
 
+### 4.280 `timeZoneName: "longOffset"` and `"shortOffset"` write the zone's offset
+
+An `Intl.DateTimeFormat` wrote a `longOffset` or `shortOffset` time zone name as the offset of the machine's zone,
+whatever zone it formatted in, and `shortOffset` in the long form:
+
+```js
+new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", timeZoneName: "longOffset" })
+  .format(Date.UTC(2024, 6, 15, 12));
+// 4.x / earlier 5.0 on a machine in Helsinki: "8 AM GMT+03:00"      5.x: "8 AM GMT-04:00"
+```
+
+Both are now the offset of the formatter's zone - or the engine's, given no `timeZone` - at the instant formatted, in
+CLDR's GMT format: `GMT-04:00` long and `GMT-4` short, `GMT+05:30` and `GMT+5:30` for a half hour, `GMT` for UTC.
+
+**What could break:** output that recorded the machine's offset, or `shortOffset` in its long form.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so

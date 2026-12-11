@@ -1394,11 +1394,11 @@ internal sealed class JsDateTimeFormat : ObjectInstance
         }
         if (string.Equals(style, "longOffset", StringComparison.Ordinal))
         {
-            return "GMT" + dateTime.ToString("zzz", CultureInfo);
+            return FormatGmtOffset(OffsetOf(dateTime, instant), longName: true);
         }
         if (string.Equals(style, "shortOffset", StringComparison.Ordinal))
         {
-            return "GMT" + dateTime.ToString("zzz", CultureInfo);
+            return FormatGmtOffset(OffsetOf(dateTime, instant), longName: false);
         }
         return GetTimeZoneDisplayName(instant, longName: false, generic: false);
     }
@@ -1995,6 +1995,16 @@ internal sealed class JsDateTimeFormat : ObjectInstance
 
         return result;
     }
+
+    /// <summary>
+    /// The offset of this formatter's zone, or of the engine's, at the instant formatted - what its wall clock was moved by,
+    /// from the engine's time zone provider or the engine's zone - for a <c>longOffset</c> or <c>shortOffset</c> name. A value
+    /// the engine's zone did not convert is its local time, whose offset the zone gives.
+    /// </summary>
+    private TimeSpan OffsetOf(DateTime wallClock, DateTime instant)
+        => instant.Kind == DateTimeKind.Utc
+            ? wallClock - instant
+            : _engine.Options.TimeSystem.DefaultTimeZone.GetUtcOffset(DateTime.SpecifyKind(wallClock, DateTimeKind.Unspecified));
 
     /// <summary>
     /// The range patterns of the format record whose pattern is <paramref name="format"/>, built for this locale, pattern
