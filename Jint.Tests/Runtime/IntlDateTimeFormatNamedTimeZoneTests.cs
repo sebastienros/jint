@@ -87,6 +87,73 @@ public class IntlDateTimeFormatNamedTimeZoneTests
             .AsString().Should().Be(expected);
     }
 
+    // CLDR 48's English names, as Node 26 (ICU 78.3) writes each of these: a metazone's names as CLDR has them (no short
+    // ones outside North America), the metazone in use at the instant (Chihuahua was Mexican Pacific Time until 2022), a
+    // standard name for a generic one where a zone has no daylight saving time around the instant, and else the zone's
+    // country or city ("France Time", "Chihuahua Time"). ECMA-402 makes Etc/GMT UTC; a zero offset is GMT.
+    [TestCase("Europe/Paris", "Date.UTC(2024, 0, 15, 12)", "long", "Central European Standard Time")]
+    [TestCase("Europe/Paris", "Date.UTC(2024, 0, 15, 12)", "short", "GMT+1")]
+    [TestCase("Europe/Paris", "Date.UTC(2024, 0, 15, 12)", "longGeneric", "Central European Time")]
+    [TestCase("Europe/Paris", "Date.UTC(2024, 0, 15, 12)", "shortGeneric", "France Time")]
+    [TestCase("Asia/Tokyo", "Date.UTC(2024, 0, 15, 12)", "long", "Japan Standard Time")]
+    [TestCase("Asia/Tokyo", "Date.UTC(2024, 0, 15, 12)", "short", "GMT+9")]
+    [TestCase("Asia/Tokyo", "Date.UTC(2024, 0, 15, 12)", "longGeneric", "Japan Standard Time")]
+    [TestCase("Asia/Tokyo", "Date.UTC(2024, 0, 15, 12)", "shortGeneric", "Japan Time")]
+    [TestCase("America/Phoenix", "Date.UTC(2024, 6, 15, 12)", "long", "Mountain Standard Time")]
+    [TestCase("America/Phoenix", "Date.UTC(2024, 6, 15, 12)", "short", "MST")]
+    [TestCase("America/Phoenix", "Date.UTC(2024, 6, 15, 12)", "longGeneric", "Mountain Standard Time")]
+    [TestCase("America/Phoenix", "Date.UTC(2024, 6, 15, 12)", "shortGeneric", "MST")]
+    [TestCase("America/Los_Angeles", "Date.UTC(2024, 6, 15, 12)", "long", "Pacific Daylight Time")]
+    [TestCase("America/Los_Angeles", "Date.UTC(2024, 6, 15, 12)", "short", "PDT")]
+    [TestCase("America/Los_Angeles", "Date.UTC(2024, 6, 15, 12)", "longGeneric", "Pacific Time")]
+    [TestCase("America/Los_Angeles", "Date.UTC(2024, 6, 15, 12)", "shortGeneric", "PT")]
+    [TestCase("Pacific/Honolulu", "Date.UTC(2024, 0, 15, 12)", "long", "Hawaii-Aleutian Standard Time")]
+    [TestCase("Pacific/Honolulu", "Date.UTC(2024, 0, 15, 12)", "short", "HST")]
+    [TestCase("Europe/Istanbul", "Date.UTC(2024, 0, 15, 12)", "long", "Türkiye Standard Time")]
+    [TestCase("Europe/Istanbul", "Date.UTC(2024, 0, 15, 12)", "short", "GMT+3")]
+    [TestCase("Europe/Istanbul", "Date.UTC(2024, 0, 15, 12)", "longGeneric", "Türkiye Standard Time")]
+    [TestCase("Europe/Istanbul", "Date.UTC(2024, 0, 15, 12)", "shortGeneric", "Türkiye Time")]
+    [TestCase("Europe/London", "Date.UTC(2024, 0, 15, 12)", "longGeneric", "United Kingdom Time")]
+    [TestCase("Europe/London", "Date.UTC(2024, 0, 15, 12)", "shortGeneric", "United Kingdom Time")]
+    [TestCase("Asia/Kolkata", "Date.UTC(2024, 0, 15, 12)", "long", "India Standard Time")]
+    [TestCase("Asia/Kolkata", "Date.UTC(2024, 0, 15, 12)", "short", "GMT+5:30")]
+    [TestCase("Asia/Kolkata", "Date.UTC(2024, 0, 15, 12)", "longGeneric", "India Standard Time")]
+    [TestCase("Asia/Kolkata", "Date.UTC(2024, 0, 15, 12)", "shortGeneric", "India Time")]
+    [TestCase("Pacific/Fiji", "Date.UTC(2020, 0, 15, 12)", "longGeneric", "Fiji Time")]
+    [TestCase("Antarctica/Troll", "Date.UTC(2024, 6, 15, 12)", "long", "GMT+02:00")]
+    [TestCase("Antarctica/Troll", "Date.UTC(2024, 6, 15, 12)", "short", "GMT+2")]
+    [TestCase("UTC", "Date.UTC(2024, 0, 15, 12)", "long", "Coordinated Universal Time")]
+    [TestCase("UTC", "Date.UTC(2024, 0, 15, 12)", "short", "UTC")]
+    [TestCase("UTC", "Date.UTC(2024, 0, 15, 12)", "longGeneric", "GMT+00:00")]
+    [TestCase("UTC", "Date.UTC(2024, 0, 15, 12)", "shortGeneric", "GMT+0")]
+    [TestCase("Etc/GMT", "Date.UTC(2024, 0, 15, 12)", "long", "Coordinated Universal Time")]
+    [TestCase("+00:00", "Date.UTC(2024, 0, 15, 12)", "long", "Greenwich Mean Time")]
+    [TestCase("+00:00", "Date.UTC(2024, 0, 15, 12)", "short", "GMT")]
+    [TestCase("+00:00", "Date.UTC(2024, 0, 15, 12)", "longGeneric", "Greenwich Mean Time")]
+#if !NETFRAMEWORK
+    // (.NET Framework's default provider knows none of these zones.)
+    [TestCase("America/Chihuahua", "Date.UTC(2020, 0, 15, 12)", "long", "Mexican Pacific Standard Time")]
+    [TestCase("America/Chihuahua", "Date.UTC(2020, 0, 15, 12)", "short", "GMT-7")]
+    [TestCase("America/Chihuahua", "Date.UTC(2020, 0, 15, 12)", "longGeneric", "Mexican Pacific Time")]
+    [TestCase("America/Chihuahua", "Date.UTC(2020, 0, 15, 12)", "shortGeneric", "Chihuahua Time")]
+    [TestCase("America/Chihuahua", "Date.UTC(2024, 0, 15, 12)", "long", "Central Standard Time")]
+    [TestCase("America/Chihuahua", "Date.UTC(2024, 0, 15, 12)", "short", "CST")]
+    [TestCase("America/Whitehorse", "Date.UTC(2020, 0, 15, 12)", "long", "Pacific Standard Time")]
+    [TestCase("America/Whitehorse", "Date.UTC(2024, 0, 15, 12)", "long", "Yukon Time")]
+    [TestCase("Asia/Almaty", "Date.UTC(2024, 0, 15, 12)", "long", "East Kazakhstan Time")]
+    [TestCase("Asia/Almaty", "Date.UTC(2024, 6, 15, 12)", "long", "Kazakhstan Time")]
+    [TestCase("Africa/Algiers", "Date.UTC(2024, 0, 15, 12)", "long", "Central European Standard Time")]
+    [TestCase("Africa/Algiers", "Date.UTC(2024, 0, 15, 12)", "longGeneric", "Central European Standard Time")]
+    [TestCase("Africa/Algiers", "Date.UTC(2024, 0, 15, 12)", "shortGeneric", "Algeria Time")]
+    [TestCase("Europe/Zagreb", "Date.UTC(2024, 0, 15, 12)", "shortGeneric", "Croatia Time")]
+    [TestCase("Etc/GMT+0", "Date.UTC(2024, 0, 15, 12)", "long", "Greenwich Mean Time")]
+#endif
+    public void NamesAZoneByCldrsEnglishNames(string timeZone, string instant, string style, string expected)
+    {
+        new Engine().Evaluate($"new Intl.DateTimeFormat('en-US', {{ timeZone: '{timeZone}', timeZoneName: '{style}' }}).formatToParts({instant}).find(p => p.type === 'timeZoneName').value")
+            .AsString().Should().Be(expected);
+    }
+
     // longOffset and shortOffset are the zone's offset at the instant in CLDR's GMT format, not the machine's: short drops
     // a leading zero and zero minutes, and a zero offset is GMT+00:00 and GMT+0 - as Node (ICU 78) writes them.
     [TestCase("America/New_York", "longOffset", "8 AM GMT-04:00")]
