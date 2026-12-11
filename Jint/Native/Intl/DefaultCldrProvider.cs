@@ -566,8 +566,7 @@ public sealed class DefaultCldrProvider : ICldrProvider
 
     public IReadOnlyCollection<string> GetSupportedTimeZones()
     {
-        // Return only canonical (primary) timezone identifiers for supportedValuesOf
-        return TimeZoneData.GetCanonicalTimeZones();
+        return TimeZoneData.GetPrimaryTimeZones();
     }
 
     public IReadOnlyCollection<string> GetSupportedUnits()
