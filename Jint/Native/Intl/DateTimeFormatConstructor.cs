@@ -639,7 +639,11 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
         // Look up in our IANA timezone database (case-insensitive)
         // This is the only source of valid timezone names per ECMA-402
         var canonicalId = Data.TimeZoneData.FindCanonical(timeZone);
-        if (canonicalId != null)
+
+        // A zone is available only if the engine's time zone provider resolves it, as it must for Temporal: the
+        // formatter converts through that provider, and accepting what it cannot convert would format the UTC wall
+        // clock under this zone's name (.NET Framework knows only the IANA names the provider maps to Windows zones).
+        if (canonicalId != null && _engine.Options.Temporal.TimeZoneProvider.IsValidTimeZone(canonicalId))
         {
             return canonicalId;
         }
