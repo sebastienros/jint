@@ -144,6 +144,13 @@ public sealed class DefaultTimeZoneProvider : ITimeZoneProvider
         ["GMT"] = "UTC",
     };
 
+    // Rows above that map a zone to a Windows zone it is not in, only because the system has nothing closer. They
+    // resolve through it, but never name it: W. Europe Standard Time is Europe/Berlin, not Antarctica/Troll.
+    private static readonly HashSet<string> ApproximatedByWindowsZone = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Antarctica/Troll", "Antarctica/Vostok", "Asia/Urumqi", "Asia/Kashgar",
+    };
+
     // Case-insensitive lookup mapping IANA IDs to their canonical casing.
     // Built from IanaToWindows keys at static init time.
     private static readonly Dictionary<string, string> IanaCanonicalCasing = BuildCanonicalCasingDict();
@@ -877,8 +884,15 @@ public sealed class DefaultTimeZoneProvider : ITimeZoneProvider
         var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var kvp in IanaToWindows)
         {
-            // First IANA name wins for each Windows ID
-            if (!dict.ContainsKey(kvp.Value))
+            if (ApproximatedByWindowsZone.Contains(kvp.Key))
+            {
+                continue;
+            }
+
+            // The first Area/Location name wins for each Windows ID, and a bare legacy name only where no city
+            // follows it: FLE Standard Time is Europe/Helsinki, not EET, which tzdata 2024b made a Link to
+            // Europe/Athens.
+            if (!dict.TryGetValue(kvp.Value, out var named) || (!IsAreaLocation(named) && IsAreaLocation(kvp.Key)))
             {
                 dict[kvp.Value] = kvp.Key;
             }
@@ -886,6 +900,8 @@ public sealed class DefaultTimeZoneProvider : ITimeZoneProvider
 
         return dict;
     }
+
+    private static bool IsAreaLocation(string ianaId) => ianaId.Contains('/');
 
     private static List<string> BuildAvailableTimeZones()
     {
@@ -900,8 +916,7 @@ public sealed class DefaultTimeZoneProvider : ITimeZoneProvider
             }
             else
             {
-                // Use cached reverse lookup instead of linear scan
-                result.Add(WindowsToIana.TryGetValue(zone.Id, out var iana) ? iana : zone.Id);
+                result.Add(TryGetIanaIdForWindowsId(zone.Id, out var iana) ? iana : zone.Id);
             }
         }
 
