@@ -101,9 +101,10 @@ public class HostRegexConversionTests
     [Test]
     public void EcmaScriptConversionKeepsTheRegexMatchTimeout()
     {
-        // The engine allows ten seconds; the host's Regex says 100 ms, and that is what fires.
+        // The engine allows ten seconds; the host's Regex says 100 ms, and that is what fires. The lookahead keeps the
+        // pattern off the matcher's linear-time automaton, which would answer before either could.
         var engine = new Engine(options => options.Interop.RegexConversion = RegexConversionMode.EcmaScript);
-        engine.SetValue("r", new Regex("^(?:a|a)*b", RegexOptions.None, TimeSpan.FromMilliseconds(100)));
+        engine.SetValue("r", new Regex("^(?:(?=a)a|a)*b", RegexOptions.None, TimeSpan.FromMilliseconds(100)));
 
         var act = () => engine.Evaluate("r.test('a'.repeat(40) + '!b')");
         act.Should().Throw<RegexMatchTimeoutException>().Which.MatchTimeout.Should().Be(TimeSpan.FromMilliseconds(100));

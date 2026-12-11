@@ -32,10 +32,10 @@ public class HostRegexTimeoutTests
     /// <summary>
     /// A pattern Jint's ECMAScript matcher backtracks exponentially on: each <c>a</c> can be taken by either
     /// alternative, and the run is followed by a <c>!</c> rather than the <c>b</c> the pattern demands, so
-    /// every partition is tried. The nested-quantifier classic, <c>^(a+)+$</c>, is not hostile to that
-    /// matcher, which fails it at once.
+    /// every partition is tried. The lookahead is what keeps it hostile: without one, <c>test</c> runs the
+    /// pattern on a linear-time automaton and answers before any budget could fire.
     /// </summary>
-    private const string Catastrophic = "^(?:a|a)*b";
+    private const string Catastrophic = "^(?:(?=a)a|a)*b";
 
     /// <summary>
     /// A subject the pattern cannot match, so every partition of it is tried; the trailing <c>b</c> keeps a
