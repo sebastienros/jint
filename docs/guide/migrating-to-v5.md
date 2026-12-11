@@ -9779,9 +9779,10 @@ to `Intl.DateTimeFormat` too.
 primary identifier the implementation supports, and a `zone.tab` name is primary even where tzdata's default build
 links it to another country's zone (§4.272). `DefaultCldrProvider.GetSupportedTimeZones` answered a hand-kept list of
 tzdata's 337 Zones instead, so `Europe/Amsterdam`, `Atlantic/Reykjavik`, `Europe/Bratislava`, `Arctic/Longyearbyen`,
-`Antarctica/Vostok`, the four POSIX Zones and some hundred more were missing. It now answers the 448 primaries of
-its table, and `Intl.supportedValuesOf` keeps those the engine's time zone provider resolves and names by themselves, so
-every zone it lists is one `Intl.DateTimeFormat` and `Temporal` accept, and no two of them are equal:
+`Antarctica/Vostok`, the four POSIX Zones and some hundred more were missing. It now answers the 449 primaries of
+its table (tzdata 2026e), and `Intl.supportedValuesOf` keeps those the engine's time zone provider resolves and
+names by themselves, so every zone it lists is one `Intl.DateTimeFormat` and `Temporal` accept, and no two of them
+are equal:
 
 ```js
 Intl.supportedValuesOf("timeZone").includes("Europe/Amsterdam");
@@ -9816,6 +9817,25 @@ transitions around it and those are under a year apart.
 **What could break:** output recorded with the old name for an instant near a change of clocks. With a host's provider
 that writes other offsets than the machine's, the name follows the provider's, and a summer time lasting a year or more
 is named as standard time.
+
+### 4.278 The default time zone provider finds a zone's transitions from its offsets
+
+`DefaultTimeZoneProvider.GetNextTransition` and `GetPreviousTransition` read a .NET adjustment rule's transition time - a
+wall-clock time in the offset before it - as a UTC time, took the first daylight saving time start or end a rule listed
+without checking that the offset changed there, and looked no further back than the year before. So on an engine without
+a host provider, `ZonedDateTime.prototype.getTimeZoneTransition` was hours off or named a day nothing changed on, and
+`startOfDay()` of a day whose midnight a change skips (Chile's in September) fell on the day before:
+
+```js
+Temporal.ZonedDateTime.from("2024-07-01T00:00[America/New_York]").getTimeZoneTransition("next").toInstant().toString();
+// 4.x / earlier 5.0: "2024-11-03T02:00:00Z"      5.x: "2024-11-03T06:00:00Z"
+```
+
+Each day a rule says the offset may change on is now searched for the instant it does, so a transition is the zone's own
+on every target, a change of base offset with no daylight saving time (Volgograd's in 2018 and 2020) included. Nothing
+before a zone's first rule is known, as before; a host provider is unaffected.
+
+**What could break:** code that relied on the old instants from `getTimeZoneTransition` or `startOfDay()`.
 
 ### 4.279 A zone's own CLDR names come before its metazone's, and a name CLDR lacks is written as an offset
 
