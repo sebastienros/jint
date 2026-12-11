@@ -9738,8 +9738,10 @@ engine.Evaluate("new Intl.DateTimeFormat().resolvedOptions().timeZone");
 // 4.x / earlier 5.0: "Europe/Kiev" (net472: "FLE Standard Time")      5.x: "UTC"
 ```
 
-The zone is reported as `Temporal.Now.timeZoneId()` names it, so the two agree unless a host overrides
-`ITimeZoneProvider.GetDefaultTimeZone`, which only `Temporal.Now` reads. A formatter given a `timeZone` is unchanged.
+The zone is reported as `Temporal.Now.timeZoneId()` names it, so the two agree, except when a host overrides
+`ITimeZoneProvider.GetDefaultTimeZone`, which only `Temporal.Now` reads, and on .NET Framework for a machine zone the
+default provider has no IANA name for, which `Temporal.Now` reports by its Windows Id and the formatter by its UTC
+offset. A formatter given a `timeZone` is unchanged.
 
 Both now answer a primary identifier for the machine's zone too, as [SystemTimeZoneIdentifier](https://tc39.es/ecma262/#sec-systemtimezoneidentifier)
 requires: `Temporal.Now.timeZoneId()` on an engine given no zone is `UTC` rather than `Etc/UTC` on a Linux machine set
