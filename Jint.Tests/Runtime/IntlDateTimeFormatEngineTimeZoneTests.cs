@@ -101,6 +101,15 @@ public class IntlDateTimeFormatEngineTimeZoneTests
     }
 #endif
 
+    [Theory]
+    [InlineData("longOffset", "9 AM GMT+09:00")]
+    [InlineData("shortOffset", "9 AM GMT+9")]
+    public void WritesAnOffsetNameAsTheEnginesZonesOffset(string style, string expected)
+    {
+        TokyoEngine().Evaluate($"new Intl.DateTimeFormat('en-US', {{ hour: 'numeric', timeZoneName: '{style}' }}).format(0)")
+            .AsString().Should().Be(expected);
+    }
+
     [Fact]
     public void ReportsTheEnginesZoneAsTemporalNamesIt()
     {

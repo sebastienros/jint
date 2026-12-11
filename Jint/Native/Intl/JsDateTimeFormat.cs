@@ -1079,11 +1079,11 @@ internal sealed class JsDateTimeFormat : ObjectInstance
         {
             if (string.Equals(TimeStyle, "full", StringComparison.Ordinal))
             {
-                timeZoneSuffix = " " + GetTimeZoneDisplayName(instant, longName: true, generic: false);
+                timeZoneSuffix = " " + GetTimeZoneDisplayName(dateTime, instant, longName: true, generic: false);
             }
             else if (string.Equals(TimeStyle, "long", StringComparison.Ordinal))
             {
-                timeZoneSuffix = " " + GetTimeZoneDisplayName(instant, longName: false, generic: false);
+                timeZoneSuffix = " " + GetTimeZoneDisplayName(dateTime, instant, longName: false, generic: false);
             }
         }
 
@@ -1761,21 +1761,22 @@ internal sealed class JsDateTimeFormat : ObjectInstance
             if (string.Equals(style, "full", StringComparison.Ordinal))
             {
                 result.Add(new DateTimePart("literal", " "));
-                result.Add(new DateTimePart("timeZoneName", GetTimeZoneDisplayName(instant, longName: true, generic: false)));
+                result.Add(new DateTimePart("timeZoneName", GetTimeZoneDisplayName(dateTime, instant, longName: true, generic: false)));
             }
             else if (string.Equals(style, "long", StringComparison.Ordinal))
             {
                 result.Add(new DateTimePart("literal", " "));
-                result.Add(new DateTimePart("timeZoneName", GetTimeZoneDisplayName(instant, longName: false, generic: false)));
+                result.Add(new DateTimePart("timeZoneName", GetTimeZoneDisplayName(dateTime, instant, longName: false, generic: false)));
             }
         }
     }
 
     /// <summary>
-    /// The name of this formatter's zone, or of the engine's, at <paramref name="instant"/>, the instant formatted
-    /// (<see cref="Format"/>, <see cref="FormatToParts"/>); a generic name never asks whether it is summer time.
+    /// The name of this formatter's zone, or of the engine's, at <paramref name="instant"/>, the instant formatted, whose
+    /// wall clock is <paramref name="dateTime"/> (<see cref="Format"/>, <see cref="FormatToParts"/>); a generic name never
+    /// asks whether it is summer time.
     /// </summary>
-    private string GetTimeZoneDisplayName(DateTime instant, bool longName, bool generic)
+    private string GetTimeZoneDisplayName(DateTime dateTime, DateTime instant, bool longName, bool generic)
     {
         if (TimeZone != null)
         {
@@ -1788,7 +1789,8 @@ internal sealed class JsDateTimeFormat : ObjectInstance
             var offset = TryParseOffset(TimeZone);
             if (offset.HasValue)
             {
-                return FormatGmtOffset(offset.Value, longName);
+                // ICU names a zero offset zone as GMT itself.
+                return offset.Value == TimeSpan.Zero ? "GMT" : FormatGmtOffset(offset.Value, longName);
             }
 
             // Try CLDR metazone data first (provides locale-correct names)
@@ -1800,9 +1802,9 @@ internal sealed class JsDateTimeFormat : ObjectInstance
             }
 
             // A zone CLDR names, but not in this form - Europe/London's short summer name - is written in CLDR's GMT format.
-            if (Data.MetaZoneData.HasNames(TimeZone) && OffsetAt(TimeZone, instant) is { } zoneOffset)
+            if (Data.MetaZoneData.HasNames(TimeZone))
             {
-                return FormatGmtOffset(zoneOffset, longName);
+                return FormatGmtOffset(OffsetOf(dateTime, instant), longName);
             }
 
             // Fallback to .NET TimeZoneInfo names
@@ -1842,7 +1844,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
 
         if (Data.MetaZoneData.HasNames(defaultTzId))
         {
-            return FormatGmtOffset(defaultTz.GetUtcOffset(instant), longName);
+            return FormatGmtOffset(OffsetOf(dateTime, instant), longName);
         }
 
         // Fallback to .NET TimeZoneInfo names
@@ -1862,29 +1864,23 @@ internal sealed class JsDateTimeFormat : ObjectInstance
         return defaultIsDst ? defaultTz.DaylightName : defaultTz.StandardName;
     }
 
-    /// <summary>The engine's time zone provider's offset for a named zone at <paramref name="instant"/>, the one the time is written in.</summary>
-    private TimeSpan? OffsetAt(string timeZoneId, DateTime instant)
-    {
-        try
-        {
-            return TimeSpan.FromTicks(_engine.Options.Temporal.TimeZoneProvider.GetOffsetNanosecondsFor(timeZoneId, EpochNanosecondsOf(instant)) / 100);
-        }
-        catch (ArgumentException)
-        {
-            return null;
-        }
-    }
+    /// <summary>
+    /// The offset of this formatter's zone, or of the engine's, at the instant formatted - what its wall clock was moved by,
+    /// from the engine's time zone provider or the engine's zone - for a <c>longOffset</c> or <c>shortOffset</c> name, and for
+    /// a zone CLDR names but not in the form asked for. A value the engine's zone did not convert is its local time, whose
+    /// offset the zone gives.
+    /// </summary>
+    private TimeSpan OffsetOf(DateTime wallClock, DateTime instant)
+        => instant.Kind == DateTimeKind.Utc
+            ? wallClock - instant
+            : _engine.Options.TimeSystem.DefaultTimeZone.GetUtcOffset(DateTime.SpecifyKind(wallClock, DateTimeKind.Unspecified));
 
     /// <summary>
-    /// Formats a GMT offset display name. Short: "GMT+1", Long: "GMT+01:00".
+    /// An offset in CLDR's GMT format, as ICU 78 writes it: long "GMT+01:00", short "GMT+1" or "GMT+5:30", and a zero offset
+    /// "GMT+00:00" and "GMT+0".
     /// </summary>
     private static string FormatGmtOffset(TimeSpan offset, bool longName)
     {
-        if (offset == TimeSpan.Zero)
-        {
-            return "GMT";
-        }
-
         var sign = offset < TimeSpan.Zero ? "-" : "+";
         var absOffset = offset < TimeSpan.Zero ? offset.Negate() : offset;
 
@@ -1908,29 +1904,29 @@ internal sealed class JsDateTimeFormat : ObjectInstance
     {
         if (string.Equals(TimeZoneName, "long", StringComparison.Ordinal))
         {
-            return GetTimeZoneDisplayName(instant, longName: true, generic: false);
+            return GetTimeZoneDisplayName(dateTime, instant, longName: true, generic: false);
         }
         if (string.Equals(TimeZoneName, "longGeneric", StringComparison.Ordinal))
         {
-            return GetTimeZoneDisplayName(instant, longName: true, generic: true);
+            return GetTimeZoneDisplayName(dateTime, instant, longName: true, generic: true);
         }
         if (string.Equals(TimeZoneName, "short", StringComparison.Ordinal))
         {
-            return GetTimeZoneDisplayName(instant, longName: false, generic: false);
+            return GetTimeZoneDisplayName(dateTime, instant, longName: false, generic: false);
         }
         if (string.Equals(TimeZoneName, "shortGeneric", StringComparison.Ordinal))
         {
-            return GetTimeZoneDisplayName(instant, longName: false, generic: true);
+            return GetTimeZoneDisplayName(dateTime, instant, longName: false, generic: true);
         }
         if (string.Equals(TimeZoneName, "longOffset", StringComparison.Ordinal))
         {
-            return "GMT" + dateTime.ToString("zzz", CultureInfo);
+            return FormatGmtOffset(OffsetOf(dateTime, instant), longName: true);
         }
         if (string.Equals(TimeZoneName, "shortOffset", StringComparison.Ordinal))
         {
-            return "GMT" + dateTime.ToString("zzz", CultureInfo);
+            return FormatGmtOffset(OffsetOf(dateTime, instant), longName: false);
         }
-        return GetTimeZoneDisplayName(instant, longName: false, generic: false);
+        return GetTimeZoneDisplayName(dateTime, instant, longName: false, generic: false);
     }
 
     private void FormatComponentsToParts(DateTime dateTime, DateTime instant, List<DateTimePart> result, int? originalYear = null)
