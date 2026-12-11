@@ -231,7 +231,7 @@ internal class JsEvent : ObjectInstance
     internal List<EventPathItem>? Path { get; private set; }
 
     /// <summary>The path list, created on the first tree dispatch this event takes part in.</summary>
-    internal List<EventPathItem> EnsurePath() => Path ??= new List<EventPathItem>();
+    internal List<EventPathItem> EnsurePath() => Path ??= new List<EventPathItem>(12);
 
     /// <summary>
     /// https://dom.spec.whatwg.org/#concept-event-initialize — <i>initialize an event</i>, which is the whole

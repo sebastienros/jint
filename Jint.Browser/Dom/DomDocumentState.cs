@@ -9,13 +9,20 @@ namespace Jint.Browser.Dom;
 /// <summary>Browser document metadata that does not belong to the native tree or a Realm.</summary>
 internal sealed class DomDocumentState
 {
-    private static readonly ConditionalWeakTable<Document, DomDocumentState> States = new();
-
-    internal static DomDocumentState Of(Document document) => States.GetValue(document, static _ => new DomDocumentState());
+    internal static DomDocumentState Of(Document document)
+    {
+        if (document._browserDomState is DomDocumentState state)
+        {
+            return state;
+        }
+        state = new DomDocumentState();
+        document._browserDomState = state;
+        return state;
+    }
 
     // HTML §6.8.2. Read-only predicate consumers do not allocate an editing sidecar.
     internal static bool IsDesignModeEnabled(Document document)
-        => States.TryGetValue(document, out var state) && state.DesignModeEnabled;
+        => document._browserDomState is DomDocumentState state && state.DesignModeEnabled;
 
     internal bool DesignModeEnabled { get; set; }
     internal DomDocumentOrigin Origin { get; set; } = DomDocumentOrigin.Opaque();

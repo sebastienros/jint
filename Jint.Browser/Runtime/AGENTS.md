@@ -22,12 +22,16 @@ is that thread: it drains a mailbox of requests, processes one engine task and i
 engine-owning operations, and a navigation replaces the engine from inside a mailbox request rather than from
 outside. Jint starts no thread of its own; this is what makes a page's timers fire at all.
 
-**The page thread explicitly requests an 8 MiB native stack through `Thread(ThreadStart, int)`.**
+**The page thread explicitly requests an 8 MiB native stack through `Thread(ThreadStart, int)`, and idle threads are pooled across pages.**
 The platform default can be only about 512 KiB on macOS, where a finite framework traversal exhausts it
 before its JavaScript work is finished (#3884). The runtime/OS governs the actual reservation, rounding and
 commitment; the request is not 8 MiB of managed allocation per page. `StackOverflowGuard` and configured
 recursion limits stay in force. All public and protocol page creation, including the test fixtures, uses
-this same `PageLoop` constructor; never compensate with a larger stack only in a test host.
+this same `PageLoop` constructor; never compensate with a larger stack only in a test host. Each live page
+still owns one dedicated thread exclusively for its lifetime; after `CloseAsync`, `PageLoopThreadPool` parks
+up to 16 idle workers for 30 s to avoid repeated OS thread/stack churn. Pooled workers start under
+`ExecutionContext.SuppressFlow()` and run every page inside a clean captured `ExecutionContext` with
+`CurrentCulture` / `CurrentUICulture` reset on exit so no page can leak ambient thread state to the next.
 
 Five rules follow, and each of them is a way to break the package silently:
 
@@ -292,9 +296,10 @@ needs from `Dom/Views`, the virtual scroll and the members that expose all of it
   `Constraints.Find<CancellationConstraint>()`, so a document's requests die with its engine only because
   `BrowserEngineFactory` registered one linked to the page's own.
 - **`WaitUntil` is three signals, not three implementations** — `PageDocument.Load` reports
-  `NavigationPhase.Committed`, `DomContentLoaded` and `Loaded`, and the caller awaits the one it asked for
-  racing the whole request. All three land in one turn while the parse is synchronous; the parser driver makes
-  them separate moments.
+  `NavigationPhase.Committed`, `DomContentLoaded` and `Loaded`. `Commit` and `DomContentLoaded` race their
+  signal against the commit request; `Load` awaits the commit request itself so `_load`, `_mainFrame` and
+  `popstate` are published before `NavigateAsync` returns. All three land in one turn while the parse is
+  synchronous; the parser driver makes them separate moments.
 - **One navigation at a time**, behind a `SemaphoreSlim`. A script's is `Task.Run` plus a page error on
   failure, because the document that script is in is the one being replaced and there is nobody to throw to.
 - **A same-document fragment move never leaves the loop.** It neither fetches, replaces the engine nor can

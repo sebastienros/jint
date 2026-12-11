@@ -205,4 +205,38 @@ public sealed class HtmlMetaInsertionTests
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
             .GetValue(document).Should().BeNull();
     }
+
+    [Test]
+    public void SubtreeMetaTrackingPropagatesOnLateAppendMoveAndNonMetaSubtrees()
+    {
+        var (document, root) = Create();
+        using var subscription = Observe(document, root);
+
+        // Non-meta detached subtree starts clean and records no meta insertions.
+        var plain = document.CreateElement("div");
+        var span = document.CreateElement("span");
+        plain.AppendChild(span);
+        HtmlMetaInsertionCapture.MayContainMeta(plain).Should().BeFalse();
+        root.AppendChild(plain);
+        subscription.TakeRecords().Single().HtmlMetaInsertions.Should().BeEmpty();
+
+        // Appending a <meta> into a previously-clean detached ancestor marks ancestors up to the detached root.
+        var wrapper = document.CreateElement("div");
+        var inner = document.CreateElement("section");
+        wrapper.AppendChild(inner);
+        HtmlMetaInsertionCapture.MayContainMeta(wrapper).Should().BeFalse();
+        inner.AppendChild(Meta(document, "nested-late"));
+        HtmlMetaInsertionCapture.MayContainMeta(inner).Should().BeTrue();
+        HtmlMetaInsertionCapture.MayContainMeta(wrapper).Should().BeTrue();
+
+        root.AppendChild(wrapper);
+        subscription.TakeRecords().Single().HtmlMetaInsertions.Select(f => f.Content).Should().Equal("nested-late");
+
+        // Moving the subtree to another connected parent captures the nested <meta> again.
+        var destination = document.CreateElement("div");
+        root.AppendChild(destination);
+        subscription.TakeRecords();
+        destination.AppendChild(wrapper);
+        subscription.TakeRecords().Last().HtmlMetaInsertions.Select(f => f.Content).Should().Equal("nested-late");
+    }
 }

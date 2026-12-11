@@ -26,8 +26,6 @@ namespace Jint.Browser.Runtime;
 /// </remarks>
 internal sealed class PageRuntime
 {
-    private static readonly ConditionalWeakTable<Engine, PageRuntime> _runtimes = new();
-
     private Document? _document;
     private Observers.ObserverRealm? _observers;
     private Observers.ResizeObserverLane? _resizeObservers;
@@ -60,6 +58,7 @@ internal sealed class PageRuntime
         Emulation = emulation;
         Media = emulation.MediaEnvironment;
         Dom = DomRealm.Of(engine);
+        Dom.CanUseNodeHostSlots = true;
         Budget = PageBudget.For(engine, options);
         AnimationFrames = new AnimationFrameLane(this);
         DocumentUrl = documentUrl;
@@ -317,6 +316,7 @@ internal sealed class PageRuntime
 
     /// <summary><c>MediaQueryList.prototype</c>, shared by everything <c>matchMedia</c> answers.</summary>
     internal ObjectInstance? MediaQueryListPrototype { get; set; }
+    internal ObjectInstance? MediaQueryListInterface { get; set; }
 
     /// <summary><c>window.name</c>, mirrored on the handle for cross-page target selection.</summary>
     internal string WindowName { get => Page.WindowHandle.Name; set => Page.WindowHandle.Name = value; }
@@ -483,7 +483,7 @@ internal sealed class PageRuntime
         string referrer)
     {
         var runtime = new PageRuntime(engine, page, options, recorder, network, requests, emulation, documentUrl, referrer);
-        _runtimes.Add(engine, runtime);
+        engine._browserPageRuntime = runtime;
         engine.Tasks.ConfigureTaskStart(() => runtime.Parser?.RecoverNativeMutationNotifications());
         return runtime;
     }
@@ -496,7 +496,7 @@ internal sealed class PageRuntime
     /// </remarks>
     internal static PageRuntime Of(JsValue thisObject, string member)
     {
-        if (thisObject is ObjectInstance instance && _runtimes.TryGetValue(instance.Engine, out var runtime))
+        if (thisObject is ObjectInstance instance && instance.Engine._browserPageRuntime is PageRuntime runtime)
         {
             return runtime;
         }
@@ -512,7 +512,7 @@ internal sealed class PageRuntime
 
     /// <summary>The runtime attached to <paramref name="engine"/>, or <see langword="null"/> when it has none.</summary>
     internal static PageRuntime? Find(Engine engine)
-        => _runtimes.TryGetValue(engine, out var runtime) ? runtime : null;
+        => engine._browserPageRuntime as PageRuntime;
 
     /// <summary>
     /// The runtime attached to <paramref name="engine"/> when <paramref name="document"/> is the document

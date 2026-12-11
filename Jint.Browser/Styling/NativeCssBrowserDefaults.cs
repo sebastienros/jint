@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Jint.HtmlParser;
 using Jint.HtmlParser.Css.Model;
 using Jint.HtmlParser.Css.Values;
@@ -45,10 +44,22 @@ internal static class NativeCssBrowserDefaults
         bdo, bdo[dir] { unicode-bidi: isolate-override; }
         textarea[dir="auto" i], pre[dir="auto" i] { unicode-bidi: plaintext; }
         """;
-    private static readonly ConditionalWeakTable<Document, CssStyleSheet> Sheets = new();
+    // The UA stylesheet is read-only, unowned, never exposed to script, and identical for every document.
+    // Materialize its rules once per process so new pages skip parsing and copying all UA declarations.
+    private static readonly NativeCssSheet Shared = CreateShared();
 
-    internal static NativeCssSheet Sheet(Document document, CssValueWork work) =>
-        new(Sheets.GetValue(document, _ => NativeCssParsing.CreateSheet(Source, work)),
-            NativeCssOrigin.UserAgent, Namespaces.Html);
+    private static NativeCssSheet CreateShared()
+    {
+        var work = new CssValueWork(default);
+        var sheet = NativeCssParsing.CreateSheet(Source, work);
+        NativeCssParsing.ReadRules(sheet.Rules, work);
+        return new(sheet, NativeCssOrigin.UserAgent, Namespaces.Html);
+    }
+
+    internal static NativeCssSheet Sheet(Document document, CssValueWork work)
+    {
+        work.Charge(1);
+        return Shared;
+    }
 
 }

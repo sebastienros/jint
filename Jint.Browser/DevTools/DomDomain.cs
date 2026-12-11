@@ -454,7 +454,7 @@ internal sealed partial class DomDomain : DOMDomainBase, IDetachableDomain, ITar
     {
         var runtime = Runtime() ?? Throw.ServerError<PageRuntime>("No node found at given location");
 
-        if (runtime.Layout.Current().ElementFromPoint(parameters.X, parameters.Y) is not { } hit)
+        if (runtime.Layout.ReadPoint().ElementFromPoint(parameters.X, parameters.Y) is not { } hit)
         {
             return Throw.ServerError<ValueTask<GetNodeForLocationResponse>>("No node found at given location");
         }
@@ -482,12 +482,11 @@ internal sealed partial class DomDomain : DOMDomainBase, IDetachableDomain, ITar
     {
         var node = Resolve(parameters.NodeId, parameters.BackendNodeId, parameters.ObjectId);
 
-        if (node is not Element element || BoxOf(node) is null)
+        if (node is not Element element || Runtime() is not { } runtime || runtime.Layout.ScrollIntoView(element, "nearest") is null)
         {
             return Throw.ServerError<ValueTask<EmptyResult>>("Node does not have a layout object");
         }
 
-        Runtime(node).Layout.ScrollIntoView(element, "nearest");
         return new ValueTask<EmptyResult>(EmptyResult.Instance);
     }
 

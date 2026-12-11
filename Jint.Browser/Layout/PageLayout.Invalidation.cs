@@ -144,15 +144,18 @@ internal sealed partial class PageLayout
         var measurementInteractions = _cachedMeasurementInteractions;
         var documentChange = !ReferenceEquals(_cachedDocument, document) || _cachedMedia != _runtime.Media
             || document is not null && (!_cachedResources.CanReuse || _cachedResources != NativeCssStyleSheets.Stamp(document)) || stylesChanged
-            || controlRevision == ulong.MaxValue || _cachedControlRevision != controlRevision
+            || controlRevision == ulong.MaxValue
             || _cachedUrl != url;
         var changed = InteractionChanges(events);
-        var globalChange = documentChange || (changed & interactions) != 0;
+        var controlChanged = _cachedControlRevision != controlRevision;
+        if (controlChanged) changed |= CssInteractionDependencies.ControlState;
+        var globalChange = documentChange || controlChanged || (changed & interactions) != 0;
         if (globalChange || _cachedNativeStamp != document?.MutationStamp)
         {
             var moved = changed & measurementInteractions;
             if (documentChange || moved != 0 || !ReferenceEquals(_observedDocument, document) || _observedStamp != document?.MutationStamp)
-                ResetMeasurements(stylesChanged ? "stylesheet" : _cachedControlRevision != controlRevision ? "control-state"
+                ResetMeasurements(stylesChanged ? "stylesheet"
+                    : (moved & CssInteractionDependencies.ControlState) != 0 || controlRevision == ulong.MaxValue ? "control-state"
                     : (moved & CssInteractionDependencies.Focus) != 0 ? "focus"
                     : (moved & CssInteractionDependencies.Active) != 0 ? "press"
                     : (moved & CssInteractionDependencies.Hover) != 0 ? "hover"
@@ -219,6 +222,114 @@ internal sealed partial class PageLayout
     private bool StylesChanged()
     {
         return _cachedSheetRevisions is { } revisions && !revisions.IsCurrent(_cachedSheetWork!);
+    }
+
+    internal readonly struct BoxSnapshot(
+        bool valid,
+        Document? document,
+        ulong version,
+        ulong nativeStamp,
+        ulong controlRevision,
+        long cssEpoch,
+        double scrollY,
+        PageMediaEnvironment? media,
+        Element? hover,
+        Element? press,
+        Element? focus,
+        bool focusIndicated,
+        CssInteractionDependencies measurementInteractions)
+    {
+        internal readonly bool Valid = valid;
+        internal readonly Document? Document = document;
+        internal readonly ulong Version = version;
+        internal readonly ulong NativeStamp = nativeStamp;
+        internal readonly ulong ControlRevision = controlRevision;
+        internal readonly long CssEpoch = cssEpoch;
+        internal readonly double ScrollY = scrollY;
+        internal readonly PageMediaEnvironment? Media = media;
+        internal readonly Element? Hover = hover;
+        internal readonly Element? Press = press;
+        internal readonly Element? Focus = focus;
+        internal readonly bool FocusIndicated = focusIndicated;
+        internal readonly CssInteractionDependencies MeasurementInteractions = measurementInteractions;
+    }
+
+    /// <summary>
+    /// Captures the scalar witnesses proving a recently measured box has not moved across a synchronous
+    /// listener or interaction-state transition.
+    /// </summary>
+    internal BoxSnapshot CaptureBoxSnapshot()
+    {
+        var document = _runtime.Document;
+        if (document is null || _reuseDisabled || _mutationDepth != 0 || _runtime.Options.EngineConfiguration.Count != 0
+            || document.MutationStamp == ulong.MaxValue)
+        {
+            return default;
+        }
+
+        var controlRevision = Dom.BrowserSelectorSemanticRevision.Read(document);
+        var epoch = CssMutationStamp.Epoch;
+        if (controlRevision == ulong.MaxValue || epoch == long.MaxValue)
+        {
+            return default;
+        }
+
+        var events = BrowserEventRealm.Of(_runtime.Engine);
+        return new BoxSnapshot(
+            valid: true,
+            document,
+            Version,
+            document.MutationStamp,
+            controlRevision,
+            epoch,
+            _scrollY,
+            _runtime.Media,
+            events.MouseHoverTarget,
+            events.MousePressTarget,
+            events.FocusedElement,
+            events.FocusIndicated,
+            _cachedMeasurementInteractions);
+    }
+
+    /// <summary>Whether no mutation, scroll, stylesheet edit or layout-affecting interaction happened since <paramref name="snapshot"/>.</summary>
+    internal bool IsBoxSnapshotCurrent(in BoxSnapshot snapshot)
+    {
+        if (!snapshot.Valid || _reuseDisabled || _mutationDepth != 0 || _runtime.Options.EngineConfiguration.Count != 0)
+        {
+            return false;
+        }
+
+        var document = _runtime.Document;
+        if (!ReferenceEquals(document, snapshot.Document) || document is null
+            || Version != snapshot.Version
+            || document.MutationStamp != snapshot.NativeStamp
+            || CssMutationStamp.Epoch != snapshot.CssEpoch
+            || _scrollY != snapshot.ScrollY
+            || _runtime.Media != snapshot.Media)
+        {
+            return false;
+        }
+
+        var deps = snapshot.MeasurementInteractions;
+        if (deps == CssInteractionDependencies.None)
+        {
+            return true;
+        }
+
+        if ((deps & CssInteractionDependencies.ControlState) != 0
+            && Dom.BrowserSelectorSemanticRevision.Read(document) != snapshot.ControlRevision)
+            return false;
+
+        var events = BrowserEventRealm.Of(_runtime.Engine);
+        if ((deps & CssInteractionDependencies.Hover) != 0 && !ReferenceEquals(events.MouseHoverTarget, snapshot.Hover))
+            return false;
+        if ((deps & CssInteractionDependencies.Active) != 0 && !ReferenceEquals(events.MousePressTarget, snapshot.Press))
+            return false;
+        if ((deps & CssInteractionDependencies.Focus) != 0
+            && (!ReferenceEquals(events.FocusedElement, snapshot.Focus) || events.FocusIndicated != snapshot.FocusIndicated))
+            return false;
+
+        return true;
     }
 
     internal readonly struct MutationScope(PageLayout layout, bool unknown) : IDisposable

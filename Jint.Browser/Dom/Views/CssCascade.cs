@@ -16,18 +16,13 @@ internal static class CssCascade
         => element.OwnerDocument is { } document ? Traversal.Current(document).Of(element) : null;
 
     internal static string? ValueOf(NativeCssComputedStyle declaration, string property)
-        => declaration.GetPropertyValue(property);
+        => declaration.GetNormalizedPropertyValue(property);
 
     // Scopes retain the existing caller vocabulary. Lazy getters eliminate eager scope filtering.
     internal enum StyleScope { All, Visibility, Layout }
 
     internal sealed class Traversal(NativeCssQuery query, SelectorMatchWork matching, Action? witness = null)
     {
-        // One default traversal per document, reused by separate script reads until anything it
-        // captured moves: without it every getComputedStyle read re-collected every sheet and
-        // rebuilt the rule index, a walk of the whole document per read.
-        private static readonly ConditionalWeakTable<Document, Traversal> Shared = new();
-
         private readonly Dictionary<Element, NativeCssComputedStyle> _views = new();
         private readonly Dictionary<(Element, SelectorPseudoElement), NativeCssComputedStyle> _pseudoViews = new();
         private SelectorMatchWork _matching = matching;
@@ -43,11 +38,29 @@ internal static class CssCascade
                 BrowserSelectorControlFacts.PrepareControlFactsRead(realm, realm.NativeReadCheckpoint, realm.CancellationToken);
             // Coverage observes matched rules when a view is created; a reused view would skip it.
             // Only this document's coverage needs a fresh view, not a window on another page.
-            if (!CssRuleUsage.IsTrackingDocument(document) && Shared.TryGetValue(document, out var cached) && cached.IsReusable(realm))
-                return cached;
+            var canUseDocumentSlot = realm is null || realm.CanUseNodeHostSlots;
+            if (!CssRuleUsage.IsTrackingDocument(document))
+            {
+                if (canUseDocumentSlot)
+                {
+                    if (document._browserCssTraversal is Traversal cached && cached.IsReusable(realm))
+                        return cached;
+                }
+                else if (realm!.CssTraversals.TryGetValue(document, out var cached) && cached.IsReusable(realm))
+                {
+                    return cached;
+                }
+            }
             var created = For(document)!;
             created._realm = realm;
-            Shared.AddOrUpdate(document, created);
+            if (canUseDocumentSlot)
+            {
+                document._browserCssTraversal = created;
+            }
+            else
+            {
+                realm!.CssTraversals.AddOrUpdate(document, created);
+            }
             return created;
         }
 
@@ -61,8 +74,9 @@ internal static class CssCascade
             if (document is null) return null;
             var runtime = NativeCssStyleSheets.RealmOf(document) is { } host
                 ? PageRuntime.FindBrowsingContext(host.Engine, document) : null;
+            var displayedDocument = runtime?.Document;
             var context = DomBrowsingContext.Of(document);
-            var displayedContext = DomBrowsingContext.Of(runtime?.Document);
+            var displayedContext = DomBrowsingContext.Of(displayedDocument);
             var media = runtime?.Media;
             var layoutRevision = runtime?.Layout.Version;
             var events = runtime is null ? null : BrowserEventRealm.Of(runtime.Engine);
@@ -70,19 +84,23 @@ internal static class CssCascade
             var focusIndicated = events?.FocusIndicated ?? false;
             var press = events?.MousePressTarget;
             var hover = events?.MouseHoverTarget;
-            var url = DomDocumentState.Of(document).Url;
-            var target = DomDocumentState.Of(document).TargetElement;
+            var documentState = DomDocumentState.Of(document);
+            var url = documentState.Url;
+            var target = documentState.TargetElement;
             var input = NativeCssStyleSheets.RealmOf(document) is { } realm
                 ? NativeCssStyleSheets.CreateQuery(document, realm, diagnostics, checkpoint, cancellationToken)
                 : NativeCssStyleSheets.CreateInertQuery(document, new CssValueWork(cancellationToken, checkpoint), checkpoint, diagnostics);
-            // Child documents share the principal runtime. The witness is their active
-            // context association, not equality with the principal runtime's document.
+            // Child documents share the principal runtime. Once FindBrowsingContext proved context is a
+            // descendant of displayedContext (whose Parent chain is immutable) and both are active, checking
+            // context.Active and displayedContext.Active avoids 7 ConditionalWeakTable lookups per Verify().
             Func<bool>? witnessIsCurrent = runtime is null ? null : () =>
-                ReferenceEquals(DomBrowsingContext.Of(document), context) &&
-                ReferenceEquals(DomBrowsingContext.Of(runtime.Document), displayedContext) &&
-                ReferenceEquals(PageRuntime.FindBrowsingContext(runtime.Engine, document), runtime) && runtime.Media == media && runtime.Layout.Version == layoutRevision &&
+                (context is not null ? ReferenceEquals(context.Active, document) : DomBrowsingContext.Of(document) is null) &&
+                (displayedContext is not null
+                    ? ReferenceEquals(runtime.Document, displayedDocument) && ReferenceEquals(displayedContext.Active, displayedDocument)
+                    : DomBrowsingContext.Of(runtime.Document) is null) &&
+                runtime.Media == media && runtime.Layout.Version == layoutRevision &&
                 InteractionsAreCurrent(input.Query, events!, focus, focusIndicated, press, hover) &&
-                DomDocumentState.Of(document).Url == url && ReferenceEquals(DomDocumentState.Of(document).TargetElement, target);
+                documentState.Url == url && ReferenceEquals(documentState.TargetElement, target);
             Action? readWitness = witnessIsCurrent is null ? null : () =>
             {
                 if (!witnessIsCurrent()) throw new InvalidOperationException(NativeCssQuery.Invalidated);
@@ -114,8 +132,12 @@ internal static class CssCascade
 
         internal NativeCssComputedStyle Of(Element element)
         {
+            if (_views.TryGetValue(element, out var cached))
+            {
+                if (_matching.Token.IsCancellationRequested) _matching.VerifyRead();
+                return cached;
+            }
             _matching.VerifyRead();
-            if (_views.TryGetValue(element, out var cached)) return cached;
             var view = new NativeCssComputedStyle(query, element, _matching, witness, ReadContext);
             // Matching is separate from computation; coverage observes real matched rule identities.
             if (CssRuleUsage.IsTrackingDocument(element.OwnerDocument)) CssRuleUsage.Observe(element, view.MatchedRules());
@@ -136,5 +158,7 @@ internal static class CssCascade
         }
 
         internal NativeCssComputedStyle LayoutOf(Element element) => Of(element);
+
+        internal bool MayHaveScrollOffset(Element element) => query.MayHaveScrollOffset(element);
     }
 }

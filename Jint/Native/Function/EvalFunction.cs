@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Threading;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
@@ -16,8 +17,10 @@ public sealed class EvalFunction : Function
     // Keyed by source + parse strictness (cheap hash); the parse-affecting ParserOptions are
     // validated on hit. Entries hold the parsed AST, the prebuilt statement tree, the hoisting
     // info and the static analysis flags. Parse failures are never cached.
-    private const int CacheCapacity = 32;
+    private const int CacheCapacity = 64;
     private const int CacheMaxSourceLength = 32 * 1024;
+    private const int SharedCacheMaxSourceLength = 8 * 1024;
+    private const int ProbationCapacity = 8;
 
     // Strict-eval environments with at most this many bindings are backed by fixed slots
     // (same storage the function/block environments use) instead of a dictionary, enabling
@@ -34,11 +37,239 @@ public sealed class EvalFunction : Function
     private ParserOptions? _lastAdjustedParserOptions;
     private ParserOptions? _lastAdjustedParserOptionsInDerivedConstructor;
 
-    // Two-touch promotion: a source enters the cache only when seen twice, so one-shot eval
-    // workloads pay just a failed lookup + key compare instead of an insert per call.
-    private CacheKey _probationKey;
+    // Two-touch promotion with an 8-entry int hash ring (32 bytes) so nested eval(A) -> eval(B) -> eval(C)
+    // patterns promote on their second sighting while one-shot misses avoid string comparisons and never pin
+    // transient source strings.
+    private int[]? _probationHashes;
+    private int _probationIndex;
 
-    private readonly record struct CacheKey(string Source, bool StrictParse);
+    private readonly struct CacheKey(string source, int hash, bool strictParse) : IEquatable<CacheKey>
+    {
+        public readonly string Source = source;
+        public readonly int Hash = hash;
+        public readonly bool StrictParse = strictParse;
+
+        public bool Equals(CacheKey other)
+            => Hash == other.Hash
+               && StrictParse == other.StrictParse
+               && string.Equals(Source, other.Source, StringComparison.Ordinal);
+
+        public override bool Equals(object? obj) => obj is CacheKey other && Equals(other);
+
+        public override int GetHashCode() => Hash;
+    }
+
+    private readonly struct SharedKey(string source, int hash, bool strictParse, bool retainsSourceText) : IEquatable<SharedKey>
+    {
+        public readonly string Source = source;
+        public readonly int Hash = hash;
+        public readonly bool StrictParse = strictParse;
+        public readonly bool RetainsSourceText = retainsSourceText;
+
+        public bool Equals(SharedKey other)
+            => Hash == other.Hash
+               && StrictParse == other.StrictParse
+               && RetainsSourceText == other.RetainsSourceText
+               && string.Equals(Source, other.Source, StringComparison.Ordinal);
+
+        public override bool Equals(object? obj) => obj is SharedKey other && Equals(other);
+
+        public override int GetHashCode() => Hash;
+    }
+
+    private static int ComputeSourceHash(string source, bool strictParse)
+    {
+        var hash = StringComparer.Ordinal.GetHashCode(source);
+        if (strictParse)
+        {
+            hash = (hash * 397) ^ 1;
+        }
+        return hash == 0 ? 1 : hash;
+    }
+
+    private static int MixRetainsSourceText(int sourceHash, bool retainsSourceText)
+    {
+        if (!retainsSourceText)
+        {
+            return sourceHash;
+        }
+        var hash = (sourceHash * 397) ^ 2;
+        return hash == 0 ? 1 : hash;
+    }
+
+    /// <summary>
+    /// Engine-neutral, immutable parse and static-analysis artifact shared across engines
+    /// for repeated eval sources (never holds JintScript, environments, or any Engine/Realm reference).
+    /// </summary>
+    private sealed class SharedParsedEval
+    {
+        public required ParserOptions ParserOptions { get; init; }
+        public required ParsingConstraints ParsingConstraints { get; init; }
+        public required Script Script { get; init; }
+        public required HoistingScope HoistingScope { get; init; }
+        public required Key[]? SlotNames { get; init; }
+        public required Binding[]? SlotTemplates { get; init; }
+        public required bool ContainsArguments { get; init; }
+        public required bool ContainsNewTarget { get; init; }
+        public required bool ContainsSuperCall { get; init; }
+        public required bool ContainsSuperProperty { get; init; }
+    }
+
+    private static class SharedEvalCache
+    {
+        private const int MaxEntries = 128;
+        private const long MaxCachedCharacters = 512 * 1024;
+        private const int GlobalProbationCapacity = 64;
+        private const int BloomWords = 8; // 512-bit (1 cache line) 2-hash Bloom filter
+
+        private static readonly Lock _gate = new();
+        private static readonly ConcurrentDictionary<SharedKey, SharedEntry> _entries = new();
+        private static readonly Queue<SharedKey> _evictionQueue = new();
+        private static readonly ulong[] _presentBits = new ulong[BloomWords];
+        private static readonly int[] _probationHashes = new int[GlobalProbationCapacity];
+        private static long _characters;
+
+        private sealed class SharedEntry(SharedParsedEval value)
+        {
+            public readonly SharedParsedEval Value = value;
+            public bool RecentlyUsed;
+        }
+
+        public static bool TryGet(
+            string source,
+            int hash,
+            bool strictParse,
+            bool retainsSourceText,
+            ParserOptions parserOptions,
+            in ParsingConstraints parsingConstraints,
+            out SharedParsedEval? parsed)
+        {
+            // Fast 2-bit Bloom rejection in one L1 cache line so distinct one-shot eval sources
+            // skip ConcurrentDictionary lookup entirely without taking any lock or rehashing.
+            var w1 = (hash >> 6) & (BloomWords - 1);
+            var m1 = 1UL << (hash & 63);
+            if ((Volatile.Read(ref _presentBits[w1]) & m1) != 0)
+            {
+                var w2 = (hash >> 18) & (BloomWords - 1);
+                var m2 = 1UL << ((hash >> 12) & 63);
+                if ((Volatile.Read(ref _presentBits[w2]) & m2) != 0
+                    && _entries.TryGetValue(new SharedKey(source, hash, strictParse, retainsSourceText), out var entry))
+                {
+                    var candidate = entry.Value;
+                    if ((ReferenceEquals(candidate.ParserOptions, parserOptions) || candidate.ParserOptions.Equals(parserOptions))
+                        && candidate.ParsingConstraints.Equals(parsingConstraints))
+                    {
+                        if (!Volatile.Read(ref entry.RecentlyUsed))
+                        {
+                            Volatile.Write(ref entry.RecentlyUsed, true);
+                        }
+
+                        parsed = candidate;
+                        return true;
+                    }
+                }
+            }
+
+            parsed = null;
+            return false;
+        }
+
+        public static bool ObserveProbation(int hash)
+        {
+            // Lock-free direct-mapped hash table reusing the precomputed hash so distinct one-shot
+            // eval sources never rehash, never contend on a global lock, and never pin transient strings.
+            var slot = hash & (GlobalProbationCapacity - 1);
+            if (Volatile.Read(ref _probationHashes[slot]) == hash)
+            {
+                return true;
+            }
+
+            Volatile.Write(ref _probationHashes[slot], hash);
+            return false;
+        }
+
+        public static void Put(in SharedKey key, SharedParsedEval value)
+        {
+            var length = key.Source.Length;
+            if (length > MaxCachedCharacters)
+            {
+                return;
+            }
+
+            lock (_gate)
+            {
+                if (_entries.ContainsKey(key))
+                {
+                    _entries[key] = new SharedEntry(value);
+                    SetBloomBits(key.Hash);
+                    return;
+                }
+
+                var evicted = false;
+                while ((_entries.Count >= MaxEntries || _characters + length > MaxCachedCharacters) && _evictionQueue.Count > 0)
+                {
+                    var candidateKey = _evictionQueue.Dequeue();
+                    if (!_entries.TryGetValue(candidateKey, out var candidateEntry))
+                    {
+                        continue;
+                    }
+
+                    if (Volatile.Read(ref candidateEntry.RecentlyUsed))
+                    {
+                        Volatile.Write(ref candidateEntry.RecentlyUsed, false);
+                        _evictionQueue.Enqueue(candidateKey);
+                        continue;
+                    }
+
+                    if (_entries.TryRemove(candidateKey, out _))
+                    {
+                        _characters -= candidateKey.Source.Length;
+                        evicted = true;
+                    }
+                }
+
+                _entries[key] = new SharedEntry(value);
+                _evictionQueue.Enqueue(key);
+                _characters += length;
+
+                if (evicted)
+                {
+                    RebuildBloomBits();
+                }
+                else
+                {
+                    SetBloomBits(key.Hash);
+                }
+            }
+        }
+
+        private static void SetBloomBits(int hash)
+        {
+            var w1 = (hash >> 6) & (BloomWords - 1);
+            var m1 = 1UL << (hash & 63);
+            Volatile.Write(ref _presentBits[w1], _presentBits[w1] | m1);
+
+            var w2 = (hash >> 18) & (BloomWords - 1);
+            var m2 = 1UL << ((hash >> 12) & 63);
+            Volatile.Write(ref _presentBits[w2], _presentBits[w2] | m2);
+        }
+
+        private static void RebuildBloomBits()
+        {
+            Span<ulong> rebuilt = stackalloc ulong[BloomWords];
+            foreach (var entry in _entries)
+            {
+                var hash = entry.Key.Hash;
+                rebuilt[(hash >> 6) & (BloomWords - 1)] |= 1UL << (hash & 63);
+                rebuilt[(hash >> 18) & (BloomWords - 1)] |= 1UL << ((hash >> 12) & 63);
+            }
+
+            for (var i = 0; i < BloomWords; i++)
+            {
+                Volatile.Write(ref _presentBits[i], rebuilt[i]);
+            }
+        }
+    }
 
     private sealed class CacheEntry
     {
@@ -164,7 +395,8 @@ public sealed class EvalFunction : Function
         parsingConstraints.CheckSourceLength(source.Length);
 
         var cacheable = source.Length <= CacheMaxSourceLength;
-        var cacheKey = new CacheKey(source, strictParse);
+        var sourceHash = cacheable ? ComputeSourceHash(source, strictParse) : 0;
+        var cacheKey = cacheable ? new CacheKey(source, sourceHash, strictParse) : default;
         var entryIsShared = true;
         if (!cacheable
             || _evalCache is null
@@ -172,68 +404,120 @@ public sealed class EvalFunction : Function
             || !(ReferenceEquals(cached.ParserOptions, adjustedParserOptions) || cached.ParserOptions.Equals(adjustedParserOptions))
             || !cached.ParsingConstraints.Equals(parsingConstraints))
         {
-            entryIsShared = false;
+            var retainsSourceText = ReferenceEquals(adjustedParserOptions.OnNode, Engine.DefaultNodeHandler);
+            var sharedEligible = source.Length <= SharedCacheMaxSourceLength
+                && parsingConstraints.MaxNodeCount is null
+                && (adjustedParserOptions.OnNode is null || retainsSourceText);
+            var sharedHash = sharedEligible ? MixRetainsSourceText(sourceHash, retainsSourceText) : 0;
 
-            var parser = _engine.GetParserFor(adjustedParserOptions);
-            var parsedScript = parser.ParseScriptGuarded(_engine.Realm, source, strict: strictParse);
-
-            var analyzer = new EvalScriptAnalyzer();
-            analyzer.Visit(parsedScript);
-
-            // Always collect: EvalDeclarationInstantiation needs the bound names for its
-            // conflict checks on every call, and collecting rides the walk this parse
-            // already pays for — a cached entry then serves them allocation-free.
-            var hoistingScope = HoistingScope.GetProgramLevelDeclarations(parsedScript, collectVarNames: true);
-
-            // The fixed-slot machinery only pays off when it can amortize: a loop in the body
-            // (many accesses within one call) or a promoted source (repeats, so the pooled
-            // environment carries the per-node caches across calls). One-shot loopless evals
-            // skip the layout cost entirely.
-            Key[]? slotNames = null;
-            Binding[]? slotTemplates = null;
-            if (analyzer._containsLoop)
+            if (sharedEligible && SharedEvalCache.TryGet(source, sharedHash, strictParse, retainsSourceText, adjustedParserOptions, in parsingConstraints, out var shared))
             {
-                BuildEvalSlotLayout(hoistingScope, out slotNames, out slotTemplates);
-            }
-
-            cached = new CacheEntry
-            {
-                ParserOptions = adjustedParserOptions,
-                ParsingConstraints = parsingConstraints,
-                Script = parsedScript,
-                JintScript = new JintScript(parsedScript),
-                HoistingScope = hoistingScope,
-                SlotNames = slotNames,
-                SlotTemplates = slotTemplates,
-                ContainsArguments = analyzer._containsArguments,
-                ContainsNewTarget = analyzer._containsNewTarget,
-                ContainsSuperCall = analyzer._containsSuperCall,
-                ContainsSuperProperty = analyzer._containsSuperProperty,
-            };
-
-            if (cacheable)
-            {
-                // Promote into the cache only on the second sighting of the same source.
-                if (cacheKey.Equals(_probationKey))
+                cached = new CacheEntry
                 {
-                    if (!analyzer._containsLoop)
-                    {
-                        BuildEvalSlotLayout(hoistingScope, out slotNames, out slotTemplates);
-                        cached.SlotNames = slotNames;
-                        cached.SlotTemplates = slotTemplates;
-                    }
+                    ParserOptions = shared!.ParserOptions,
+                    ParsingConstraints = shared.ParsingConstraints,
+                    Script = shared.Script,
+                    JintScript = new JintScript(shared.Script),
+                    HoistingScope = shared.HoistingScope,
+                    SlotNames = shared.SlotNames,
+                    SlotTemplates = shared.SlotTemplates,
+                    ContainsArguments = shared.ContainsArguments,
+                    ContainsNewTarget = shared.ContainsNewTarget,
+                    ContainsSuperCall = shared.ContainsSuperCall,
+                    ContainsSuperProperty = shared.ContainsSuperProperty,
+                };
 
-                    var cache = _evalCache ??= new Dictionary<CacheKey, CacheEntry>();
-                    if (cache.Count >= CacheCapacity)
-                    {
-                        cache.Clear();
-                    }
-                    cache[cacheKey] = cached;
-                    entryIsShared = true;
+                var cache = _evalCache ??= new Dictionary<CacheKey, CacheEntry>();
+                if (cache.Count >= CacheCapacity)
+                {
+                    cache.Clear();
                 }
-                else
+                cache[cacheKey] = cached;
+                entryIsShared = true;
+            }
+            else
+            {
+                entryIsShared = false;
+
+                var parser = _engine.GetParserFor(adjustedParserOptions);
+                var parsedScript = parser.ParseScriptGuarded(_engine.Realm, source, strict: strictParse);
+
+                var analyzer = new EvalScriptAnalyzer();
+                analyzer.Visit(parsedScript);
+
+                // Always collect: EvalDeclarationInstantiation needs the bound names for its
+                // conflict checks on every call, and collecting rides the walk this parse
+                // already pays for — a cached entry then serves them allocation-free.
+                var hoistingScope = HoistingScope.GetProgramLevelDeclarations(parsedScript, collectVarNames: true);
+
+                // The fixed-slot machinery only pays off when it can amortize: a loop in the body
+                // (many accesses within one call) or a promoted source (repeats, so the pooled
+                // environment carries the per-node caches across calls). One-shot loopless evals
+                // skip the layout cost entirely.
+                Key[]? slotNames = null;
+                Binding[]? slotTemplates = null;
+                if (analyzer._containsLoop)
                 {
-                    _probationKey = cacheKey;
+                    BuildEvalSlotLayout(hoistingScope, out slotNames, out slotTemplates);
+                }
+
+                cached = new CacheEntry
+                {
+                    ParserOptions = adjustedParserOptions,
+                    ParsingConstraints = parsingConstraints,
+                    Script = parsedScript,
+                    JintScript = new JintScript(parsedScript),
+                    HoistingScope = hoistingScope,
+                    SlotNames = slotNames,
+                    SlotTemplates = slotTemplates,
+                    ContainsArguments = analyzer._containsArguments,
+                    ContainsNewTarget = analyzer._containsNewTarget,
+                    ContainsSuperCall = analyzer._containsSuperCall,
+                    ContainsSuperProperty = analyzer._containsSuperProperty,
+                };
+
+                if (cacheable)
+                {
+                    // Promote into the cache on the second sighting of the same source (either within
+                    // this engine's hash ring or across engines in the shared probation table), reusing
+                    // the hash computed above.
+                    var promote = ObserveLocalProbation(sourceHash)
+                        || (sharedEligible && SharedEvalCache.ObserveProbation(sharedHash));
+                    if (promote)
+                    {
+                        if (!analyzer._containsLoop)
+                        {
+                            BuildEvalSlotLayout(hoistingScope, out slotNames, out slotTemplates);
+                            cached.SlotNames = slotNames;
+                            cached.SlotTemplates = slotTemplates;
+                        }
+
+                        var cache = _evalCache ??= new Dictionary<CacheKey, CacheEntry>();
+                        if (cache.Count >= CacheCapacity)
+                        {
+                            cache.Clear();
+                        }
+                        cache[cacheKey] = cached;
+                        entryIsShared = true;
+
+                        if (sharedEligible)
+                        {
+                            var sharedKey = new SharedKey(source, sharedHash, strictParse, retainsSourceText);
+                            SharedEvalCache.Put(in sharedKey, new SharedParsedEval
+                            {
+                                ParserOptions = adjustedParserOptions,
+                                ParsingConstraints = parsingConstraints,
+                                Script = parsedScript,
+                                HoistingScope = hoistingScope,
+                                SlotNames = slotNames,
+                                SlotTemplates = slotTemplates,
+                                ContainsArguments = analyzer._containsArguments,
+                                ContainsNewTarget = analyzer._containsNewTarget,
+                                ContainsSuperCall = analyzer._containsSuperCall,
+                                ContainsSuperProperty = analyzer._containsSuperProperty,
+                            });
+                        }
+                    }
                 }
             }
         }
@@ -526,6 +810,29 @@ public sealed class EvalFunction : Function
     private static void ResetSlots(Binding[] slots, Binding[] templates)
     {
         templates.AsSpan().CopyTo(slots);
+    }
+
+    private bool ObserveLocalProbation(int hash)
+    {
+        var hashes = _probationHashes;
+        if (hashes is not null)
+        {
+            for (var i = 0; i < hashes.Length; i++)
+            {
+                if (hashes[i] == hash)
+                {
+                    return true;
+                }
+            }
+        }
+        else
+        {
+            hashes = _probationHashes = new int[ProbationCapacity];
+        }
+
+        hashes[_probationIndex] = hash;
+        _probationIndex = (_probationIndex + 1) & (ProbationCapacity - 1);
+        return false;
     }
 
     /// <summary>

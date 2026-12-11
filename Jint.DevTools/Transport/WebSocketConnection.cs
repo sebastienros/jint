@@ -47,6 +47,7 @@ internal sealed class WebSocketConnection : IDevToolsConnection, IAsyncDisposabl
     {
         SingleReader = true,
         SingleWriter = false,
+        AllowSynchronousContinuations = false,
     });
 
     private int _closed;

@@ -31,7 +31,31 @@ namespace Jint.Browser.Events;
 /// </remarks>
 internal sealed class BrowserEventRealm
 {
-    private static readonly ConditionalWeakTable<Realm, BrowserEventRealm> _realms = new();
+    private readonly record struct LazyGlobalEntry(Key Key, JsString Name, Func<BrowserEventRealm, JsValue> Factory);
+    private static readonly LazyGlobalEntry[] _lazyGlobals = BuildLazyGlobals();
+
+    private static LazyGlobalEntry[] BuildLazyGlobals()
+    {
+        var entries = new LazyGlobalEntry[BrowserEventInterfaces.All.Length + BrowserHostInterfaces.All.Length];
+        var index = 0;
+        foreach (var definition in BrowserEventInterfaces.All)
+        {
+            var captured = definition;
+            entries[index++] = new LazyGlobalEntry(
+                definition.Name,
+                WebApiRegistration.NameOf(definition.Name),
+                r => r.InterfaceObjectOf(captured));
+        }
+        foreach (var host in BrowserHostInterfaces.All)
+        {
+            var captured = host;
+            entries[index++] = new LazyGlobalEntry(
+                host.Name,
+                WebApiRegistration.NameOf(host.Name),
+                r => r.InterfaceObjectOf(captured));
+        }
+        return entries;
+    }
 
     private readonly ObjectInstance?[] _prototypes;
     private readonly BrowserEventInterfaceObject?[] _interfaceObjects;
@@ -64,23 +88,22 @@ internal sealed class BrowserEventRealm
     /// element, or <see langword="null"/> when focus rests on the body (or on nothing, before a document
     /// exists).
     /// </summary>
-    private static readonly ConditionalWeakTable<Document, WeakReference<BrowserEventRealm>> FocusStores = new();
     private Element? _focusedElement;
     private Document? _focusDocument;
+    private WeakReference<BrowserEventRealm>? _selfRef;
     internal Element? FocusedElement
     {
         get => _focusedElement;
         set
         {
             if (!ReferenceEquals(_focusedElement, value)) SpacePressTarget = null;
-            if (_focusDocument is { } previous && FocusStores.TryGetValue(previous, out var slot)
-                && slot.TryGetTarget(out var store) && ReferenceEquals(store, this)) FocusStores.Remove(previous);
+            if (_focusDocument is { } previous && previous._browserFocusStore is WeakReference<BrowserEventRealm> slot
+                && slot.TryGetTarget(out var store) && ReferenceEquals(store, this)) previous._browserFocusStore = null;
             _focusedElement = value;
             _focusDocument = value?.OwnerDocument;
             if (_focusDocument is { } document)
             {
-                FocusStores.Remove(document);
-                FocusStores.Add(document, new WeakReference<BrowserEventRealm>(this));
+                document._browserFocusStore = _selfRef ??= new WeakReference<BrowserEventRealm>(this);
             }
         }
     }
@@ -88,7 +111,7 @@ internal sealed class BrowserEventRealm
     // Native accessibility reads the actual interaction store without creating or touching an Engine.
     // The association is weak and adoption does not silently transfer focus to another document.
     internal static Element? FocusedElementOf(Document? document)
-        => document is not null && FocusStores.TryGetValue(document, out var slot) && slot.TryGetTarget(out var store)
+        => document is not null && document._browserFocusStore is WeakReference<BrowserEventRealm> slot && slot.TryGetTarget(out var store)
             && store._focusedElement is { } focused && ReferenceEquals(focused.OwnerDocument, document) ? focused : null;
 
     /// <summary>
@@ -97,6 +120,8 @@ internal sealed class BrowserEventRealm
     /// document and nothing else on screen to take focus from it.
     /// </summary>
     internal bool DocumentHasFocus { get; set; } = true;
+
+    internal long FocusUpdateRevision;
 
     internal bool ActivationIsUserInitiated { get; set; }
 
@@ -228,12 +253,26 @@ internal sealed class BrowserEventRealm
     internal void Record(PendingActivation activation) => (_pending ??= []).Add(activation);
 
     /// <summary>The events-bridge state of <paramref name="engine"/>, created on first use.</summary>
-    internal static BrowserEventRealm Of(Engine engine) => Of(engine, engine._mainRealm);
+    internal static BrowserEventRealm Of(Engine engine)
+    {
+        var realm = engine._mainRealm;
+        if (realm._browserEventRealm is BrowserEventRealm existing)
+        {
+            return existing;
+        }
+        return Of(engine, realm);
+    }
 
     internal static BrowserEventRealm Of(Engine engine, Realm realm)
     {
         Dom.DomRealm.Validate(engine, realm);
-        return _realms.GetValue(realm, r => new BrowserEventRealm(engine, r));
+        if (realm._browserEventRealm is BrowserEventRealm existing)
+        {
+            return existing;
+        }
+        existing = new BrowserEventRealm(engine, realm);
+        realm._browserEventRealm = existing;
+        return existing;
     }
 
     /// <summary>
@@ -273,30 +312,16 @@ internal sealed class BrowserEventRealm
 
         var realm = Of(engine, owningRealm);
 
-        foreach (var definition in BrowserEventInterfaces.All)
+        foreach (var entry in _lazyGlobals)
         {
-            if (global.HasOwnProperty(WebApiRegistration.NameOf(definition.Name)))
+            if (global.HasOwnProperty(entry.Name))
             {
                 continue;
             }
 
-            var captured = definition;
             global.SetProperty(
-                definition.Name,
-                new LazyPropertyDescriptor<BrowserEventRealm>(realm, r => r.InterfaceObjectOf(captured), PropertyFlag.NonEnumerable));
-        }
-
-        foreach (var host in BrowserHostInterfaces.All)
-        {
-            if (global.HasOwnProperty(WebApiRegistration.NameOf(host.Name)))
-            {
-                continue;
-            }
-
-            var captured = host;
-            global.SetProperty(
-                host.Name,
-                new LazyPropertyDescriptor<BrowserEventRealm>(realm, r => r.InterfaceObjectOf(captured), PropertyFlag.NonEnumerable));
+                entry.Key,
+                new LazyPropertyDescriptor<BrowserEventRealm>(realm, entry.Factory, PropertyFlag.NonEnumerable));
         }
     }
 

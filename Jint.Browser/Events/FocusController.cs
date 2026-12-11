@@ -21,7 +21,6 @@ namespace Jint.Browser.Events;
 /// </remarks>
 internal static class FocusController
 {
-    private static readonly ConditionalWeakTable<BrowserEventRealm, FocusUpdateState> Updates = new();
 
     /// <summary>
     /// https://html.spec.whatwg.org/multipage/interaction.html#dom-document-activeelement — the focused
@@ -146,9 +145,9 @@ internal static class FocusController
     /// was given focus or already had it — whatever a listener then did with focus; <see langword="false"/>
     /// when the element is not a focusable area of a page document and nothing happened.
     /// </returns>
-    internal static bool Focus(DomRealm dom, Element element, FocusOrigin origin = FocusOrigin.Script, bool? focusVisible = null)
+    internal static bool Focus(DomRealm dom, Element element, FocusOrigin origin = FocusOrigin.Script, bool? focusVisible = null, bool alreadyVerifiedRendered = false)
     {
-        if (!CanFocus(dom, element))
+        if (!CanFocus(dom, element, alreadyVerifiedRendered))
         {
             return false;
         }
@@ -173,7 +172,7 @@ internal static class FocusController
 
         IndicateFocus(realm, previous is not null, origin, focusVisible);
         realm.FocusedElement = element;
-        RunFocusUpdateSteps(dom, previous, element, ++Updates.GetOrCreateValue(realm).Revision);
+        RunFocusUpdateSteps(dom, previous, element, ++realm.FocusUpdateRevision);
         return true;
     }
 
@@ -275,9 +274,9 @@ internal static class FocusController
     /// The focusing steps' own guard. A caller that has to answer whether it focused something reads
     /// <see cref="Focus"/>'s result instead of asking this first and paying for the question twice.
     /// </remarks>
-    private static bool CanFocus(DomRealm dom, Element element)
+    private static bool CanFocus(DomRealm dom, Element element, bool alreadyVerifiedRendered = false)
         => IsInAPageDocument(dom, element) && element.OwnerDocument is { } document
-            && IsConnectedTo(element, document) && IsFocusable(dom, element);
+            && IsConnectedTo(element, document) && IsFocusableCore(dom, element, null, null, null, alreadyVerifiedRendered);
 
     /// <summary>
     /// https://html.spec.whatwg.org/multipage/interaction.html#dom-blur — the unfocusing steps. HTML notes
@@ -299,7 +298,7 @@ internal static class FocusController
         }
 
         realm.FocusedElement = null;
-        RunFocusUpdateSteps(dom, element, next: null, ++Updates.GetOrCreateValue(realm).Revision);
+        RunFocusUpdateSteps(dom, element, next: null, ++realm.FocusUpdateRevision);
     }
 
     /// <summary>
@@ -314,20 +313,20 @@ internal static class FocusController
     /// </summary>
     private static void RunFocusUpdateSteps(DomRealm dom, Element? previous, Element? next, long revision)
     {
-        var state = Updates.GetOrCreateValue(BrowserEventRealm.Of(dom.Engine));
+        var realm = BrowserEventRealm.Of(dom.Engine);
         if (previous is not null)
         {
             // HTML step 3's first clause: a control whose value the user changed since it was focused fires
             // `change` on the way out. TextEditing records the value at focus time; nothing recorded means
             // nothing was edited.
             TextEditing.FireChangeIfEdited(dom, previous);
-            if (state.Revision != revision) return;
+            if (realm.FocusUpdateRevision != revision) return;
 
             var losing = dom.WrapNode(previous);
             Fire(dom, losing, "blur", bubbles: false, related: next);
-            if (state.Revision != revision) return;
+            if (realm.FocusUpdateRevision != revision) return;
             Fire(dom, losing, "focusout", bubbles: true, related: next);
-            if (state.Revision != revision) return;
+            if (realm.FocusUpdateRevision != revision) return;
         }
 
         if (next is not null)
@@ -336,7 +335,7 @@ internal static class FocusController
 
             var gaining = dom.WrapNode(next);
             Fire(dom, gaining, "focus", bubbles: false, related: previous);
-            if (state.Revision != revision) return;
+            if (realm.FocusUpdateRevision != revision) return;
             Fire(dom, gaining, "focusin", bubbles: true, related: previous);
         }
     }
@@ -383,13 +382,14 @@ internal static class FocusController
         return focusable;
     }
 
-    private static bool IsFocusableCore(DomRealm dom, Element element, DomReadWork? work, RenderingQuery? rendering, InertQuery? inert)
+    private static bool IsFocusableCore(DomRealm dom, Element element, DomReadWork? work, RenderingQuery? rendering, InertQuery? inert, bool alreadyVerifiedRendered = false)
     {
         if (EventDom.Disabled(dom, element) || Attribute(element, "inert", work) is not null) return false;
         if (TabIndexAttribute(element, work) is null && !IsInherentlyFocusable(element, work)) return false;
-        if ((inert ?? new InertQuery(work)).IsInert(element)) return false;
+        if (alreadyVerifiedRendered) return true;
+        if (inert is not null ? inert.IsInert(element) : IsInInertSubtree(element, work)) return false;
         // The cascade is asked last, and only for an element every cheaper test already admitted.
-        return (rendering ?? new RenderingQuery(dom, work, scope: null)).IsRendered(element);
+        return rendering is not null ? rendering.IsRendered(element) : IsBeingRenderedCore(dom, element, work);
     }
 
     /// <summary>
@@ -397,7 +397,25 @@ internal static class FocusController
     /// <paramref name="element"/> is inert because it or a flat-tree ancestor carries the attribute, or
     /// because the <c>&lt;iframe&gt;</c> holding its document is inert.
     /// </summary>
-    internal static bool IsInInertSubtree(Element element) => new InertQuery(work: null).IsInert(element);
+    internal static bool IsInInertSubtree(Element element) => IsInInertSubtree(element, work: null);
+
+    private static bool IsInInertSubtree(Node node, DomReadWork? work)
+    {
+        for (Node? current = node; current is not null;)
+        {
+            work?.Step();
+            if (current is Element element && Attribute(element, "inert", work) is not null)
+            {
+                return true;
+            }
+
+            current = current is Document document
+                ? DomBrowsingContext.Of(document)?.FrameElement
+                : FlatParent(current);
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// The inert half of a focus question, remembered per node the way <see cref="RenderingQuery"/>
@@ -475,7 +493,113 @@ internal static class FocusController
     /// or off-screen, and neither matters to focus.
     /// </para>
     /// </remarks>
-    internal static bool IsBeingRendered(DomRealm dom, Element element) => new RenderingQuery(dom, work: null, scope: null).IsRendered(element);
+    internal static bool IsBeingRendered(DomRealm dom, Element element) => IsBeingRenderedCore(dom, element, work: null);
+
+    private static bool IsBeingRenderedCore(DomRealm dom, Element element, DomReadWork? work)
+    {
+        if (element.OwnerDocument is not { } document)
+        {
+            return false;
+        }
+
+        if (work is not null) work.Step();
+        else dom.CancellationToken.ThrowIfCancellationRequested();
+
+        if (FlatLayout.IsMetadata(element))
+        {
+            return false;
+        }
+
+        var hidden = Attribute(element, "hidden", work);
+        if (hidden is not null && string.Equals(hidden.Trim(), "until-found", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var traversal = CssCascade.Traversal.Current(document);
+        var computed = traversal.Of(element);
+        var display = CssCascade.ValueOf(computed, "display");
+        var visibility = CssCascade.ValueOf(computed, "visibility");
+        if (display is null || visibility is null)
+        {
+            // Cascade unavailable for this element; fall back to full RenderingQuery inline path.
+            return new RenderingQuery(dom, work, scope: null).IsRendered(element);
+        }
+
+        var isHtml = element.NamespaceUri == Namespaces.Html;
+        if (string.Equals(display, "none", StringComparison.OrdinalIgnoreCase)
+            && !(isHtml && element.LocalName == "area"))
+        {
+            return false;
+        }
+
+        if (string.Equals(display, "contents", StringComparison.OrdinalIgnoreCase) && isHtml
+            && IsNonDelegatingContentsElement(element.LocalName))
+        {
+            return false;
+        }
+
+        if (string.Equals(visibility, "hidden", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(visibility, "collapse", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        // Computed visibility is already inherited onto `element`, so ancestors only need `display` + `hidden=until-found`.
+        for (var node = FlatParent(element); ;)
+        {
+            if (node is null)
+            {
+                return false;
+            }
+
+            if (node is Document owner)
+            {
+                return ReferenceEquals(owner, document);
+            }
+
+            if (work is not null) work.Step();
+            else dom.CancellationToken.ThrowIfCancellationRequested();
+
+            if (node is Element ancestor)
+            {
+                if (FlatLayout.IsMetadata(ancestor))
+                {
+                    return false;
+                }
+
+                var ancestorHidden = Attribute(ancestor, "hidden", work);
+                if (ancestorHidden is not null && string.Equals(ancestorHidden.Trim(), "until-found", StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
+                var ancestorDisplay = CssCascade.ValueOf(traversal.Of(ancestor), "display");
+                if (ancestorDisplay is null)
+                {
+                    return new RenderingQuery(dom, work, scope: null).IsRendered(element);
+                }
+
+                if (string.Equals(ancestorDisplay, "none", StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
+                if (string.Equals(ancestorDisplay, "contents", StringComparison.OrdinalIgnoreCase)
+                    && ancestor.NamespaceUri == Namespaces.Html
+                    && IsNonDelegatingContentsElement(ancestor.LocalName))
+                {
+                    return false;
+                }
+            }
+
+            node = FlatParent(node);
+        }
+    }
+
+    private static bool IsNonDelegatingContentsElement(string localName)
+        => localName is "input" or "textarea" or "select" or "iframe" or "img" or "video" or "audio"
+            or "canvas" or "embed" or "object" or "meter" or "progress" or "br" or "wbr" or "frame" or "frameset";
 
     /// <summary>
     /// One cascade read shared by every candidate of a single focus question: the document's traversal is
@@ -592,7 +716,17 @@ internal static class FocusController
                 return false;
             }
 
-            var (display, specified) = _visibility.Style(element, _traversal);
+            string? display;
+            string? specified;
+            if (!self && _traversal is not null && _visibility.CascadeAvailable)
+            {
+                display = _visibility.DisplayOnly(element, _traversal);
+                specified = null;
+            }
+            else
+            {
+                (display, specified) = _visibility.Style(element, _traversal);
+            }
             // The UA sheet's [hidden] rule says display: none; only an inline-only read cannot see it.
             if (hidden is not null && !(_traversal is not null && _visibility.CascadeAvailable))
             {
@@ -607,8 +741,7 @@ internal static class FocusController
             }
 
             if (string.Equals(display, "contents", StringComparison.OrdinalIgnoreCase) && isHtml
-                && element.LocalName is "input" or "textarea" or "select" or "iframe" or "img" or "video" or "audio"
-                    or "canvas" or "embed" or "object" or "meter" or "progress" or "br" or "wbr" or "frame" or "frameset")
+                && IsNonDelegatingContentsElement(element.LocalName))
             {
                 return false;
             }
@@ -866,11 +999,6 @@ internal static class FocusController
             if (ReferenceEquals(current, document)) return target;
         }
         return null;
-    }
-
-    private sealed class FocusUpdateState
-    {
-        internal long Revision;
     }
 
     private static bool IsConnectedTo(Element element, Document document, DomReadWork? work = null)
