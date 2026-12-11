@@ -1,7 +1,10 @@
 ﻿using System.Globalization;
+using System.Numerics;
 using System.Text;
+using Jint.Native.Date;
 using Jint.Native.Object;
 using Jint.Native.Temporal;
+using Jint.Runtime;
 
 namespace Jint.Native.Intl;
 
@@ -231,62 +234,45 @@ internal sealed class JsDateTimeFormat : ObjectInstance
         return result;
     }
 
-    private static DateTime ConvertToTimeZone(DateTime dateTime, string timeZoneId)
+    /// <summary>
+    /// The wall-clock time of an instant in a named or offset time zone, from the UTC offset the engine's time zone
+    /// provider gives that zone there: the resolution <c>Temporal</c> uses, IANA names on .NET Framework included.
+    /// </summary>
+    private DateTime ConvertToTimeZone(DateTime dateTime, string timeZoneId)
     {
-        if (string.Equals(timeZoneId, "UTC", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(timeZoneId, "+00:00", StringComparison.Ordinal))
+        if (dateTime.Kind == DateTimeKind.Local)
         {
-            // Convert to UTC
-            if (dateTime.Kind == DateTimeKind.Local)
-            {
-                return dateTime.ToUniversalTime();
-            }
-            return DateTime.SpecifyKind(dateTime, DateTimeKind.Utc);
+            dateTime = dateTime.ToUniversalTime();
         }
 
-        // Check for offset timezone format like "+03:00", "-07:30"
-        var offset = TryParseOffset(timeZoneId);
-        if (offset.HasValue)
-        {
-            // Convert to UTC first
-            if (dateTime.Kind == DateTimeKind.Local)
-            {
-                dateTime = dateTime.ToUniversalTime();
-            }
-            dateTime = DateTime.SpecifyKind(dateTime, DateTimeKind.Utc);
-
-            // Apply the offset, saturating rather than throwing. The last instant DateTime can hold has no
-            // DateTime to land on once a positive offset is added, and Add answers that with an
-            // ArgumentOutOfRangeException — a CLR exception, which leaves engine.Evaluate without ever
-            // reaching a script try/catch. TimeZoneInfo.ConvertTimeFromUtc, the named-zone branch below,
-            // clamps at MinValue/MaxValue in exactly this situation, so the two branches now agree.
-            var shiftedTicks = dateTime.Ticks + offset.Value.Ticks;
-            if (shiftedTicks < DateTime.MinValue.Ticks)
-            {
-                shiftedTicks = DateTime.MinValue.Ticks;
-            }
-            else if (shiftedTicks > DateTime.MaxValue.Ticks)
-            {
-                shiftedTicks = DateTime.MaxValue.Ticks;
-            }
-
-            return new DateTime(shiftedTicks, DateTimeKind.Utc);
-        }
-
+        var epochNanoseconds = (BigInteger) (dateTime.Ticks - DateConstructor.Epoch.Ticks) * 100;
+        long offsetNanoseconds;
         try
         {
-            var timeZone = Data.TimeZoneData.FindSystemTimeZone(timeZoneId);
-            if (dateTime.Kind == DateTimeKind.Local)
-            {
-                dateTime = dateTime.ToUniversalTime();
-            }
-            return TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(dateTime, DateTimeKind.Utc), timeZone);
+            offsetNanoseconds = _engine.Options.Temporal.TimeZoneProvider.GetOffsetNanosecondsFor(timeZoneId, epochNanoseconds);
         }
-        catch
+        catch (ArgumentException)
         {
-            // If timezone lookup fails, return as-is
-            return dateTime;
+            // The constructor accepts only a zone the provider resolves, so this is a provider that changed its mind;
+            // a RangeError a script can catch, never the UTC wall clock passed off as this zone's.
+            Throw.RangeError(_engine.Realm, $"Invalid time zone: {timeZoneId}");
+            return default;
         }
+
+        // Apply the offset, saturating rather than throwing: the last instant DateTime can hold has no DateTime to
+        // land on once a positive offset is added, and Add answers that with an ArgumentOutOfRangeException - a CLR
+        // exception, which leaves engine.Evaluate without ever reaching a script try/catch.
+        var shiftedTicks = dateTime.Ticks + offsetNanoseconds / 100;
+        if (shiftedTicks < DateTime.MinValue.Ticks)
+        {
+            shiftedTicks = DateTime.MinValue.Ticks;
+        }
+        else if (shiftedTicks > DateTime.MaxValue.Ticks)
+        {
+            shiftedTicks = DateTime.MaxValue.Ticks;
+        }
+
+        return new DateTime(shiftedTicks, DateTimeKind.Unspecified);
     }
 
     /// <summary>
@@ -1704,7 +1690,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
 
             // Try CLDR metazone data first (provides locale-correct names)
             var isDst = false;
-            Data.TimeZoneData.TryFindSystemTimeZone(TimeZone, out var timeZoneInfo);
+            DefaultTimeZoneProvider.TryFindTimeZone(TimeZone, out var timeZoneInfo);
             if (timeZoneInfo is not null)
             {
                 try

@@ -29,9 +29,7 @@ public class IntlDateTimeFormatEngineTimeZoneTests
         var engine = TokyoEngine();
 
         var engineZone = engine.Evaluate($"new Intl.DateTimeFormat('en-US', {Options}).{call}").AsString();
-        // '+09:00' rather than 'Asia/Tokyo': it is Tokyo's offset at every instant used here, and it needs no zone lookup,
-        // which on .NET Framework does not know IANA names.
-        var tokyo = engine.Evaluate($"new Intl.DateTimeFormat('en-US', {{ ...{Options}, timeZone: '+09:00' }}).{call}").AsString();
+        var tokyo = engine.Evaluate($"new Intl.DateTimeFormat('en-US', {{ ...{Options}, timeZone: 'Asia/Tokyo' }}).{call}").AsString();
 
         engineZone.Should().Be(tokyo);
     }
