@@ -9794,6 +9794,29 @@ longer lists zones `Intl.DateTimeFormat` and `Temporal` refuse there (§4.275). 
 its zones: one that follows tzdata's merges, as NodaTime's does, names `Africa/Accra` by `Africa/Abidjan`, and the list
 then holds only the latter. A host that relied on the old list installs a CLDR provider of its own.
 
+### 4.277 `Intl.DateTimeFormat` names a zone's standard or summer time by the instant it formats
+
+A `timeZoneName` chose between a zone's standard and daylight name by asking .NET about the local time it was writing as
+if it were a UTC time, so for hours on either side of a change of clocks the name was the other one. A host's time zone
+provider (§4.275), whose offset the time is written in, was not asked at all:
+
+```js
+new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Helsinki", hour: "numeric", minute: "numeric", hourCycle: "h23", timeZoneName: "long" })
+  .format(Date.UTC(2024, 2, 31, 0, 30));
+// 4.x / earlier 5.0: "02:30 Eastern European Summer Time"      5.x: "02:30 Eastern European Standard Time"
+```
+
+The name is now chosen by the instant formatted, as [ToLocalTime](https://tc39.es/ecma402/#sec-tolocaltime)'s
+`[[InDST]]` is, for a `timeZone` and for the engine's own zone (§4.274) alike, the hour a change of clocks repeats
+included. Where the provider's offset at that instant is the one the zone's .NET rules give - always with the default
+provider, and with a provider derived from it that changes no offset - those rules decide. Otherwise the provider's own
+offsets and transitions do: an instant is summer time when its offset exceeds the offsets on both sides of the
+transitions around it and those are under a year apart.
+
+**What could break:** output recorded with the old name for an instant near a change of clocks. With a host's provider
+that writes other offsets than the machine's, the name follows the provider's, and a summer time lasting a year or more
+is named as standard time.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so

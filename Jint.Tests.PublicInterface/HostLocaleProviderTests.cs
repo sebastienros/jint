@@ -143,6 +143,29 @@ public class HostLocaleProviderTests
     }
 
     [Test]
+    public void IntlDateTimeFormatNamesAZoneByTheTimeZoneProvidersRules()
+    {
+        var engine = new Engine(options => options.Temporal.TimeZoneProvider = new HelsinkiWithoutSummerTime());
+
+        // The machine's rules put Helsinki on summer time in July; the provider's, whose offset the time is written in, do not.
+        engine.Evaluate("new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Helsinki', hour: 'numeric', minute: 'numeric', hourCycle: 'h23', timeZoneName: 'long' }).format(Date.UTC(2024, 6, 15, 12))")
+            .AsString().Should().Be("14:00 Eastern European Standard Time");
+    }
+
+    // A provider that overrides something else writes the zone's .NET offsets, so .NET's rules name them - summer time
+    // and the hour New York's clocks repeat on 3 November 2024 included.
+    [TestCase("Europe/Helsinki", "Date.UTC(2024, 6, 15, 12)", "15:00 Eastern European Summer Time")]
+    [TestCase("America/New_York", "Date.UTC(2024, 10, 3, 5, 30)", "01:30 Eastern Daylight Time")]
+    [TestCase("America/New_York", "Date.UTC(2024, 10, 3, 6, 30)", "01:30 Eastern Standard Time")]
+    public void IntlDateTimeFormatNamesAZoneByItsRulesUnderAProviderThatOverridesSomethingElse(string timeZone, string instant, string expected)
+    {
+        var engine = new Engine(options => options.Temporal.TimeZoneProvider = new FixedDefaultZone());
+
+        engine.Evaluate($"new Intl.DateTimeFormat('en-US', {{ timeZone: '{timeZone}', hour: 'numeric', minute: 'numeric', hourCycle: 'h23', timeZoneName: 'long' }}).format({instant})")
+            .AsString().Should().Be(expected);
+    }
+
+    [Test]
     public void OverridingOneCalendarLeavesTheOtherTenInherited()
     {
         var engine = new Engine(options => options.Temporal.CalendarProvider = new ShiftedHebrewEra());
@@ -661,6 +684,13 @@ file sealed class TokyoAnHourAhead : DefaultTimeZoneProvider
 {
     public override long GetOffsetNanosecondsFor(string timeZoneId, BigInteger epochNanoseconds)
         => timeZoneId == "Asia/Tokyo" ? 10L * 3_600_000_000_000L : base.GetOffsetNanosecondsFor(timeZoneId, epochNanoseconds);
+}
+
+/// <summary>One time zone datum — Helsinki's offset, two hours all year as if Finland had stopped changing its clocks; the other eight members are inherited.</summary>
+file sealed class HelsinkiWithoutSummerTime : DefaultTimeZoneProvider
+{
+    public override long GetOffsetNanosecondsFor(string timeZoneId, BigInteger epochNanoseconds)
+        => timeZoneId == "Europe/Helsinki" ? 2L * 3_600_000_000_000L : base.GetOffsetNanosecondsFor(timeZoneId, epochNanoseconds);
 }
 
 /// <summary>One time zone datum — which zones are valid, all but Riga; the other eight members are inherited.</summary>
