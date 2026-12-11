@@ -640,7 +640,7 @@ public sealed partial class Page
             var loaderId = NextLoaderId();
             _observer?.NavigationStarted(url, loaderId);
 
-            if (_load is not null)
+            if (_load is not null || _loop.HasEngine)
             {
                 // beforeunload fires and is never honoured: a host replacing the content means it, and there
                 // is no NavigationOptions here to say otherwise.

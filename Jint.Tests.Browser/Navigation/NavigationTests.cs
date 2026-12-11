@@ -358,12 +358,18 @@ public sealed class NavigationTests
     public async Task BeforeUnloadCancelsImmediatelyAfterCommitPhaseNavigation()
     {
         await using var fixture = await LoopbackPage.CreateAsync(server => server
-            .MapHtml("/one.html", "<title>one</title><script>addEventListener('beforeunload', function (e) { e.preventDefault(); })</script>")
+            .MapHtml("/one.html", """
+                <title>one</title>
+                <script>
+                  addEventListener('beforeunload', function (e) { e.preventDefault(); });
+                  addEventListener('DOMContentLoaded', function () { var t = Date.now(); while (Date.now() - t < 300) {} });
+                </script>
+                """)
             .MapHtml("/two.html", "<title>two</title>"));
 
-        // Even when the first navigation returns at WaitUntilState.Commit (before LoadInto finishes
-        // publishing _load on the loop), an immediate second navigation must still serialize behind
-        // that commit and observe the registered beforeunload listener.
+        // Even when the first navigation returns at WaitUntilState.Commit while LoadInto is still busy
+        // running DOMContentLoaded (so _load has not yet been published on the loop), an immediate second
+        // navigation must serialize behind that commit and observe the registered beforeunload listener.
         await fixture.Page.NavigateAsync(fixture.Url("/one.html"), new NavigationOptions { WaitUntil = WaitUntilState.Commit });
 
         var act = async () => await fixture.Page.NavigateAsync(
@@ -372,6 +378,28 @@ public sealed class NavigationTests
 
         await act.Should().ThrowAsync<NavigationFailedException>();
         (await fixture.Page.TitleAsync()).Should().Be("one");
+    }
+
+    [Test]
+    public async Task SetContentFiresBeforeUnloadImmediatelyAfterCommitPhaseNavigation()
+    {
+        await using var fixture = await LoopbackPage.CreateAsync(server => server
+            .MapHtml("/one.html", """
+                <title>one</title>
+                <script>
+                  addEventListener('beforeunload', function () { console.log('beforeunload-fired'); });
+                  addEventListener('DOMContentLoaded', function () { var t = Date.now(); while (Date.now() - t < 300) {} });
+                </script>
+                """));
+
+        await fixture.Page.NavigateAsync(fixture.Url("/one.html"), new NavigationOptions { WaitUntil = WaitUntilState.Commit });
+
+        // Non-about: baseUrl skips CreationFactsOf, so SetContentCoreAsync must still check _loop.HasEngine
+        // to serialize FireBeforeUnload behind the finishing commit rather than observing a transient null _load.
+        await fixture.Page.SetContentAsync("<title>replaced</title>", baseUrl: "https://example.test/");
+
+        fixture.Page.ConsoleMessages.Should().Contain("beforeunload-fired");
+        (await fixture.Page.TitleAsync()).Should().Be("replaced");
     }
 
     [Test]

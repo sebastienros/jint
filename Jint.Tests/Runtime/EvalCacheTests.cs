@@ -184,14 +184,52 @@ public sealed class EvalCacheTests
     public void LargeEvalSourcesAboveSharedThresholdStillEvaluateAndCacheLocally()
     {
         // >8 KiB (above SharedCacheMaxSourceLength) and <=32 KiB (within local CacheMaxSourceLength).
+        var tag = Guid.NewGuid().ToString("N");
         var padding = new string(' ', 9 * 1024);
-        var source = $"\"use strict\";{padding}var x = 40 + 2; x;";
+        var source = $"\"use strict\"; /* {tag} */{padding}var x = 40 + 2; x;";
+
+        var evalCacheField = typeof(Jint.Native.Function.EvalFunction)
+            .GetField("_evalCache", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var sharedCacheType = typeof(Jint.Native.Function.EvalFunction)
+            .GetNestedType("SharedEvalCache", System.Reflection.BindingFlags.NonPublic)!;
+        var sharedEntriesField = sharedCacheType
+            .GetField("_entries", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+        var sharedKeySourceField = typeof(Jint.Native.Function.EvalFunction)
+            .GetNestedType("SharedKey", System.Reflection.BindingFlags.NonPublic)!
+            .GetField("Source", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public)!;
 
         using var engine = new Engine();
         engine.SetValue("src", source);
-        for (var i = 0; i < 4; i++)
+
+        // First sighting enters local probation only.
+        engine.Evaluate("eval(src)").AsNumber().Should().Be(42);
+        evalCacheField.GetValue(engine.Realm.Intrinsics.Eval).Should().BeNull();
+
+        // Second sighting promotes into the engine's local cache, and subsequent calls reuse it.
+        engine.Evaluate("eval(src)").AsNumber().Should().Be(42);
+        var localCache = (System.Collections.IDictionary) evalCacheField.GetValue(engine.Realm.Intrinsics.Eval)!;
+        localCache.Count.Should().Be(1);
+
+        engine.Evaluate("eval(src)").AsNumber().Should().Be(42);
+        localCache.Count.Should().Be(1);
+
+        // Even after repeated evaluations across engines, an >8 KiB source must not enter SharedEvalCache.
+        using var second = new Engine();
+        second.SetValue("src", source);
+        second.Evaluate("eval(src)").AsNumber().Should().Be(42);
+        second.Evaluate("eval(src)").AsNumber().Should().Be(42);
+
+        var sharedEntries = (System.Collections.IEnumerable) sharedEntriesField.GetValue(null)!;
+        var containsLargeSource = false;
+        foreach (var kv in sharedEntries)
         {
-            engine.Evaluate("eval(src)").AsNumber().Should().Be(42);
+            var key = kv.GetType().GetProperty("Key")!.GetValue(kv)!;
+            if (string.Equals((string) sharedKeySourceField.GetValue(key)!, source, StringComparison.Ordinal))
+            {
+                containsLargeSource = true;
+                break;
+            }
         }
+        containsLargeSource.Should().BeFalse("sources above SharedCacheMaxSourceLength should stay local-only");
     }
 }

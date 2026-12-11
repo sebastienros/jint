@@ -296,9 +296,10 @@ needs from `Dom/Views`, the virtual scroll and the members that expose all of it
   `Constraints.Find<CancellationConstraint>()`, so a document's requests die with its engine only because
   `BrowserEngineFactory` registered one linked to the page's own.
 - **`WaitUntil` is three signals, not three implementations** — `PageDocument.Load` reports
-  `NavigationPhase.Committed`, `DomContentLoaded` and `Loaded`, and the caller awaits the one it asked for
-  racing the whole request. All three land in one turn while the parse is synchronous; the parser driver makes
-  them separate moments.
+  `NavigationPhase.Committed`, `DomContentLoaded` and `Loaded`. `Commit` and `DomContentLoaded` race their
+  signal against the commit request; `Load` awaits the commit request itself so `_load`, `_mainFrame` and
+  `popstate` are published before `NavigateAsync` returns. All three land in one turn while the parse is
+  synchronous; the parser driver makes them separate moments.
 - **One navigation at a time**, behind a `SemaphoreSlim`. A script's is `Task.Run` plus a page error on
   failure, because the document that script is in is the one being replaced and there is nobody to throw to.
 - **A same-document fragment move never leaves the loop.** It neither fetches, replaces the engine nor can

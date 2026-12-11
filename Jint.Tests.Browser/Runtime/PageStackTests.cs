@@ -122,6 +122,7 @@ public sealed class PageStackTests
     }
 
     [Test]
+    [NonParallelizable]
     public async Task SequentialPagesReuseBoundedPooledThreads()
     {
         await using var browser = new Browser();
@@ -142,6 +143,7 @@ public sealed class PageStackTests
     }
 
     [Test]
+    [NonParallelizable]
     public async Task PooledPageThreadsIsolateCultureAndAsyncLocalState()
     {
         var ambient = new AsyncLocal<string?>();
