@@ -59,6 +59,28 @@ public class IntlDateTimeFormatEngineTimeZoneTests
             .AsString().Should().Be(expected);
     }
 
+#if !NETFRAMEWORK
+    // Dublin as tzdata's own data has it, and as .NET reports it on a system built from that data: Irish Standard Time
+    // (UTC+1) its standard time, its winters' GMT a daylight saving time of minus an hour. CLDR names the summer the
+    // daylight time, Irish Standard Time, whichever way the system's rules have it.
+    [TestCase("Date.UTC(2024, 0, 15, 12)", "12:00 Greenwich Mean Time")]
+    [TestCase("Date.UTC(2024, 6, 15, 12)", "13:00 Irish Standard Time")]
+    public void NamesANegativeDaylightSavingTimeAsCldrDoes(string instant, string expected)
+    {
+        var winter = TimeZoneInfo.AdjustmentRule.CreateAdjustmentRule(
+            new DateTime(2000, 1, 1),
+            DateTime.MaxValue.Date,
+            TimeSpan.FromHours(-1),
+            TimeZoneInfo.TransitionTime.CreateFloatingDateRule(new DateTime(1, 1, 1, 2, 0, 0), 10, 5, DayOfWeek.Sunday),
+            TimeZoneInfo.TransitionTime.CreateFloatingDateRule(new DateTime(1, 1, 1, 1, 0, 0), 3, 5, DayOfWeek.Sunday));
+        var dublin = TimeZoneInfo.CreateCustomTimeZone("Europe/Dublin", TimeSpan.FromHours(1), "Dublin", "Irish Standard Time", "Greenwich Mean Time", [winter]);
+        var engine = new Engine(options => options.TimeZone = dublin);
+
+        engine.Evaluate($"new Intl.DateTimeFormat('en-US', {{ hour: 'numeric', minute: 'numeric', hourCycle: 'h23', timeZoneName: 'long' }}).format({instant})")
+            .AsString().Should().Be(expected);
+    }
+#endif
+
     [Test]
     public void ReportsTheEnginesZoneAsTemporalNamesIt()
     {
