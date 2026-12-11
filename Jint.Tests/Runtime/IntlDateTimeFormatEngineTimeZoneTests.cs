@@ -44,6 +44,21 @@ public class IntlDateTimeFormatEngineTimeZoneTests
         engine.Evaluate("new Date(0).toLocaleTimeString('en-US', { hourCycle: 'h23' })").AsString().Should().Be("09:00:00");
     }
 
+    // Clocks change in Helsinki at 01:00 UTC on 31 March and 27 October 2024, and go back in New York at 06:00 UTC on
+    // 3 November, repeating an hour of wall clock.
+    [TestCase("Europe/Helsinki", "FLE Standard Time", "Date.UTC(2024, 2, 31, 0, 30)", "02:30 Eastern European Standard Time")]
+    [TestCase("Europe/Helsinki", "FLE Standard Time", "Date.UTC(2024, 9, 27, 0, 30)", "03:30 Eastern European Summer Time")]
+    [TestCase("Europe/Helsinki", "FLE Standard Time", "Date.UTC(2024, 9, 27, 1, 30)", "03:30 Eastern European Standard Time")]
+    [TestCase("America/New_York", "Eastern Standard Time", "Date.UTC(2024, 10, 3, 5, 30)", "01:30 Eastern Daylight Time")]
+    [TestCase("America/New_York", "Eastern Standard Time", "Date.UTC(2024, 10, 3, 6, 30)", "01:30 Eastern Standard Time")]
+    public void NamesTheEnginesZoneAtTheInstantItFormats(string ianaId, string windowsId, string instant, string expected)
+    {
+        var engine = new Engine(options => options.TimeZone = Zone(ianaId, windowsId));
+
+        engine.Evaluate($"new Intl.DateTimeFormat('en-US', {{ hour: 'numeric', minute: 'numeric', hourCycle: 'h23', timeZoneName: 'long' }}).format({instant})")
+            .AsString().Should().Be(expected);
+    }
+
     [Test]
     public void ReportsTheEnginesZoneAsTemporalNamesIt()
     {
@@ -80,11 +95,11 @@ public class IntlDateTimeFormatEngineTimeZoneTests
             .AsString().Should().Be("Asia/Calcutta");
     }
 
-    private static Engine TokyoEngine() => new(options => options.TimeSystem = new FixedClock(Tokyo(), JulyNoonUtc));
+    private static Engine TokyoEngine() => new(options => options.TimeSystem = new FixedClock(Zone("Asia/Tokyo", "Tokyo Standard Time"), JulyNoonUtc));
 
-    private static TimeZoneInfo Tokyo()
+    private static TimeZoneInfo Zone(string ianaId, string windowsId)
     {
-        foreach (var id in new[] { "Asia/Tokyo", "Tokyo Standard Time" })
+        foreach (var id in new[] { ianaId, windowsId })
         {
             try
             {
@@ -95,7 +110,7 @@ public class IntlDateTimeFormatEngineTimeZoneTests
             }
         }
 
-        throw new TimeZoneNotFoundException("Neither Asia/Tokyo nor Tokyo Standard Time is known to this system.");
+        throw new TimeZoneNotFoundException($"Neither {ianaId} nor {windowsId} is known to this system.");
     }
 
     private sealed class FixedClock(TimeZoneInfo zone, DateTimeOffset now) : DefaultTimeSystem(zone, CultureInfo.InvariantCulture)

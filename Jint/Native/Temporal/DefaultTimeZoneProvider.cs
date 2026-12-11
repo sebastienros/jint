@@ -698,7 +698,8 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
 
     /// <summary>
     /// The .NET zone <see cref="Instance"/> resolves an identifier to, the IANA-to-Windows mapping and Link targets
-    /// included: what <c>Intl.DateTimeFormat</c> reads a zone's daylight saving time from when it names it.
+    /// included: what <c>Intl.DateTimeFormat</c> reads a zone's daylight saving time from on an engine with this provider,
+    /// and its .NET names from where CLDR has none.
     /// </summary>
     internal static bool TryFindTimeZone(string timeZoneId, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out TimeZoneInfo? timeZone)
     {

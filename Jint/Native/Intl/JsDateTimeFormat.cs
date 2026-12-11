@@ -265,7 +265,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
             dateTime = dateTime.ToUniversalTime();
         }
 
-        var epochNanoseconds = (BigInteger) (dateTime.Ticks - DateConstructor.Epoch.Ticks) * 100;
+        var epochNanoseconds = EpochNanosecondsOf(dateTime);
         long offsetNanoseconds;
         try
         {
@@ -294,6 +294,62 @@ internal sealed class JsDateTimeFormat : ObjectInstance
 
         return new DateTime(shiftedTicks, DateTimeKind.Unspecified);
     }
+
+    private static BigInteger EpochNanosecondsOf(DateTime dateTime) => (BigInteger) (dateTime.Ticks - DateConstructor.Epoch.Ticks) * 100;
+
+    private static readonly BigInteger NanosecondsPerYear = (BigInteger) TimeSpan.FromDays(365).Ticks * 100;
+
+    /// <summary>
+    /// Whether <paramref name="instant"/> (UTC) is summer time in the named zone - https://tc39.es/ecma402/#sec-tolocaltime's
+    /// [[InDST]] - by the engine's time zone provider, the one whose offset the formatter writes the time in, so a name
+    /// and its time agree. Where that offset is the one the zone's .NET rules give - the default provider's always is, and
+    /// so is a provider's that changes no offset - those rules say. Otherwise the provider's own offsets and transitions
+    /// decide: an instant is summer time when its offset exceeds the offsets on both sides of the transitions around it
+    /// and those are under a year apart - a summer, or Morocco's year between two Ramadans, and not a standard offset a
+    /// zone moved to, as Volgograd did from 2018 to 2020.
+    /// </summary>
+    private bool IsDaylightSavingTime(string timeZoneId, DateTime instant)
+    {
+        var provider = _engine.Options.Temporal.TimeZoneProvider;
+        DefaultTimeZoneProvider.TryFindTimeZone(timeZoneId, out var timeZoneInfo);
+        if (ReferenceEquals(provider, DefaultTimeZoneProvider.Instance))
+        {
+            return timeZoneInfo is not null && IsDaylightSavingTime(timeZoneInfo, instant);
+        }
+
+        try
+        {
+            var at = EpochNanosecondsOf(instant);
+            var offset = provider.GetOffsetNanosecondsFor(timeZoneId, at);
+            if (timeZoneInfo is not null && offset == timeZoneInfo.GetUtcOffset(instant).Ticks * 100)
+            {
+                return IsDaylightSavingTime(timeZoneInfo, instant);
+            }
+
+            // A transition at the instant itself starts the interval the instant is in.
+            if (provider.GetPreviousTransition(timeZoneId, at + 1) is not { } previous
+                || provider.GetNextTransition(timeZoneId, at) is not { } next
+                || next - previous >= NanosecondsPerYear)
+            {
+                return false;
+            }
+
+            return offset > provider.GetOffsetNanosecondsFor(timeZoneId, previous - 1)
+                   && offset > provider.GetOffsetNanosecondsFor(timeZoneId, next);
+        }
+        catch (ArgumentException)
+        {
+            // The format already took this zone's offset from the provider; a name is no reason to fail it now.
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="instant"/> is summer time in <paramref name="zone"/>: exactly, for an instant in UTC; for a
+    /// value given as the zone's own local time, an hour a change of clocks repeats counts as standard time.
+    /// </summary>
+    private static bool IsDaylightSavingTime(TimeZoneInfo zone, DateTime instant)
+        => zone.IsDaylightSavingTime(instant.Kind == DateTimeKind.Utc ? instant : DateTime.SpecifyKind(instant, DateTimeKind.Unspecified));
 
     /// <summary>
     /// Parses an offset timezone string like "+03:00" or "-07:30" and returns the TimeSpan offset.
@@ -972,22 +1028,29 @@ internal sealed class JsDateTimeFormat : ObjectInstance
     internal List<DateTimePart> FormatToParts(DateTime dateTime, int? originalYear = null, bool isPlain = false)
     {
         // For plain Temporal types (isPlain=true), skip timezone conversion
+        var instant = dateTime;
         if (!isPlain)
         {
-            dateTime = ToFormatterTimeZone(dateTime, ref originalYear);
+            dateTime = ToFormatterTimeZone(dateTime, ref originalYear, out instant);
         }
 
-        return FormatLocalToParts(dateTime, originalYear, isPlain);
+        return FormatLocalToParts(dateTime, instant, originalYear, isPlain);
     }
 
     /// <summary>
-    /// The wall-clock time of <paramref name="dateTime"/> in this formatter's time zone, or the engine's default one.
+    /// The wall-clock time of <paramref name="dateTime"/> in this formatter's time zone, or the engine's default one, and
+    /// in <paramref name="instant"/> the instant it shows, in UTC: https://tc39.es/ecma402/#sec-tolocaltime, whose
+    /// [[InDST]] a zone's name is chosen by - the wall clock alone cannot tell, in the hour a change of clocks repeats. A
+    /// value the engine's zone does not convert is already its local time, and is passed on as it is.
     /// </summary>
-    private DateTime ToFormatterTimeZone(DateTime dateTime, ref int? originalYear)
+    private DateTime ToFormatterTimeZone(DateTime dateTime, ref int? originalYear, out DateTime instant)
     {
         var beforeConversion = dateTime;
+        instant = dateTime;
         if (TimeZone != null)
         {
+            // ConvertToTimeZone reads anything but a local time as UTC.
+            instant = dateTime.Kind == DateTimeKind.Local ? dateTime.ToUniversalTime() : DateTime.SpecifyKind(dateTime, DateTimeKind.Utc);
             dateTime = ConvertToTimeZone(dateTime, TimeZone);
         }
         else if (dateTime.Kind == DateTimeKind.Utc)
@@ -1012,7 +1075,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
     /// <summary>
     /// https://tc39.es/ecma402/#sec-formatdatetimetoparts for a wall-clock time already in the formatter's time zone.
     /// </summary>
-    private List<DateTimePart> FormatLocalToParts(DateTime dateTime, int? originalYear, bool isPlain)
+    private List<DateTimePart> FormatLocalToParts(DateTime dateTime, DateTime instant, int? originalYear, bool isPlain)
     {
         List<DateTimePart> result;
         if (IsLunisolarCalendar)
@@ -1020,11 +1083,11 @@ internal sealed class JsDateTimeFormat : ObjectInstance
             result = new List<DateTimePart>();
             if (DateStyle != null || TimeStyle != null)
             {
-                FormatLunisolarStyleToParts(dateTime, result, isPlain);
+                FormatLunisolarStyleToParts(dateTime, instant, result, isPlain);
             }
             else
             {
-                FormatLunisolarComponentsToParts(dateTime, result);
+                FormatLunisolarComponentsToParts(dateTime, instant, result);
             }
         }
         else
@@ -1032,7 +1095,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
             // A component bag and a dateStyle/timeStyle alike write the pattern of their format record, one part per run.
             var pattern = DateStyle is null && TimeStyle is null ? GetComponentPattern() : GetStylePattern(isPlain);
             result = new List<DateTimePart>(pattern.Runs.Length);
-            FormatPatternToParts(pattern, dateTime, result, originalYear);
+            FormatPatternToParts(pattern, dateTime, instant, result, originalYear);
         }
 
         FinishParts(result);
@@ -1070,7 +1133,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
     /// pattern has a year and so are not written through a CLDR pattern. Unchanged by the move of every other calendar's
     /// styles onto CLDR.
     /// </summary>
-    private void FormatLunisolarStyleToParts(DateTime dateTime, List<DateTimePart> result, bool isPlain)
+    private void FormatLunisolarStyleToParts(DateTime dateTime, DateTime instant, List<DateTimePart> result, bool isPlain)
     {
         var hasDate = DateStyle != null;
         var hasTime = TimeStyle != null;
@@ -1104,7 +1167,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
 
         if (hasTime)
         {
-            FormatTimeStyleToParts(dateTime, result, isPlain);
+            FormatTimeStyleToParts(dateTime, instant, result, isPlain);
         }
     }
 
@@ -1156,7 +1219,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
     /// The time half of a Chinese or Dangi formatter's styles, as it was before the other calendars' styles moved onto
     /// CLDR's <c>timeFormats</c>: hour, minute, the second but for <c>short</c>, the culture's am/pm and a zone.
     /// </summary>
-    private void FormatTimeStyleToParts(DateTime dateTime, List<DateTimePart> result, bool isPlain)
+    private void FormatTimeStyleToParts(DateTime dateTime, DateTime instant, List<DateTimePart> result, bool isPlain)
     {
         var style = TimeStyle;
         ComputeHourValue(dateTime.Hour, out var hourStr, out var use12Hour, padByDefault: true);
@@ -1192,17 +1255,21 @@ internal sealed class JsDateTimeFormat : ObjectInstance
             if (string.Equals(style, "full", StringComparison.Ordinal))
             {
                 result.Add(new DateTimePart("literal", " "));
-                result.Add(new DateTimePart("timeZoneName", GetTimeZoneDisplayName(dateTime, longName: true, generic: false)));
+                result.Add(new DateTimePart("timeZoneName", GetTimeZoneDisplayName(instant, longName: true, generic: false)));
             }
             else if (string.Equals(style, "long", StringComparison.Ordinal))
             {
                 result.Add(new DateTimePart("literal", " "));
-                result.Add(new DateTimePart("timeZoneName", GetTimeZoneDisplayName(dateTime, longName: false, generic: false)));
+                result.Add(new DateTimePart("timeZoneName", GetTimeZoneDisplayName(instant, longName: false, generic: false)));
             }
         }
     }
 
-    private string GetTimeZoneDisplayName(DateTime utcDateTime, bool longName, bool generic)
+    /// <summary>
+    /// The name of this formatter's zone, or of the engine's, at <paramref name="instant"/>, the instant formatted
+    /// (<see cref="ToFormatterTimeZone"/>); a generic name never asks whether it is summer time.
+    /// </summary>
+    private string GetTimeZoneDisplayName(DateTime instant, bool longName, bool generic)
     {
         if (TimeZone != null)
         {
@@ -1219,20 +1286,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
             }
 
             // Try CLDR metazone data first (provides locale-correct names)
-            var isDst = false;
-            DefaultTimeZoneProvider.TryFindTimeZone(TimeZone, out var timeZoneInfo);
-            if (timeZoneInfo is not null)
-            {
-                try
-                {
-                    isDst = timeZoneInfo.IsDaylightSavingTime(DateTime.SpecifyKind(utcDateTime, DateTimeKind.Utc));
-                }
-                catch
-                {
-                    // If the DST check fails, isDst stays false.
-                }
-            }
-
+            var isDst = !generic && IsDaylightSavingTime(TimeZone, instant);
             var cldrName = Data.MetaZoneData.GetDisplayName(TimeZone, isDst, longName, generic);
             if (cldrName != null)
             {
@@ -1240,7 +1294,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
             }
 
             // Fallback to .NET TimeZoneInfo names
-            if (timeZoneInfo is not null)
+            if (DefaultTimeZoneProvider.TryFindTimeZone(TimeZone, out var timeZoneInfo))
             {
                 if (longName)
                 {
@@ -1256,15 +1310,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
         // No explicit timezone: use the engine's default timezone
         var defaultTz = _engine.Options.TimeSystem.DefaultTimeZone;
 
-        var defaultIsDst = false;
-        try
-        {
-            defaultIsDst = defaultTz.IsDaylightSavingTime(DateTime.SpecifyKind(utcDateTime, DateTimeKind.Utc));
-        }
-        catch
-        {
-            // If DST check fails, defaultIsDst stays false
-        }
+        var defaultIsDst = !generic && IsDaylightSavingTime(defaultTz, instant);
 
         // Try to get an IANA timezone ID for the CLDR lookup.
         // The IanaToMetaZone table also includes Windows timezone ID aliases for .NET Framework compatibility.
@@ -1328,23 +1374,23 @@ internal sealed class JsDateTimeFormat : ObjectInstance
     /// <summary>
     /// Gets the formatted timezone name in the given style: the <c>timeZoneName</c> the format record holds.
     /// </summary>
-    private string GetFormattedTimeZoneName(DateTime dateTime, string? style)
+    private string GetFormattedTimeZoneName(DateTime dateTime, DateTime instant, string? style)
     {
         if (string.Equals(style, "long", StringComparison.Ordinal))
         {
-            return GetTimeZoneDisplayName(dateTime, longName: true, generic: false);
+            return GetTimeZoneDisplayName(instant, longName: true, generic: false);
         }
         if (string.Equals(style, "longGeneric", StringComparison.Ordinal))
         {
-            return GetTimeZoneDisplayName(dateTime, longName: true, generic: true);
+            return GetTimeZoneDisplayName(instant, longName: true, generic: true);
         }
         if (string.Equals(style, "short", StringComparison.Ordinal))
         {
-            return GetTimeZoneDisplayName(dateTime, longName: false, generic: false);
+            return GetTimeZoneDisplayName(instant, longName: false, generic: false);
         }
         if (string.Equals(style, "shortGeneric", StringComparison.Ordinal))
         {
-            return GetTimeZoneDisplayName(dateTime, longName: false, generic: true);
+            return GetTimeZoneDisplayName(instant, longName: false, generic: true);
         }
         if (string.Equals(style, "longOffset", StringComparison.Ordinal))
         {
@@ -1354,7 +1400,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
         {
             return "GMT" + dateTime.ToString("zzz", CultureInfo);
         }
-        return GetTimeZoneDisplayName(dateTime, longName: false, generic: false);
+        return GetTimeZoneDisplayName(instant, longName: false, generic: false);
     }
 
     /// <summary>
@@ -1494,14 +1540,14 @@ internal sealed class JsDateTimeFormat : ObjectInstance
     /// a calendar the data does not carry writes its era through <see cref="GetEraName"/>.
     /// </para>
     /// </remarks>
-    private void FormatPatternToParts(DateTimeFormatPattern pattern, DateTime dateTime, List<DateTimePart> result, int? originalYear)
+    private void FormatPatternToParts(DateTimeFormatPattern pattern, DateTime dateTime, DateTime instant, List<DateTimePart> result, int? originalYear)
     {
         var runs = pattern.Runs;
         var calendar = ResolveCalendarFieldsForFormatting(dateTime, originalYear);
         var hostNames = GetHostNames(runs);
         for (var i = 0; i < runs.Length; i++)
         {
-            AppendRun(result, in runs[i], hostNames?[i], pattern.Fields, dateTime, originalYear, in calendar);
+            AppendRun(result, in runs[i], hostNames?[i], pattern.Fields, dateTime, instant, originalYear, in calendar);
         }
     }
 
@@ -1517,6 +1563,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
         string[]? hostNames,
         DateTimeFormatFields patternFields,
         DateTime dateTime,
+        DateTime instant,
         int? originalYear,
         in CalendarFieldValues calendar)
     {
@@ -1590,7 +1637,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
                 result.Add(new DateTimePart("fractionalSecond", FormatPadded(fraction, System.Math.Min(length, 3))));
                 break;
             case 'z' or 'Z' or 'O' or 'v' or 'V' or 'X' or 'x':
-                result.Add(new DateTimePart("timeZoneName", GetFormattedTimeZoneName(dateTime, DateTimeFormatPattern.TimeZoneNameStyle(run.Field, length))));
+                result.Add(new DateTimePart("timeZoneName", GetFormattedTimeZoneName(dateTime, instant, DateTimeFormatPattern.TimeZoneNameStyle(run.Field, length))));
                 break;
             default:
                 // A letter ECMA-402 has no part for; CLDR's Gregorian patterns write none.
@@ -1827,10 +1874,12 @@ internal sealed class JsDateTimeFormat : ObjectInstance
     /// </remarks>
     internal List<DateTimeRangePart> FormatRangeToParts(DateTime start, int? startYear, DateTime end, int? endYear, bool isPlain = false)
     {
+        var startInstant = start;
+        var endInstant = end;
         if (!isPlain)
         {
-            start = ToFormatterTimeZone(start, ref startYear);
-            end = ToFormatterTimeZone(end, ref endYear);
+            start = ToFormatterTimeZone(start, ref startYear, out startInstant);
+            end = ToFormatterTimeZone(end, ref endYear, out endInstant);
         }
 
         var startCalendar = ResolveCalendarFieldsForFormatting(start, startYear);
@@ -1890,7 +1939,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
         List<DateTimeRangePart> result;
         if (range is null)
         {
-            var single = FormatLocalToParts(start, startYear, isPlain);
+            var single = FormatLocalToParts(start, startInstant, startYear, isPlain);
             result = new List<DateTimeRangePart>(single.Count);
             foreach (var part in single)
             {
@@ -1909,11 +1958,11 @@ internal sealed class JsDateTimeFormat : ObjectInstance
         {
             if (sources[i] == DateTimeRangeSource.EndRange)
             {
-                AppendRun(parts, in runs[i], hostNames?[i], rangeFields, end, endYear, in endCalendar);
+                AppendRun(parts, in runs[i], hostNames?[i], rangeFields, end, endInstant, endYear, in endCalendar);
             }
             else
             {
-                AppendRun(parts, in runs[i], hostNames?[i], rangeFields, start, startYear, in startCalendar);
+                AppendRun(parts, in runs[i], hostNames?[i], rangeFields, start, startInstant, startYear, in startCalendar);
             }
         }
 
@@ -1989,7 +2038,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
     /// year and so is not written through a CLDR pattern: the fields in the order the locale's .NET short date
     /// pattern puts them, and the time after them. Unchanged by the format matcher.
     /// </summary>
-    private void FormatLunisolarComponentsToParts(DateTime dateTime, List<DateTimePart> result)
+    private void FormatLunisolarComponentsToParts(DateTime dateTime, DateTime instant, List<DateTimePart> result)
     {
         var hasDate = false;
         var hasTime = false;
@@ -2103,7 +2152,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
         if (TimeZoneName != null)
         {
             result.Add(new DateTimePart("literal", " "));
-            result.Add(new DateTimePart("timeZoneName", GetFormattedTimeZoneName(dateTime, TimeZoneName)));
+            result.Add(new DateTimePart("timeZoneName", GetFormattedTimeZoneName(dateTime, instant, TimeZoneName)));
         }
 
         // If no parts were added, use default format

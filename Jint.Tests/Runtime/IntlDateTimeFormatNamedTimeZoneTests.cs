@@ -1,5 +1,8 @@
 #nullable enable
 
+using System.Numerics;
+using Jint.Native.Temporal;
+
 namespace Jint.Tests.Runtime;
 
 /// <summary>
@@ -22,6 +25,51 @@ public class IntlDateTimeFormatNamedTimeZoneTests
         new Engine().Evaluate($"new Intl.DateTimeFormat('en-US', {{ timeZone: '{timeZone}', {Clock} }}).format({instant})")
             .AsString().Should().Be(expected);
     }
+
+    // Clocks change in Helsinki at 01:00 UTC on 31 March and 27 October 2024, and go back in New York at 06:00 UTC on
+    // 3 November. The name is the zone's at the instant: the wall clock read as a UTC time is hours past the change, and
+    // in the hour going back repeats the wall clock alone cannot tell the two times apart.
+    [TestCase("Europe/Helsinki", "Date.UTC(2024, 2, 31, 0, 30)", "02:30 Eastern European Standard Time")]
+    [TestCase("Europe/Helsinki", "Date.UTC(2024, 2, 31, 1, 30)", "04:30 Eastern European Summer Time")]
+    [TestCase("Europe/Helsinki", "Date.UTC(2024, 9, 27, 0, 30)", "03:30 Eastern European Summer Time")]
+    [TestCase("Europe/Helsinki", "Date.UTC(2024, 9, 27, 1, 30)", "03:30 Eastern European Standard Time")]
+    [TestCase("America/New_York", "Date.UTC(2024, 10, 3, 5, 30)", "01:30 Eastern Daylight Time")]
+    [TestCase("America/New_York", "Date.UTC(2024, 10, 3, 6, 30)", "01:30 Eastern Standard Time")]
+    public void NamesTheZoneAtTheInstantItFormats(string timeZone, string instant, string expected)
+    {
+        new Engine().Evaluate($"new Intl.DateTimeFormat('en-US', {{ timeZone: '{timeZone}', {Clock}, timeZoneName: 'long' }}).format({instant})")
+            .AsString().Should().Be(expected);
+    }
+
+    // A host's provider that writes other offsets than the zone's .NET rules names it by its own offsets and transitions:
+    // an instant is summer time when its offset exceeds the offsets on both sides of the transitions around it and those
+    // are under a year apart. This one keeps every zone an hour ahead of its rules, with the rules' transitions.
+    [TestCase("Europe/Helsinki", "Date.UTC(2024, 0, 15, 12)", "15:00 Eastern European Standard Time")]
+    [TestCase("Europe/Helsinki", "Date.UTC(2024, 6, 15, 12)", "16:00 Eastern European Summer Time")]
+    [TestCase("Europe/Helsinki", "Date.UTC(2024, 2, 31, 0, 30)", "03:30 Eastern European Standard Time")]
+    [TestCase("Europe/Helsinki", "Date.UTC(2024, 9, 27, 0, 30)", "04:30 Eastern European Summer Time")]
+    [TestCase("Europe/Helsinki", "Date.UTC(2024, 9, 27, 1, 30)", "04:30 Eastern European Standard Time")]
+    [TestCase("America/New_York", "Date.UTC(2024, 10, 3, 5, 30)", "02:30 Eastern Daylight Time")]
+    [TestCase("America/New_York", "Date.UTC(2024, 10, 3, 6, 30)", "02:30 Eastern Standard Time")]
+    public void NamesTheZoneFromAHostProvidersOffsetsAndTransitions(string timeZone, string instant, string expected)
+    {
+        new Engine(options => options.Temporal.TimeZoneProvider = new AnHourAheadWithExactTransitions())
+            .Evaluate($"new Intl.DateTimeFormat('en-US', {{ timeZone: '{timeZone}', {Clock}, timeZoneName: 'long' }}).format({instant})")
+            .AsString().Should().Be(expected);
+    }
+
+#if !NETFRAMEWORK
+    // Volgograd moved from UTC+3 to UTC+4 on 28 October 2018 and back on 27 December 2020: a new standard offset for two
+    // years, not a summer. Which metazone names it then is CLDR's history, not what this pins. (.NET Framework's default
+    // provider does not know the zone.)
+    [Test]
+    public void DoesNotNameAStandardOffsetAZoneMovedToSummerTime()
+    {
+        new Engine(options => options.Temporal.TimeZoneProvider = new AnHourAheadWithExactTransitions())
+            .Evaluate($"new Intl.DateTimeFormat('en-US', {{ timeZone: 'Europe/Volgograd', {Clock}, timeZoneName: 'long' }}).format(Date.UTC(2018, 10, 15, 12))")
+            .AsString().Should().StartWith("17:00 ").And.EndWith(" Standard Time");
+    }
+#endif
 
     [Test]
     public void EveryFormattingEntryShowsTheZonesWallClock()
@@ -51,5 +99,76 @@ public class IntlDateTimeFormatNamedTimeZoneTests
 #else
         engine.Evaluate($"{Riga}.format(Date.UTC(2024, 0, 15, 12))").AsString().Should().Be("14:00");
 #endif
+    }
+}
+
+/// <summary>
+/// A host provider whose offsets are an hour ahead of each zone's .NET rules - so a formatter cannot take those rules' word
+/// for summer time - and whose transitions are exact, found from its offsets as a provider over a time zone database
+/// answers them (<see cref="DefaultTimeZoneProvider"/>'s own read a rule's local time as UTC).
+/// </summary>
+file sealed class AnHourAheadWithExactTransitions : DefaultTimeZoneProvider
+{
+    private static readonly BigInteger Day = 86_400L * 1_000_000_000L;
+    private const long Hour = 3_600L * 1_000_000_000L;
+    private const int MaxDays = 800;
+
+    public override long GetOffsetNanosecondsFor(string timeZoneId, BigInteger epochNanoseconds)
+        => base.GetOffsetNanosecondsFor(timeZoneId, epochNanoseconds) + Hour;
+
+    public override BigInteger? GetNextTransition(string timeZoneId, BigInteger epochNanoseconds)
+    {
+        var offset = GetOffsetNanosecondsFor(timeZoneId, epochNanoseconds);
+        var before = epochNanoseconds;
+        for (var day = 1; day <= MaxDays; day++)
+        {
+            var after = epochNanoseconds + day * Day;
+            if (GetOffsetNanosecondsFor(timeZoneId, after) != offset)
+            {
+                return FirstWithNewOffset(timeZoneId, offset, before, after);
+            }
+
+            before = after;
+        }
+
+        return null;
+    }
+
+    public override BigInteger? GetPreviousTransition(string timeZoneId, BigInteger epochNanoseconds)
+    {
+        var after = epochNanoseconds - 1;
+        var offset = GetOffsetNanosecondsFor(timeZoneId, after);
+        for (var day = 1; day <= MaxDays; day++)
+        {
+            var before = epochNanoseconds - 1 - day * Day;
+            var earlier = GetOffsetNanosecondsFor(timeZoneId, before);
+            if (earlier != offset)
+            {
+                return FirstWithNewOffset(timeZoneId, earlier, before, after);
+            }
+
+            after = before;
+        }
+
+        return null;
+    }
+
+    // The first instant in (before, after] whose offset is no longer the one at before.
+    private BigInteger FirstWithNewOffset(string timeZoneId, long offsetAtBefore, BigInteger before, BigInteger after)
+    {
+        while (after - before > 1)
+        {
+            var middle = (before + after) / 2;
+            if (GetOffsetNanosecondsFor(timeZoneId, middle) == offsetAtBefore)
+            {
+                before = middle;
+            }
+            else
+            {
+                after = middle;
+            }
+        }
+
+        return after;
     }
 }
