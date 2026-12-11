@@ -744,8 +744,7 @@ public class DefaultCldrProvider : ICldrProvider
     /// <inheritdoc />
     public virtual IReadOnlyCollection<string> GetSupportedTimeZones()
     {
-        // Return only canonical (primary) timezone identifiers for supportedValuesOf
-        return TimeZoneData.GetCanonicalTimeZones();
+        return TimeZoneData.GetPrimaryTimeZones();
     }
 
     /// <inheritdoc />
