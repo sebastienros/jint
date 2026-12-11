@@ -9744,6 +9744,237 @@ Windows Id, which no `Temporal` constructor accepted.
 `Options.TimeZone`. A script that wants the machine's zone back names it, `Temporal.Now.zonedDateTimeISO("Europe/Helsinki")`;
 a host that wants its provider's default back leaves `Options.TimeZone` alone.
 
+### 4.272 Two time zones are equal when they share a primary identifier, and a Link resolves only within its country
+
+[TimeZoneEquals](https://tc39.es/proposal-temporal/#sec-temporal-timezoneequals) compares primary identifiers, and
+[ECMA-402](https://tc39.es/ecma402/#sec-use-of-iana-time-zone-database) makes every Zone and every `zone.tab` name
+primary, resolves every other Link to a zone of its own country, and every alias of UTC to `"UTC"`.
+`DefaultTimeZoneProvider.GetPrimaryTimeZoneIdentifier` instead asked .NET for the Windows zone of a name and back on
+.NET 8 and later, which answers one city per Windows zone, and resolved nothing on .NET Framework:
+
+```js
+const instant = Temporal.Instant.from("2024-01-15T12:00:00Z");
+instant.toZonedDateTimeISO("Europe/Helsinki").equals(instant.toZonedDateTimeISO("Europe/Kyiv"));
+// 4.x / earlier 5.0 on .NET 8+: true      5.x: false
+instant.toZonedDateTimeISO("Europe/Amsterdam").equals(instant.toZonedDateTimeISO("Europe/Berlin"));
+// 4.x / earlier 5.0 on .NET 8+: true      5.x: false
+instant.toZonedDateTimeISO("Asia/Calcutta").equals(instant.toZonedDateTimeISO("Asia/Kolkata"));
+// 4.x / earlier 5.0 on .NET Framework: false      5.x: true
+```
+
+The answer comes from a table built from CLDR's `timezone.xml` and checked against tzdata, not from the machine, so it
+is the same on every target and operating system. `Temporal.Now.timeZoneId()` for a zone the host gave the engine
+(§4.271) is that primary identifier as well: a host zone named `Asia/Calcutta` reports `Asia/Kolkata`.
+
+**What could break:** code that relied on `ZonedDateTime.prototype.equals` treating two zones of one Windows zone as
+one, or on `GetPrimaryTimeZoneIdentifier` answering the Windows zone's city. A host that wants the old answer derives
+from `DefaultTimeZoneProvider` and overrides `GetPrimaryTimeZoneIdentifier`.
+
+### 4.273 On Windows, a Windows zone is named by its city: `FLE Standard Time` is `Europe/Helsinki`, not `EET`
+
+`DefaultTimeZoneProvider` names a Windows zone through its own table, and took the first name the table listed for it.
+For `FLE Standard Time` - the zone of Finland, the Baltic states and Ukraine - that was `EET`, which tzdata 2024b made a
+Link to `Europe/Athens`; for `W. Europe Standard Time` it was `Antarctica/Troll`, a zone the table maps there only for
+want of a closer one, and whose own rules are UTC+0/+2. It now prefers a city and never names a zone by such an
+approximation, both for the machine's zone (`GetDefaultTimeZone`, so `Temporal.Now.timeZoneId()` on an engine given no
+zone) and for a zone a host gives the engine by its Windows Id:
+
+| Windows zone | Before | After |
+| --- | --- | --- |
+| `FLE Standard Time` | `EET` | `Europe/Helsinki` |
+| `W. Europe Standard Time` | `Antarctica/Troll` | `Europe/Berlin` |
+| `Qyzylorda Standard Time` | `Antarctica/Vostok` | .NET 8 and later: CLDR's name (`Asia/Qyzylorda`); .NET Framework: the Windows Id |
+| `Central Asia Standard Time` | `Asia/Urumqi` | .NET 8 and later: CLDR's name (`Asia/Almaty`); .NET Framework: the Windows Id |
+
+`GetAvailableTimeZones` names the system's zones the same way, so on .NET 8 and later a Windows zone outside the table is
+listed by its CLDR name rather than its Windows Id.
+
+**What could break:** a script or host that compared `Temporal.Now.timeZoneId()` with one of the old names. There is
+nothing to switch back; a host that wants another name for the machine's zone overrides `GetDefaultTimeZone` with a
+primary identifier.
+
+### 4.274 An `Intl.DateTimeFormat` given no `timeZone` formats in, and reports, the engine's zone
+
+[CreateDateTimeFormat](https://tc39.es/ecma402/#sec-createdatetimeformat) gives a formatter without a `timeZone`
+option the host's zone, which for an engine is `Options.TimeZone` (or `Options.TimeSystem.DefaultTimeZone`), the zone
+`Date` and `Temporal.Now` answer in (§4.271). `format`, `formatToParts`, `formatRange` and `formatRangeToParts` turned
+a `Date` or a time value into the machine's local time instead, read the machine's clock for `format()` with no
+argument, and `resolvedOptions().timeZone` reported the machine's zone - on .NET Framework as its Windows Id:
+
+```c#
+var engine = new Engine(options => options.TimeZone = TimeZoneInfo.Utc);   // on a machine in Helsinki
+engine.Evaluate("new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).format(0)");
+// 4.x / earlier 5.0: "02:00"      5.x: "00:00", as new Date(0).toLocaleTimeString() already said
+engine.Evaluate("new Intl.DateTimeFormat().resolvedOptions().timeZone");
+// 4.x / earlier 5.0: "Europe/Kiev" (net472: "FLE Standard Time")      5.x: "UTC"
+```
+
+The zone is reported as `Temporal.Now.timeZoneId()` names it, so the two agree, except when a host overrides
+`ITimeZoneProvider.GetDefaultTimeZone`, which only `Temporal.Now` reads, and on .NET Framework for a machine zone the
+default provider has no IANA name for, which `Temporal.Now` reports by its Windows Id and the formatter by its UTC
+offset. A formatter given a `timeZone` is unchanged.
+
+Both now answer a primary identifier for the machine's zone too, as [SystemTimeZoneIdentifier](https://tc39.es/ecma262/#sec-systemtimezoneidentifier)
+requires: `Temporal.Now.timeZoneId()` on an engine given no zone is `UTC` rather than `Etc/UTC` on a Linux machine set
+to UTC, and a Link name a host's `GetDefaultTimeZone` returns is resolved the way §4.272 resolves any other.
+
+**What could break:** an engine given a zone no longer formats `Intl.DateTimeFormat` output in the machine's zone, and
+code that compared `Temporal.Now.timeZoneId()` with `Etc/UTC` or another Link name sees its primary identifier. A
+script that wants the machine's zone back names it in the `timeZone` option.
+
+### 4.275 `Intl.DateTimeFormat` converts a named `timeZone` through the engine's time zone provider
+
+An `Intl.DateTimeFormat` given a named `timeZone` looked the zone up with `TimeZoneInfo` itself, and a lookup that failed
+- on .NET Framework, which knows no IANA names, nearly every one - left the time unconverted: the formatter showed the
+UTC wall clock under the zone's name. It now takes the zone's offset from `Options.Temporal.TimeZoneProvider`, the
+resolution `Temporal` uses, which maps IANA names to Windows zones on .NET Framework and is the host's own provider
+when one is installed:
+
+```js
+new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Tokyo", hour: "numeric", minute: "numeric", hourCycle: "h23" }).format(0);
+// 4.x / earlier 5.0 on .NET Framework: "00:00"      5.x: "09:00", as on every other target
+```
+
+A zone that provider cannot resolve is refused at construction with a `RangeError`, as `Temporal` refuses it, rather
+than accepted and formatted in UTC.
+
+**What could break:** on .NET Framework, `Intl.DateTimeFormat` (and `Date.prototype.toLocaleString`) with a `timeZone`
+outside `DefaultTimeZoneProvider`'s IANA-to-Windows table - `Europe/Riga`, `Pacific/Apia` - throws a `RangeError`
+instead of formatting the UTC wall clock. A host that needs those zones there installs a provider that knows them
+(`Options.Temporal.TimeZoneProvider`, for example over NodaTime). A host provider's offsets and refusals now apply
+to `Intl.DateTimeFormat` too.
+
+### 4.276 `Intl.supportedValuesOf('timeZone')` lists every available primary identifier
+
+[AvailablePrimaryTimeZoneIdentifiers](https://tc39.es/ecma402/#sec-availableprimarytimezoneidentifiers) is every
+primary identifier the implementation supports, and a `zone.tab` name is primary even where tzdata's default build
+links it to another country's zone (§4.272). `DefaultCldrProvider.GetSupportedTimeZones` answered a hand-kept list of
+tzdata's 337 Zones instead, so `Europe/Amsterdam`, `Atlantic/Reykjavik`, `Europe/Bratislava`, `Arctic/Longyearbyen`,
+`Antarctica/Vostok`, the four POSIX Zones and some hundred more were missing. It now answers the 449 primaries of
+its table (tzdata 2026e), and `Intl.supportedValuesOf` keeps those the engine's time zone provider resolves and
+names by themselves, so every zone it lists is one `Intl.DateTimeFormat` and `Temporal` accept, and no two of them
+are equal:
+
+```js
+Intl.supportedValuesOf("timeZone").includes("Europe/Amsterdam");
+// 4.x / earlier 5.0: false      5.x: true
+```
+
+**What could break:** the list is longer on .NET 8 and later. On .NET Framework, where the default provider resolves
+only the IANA names it maps to Windows zones, it is shorter, about a hundred zones and no `Etc/GMT±N` among them: it no
+longer lists zones `Intl.DateTimeFormat` and `Temporal` refuse there (§4.275). A host's time zone provider decides for
+its zones: one that follows tzdata's merges, as NodaTime's does, names `Africa/Accra` by `Africa/Abidjan`, and the list
+then holds only the latter. A host that relied on the old list installs a CLDR provider of its own.
+
+### 4.277 `Intl.DateTimeFormat` names a zone's standard or summer time by the instant it formats
+
+A `timeZoneName` chose between a zone's standard and daylight name by asking .NET about the local time it was writing as
+if it were a UTC time, so for hours on either side of a change of clocks the name was the other one. A host's time zone
+provider (§4.275), whose offset the time is written in, was not asked at all:
+
+```js
+new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Helsinki", hour: "numeric", minute: "numeric", hourCycle: "h23", timeZoneName: "long" })
+  .format(Date.UTC(2024, 2, 31, 0, 30));
+// 4.x / earlier 5.0: "02:30 Eastern European Summer Time"      5.x: "02:30 Eastern European Standard Time"
+```
+
+The name is now chosen by the instant formatted, as [ToLocalTime](https://tc39.es/ecma402/#sec-tolocaltime)'s
+`[[InDST]]` is, for a `timeZone` and for the engine's own zone (§4.274) alike, the hour a change of clocks repeats
+included. Where the provider's offset at that instant is the one the zone's .NET rules give - always with the default
+provider, and with a provider derived from it that changes no offset - those rules decide. Otherwise the provider's own
+offsets and transitions do: an instant is summer time when its offset exceeds the offsets on both sides of the
+transitions around it and those are under a year apart.
+
+**What could break:** output recorded with the old name for an instant near a change of clocks. With a host's provider
+that writes other offsets than the machine's, the name follows the provider's, and a summer time lasting a year or more
+is named as standard time.
+
+### 4.278 The default time zone provider finds a zone's transitions from its offsets
+
+`DefaultTimeZoneProvider.GetNextTransition` and `GetPreviousTransition` read a .NET adjustment rule's transition time - a
+wall-clock time in the offset before it - as a UTC time, took the first daylight saving time start or end a rule listed
+without checking that the offset changed there, and looked no further back than the year before. So on an engine without
+a host provider, `ZonedDateTime.prototype.getTimeZoneTransition` was hours off or named a day nothing changed on, and
+`startOfDay()` of a day whose midnight a change skips (Chile's in September) fell on the day before:
+
+```js
+Temporal.ZonedDateTime.from("2024-07-01T00:00[America/New_York]").getTimeZoneTransition("next").toInstant().toString();
+// 4.x / earlier 5.0: "2024-11-03T02:00:00Z"      5.x: "2024-11-03T06:00:00Z"
+```
+
+Each day a rule says the offset may change on is now searched for the instant it does, so a transition is the zone's own
+on every target, a change of base offset with no daylight saving time (Volgograd's in 2018 and 2020) included. Nothing
+before a zone's first rule is known, as before; a host provider is unaffected.
+
+**What could break:** code that relied on the old instants from `getTimeZoneTransition` or `startOfDay()`.
+
+### 4.279 A zone's own CLDR names come before its metazone's, and a name CLDR lacks is written as an offset
+
+CLDR names some zones themselves: Europe/London's summer is British Summer Time and Europe/Dublin's Irish Standard
+Time, though their metazone, GMT, has no daylight names. `Intl.DateTimeFormat` knew only metazone names, and had filled
+GMT's daylight ones in with its standard ones, so London and Dublin were Greenwich Mean Time all year; where CLDR has no
+name for a zone in the form asked for, it wrote the system's instead (Indian/Cocos's short name was `Cocos`):
+
+```js
+new Intl.DateTimeFormat("en-US", { timeZone: "Europe/London", hour: "numeric", minute: "numeric", hourCycle: "h23", timeZoneName: "long" })
+  .format(Date.UTC(2024, 6, 15, 12));
+// 4.x / earlier 5.0: "13:00 Greenwich Mean Time"      5.x: "13:00 British Summer Time"
+```
+
+A zone's own names are now looked up before its metazone's, and a zone CLDR names but not in the form asked for is
+written in CLDR's GMT format, as ICU writes it: London's short summer name is `GMT+1`, Indian/Cocos's `GMT+6:30`. A
+system whose data gives Dublin a negative daylight saving time - tzdata's own does - still has Irish Standard Time in
+summer.
+
+**What could break:** output recorded with the old names: Greenwich Mean Time for London and Dublin in summer, `GMT`
+as London's short summer name, or a short name that was the last part of the zone's identifier.
+
+### 4.280 `timeZoneName: "longOffset"` and `"shortOffset"` write the zone's offset
+
+An `Intl.DateTimeFormat` wrote a `longOffset` or `shortOffset` time zone name as the offset of the machine's zone,
+whatever zone it formatted in, and `shortOffset` in the long form:
+
+```js
+new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", timeZoneName: "longOffset" })
+  .format(Date.UTC(2024, 6, 15, 12));
+// 4.x / earlier 5.0 on a machine in Helsinki: "8 AM GMT+03:00"      5.x: "8 AM GMT-04:00"
+```
+
+Both are now the offset of the formatter's zone - or the engine's, given no `timeZone` - at the instant formatted, in
+CLDR's GMT format as ICU 78 writes it: `GMT-04:00` long and `GMT-4` short, `GMT+05:30` and `GMT+5:30` for a half hour,
+`GMT+00:00` and `GMT+0` for UTC.
+
+**What could break:** output that recorded the machine's offset, or `shortOffset` in its long form.
+
+### 4.281 Time zone names are CLDR 48's English names, looked up as ICU looks them up
+
+`Intl.DateTimeFormat`'s time zone names came from a hand-kept table: a metazone for each zone, stale for some
+(America/Chihuahua was Mountain Time, the Kazakhstan zones still split), missing for 78 (America/Panama, Europe/Istanbul,
+most of the Pacific), whose names were then the system's, and short names CLDR gives only North American metazones:
+
+```js
+new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Paris", timeZoneName: "short" }).format(Date.UTC(2024, 0, 15));
+// 4.x / earlier 5.0: "1/15/2024, CET"      5.x: "1/15/2024, GMT+1"
+```
+
+The names are now generated from CLDR 48.2 by `tools/cldr-metazones/generate.py`, and every name is the one Node (ICU 78)
+writes:
+
+- A zone is named by the metazone it was in at the instant formatted: America/Chihuahua before 30 October 2022 is
+  Mexican Pacific Time.
+- A metazone's names are CLDR's, so outside North America a short name is the offset (`GMT+1`, `GMT+9`).
+- A `longGeneric` or `shortGeneric` name of a zone with no daylight saving time around the instant is its standard
+  name (America/Phoenix is Mountain Standard Time), else its metazone's generic name, else the zone's country or, in a
+  country of several zones, its city (`France Time`, `Chihuahua Time`).
+- `Etc/GMT` and `GMT`, which ECMA-402 makes UTC, are named as UTC; a `+00:00` offset as GMT (Greenwich Mean Time).
+- An engine zone known by its Windows identifier is named as CLDR's zone for it, but by no country or city: a Windows
+  zone spans several.
+
+**What could break:** output recorded with the old names: abbreviations CLDR does not give English (`CET`, `CEST`,
+`JST`, `EAT`, `BRT`), the system's names for the zones the table lacked (W. Central Africa Standard Time for
+Africa/Algiers), the stale metazones, a metazone's generic name for a zone without daylight saving time, or Coordinated
+Universal Time as UTC's generic name (now `GMT+00:00`).
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so

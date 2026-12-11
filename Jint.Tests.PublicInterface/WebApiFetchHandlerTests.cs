@@ -14,6 +14,7 @@ using Jint.Native.Promise;
 using Jint.Runtime;
 using Jint.WebApi;
 using Jint.WebApi.Fetch;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Jint.Tests.PublicInterface;
 
@@ -847,11 +848,9 @@ public class WebApiFetchHandlerTests
     /// <c>TimeConstraint</c> captures its deadline there. So the cadence this observes is exactly the cadence
     /// at which a statement allowance is refilled and a wall-clock deadline re-armed.
     /// <para>
-    /// That indirection is what the <i>timeout</i> half of the property has to be pinned through.
-    /// <c>TimeConstraint</c> reads <c>Stopwatch.GetTimestamp()</c> directly and has no <c>TimeProvider</c>
-    /// seam (sebastienros/jint#3232), so a test that watched a deadline span two listeners could only do it
-    /// by sleeping through a fraction of a real interval — a wall-clock race, and the flake family #3221 is
-    /// about. Counting resets says the same thing exactly.
+    /// That indirection is what the <i>timeout</i> half of the property is pinned through: watching a deadline
+    /// span two listeners would take a clock that moves while the one dispatch runs, and counting resets says the
+    /// same thing exactly.
     /// </para>
     /// </remarks>
     private sealed class BudgetProbeConstraint : Constraint
@@ -1154,16 +1153,22 @@ public class WebApiFetchHandlerTests
         // The loop is there so the listener runs past the amortized check cadence: a wall-clock constraint is
         // amortizable, so a three-statement listener would never reach a check at all and the test would pass
         // whatever the dispatch did.
+        var clock = new FakeTimeProvider();
         var engine = Listener(
             "addEventListener('fetch', event => { let n = 0; for (let i = 0; i < 500; i++) { n += i; } event.respondWith(new Response('answered')); });",
-            options => options.LimitExecutionTime(TimeSpan.FromMilliseconds(200)));
+            options =>
+            {
+                options.LimitExecutionTime(TimeSpan.FromMilliseconds(200));
+                options.Constraints.TimeProvider = clock;
+            });
 
         // Time the host spent between requests is the host's, not the script's. Entering the engine is what
         // arms the wall-clock budget — a TimeConstraint otherwise measures from the moment the previous entry
         // returned — so a request arriving long afterwards still gets its whole allowance. The dispatch is
         // bracketed in exactly what Engine.Call brackets the registered-handler route in, which is what makes
-        // that true here as well.
-        Thread.Sleep(400);
+        // that true here as well. The constraint's clock is the test's own and stands still while the script
+        // runs, so only the host's time can spend the allowance, and a loaded machine cannot.
+        clock.Advance(TimeSpan.FromMilliseconds(400));
 
         using var response = Pump(engine, engine.WebApi.InvokeFetchHandler(Get()));
         Text(response).Should().Be("answered");

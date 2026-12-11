@@ -957,6 +957,7 @@ ecma402 sec-Intl.RelativeTimeFormat.supportedLocalesOf
 ecma402 sec-PartitionRelativeTimePattern
 ecma402 sec-availablecalendars
 ecma402 sec-availablecanonicalcollations
+ecma402 sec-availableprimarytimezoneidentifiers
 ecma402 sec-basicformatmatcher
 ecma402 sec-bestavailablelocale
 ecma402 sec-bestfitformatmatcher
@@ -1073,8 +1074,10 @@ ecma402 sec-setnumberformatdigitoptions
 ecma402 sec-textdirectionoflocale
 ecma402 sec-the-intl-collator-constructor
 ecma402 sec-tointlmathematicalvalue
+ecma402 sec-tolocaltime
 ecma402 sec-torawfixed
 ecma402 sec-torawprecision
+ecma402 sec-use-of-iana-time-zone-database
 ecma402 sec-weekdaytouvalue
 ecma402 sec-weekdayuvaluetonumber
 ecma402 sec-weekinfooflocale
@@ -1239,6 +1242,7 @@ proposal-temporal sec-temporal-disambiguatepossibleepochnanoseconds
 proposal-temporal sec-temporal-duration-objects
 proposal-temporal sec-temporal-getdifferencesettings
 proposal-temporal sec-temporal-getepochnanosecondsfor
+proposal-temporal sec-temporal-getnamedtimezonenexttransition
 proposal-temporal sec-temporal-getpossibleepochnanoseconds
 proposal-temporal sec-temporal-getroundingincrementoption
 proposal-temporal sec-temporal-getroundingmodeoption
