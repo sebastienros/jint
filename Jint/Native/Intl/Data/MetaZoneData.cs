@@ -11,7 +11,7 @@ internal static class MetaZoneData
 {
     [StructLayout(LayoutKind.Auto)]
     internal readonly record struct MetaZoneNames(
-        string LongStandard,
+        string? LongStandard,
         string? LongDaylight,
         string? LongGeneric,
         string? ShortStandard,
@@ -633,7 +633,7 @@ internal static class MetaZoneData
         ["Europe_Central"] = new("Central European Standard Time", "Central European Summer Time", "Central European Time", "CET", "CEST", "CET"),
         ["Europe_Eastern"] = new("Eastern European Standard Time", "Eastern European Summer Time", "Eastern European Time", "EET", "EEST", "EET"),
         ["Europe_Western"] = new("Western European Standard Time", "Western European Summer Time", "Western European Time", "WET", "WEST", "WET"),
-        ["GMT"] = new("Greenwich Mean Time", "Greenwich Mean Time", "Greenwich Mean Time", "GMT", "GMT", "GMT"),
+        ["GMT"] = new("Greenwich Mean Time", null, "Greenwich Mean Time", "GMT", null, "GMT"),
         ["America_Eastern"] = new("Eastern Standard Time", "Eastern Daylight Time", "Eastern Time", "EST", "EDT", "ET"),
         ["America_Central"] = new("Central Standard Time", "Central Daylight Time", "Central Time", "CST", "CDT", "CT"),
         ["America_Mountain"] = new("Mountain Standard Time", "Mountain Daylight Time", "Mountain Time", "MST", "MDT", "MT"),
@@ -727,6 +727,23 @@ internal static class MetaZoneData
     };
 
     /// <summary>
+    /// The names CLDR gives a zone itself - en's <c>timeZoneNames</c> <c>&lt;zone&gt;</c> entries, CLDR 48 - which win over its
+    /// metazone's: Europe/London's summer is British Summer Time, though its metazone, GMT, has no daylight name.
+    /// </summary>
+    internal static readonly Dictionary<string, MetaZoneNames> EnUsZoneNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Etc/UTC"] = new("Coordinated Universal Time", null, null, null, null, null),
+        ["Europe/London"] = new(null, "British Summer Time", null, null, null, null),
+        ["Europe/Dublin"] = new(null, "Irish Standard Time", null, null, null, null),
+    };
+
+    /// <summary>
+    /// Whether CLDR names <paramref name="ianaId"/> at all, by its own names or its metazone's: a zone it names, but not in the
+    /// form asked for, is written in CLDR's GMT format rather than by the system's names.
+    /// </summary>
+    internal static bool HasNames(string ianaId) => TryGetNames(EnUsZoneNames, ianaId, out _) || TryGetMetaZoneNames(ianaId, out _);
+
+    /// <summary>
     /// Resolves the CLDR timezone display name for a given IANA timezone ID.
     /// </summary>
     /// <param name="ianaId">The IANA timezone identifier</param>
@@ -736,18 +753,28 @@ internal static class MetaZoneData
     /// <returns>The display name, or null if not found in CLDR data</returns>
     internal static string? GetDisplayName(string ianaId, bool isDaylightSaving, bool longName, bool generic)
     {
-        // A Link name has the metazone of the zone it points to: US/Eastern is America/New_York's "EST", not "Eastern".
-        if (!IanaToMetaZone.TryGetValue(ianaId, out var metaZone)
-            && !(TimeZoneData.TryGetLinkTarget(ianaId, out var zone) && IanaToMetaZone.TryGetValue(zone, out metaZone)))
+        if (TryGetNames(EnUsZoneNames, ianaId, out var own) && Pick(in own, isDaylightSaving, longName, generic) is { } ownName)
         {
-            return null;
+            return ownName;
         }
 
-        if (!EnUsNames.TryGetValue(metaZone, out var names))
-        {
-            return null;
-        }
+        return TryGetMetaZoneNames(ianaId, out var names) ? Pick(in names, isDaylightSaving, longName, generic) : null;
+    }
 
+    // A Link name has the names of the zone it points to: US/Eastern is America/New_York's "EST", not "Eastern".
+    private static bool TryGetNames(Dictionary<string, MetaZoneNames> table, string ianaId, out MetaZoneNames names)
+        => table.TryGetValue(ianaId, out names) || (TimeZoneData.TryGetLinkTarget(ianaId, out var zone) && table.TryGetValue(zone, out names));
+
+    private static bool TryGetMetaZoneNames(string ianaId, out MetaZoneNames names)
+    {
+        names = default;
+        return (IanaToMetaZone.TryGetValue(ianaId, out var metaZone)
+                || (TimeZoneData.TryGetLinkTarget(ianaId, out var zone) && IanaToMetaZone.TryGetValue(zone, out metaZone)))
+               && EnUsNames.TryGetValue(metaZone, out names);
+    }
+
+    private static string? Pick(in MetaZoneNames names, bool isDaylightSaving, bool longName, bool generic)
+    {
         if (generic)
         {
             return longName ? names.LongGeneric : names.ShortGeneric;
