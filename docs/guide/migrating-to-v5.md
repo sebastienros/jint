@@ -9858,6 +9858,23 @@ summer.
 **What could break:** output recorded with the old names: Greenwich Mean Time for London and Dublin in summer, `GMT`
 as London's short summer name, or a short name that was the last part of the zone's identifier.
 
+### 4.280 `timeZoneName: "longOffset"` and `"shortOffset"` write the zone's offset
+
+An `Intl.DateTimeFormat` wrote a `longOffset` or `shortOffset` time zone name as the offset of the machine's zone,
+whatever zone it formatted in, and `shortOffset` in the long form:
+
+```js
+new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", timeZoneName: "longOffset" })
+  .format(Date.UTC(2024, 6, 15, 12));
+// 4.x / earlier 5.0 on a machine in Helsinki: "8 AM GMT+03:00"      5.x: "8 AM GMT-04:00"
+```
+
+Both are now the offset of the formatter's zone - or the engine's, given no `timeZone` - at the instant formatted, in
+CLDR's GMT format as ICU 78 writes it: `GMT-04:00` long and `GMT-4` short, `GMT+05:30` and `GMT+5:30` for a half hour,
+`GMT+00:00` and `GMT+0` for UTC.
+
+**What could break:** output that recorded the machine's offset, or `shortOffset` in its long form.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so
