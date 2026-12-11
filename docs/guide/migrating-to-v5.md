@@ -9773,6 +9773,27 @@ instead of formatting the UTC wall clock. A host that needs those zones there in
 (`Options.Temporal.TimeZoneProvider`, for example over NodaTime). A host provider's offsets and refusals now apply
 to `Intl.DateTimeFormat` too.
 
+### 4.276 `Intl.supportedValuesOf('timeZone')` lists every available primary identifier
+
+[AvailablePrimaryTimeZoneIdentifiers](https://tc39.es/ecma402/#sec-availableprimarytimezoneidentifiers) is every
+primary identifier the implementation supports, and a `zone.tab` name is primary even where tzdata's default build
+links it to another country's zone (§4.272). `DefaultCldrProvider.GetSupportedTimeZones` answered a hand-kept list of
+tzdata's 337 Zones instead, so `Europe/Amsterdam`, `Atlantic/Reykjavik`, `Europe/Bratislava`, `Arctic/Longyearbyen`,
+`Antarctica/Vostok`, the four POSIX Zones and some hundred more were missing. It now answers the 448 primaries of
+its table, and `Intl.supportedValuesOf` keeps those the engine's time zone provider resolves and names by themselves, so
+every zone it lists is one `Intl.DateTimeFormat` and `Temporal` accept, and no two of them are equal:
+
+```js
+Intl.supportedValuesOf("timeZone").includes("Europe/Amsterdam");
+// 4.x / earlier 5.0: false      5.x: true
+```
+
+**What could break:** the list is longer on .NET 8 and later. On .NET Framework, where the default provider resolves
+only the IANA names it maps to Windows zones, it is shorter, about a hundred zones and no `Etc/GMT±N` among them: it no
+longer lists zones `Intl.DateTimeFormat` and `Temporal` refuse there (§4.275). A host's time zone provider decides for
+its zones: one that follows tzdata's merges, as NodaTime's does, names `Africa/Accra` by `Africa/Abidjan`, and the list
+then holds only the latter. A host that relied on the old list installs a CLDR provider of its own.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so

@@ -14,29 +14,17 @@ namespace Jint.Tests.Runtime;
 /// </summary>
 public class TimeZoneLinkNameTests
 {
-    /// <summary>
-    /// Supported non-canonical IDs skipped by the Link-target check: UTC aliases, legacy POSIX Zones, and Vostok.
-    /// The four POSIX Zones are in tzdb's backward file but may be absent without the tzdata-legacy package.
-    /// </summary>
-    private static readonly HashSet<string> NonCanonicalZones =
-        ["Etc/GMT", "Etc/UTC", "CST6CDT", "EST5EDT", "MST7MDT", "PST8PDT", "Antarctica/Vostok"];
-
     [Test]
     public void EveryLinkNameHasAZone()
     {
-        var canonical = new HashSet<string>(TimeZoneData.GetCanonicalTimeZones(), StringComparer.Ordinal);
+        // A Link's target is a Zone: a name the table holds that is no Link itself, so a lookup takes one step.
+        var known = new HashSet<string>(TimeZoneData.GetAllTimeZones(), StringComparer.Ordinal);
         var unresolved = new List<string>();
 
         foreach (var name in TimeZoneData.GetAllTimeZones())
         {
-            if (canonical.Contains(name) || NonCanonicalZones.Contains(name))
-            {
-                continue;
-            }
-
-            if (!TimeZoneData.TryGetLinkTarget(name, out var zone)
-                || TimeZoneData.TryGetLinkTarget(zone, out _)
-                || !(canonical.Contains(zone) || NonCanonicalZones.Contains(zone)))
+            if (TimeZoneData.TryGetLinkTarget(name, out var zone)
+                && (!known.Contains(zone) || TimeZoneData.TryGetLinkTarget(zone, out _)))
             {
                 unresolved.Add(name);
             }
