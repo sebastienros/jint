@@ -91,6 +91,29 @@ public class IntlDateTimeFormatNamedTimeZoneTests
             .AsString().Should().Be(expected);
     }
 
+    // longOffset and shortOffset are the zone's offset at the instant in CLDR's GMT format, not the machine's: short drops
+    // a leading zero and zero minutes, and a zero offset is GMT+00:00 and GMT+0 - as Node (ICU 78) writes them.
+    [Theory]
+    [InlineData("America/New_York", "longOffset", "8 AM GMT-04:00")]
+    [InlineData("America/New_York", "shortOffset", "8 AM GMT-4")]
+    [InlineData("Asia/Kolkata", "longOffset", "5 PM GMT+05:30")]
+    [InlineData("Asia/Kolkata", "shortOffset", "5 PM GMT+5:30")]
+#if !NETFRAMEWORK
+    // (.NET Framework's default provider knows neither Newfoundland's zone nor Abidjan's.)
+    [InlineData("America/St_Johns", "longOffset", "9 AM GMT-02:30")]
+    [InlineData("America/St_Johns", "shortOffset", "9 AM GMT-2:30")]
+    [InlineData("Africa/Abidjan", "longOffset", "12 PM GMT+00:00")]
+    [InlineData("Africa/Abidjan", "shortOffset", "12 PM GMT+0")]
+#endif
+    [InlineData("UTC", "longOffset", "12 PM GMT+00:00")]
+    [InlineData("UTC", "shortOffset", "12 PM GMT+0")]
+    [InlineData("Europe/London", "longOffset", "1 PM GMT+01:00")]
+    public void WritesAnOffsetNameAsTheZonesOffset(string timeZone, string style, string expected)
+    {
+        new Engine().Evaluate($"new Intl.DateTimeFormat('en-US', {{ timeZone: '{timeZone}', hour: 'numeric', timeZoneName: '{style}' }}).format(Date.UTC(2024, 6, 15, 12))")
+            .AsString().Should().Be(expected);
+    }
+
     [Fact]
     public void EveryFormattingEntryShowsTheZonesWallClock()
     {
