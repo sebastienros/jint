@@ -1320,7 +1320,8 @@ internal sealed class JsDateTimeFormat : ObjectInstance
             var offset = TryParseOffset(TimeZone);
             if (offset.HasValue)
             {
-                return FormatGmtOffset(offset.Value, longName);
+                // ICU names a zero offset zone as GMT itself.
+                return offset.Value == TimeSpan.Zero ? "GMT" : FormatGmtOffset(offset.Value, longName);
             }
 
             // Try CLDR metazone data first (provides locale-correct names)
@@ -1395,15 +1396,11 @@ internal sealed class JsDateTimeFormat : ObjectInstance
     }
 
     /// <summary>
-    /// Formats a GMT offset display name. Short: "GMT+1", Long: "GMT+01:00".
+    /// An offset in CLDR's GMT format, as ICU 78 writes it: long "GMT+01:00", short "GMT+1" or "GMT+5:30", and a zero offset
+    /// "GMT+00:00" and "GMT+0".
     /// </summary>
     private static string FormatGmtOffset(TimeSpan offset, bool longName)
     {
-        if (offset == TimeSpan.Zero)
-        {
-            return "GMT";
-        }
-
         var sign = offset < TimeSpan.Zero ? "-" : "+";
         var absOffset = offset < TimeSpan.Zero ? offset.Negate() : offset;
 

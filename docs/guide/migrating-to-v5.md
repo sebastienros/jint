@@ -9870,7 +9870,8 @@ new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric"
 ```
 
 Both are now the offset of the formatter's zone - or the engine's, given no `timeZone` - at the instant formatted, in
-CLDR's GMT format: `GMT-04:00` long and `GMT-4` short, `GMT+05:30` and `GMT+5:30` for a half hour, `GMT` for UTC.
+CLDR's GMT format as ICU 78 writes it: `GMT-04:00` long and `GMT-4` short, `GMT+05:30` and `GMT+5:30` for a half hour,
+`GMT+00:00` and `GMT+0` for UTC.
 
 **What could break:** output that recorded the machine's offset, or `shortOffset` in its long form.
 
