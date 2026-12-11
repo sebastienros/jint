@@ -388,6 +388,51 @@ internal sealed class JsDateTimeFormat : ObjectInstance
         return isDst;
     }
 
+    // ICU names a zone with no daylight saving time around an instant - none at it, nor within 184 days either side - by its
+    // standard name where a generic one is asked for (TimeZoneGenericNames::formatGenericNonLocationName): Arizona is
+    // Mountain Standard Time, not Mountain Time. It is read at the instant and every 23 days to 184 days either side, which
+    // finds a summer as short as Fiji's nine weeks of 2019.
+    private static readonly int[] DaylightSavingTimeProbeDays = [0, -23, 23, -46, 46, -69, 69, -92, 92, -115, 115, -138, 138, -161, 161, -184, 184];
+
+    private bool ObservesDaylightSavingTime(string timeZoneId, DateTime instant)
+    {
+        foreach (var days in DaylightSavingTimeProbeDays)
+        {
+            if (TryAddDays(instant, days, out var at) && IsDaylightSavingTime(timeZoneId, at))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool ObservesDaylightSavingTime(TimeZoneInfo zone, DateTime instant)
+    {
+        foreach (var days in DaylightSavingTimeProbeDays)
+        {
+            if (TryAddDays(instant, days, out var at) && IsDaylightSavingTime(zone, at))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryAddDays(DateTime value, int days, out DateTime result)
+    {
+        var ticks = value.Ticks + days * TimeSpan.TicksPerDay;
+        if (ticks < DateTime.MinValue.Ticks || ticks > DateTime.MaxValue.Ticks)
+        {
+            result = default;
+            return false;
+        }
+
+        result = new DateTime(ticks, value.Kind);
+        return true;
+    }
+
     /// <summary>
     /// Parses an offset timezone string like "+03:00" or "-07:30" and returns the TimeSpan offset.
     /// </summary>
@@ -1304,36 +1349,42 @@ internal sealed class JsDateTimeFormat : ObjectInstance
 
     /// <summary>
     /// The name of this formatter's zone, or of the engine's, at <paramref name="instant"/>, the instant formatted, whose
-    /// wall clock is <paramref name="dateTime"/> (<see cref="ToFormatterTimeZone"/>); a generic name never asks whether it
-    /// is summer time.
+    /// wall clock is <paramref name="dateTime"/> (<see cref="ToFormatterTimeZone"/>): CLDR's English name, as ICU looks it up
+    /// (<see cref="Data.MetaZoneData"/>); for a zone CLDR knows but has no such name for - Europe/London's short summer name -
+    /// the offset in CLDR's GMT format; the system's name only for a zone CLDR does not know.
     /// </summary>
     private string GetTimeZoneDisplayName(DateTime dateTime, DateTime instant, bool longName, bool generic)
     {
         if (TimeZone != null)
         {
-            if (string.Equals(TimeZone, "UTC", StringComparison.OrdinalIgnoreCase))
+            var zone = TimeZone;
+            if (TryParseOffset(TimeZone) is { } offset)
             {
-                return longName ? "Coordinated Universal Time" : "UTC";
+                if (offset != TimeSpan.Zero)
+                {
+                    return FormatGmtOffset(offset, longName);
+                }
+
+                // ICU names a zero offset as GMT itself.
+                zone = "Etc/GMT";
+            }
+            else if (string.Equals(zone, "Etc/GMT", StringComparison.OrdinalIgnoreCase) || string.Equals(zone, "GMT", StringComparison.OrdinalIgnoreCase))
+            {
+                // ECMA-402 makes these UTC (https://tc39.es/ecma402/#sec-use-of-iana-time-zone-database), and so names them;
+                // another name of GMT, such as Etc/GMT+0, keeps CLDR's.
+                zone = "Etc/UTC";
             }
 
-            // Handle offset timezone format like "+00:00", "+03:00", "-07:30"
-            var offset = TryParseOffset(TimeZone);
-            if (offset.HasValue)
-            {
-                // ICU names a zero offset zone as GMT itself.
-                return offset.Value == TimeSpan.Zero ? "GMT" : FormatGmtOffset(offset.Value, longName);
-            }
-
-            // Try CLDR metazone data first (provides locale-correct names)
             var isDst = !generic && IsDaylightSavingTime(TimeZone, instant);
-            var cldrName = Data.MetaZoneData.GetDisplayName(TimeZone, isDst, longName, generic);
+            var cldrName = generic
+                ? Data.MetaZoneData.GetGenericName(zone, instant, longName, ObservesDaylightSavingTime(TimeZone, instant))
+                : Data.MetaZoneData.GetSpecificName(zone, instant, isDst, longName);
             if (cldrName != null)
             {
                 return cldrName;
             }
 
-            // A zone CLDR names, but not in this form - Europe/London's short summer name - is written in CLDR's GMT format.
-            if (Data.MetaZoneData.HasNames(TimeZone))
+            if (Data.MetaZoneData.IsKnown(zone))
             {
                 return FormatGmtOffset(OffsetOf(dateTime, instant), longName);
             }
@@ -1352,28 +1403,22 @@ internal sealed class JsDateTimeFormat : ObjectInstance
             var fallbackParts = TimeZone.Split('/');
             return longName ? TimeZone : fallbackParts[fallbackParts.Length - 1];
         }
-        // No explicit timezone: use the engine's default timezone
+        // No explicit timezone: use the engine's default timezone, an IANA or a Windows one, which CLDR knows by its zone
         var defaultTz = _engine.Options.TimeSystem.DefaultTimeZone;
-
+        var defaultTzId = defaultTz.Id;
         var defaultIsDst = !generic && IsDaylightSavingTime(defaultTz, instant);
 
-        // Try to get an IANA timezone ID for the CLDR lookup.
-        // The IanaToMetaZone table also includes Windows timezone ID aliases for .NET Framework compatibility.
-        var defaultTzId = defaultTz.Id;
-#if NET8_0_OR_GREATER
-        if (!defaultTz.HasIanaId && TimeZoneInfo.TryConvertWindowsIdToIanaId(defaultTzId, out var defaultIanaId))
-        {
-            defaultTzId = defaultIanaId;
-        }
-#endif
-
-        var defaultCldrName = Data.MetaZoneData.GetDisplayName(defaultTzId, defaultIsDst, longName, generic);
+        // A value the engine's zone did not convert is its wall clock; a metazone is chosen by the instant in UTC.
+        var utc = instant.Kind == DateTimeKind.Utc ? instant : dateTime - OffsetOf(dateTime, instant);
+        var defaultCldrName = generic
+            ? Data.MetaZoneData.GetGenericName(defaultTzId, utc, longName, ObservesDaylightSavingTime(defaultTz, instant))
+            : Data.MetaZoneData.GetSpecificName(defaultTzId, utc, defaultIsDst, longName);
         if (defaultCldrName != null)
         {
             return defaultCldrName;
         }
 
-        if (Data.MetaZoneData.HasNames(defaultTzId))
+        if (Data.MetaZoneData.IsKnown(defaultTzId))
         {
             return FormatGmtOffset(OffsetOf(dateTime, instant), longName);
         }
