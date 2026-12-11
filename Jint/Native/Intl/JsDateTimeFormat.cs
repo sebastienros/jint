@@ -1,5 +1,6 @@
 ﻿using System.Globalization;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Text;
 using Jint.Native.Date;
 using Jint.Native.Object;
@@ -327,12 +328,48 @@ internal sealed class JsDateTimeFormat : ObjectInstance
         }
     }
 
+    // Per zone, its adjustment rules whose daylight saving time is negative: tzdata's own data gives Europe/Dublin Irish
+    // Standard Time as its standard time and its winters' GMT as "daylight", and .NET on a system built from that data
+    // reports it so: on Linux, a rule per winter and none for the summers between. CLDR, as .NET's Windows data, names
+    // the summer the daylight time, so within such winters and between them the flag is read the other way round. Most
+    // zones have none, which costs one lookup.
+    private static readonly ConditionalWeakTable<TimeZoneInfo, TimeZoneInfo.AdjustmentRule[]> NegativeDaylightRules = new();
+
     /// <summary>
-    /// Whether <paramref name="instant"/> is summer time in <paramref name="zone"/>: exactly, for an instant in UTC; for a
-    /// value given as the zone's own local time, an hour a change of clocks repeats counts as standard time.
+    /// Whether <paramref name="instant"/> is summer time in <paramref name="zone"/>, as CLDR's names have it: exactly, for an
+    /// instant in UTC; for a value given as the zone's own local time, an hour a change of clocks repeats counts as standard
+    /// time.
     /// </summary>
     private static bool IsDaylightSavingTime(TimeZoneInfo zone, DateTime instant)
-        => zone.IsDaylightSavingTime(instant.Kind == DateTimeKind.Utc ? instant : DateTime.SpecifyKind(instant, DateTimeKind.Unspecified));
+    {
+        var isDst = zone.IsDaylightSavingTime(instant.Kind == DateTimeKind.Utc ? instant : DateTime.SpecifyKind(instant, DateTimeKind.Unspecified));
+        var negative = NegativeDaylightRules.GetValue(zone, static z => System.Array.FindAll(z.GetAdjustmentRules(), static rule => rule.DaylightDelta < TimeSpan.Zero));
+        if (negative.Length > 0)
+        {
+            // The instant is in such a winter, or in a summer between two of them, each within a year of it.
+            var day = (instant.Kind == DateTimeKind.Utc ? TimeZoneInfo.ConvertTimeFromUtc(instant, zone) : instant).Date;
+            var yearBefore = day.Year > 1 ? day.AddYears(-1) : DateTime.MinValue;
+            var yearAfter = day.Year < 9999 ? day.AddYears(1) : DateTime.MaxValue;
+            bool winterBefore = false, winterAfter = false;
+            foreach (var rule in negative)
+            {
+                if (rule.DateStart <= day && day <= rule.DateEnd)
+                {
+                    return !isDst;
+                }
+
+                winterBefore |= rule.DateEnd < day && yearBefore <= rule.DateEnd;
+                winterAfter |= day < rule.DateStart && rule.DateStart <= yearAfter;
+            }
+
+            if (winterBefore && winterAfter)
+            {
+                return !isDst;
+            }
+        }
+
+        return isDst;
+    }
 
     /// <summary>
     /// Parses an offset timezone string like "+03:00" or "-07:30" and returns the TimeSpan offset.
@@ -1762,6 +1799,12 @@ internal sealed class JsDateTimeFormat : ObjectInstance
                 return cldrName;
             }
 
+            // A zone CLDR names, but not in this form - Europe/London's short summer name - is written in CLDR's GMT format.
+            if (Data.MetaZoneData.HasNames(TimeZone) && OffsetAt(TimeZone, instant) is { } zoneOffset)
+            {
+                return FormatGmtOffset(zoneOffset, longName);
+            }
+
             // Fallback to .NET TimeZoneInfo names
             if (DefaultTimeZoneProvider.TryFindTimeZone(TimeZone, out var timeZoneInfo))
             {
@@ -1797,6 +1840,11 @@ internal sealed class JsDateTimeFormat : ObjectInstance
             return defaultCldrName;
         }
 
+        if (Data.MetaZoneData.HasNames(defaultTzId))
+        {
+            return FormatGmtOffset(defaultTz.GetUtcOffset(instant), longName);
+        }
+
         // Fallback to .NET TimeZoneInfo names
         if (longName)
         {
@@ -1812,6 +1860,19 @@ internal sealed class JsDateTimeFormat : ObjectInstance
         }
 
         return defaultIsDst ? defaultTz.DaylightName : defaultTz.StandardName;
+    }
+
+    /// <summary>The engine's time zone provider's offset for a named zone at <paramref name="instant"/>, the one the time is written in.</summary>
+    private TimeSpan? OffsetAt(string timeZoneId, DateTime instant)
+    {
+        try
+        {
+            return TimeSpan.FromTicks(_engine.Options.Temporal.TimeZoneProvider.GetOffsetNanosecondsFor(timeZoneId, EpochNanosecondsOf(instant)) / 100);
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
     }
 
     /// <summary>
