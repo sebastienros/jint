@@ -15,9 +15,12 @@ internal enum RegexInputKind
 /// <summary>The requested execution policy.</summary>
 internal enum RegexExecutionMode
 {
-    /// <summary>Use the bounded interpreter.</summary>
+    /// <summary>Use only the bounded reference interpreter, without accelerators: the differential oracle.</summary>
     Interpreted,
-    /// <summary>Use measured eligible compilation when available, otherwise interpretation.</summary>
+    /// <summary>
+    /// The default: eligible semantic accelerators and interpreted kernels over the lowered plan, falling back to the
+    /// reference interpreter for every search they do not model. No code is generated at run time.
+    /// </summary>
     Auto
 }
 
@@ -26,7 +29,7 @@ internal enum RegexExecutionBackend
 {
     /// <summary>Instructions or tables.</summary>
     Interpreted,
-    /// <summary>Previously generated executable code.</summary>
+    /// <summary>Kernels the GregsEx source generator emitted at build time ([GeneratedPattern]).</summary>
     Compiled
 }
 

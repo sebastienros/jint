@@ -73,7 +73,7 @@ internal sealed record RegexCompileOptions
 {
     /// <summary>Requested matching storage representation.</summary>
     public RegexInputKind InputKind { get; }
-    /// <summary>Requested backend preference.</summary>
+    /// <summary>Execution preference: Auto (the default) or the Interpreted reference.</summary>
     public RegexExecutionMode ExecutionMode { get; }
     /// <summary>Compilation ceilings.</summary>
     public RegexCompileLimits Limits { get; }
@@ -82,7 +82,7 @@ internal sealed record RegexCompileOptions
 
     /// <summary>Creates validated options; profile admission is checked separately.</summary>
     public RegexCompileOptions(RegexInputKind inputKind = RegexInputKind.Utf16,
-        RegexExecutionMode executionMode = RegexExecutionMode.Interpreted,
+        RegexExecutionMode executionMode = RegexExecutionMode.Auto,
         RegexCompileLimits? limits = null, RegexMatchLimits? defaultMatchLimits = null)
     {
         if (!Enum.IsDefined(inputKind))
