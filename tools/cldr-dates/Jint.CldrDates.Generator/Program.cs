@@ -36,6 +36,7 @@ var binPath = Path.Combine(dataDirectory, "DateTimePatterns.bin");
 var codePath = Path.Combine(dataDirectory, "DateTimePatternData.Data.cs");
 var calendarBinPath = Path.Combine(dataDirectory, "DateTimeCalendarPatterns.bin");
 var calendarCodePath = Path.Combine(dataDirectory, "DateTimeCalendarPatternData.Data.cs");
+var numberingCodePath = Path.Combine(dataDirectory, "DefaultNumberingSystemData.Data.cs");
 
 var pin = Pin.Load(Path.Combine(toolDirectory, "pin.json"));
 Console.WriteLine($"CLDR {pin.CldrVersion} ({pin.CldrReleaseTag}) via cldr-json {pin.CldrJsonVersion}; inputs cached in {cacheDirectory}");
@@ -60,6 +61,10 @@ CalendarPatternFile.VerifyRoundTrip(calendarResult.Bytes, calendars, parents);
 Console.WriteLine("  calendar round trip: every locale of every calendar decodes to what was written");
 PrintCalendarStatistics(calendarResult);
 var calendarCode = EmitCalendarCode(pin, locales.Count, calendars, calendarResult);
+
+var nonLatinDefaults = DefaultNumberingSystems.NonLatin(inputs, ids);
+Console.WriteLine($"  default numbering systems: {nonLatinDefaults.Count} of {ids.Count} locales default to one that is not latn");
+var numberingCode = DefaultNumberingSystems.EmitCode(pin, ids.Count, nonLatinDefaults);
 
 var failed = false;
 foreach (var (name, path, bytesPath, payload, bytes, text) in new[]
@@ -99,7 +104,32 @@ foreach (var (name, path, bytesPath, payload, bytes, text) in new[]
     }
 }
 
+failed |= !await WriteCodeAsync(numberingCodePath, numberingCode, check).ConfigureAwait(false);
+
 return failed ? 1 : 0;
+
+// A generated file that is code alone is compared as text, so a checkout's line endings are not a difference. Answers
+// whether the committed file is, or now is, what the pinned data generates.
+static async Task<bool> WriteCodeAsync(string path, string code, bool check)
+{
+    var name = Path.GetFileName(path);
+    var committed = File.Exists(path) ? File.ReadAllText(path).ReplaceLineEndings("\n") : "";
+    if (string.Equals(committed, code, StringComparison.Ordinal))
+    {
+        Console.WriteLine(check ? $"--check: {name} is what the pinned data generates" : $"  {name}: the content is the committed one; left as it is");
+        return true;
+    }
+
+    if (check)
+    {
+        Console.Error.WriteLine($"--check: {name} differs from what the pinned data generates");
+        return false;
+    }
+
+    await File.WriteAllTextAsync(path, code, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)).ConfigureAwait(false);
+    Console.WriteLine($"  wrote {path}");
+    return true;
+}
 
 static string FindRepository(string start)
 {

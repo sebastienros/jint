@@ -14,6 +14,11 @@
       "integrity": "sha512-zfmLothncSwfv2jlevoSrgI2VGgH8SDGHXst6jUEotHA8nq9Igeg9jzdJDFtBso9pgJuG89DK16TzrmZDdo2Bg=="
     },
     {
+      "name": "cldr-numbers-full",
+      "tarball": "https://registry.npmjs.org/cldr-numbers-full/-/cldr-numbers-full-48.2.0.tgz",
+      "integrity": "sha512-0EQ+UkVDsyXOlxnWnL1RIENVZFqCnb04D1Yrku0obnOyttbuZz8tHmUd5c5AEvhGS/Gg2zI4fTaCm51LSGITog=="
+    },
+    {
       "name": "cldr-cal-buddhist-full",
       "tarball": "https://registry.npmjs.org/cldr-cal-buddhist-full/-/cldr-cal-buddhist-full-48.2.0.tgz",
       "integrity": "sha512-bdc08W3e/uGGypQYUCNIrM2TldixnIQpW0Ybr2ynxQkojmqgkPk9f6FpOR370eblCMTO57SEgSx59ZXYaBE/og=="

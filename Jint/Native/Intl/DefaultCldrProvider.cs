@@ -228,8 +228,8 @@ public class DefaultCldrProvider : ICldrProvider
     /// <inheritdoc />
     public virtual string? GetDefaultNumberingSystem(string locale)
     {
-        // Default provider has no per-locale CLDR data; caller falls back to "latn".
-        return null;
+        // CLDR's defaultNumberingSystem for the locale that serves the tag; null where it is Latin.
+        return Data.DefaultNumberingSystemData.Of(locale);
     }
 
     /// <inheritdoc />

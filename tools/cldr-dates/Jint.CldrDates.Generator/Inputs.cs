@@ -39,14 +39,20 @@ internal sealed record PinnedFile(string Path, string Url, string Sha256)
 /// </summary>
 internal sealed class Inputs
 {
-    private Inputs(Dictionary<string, byte[]> datesFiles, Dictionary<string, byte[]> coreFiles, Dictionary<string, byte[]> calendarFiles, XDocument supplementalData, Dictionary<string, byte[]> mainXmlFiles)
+    private Inputs(Dictionary<string, byte[]> datesFiles, Dictionary<string, byte[]> coreFiles, Dictionary<string, byte[]> calendarFiles, Dictionary<string, byte[]> numbersFiles, XDocument supplementalData, Dictionary<string, byte[]> mainXmlFiles)
     {
         DatesFiles = datesFiles;
         CoreFiles = coreFiles;
         CalendarFiles = calendarFiles;
+        NumbersFiles = numbersFiles;
         SupplementalData = supplementalData;
         MainXmlFiles = mainXmlFiles;
     }
+
+    /// <summary>
+    /// <c>package/main/&lt;locale&gt;/numbers.json</c> from cldr-numbers-full, for each locale's default numbering system.
+    /// </summary>
+    internal Dictionary<string, byte[]> NumbersFiles { get; }
 
     /// <summary>
     /// CLDR's own, unresolved locale files, <c>common/main/&lt;locale&gt;.xml</c> from <c>cldr-common</c>, keyed by the file
@@ -94,6 +100,11 @@ internal sealed class Inputs
             || string.Equals(name, "package/defaultContent.json", StringComparison.Ordinal)
             || name.StartsWith("package/supplemental/", StringComparison.Ordinal));
 
+        var numbers = pin.Package("cldr-numbers-full");
+        var numbersTarball = await FetchAsync(http, numbers.Tarball, Path.Combine(cacheDirectory, numbers.FileName), bytes => Integrity(bytes) == numbers.Integrity, "npm integrity " + numbers.Integrity).ConfigureAwait(false);
+        var numbersFiles = ReadTarball(numbersTarball, static name =>
+            name.StartsWith("package/main/", StringComparison.Ordinal) && name.EndsWith("/numbers.json", StringComparison.Ordinal));
+
         var calendarFiles = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         foreach (var packageName in CalendarSpec.All.Select(c => c.Package).Distinct(StringComparer.Ordinal))
         {
@@ -123,7 +134,7 @@ internal sealed class Inputs
         }
 
         using var xmlStream = new MemoryStream(xml);
-        return new Inputs(datesFiles, coreFiles, calendarFiles, XDocument.Load(xmlStream), mainXmlFiles);
+        return new Inputs(datesFiles, coreFiles, calendarFiles, numbersFiles, XDocument.Load(xmlStream), mainXmlFiles);
     }
 
     internal static string Integrity(byte[] bytes) => "sha512-" + Convert.ToBase64String(SHA512.HashData(bytes));
