@@ -325,6 +325,27 @@ The two rows still slower were already slower at `401eeeba9`:
   a valid one costs 2.71 µs against 1.65 µs, about 0.1 µs of it the legacy `RegExp` statics in `test()` and the rest
   the backtracking interpreter against the compiled `Regex` `main` switches a repeated pattern to.
 
+### 5.5 After gregsex#49 and gregsex#50
+
+[sebastienros/gregsex#49](https://github.com/sebastienros/gregsex/pull/49) gives the engine its own vector loop for
+literals (one anchor, then two after six false hits), a lazy DFA for `test` and range searches over bounded regular
+patterns, and follow-filtered give-back for greedy runs. Its literal loop had AVX2 and SSE2 lanes only, so on Arm64 the
+three literal rows stayed behind `main`; [sebastienros/gregsex#50](https://github.com/sebastienros/gregsex/pull/50)
+adds the NEON lane, which compares 16-bit units because narrowing to bytes first gains nothing there.
+
+Apple M4 Pro, .NET 10, `measure-paired.ps1`, `main` at `98e87cde4`; one round before gregsex#50, three with it:
+
+| Row | Before gregsex#50 | With gregsex#50 | 95% CI |
+| --- | ---: | ---: | --- |
+| `icase-literal-test` | +8.4% | **−48.9%** | [−49.2, −48.1] |
+| `literal-replace-g` | +7.8% | **−15.7%** | [−16.1, −15.6] |
+| `literal-test` | +10.7% | **−14.1%** | [−15.1, −13.4] |
+| `control-indexOf` (no regex code) | +0.5% | −0.2% | [−1.5, +0.6] |
+
+A single round of all 43 gate rows on Windows x64 (AMD EPYC 7763, .NET 10) read 38 of the 41 regex rows faster, among
+them `greedy-dotstar-test` −88.2% and `icase-literal-test` −44.2%. `string-validate-input` read +3.7%. The control moved
++44.7% in that round, so it settles none of the small differences. The pull request description has every row.
+
 ## 6. Follow-ups
 
 - **The backtracking ceiling (J5).** [sebastienros/gregsex#4](https://github.com/sebastienros/gregsex/pull/4) made
@@ -346,8 +367,8 @@ The two rows still slower were already slower at `401eeeba9`:
 - **The literal scan and `greedy-dotstar-test`** are fixed on x64 by gregsex#46 (§5.4): the literal rows are level
   with `main`, `/a.*a/` is 14–19% faster, and `char-split` read −4.5% in the same gate. `AnchoredLiteral` is fixed
   (gregsex#22).
-- **The case-insensitive literal scan** (`icase-literal-test` +7.5% on x64, §5.4): the remaining gap is the JIT's
-  layout of the BCL's `SearchValues<string>` call, which only a vector loop of GregsEx's own would close.
+- **The case-insensitive literal scan** (`icase-literal-test`) has its own vector loop since gregsex#49, and on Arm64
+  since gregsex#50 (§5.5).
 - **A short `/a.*a/`**: over a 256-character subject the call costs about 620 ns around a 16 ns scan, +43% against
   `main` on x64. The fixed cost predates gregsex#46.
 - **A many-match case-insensitive global replace**: `replace(/ZAB/gi)` with about 1,640 matches over 64 KiB read
