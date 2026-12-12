@@ -16,6 +16,7 @@ using ExecutionState = Jint.Runtime.RegExp.GregsEx.Contracts.RunState;
 #if NET8_0_OR_GREATER
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 #endif
 
@@ -3175,6 +3176,13 @@ internal sealed class EcmaAccelerator
         }
 
 #if NET8_0_OR_GREATER
+        if (_literalHasTwoAnchors && AdvSimd.Arm64.IsSupported)
+        {
+            return _literalIgnoreCase
+                ? IndexOfTwoAnchorArm64<IgnoreCaseScan>(span, lit, _literalAnchor0Offset, _literalAnchor1Offset, _literalAnchor0Char, _literalAnchor1Char)
+                : IndexOfTwoAnchorArm64<OrdinalScan>(span, lit, _literalAnchor0Offset, _literalAnchor1Offset, _literalAnchor0Char, _literalAnchor1Char);
+        }
+
         if (_literalHasTwoAnchors && (Avx2.IsSupported || Sse2.IsSupported))
         {
             return _literalIgnoreCase
@@ -3708,6 +3716,167 @@ internal sealed class EcmaAccelerator
 
         return -1;
     }
+
+    // Type arguments of IndexOfTwoAnchorArm64: the JIT compiles a copy per struct, so neither copy tests the case mode.
+    private readonly struct OrdinalScan;
+    private readonly struct IgnoreCaseScan;
+
+    // The two-anchor scan for Arm64, shaped like the AVX2 one: 32 positions at a time on the rarest char alone, then on
+    // both anchors after 6 false positives. It compares 16-bit units: NEON narrows one vector per instruction, so packing
+    // to bytes first costs as many instructions as it saves.
+    private static int IndexOfTwoAnchorArm64<TCase>(ReadOnlySpan<char> span, ReadOnlySpan<char> lit, int off0, int off1, char c0, char c1)
+        where TCase : struct
+    {
+        var maxStart = span.Length - lit.Length;
+        if (maxStart < 0)
+        {
+            return -1;
+        }
+
+        var fold0 = typeof(TCase) == typeof(IgnoreCaseScan) && IsAsciiLetter(c0) ? (ushort)0x20 : (ushort)0;
+        var fold1 = typeof(TCase) == typeof(IgnoreCaseScan) && IsAsciiLetter(c1) ? (ushort)0x20 : (ushort)0;
+        var target0 = (ushort)(c0 | fold0);
+        var target1 = (ushort)(c1 | fold1);
+
+        if (maxStart < 7)
+        {
+            for (var pos = 0; pos <= maxStart; pos++)
+            {
+                if ((span[pos + off0] | fold0) == target0 && (span[pos + off1] | fold1) == target1 &&
+                    VerifyAt<TCase>(span, pos, lit, off0, off1))
+                {
+                    return pos;
+                }
+            }
+
+            return -1;
+        }
+
+        ref var anchor0 = ref Unsafe.Add(ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(span)), off0);
+        ref var anchor1 = ref Unsafe.Add(ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(span)), off1);
+        var f0 = Vector128.Create(fold0);
+        var f1 = Vector128.Create(fold1);
+        var t0 = Vector128.Create(target0);
+        var t1 = Vector128.Create(target1);
+        nuint i = 0;
+
+        if (maxStart >= 31)
+        {
+            var last32 = (nuint)(maxStart - 31);
+            var falsePositives = 0;
+            while (i <= last32 && falsePositives < 6)
+            {
+                var a = EqualUnits<TCase>(ref anchor0, i, f0, t0);
+                var b = EqualUnits<TCase>(ref anchor0, i + 8, f0, t0);
+                var c = EqualUnits<TCase>(ref anchor0, i + 16, f0, t0);
+                var d = EqualUnits<TCase>(ref anchor0, i + 24, f0, t0);
+                if ((a | b | c | d) != Vector128<ushort>.Zero)
+                {
+                    for (var mask = HitMask(a, b); mask != 0; mask &= mask - 1)
+                    {
+                        var pos = (int)i + (BitOperations.TrailingZeroCount(mask) >> 2);
+                        if ((span[pos + off1] | fold1) == target1 && VerifyAt<TCase>(span, pos, lit, off0, off1))
+                        {
+                            return pos;
+                        }
+
+                        falsePositives++;
+                    }
+
+                    for (var mask = HitMask(c, d); mask != 0; mask &= mask - 1)
+                    {
+                        var pos = (int)i + 16 + (BitOperations.TrailingZeroCount(mask) >> 2);
+                        if ((span[pos + off1] | fold1) == target1 && VerifyAt<TCase>(span, pos, lit, off0, off1))
+                        {
+                            return pos;
+                        }
+
+                        falsePositives++;
+                    }
+                }
+
+                i += 32;
+            }
+
+            while (i <= last32)
+            {
+                var a = EqualUnits<TCase>(ref anchor0, i, f0, t0) & EqualUnits<TCase>(ref anchor1, i, f1, t1);
+                var b = EqualUnits<TCase>(ref anchor0, i + 8, f0, t0) & EqualUnits<TCase>(ref anchor1, i + 8, f1, t1);
+                var c = EqualUnits<TCase>(ref anchor0, i + 16, f0, t0) & EqualUnits<TCase>(ref anchor1, i + 16, f1, t1);
+                var d = EqualUnits<TCase>(ref anchor0, i + 24, f0, t0) & EqualUnits<TCase>(ref anchor1, i + 24, f1, t1);
+                if ((a | b | c | d) != Vector128<ushort>.Zero)
+                {
+                    for (var mask = HitMask(a, b); mask != 0; mask &= mask - 1)
+                    {
+                        var pos = (int)i + (BitOperations.TrailingZeroCount(mask) >> 2);
+                        if (VerifyAt<TCase>(span, pos, lit, off0, off1))
+                        {
+                            return pos;
+                        }
+                    }
+
+                    for (var mask = HitMask(c, d); mask != 0; mask &= mask - 1)
+                    {
+                        var pos = (int)i + 16 + (BitOperations.TrailingZeroCount(mask) >> 2);
+                        if (VerifyAt<TCase>(span, pos, lit, off0, off1))
+                        {
+                            return pos;
+                        }
+                    }
+                }
+
+                i += 32;
+            }
+        }
+
+        // The tail, or all of a short subject: 8 positions at a time, the last block overlapping the one before it.
+        var last8 = (nuint)(maxStart - 7);
+        while (i <= (nuint)maxStart)
+        {
+            if (i > last8)
+            {
+                i = last8;
+            }
+
+            var eq = EqualUnits<TCase>(ref anchor0, i, f0, t0) & EqualUnits<TCase>(ref anchor1, i, f1, t1);
+            if (eq != Vector128<ushort>.Zero)
+            {
+                for (var mask = HitMask(eq, Vector128<ushort>.Zero); mask != 0; mask &= mask - 1)
+                {
+                    var pos = (int)i + (BitOperations.TrailingZeroCount(mask) >> 2);
+                    if (VerifyAt<TCase>(span, pos, lit, off0, off1))
+                    {
+                        return pos;
+                    }
+                }
+            }
+
+            i += 8;
+        }
+
+        return -1;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector128<ushort> EqualUnits<TCase>(ref ushort source, nuint offset, Vector128<ushort> fold, Vector128<ushort> target)
+        where TCase : struct
+    {
+        var units = Vector128.LoadUnsafe(ref source, offset);
+        return Vector128.Equals(typeof(TCase) == typeof(IgnoreCaseScan) ? units | fold : units, target);
+    }
+
+    // One bit per matching unit of two compare results, 4 bits apart: NEON has no move-mask.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ulong HitMask(Vector128<ushort> low, Vector128<ushort> high)
+        => AdvSimd.ShiftRightLogicalNarrowingLower(AdvSimd.Arm64.UnzipEven(low.AsByte(), high.AsByte()).AsUInt16(), 4)
+            .AsUInt64().ToScalar() & 0x1111_1111_1111_1111UL;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool VerifyAt<TCase>(ReadOnlySpan<char> span, int pos, ReadOnlySpan<char> lit, int off0, int off1)
+        where TCase : struct
+        => typeof(TCase) == typeof(IgnoreCaseScan)
+            ? VerifyIgnoreCaseAt(span, pos, lit, off0, off1)
+            : VerifyOrdinalAt(span, pos, lit, off0, off1);
 #endif
 
     // The unanchored literal scan, kept out of ExecuteLiteral: its search lanes inline into a frame of several hundred
@@ -3723,11 +3892,11 @@ internal sealed class EcmaAccelerator
         var litLen = lit.Length;
         var searchPos = startAt;
         var maxStartPos = input.Length - litLen;
-        // On platforms without the packed two-anchor SIMD scanner (Arm64, netstandard2.0), a rare-character pre-pass
+        // On platforms without the two-anchor SIMD scanner (netstandard2.0, no SIMD), a rare-character pre-pass
         // accelerates case-sensitive literals whose rarest char is sparse in the subject.
         var useSimdTwoAnchor = false;
 #if NET8_0_OR_GREATER
-        useSimdTwoAnchor = _literalHasTwoAnchors && (Avx2.IsSupported || Sse2.IsSupported);
+        useSimdTwoAnchor = _literalHasTwoAnchors && (Avx2.IsSupported || Sse2.IsSupported || AdvSimd.Arm64.IsSupported);
 #endif
         if (!useSimdTwoAnchor && _hasRareLiteralChar && !_hasStartAnchor && !_hasEndAnchor && maxStartPos - searchPos >= 64)
         {
