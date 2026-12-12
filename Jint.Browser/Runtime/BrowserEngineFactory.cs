@@ -190,11 +190,11 @@ internal static class BrowserEngineFactory
         runtime.Cancellation = cancellation;
         runtime.Modules = ReferenceEquals(engine.Options.Modules.ModuleLoader, modules) ? modules : null;
 
-        // What fetch, XMLHttpRequest, EventSource and WebSocket resolve a relative URL against: the calling
-        // realm's document base URL, read when the URL is parsed rather than once here.
+        // What a script's request resolves a relative URL against and sends as its referrer: the calling
+        // realm's document, read when the request is made rather than once here.
         if (engine._webApi is { } webApi)
         {
-            webApi.ApiBaseUrlProvider = runtime.ApiBaseUrlOf;
+            webApi.EnvironmentSettings = runtime;
         }
 
         Dom.Files.FileTransferInstaller.Install(runtime);
@@ -262,24 +262,20 @@ internal static class BrowserEngineFactory
             fetch.HttpClientFactory = factory;
         }
 
-        // https://html.spec.whatwg.org/multipage/webappapis.html#api-base-url is the document's *base* URL,
-        // which a <base href> and pushState move after this is read: Create installs PageRuntime.ApiBaseUrlOf
-        // to answer it per realm. This is only what a realm with no document yet resolves against.
-        if (Uri.TryCreate(request.Url, UriKind.Absolute, out var baseUrl))
-        {
-            fetch.BaseUrl = baseUrl;
-        }
+        // https://html.spec.whatwg.org/multipage/webappapis.html#api-base-url is the document's *base* URL, and
+        // the referrer of a script's request is the document's own URL
+        // (https://w3c.github.io/webappsec-referrer-policy/#determine-requests-referrer), never the document it
+        // came from. A <base href> and pushState move both after this is read, so Create installs the page
+        // runtime to answer per realm; these are only what a realm with no document yet uses.
+        var documentUrl = Uri.TryCreate(request.Url, UriKind.Absolute, out var parsed) ? parsed : null;
+        fetch.BaseUrl = documentUrl;
 
-        if (Uri.TryCreate(request.Referrer, UriKind.Absolute, out var referrer))
-        {
-            fetch.Referrer = referrer;
-        }
-
-        // An opaque origin sends no Origin header and makes every same-origin credentials check fail, which
-        // is exactly what a document with no origin should do.
+        // An opaque origin sends no Origin header and no referrer, and makes every same-origin credentials check
+        // fail, which is exactly what a document with no origin should do.
         if (!string.Equals(origin, PageUrl.OpaqueOrigin, StringComparison.Ordinal))
         {
             fetch.Origin = origin;
+            fetch.Referrer = documentUrl;
         }
     }
 #pragma warning restore JINT0002

@@ -25,7 +25,7 @@ namespace Jint.Browser.Runtime;
 /// "per document" coincide. Everything here is touched on the page loop thread only.
 /// </para>
 /// </remarks>
-internal sealed class PageRuntime
+internal sealed class PageRuntime : Jint.WebApi.IEnvironmentSettingsProvider
 {
     private static readonly ConditionalWeakTable<Engine, PageRuntime> _runtimes = new();
 
@@ -368,21 +368,48 @@ internal sealed class PageRuntime
     /// </summary>
     internal string BaseUri => Document is { } document ? DomDocumentState.BaseUri(document) : DocumentUrl;
 
-    /// <summary>
-    /// https://html.spec.whatwg.org/multipage/webappapis.html#api-base-url of a window realm of this engine — its
-    /// document's base URL — or null for a realm with no document, which leaves the engine's configured base.
-    /// </summary>
+    /// <summary>The document a window realm of this engine shows — the page's or a child frame's — or null.</summary>
     /// <remarks>
-    /// The engine asks this for every URL a script hands to <c>fetch</c>, <c>XMLHttpRequest</c>,
-    /// <c>EventSource</c> or <c>WebSocket</c>, so a <c>&lt;base href&gt;</c> parsed after the engine was built,
-    /// a <c>pushState</c> and a child frame's own document all move what those resolve against.
+    /// The engine asks this page, as its <see cref="Jint.WebApi.IEnvironmentSettingsProvider"/>, about every
+    /// request a script makes, so a <c>&lt;base href&gt;</c> parsed after the engine was built, a
+    /// <c>pushState</c> and a child frame's own document all count.
     /// </remarks>
-    internal UrlRecord? ApiBaseUrlOf(Realm realm)
+    private Document? DocumentOf(Realm realm)
+        => ReferenceEquals(realm, Engine._mainRealm) ? Document : Dom.Find(realm)?.Document;
+
+    /// <summary>https://html.spec.whatwg.org/multipage/webappapis.html#api-base-url of a window: its document's base URL.</summary>
+    UrlRecord? Jint.WebApi.IEnvironmentSettingsProvider.ApiBaseUrl(Realm realm)
+        => DocumentOf(realm) is { } document
+            ? UrlParser.Parse(DomDocumentState.BaseUri(document, Engine.Constraints.Check, Dom.CancellationToken))
+            : null;
+
+    /// <summary>
+    /// https://w3c.github.io/webappsec-referrer-policy/#determine-requests-referrer, "client", for a window: no
+    /// referrer from a document with an opaque origin, its container's URL from a <c>srcdoc</c> document, and
+    /// otherwise the document's own current URL — never <c>document.referrer</c>, which is where it came from.
+    /// </summary>
+    bool Jint.WebApi.IEnvironmentSettingsProvider.TryGetClientReferrer(Realm realm, out UrlRecord? referrer)
     {
-        var document = ReferenceEquals(realm, Engine._mainRealm) ? Document : Dom.Find(realm)?.Document;
-        return document is null
-            ? null
-            : UrlParser.Parse(DomDocumentState.BaseUri(document, Engine.Constraints.Check, Dom.CancellationToken));
+        referrer = null;
+        if (DocumentOf(realm) is not { } document)
+        {
+            return false;
+        }
+
+        var state = DomDocumentState.Of(document);
+        if (state.Origin.IsOpaque)
+        {
+            return true;
+        }
+
+        while (DomDocumentOrigin.MatchesAboutSrcdoc(state.Url) && DomBrowsingContext.Of(document)?.Parent?.Active is { } container)
+        {
+            document = container;
+            state = DomDocumentState.Of(document);
+        }
+
+        referrer = UrlParser.Parse(state.Url);
+        return true;
     }
 
     /// <summary><c>history.scrollRestoration</c>, which nothing scrolls and nothing restores.</summary>

@@ -486,24 +486,27 @@ internal sealed class WebApiEngineState
     private FetchNetworkContext? _fetchNetwork;
 
     /// <summary>
-    /// A host's answer to https://html.spec.whatwg.org/multipage/webappapis.html#api-base-url for a realm, or
-    /// <see langword="null"/> to leave <see cref="FetchNetworkContext.BaseUrl"/> the answer.
+    /// What a host with documents answers about a realm's environment settings object, or
+    /// <see langword="null"/> to leave <see cref="FetchNetwork"/>'s settings the answer for every realm.
     /// </summary>
-    /// <remarks>
-    /// The API base URL of a window is its document's base URL, which a <c>&lt;base href&gt;</c> parsed after
-    /// the engine was built and a <c>pushState</c> both move, and which differs between a page's realm and a
-    /// child frame's. A setting read once cannot follow that, so a browser host installs this instead. It is
-    /// asked on the engine thread, once per URL a script hands to <c>Request</c>, <c>XMLHttpRequest.open</c>,
-    /// <c>EventSource</c> or <c>WebSocket</c>; a <see langword="null"/> answer falls back to the setting.
-    /// </remarks>
-    internal Func<Realm, Jint.WebApi.Url.Parsing.UrlRecord?>? ApiBaseUrlProvider { get; set; }
+    internal IEnvironmentSettingsProvider? EnvironmentSettings { get; set; }
 
     /// <summary>
     /// https://html.spec.whatwg.org/multipage/webappapis.html#api-base-url of the environment
-    /// <paramref name="realm"/> belongs to: <see cref="ApiBaseUrlProvider"/>'s answer, else the configured base.
+    /// <paramref name="realm"/> belongs to — what <c>Request</c>, <c>XMLHttpRequest.open</c>,
+    /// <c>EventSource</c> and <c>WebSocket</c> parse a relative URL against.
     /// </summary>
     internal Jint.WebApi.Url.Parsing.UrlRecord? ApiBaseUrl(Realm realm)
-        => ApiBaseUrlProvider?.Invoke(realm) ?? FetchNetwork.BaseUrl;
+        => EnvironmentSettings?.ApiBaseUrl(realm) ?? FetchNetwork.BaseUrl;
+
+    /// <summary>
+    /// What a request from <paramref name="realm"/> whose referrer is <c>"client"</c> starts from, or
+    /// <see langword="null"/> for no referrer. Engine thread: a host's answer reads the document.
+    /// </summary>
+    internal Jint.WebApi.Url.Parsing.UrlRecord? ClientReferrer(Realm realm)
+        => EnvironmentSettings is { } settings && settings.TryGetClientReferrer(realm, out var referrer)
+            ? referrer
+            : FetchNetwork.Referrer;
 
     /// <summary>
     /// Where the <c>caches</c> object keeps what a script stored, or <see langword="null"/> when the Cache
