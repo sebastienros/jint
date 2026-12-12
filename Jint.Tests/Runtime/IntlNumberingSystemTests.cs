@@ -12,16 +12,13 @@ namespace Jint.Tests.Runtime;
 /// <c>-u-nu-</c> extension and then the <c>numberingSystem</c> option overwrite it.
 /// </summary>
 /// <remarks>
-/// The shipped <see cref="DefaultCldrProvider"/> has no per-locale numbering data and answers null for
-/// every locale, so these tests install the answers ICU gives instead: that is the configuration in which
-/// the four constructors could disagree, and the one an embedder that installs a CLDR-backed provider is
-/// in.
+/// The shipped <see cref="DefaultCldrProvider"/> answers with CLDR's <c>defaultNumberingSystem</c>, the default ICU reads,
+/// so an engine left as it is resolves <c>ar-EG</c> to <c>arab</c> and <c>bn-BD</c> to <c>beng</c>.
 /// </remarks>
 public class IntlNumberingSystemTests
 {
     private static readonly string[] Formatters = ["NumberFormat", "DateTimeFormat", "RelativeTimeFormat", "DurationFormat"];
 
-    private static Engine WithCldrDefaults() => new(options => options.Intl.CldrProvider = new CldrLocaleDefaults());
 
     /// <summary>
     /// The defect: two of the four asked the provider and two returned <c>"latn"</c> unconditionally, so
@@ -30,7 +27,7 @@ public class IntlNumberingSystemTests
     [Test]
     public void EveryFormatterResolvesTheLocalesOwnNumberingSystem()
     {
-        var engine = WithCldrDefaults();
+        var engine = new Engine();
 
         foreach (var formatter in Formatters)
         {
@@ -52,7 +49,7 @@ public class IntlNumberingSystemTests
     [Test]
     public void TheLocaleDefaultIsWrittenAndNotOnlyReported()
     {
-        var engine = WithCldrDefaults();
+        var engine = new Engine();
 
         // the digits, not the separators: which separator ar-EG groups with is .NET's answer and differs
         // between .NET Framework and modern .NET, while the ten digits do not
@@ -70,7 +67,7 @@ public class IntlNumberingSystemTests
     [Test]
     public void TheUnicodeExtensionWinsOverTheLocaleDefault()
     {
-        var engine = WithCldrDefaults();
+        var engine = new Engine();
 
         foreach (var formatter in Formatters)
         {
@@ -94,7 +91,7 @@ public class IntlNumberingSystemTests
     [Test]
     public void TheNumberingSystemOptionWinsOverTheLocaleDefault()
     {
-        var engine = WithCldrDefaults();
+        var engine = new Engine();
 
         foreach (var formatter in Formatters)
         {
@@ -118,7 +115,7 @@ public class IntlNumberingSystemTests
     [Test]
     public void AWellFormedButUnusableRequestFallsBackToTheLocaleDefault()
     {
-        var engine = WithCldrDefaults();
+        var engine = new Engine();
 
         foreach (var formatter in Formatters)
         {
@@ -136,7 +133,7 @@ public class IntlNumberingSystemTests
     [Test]
     public void TheLocaleDefaultDoesNotAppearInTheResolvedLocale()
     {
-        var engine = WithCldrDefaults();
+        var engine = new Engine();
 
         foreach (var formatter in Formatters)
         {
@@ -165,24 +162,42 @@ public class IntlNumberingSystemTests
     }
 
     /// <summary>
-    /// The shipped provider has no per-locale numbering data and says so by answering null, so an
-    /// unconfigured engine writes exactly what it wrote before.
+    /// The shipped provider answers with the CLDR locale that serves the tag, which is what Node 26 (ICU 78.3, CLDR 48)
+    /// resolves: a region can differ from its language (<c>ar</c> is Latin and <c>ar-EG</c> Arabic-Indic, <c>ur-PK</c>
+    /// Latin and <c>ur-IN</c> Extended Arabic-Indic), and a Latin default is null.
     /// </summary>
-    [Test]
-    public void TheShippedProviderStillWritesLatinDigitsEverywhere()
+    [TestCase("ar-EG", "arab")]
+    [TestCase("ar-SA", "arab")]
+    [TestCase("ar", null)]
+    [TestCase("ar-AE", null)]
+    [TestCase("fa-IR", "arabext")]
+    [TestCase("bn-BD", "beng")]
+    [TestCase("mr-IN", "deva")]
+    [TestCase("my-MM", "mymr")]
+    [TestCase("ur-IN", "arabext")]
+    [TestCase("ur-PK", null)]
+    [TestCase("dz-BT", "tibt")]
+    [TestCase("sat", "olck")]
+    [TestCase("en-US", null)]
+    public void TheShippedProviderAnswersCldrsDefault(string locale, string? expected)
     {
-        var engine = new Engine();
+        DefaultCldrProvider.Instance.GetDefaultNumberingSystem(locale).Should().Be(expected);
+    }
 
-        DefaultCldrProvider.Instance.GetDefaultNumberingSystem("ar-EG").Should().BeNull();
-
-        foreach (var formatter in Formatters)
-        {
-            engine.Evaluate($"new Intl.{formatter}('ar-EG').resolvedOptions().numberingSystem")
-                .AsString().Should().Be("latn");
-        }
-
-        engine.Evaluate("new Intl.NumberFormat('ar-EG').format(1234.5)").AsString().Should().MatchRegex("[0-9]");
-        engine.Evaluate("new Intl.DurationFormat('ar-EG').format({ hours: 12 })").AsString().Should().MatchRegex("[0-9]");
+    /// <summary>
+    /// The locale's default is written, digit for digit as Node writes it, by an engine left as it is.
+    /// </summary>
+    [TestCase("ar-EG", "١٩٧٠")]
+    [TestCase("ar", "1970")]
+    [TestCase("fa-IR", "۱۹۷۰")]
+    [TestCase("bn-BD", "১৯৭০")]
+    [TestCase("mr-IN", "१९७०")]
+    [TestCase("my-MM", "၁၉၇၀")]
+    [TestCase("dz-BT", "༡༩༧༠")]
+    [TestCase("sat", "᱑᱙᱗᱐")]
+    public void AnEngineLeftAsItIsWritesTheLocalesDigits(string locale, string expected)
+    {
+        new Engine().Evaluate($"new Intl.NumberFormat('{locale}', {{ useGrouping: false }}).format(1970)").AsString().Should().Be(expected);
     }
 
     /// <summary>
@@ -252,31 +267,6 @@ public class IntlNumberingSystemTests
         var text = engine.Evaluate(expression).AsString();
         text.Should().Contain(expectedDigits, $"{expression} writes in the system it resolved");
         text.Should().NotMatchRegex("[0-9]", $"{expression} writes no Latin digit");
-    }
-}
-
-/// <summary>
-/// The answers ICU gives for two locales whose CLDR default is not Latin, and nothing else: everything
-/// the rest of the interface knows still comes from the inherited implementation.
-/// </summary>
-file sealed class CldrLocaleDefaults : DefaultCldrProvider
-{
-    public override string? GetDefaultNumberingSystem(string locale)
-    {
-        var separator = locale.IndexOf('-');
-        var language = separator < 0 ? locale : locale.Substring(0, separator);
-
-        if (string.Equals(language, "ar", StringComparison.OrdinalIgnoreCase))
-        {
-            return "arab";
-        }
-
-        if (string.Equals(language, "bn", StringComparison.OrdinalIgnoreCase))
-        {
-            return "beng";
-        }
-
-        return base.GetDefaultNumberingSystem(locale);
     }
 }
 
