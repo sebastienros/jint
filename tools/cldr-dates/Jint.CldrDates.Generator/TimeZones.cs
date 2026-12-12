@@ -285,7 +285,9 @@ internal sealed class ZoneTable
         }
 
         builder.Append("    };\n}\n");
-        return builder.ToString();
+
+        // The raw strings above have the line endings this file was checked out with.
+        return builder.ToString().ReplaceLineEndings("\n");
     }
 
     private static string Literal(string? value)
