@@ -9912,6 +9912,27 @@ system's names for the zones the table lacked (W. Central Africa Standard Time f
 metazone's generic name for a zone without daylight saving time, or Coordinated Universal Time as UTC's generic name (now
 `GMT+00:00`).
 
+### 4.282 A locale's own numbering system is its formatters' default
+
+The shipped `DefaultCldrProvider` answered no default numbering system for any locale, so every formatter wrote Latin
+digits unless a `-u-nu-` extension or the `numberingSystem` option asked otherwise. It now answers CLDR's
+`defaultNumberingSystem`, the default ICU reads, for every locale `tools/cldr-dates` carries:
+
+```js
+new Intl.NumberFormat("ar-EG").format(12);                         // 4.x / earlier 5.0: "12"        5.x: "١٢"
+new Intl.NumberFormat("ar-EG").resolvedOptions().numberingSystem;  // 4.x / earlier 5.0: "latn"      5.x: "arab"
+new Intl.DateTimeFormat("bn-BD", { timeZone: "UTC" }).format(0);   // 4.x / earlier 5.0: "1/1/1970"  5.x: "১/১/১৯৭০"
+```
+
+84 of the 766 locales have another default: Arabic-Indic digits in most Middle Eastern Arabic locales (not `ar` itself,
+nor the Maghreb's), Extended Arabic-Indic in Persian, Pashto and India's Urdu, Bengali, Devanagari in Marathi and
+Nepali, Burmese, Tibetan in Dzongkha, and others. `Intl.NumberFormat`, `Intl.DateTimeFormat`, `Intl.RelativeTimeFormat`
+and `Intl.DurationFormat` report and write it alike.
+
+**What could break:** output recorded, or parsed, with Latin digits in those locales. Ask for `-u-nu-latn` or
+`numberingSystem: "latn"` to keep them, or override `GetDefaultNumberingSystem` in a provider derived from
+`DefaultCldrProvider`, which now answers where it answered null.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so

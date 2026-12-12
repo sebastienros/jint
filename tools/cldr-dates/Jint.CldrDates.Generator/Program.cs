@@ -40,6 +40,7 @@ var calendarCodePath = Path.Combine(dataDirectory, "DateTimeCalendarPatternData.
 var zoneNameBinPath = Path.Combine(dataDirectory, "TimeZoneNames.bin");
 var zoneNameCodePath = Path.Combine(dataDirectory, "TimeZoneNameData.Data.cs");
 var metaZoneCodePath = Path.Combine(dataDirectory, "MetaZoneData.Data.cs");
+var numberingCodePath = Path.Combine(dataDirectory, "DefaultNumberingSystemData.Data.cs");
 
 var pin = Pin.Load(Path.Combine(toolDirectory, "pin.json"));
 Console.WriteLine($"CLDR {pin.CldrVersion} ({pin.CldrReleaseTag}) via cldr-json {pin.CldrJsonVersion}; inputs cached in {cacheDirectory}");
@@ -81,6 +82,10 @@ PrintTimeZoneNameStatistics(zoneNameResult);
 var zoneNameCode = EmitTimeZoneNameCode(pin, locales.Count, zoneNames, zoneNameResult);
 var metaZoneCode = zoneTable.EmitCode(pin);
 
+var nonLatinDefaults = DefaultNumberingSystems.NonLatin(inputs, ids);
+Console.WriteLine($"  default numbering systems: {nonLatinDefaults.Count} of {ids.Count} locales default to one that is not latn");
+var numberingCode = DefaultNumberingSystems.EmitCode(pin, ids.Count, nonLatinDefaults);
+
 var failed = false;
 foreach (var (name, path, bytesPath, payload, bytes, text) in new[]
          {
@@ -120,24 +125,33 @@ foreach (var (name, path, bytesPath, payload, bytes, text) in new[]
     }
 }
 
-// MetaZoneData.Data.cs is code alone, compared as text: a checkout's line endings are not a difference.
-var committedMetaZones = File.Exists(metaZoneCodePath) ? File.ReadAllText(metaZoneCodePath).ReplaceLineEndings("\n") : "";
-if (string.Equals(committedMetaZones, metaZoneCode, StringComparison.Ordinal))
-{
-    Console.WriteLine(check ? "--check: MetaZoneData.Data.cs is what the pinned data generates" : "  MetaZoneData.Data.cs: the content is the committed one; left as it is");
-}
-else if (check)
-{
-    Console.Error.WriteLine("--check: MetaZoneData.Data.cs differs from what the pinned data generates");
-    failed = true;
-}
-else
-{
-    await File.WriteAllTextAsync(metaZoneCodePath, metaZoneCode, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)).ConfigureAwait(false);
-    Console.WriteLine($"  wrote {metaZoneCodePath}");
-}
+failed |= !await WriteCodeAsync(metaZoneCodePath, metaZoneCode, check).ConfigureAwait(false);
+failed |= !await WriteCodeAsync(numberingCodePath, numberingCode, check).ConfigureAwait(false);
 
 return failed ? 1 : 0;
+
+// A generated file that is code alone is compared as text, so a checkout's line endings are not a difference. Answers
+// whether the committed file is, or now is, what the pinned data generates.
+static async Task<bool> WriteCodeAsync(string path, string code, bool check)
+{
+    var name = Path.GetFileName(path);
+    var committed = File.Exists(path) ? File.ReadAllText(path).ReplaceLineEndings("\n") : "";
+    if (string.Equals(committed, code, StringComparison.Ordinal))
+    {
+        Console.WriteLine(check ? $"--check: {name} is what the pinned data generates" : $"  {name}: the content is the committed one; left as it is");
+        return true;
+    }
+
+    if (check)
+    {
+        Console.Error.WriteLine($"--check: {name} differs from what the pinned data generates");
+        return false;
+    }
+
+    await File.WriteAllTextAsync(path, code, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)).ConfigureAwait(false);
+    Console.WriteLine($"  wrote {path}");
+    return true;
+}
 
 static string FindRepository(string start)
 {
