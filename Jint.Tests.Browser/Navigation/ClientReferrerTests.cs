@@ -64,6 +64,32 @@ public sealed class ClientReferrerTests
         RefererOf(fixture, "from=moved").Should().Be(fixture.Url("/moved.html"));
     }
 
+    /// <summary>
+    /// An <c>EventSource</c> request keeps the default "client" referrer too, and asks for it per connection,
+    /// so the reconnect after a <c>pushState</c> refers from where the document has moved.
+    /// </summary>
+    [Test]
+    public async Task AnEventSourceRefersFromItsDocumentAndAReconnectFromWhereItMoved()
+    {
+        await using var fixture = await LoopbackPage.CreateAsync(server => server
+            .Map("/events", _ => LoopbackResponse.Bytes("retry: 10\ndata: one\n\n", "text/event-stream"))
+            .MapHtml("/one.html", "<title>one</title>"));
+
+        await fixture.Page.NavigateAsync(fixture.Url("/one.html"));
+        await fixture.Page.EvaluateAsync(
+            """
+            window.opened = 0;
+            window.source = new EventSource('/events');
+            source.onopen = function () { if (++opened === 1) history.pushState(null, '', '/moved.html'); };
+            """);
+        (await fixture.Page.WaitForAsync("opened >= 2", TimeSpan.FromSeconds(10))).Should().BeTrue();
+        await fixture.Page.EvaluateAsync("source.close()");
+
+        fixture.Server.Received.Where(received => received.Path == "/events").Take(2).Select(received => received.Header("Referer"))
+            .Should().Equal(fixture.Url("/one.html"), fixture.Url("/moved.html"));
+        fixture.Page.Errors.Should().BeEmpty();
+    }
+
     [Test]
     public async Task ADocumentWithAnOpaqueOriginSendsNoReferrer()
     {

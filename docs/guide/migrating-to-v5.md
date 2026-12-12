@@ -9925,6 +9925,23 @@ and `Intl.DurationFormat` report and write it alike.
 `numberingSystem: "latn"` to keep them, or override `GetDefaultNumberingSystem` in a provider derived from
 `DefaultCldrProvider`, which now answers where it answered null.
 
+### 4.283 `EventSource` sends the configured `Referer`, as `fetch` and `XMLHttpRequest` do
+
+An `EventSource` connection carried no `Referer` whatever `Options.WebApi.Fetch.Referrer` said, while `fetch` and
+`XMLHttpRequest` sent it under `Options.WebApi.Fetch.ReferrerPolicy`. [HTML's `EventSource`
+request](https://html.spec.whatwg.org/multipage/server-sent-events.html#dom-eventsource) keeps the default referrer,
+`"client"`, so every connection and every reconnect now sends the same value the other two lanes do:
+
+```csharp
+options.WebApi.Fetch.Referrer = new Uri("https://example.org/pages/one.html");
+// new EventSource('https://example.org/stream')    ->  Referer: https://example.org/pages/one.html
+// new EventSource('https://other.example/stream')  ->  Referer: https://example.org/
+```
+
+**An engine that sets no `Referrer` is unchanged.** There is no setting that drops it from event streams alone:
+`ReferrerPolicy = ReferrerPolicy.NoReferrer` drops it from all three lanes. A `Jint.Browser` page's streams carry the
+page's own URL, as its fetches do.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so

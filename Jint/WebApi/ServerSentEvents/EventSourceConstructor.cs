@@ -52,12 +52,11 @@ internal sealed partial class EventSourceConstructor : Constructor
     /// constructor, ending in step 15, "fetch request", and step 16, "return ev".
     /// </summary>
     /// <remarks>
-    /// The steps a browser needs and this engine has no counterpart for are the ones about the environment
-    /// the object lives in: no CORS attribute state to select (see <c>withCredentials</c>) and no client to
-    /// attribute the request to. The <i>settings object</i> the URL is parsed relative to does have a
-    /// counterpart — the realm's API base URL, a browser host's document base URL or else
-    /// <see cref="Options.FetchOptions.BaseUrl"/>, which <c>Request</c> and <c>WebSocket</c> resolve against
-    /// too — so only an engine with no base URL requires an absolute one.
+    /// The one step this engine has no counterpart for is the CORS attribute state (see <c>withCredentials</c>).
+    /// The <i>settings object</i> does have one, through the realm: the URL is parsed against its API base URL
+    /// — a browser host's document base URL, or else <see cref="Options.FetchOptions.BaseUrl"/>, which
+    /// <c>Request</c> and <c>WebSocket</c> resolve against too, so only an engine with no base URL requires an
+    /// absolute one — and every connection carries its referrer, as <c>fetch</c> does.
     /// </remarks>
     public override ObjectInstance Construct(JsCallArguments arguments, JsValue newTarget)
     {
