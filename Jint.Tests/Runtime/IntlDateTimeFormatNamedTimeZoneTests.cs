@@ -154,6 +154,60 @@ public class IntlDateTimeFormatNamedTimeZoneTests
             .AsString().Should().Be(expected);
     }
 
+    // A zone is named in the formatter's locale, as Node 26 (ICU 78.3, CLDR 48) writes each of these: its names, its
+    // offset in the locale's GMT format (fr's "UTC+1", fi's "UTC+5.30", he's marks around it, the numbering system's digits),
+    // and its generic location in the locale's region format around its country or city. A locale's names are its CLDR
+    // parent's with its own over them: en-GB has Europe's abbreviations and none of North America's.
+    [TestCase("de-DE", "Europe/Berlin", "Date.UTC(2024, 0, 15, 12)", "long", "Mitteleuropäische Normalzeit")]
+    [TestCase("de-DE", "Europe/Berlin", "Date.UTC(2024, 0, 15, 12)", "short", "MEZ")]
+    [TestCase("de-DE", "Europe/Berlin", "Date.UTC(2024, 0, 15, 12)", "longGeneric", "Mitteleuropäische Zeit")]
+    [TestCase("de-DE", "Europe/Berlin", "Date.UTC(2024, 0, 15, 12)", "shortGeneric", "MEZ")]
+    [TestCase("de-DE", "Europe/Berlin", "Date.UTC(2024, 0, 15, 12)", "longOffset", "GMT+01:00")]
+    [TestCase("de-DE", "Europe/Berlin", "Date.UTC(2024, 0, 15, 12)", "shortOffset", "GMT+1")]
+    [TestCase("de-DE", "Europe/Berlin", "Date.UTC(2024, 6, 15, 12)", "long", "Mitteleuropäische Sommerzeit")]
+    [TestCase("de-DE", "Europe/Berlin", "Date.UTC(2024, 6, 15, 12)", "short", "MESZ")]
+    [TestCase("de-AT", "Europe/Vienna", "Date.UTC(2024, 0, 15, 12)", "short", "MEZ")]
+    [TestCase("fr-FR", "Europe/Paris", "Date.UTC(2024, 0, 15, 12)", "long", "heure normale d’Europe centrale")]
+    [TestCase("fr-FR", "Europe/Paris", "Date.UTC(2024, 0, 15, 12)", "short", "UTC+1")]
+    [TestCase("fr-FR", "Europe/Paris", "Date.UTC(2024, 0, 15, 12)", "longGeneric", "heure d’Europe centrale")]
+    [TestCase("fr-FR", "Europe/Paris", "Date.UTC(2024, 0, 15, 12)", "shortGeneric", "heure : France")]
+    [TestCase("fr-FR", "Europe/Paris", "Date.UTC(2024, 0, 15, 12)", "longOffset", "UTC+01:00")]
+    [TestCase("fi-FI", "Asia/Kolkata", "Date.UTC(2024, 0, 15, 12)", "long", "Intian aika")]
+    [TestCase("fi-FI", "Asia/Kolkata", "Date.UTC(2024, 0, 15, 12)", "short", "UTC+5.30")]
+    [TestCase("fi-FI", "Asia/Kolkata", "Date.UTC(2024, 0, 15, 12)", "shortGeneric", "aikavyöhyke: Intia")]
+    [TestCase("fi-FI", "Asia/Kolkata", "Date.UTC(2024, 0, 15, 12)", "longOffset", "UTC+05.30")]
+    [TestCase("he-IL", "Asia/Jerusalem", "Date.UTC(2024, 0, 15, 12)", "long", "שעון ישראל (חורף)")]
+    [TestCase("he-IL", "Asia/Jerusalem", "Date.UTC(2024, 0, 15, 12)", "short", "GMT‎+2‎")]
+    [TestCase("he-IL", "Asia/Jerusalem", "Date.UTC(2024, 0, 15, 12)", "longOffset", "GMT‎+02:00‎")]
+    [TestCase("ja-JP", "America/Los_Angeles", "Date.UTC(2024, 0, 15, 12)", "long", "米国太平洋標準時")]
+    [TestCase("ja-JP", "America/Los_Angeles", "Date.UTC(2024, 0, 15, 12)", "shortGeneric", "ロサンゼルス時間")]
+    [TestCase("es-ES", "America/New_York", "Date.UTC(2024, 0, 15, 12)", "long", "hora estándar oriental")]
+    [TestCase("es-ES", "America/New_York", "Date.UTC(2024, 0, 15, 12)", "short", "GMT-5")]
+    [TestCase("es-ES", "America/New_York", "Date.UTC(2024, 0, 15, 12)", "shortGeneric", "hora de Nueva York")]
+    [TestCase("en-GB", "Europe/Paris", "Date.UTC(2024, 0, 15, 12)", "short", "CET")]
+    [TestCase("en-GB", "America/Los_Angeles", "Date.UTC(2024, 0, 15, 12)", "short", "GMT-8")]
+    [TestCase("zh-CN", "Asia/Shanghai", "Date.UTC(2024, 0, 15, 12)", "long", "中国标准时间")]
+    [TestCase("zh-CN", "Asia/Shanghai", "Date.UTC(2024, 0, 15, 12)", "shortGeneric", "中国时间")]
+    [TestCase("ru-RU", "Europe/Moscow", "Date.UTC(2024, 0, 15, 12)", "long", "Москва, стандартное время")]
+    [TestCase("de-DE", "UTC", "Date.UTC(2024, 0, 15, 12)", "long", "Koordinierte Weltzeit")]
+    [TestCase("de-DE", "UTC", "Date.UTC(2024, 0, 15, 12)", "short", "UTC")]
+    [TestCase("de-DE", "UTC", "Date.UTC(2024, 0, 15, 12)", "longGeneric", "GMT+00:00")]
+    [TestCase("fr-FR", "UTC", "Date.UTC(2024, 0, 15, 12)", "longOffset", "UTC+00:00")]
+    [TestCase("fr-FR", "UTC", "Date.UTC(2024, 0, 15, 12)", "shortOffset", "UTC+0")]
+    [TestCase("fr-FR", "+05:30", "Date.UTC(2024, 0, 15, 12)", "long", "UTC+05:30")]
+    [TestCase("fr-FR", "+05:30", "Date.UTC(2024, 0, 15, 12)", "short", "UTC+5:30")]
+    [TestCase("fr-FR", "+00:00", "Date.UTC(2024, 0, 15, 12)", "long", "heure moyenne de Greenwich")]
+    [TestCase("ar-EG-u-nu-arab", "Europe/Paris", "Date.UTC(2024, 0, 15, 12)", "short", "غرينتش+١")]
+#if !NETFRAMEWORK
+    // (.NET Framework's default provider does not know the zone.)
+    [TestCase("de-DE", "America/Chihuahua", "Date.UTC(2024, 0, 15, 12)", "shortGeneric", "Chihuahua (Ortszeit)")]
+#endif
+    public void NamesAZoneInTheFormattersLocale(string locale, string timeZone, string instant, string style, string expected)
+    {
+        new Engine().Evaluate($"new Intl.DateTimeFormat('{locale}', {{ timeZone: '{timeZone}', timeZoneName: '{style}' }}).formatToParts({instant}).find(p => p.type === 'timeZoneName').value")
+            .AsString().Should().Be(expected);
+    }
+
     // longOffset and shortOffset are the zone's offset at the instant in CLDR's GMT format, not the machine's: short drops
     // a leading zero and zero minutes, and a zero offset is GMT+00:00 and GMT+0 - as Node (ICU 78) writes them.
     [TestCase("America/New_York", "longOffset", "8 AM GMT-04:00")]
