@@ -33,14 +33,14 @@
          (5.12.0 references 4.12), far below the floor's compiler. -->
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" PrivateAssets="all" />
     <PackageVersion Include="Verify.SourceGenerators" Version="2.5.0" />
-    <PackageVersion Include="Verify.NUnit" Version="33.8.0" />
+    <PackageVersion Include="Verify.NUnit" Version="33.9.0" />
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="11.0.0" />
     <!-- The generic host the jint-browser `mcp` command builds its server on: the Model Context Protocol
          SDK's own documented hosting path, and the one whose stdout purity it guarantees. Only the tool
          references it; Jint.Browser.Mcp is transport-agnostic and takes the abstractions the SDK already
          brings. -->
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.14" />
-    <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />
     <!--
       The second automation client. Jint.Tests.Browser drives this version against Jint.Browser, which is
       what tests a bump; tools/devtools-protocol/handshakes/playwright-dotnet.json records what 1.62.0 sent,
