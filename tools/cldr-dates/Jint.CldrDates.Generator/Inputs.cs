@@ -39,14 +39,37 @@ internal sealed record PinnedFile(string Path, string Url, string Sha256)
 /// </summary>
 internal sealed class Inputs
 {
-    private Inputs(Dictionary<string, byte[]> datesFiles, Dictionary<string, byte[]> coreFiles, Dictionary<string, byte[]> calendarFiles, XDocument supplementalData, Dictionary<string, byte[]> mainXmlFiles)
+    private Inputs(
+        Dictionary<string, byte[]> datesFiles,
+        Dictionary<string, byte[]> coreFiles,
+        Dictionary<string, byte[]> calendarFiles,
+        Dictionary<string, byte[]> localeNameFiles,
+        XDocument supplementalData,
+        Dictionary<string, byte[]> mainXmlFiles,
+        Dictionary<string, XDocument> zoneXml)
     {
         DatesFiles = datesFiles;
         CoreFiles = coreFiles;
         CalendarFiles = calendarFiles;
+        LocaleNameFiles = localeNameFiles;
         SupplementalData = supplementalData;
         MainXmlFiles = mainXmlFiles;
+        ZoneXml = zoneXml;
     }
+
+    /// <summary>
+    /// The files of <c>cldr-common</c> that say what a time zone is, keyed by their path:
+    /// <c>common/bcp47/timezone.xml</c> (every zone and its aliases), <c>common/supplemental/metaZones.xml</c> (each
+    /// zone's metazone history and the countries' primary zones) and <c>common/supplemental/windowsZones.xml</c> (each
+    /// zone's territory and the Windows zones).
+    /// </summary>
+    internal Dictionary<string, XDocument> ZoneXml { get; }
+
+    /// <summary>
+    /// <c>package/main/&lt;locale&gt;/territories.json</c> from cldr-localenames-full, for the countries a time zone's
+    /// generic location name names.
+    /// </summary>
+    internal Dictionary<string, byte[]> LocaleNameFiles { get; }
 
     /// <summary>
     /// CLDR's own, unresolved locale files, <c>common/main/&lt;locale&gt;.xml</c> from <c>cldr-common</c>, keyed by the file
@@ -56,7 +79,7 @@ internal sealed class Inputs
     internal Dictionary<string, byte[]> MainXmlFiles { get; }
 
     /// <summary>
-    /// <c>package/main/&lt;locale&gt;/ca-gregorian.json</c> and <c>dateFields.json</c> from cldr-dates-full.
+    /// <c>package/main/&lt;locale&gt;/ca-gregorian.json</c>, <c>dateFields.json</c> and <c>timeZoneNames.json</c> from cldr-dates-full.
     /// </summary>
     internal Dictionary<string, byte[]> DatesFiles { get; }
 
@@ -88,11 +111,18 @@ internal sealed class Inputs
 
         var datesFiles = ReadTarball(datesTarball, static name =>
             name.StartsWith("package/main/", StringComparison.Ordinal)
-            && (name.EndsWith("/ca-gregorian.json", StringComparison.Ordinal) || name.EndsWith("/dateFields.json", StringComparison.Ordinal)));
+            && (name.EndsWith("/ca-gregorian.json", StringComparison.Ordinal)
+                || name.EndsWith("/dateFields.json", StringComparison.Ordinal)
+                || name.EndsWith("/timeZoneNames.json", StringComparison.Ordinal)));
         var coreFiles = ReadTarball(coreTarball, static name =>
             string.Equals(name, "package/availableLocales.json", StringComparison.Ordinal)
             || string.Equals(name, "package/defaultContent.json", StringComparison.Ordinal)
             || name.StartsWith("package/supplemental/", StringComparison.Ordinal));
+
+        var localeNames = pin.Package("cldr-localenames-full");
+        var localeNamesTarball = await FetchAsync(http, localeNames.Tarball, Path.Combine(cacheDirectory, localeNames.FileName), bytes => Integrity(bytes) == localeNames.Integrity, "npm integrity " + localeNames.Integrity).ConfigureAwait(false);
+        var localeNameFiles = ReadTarball(localeNamesTarball, static name =>
+            name.StartsWith("package/main/", StringComparison.Ordinal) && name.EndsWith("/territories.json", StringComparison.Ordinal));
 
         var calendarFiles = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         foreach (var packageName in CalendarSpec.All.Select(c => c.Package).Distinct(StringComparer.Ordinal))
@@ -108,6 +138,7 @@ internal sealed class Inputs
         var common = pin.CldrCommon;
         var commonZip = await FetchAsync(http, common.Url, Path.Combine(cacheDirectory, common.FileName), bytes => Sha256(bytes) == common.Sha256, "SHA-256 " + common.Sha256).ConfigureAwait(false);
         var mainXmlFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        var zoneXml = new Dictionary<string, XDocument>(StringComparer.Ordinal);
         using (var archive = new ZipArchive(new MemoryStream(commonZip), ZipArchiveMode.Read))
         {
             foreach (var entry in archive.Entries)
@@ -119,11 +150,16 @@ internal sealed class Inputs
                     stream.CopyTo(buffer);
                     mainXmlFiles.Add(entry.Name[..^".xml".Length], buffer.ToArray());
                 }
+                else if (entry.FullName is ZoneTable.Bcp47TimeZones or ZoneTable.MetaZones or ZoneTable.WindowsZones)
+                {
+                    using var stream = entry.Open();
+                    zoneXml.Add(entry.FullName, XDocument.Load(stream));
+                }
             }
         }
 
         using var xmlStream = new MemoryStream(xml);
-        return new Inputs(datesFiles, coreFiles, calendarFiles, XDocument.Load(xmlStream), mainXmlFiles);
+        return new Inputs(datesFiles, coreFiles, calendarFiles, localeNameFiles, XDocument.Load(xmlStream), mainXmlFiles, zoneXml);
     }
 
     internal static string Integrity(byte[] bytes) => "sha512-" + Convert.ToBase64String(SHA512.HashData(bytes));

@@ -3,31 +3,32 @@ using System.Runtime.InteropServices;
 namespace Jint.Native.Intl.Data;
 
 /// <summary>
-/// CLDR's English time zone names - en's, which en-US is - looked up as ICU looks them up for <c>Intl.DateTimeFormat</c>'s
-/// <c>timeZoneName</c>. The data is <c>MetaZoneData.Data.cs</c>, generated from CLDR by
-/// <c>tools/cldr-metazones/generate.py</c> (run from the repository root; <c>--check</c> verifies the committed file
-/// instead): every CLDR zone with its metazone history and generic location name, the names of each metazone and of the
-/// zones CLDR names themselves, and the aliases and Windows identifiers each zone is known by.
+/// Which of a locale's time zone names (<see cref="TimeZoneNames"/>) names a zone, looked up as ICU looks it up for
+/// <c>Intl.DateTimeFormat</c>'s <c>timeZoneName</c>. The data, <c>MetaZoneData.Data.cs</c>, is CLDR's account of each
+/// zone in no language - its metazone history, its country and whether its country or its city names its location, and
+/// the aliases and Windows identifiers it is known by - generated with <c>TimeZoneNames.bin</c> by <c>tools/cldr-dates</c>.
 /// </summary>
 internal static partial class MetaZoneData
 {
-    [StructLayout(LayoutKind.Auto)]
-    internal readonly record struct MetaZoneNames(
-        string? LongStandard,
-        string? LongDaylight,
-        string? LongGeneric,
-        string? ShortStandard,
-        string? ShortDaylight,
-        string? ShortGeneric);
+    // A name's place among a metazone's or zone's six: long standard, daylight and generic, then the short ones.
+    private const int Daylight = 1;
+    private const int Generic = 2;
+    private const int Short = 3;
 
     /// <summary>A change of a zone's metazone, in effect from a Unix time on; a null metazone is a span with none.</summary>
     [StructLayout(LayoutKind.Auto)]
     private readonly record struct MetaZoneChange(long FromUnixSeconds, string? MetaZone);
 
-    private sealed class Zone(string? location, string? metaZone, MetaZoneChange[]? changes = null)
+    private sealed class Zone(string? country, bool namedByCountry, string? metaZone, MetaZoneChange[]? changes = null)
     {
-        /// <summary>The generic location name: "France Time", "Almaty Time"; null for a zone of no country.</summary>
-        public string? Location { get; } = location;
+        /// <summary>The zone's country, null for a zone of no country (<c>Etc/GMT+5</c>).</summary>
+        public string? Country { get; } = country;
+
+        /// <summary>
+        /// Whether its generic location is its country's - the country's only zone or its primary one, "France Time" - rather
+        /// than its exemplar city's, "Chihuahua Time".
+        /// </summary>
+        public bool NamedByCountry { get; } = namedByCountry;
 
         /// <summary>
         /// The metazone in use at <paramref name="instant"/> (UTC), which names it: America/Chihuahua was Mexican Pacific
@@ -63,57 +64,63 @@ internal static partial class MetaZoneData
     internal static bool IsKnown(string zoneId) => Resolve(zoneId) is not null;
 
     /// <summary>
-    /// The name of <paramref name="zoneId"/> at <paramref name="instant"/> (UTC) for <c>long</c> or <c>short</c>: the zone's
-    /// own, else its metazone's at the instant (ICU's <c>TimeZoneNames::getDisplayName</c>); null where CLDR has none.
+    /// The name of <paramref name="zoneId"/> at <paramref name="instant"/> (UTC) for <c>long</c> or <c>short</c>, in
+    /// <paramref name="names"/>' locale: the zone's own, else its metazone's at the instant (ICU's
+    /// <c>TimeZoneNames::getDisplayName</c>); null where the locale has none.
     /// </summary>
-    internal static string? GetSpecificName(string zoneId, DateTime instant, bool daylight, bool longName)
-        => Resolve(zoneId) is { } zone ? GetSpecificName(zone, Zones[zone].MetaZoneAt(instant), daylight, longName) : null;
+    internal static string? GetSpecificName(TimeZoneNames names, string zoneId, DateTime instant, bool daylight, bool longName)
+        => Resolve(zoneId) is { } zone ? GetSpecificName(names, zone, Zones[zone].MetaZoneAt(instant), daylight, longName) : null;
 
     /// <summary>
     /// The name of <paramref name="zoneId"/> at <paramref name="instant"/> (UTC) for <c>longGeneric</c> or <c>shortGeneric</c>,
-    /// as ICU's <c>TimeZoneGenericNames</c> writes it: the zone's own generic name; else, for a zone with no daylight saving
-    /// time around the instant, its standard name (Arizona's Mountain Standard Time); else its metazone's generic name; else
-    /// its generic location name ("France Time"). Null where CLDR has none of these.
+    /// in <paramref name="names"/>' locale, as ICU's <c>TimeZoneGenericNames</c> writes it: the zone's own generic name; else,
+    /// for a zone with no daylight saving time around the instant, its standard name (Arizona's Mountain Standard Time); else
+    /// its metazone's generic name; else its generic location name, the locale's region format around its country or its
+    /// city ("France Time", "Chihuahua (Ortszeit)"). Null where it has none of these.
     /// </summary>
-    internal static string? GetGenericName(string zoneId, DateTime instant, bool longName, bool observesDaylightSavingTime)
+    internal static string? GetGenericName(TimeZoneNames names, string zoneId, DateTime instant, bool longName, bool observesDaylightSavingTime)
     {
         if (Resolve(zoneId) is not { } zone)
         {
             return null;
         }
 
-        if (ZoneNames.TryGetValue(zone, out var own) && (longName ? own.LongGeneric : own.ShortGeneric) is { } ownName)
+        var field = (longName ? 0 : Short) + Generic;
+        if (names.ZoneName(zone, field) is { } own)
         {
-            return ownName;
+            return own;
         }
 
         var entry = Zones[zone];
         if (entry.MetaZoneAt(instant) is { } metaZone)
         {
             // ICU discards a standard name equal to the generic one only to write the generic one.
-            if (!observesDaylightSavingTime && GetSpecificName(zone, metaZone, daylight: false, longName) is { } standard)
+            if (!observesDaylightSavingTime && GetSpecificName(names, zone, metaZone, daylight: false, longName) is { } standard)
             {
                 return standard;
             }
 
-            if (MetaZoneNamesById.TryGetValue(metaZone, out var names) && (longName ? names.LongGeneric : names.ShortGeneric) is { } generic)
+            if (names.MetaZoneName(metaZone, field) is { } generic)
             {
                 return generic;
             }
         }
 
-        // A Windows zone spans countries, and so names no location.
-        return WindowsZones.ContainsKey(zoneId) ? null : entry.Location;
-    }
-
-    private static string? GetSpecificName(string zone, string? metaZone, bool daylight, bool longName)
-    {
-        if (ZoneNames.TryGetValue(zone, out var own) && Pick(in own, daylight, longName) is { } ownName)
+        // A Windows zone spans countries, and so names no location. A country the locale has no name for is written as its
+        // code, as ICU's LocaleDisplayNames writes it.
+        if (entry.Country is not { } country || WindowsZones.ContainsKey(zoneId))
         {
-            return ownName;
+            return null;
         }
 
-        return metaZone is not null && MetaZoneNamesById.TryGetValue(metaZone, out var names) ? Pick(in names, daylight, longName) : null;
+        var place = entry.NamedByCountry ? names.Territory(country) ?? country : names.ExemplarCity(zone) ?? zone;
+        return names.RegionFormat.Replace("{0}", place);
+    }
+
+    private static string? GetSpecificName(TimeZoneNames names, string zone, string? metaZone, bool daylight, bool longName)
+    {
+        var field = (longName ? 0 : Short) + (daylight ? Daylight : 0);
+        return names.ZoneName(zone, field) ?? (metaZone is null ? null : names.MetaZoneName(metaZone, field));
     }
 
     /// <summary>
@@ -134,15 +141,5 @@ internal static partial class MetaZoneData
         }
 
         return TimeZoneData.TryGetLinkTarget(zoneId, out zone) && Zones.ContainsKey(zone) ? zone : null;
-    }
-
-    private static string? Pick(in MetaZoneNames names, bool daylight, bool longName)
-    {
-        if (daylight)
-        {
-            return longName ? names.LongDaylight : names.ShortDaylight;
-        }
-
-        return longName ? names.LongStandard : names.ShortStandard;
     }
 }

@@ -9875,34 +9875,42 @@ CLDR's GMT format as ICU 78 writes it: `GMT-04:00` long and `GMT-4` short, `GMT+
 
 **What could break:** output that recorded the machine's offset, or `shortOffset` in its long form.
 
-### 4.281 Time zone names are CLDR 48's English names, looked up as ICU looks them up
+### 4.281 Time zone names are CLDR 48's, in the formatter's locale, looked up as ICU looks them up
 
-`Intl.DateTimeFormat`'s time zone names came from a hand-kept table: a metazone for each zone, stale for some
-(America/Chihuahua was Mountain Time, the Kazakhstan zones still split), missing for 78 (America/Panama, Europe/Istanbul,
-most of the Pacific), whose names were then the system's, and short names CLDR gives only North American metazones:
+`Intl.DateTimeFormat`'s time zone names came from a hand-kept table of English names, whatever the formatter's locale: a
+metazone for each zone, stale for some (America/Chihuahua was Mountain Time, the Kazakhstan zones still split), missing
+for 78 (America/Panama, Europe/Istanbul, most of the Pacific), whose names were then the system's, and short names CLDR
+gives only North American metazones. An offset was written in English's GMT format in every locale:
 
 ```js
+new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", timeZoneName: "long" }).format(Date.UTC(2024, 0, 15));
+// 4.x / earlier 5.0: "15.1.2024, Central European Standard Time"      5.x: "15.1.2024, Mitteleuropäische Normalzeit"
 new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Paris", timeZoneName: "short" }).format(Date.UTC(2024, 0, 15));
-// 4.x / earlier 5.0: "1/15/2024, CET"      5.x: "1/15/2024, GMT+1"
+// 4.x / earlier 5.0: "1/15/2024, CET"                                  5.x: "1/15/2024, GMT+1"
 ```
 
-The names are now generated from CLDR 48.2 by `tools/cldr-metazones/generate.py`, and every name is the one Node (ICU 78)
-writes:
+The names are now every locale's, from CLDR 48.2, which `tools/cldr-dates` generates into `TimeZoneNames.bin`, and every
+name is the one Node (ICU 78) writes:
 
 - A zone is named by the metazone it was in at the instant formatted: America/Chihuahua before 30 October 2022 is
   Mexican Pacific Time.
-- A metazone's names are CLDR's, so outside North America a short name is the offset (`GMT+1`, `GMT+9`).
+- A metazone's names are the locale's, inherited from its CLDR parents: German writes `MEZ`, British English `CET`, and
+  American English the offset (`GMT+1`), CLDR giving it abbreviations for North America only.
+- An offset is written in the locale's GMT format, in its numbering system's digits: `UTC+1` in French, `UTC+5.30` in
+  Finnish, `GMT+01:00` long in English.
 - A `longGeneric` or `shortGeneric` name of a zone with no daylight saving time around the instant is its standard
   name (America/Phoenix is Mountain Standard Time), else its metazone's generic name, else the zone's country or, in a
-  country of several zones, its city (`France Time`, `Chihuahua Time`).
+  country of several zones, its city, in the locale's region format (`France Time`, `heure : France`,
+  `Chihuahua (Ortszeit)`).
 - `Etc/GMT` and `GMT`, which ECMA-402 makes UTC, are named as UTC; a `+00:00` offset as GMT (Greenwich Mean Time).
 - An engine zone known by its Windows identifier is named as CLDR's zone for it, but by no country or city: a Windows
   zone spans several.
 
-**What could break:** output recorded with the old names: abbreviations CLDR does not give English (`CET`, `CEST`,
-`JST`, `EAT`, `BRT`), the system's names for the zones the table lacked (W. Central Africa Standard Time for
-Africa/Algiers), the stale metazones, a metazone's generic name for a zone without daylight saving time, or Coordinated
-Universal Time as UTC's generic name (now `GMT+00:00`).
+**What could break:** output recorded with the old names: English names in another locale, an offset in English's GMT
+format where the locale's differs, abbreviations CLDR does not give English (`CET`, `CEST`, `JST`, `EAT`, `BRT`), the
+system's names for the zones the table lacked (W. Central Africa Standard Time for Africa/Algiers), the stale metazones, a
+metazone's generic name for a zone without daylight saving time, or Coordinated Universal Time as UTC's generic name (now
+`GMT+00:00`).
 
 ## 5. New in v5
 
