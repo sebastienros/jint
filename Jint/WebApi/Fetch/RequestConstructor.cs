@@ -46,10 +46,10 @@ internal sealed class RequestConstructor : Constructor
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <b>The base URL is <c>Options.WebApi.Fetch.BaseUrl</c>.</b> The specification parses a string input
-    /// against "the entry settings object's API base URL", which is a document's URL; an engine whose host
-    /// named none has no document, and a relative URL then does not parse and is a <c>TypeError</c> exactly
-    /// as it always was.
+    /// <b>The base URL is the realm's API base URL.</b> The specification parses a string input and a
+    /// <c>referrer</c> against "this's relevant settings object's API base URL", which is a document's base URL:
+    /// a browser host answers it per realm, and otherwise it is <c>Options.WebApi.Fetch.BaseUrl</c>. An engine
+    /// with neither has no document, and a relative URL then does not parse and is a <c>TypeError</c>.
     /// </para>
     /// <para>
     /// The <c>RequestInit</c> members this implementation does not act on — <c>integrity</c>,
@@ -70,7 +70,11 @@ internal sealed class RequestConstructor : Constructor
 
         // Step 5/6: the input is either a Request to copy or a URL string to parse.
         var inputRequest = input as JsRequest;
-        var network = _engine._webApi?.FetchNetwork ?? FetchNetworkContext.Empty;
+        var webApi = _engine._webApi;
+        var network = webApi?.FetchNetwork ?? FetchNetworkContext.Empty;
+
+        // Step 2's baseURL, read only by the two parses that need it: a Request being copied never asks.
+        UrlRecord? baseUrl = null;
         UrlRecord url;
         var method = "GET";
         var redirect = JsRequest.RedirectFollow;
@@ -106,7 +110,8 @@ internal sealed class RequestConstructor : Constructor
         else
         {
             var href = UrlValues.ToUsvString(input);
-            var parsed = UrlParser.Parse(href, network.BaseUrl);
+            baseUrl = webApi?.ApiBaseUrl(_realm);
+            var parsed = UrlParser.Parse(href, baseUrl);
             if (parsed is null)
             {
                 Throw.TypeError(_realm, $"Failed to construct 'Request': Failed to parse URL from {href}");
@@ -208,7 +213,7 @@ internal sealed class RequestConstructor : Constructor
             }
             else
             {
-                var parsedReferrer = UrlParser.Parse(referrer, network.BaseUrl);
+                var parsedReferrer = UrlParser.Parse(referrer, baseUrl ?? webApi?.ApiBaseUrl(_realm));
                 if (parsedReferrer is null)
                 {
                     Throw.TypeError(_realm, $"Failed to construct 'Request': Failed to parse referrer from {referrer}");

@@ -229,6 +229,11 @@ internal sealed class DomRealm
             : principal._secondaryRealms.GetValue(realm, r => new DomRealm(engine, r, principal));
     }
 
+    /// <summary>The binding state <paramref name="realm"/> already has, or null; unlike <see cref="Of(Engine, Realm)"/> it creates none.</summary>
+    internal DomRealm? Find(Realm realm)
+        => ReferenceEquals(realm, Engine._mainRealm) ? _principal
+            : _principal._secondaryRealms.TryGetValue(realm, out var dom) ? dom : null;
+
     internal static void Validate(Engine engine, Realm realm)
     {
         ArgumentNullException.ThrowIfNull(engine);

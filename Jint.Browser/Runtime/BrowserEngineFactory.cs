@@ -190,6 +190,13 @@ internal static class BrowserEngineFactory
         runtime.Cancellation = cancellation;
         runtime.Modules = ReferenceEquals(engine.Options.Modules.ModuleLoader, modules) ? modules : null;
 
+        // What fetch, XMLHttpRequest, EventSource and WebSocket resolve a relative URL against: the calling
+        // realm's document base URL, read when the URL is parsed rather than once here.
+        if (engine._webApi is { } webApi)
+        {
+            webApi.ApiBaseUrlProvider = runtime.ApiBaseUrlOf;
+        }
+
         Dom.Files.FileTransferInstaller.Install(runtime);
         DomBindings.Install(engine);
         runtime.Dom.MaxNodes = options.MaxDomNodes;
@@ -255,8 +262,9 @@ internal static class BrowserEngineFactory
             fetch.HttpClientFactory = factory;
         }
 
-        // https://html.spec.whatwg.org/multipage/webappapis.html#api-base-url: a relative URL a script hands
-        // to fetch, XMLHttpRequest or new URL() resolves against the document's URL.
+        // https://html.spec.whatwg.org/multipage/webappapis.html#api-base-url is the document's *base* URL,
+        // which a <base href> and pushState move after this is read: Create installs PageRuntime.ApiBaseUrlOf
+        // to answer it per realm. This is only what a realm with no document yet resolves against.
         if (Uri.TryCreate(request.Url, UriKind.Absolute, out var baseUrl))
         {
             fetch.BaseUrl = baseUrl;

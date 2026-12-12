@@ -4,6 +4,7 @@ using Jint.Browser.Dom;
 using Jint.Native;
 using Jint.Native.Object;
 using Jint.Runtime;
+using Jint.WebApi.Url.Parsing;
 
 namespace Jint.Browser.Runtime;
 
@@ -366,6 +367,23 @@ internal sealed class PageRuntime
     /// <c>&lt;base href&gt;</c> moves.
     /// </summary>
     internal string BaseUri => Document is { } document ? DomDocumentState.BaseUri(document) : DocumentUrl;
+
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/webappapis.html#api-base-url of a window realm of this engine — its
+    /// document's base URL — or null for a realm with no document, which leaves the engine's configured base.
+    /// </summary>
+    /// <remarks>
+    /// The engine asks this for every URL a script hands to <c>fetch</c>, <c>XMLHttpRequest</c>,
+    /// <c>EventSource</c> or <c>WebSocket</c>, so a <c>&lt;base href&gt;</c> parsed after the engine was built,
+    /// a <c>pushState</c> and a child frame's own document all move what those resolve against.
+    /// </remarks>
+    internal UrlRecord? ApiBaseUrlOf(Realm realm)
+    {
+        var document = ReferenceEquals(realm, Engine._mainRealm) ? Document : Dom.Find(realm)?.Document;
+        return document is null
+            ? null
+            : UrlParser.Parse(DomDocumentState.BaseUri(document, Engine.Constraints.Check, Dom.CancellationToken));
+    }
 
     /// <summary><c>history.scrollRestoration</c>, which nothing scrolls and nothing restores.</summary>
     /// <remarks>

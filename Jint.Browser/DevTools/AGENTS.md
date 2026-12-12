@@ -266,9 +266,10 @@ a second truth about the same request.
 
 **The URL is the runtime's.** `PageRuntime.DocumentUrl` is what `location`, `document.URL` and relative
 resolution read, and `pushState` and a fragment navigation move it without reloading. `LocationInstaller`
-implements the script-visible interface and schedules navigation on the owning page loop. One divergence
-stays: `Options.WebApi.Fetch.BaseUrl` is read once per engine, so `fetch('./x')` after a `pushState` resolves
-against the URL the document *loaded* from. Closing it is an engine seam, not a second URL kept here.
+implements the script-visible interface and schedules navigation on the owning page loop. `fetch`, XHR,
+`EventSource` and `WebSocket` resolve against the calling realm's document base URL through the engine's
+`ApiBaseUrlProvider` seam (`PageRuntime.ApiBaseUrlOf`), so a `pushState` and a `<base href>` move them too;
+`Options.WebApi.Fetch.BaseUrl` only answers for a realm with no document yet.
 
 **The history entry is not the document.** Each loaded document gets an id and every entry carries one, so a
 traversal within a cluster (`pushState` siblings, a fragment) is same-document — `popstate`, `hashchange`, no
