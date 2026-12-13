@@ -1,13 +1,16 @@
+using System.Runtime.CompilerServices;
 using Jint.Native;
 using Jint.Native.Function;
 using Jint.Runtime.Environments;
 using Jint.Runtime.Interpreter.Expressions;
+using Environment = Jint.Runtime.Environments.Environment;
 
 namespace Jint.Runtime.Interpreter.Statements;
 
 internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaration>
 {
     private readonly ResolvedDeclaration[] _declarations;
+    private readonly ResolvedDeclaration? _singleVarSlotDeclaration;
 
     /// <summary>
     /// Whether a suspension can leave the list part-way through: more than one declarator, and one of
@@ -33,7 +36,9 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
         internal JintIdentifierExpression? LeftIdentifierExpression;
         internal bool EvalOrArguments;
         internal bool CanUseSlotLane;
+        internal bool CanUseVarSlotLane;
         internal SlotLane? Lane;
+        internal SlotLocationCache VarSlotCache;
     }
 
     /// <summary>
@@ -85,11 +90,21 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
             // let/const identifier targets whose initializer needs no naming side channel
             // (function definitions and class expressions call SetFunctionName/EvaluateWithName
             // with the reference's name) can initialize straight into a resolved slot.
+            var initNeedsNoNaming = declaration.Init is null
+                || (declaration.Init is not ClassExpression && !declaration.Init.IsFunctionDefinition());
             var canUseSlotLane = statement.Kind is VariableDeclarationKind.Let or VariableDeclarationKind.Const
                 && leftIdentifier is not null
                 && leftIdentifier.HasEvalOrArguments == false
-                && (declaration.Init is null
-                    || (declaration.Init is not ClassExpression && !declaration.Init.IsFunctionDefinition()));
+                && initNeedsNoNaming;
+
+            // var identifier targets with an initializer that needs no naming side channel can
+            // write straight into a resolved slot, skipping AssignToIdentifier's environment
+            // walk and SetMutableBinding's name scan.
+            var canUseVarSlotLane = statement.Kind == VariableDeclarationKind.Var
+                && leftIdentifier is not null
+                && init is not null
+                && leftIdentifier.HasEvalOrArguments == false
+                && initNeedsNoNaming;
 
             _declarations[i] = new ResolvedDeclaration
             {
@@ -100,7 +115,13 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
                 EvalOrArguments = leftIdentifier?.HasEvalOrArguments == true,
                 Init = init,
                 CanUseSlotLane = canUseSlotLane,
+                CanUseVarSlotLane = canUseVarSlotLane,
             };
+        }
+
+        if (_declarations.Length == 1 && _declarations[0].CanUseVarSlotLane)
+        {
+            _singleVarSlotDeclaration = _declarations[0];
         }
 
         if (_declarations.Length > 1)
@@ -127,7 +148,19 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
     {
         context.ChargeStatement();
         context.LastSyntaxElement = _statement;
-        ExecuteInternal(context);
+
+        if (_singleVarSlotDeclaration is { } singleVar)
+        {
+            var engine = context.Engine;
+            ref readonly var executionContext = ref engine.ExecutionContext;
+            if (executionContext.Suspendable is null
+                && TryExecuteVarSlot(context, engine, executionContext.LexicalEnvironment, singleVar))
+            {
+                return;
+            }
+        }
+
+        ExecuteInternalSlow(context);
     }
 
     /// <summary>
@@ -148,6 +181,22 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
     /// others walk with a null suspendable and no bookkeeping.
     /// </remarks>
     protected override Completion ExecuteInternal(EvaluationContext context)
+    {
+        if (_singleVarSlotDeclaration is { } singleVar)
+        {
+            var engine = context.Engine;
+            ref readonly var executionContext = ref engine.ExecutionContext;
+            if (executionContext.Suspendable is null
+                && TryExecuteVarSlot(context, engine, executionContext.LexicalEnvironment, singleVar))
+            {
+                return Completion.Empty();
+            }
+        }
+
+        return ExecuteInternalSlow(context);
+    }
+
+    private Completion ExecuteInternalSlow(EvaluationContext context)
     {
         var engine = context.Engine;
         var declarations = _declarations;
@@ -271,6 +320,16 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
                 }
                 else
                 {
+                    if (declaration.CanUseVarSlotLane)
+                    {
+                        ref readonly var ec = ref engine.ExecutionContext;
+                        if (ec.Suspendable is null
+                            && TryExecuteVarSlot(context, engine, ec.LexicalEnvironment, declaration))
+                        {
+                            continue;
+                        }
+                    }
+
                     if (declaration.LeftIdentifierExpression is not null)
                     {
                         var assigned = JintAssignmentExpression.SimpleAssignmentExpression.AssignToIdentifier(
@@ -384,5 +443,74 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
         lhs.InitializeReferencedBinding(value, _statement.Kind.GetDisposeHint());
         engine._referencePool.Return(lhs);
         return null;
+    }
+
+    /// <summary>
+    /// Fast slot-assignment path for <c>var x = expr</c> inside non-suspendable frames: resolves
+    /// hop-0 slotted environments by <see cref="DeclarativeEnvironment._slotNames"/> layout identity
+    /// (hitting across fresh/recursive activations with zero allocations), and falls back to
+    /// <see cref="SlotLocationCache"/> when the <c>var</c> is hoisted past a nested lexical block.
+    /// Re-checks mutability and initialization live after evaluating the initializer, mirroring
+    /// <see cref="JintAssignmentExpression.SimpleAssignmentExpression.TryAssignSlot"/>.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryExecuteVarSlot(
+        EvaluationContext context,
+        Engine engine,
+        Environment env,
+        ResolvedDeclaration declaration)
+    {
+        DeclarativeEnvironment targetEnv;
+        int slotIndex;
+
+        if (env is DeclarativeEnvironment denv && denv._slotNames is { } slotNames)
+        {
+            var lane = declaration.Lane;
+            if (lane is null || !ReferenceEquals(lane.SlotNames, slotNames))
+            {
+                declaration.Lane = lane = new SlotLane(
+                    slotNames,
+                    denv.FindSlotIndex(declaration.LeftIdentifierExpression!.Identifier.Key));
+            }
+
+            if (lane.Index >= 0)
+            {
+                targetEnv = denv;
+                slotIndex = lane.Index;
+            }
+            else if (!declaration.VarSlotCache.TryResolve(engine, env, declaration.LeftIdentifierExpression!.Identifier, out targetEnv, out slotIndex))
+            {
+                return false;
+            }
+        }
+        else if (!declaration.VarSlotCache.TryResolve(engine, env, declaration.LeftIdentifierExpression!.Identifier, out targetEnv, out slotIndex))
+        {
+            return false;
+        }
+
+        var slots = targetEnv._slots;
+        if (slots is null || (uint) slotIndex >= (uint) slots.Length)
+        {
+            return false;
+        }
+
+        ref var binding = ref slots[slotIndex];
+        if (!binding.Mutable || !binding.IsInitialized())
+        {
+            return false;
+        }
+
+        var rval = declaration.Init!.GetValue(context);
+
+        if (binding.Mutable && binding.IsInitialized())
+        {
+            binding = binding.ChangeValue(rval);
+        }
+        else
+        {
+            targetEnv.SetMutableBinding(declaration.LeftIdentifierExpression!.Identifier, rval, engine.ExecutionContext.Strict);
+        }
+
+        return true;
     }
 }
