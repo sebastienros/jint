@@ -123,11 +123,15 @@ public class HostNamedPropertyProbeCountTests
 
         engine.Evaluate("host.alpha.toUpperCase()").Should().Be("VALUE-OF-ALPHA");
 
-        // The base of a member call takes a different lane than a plain read — it resolves straight through
-        // ObjectInstance.Get — and the projection answers it there too.
+        // The base of a member call (`host.alpha`) is read through the member-read lane, like any other property
+        // read, so unverified it costs the one projection an own-name read costs. With verification on it
+        // costs what that row costs, 5 projections and 3 flag reads: the lane's verifier re-derives the read
+        // through GetOwnProperty, which builds the descriptor — and so reads the flags. The `.toUpperCase()`
+        // that follows is a string method and asks the host for nothing. (The base used to resolve straight
+        // through ObjectInstance.Get, which no verifier of that lane saw: 2 projections and 1 flag read.)
         calls.Should().Be(Expected(
             unverified: new HookCalls(Values: 1, Existence: 0, Flags: 0),
-            verified: new HookCalls(Values: 2, Existence: 0, Flags: 1)));
+            verified: new HookCalls(Values: 5, Existence: 0, Flags: 3)));
     }
 
     [Test]
