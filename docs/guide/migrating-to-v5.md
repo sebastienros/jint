@@ -341,24 +341,43 @@ the protocol for a page it is already running, and Playwright attaches to it the
 Chrome you did not launch:
 
 ```csharp
+using Microsoft.Playwright;
+
 // The endpoint: the jint-browser tool, or a DevToolsServer your own process starts.
 //   jint-browser serve --host 127.0.0.1 --port 9222
+var endpoint = Environment.GetEnvironmentVariable("CDP_ENDPOINT") ?? "http://127.0.0.1:9222";
 using var playwright = await Playwright.CreateAsync();
-await using var browser = await playwright.Chromium.ConnectOverCDPAsync("http://127.0.0.1:9222");
+await using var browser = await playwright.Chromium.ConnectOverCDPAsync(endpoint);
 
 // connectOverCDP adopts the browser's existing contexts rather than making one.
 var page = await browser.Contexts[0].NewPageAsync();
-
-await page.GotoAsync("https://example.org/");
-await page.Locator("#save").ClickAsync();
-await Assertions.Expect(page.Locator("#saved")).ToBeVisibleAsync();
+try
+{
+    await page.SetContentAsync("""
+        <button id="save" onclick="document.querySelector('#saved').hidden = false">
+          Save
+        </button>
+        <p id="saved" hidden>Saved</p>
+        """);
+    await Assertions.Expect(page.Locator("#saved")).ToBeHiddenAsync();
+    await page.Locator("#save").ClickAsync();
+    await Assertions.Expect(page.Locator("#saved")).ToBeVisibleAsync();
+}
+finally
+{
+    await page.CloseAsync();
+}
 ```
 
 That path is real Playwright throughout — its locators, its waiting, its assertions — and it is the one the
 `browser clients` CI leg exercises on every run. No browser executable and no `playwright install` step is
 involved; the driver is Playwright's own Node process, talking to Jint. See
-[Serve CDP](../packages/jint-browser-tool/serve-cdp.md). Anything that needs pixels — screenshots, PDF,
-video — was outside the removed package as well, because this browser has no renderer.
+[Serve CDP](../packages/jint-browser-tool/serve-cdp.md). Jint can check the DOM transition above.
+Screenshot and PDF checks require a browser with a renderer. To run the same check against an existing
+Chromium, set `CDP_ENDPOINT` to its browser WebSocket URL. A
+[Cloudbrowser virtual browser with CDP](https://cloudbrowser.tv/virtual-browser#virtual-browser-automation)
+is one hosted example. Call `page.ScreenshotAsync()` before closing the fixture tab to capture the
+resulting page, and keep any credentials in the endpoint private.
 
 ## 3. Renamed and reshaped API
 
