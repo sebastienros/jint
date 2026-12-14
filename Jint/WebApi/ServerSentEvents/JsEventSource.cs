@@ -259,6 +259,12 @@ internal sealed class JsEventSource : JsEventTarget
             // settings attribute state is "use-credentials" with withCredentials and "anonymous" without, so
             // the request's credentials mode is "include" or "same-origin".
             Credentials = WithCredentials ? JsRequest.CredentialsInclude : JsRequest.CredentialsSameOrigin,
+
+            // The constructor sets no referrer, so the request keeps the default "client": the environment's
+            // referrer under the environment's policy, as fetch and XMLHttpRequest send. Read per connection, on
+            // the engine thread, so a reconnect after a pushState refers from where the document now is.
+            Referrer = _state.ClientReferrer(_realm),
+            ReferrerPolicy = _state.FetchNetwork.ReferrerPolicy,
         };
     }
 

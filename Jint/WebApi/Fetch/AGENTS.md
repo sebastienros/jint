@@ -10,8 +10,11 @@
 document's fetch", and every one of them is off by default**, so an engine whose host names none behaves
 byte-for-byte as it did before they existed: `BaseUrl` (the API base URL a relative input resolves against),
 `Referrer` + `ReferrerPolicy`, `Origin`, `CookieJar`, and `Observer`. They exist for `Jint.Browser`, and they
-are ordinary settings any embedder can use. Three things about them are decisions rather than
-implementations.
+are ordinary settings any embedder can use. `BaseUrl` and `Referrer` are read once, and a document's base
+URL and URL are not — a `<base href>`, a `pushState` and a child frame each move them — so the lanes ask
+`WebApiEngineState.ApiBaseUrl(realm)` and `ClientReferrer(realm)` on the engine thread, which consult the
+internal `IEnvironmentSettingsProvider` a browser host installs and fall back to the settings. Three things
+about them are decisions rather than implementations.
 
 **`UserAgent` is a sixth setting and is deliberately not one of the five**: it is on by default, because the
 standard's *default `User-Agent` value* is what a user agent appends when the request named none
