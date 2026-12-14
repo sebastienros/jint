@@ -9925,7 +9925,7 @@ and `Intl.DurationFormat` report and write it alike.
 `numberingSystem: "latn"` to keep them, or override `GetDefaultNumberingSystem` in a provider derived from
 `DefaultCldrProvider`, which now answers where it answered null.
 
-### 4.283 `EventSource` sends the configured `Referer`, as `fetch` and `XMLHttpRequest` do
+### 4.283 `EventSource` sends the configured `Referer`, as `fetch` and `XMLHttpRequest` do ([#4893](https://github.com/sebastienros/jint/pull/4893))
 
 An `EventSource` connection carried no `Referer` whatever `Options.WebApi.Fetch.Referrer` said, while `fetch` and
 `XMLHttpRequest` sent it under `Options.WebApi.Fetch.ReferrerPolicy`. [HTML's `EventSource`
