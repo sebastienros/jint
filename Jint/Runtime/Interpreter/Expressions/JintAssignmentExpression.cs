@@ -14,6 +14,8 @@ internal sealed class JintAssignmentExpression : JintExpression
 {
     private readonly JintExpression _left;
     private readonly JintIdentifierExpression? _leftIdentifier;
+    private readonly JintMemberExpression? _leftMember;
+    private readonly bool _isCompoundMemberEligible;
 
     private readonly JintExpression _right;
     private readonly Operator _operator;
@@ -47,14 +49,23 @@ internal sealed class JintAssignmentExpression : JintExpression
     {
         _left = Build((Expression) expression.Left);
         _leftIdentifier = _left as JintIdentifierExpression;
+        _leftMember = _left as JintMemberExpression;
 
         _right = Build(expression.Right);
         _operator = expression.Operator;
+        _isCompoundMemberEligible = _leftMember is not null
+            && _operator is not (Operator.NullishCoalescingAssignment or Operator.LogicalAndAssignment or Operator.LogicalOrAssignment);
         _rightIsLiteral = expression.Right is Literal
         {
             Kind: TokenKind.StringLiteral or TokenKind.NumericLiteral or TokenKind.BooleanLiteral or TokenKind.NullLiteral or TokenKind.BigIntLiteral
         };
     }
+
+    internal JintExpression RightExpression => _right;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal JsValue ComputeCompoundValue(EvaluationContext context, JsValue originalLeftValue, JsValue rval)
+        => ComputeCompound(context, originalLeftValue, rval);
 
     internal static JintExpression Build(AssignmentExpression expression)
     {
@@ -89,6 +100,14 @@ internal sealed class JintAssignmentExpression : JintExpression
             && (outcome = TryCompoundSlotValue(context, slotEnvironment, fastSlotIndex, out result)) != CompoundOutcome.Declined)
         {
             return outcome == CompoundOutcome.DoneOwned ? HandOut(result) : result;
+        }
+
+        if (_isCompoundMemberEligible
+            && !context.OperatorOverloadingAllowed
+            && engine.ExecutionContext.Suspendable is null
+            && _leftMember!.TryCompoundAssignFast(context, this, out var memberResult))
+        {
+            return memberResult;
         }
 
         if (_operator == Operator.AdditionAssignment && _leftIdentifier is not null)
@@ -418,9 +437,9 @@ internal sealed class JintAssignmentExpression : JintExpression
         {
             case Operator.AdditionAssignment:
                 {
-                    if (AreIntegerOperands(originalLeftValue, rval))
+                    if (originalLeftValue.IsNumber() && rval.IsNumber())
                     {
-                        return JsNumber.Create((long) originalLeftValue.AsInteger() + rval.AsInteger());
+                        return JsNumber.Create(((JsNumber) originalLeftValue)._value + ((JsNumber) rval)._value);
                     }
 
                     var lprim = TypeConverter.ToPrimitive(originalLeftValue);
@@ -455,9 +474,9 @@ internal sealed class JintAssignmentExpression : JintExpression
 
             case Operator.SubtractionAssignment:
                 {
-                    if (AreIntegerOperands(originalLeftValue, rval))
+                    if (originalLeftValue.IsNumber() && rval.IsNumber())
                     {
-                        return JsNumber.Create((long) originalLeftValue.AsInteger() - rval.AsInteger());
+                        return JsNumber.Create(((JsNumber) originalLeftValue)._value - ((JsNumber) rval)._value);
                     }
 
                     var leftNumeric = TypeConverter.ToNumeric(originalLeftValue);
@@ -474,14 +493,9 @@ internal sealed class JintAssignmentExpression : JintExpression
 
             case Operator.MultiplicationAssignment:
                 {
-                    if (AreIntegerOperands(originalLeftValue, rval))
+                    if (originalLeftValue.IsNumber() && rval.IsNumber())
                     {
-                        var product = (long) originalLeftValue.AsInteger() * rval.AsInteger();
-                        // Number::multiply gives -0 for zero products of opposite signs (0 * -5),
-                        // which integer math cannot represent — route through double arithmetic
-                        return product != 0
-                            ? JsNumber.Create(product)
-                            : JsNumber.Create((double) originalLeftValue.AsInteger() * rval.AsInteger());
+                        return JsNumber.Create(((JsNumber) originalLeftValue)._value * ((JsNumber) rval)._value);
                     }
 
                     var leftNumeric = TypeConverter.ToNumeric(originalLeftValue);
@@ -497,27 +511,55 @@ internal sealed class JintAssignmentExpression : JintExpression
                 }
 
             case Operator.DivisionAssignment:
+                if (originalLeftValue.IsNumber() && rval.IsNumber())
+                {
+                    return JsNumber.Create(((JsNumber) originalLeftValue)._value / ((JsNumber) rval)._value);
+                }
                 return Divide(context, TypeConverter.ToNumeric(originalLeftValue), TypeConverter.ToNumeric(rval));
 
             case Operator.RemainderAssignment:
                 return Remainder(context, originalLeftValue, rval);
 
             case Operator.BitwiseAndAssignment:
+                if (originalLeftValue.IsNumber() && rval.IsNumber())
+                {
+                    return JsNumber.Create(TypeConverter.ToInt32(((JsNumber) originalLeftValue)._value) & TypeConverter.ToInt32(((JsNumber) rval)._value));
+                }
                 return JintBinaryExpression.EvaluateBitwiseOperation(context.Engine, Operator.BitwiseAnd, TypeConverter.ToNumeric(originalLeftValue), TypeConverter.ToNumeric(rval), _left._expression);
 
             case Operator.BitwiseOrAssignment:
+                if (originalLeftValue.IsNumber() && rval.IsNumber())
+                {
+                    return JsNumber.Create(TypeConverter.ToInt32(((JsNumber) originalLeftValue)._value) | TypeConverter.ToInt32(((JsNumber) rval)._value));
+                }
                 return JintBinaryExpression.EvaluateBitwiseOperation(context.Engine, Operator.BitwiseOr, TypeConverter.ToNumeric(originalLeftValue), TypeConverter.ToNumeric(rval), _left._expression);
 
             case Operator.BitwiseXorAssignment:
+                if (originalLeftValue.IsNumber() && rval.IsNumber())
+                {
+                    return JsNumber.Create(TypeConverter.ToInt32(((JsNumber) originalLeftValue)._value) ^ TypeConverter.ToInt32(((JsNumber) rval)._value));
+                }
                 return JintBinaryExpression.EvaluateBitwiseOperation(context.Engine, Operator.BitwiseXor, TypeConverter.ToNumeric(originalLeftValue), TypeConverter.ToNumeric(rval), _left._expression);
 
             case Operator.LeftShiftAssignment:
+                if (originalLeftValue.IsNumber() && rval.IsNumber())
+                {
+                    return JsNumber.Create(TypeConverter.ToInt32(((JsNumber) originalLeftValue)._value) << (int) (TypeConverter.ToUint32(((JsNumber) rval)._value) & 0x1F));
+                }
                 return JintBinaryExpression.EvaluateBitwiseOperation(context.Engine, Operator.LeftShift, TypeConverter.ToNumeric(originalLeftValue), TypeConverter.ToNumeric(rval), _left._expression);
 
             case Operator.RightShiftAssignment:
+                if (originalLeftValue.IsNumber() && rval.IsNumber())
+                {
+                    return JsNumber.Create(TypeConverter.ToInt32(((JsNumber) originalLeftValue)._value) >> (int) (TypeConverter.ToUint32(((JsNumber) rval)._value) & 0x1F));
+                }
                 return JintBinaryExpression.EvaluateBitwiseOperation(context.Engine, Operator.RightShift, TypeConverter.ToNumeric(originalLeftValue), TypeConverter.ToNumeric(rval), _left._expression);
 
             case Operator.UnsignedRightShiftAssignment:
+                if (originalLeftValue.IsNumber() && rval.IsNumber())
+                {
+                    return JsNumber.Create(TypeConverter.ToUint32(((JsNumber) originalLeftValue)._value) >> (int) (TypeConverter.ToUint32(((JsNumber) rval)._value) & 0x1F));
+                }
                 return JintBinaryExpression.EvaluateBitwiseOperation(context.Engine, Operator.UnsignedRightShift, TypeConverter.ToNumeric(originalLeftValue), TypeConverter.ToNumeric(rval), _left._expression);
 
             case Operator.ExponentiationAssignment:
@@ -537,6 +579,10 @@ internal sealed class JintAssignmentExpression : JintExpression
         context.PrepareFor(_expression);
 
         if (!TryCompoundUnboxed(context)
+            && !(_isCompoundMemberEligible
+                && !context.OperatorOverloadingAllowed
+                && context.Engine.ExecutionContext.Suspendable is null
+                && _leftMember!.TryCompoundAssignFast(context, this, out _))
             && (_operator != Operator.AdditionAssignment || _leftIdentifier is null || TryAppendToIdentifier(context) is null))
         {
             // straight to the materialized path — TryCompoundUnboxed already ran the same
