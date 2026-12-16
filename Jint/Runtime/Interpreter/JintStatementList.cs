@@ -82,13 +82,15 @@ internal sealed class JintStatementList
             jintStatements[i] = new Pair(stmt, value, NormalValueDead: false);
         }
 
-        // Dead completion-value analysis, top-level (Observable) lists only: a statement's Normal
-        // completion value can never become the list value when a LATER sibling always produces one
-        // (an expression statement), because nothing at script/eval/module top level can jump over
-        // later siblings — break/continue cannot target past them and throw abandons the value
-        // entirely. NOT sound for nested (Inherit) lists: a labeled break out of a block skips the
-        // block's remaining statements, so an earlier value may still surface through UpdateEmpty.
-        if (_observability == CompletionValueObservability.Observable)
+        // Dead completion-value analysis, top-level lists only (script, eval, module — never
+        // block-level lists such as switch cases): a statement's Normal completion value can
+        // never become the list value when a LATER sibling always produces one (an expression
+        // statement), because nothing at script/eval/module top level can jump over later
+        // siblings — break/continue cannot target past them and throw abandons the value
+        // entirely. NOT sound for nested (block-level) lists: a labeled break out of a block
+        // skips the block's remaining statements, so an earlier value may still surface through
+        // UpdateEmpty.
+        if (statement is null && !blockLevel)
         {
             var laterAlwaysValued = false;
             for (var i = jintStatements.Length - 1; i >= 0; i--)
@@ -265,8 +267,6 @@ internal sealed class JintStatementList
         Debug.Assert(_statement is null && _jintStatements!.Length == 1 && _jintStatements[0].Statement is JintExpressionStatement);
 
         var statement = _jintStatements![0].Statement;
-        var oldCompletionValuesObservable = context.CompletionValuesObservable;
-        context.CompletionValuesObservable = true;
         try
         {
             return statement.Execute(context);
@@ -283,10 +283,6 @@ internal sealed class JintStatementList
             var locationNode = (Node?) context.Engine._lastSyntaxElement ?? statement._statement;
             ExceptionDataHelper.TryAttachJavaScriptLocation(ex, context.Engine, locationNode.Location);
             throw;
-        }
-        finally
-        {
-            context.CompletionValuesObservable = oldCompletionValuesObservable;
         }
     }
 
