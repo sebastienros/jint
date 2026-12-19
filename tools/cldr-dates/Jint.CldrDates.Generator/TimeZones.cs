@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Xml.Linq;
@@ -298,7 +297,7 @@ internal sealed class ZoneTable
 /// Every locale's time zone names, as the slots of <c>TimeZoneNames.bin</c>: what an <c>Intl.DateTimeFormat</c> names a
 /// zone with in its locale, read from cldr-json's resolved <c>timeZoneNames.json</c> and <c>territories.json</c>.
 /// </summary>
-internal sealed class TimeZoneNameSlots
+internal static class TimeZoneNameSlots
 {
     /// <summary>A name's six forms, in the order of each metazone's and zone's slots.</summary>
     internal static readonly (string Width, string Kind)[] NameFields =
@@ -309,22 +308,11 @@ internal sealed class TimeZoneNameSlots
 
     internal static readonly string[] Formats = ["hourFormat", "gmtFormat", "regionFormat"];
 
-    private TimeZoneNameSlots(string[] slotNames, Dictionary<string, string[]> values)
-    {
-        SlotNames = slotNames;
-        Values = values;
-    }
-
     /// <summary>
     /// The slots: the three formats; each metazone's six names; the six names of each zone CLDR names itself; the exemplar
     /// city of each zone its city names; the name of each country that names a zone's location.
     /// </summary>
-    internal string[] SlotNames { get; }
-
-    /// <summary>Each locale's value of each slot, resolved through its parents; empty where the locale has none.</summary>
-    internal Dictionary<string, string[]> Values { get; }
-
-    internal static TimeZoneNameSlots ExtractAll(Inputs inputs, List<string> ids, ZoneTable zones)
+    internal static SlotTable ExtractAll(Inputs inputs, List<string> ids, ZoneTable zones)
     {
         var problems = new List<string>();
         var byCldrId = zones.Zones.ToDictionary(z => z.CldrId, StringComparer.Ordinal);
@@ -432,7 +420,7 @@ internal sealed class TimeZoneNameSlots
             values.Add(id, slots);
         }
 
-        return new TimeZoneNameSlots([.. slotNames], values);
+        return new SlotTable([.. slotNames], values);
 
         static string ZoneOf(string key) => key["zone/".Length..key.LastIndexOf('/', key.LastIndexOf('/') - 1)];
 
@@ -468,194 +456,6 @@ internal sealed class TimeZoneNameSlots
             {
                 WalkZones(property.Value, id + "/", zone);
             }
-        }
-    }
-}
-
-/// <summary>
-/// Writes and reads <c>TimeZoneNames.bin</c>, every locale's time zone names. The layout is described in
-/// <c>tools/cldr-dates/README.md</c>.
-/// </summary>
-/// <remarks>
-/// Like <c>DateTimeCalendarPatterns.bin</c>, it follows <c>DateTimePatterns.bin</c>'s language blocks, locales and parents
-/// without repeating them, so a process inflates a language's names only when it first names a zone in it.
-/// </remarks>
-internal static class TimeZoneNameFile
-{
-    internal const byte FormatVersion = 1;
-
-    internal static ReadOnlySpan<byte> Magic => "JTZN"u8;
-
-    internal static PatternFileResult Write(string cldrVersion, TimeZoneNameSlots data, ParentLocales parents)
-    {
-        using var payload = new MemoryStream();
-        using var blockArea = new MemoryStream();
-        var blocks = new List<PatternBlock>();
-        foreach (var group in data.Values.Keys.GroupBy(PatternFile.LanguageOf).OrderBy(g => g.Key, StringComparer.Ordinal))
-        {
-            using var raw = new MemoryStream();
-            var ids = group.Order(StringComparer.Ordinal).ToList();
-            foreach (var id in ids)
-            {
-                WriteRecord(raw, data.Values[id], parents.ParentOf(id) is { } parent ? data.Values[parent] : null);
-            }
-
-            var rawBytes = raw.ToArray();
-            var compressed = PatternFile.Deflate(rawBytes);
-            blocks.Add(new PatternBlock(group.Key, (int) blockArea.Length, compressed.Length, rawBytes.Length, ids));
-            blockArea.Write(compressed);
-            payload.Write(rawBytes);
-        }
-
-        using var index = new MemoryStream();
-        PatternFile.WriteString(index, cldrVersion);
-        PatternFile.WriteVarint(index, data.SlotNames.Length);
-        foreach (var name in data.SlotNames)
-        {
-            PatternFile.WriteString(index, name);
-        }
-
-        PatternFile.WriteVarint(index, blocks.Count);
-        foreach (var block in blocks)
-        {
-            PatternFile.WriteString(index, block.Language);
-            PatternFile.WriteVarint(index, block.Offset);
-            PatternFile.WriteVarint(index, block.CompressedLength);
-            PatternFile.WriteVarint(index, block.RawLength);
-            PatternFile.WriteVarint(index, block.Locales.Count);
-        }
-
-        var indexRaw = index.ToArray();
-        var indexCompressed = PatternFile.Deflate(indexRaw);
-
-        using var file = new MemoryStream();
-        file.Write(Magic);
-        file.WriteByte(FormatVersion);
-        PatternFile.WriteVarint(file, indexRaw.Length);
-        PatternFile.WriteVarint(file, indexCompressed.Length);
-        file.Write(indexCompressed);
-        blockArea.Position = 0;
-        blockArea.CopyTo(file);
-
-        var hashed = new MemoryStream();
-        hashed.Write(indexRaw);
-        payload.Position = 0;
-        payload.CopyTo(hashed);
-        return new PatternFileResult(file.ToArray(), indexRaw.Length, indexCompressed.Length, blocks, 0, Convert.ToHexStringLower(SHA256.HashData(hashed.ToArray())));
-    }
-
-    /// <summary>The slots whose value differs from the parent's (from empty, for the root), as gap-coded indexes and values.</summary>
-    private static void WriteRecord(Stream stream, string[] values, string[]? parent)
-    {
-        var changed = Enumerable.Range(0, values.Length).Where(i => !string.Equals(values[i], parent?[i] ?? "", StringComparison.Ordinal)).ToList();
-        PatternFile.WriteVarint(stream, changed.Count);
-        var previous = -1;
-        foreach (var slot in changed)
-        {
-            PatternFile.WriteVarint(stream, slot - previous - 1);
-            PatternFile.WriteString(stream, values[slot]);
-            previous = slot;
-        }
-    }
-
-    /// <summary>
-    /// Decodes <paramref name="file"/> the way the loader does, independently of the writer, resolving every locale through
-    /// <paramref name="parents"/>, and requires each to come back exactly as it went in.
-    /// </summary>
-    internal static void VerifyRoundTrip(byte[] file, TimeZoneNameSlots expected, ParentLocales parents)
-    {
-        var reader = new PatternFile.Reader(file);
-        if (!reader.ReadBytes(4).SequenceEqual(Magic.ToArray()) || reader.ReadByte() != FormatVersion)
-        {
-            throw new InvalidDataException("time zone name round trip: bad header");
-        }
-
-        var indexRawLength = reader.ReadVarint();
-        var indexCompressedLength = reader.ReadVarint();
-        var index = new PatternFile.Reader(PatternFile.Inflate(reader.ReadBytes(indexCompressedLength), indexRawLength));
-        var blockArea = reader.Position;
-        index.ReadString();
-        var slotNames = new string[index.ReadVarint()];
-        for (var i = 0; i < slotNames.Length; i++)
-        {
-            slotNames[i] = index.ReadString();
-        }
-
-        if (!slotNames.SequenceEqual(expected.SlotNames, StringComparer.Ordinal))
-        {
-            throw new InvalidDataException("time zone name round trip: the slots differ");
-        }
-
-        var records = new Dictionary<string, List<(int Slot, string Value)>>(StringComparer.Ordinal);
-        var languages = expected.Values.Keys.GroupBy(PatternFile.LanguageOf).OrderBy(g => g.Key, StringComparer.Ordinal).ToList();
-        var blockCount = index.ReadVarint();
-        if (blockCount != languages.Count)
-        {
-            throw new InvalidDataException("time zone name round trip: block count differs");
-        }
-
-        for (var b = 0; b < blockCount; b++)
-        {
-            var language = index.ReadString();
-            var offset = index.ReadVarint();
-            var compressedLength = index.ReadVarint();
-            var rawLength = index.ReadVarint();
-            var ids = languages[b].Order(StringComparer.Ordinal).ToList();
-            if (!string.Equals(language, languages[b].Key, StringComparison.Ordinal) || index.ReadVarint() != ids.Count)
-            {
-                throw new InvalidDataException("time zone name round trip: the blocks differ");
-            }
-
-            var block = new PatternFile.Reader(PatternFile.Inflate(file.AsSpan(blockArea + offset, compressedLength).ToArray(), rawLength));
-            foreach (var id in ids)
-            {
-                var record = new List<(int, string)>();
-                var slot = -1;
-                for (var count = block.ReadVarint(); count > 0; count--)
-                {
-                    slot += block.ReadVarint() + 1;
-                    record.Add((slot, block.ReadString()));
-                }
-
-                records.Add(id, record);
-            }
-
-            if (!block.AtEnd)
-            {
-                throw new InvalidDataException($"time zone name round trip: block {language} has bytes after its records");
-            }
-        }
-
-        if (!index.AtEnd)
-        {
-            throw new InvalidDataException("time zone name round trip: the index has bytes after its blocks");
-        }
-
-        var resolved = new Dictionary<string, string[]>(StringComparer.Ordinal);
-        foreach (var id in expected.Values.Keys)
-        {
-            var values = Resolve(id);
-            if (!values.SequenceEqual(expected.Values[id], StringComparer.Ordinal))
-            {
-                throw new InvalidDataException($"time zone name round trip: {id} does not decode to what was written");
-            }
-        }
-
-        string[] Resolve(string id)
-        {
-            if (resolved.TryGetValue(id, out var values))
-            {
-                return values;
-            }
-
-            values = parents.ParentOf(id) is { } parent ? (string[]) Resolve(parent).Clone() : Enumerable.Repeat("", slotNames.Length).ToArray();
-            foreach (var (slot, value) in records[id])
-            {
-                values[slot] = value;
-            }
-
-            resolved.Add(id, values);
-            return values;
         }
     }
 }

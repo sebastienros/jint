@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Jint.Native.Object;
 
@@ -83,16 +84,10 @@ internal sealed class JsRelativeTimeFormat : ObjectInstance
         var absValue = System.Math.Abs(value);
         // Handle negative zero: value < 0 is false for -0, so we check for negative infinity from 1/value
         var isPast = value < 0 || double.IsNegativeInfinity(1.0 / value);
-        var intValue = (long) System.Math.Round(absValue);
 
-        // Handle "auto" numeric - special phrases for -1, 0, 1
-        if (string.Equals(Numeric, "auto", StringComparison.Ordinal))
+        if (TryGetSpecialPhrase(absValue, unit, isPast, out var specialPhrase))
         {
-            var specialPhrase = GetSpecialPhrase(intValue, unit, isPast);
-            if (specialPhrase != null)
-            {
-                return specialPhrase;
-            }
+            return specialPhrase;
         }
 
         // Format the number according to locale conventions using NumberFormat
@@ -169,20 +164,11 @@ internal sealed class JsRelativeTimeFormat : ObjectInstance
         var absValue = System.Math.Abs(value);
         // Handle negative zero: value < 0 is false for -0, so we check for negative infinity from 1/value
         var isPast = value < 0 || double.IsNegativeInfinity(1.0 / value);
-        var intValue = (long) System.Math.Round(absValue);
 
-        // Handle "auto" numeric - special phrases
-        if (string.Equals(Numeric, "auto", StringComparison.Ordinal))
+        if (TryGetSpecialPhrase(absValue, unit, isPast, out var specialPhrase))
         {
-            var specialPhrase = GetSpecialPhrase(intValue, unit, isPast);
-            if (specialPhrase != null)
-            {
-                var literalPart = OrdinaryObjectCreate(engine, engine.Realm.Intrinsics.Object.PrototypeObject);
-                literalPart.Set("type", "literal");
-                literalPart.Set("value", specialPhrase);
-                result.SetIndexValue(index++, literalPart, updateLength: true);
-                return result;
-            }
+            AddLiteralPart(engine, result, ref index, specialPhrase);
+            return result;
         }
 
         // Try to get patterns from CLDR provider
@@ -323,10 +309,27 @@ internal sealed class JsRelativeTimeFormat : ObjectInstance
         }
     }
 
-    private string? GetSpecialPhrase(long value, string unit, bool isPast)
+    /// <summary>
+    /// The phrase <c>numeric: "auto"</c> writes instead of a number ("yesterday", "übermorgen"). The spec looks it up by
+    /// ToString(value) among the patterns' fields, which CLDR has for -2 to 2 at most, so only an integer value has one:
+    /// 0.6 days is "in 0.6 days", not "tomorrow" (https://tc39.es/ecma402/#sec-PartitionRelativeTimePattern).
+    /// </summary>
+    private bool TryGetSpecialPhrase(double absValue, string unit, bool isPast, [NotNullWhen(true)] out string? phrase)
+    {
+        phrase = null;
+        if (!string.Equals(Numeric, "auto", StringComparison.Ordinal) || absValue > int.MaxValue || absValue != System.Math.Floor(absValue))
+        {
+            return false;
+        }
+
+        phrase = GetSpecialPhrase((int) absValue, unit, isPast);
+        return phrase is not null;
+    }
+
+    private string? GetSpecialPhrase(int value, string unit, bool isPast)
     {
         // Try to get special phrase from CLDR provider
-        var phrase = CldrProvider.GetRelativeTimeSpecialPhrase(Locale, unit, (int) value, isPast, Style);
+        var phrase = CldrProvider.GetRelativeTimeSpecialPhrase(Locale, unit, value, isPast, Style);
         if (phrase != null)
         {
             return phrase;

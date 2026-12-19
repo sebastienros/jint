@@ -20,7 +20,11 @@ are under [`reference/`](#the-format-matchers-reference-model). It also writes e
 [`TimeZoneNameData`](../../Jint/Native/Intl/Data/TimeZoneNameData.cs) reads, and CLDR's account of each zone in no
 language, [`MetaZoneData.Data.cs`](../../Jint/Native/Intl/Data/MetaZoneData.Data.cs), with which
 [`MetaZoneData`](../../Jint/Native/Intl/Data/MetaZoneData.cs) chooses a zone's name ([time zone names](#time-zone-names)).
-It writes each locale's default numbering system too,
+It writes every locale's relative-time patterns into
+[`RelativeTimePatterns.bin`](../../Jint/Native/Intl/Data/RelativeTimePatterns.bin) and its header
+[`RelativeTimePatternData.Data.cs`](../../Jint/Native/Intl/Data/RelativeTimePatternData.Data.cs), which
+[`RelativeTimePatternData`](../../Jint/Native/Intl/Data/RelativeTimePatternData.cs) reads for `Intl.RelativeTimeFormat`
+([relative-time patterns](#relative-time-patterns)). It writes each locale's default numbering system too,
 CLDR's `defaultNumberingSystem`, into [`DefaultNumberingSystemData.Data.cs`](../../Jint/Native/Intl/Data/DefaultNumberingSystemData.Data.cs):
 the 84 locales whose default is not `latn`, which [`DefaultCldrProvider`](../../Jint/Native/Intl/DefaultCldrProvider.cs)
 answers for every formatter with a `[[NumberingSystem]]`, through
@@ -163,6 +167,15 @@ more (834,767 in all), and they serve only a generic name's last resort, the loc
 standard name applies - mostly `shortGeneric` outside English. Another locale writes the offset there; English's cost
 5,677 bytes and keep its generic names ICU's ("France Time").
 
+## Relative-time patterns
+
+[`RelativeTimes.cs`](Jint.CldrDates.Generator/RelativeTimes.cs) reads each locale's `dateFields.json` into
+`RelativeTimePatterns.bin`: for each unit `Intl.RelativeTimeFormat` formats (`year` to `second`) in each style (the field
+itself, `-short` and `-narrow`), the future and the past pattern of each plural category, and the `relative-type-<n>`
+phrases `numeric: "auto"` writes for -2 to 2 ("yesterday", "vorgestern"). These are 408 slots, and the resource is
+79,877 bytes. A pattern or a phrase a locale does not have is empty; the formatter picks a pattern by the category
+[`PluralRulesData`](../../Jint/Native/Intl/Data/PluralRulesData.cs) selects for the number as it is written.
+
 ## Number symbols
 
 [`NumberSymbols.cs`](Jint.CldrDates.Generator/NumberSymbols.cs) resolves the symbols ICU's `DecimalFormatSymbols`
@@ -202,7 +215,8 @@ writing anything, and the files that are code alone, `MetaZoneData.Data.cs`, `De
 The deflated bytes depend on the runtime's zlib, so a different .NET can write a different `.bin` from the same
 inputs. The header therefore records two hashes: the file's, and the **payload's** — the inflated index followed by
 every inflated block, which does not depend on the encoder. `--check` compares the payload, and
-`IntlDateTimePatternDataTests`, `IntlDateTimeCalendarPatternDataTests` and `IntlTimeZoneNameDataTests` recompute it from
+`IntlDateTimePatternDataTests`, `IntlDateTimeCalendarPatternDataTests`, `IntlTimeZoneNameDataTests` and
+`IntlRelativeTimePatternDataTests` recompute it from
 the embedded resources, so a `.bin` and a header from different runs fail the test.
 
 ## The resource
@@ -263,10 +277,12 @@ what lets deflate find what the calendars share, which are all the generic calen
 months: 175 KB deflated for the ten, where one block per calendar and language costs 860 KB. A process inflates a block
 the first time a calendar is asked for in its language, and reads only that calendar's records out of it.
 
-`TimeZoneNames.bin` follows `DateTimePatterns.bin`'s language blocks, locales and parents the same way:
+`TimeZoneNames.bin` and `RelativeTimePatterns.bin` follow `DateTimePatterns.bin`'s language blocks, locales and parents
+the same way, in one format of slots per locale that [`SlotFile.cs`](Jint.CldrDates.Generator/SlotFile.cs) writes and
+[`LocaleSlotData`](../../Jint/Native/Intl/Data/LocaleSlotData.cs) reads, each with its own signature:
 
 ```text
-file:   "JTZN"  version=1  varint indexLength  varint indexDeflatedLength  index (raw deflate)  blocks
+file:   "JTZN" | "JRTP"  version=1  varint indexLength  varint indexDeflatedLength  index (raw deflate)  blocks
 index:  string cldrVersion
         varint slotCount, slotCount x string slotName
         varint blockCount, blockCount x { string language, varint offset, varint deflatedLength, varint length,
@@ -275,9 +291,12 @@ block:  one record per locale, in DateTimePatterns.bin's order
 record: varint n, n x { varint gap, string value }        the slots that differ from the parent's; the root's parent's are empty
 ```
 
-The slots are named `hourFormat`, `gmtFormat`, `regionFormat`, then `metazone/<id>/<long|short>/<standard|daylight|generic>`
-and `zone/<IANA name>/…` in that order, `zone/<IANA name>/exemplarCity` and `territory/<code>`. An empty value is a name the
-locale does not have, which is how a removal is written.
+`TimeZoneNames.bin`'s slots are named `hourFormat`, `gmtFormat`, `regionFormat`, then
+`metazone/<id>/<long|short>/<standard|daylight|generic>` and `zone/<IANA name>/…` in that order,
+`zone/<IANA name>/exemplarCity` and `territory/<code>`. `RelativeTimePatterns.bin`'s are, for each unit and style,
+`<unit><style>/future/<category>` and `<unit><style>/past/<category>` for the six plural categories, then
+`<unit><style>/relative/<n>` for -2 to 2. An empty value is one the locale does not have, which is how a removal is
+written. Each loader checks the names against the layout it reads.
 
 ## The format matcher's reference model
 
@@ -409,7 +428,8 @@ locales ICU resolves to themselves the model agreed with Node on 33,951 of 33,97
    whether it belongs in `KnownLetterExceptions` or `KnownNumberingOverrides`, with a comment saying what it is.
 3. Update the expectations in `Jint.Tests/Runtime/IntlDateTimePatternDataTests.cs`: CLDR's values for a handful of
    locales, the locale count and the list of known letter exceptions. Check `IntlTimeZoneNameDataTests`' and the
-   time zone name tests' values against Node on an ICU built from the new release.
+   time zone name tests' values, and `IntlRelativeTimePatternDataTests`' and `IntlRelativeTimeFormatTests`', against Node
+   on an ICU built from the new release.
 4. Regenerate [`reference/golden.tsv`](#the-format-matchers-reference-model),
    [`reference/golden-styles.tsv`](#datestyle-and-timestyle),
    [`reference/range-golden.tsv`](#the-interval-formats-reference-model) and
