@@ -24,7 +24,11 @@ It writes every locale's relative-time patterns into
 [`RelativeTimePatterns.bin`](../../Jint/Native/Intl/Data/RelativeTimePatterns.bin) and its header
 [`RelativeTimePatternData.Data.cs`](../../Jint/Native/Intl/Data/RelativeTimePatternData.Data.cs), which
 [`RelativeTimePatternData`](../../Jint/Native/Intl/Data/RelativeTimePatternData.cs) reads for `Intl.RelativeTimeFormat`
-([relative-time patterns](#relative-time-patterns)). It writes each locale's default numbering system too,
+([relative-time patterns](#relative-time-patterns)), and every locale's list patterns into
+[`ListPatterns.bin`](../../Jint/Native/Intl/Data/ListPatterns.bin) and its header
+[`ListPatternData.Data.cs`](../../Jint/Native/Intl/Data/ListPatternData.Data.cs), which
+[`ListPatternData`](../../Jint/Native/Intl/Data/ListPatternData.cs) reads for `Intl.ListFormat`
+([list patterns](#list-patterns)). It writes each locale's default numbering system too,
 CLDR's `defaultNumberingSystem`, into [`DefaultNumberingSystemData.Data.cs`](../../Jint/Native/Intl/Data/DefaultNumberingSystemData.Data.cs):
 the 84 locales whose default is not `latn`, which [`DefaultCldrProvider`](../../Jint/Native/Intl/DefaultCldrProvider.cs)
 answers for every formatter with a `[[NumberingSystem]]`, through
@@ -55,6 +59,7 @@ when the pinned release changes.
 | [`common/supplemental/supplementalData.xml`](https://github.com/unicode-org/cldr/blob/release-48-2/common/supplemental/supplementalData.xml) at `release-48-2` | `<parentLocales>`, the parent table, as the other CLDR tables under `Jint/Native/Intl/Data` are read from it | SHA-256 `cd2af39aef82fdbfba4d591c87548203350538ad2318486d104b3b38b8d62f1a` |
 | [`cldr-localenames-full-48.2.0.tgz`](https://www.npmjs.com/package/cldr-localenames-full/v/48.2.0) | `main/<locale>/territories.json`, the countries a time zone's generic location names, resolved as `cldr-dates-full` is | npm integrity `sha512-4o0paYDz0UXhfhChAVFkmVl2CP0YTSEqE6WrC0fNafaSC5u5DAXphxH3SZ1Ujczarikr8DToKZfiok6EqWLdNQ==` |
 | [`cldr-numbers-full-48.2.0.tgz`](https://www.npmjs.com/package/cldr-numbers-full/v/48.2.0) | `main/<locale>/numbers.json`'s `defaultNumberingSystem`, resolved through CLDR's inheritance; cldr-core's `supplemental/numberingSystems.json` checks each is a numeric system. Its `symbols-numberSystem-<nu>` check the [number symbols](#number-symbols) | npm integrity `sha512-0EQ+UkVDsyXOlxnWnL1RIENVZFqCnb04D1Yrku0obnOyttbuZz8tHmUd5c5AEvhGS/Gg2zI4fTaCm51LSGITog==` |
+| [`cldr-misc-full-48.2.0.tgz`](https://www.npmjs.com/package/cldr-misc-full/v/48.2.0) | `main/<locale>/listPatterns.json`, the [list patterns](#list-patterns), resolved as `cldr-dates-full` is | npm integrity `sha512-dSc2Tr53dQcUGwsTinamEeoP2YXOhQrIZ+SyeuUrv4MzJOSjT/Q0qkSmX11ZwfcTbYSkIqbrgALQLhAm1yf5fA==` |
 | `cldr-cal-{buddhist,coptic,ethiopic,hebrew,indian,islamic,japanese,persian,roc}-full-48.2.0.tgz` | `main/<locale>/ca-<calendar>.json` for the other calendars, resolved as `cldr-dates-full` is | each package's npm integrity, in `pin.json` |
 | [`cldr-common-48.2.zip`](https://unicode.org/Public/cldr/48.2/cldr-common-48.2.zip), 36 MB | `common/main/*.xml`, CLDR's unresolved locale files: which calendar values a locale defines itself, which ICU's data is built from and resolved JSON cannot show ([the other calendars](#the-other-calendars)); and `common/bcp47/timezone.xml`, `common/supplemental/metaZones.xml` and `windowsZones.xml`, what a time zone is ([time zone names](#time-zone-names)); and the `<symbols>` each locale defines for each numbering system ([number symbols](#number-symbols)) | SHA-256 `d2844f9dbf6124d11a7b047f5381a467902d82a673be3d658f4c0791ffa0b83b` |
 
@@ -179,6 +184,19 @@ phrases `numeric: "auto"` writes for -2 to 2 ("yesterday", "vorgestern"). These 
 79,877 bytes. A pattern or a phrase a locale does not have is empty; the formatter picks a pattern by the category
 [`PluralRulesData`](../../Jint/Native/Intl/Data/PluralRulesData.cs) selects for the number as it is written.
 
+## List patterns
+
+[`ListPatterns.cs`](Jint.CldrDates.Generator/ListPatterns.cs) reads each locale's `listPatterns.json` into
+`ListPatterns.bin`: for each type `Intl.ListFormat` formats, as CLDR names them (`standard` for `conjunction`, `or`
+for `disjunction`, and `unit`), in each style (the type itself, `-short` and `-narrow`), the `start`, `middle`,
+`end` and two-element (`2`) patterns ECMA-402's CreatePartsFromList composes. These are 36 slots, and the resource is
+9,838 bytes. The run fails unless every pattern is present and places `{0}` before `{1}`, each once. Nineteen of
+CLDR 48.2's patterns write text after `{1}` (Maori's and Mongolian's "or", Tigrinya's "and"), and one locale's start
+pattern is not its middle one (`ff-Adlm`'s `unit`).
+
+The patterns ICU writes instead before some elements are not data: `JsListFormat` writes Spanish "e" for "y" and "u"
+for "o", and Hebrew "ו-" for "ו", where the pattern is exactly CLDR's, as icu4c's `ListFormatter` does.
+
 ## Number symbols
 
 [`NumberSymbols.cs`](Jint.CldrDates.Generator/NumberSymbols.cs) resolves the symbols ICU's `DecimalFormatSymbols`
@@ -224,15 +242,17 @@ dotnet run --project tools/cldr-dates/Jint.CldrDates.Generator -c Release
 ```
 
 It prints each resource's size, in total and for the largest blocks, and leaves a resource whose content is the
-committed one as it is. `--check` regenerates in memory and compares the content with the committed headers instead of
-writing anything, and the files that are code alone, `MetaZoneData.Data.cs`, `DefaultNumberingSystemData.Data.cs`,
-`PluralRulesData.Data.cs`, `NumberSymbolData.Data.cs` and `AvailableLocaleData.Data.cs`, as text.
+committed one as it is. `--check` regenerates in memory and compares the content of the five resources
+(`DateTimePatterns.bin`, `DateTimeCalendarPatterns.bin`, `TimeZoneNames.bin`, `RelativeTimePatterns.bin` and
+`ListPatterns.bin`) with their committed headers instead of writing anything, and the files that are code alone,
+`MetaZoneData.Data.cs`, `DefaultNumberingSystemData.Data.cs`, `PluralRulesData.Data.cs`, `NumberSymbolData.Data.cs` and
+`AvailableLocaleData.Data.cs`, as text.
 
 The deflated bytes depend on the runtime's zlib, so a different .NET can write a different `.bin` from the same
 inputs. The header therefore records two hashes: the file's, and the **payload's** — the inflated index followed by
 every inflated block, which does not depend on the encoder. `--check` compares the payload, and
-`IntlDateTimePatternDataTests`, `IntlDateTimeCalendarPatternDataTests`, `IntlTimeZoneNameDataTests` and
-`IntlRelativeTimePatternDataTests` recompute it from
+`IntlDateTimePatternDataTests`, `IntlDateTimeCalendarPatternDataTests`, `IntlTimeZoneNameDataTests`,
+`IntlRelativeTimePatternDataTests` and `IntlListPatternDataTests` recompute it from
 the embedded resources, so a `.bin` and a header from different runs fail the test.
 
 ## The resource
@@ -293,12 +313,13 @@ what lets deflate find what the calendars share, which are all the generic calen
 months: 175 KB deflated for the ten, where one block per calendar and language costs 860 KB. A process inflates a block
 the first time a calendar is asked for in its language, and reads only that calendar's records out of it.
 
-`TimeZoneNames.bin` and `RelativeTimePatterns.bin` follow `DateTimePatterns.bin`'s language blocks, locales and parents
-the same way, in one format of slots per locale that [`SlotFile.cs`](Jint.CldrDates.Generator/SlotFile.cs) writes and
+`TimeZoneNames.bin`, `RelativeTimePatterns.bin` and `ListPatterns.bin` follow `DateTimePatterns.bin`'s language blocks,
+locales and parents the same way, in one format of slots per locale that
+[`SlotFile.cs`](Jint.CldrDates.Generator/SlotFile.cs) writes and
 [`LocaleSlotData`](../../Jint/Native/Intl/Data/LocaleSlotData.cs) reads, each with its own signature:
 
 ```text
-file:   "JTZN" | "JRTP"  version=1  varint indexLength  varint indexDeflatedLength  index (raw deflate)  blocks
+file:   "JTZN" | "JRTP" | "JLPT"  version=1  varint indexLength  varint indexDeflatedLength  index (raw deflate)  blocks
 index:  string cldrVersion
         varint slotCount, slotCount x string slotName
         varint blockCount, blockCount x { string language, varint offset, varint deflatedLength, varint length,
@@ -311,7 +332,8 @@ record: varint n, n x { varint gap, string value }        the slots that differ 
 `metazone/<id>/<long|short>/<standard|daylight|generic>` and `zone/<IANA name>/…` in that order,
 `zone/<IANA name>/exemplarCity` and `territory/<code>`. `RelativeTimePatterns.bin`'s are, for each unit and style,
 `<unit><style>/future/<category>` and `<unit><style>/past/<category>` for the six plural categories, then
-`<unit><style>/relative/<n>` for -2 to 2. An empty value is one the locale does not have, which is how a removal is
+`<unit><style>/relative/<n>` for -2 to 2. `ListPatterns.bin`'s are `<type><style>/<pattern>`, CLDR's names for each
+(`standard/start` to `unit-narrow/2`). An empty value is one the locale does not have, which is how a removal is
 written. Each loader checks the names against the layout it reads.
 
 ## The format matcher's reference model
@@ -444,8 +466,8 @@ locales ICU resolves to themselves the model agreed with Node on 33,951 of 33,97
    whether it belongs in `KnownLetterExceptions` or `KnownNumberingOverrides`, with a comment saying what it is.
 3. Update the expectations in `Jint.Tests/Runtime/IntlDateTimePatternDataTests.cs`: CLDR's values for a handful of
    locales, the locale count and the list of known letter exceptions. Check `IntlTimeZoneNameDataTests`' and the
-   time zone name tests' values, and `IntlRelativeTimePatternDataTests`' and `IntlRelativeTimeFormatTests`', against Node
-   on an ICU built from the new release.
+   time zone name tests' values, `IntlRelativeTimePatternDataTests`' and `IntlRelativeTimeFormatTests`', and
+   `IntlListPatternDataTests`' and `IntlListFormatTests`', against Node on an ICU built from the new release.
 4. Regenerate [`reference/golden.tsv`](#the-format-matchers-reference-model),
    [`reference/golden-styles.tsv`](#datestyle-and-timestyle),
    [`reference/range-golden.tsv`](#the-interval-formats-reference-model) and

@@ -75,32 +75,8 @@ public class DefaultCldrProvider : ICldrProvider
     /// <inheritdoc />
     public virtual ListPatterns? GetListPatterns(string locale, string type, string style)
     {
-        // Try embedded CLDR data first
-        var localePatterns = ListPatternsData.GetPatternsForLocale(locale);
-        if (localePatterns != null)
-        {
-            var key = $"{type}_{style}";
-            if (localePatterns.TryGetValue(key, out var patterns))
-            {
-                return patterns;
-            }
-        }
-
-        // Fallback to English if not already English
-        if (!IsEnglish(locale))
-        {
-            var enPatterns = ListPatternsData.GetPatternsForLocale("en");
-            if (enPatterns != null)
-            {
-                var key = $"{type}_{style}";
-                if (enPatterns.TryGetValue(key, out var patterns))
-                {
-                    return patterns;
-                }
-            }
-        }
-
-        return null;
+        // CLDR's patterns of the locale that serves the tag, in every locale cldr-json has.
+        return ListPatternData.Shared.GetLocale(locale).GetPatterns(type, style);
     }
 
     // === Relative Time Patterns ===

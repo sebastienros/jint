@@ -6,8 +6,8 @@ namespace Jint.CldrDates.Generator;
 internal sealed record SlotTable(string[] SlotNames, Dictionary<string, string[]> Values);
 
 /// <summary>
-/// Writes and reads a resource of slots per locale - <c>TimeZoneNames.bin</c> and <c>RelativeTimePatterns.bin</c>. The layout
-/// is described in <c>tools/cldr-dates/README.md</c>.
+/// Writes and reads a resource of slots per locale - <c>TimeZoneNames.bin</c>, <c>RelativeTimePatterns.bin</c> and
+/// <c>ListPatterns.bin</c>. The layout is described in <c>tools/cldr-dates/README.md</c>.
 /// </summary>
 /// <remarks>
 /// Like <c>DateTimeCalendarPatterns.bin</c>, it follows <c>DateTimePatterns.bin</c>'s language blocks, locales and parents
