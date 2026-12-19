@@ -45,6 +45,7 @@ internal sealed class Inputs
         Dictionary<string, byte[]> calendarFiles,
         Dictionary<string, byte[]> localeNameFiles,
         Dictionary<string, byte[]> numbersFiles,
+        Dictionary<string, byte[]> miscFiles,
         XDocument supplementalData,
         Dictionary<string, byte[]> mainXmlFiles,
         Dictionary<string, XDocument> zoneXml)
@@ -54,6 +55,7 @@ internal sealed class Inputs
         CalendarFiles = calendarFiles;
         LocaleNameFiles = localeNameFiles;
         NumbersFiles = numbersFiles;
+        MiscFiles = miscFiles;
         SupplementalData = supplementalData;
         MainXmlFiles = mainXmlFiles;
         ZoneXml = zoneXml;
@@ -77,6 +79,11 @@ internal sealed class Inputs
     /// <c>package/main/&lt;locale&gt;/numbers.json</c> from cldr-numbers-full, for each locale's default numbering system.
     /// </summary>
     internal Dictionary<string, byte[]> NumbersFiles { get; }
+
+    /// <summary>
+    /// <c>package/main/&lt;locale&gt;/listPatterns.json</c> from cldr-misc-full, for each locale's list patterns.
+    /// </summary>
+    internal Dictionary<string, byte[]> MiscFiles { get; }
 
     /// <summary>
     /// CLDR's own, unresolved locale files, <c>common/main/&lt;locale&gt;.xml</c> from <c>cldr-common</c>, keyed by the file
@@ -136,6 +143,11 @@ internal sealed class Inputs
         var numbersFiles = ReadTarball(numbersTarball, static name =>
             name.StartsWith("package/main/", StringComparison.Ordinal) && name.EndsWith("/numbers.json", StringComparison.Ordinal));
 
+        var misc = pin.Package("cldr-misc-full");
+        var miscTarball = await FetchAsync(http, misc.Tarball, Path.Combine(cacheDirectory, misc.FileName), bytes => Integrity(bytes) == misc.Integrity, "npm integrity " + misc.Integrity).ConfigureAwait(false);
+        var miscFiles = ReadTarball(miscTarball, static name =>
+            name.StartsWith("package/main/", StringComparison.Ordinal) && name.EndsWith("/listPatterns.json", StringComparison.Ordinal));
+
         var calendarFiles = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         foreach (var packageName in CalendarSpec.All.Select(c => c.Package).Distinct(StringComparer.Ordinal))
         {
@@ -171,7 +183,7 @@ internal sealed class Inputs
         }
 
         using var xmlStream = new MemoryStream(xml);
-        return new Inputs(datesFiles, coreFiles, calendarFiles, localeNameFiles, numbersFiles, XDocument.Load(xmlStream), mainXmlFiles, zoneXml);
+        return new Inputs(datesFiles, coreFiles, calendarFiles, localeNameFiles, numbersFiles, miscFiles, XDocument.Load(xmlStream), mainXmlFiles, zoneXml);
     }
 
     internal static string Integrity(byte[] bytes) => "sha512-" + Convert.ToBase64String(SHA512.HashData(bytes));

@@ -10051,6 +10051,36 @@ locale (`aa`, `bal`), with their CLDR data, most of which is the root's.
 fell to the default locale and now writes its own locale's data, `Intl.PluralRules`' resolved locale, and a .NET-only
 culture name (`en-029`), which now truncates to the CLDR locale that serves it (`en`).
 
+### 4.288 `Intl.ListFormat` writes CLDR's list patterns in every locale
+
+`Intl.ListFormat` had patterns for German, English, Spanish and Polish and wrote every other locale in English. It kept
+only the text between a pattern's `{0}` and `{1}`, joined every element but the last two with the middle pattern, and
+wrote Spanish "y" and "o" before any word:
+
+```js
+new Intl.ListFormat("fr").format(["a", "b", "c"]);                          // 4.x / earlier 5.0: "a, b, and c"  5.x: "a, b et c"
+new Intl.ListFormat("ja").format(["a", "b", "c"]);                          // 4.x / earlier 5.0: "a, b, and c"  5.x: "a、b、c"
+new Intl.ListFormat("en-GB", { style: "short" }).format(["a", "b", "c"]);   // 4.x / earlier 5.0: "a, b, & c"    5.x: "a, b and c"
+new Intl.ListFormat("mi", { type: "disjunction" }).format(["a", "b", "c"]); // 4.x / earlier 5.0: "a, b, or c"   5.x: "a, b, c rānei"
+new Intl.ListFormat("es").format(["agua", "hielo", "iglesia"]);              // 4.x / earlier 5.0: "agua, hielo y iglesia"  5.x: "agua, hielo e iglesia"
+new Intl.ListFormat("es", { type: "disjunction" }).format(["siete", "ocho"]); // 4.x / earlier 5.0: "siete o ocho"  5.x: "siete u ocho"
+new Intl.ListFormat("he").format(["א", "abc"]);                             // 4.x / earlier 5.0: "א and abc"    5.x: "א ו-abc"
+```
+
+It now writes CLDR 48's start, middle, end and two-element patterns for every locale, each type in each style, which
+`tools/cldr-dates` embeds as `ListPatterns.bin` (10 KB), and composes them as
+[CreatePartsFromList](https://tc39.es/ecma402/#sec-createpartsfromlist) does, text outside the placeholders included.
+Before the last element it writes Spanish "e" for "y" and "u" for "o", and Hebrew "ו-" for "ו", where ICU does. Where Jint
+resolves the same locale as Node (ICU 78), `format` writes what Node writes for every type and style, and
+`formatToParts` does too, except that an empty element is still a part of its own, as the specification says, where
+Node leaves it out. `DefaultCldrProvider.GetListPatterns` answers from the same data, the root's patterns for a tag CLDR
+does not serve where it answered English's. A provider whose `GetListPatterns` answers `null` now gets CLDR's patterns
+for the locale, where the formatter fell back to English separators, or commas outside English.
+
+**What could break:** lists recorded in English for a non-English locale, an English variant that inherits from
+`en-001` ("and" for "&"), Spanish lists before a word starting with "i", "hi", "o", "ho" or "8", and a provider's pattern
+with text before `{0}` or after `{1}`, which is now written.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so
