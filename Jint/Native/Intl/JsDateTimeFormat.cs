@@ -95,6 +95,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
     }
 
     private readonly Data.ResolvedNumberingSystem _numberingSystem;
+    private Data.TimeZoneNames? _zoneNames;
 
     /// <summary>The pattern the format matcher chose for a component bag, once it is first needed.</summary>
     private DateTimeFormatPattern? _componentPattern;
@@ -1349,9 +1350,10 @@ internal sealed class JsDateTimeFormat : ObjectInstance
 
     /// <summary>
     /// The name of this formatter's zone, or of the engine's, at <paramref name="instant"/>, the instant formatted, whose
-    /// wall clock is <paramref name="dateTime"/> (<see cref="ToFormatterTimeZone"/>): CLDR's English name, as ICU looks it up
-    /// (<see cref="Data.MetaZoneData"/>); for a zone CLDR knows but has no such name for - Europe/London's short summer name -
-    /// the offset in CLDR's GMT format; the system's name only for a zone CLDR does not know.
+    /// wall clock is <paramref name="dateTime"/> (<see cref="ToFormatterTimeZone"/>): CLDR's name in the formatter's locale, as
+    /// ICU looks it up (<see cref="Data.MetaZoneData"/>); for a zone CLDR knows but the locale has no such name for - English's
+    /// short name of Europe/London's summer - the offset in the locale's GMT format; the system's name only for a zone CLDR does
+    /// not know.
     /// </summary>
     private string GetTimeZoneDisplayName(DateTime dateTime, DateTime instant, bool longName, bool generic)
     {
@@ -1377,8 +1379,8 @@ internal sealed class JsDateTimeFormat : ObjectInstance
 
             var isDst = !generic && IsDaylightSavingTime(TimeZone, instant);
             var cldrName = generic
-                ? Data.MetaZoneData.GetGenericName(zone, instant, longName, ObservesDaylightSavingTime(TimeZone, instant))
-                : Data.MetaZoneData.GetSpecificName(zone, instant, isDst, longName);
+                ? Data.MetaZoneData.GetGenericName(ZoneNames, zone, instant, longName, ObservesDaylightSavingTime(TimeZone, instant))
+                : Data.MetaZoneData.GetSpecificName(ZoneNames, zone, instant, isDst, longName);
             if (cldrName != null)
             {
                 return cldrName;
@@ -1411,8 +1413,8 @@ internal sealed class JsDateTimeFormat : ObjectInstance
         // A value the engine's zone did not convert is its wall clock; a metazone is chosen by the instant in UTC.
         var utc = instant.Kind == DateTimeKind.Utc ? instant : dateTime - OffsetOf(dateTime, instant);
         var defaultCldrName = generic
-            ? Data.MetaZoneData.GetGenericName(defaultTzId, utc, longName, ObservesDaylightSavingTime(defaultTz, instant))
-            : Data.MetaZoneData.GetSpecificName(defaultTzId, utc, defaultIsDst, longName);
+            ? Data.MetaZoneData.GetGenericName(ZoneNames, defaultTzId, utc, longName, ObservesDaylightSavingTime(defaultTz, instant))
+            : Data.MetaZoneData.GetSpecificName(ZoneNames, defaultTzId, utc, defaultIsDst, longName);
         if (defaultCldrName != null)
         {
             return defaultCldrName;
@@ -1440,26 +1442,100 @@ internal sealed class JsDateTimeFormat : ObjectInstance
         return defaultIsDst ? defaultTz.DaylightName : defaultTz.StandardName;
     }
 
+    /// <summary>This formatter's locale's time zone names, read the first time a zone is named.</summary>
+    private Data.TimeZoneNames ZoneNames => _zoneNames ??= Data.TimeZoneNameData.Shared.GetNames(Locale);
+
     /// <summary>
-    /// An offset in CLDR's GMT format, as ICU 78 writes it: long "GMT+01:00", short "GMT+1" or "GMT+5:30", and a zero offset
-    /// "GMT+00:00" and "GMT+0".
+    /// An offset in the locale's GMT format, as ICU's <c>TimeZoneFormat::formatOffsetLocalizedGMT</c> writes it: the locale's
+    /// <c>gmtFormat</c> ("GMT{0}", "UTC{0}") around the offset written with its <c>hourFormat</c>'s positive or negative
+    /// pattern - the hours in two digits for a long name and in as few as they take for a short one, whose pattern also drops
+    /// minutes that are zero: "GMT+01:00" and "GMT+1", "UTC+05.30" and "UTC+5.30". A zero offset is written as any other,
+    /// "GMT+00:00", as ICU 78 writes it. The digits are ASCII; <see cref="FinishParts"/> writes the numbering system's over them.
     /// </summary>
-    private static string FormatGmtOffset(TimeSpan offset, bool longName)
+    private string FormatGmtOffset(TimeSpan offset, bool longName)
     {
-        var sign = offset < TimeSpan.Zero ? "-" : "+";
-        var absOffset = offset < TimeSpan.Zero ? offset.Negate() : offset;
+        var names = ZoneNames;
+        var negative = offset < TimeSpan.Zero;
+        var magnitude = negative ? offset.Negate() : offset;
+        var minutes = magnitude.Minutes;
+        var seconds = magnitude.Seconds;
 
-        if (longName)
+        var hourFormat = names.HourFormat;
+        var split = hourFormat.IndexOf(';');
+        var pattern = split < 0 ? hourFormat : negative ? hourFormat.Substring(split + 1) : hourFormat.Substring(0, split);
+        if (seconds != 0)
         {
-            return $"GMT{sign}{absOffset.Hours:D2}:{absOffset.Minutes:D2}";
+            pattern = WithSeconds(pattern);
+        }
+        else if (!longName && minutes == 0)
+        {
+            pattern = HoursOnly(pattern);
         }
 
-        if (absOffset.Minutes == 0)
+        var gmtFormat = names.GmtFormat;
+        var placeholder = gmtFormat.IndexOf("{0}", StringComparison.Ordinal);
+        var builder = new StringBuilder(gmtFormat.Length + pattern.Length);
+        builder.Append(gmtFormat, 0, placeholder);
+        for (var i = 0; i < pattern.Length;)
         {
-            return $"GMT{sign}{absOffset.Hours}";
+            var c = pattern[i];
+            var run = 1;
+            while (i + run < pattern.Length && pattern[i + run] == c)
+            {
+                run++;
+            }
+
+            switch (c)
+            {
+                case 'H':
+                    AppendDigits(builder, (int) magnitude.TotalHours, longName ? 2 : 1);
+                    break;
+                case 'm':
+                    AppendDigits(builder, minutes, 2);
+                    break;
+                case 's':
+                    AppendDigits(builder, seconds, 2);
+                    break;
+                default:
+                    builder.Append(pattern, i, run);
+                    break;
+            }
+
+            i += run;
         }
 
-        return $"GMT{sign}{absOffset.Hours}:{absOffset.Minutes:D2}";
+        builder.Append(gmtFormat, placeholder + 3, gmtFormat.Length - placeholder - 3);
+        return builder.ToString();
+
+        static void AppendDigits(StringBuilder builder, int value, int minimumDigits)
+            => builder.Append(value.ToString(CultureInfo.InvariantCulture).PadLeft(minimumDigits, '0'));
+
+        // ICU's truncateOffsetPattern: the pattern up to its hours, which drops the minutes and whatever follows them.
+        static string HoursOnly(string pattern)
+        {
+            var minutesAt = pattern.IndexOf("mm", StringComparison.Ordinal);
+            if (minutesAt < 0)
+            {
+                return pattern;
+            }
+
+            var hoursEnd = pattern.LastIndexOf('H', minutesAt);
+            return hoursEnd < 0 ? pattern : pattern.Substring(0, hoursEnd + 1);
+        }
+
+        // ICU's expandOffsetPattern: seconds after the minutes, behind the separator the hours and minutes have.
+        static string WithSeconds(string pattern)
+        {
+            var minutesAt = pattern.IndexOf("mm", StringComparison.Ordinal);
+            if (minutesAt < 0)
+            {
+                return pattern;
+            }
+
+            var hoursEnd = pattern.LastIndexOf('H', minutesAt);
+            var separator = hoursEnd < 0 ? ":" : pattern.Substring(hoursEnd + 1, minutesAt - hoursEnd - 1);
+            return pattern.Insert(minutesAt + 2, separator + "ss");
+        }
     }
 
     /// <summary>

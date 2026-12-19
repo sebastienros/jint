@@ -79,6 +79,8 @@ internal static class DefaultNumberingSystems
         }
 
         builder.Append("    };\n}\n");
-        return builder.ToString();
+
+        // The raw string above has the line endings this file was checked out with.
+        return builder.ToString().ReplaceLineEndings("\n");
     }
 }
