@@ -1,11 +1,11 @@
 // Generated from CLDR 48.2 (https://github.com/unicode-org/cldr/releases/tag/release-48-2) by tools/cldr-dates;
-// do not edit. The names are cldr-json 48.2.0's, which resolves each locale's inheritance itself:
+// do not edit. The data is cldr-json 48.2.0's, which resolves each locale's inheritance itself:
 //   cldr-dates-full-48.2.0.tgz (timeZoneNames.json), npm integrity sha512-zMrKvjMO414HDftLr6vKH1fNQHakFNe+F1h4S0eg+zmL4WRi9pI41fxB3UrTJDY42MEM87jCuAw/qlqCgYKcAQ==
 //   cldr-localenames-full-48.2.0.tgz (territories.json), npm integrity sha512-4o0paYDz0UXhfhChAVFkmVl2CP0YTSEqE6WrC0fNafaSC5u5DAXphxH3SZ1Ujczarikr8DToKZfiok6EqWLdNQ==
-// and which zones and countries are named is MetaZoneData.Data.cs's. TimeZoneNames.bin carries, for each of the
-// 766 locales cldr-json has, 1399 slots: the offset and region formats, each metazone's and each named
-// zone's long and short names, and the exemplar cities and countries the zones' generic location names name. Every
-// locale but the root stores only what differs from its CLDR parent, in DateTimePatterns.bin's language blocks
+// TimeZoneNames.bin carries, for each of the 766 locales cldr-json has, 1399 slots: the offset and region formats and
+// each metazone's and each named zone's long and short names, and English's exemplar cities and countries a zone's
+// generic location names. Which zones and countries are named is MetaZoneData.Data.cs's.
+// Every locale but the root stores only what differs from its CLDR parent, in DateTimePatterns.bin's language blocks
 // (323). tools/cldr-dates/README.md describes the layout.
 //   TimeZoneNames.bin: 367436 bytes, SHA-256 c72103e21f2eca04781da936862efcb9144d25c960e09baeca4b031416275fcf
 //   inflated content: 1790076 bytes, SHA-256 1b3e3fe6a81b128966b822d6e7f73d5a5c22c4b7cf75d775a036e15cdcdc47c3

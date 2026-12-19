@@ -10001,6 +10001,29 @@ concatenation, `format`'s result, is unchanged by that split.
 Hebrew and Swiss locales, and code that read a `minusSign`, `plusSign` or `percentSign` part expecting its bidi mark.
 No option restores .NET's symbols.
 
+### 4.286 `Intl.RelativeTimeFormat` writes CLDR's patterns in every locale
+
+`Intl.RelativeTimeFormat` had patterns for German, English, Spanish and Polish and wrote every other locale in English,
+knew `numeric: "auto"`'s phrases in English only, and wrote a phrase for any value that rounded to one:
+
+```js
+new Intl.RelativeTimeFormat("ar").format(3, "day");                           // 4.x / earlier 5.0: "in 3 days"    5.x: "خلال 3 أيام"
+new Intl.RelativeTimeFormat("pt", { style: "short" }).format(5, "month");       // 4.x / earlier 5.0: "in 5 mo."     5.x: "em 5 meses"
+new Intl.RelativeTimeFormat("en-GB", { style: "short" }).format(-2, "year");   // 4.x / earlier 5.0: "2 yr. ago"    5.x: "2 yr ago"
+new Intl.RelativeTimeFormat("de", { numeric: "auto" }).format(-2, "day");      // 4.x / earlier 5.0: "vor 2 Tagen"  5.x: "vorgestern"
+new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(0.6, "day");     // 4.x / earlier 5.0: "tomorrow"     5.x: "in 0.6 days"
+```
+
+It now writes CLDR 48's patterns for every locale, each unit in each style with a pattern per plural category, which
+`tools/cldr-dates` embeds as `RelativeTimePatterns.bin` (80 KB), and the phrases CLDR has for -2 to 2 in each locale
+("anteayer", "后天"). A phrase is written only for an integer, as
+[PartitionRelativeTimePattern](https://tc39.es/ecma402/#sec-PartitionRelativeTimePattern) looks it up by the value's
+string. Where Jint resolves the same locale as Node (ICU 78), every unit, style and plural category writes what Node
+writes. `DefaultCldrProvider.GetRelativeTimePatterns` and `GetRelativeTimeSpecialPhrase` answer from the same data.
+
+**What could break:** relative times recorded in English for a non-English locale, an English variant that inherits
+from `en-001`, and a fractional value formatted with `numeric: "auto"`.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so

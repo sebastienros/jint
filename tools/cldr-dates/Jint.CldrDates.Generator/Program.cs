@@ -3,8 +3,9 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Jint.CldrDates.Generator;
 
-// Regenerates Jint/Native/Intl/Data/DateTimePatterns.bin, DateTimeCalendarPatterns.bin and TimeZoneNames.bin, their
-// headers, and MetaZoneData.Data.cs from the CLDR release pinned in tools/cldr-dates/pin.json. See tools/cldr-dates/README.md.
+// Regenerates Jint/Native/Intl/Data/DateTimePatterns.bin, DateTimeCalendarPatterns.bin, TimeZoneNames.bin and
+// RelativeTimePatterns.bin, their headers, and MetaZoneData.Data.cs, DefaultNumberingSystemData.Data.cs and
+// PluralRulesData.Data.cs from the CLDR release pinned in tools/cldr-dates/pin.json. See tools/cldr-dates/README.md.
 // The build never runs this.
 
 string? cacheDirectory = null;
@@ -39,6 +40,8 @@ var calendarBinPath = Path.Combine(dataDirectory, "DateTimeCalendarPatterns.bin"
 var calendarCodePath = Path.Combine(dataDirectory, "DateTimeCalendarPatternData.Data.cs");
 var zoneNameBinPath = Path.Combine(dataDirectory, "TimeZoneNames.bin");
 var zoneNameCodePath = Path.Combine(dataDirectory, "TimeZoneNameData.Data.cs");
+var relativeTimeBinPath = Path.Combine(dataDirectory, "RelativeTimePatterns.bin");
+var relativeTimeCodePath = Path.Combine(dataDirectory, "RelativeTimePatternData.Data.cs");
 var metaZoneCodePath = Path.Combine(dataDirectory, "MetaZoneData.Data.cs");
 var numberingCodePath = Path.Combine(dataDirectory, "DefaultNumberingSystemData.Data.cs");
 var pluralCodePath = Path.Combine(dataDirectory, "PluralRulesData.Data.cs");
@@ -77,11 +80,37 @@ using (var englishTerritories = System.Text.Json.JsonDocument.Parse(inputs.Local
 }
 
 var zoneNames = TimeZoneNameSlots.ExtractAll(inputs, ids, zoneTable);
-var zoneNameResult = TimeZoneNameFile.Write(pin.CldrVersion, zoneNames, parents);
-TimeZoneNameFile.VerifyRoundTrip(zoneNameResult.Bytes, zoneNames, parents);
+var zoneNameResult = SlotFile.Write("JTZN", pin.CldrVersion, zoneNames, parents);
+SlotFile.VerifyRoundTrip(zoneNameResult.Bytes, "JTZN", zoneNames, parents);
 Console.WriteLine($"  time zone names: {zoneTable.Zones.Count} zones, {zoneNames.SlotNames.Length} slots; round trip: every locale decodes to what was written");
-PrintTimeZoneNameStatistics(zoneNameResult);
-var zoneNameCode = EmitTimeZoneNameCode(pin, locales.Count, zoneNames, zoneNameResult);
+PrintSlotStatistics("TimeZoneNames.bin", zoneNameResult);
+var zoneNameCode = EmitSlotHeaderCode(
+    pin,
+    "TimeZoneNameData",
+    "TimeZoneNames.bin",
+    [
+        $"{pin.Package("cldr-dates-full").FileName} (timeZoneNames.json), npm integrity {pin.Package("cldr-dates-full").Integrity}",
+        $"{pin.Package("cldr-localenames-full").FileName} (territories.json), npm integrity {pin.Package("cldr-localenames-full").Integrity}",
+    ],
+    "the offset and region formats and each metazone's and each named zone's long and short names, and English's exemplar cities and countries a zone's generic location names. Which zones and countries are named is MetaZoneData.Data.cs's.",
+    locales.Count,
+    zoneNames,
+    zoneNameResult);
+
+var relativeTimes = RelativeTimeSlots.ExtractAll(inputs, ids);
+var relativeTimeResult = SlotFile.Write("JRTP", pin.CldrVersion, relativeTimes, parents);
+SlotFile.VerifyRoundTrip(relativeTimeResult.Bytes, "JRTP", relativeTimes, parents);
+Console.WriteLine($"  relative time patterns: {relativeTimes.SlotNames.Length} slots; round trip: every locale decodes to what was written");
+PrintSlotStatistics("RelativeTimePatterns.bin", relativeTimeResult);
+var relativeTimeCode = EmitSlotHeaderCode(
+    pin,
+    "RelativeTimePatternData",
+    "RelativeTimePatterns.bin",
+    [$"{pin.Package("cldr-dates-full").FileName} (dateFields.json), npm integrity {pin.Package("cldr-dates-full").Integrity}"],
+    "each unit's future and past pattern of each plural category in each style, and the phrases numeric: \"auto\" writes for -2 to 2.",
+    locales.Count,
+    relativeTimes,
+    relativeTimeResult);
 var metaZoneCode = zoneTable.EmitCode(pin);
 
 var nonLatinDefaults = DefaultNumberingSystems.NonLatin(inputs, ids);
@@ -99,6 +128,7 @@ foreach (var (name, path, bytesPath, payload, bytes, text) in new[]
              ("DateTimePatterns.bin", codePath, binPath, result.PayloadSha256, result.Bytes, code),
              ("DateTimeCalendarPatterns.bin", calendarCodePath, calendarBinPath, calendarResult.PayloadSha256, calendarResult.Bytes, calendarCode),
              ("TimeZoneNames.bin", zoneNameCodePath, zoneNameBinPath, zoneNameResult.PayloadSha256, zoneNameResult.Bytes, zoneNameCode),
+             ("RelativeTimePatterns.bin", relativeTimeCodePath, relativeTimeBinPath, relativeTimeResult.PayloadSha256, relativeTimeResult.Bytes, relativeTimeCode),
          })
 {
     var committed = File.Exists(path) ? File.ReadAllText(path) : "";
@@ -285,34 +315,30 @@ static void PrintCalendarStatistics(PatternFileResult result)
     }
 }
 
-static string EmitTimeZoneNameCode(Pin pin, int localeCount, TimeZoneNameSlots names, PatternFileResult result)
+// The header of a resource of slots per locale (SlotFile): where it came from, what it holds and the hashes that tie the two.
+static string EmitSlotHeaderCode(Pin pin, string className, string resourceName, string[] inputs, string contents, int localeCount, SlotTable slots, PatternFileResult result)
 {
-    var dates = pin.Package("cldr-dates-full");
-    var localeNames = pin.Package("cldr-localenames-full");
     var payloadLength = result.IndexRawLength + result.Blocks.Sum(b => b.RawLength);
     var fileSha256 = Inputs.Sha256(result.Bytes);
     var builder = new StringBuilder();
     builder.Append(CultureInfo.InvariantCulture, $$"""
         // Generated from CLDR {{pin.CldrVersion}} (https://github.com/unicode-org/cldr/releases/tag/{{pin.CldrReleaseTag}}) by tools/cldr-dates;
-        // do not edit. The names are cldr-json {{pin.CldrJsonVersion}}'s, which resolves each locale's inheritance itself:
-        //   {{dates.FileName}} (timeZoneNames.json), npm integrity {{dates.Integrity}}
-        //   {{localeNames.FileName}} (territories.json), npm integrity {{localeNames.Integrity}}
-        // and which zones and countries are named is MetaZoneData.Data.cs's. TimeZoneNames.bin carries, for each of the
-        // {{localeCount}} locales cldr-json has, {{names.SlotNames.Length}} slots: the offset and region formats, each metazone's and each named
-        // zone's long and short names, and the exemplar cities and countries the zones' generic location names name. Every
-        // locale but the root stores only what differs from its CLDR parent, in DateTimePatterns.bin's language blocks
+        // do not edit. The data is cldr-json {{pin.CldrJsonVersion}}'s, which resolves each locale's inheritance itself:
+        {{string.Join("\n", inputs.Select(i => "//   " + i))}}
+        {{Wrap($"{resourceName} carries, for each of the {localeCount} locales cldr-json has, {slots.SlotNames.Length} slots: {contents}")}}
+        // Every locale but the root stores only what differs from its CLDR parent, in DateTimePatterns.bin's language blocks
         // ({{result.Blocks.Count}}). tools/cldr-dates/README.md describes the layout.
-        //   TimeZoneNames.bin: {{result.Bytes.Length}} bytes, SHA-256 {{fileSha256}}
+        //   {{resourceName}}: {{result.Bytes.Length}} bytes, SHA-256 {{fileSha256}}
         //   inflated content: {{payloadLength}} bytes, SHA-256 {{result.PayloadSha256}}
         // Unicode License v3 (CREDITS.txt). The data is CLDR's own: update it from a later release, not entry by entry.
 
         namespace Jint.Native.Intl.Data;
 
-        internal sealed partial class TimeZoneNameData
+        internal sealed partial class {{className}}
         {
             internal const string CldrVersion = "{{pin.CldrVersion}}";
             internal const int LocaleCount = {{localeCount}};
-            internal const int SlotCount = {{names.SlotNames.Length}};
+            internal const int SlotCount = {{slots.SlotNames.Length}};
 
             /// <summary>
             /// The SHA-256 of the inflated index followed by every inflated block in order, which does not depend on the
@@ -325,10 +351,30 @@ static string EmitTimeZoneNameCode(Pin pin, int localeCount, TimeZoneNameSlots n
     return builder.ToString().ReplaceLineEndings("\n");
 }
 
-static void PrintTimeZoneNameStatistics(PatternFileResult result)
+// A comment's text in lines of at most 120 characters, each a "// " line.
+static string Wrap(string text)
+{
+    var lines = new List<string>();
+    var line = new StringBuilder("//");
+    foreach (var word in text.Split(' '))
+    {
+        if (line.Length + 1 + word.Length > 120)
+        {
+            lines.Add(line.ToString());
+            line.Clear().Append("//");
+        }
+
+        line.Append(' ').Append(word);
+    }
+
+    lines.Add(line.ToString());
+    return string.Join("\n", lines);
+}
+
+static void PrintSlotStatistics(string resourceName, PatternFileResult result)
 {
     var payload = result.Blocks.Sum(b => b.RawLength);
-    Console.WriteLine($"TimeZoneNames.bin: {result.Bytes.Length:N0} bytes");
+    Console.WriteLine($"{resourceName}: {result.Bytes.Length:N0} bytes");
     Console.WriteLine($"  index: {result.IndexRawLength:N0} bytes inflated, {result.IndexCompressedLength:N0} deflated");
     Console.WriteLine($"  {result.Blocks.Count} language blocks: {payload:N0} bytes inflated, {result.Blocks.Sum(b => b.CompressedLength):N0} deflated");
     foreach (var block in result.Blocks.OrderByDescending(b => b.CompressedLength).Take(5))

@@ -1,8 +1,5 @@
 #nullable enable
 
-using System.IO.Compression;
-using System.Security.Cryptography;
-using System.Text;
 using Jint.Native.Intl.Data;
 
 namespace Jint.Tests.Runtime;
@@ -14,72 +11,23 @@ namespace Jint.Tests.Runtime;
 /// </summary>
 public class IntlTimeZoneNameDataTests
 {
-    private const string ResourceName = "Jint.Native.Intl.Data.TimeZoneNames.bin";
-
     /// <summary>
-    /// Decodes the resource independently of the loader and hashes what it holds: the constants the generator wrote
-    /// beside it must describe it, and its blocks must be <c>DateTimePatterns.bin</c>'s languages with their locales.
+    /// The resource is the one its generated header describes (<see cref="IntlLocaleSlotResource.Verify"/>), and it carries the
+    /// formats and the metazones', zones', cities' and countries' slots <see cref="TimeZoneNameData.Layout"/> reads.
     /// </summary>
     [Test]
     public void TheEmbeddedResourceIsTheOneItsGeneratedHeaderDescribes()
     {
-        byte[] file;
-        using (var stream = typeof(Engine).Assembly.GetManifestResourceStream(ResourceName)!)
-        using (var buffer = new MemoryStream())
-        {
-            stream.CopyTo(buffer);
-            file = buffer.ToArray();
-        }
-
-        Encoding.ASCII.GetString(file, 0, 4).Should().Be("JTZN");
-        file[4].Should().Be(1);
-        var position = 5;
-        var indexRawLength = ReadVarint(file, ref position);
-        var indexCompressedLength = ReadVarint(file, ref position);
-        var index = Inflate(file, position, indexCompressedLength, indexRawLength);
-        var blockArea = position + indexCompressedLength;
-
-        var indexPosition = 0;
-        ReadString(index, ref indexPosition).Should().Be(TimeZoneNameData.CldrVersion);
-        var slots = ReadVarint(index, ref indexPosition);
-        slots.Should().Be(TimeZoneNameData.SlotCount);
-        var slotNames = new List<string>();
-        for (var i = 0; i < slots; i++)
-        {
-            slotNames.Add(ReadString(index, ref indexPosition));
-        }
+        var slotNames = IntlLocaleSlotResource.Verify(
+            "Jint.Native.Intl.Data.TimeZoneNames.bin",
+            "JTZN",
+            TimeZoneNameData.CldrVersion,
+            TimeZoneNameData.SlotCount,
+            TimeZoneNameData.LocaleCount,
+            TimeZoneNameData.PayloadSha256);
 
         slotNames.Take(3).Should().Equal("hourFormat", "gmtFormat", "regionFormat");
         slotNames.Should().Contain(["metazone/Europe_Central/long/standard", "zone/Etc/UTC/short/standard", "zone/America/Chihuahua/exemplarCity", "territory/FR"]);
-
-        using var payload = new MemoryStream();
-        payload.Write(index, 0, index.Length);
-        var patternLocales = DateTimePatternData.Shared.Locales;
-        var blockCount = ReadVarint(index, ref indexPosition);
-        var locales = 0;
-        var blockEnd = blockArea;
-        for (var block = 0; block < blockCount; block++)
-        {
-            var language = ReadString(index, ref indexPosition);
-            var offset = ReadVarint(index, ref indexPosition);
-            var compressedLength = ReadVarint(index, ref indexPosition);
-            var rawLength = ReadVarint(index, ref indexPosition);
-            var raw = Inflate(file, blockArea + offset, compressedLength, rawLength);
-            payload.Write(raw, 0, raw.Length);
-            blockEnd = Math.Max(blockEnd, blockArea + offset + compressedLength);
-            var localeCount = ReadVarint(index, ref indexPosition);
-            for (var i = 0; i < localeCount; i++)
-            {
-                patternLocales[locales + i].Split('-')[0].Should().Be(language);
-            }
-
-            locales += localeCount;
-        }
-
-        indexPosition.Should().Be(index.Length);
-        locales.Should().Be(TimeZoneNameData.LocaleCount).And.Be(patternLocales.Count);
-        blockEnd.Should().Be(file.Length, "the blocks end where the resource does");
-        Sha256(payload.ToArray()).Should().Be(TimeZoneNameData.PayloadSha256);
     }
 
     /// <summary>
@@ -103,53 +51,5 @@ public class IntlTimeZoneNameDataTests
         data.GetNames("fr").Territory("FR").Should().BeNull();
         data.GetNames("fr").GmtFormat.Should().Be("UTC{0}");
         data.GetNames("fi").HourFormat.Should().Be("+H.mm;-H.mm");
-    }
-
-    private static int ReadVarint(byte[] bytes, ref int position)
-    {
-        var result = 0;
-        for (var shift = 0; ; shift += 7)
-        {
-            var b = bytes[position++];
-            result |= (b & 0x7F) << shift;
-            if (b < 0x80)
-            {
-                return result;
-            }
-        }
-    }
-
-    private static string ReadString(byte[] bytes, ref int position)
-    {
-        var length = ReadVarint(bytes, ref position);
-        var value = Encoding.UTF8.GetString(bytes, position, length);
-        position += length;
-        return value;
-    }
-
-    private static byte[] Inflate(byte[] file, int offset, int compressedLength, int rawLength)
-    {
-        using var inflate = new DeflateStream(new MemoryStream(file, offset, compressedLength), CompressionMode.Decompress);
-        var raw = new byte[rawLength];
-        var read = 0;
-        while (read < raw.Length)
-        {
-            var count = inflate.Read(raw, read, raw.Length - read);
-            if (count == 0)
-            {
-                break;
-            }
-
-            read += count;
-        }
-
-        read.Should().Be(rawLength);
-        return raw;
-    }
-
-    private static string Sha256(byte[] bytes)
-    {
-        using var sha = SHA256.Create();
-        return string.Concat(sha.ComputeHash(bytes).Select(b => b.ToString("x2", System.Globalization.CultureInfo.InvariantCulture)));
     }
 }
