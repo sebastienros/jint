@@ -248,6 +248,7 @@ internal sealed partial class DurationFormatConstructor : Constructor
             resolvedLocale,
             style,
             Data.ResolvedNumberingSystem.Resolve(_engine, numberingSystem),
+            Data.NumberSymbolData.Of(resolved.Locale, numberingSystem),
             culture,
             yearsStyle,
             monthsStyle,

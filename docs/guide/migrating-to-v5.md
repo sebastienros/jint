@@ -9971,6 +9971,36 @@ pattern by the same rules.
 **What could break:** a category recorded under the old rules: most locales outside Western Europe, every ordinal but
 English's, a number with fraction digits the options write, and every range.
 
+### 4.285 A number's separators and signs are CLDR's, for its numbering system
+
+`Intl.NumberFormat` took its decimal and group separators and its percent, plus and minus signs from .NET's
+`NumberFormatInfo`, which has one set per culture whatever the numbering system, and a different one on .NET Framework
+than on modern .NET. It now writes CLDR's symbols for the formatter's locale and numbering system, as ICU does, on every
+runtime:
+
+```js
+new Intl.NumberFormat("ar").format(1234.5);               // 4.x / earlier 5.0: "1٬234٫5"      5.x: "1,234.5"
+new Intl.NumberFormat("fa-IR-u-nu-latn").format(1234.5);  // 4.x / earlier 5.0: "1٬234٫5"      5.x: "1,234.5"
+new Intl.NumberFormat("en-u-nu-arab").format(1234.5);     // 4.x / earlier 5.0: "١,٢٣٤٫٥"      5.x: "١٬٢٣٤٫٥"
+new Intl.NumberFormat("de-CH").format(1234567.5);         // 4.x / earlier 5.0: "1’234’567.5"  5.x: "1'234'567.5"
+new Intl.DurationFormat("de", { style: "digital" })
+    .format({ hours: 1, minutes: 2, seconds: 3, milliseconds: 456 });  // 4.x / earlier 5.0: "1:02:03.456"  5.x: "1:02:03,456"
+```
+
+The values on the left are modern .NET's; .NET Framework's differed from them in other locales. The same symbols reach
+`Number.prototype.toLocaleString`, `BigInt.prototype.toLocaleString`, `Intl.RelativeTimeFormat`'s number and
+`Intl.DurationFormat`'s decimal separator, group separator and minus sign. A currency amount takes CLDR's monetary
+separators where a locale has its own (`fr-CH` writes francs with `.`, `de-AT` groups euros with `.`). The group sizes,
+the percent and currency patterns and the text of `NaN` and `Infinity` are still .NET's.
+
+`formatToParts` reports a sign's bidi controls the way ICU does, as `literal` parts around it: `ar-EG`'s `-1` was a
+`minusSign` of U+061C ARABIC LETTER MARK and `-`, and is now a `literal` U+061C followed by a `minusSign` of `-`. The
+concatenation, `format`'s result, is unchanged by that split.
+
+**What could break:** output recorded, compared or parsed with .NET's separators, above all in Arabic, Persian, Urdu,
+Hebrew and Swiss locales, and code that read a `minusSign`, `plusSign` or `percentSign` part expecting its bidi mark.
+No option restores .NET's symbols.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so
