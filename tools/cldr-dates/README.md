@@ -145,13 +145,15 @@ keyed by locale, calendar (none for every calendar) and path, each failing the r
   exemplar city names it otherwise. Each Windows zone identifier maps to the zone its territory 001 row names.
 - **Every locale's names**, into `TimeZoneNames.bin`. Each locale has the `hourFormat`, `gmtFormat` and `regionFormat`
   of its `timeZoneNames.json`, and each metazone's and each named zone's long and short, standard, daylight and generic
-  names. It also has the exemplar city of each zone its city names, defaulting to the last part of CLDR's identifier as
-  ICU's does (`America/Los_Angeles` is "Los Angeles" where a locale says nothing), and the name of each country a
-  location names, from `territories.json`. These are 1,399 slots. A name a locale's parent has and the locale does not is
-  kept as a removal: `en-001`, which `en-GB` inherits from, drops North America's abbreviations.
+  names. An English locale also has the exemplar city of each zone its city names, defaulting to the last part of CLDR's
+  identifier as ICU's does (`America/Los_Angeles` is "Los Angeles" where CLDR says nothing), and the name of each country
+  a location names, from `territories.json`. These are 1,399 slots. A name a locale's parent has and the locale does
+  not is kept as a removal: `en-001`, which `en-GB` inherits from, drops North America's abbreviations.
 
-The resource is 815 KB, close to four times `DateTimePatterns.bin`. Its metazone names take about half of that, and
-the countries and cities, which only a generic location name needs, take the rest.
+The resource is 367,436 bytes. The countries and cities are English's alone: every locale's would cost 467,331 bytes
+more (834,767 in all), and they serve only a generic name's last resort, the location ICU writes where no generic or
+standard name applies - mostly `shortGeneric` outside English. Another locale writes the offset there; English's cost
+5,677 bytes and keep its generic names ICU's ("France Time").
 
 ## Regenerating
 

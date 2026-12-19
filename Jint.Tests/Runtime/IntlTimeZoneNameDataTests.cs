@@ -84,7 +84,8 @@ public class IntlTimeZoneNameDataTests
 
     /// <summary>
     /// A locale's names are its CLDR parent's with its own over them, a name its parent has and it removes included: en-001,
-    /// which en-GB inherits from, writes Europe's abbreviations and drops North America's.
+    /// which en-GB inherits from, writes Europe's abbreviations and drops North America's. The countries and cities a generic
+    /// location names are English's alone.
     /// </summary>
     [Test]
     public void ResolvesALocaleThroughItsParents()
@@ -95,9 +96,11 @@ public class IntlTimeZoneNameDataTests
         data.GetNames("en-GB").MetaZoneName("America_Pacific", 3).Should().BeNull();
         data.GetNames("en-GB").MetaZoneName("Europe_Central", 3).Should().Be("CET");
         data.GetNames("de-AT").MetaZoneName("Europe_Central", 0).Should().Be("Mitteleuropäische Normalzeit");
-        data.GetNames("de-AT").ExemplarCity("America/Chihuahua").Should().Be("Chihuahua");
-        data.GetNames("ja").ExemplarCity("America/Los_Angeles").Should().Be("ロサンゼルス");
-        data.GetNames("fr").Territory("FR").Should().Be("France");
+        data.GetNames("en").ExemplarCity("America/Chihuahua").Should().Be("Chihuahua");
+        data.GetNames("en-GB").ExemplarCity("America/Indiana/Knox").Should().Be("Knox, Indiana");
+        data.GetNames("en").Territory("FR").Should().Be("France");
+        data.GetNames("ja").ExemplarCity("America/Los_Angeles").Should().BeNull();
+        data.GetNames("fr").Territory("FR").Should().BeNull();
         data.GetNames("fr").GmtFormat.Should().Be("UTC{0}");
         data.GetNames("fi").HourFormat.Should().Be("+H.mm;-H.mm");
     }

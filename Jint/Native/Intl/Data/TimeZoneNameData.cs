@@ -8,9 +8,9 @@ namespace Jint.Native.Intl.Data;
 
 /// <summary>
 /// CLDR's time zone names for every locale <see cref="DateTimePatternData"/> carries, read from the embedded
-/// <c>TimeZoneNames.bin</c>: the offset and region formats, each metazone's and each named zone's long and short names,
-/// and the exemplar cities and countries a zone's generic location name names - what an <c>Intl.DateTimeFormat</c> writes
-/// a <c>timeZoneName</c> with in its locale (<see cref="MetaZoneData"/> says which of them names a zone).
+/// <c>TimeZoneNames.bin</c>: the offset and region formats and each metazone's and each named zone's long and short names,
+/// and English's exemplar cities and countries a zone's generic location name names - what an <c>Intl.DateTimeFormat</c>
+/// writes a <c>timeZoneName</c> with in its locale (<see cref="MetaZoneData"/> says which of them names a zone).
 /// </summary>
 /// <remarks>
 /// The resource follows <c>DateTimePatterns.bin</c>'s language blocks, locales and parents without repeating them, as
@@ -514,10 +514,13 @@ internal sealed class TimeZoneNames
     /// <summary>A zone's own name, which wins over its metazone's; <paramref name="field"/> as <see cref="MetaZoneName"/>'s.</summary>
     internal string? ZoneName(string zone, int field) => Name(_layout.Zones, zone, field);
 
-    /// <summary>The exemplar city of a zone its city names; never null for one (ICU's default is in the root's data).</summary>
+    /// <summary>
+    /// The exemplar city of a zone its city names, in English (ICU's default included); null in every other locale, which the
+    /// resource carries no cities for.
+    /// </summary>
     internal string? ExemplarCity(string zone) => _layout.Cities.TryGetValue(zone, out var slot) && Slots[slot].Length > 0 ? Slots[slot] : null;
 
-    /// <summary>A country's name, null where the locale has none.</summary>
+    /// <summary>A country's name in English; null in every other locale, which the resource carries no countries for.</summary>
     internal string? Territory(string code) => _layout.Territories.TryGetValue(code, out var slot) && Slots[slot].Length > 0 ? Slots[slot] : null;
 
     private string? Name(Dictionary<string, int> table, string id, int field)

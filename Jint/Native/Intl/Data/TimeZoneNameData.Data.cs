@@ -7,8 +7,8 @@
 // zone's long and short names, and the exemplar cities and countries the zones' generic location names name. Every
 // locale but the root stores only what differs from its CLDR parent, in DateTimePatterns.bin's language blocks
 // (323). tools/cldr-dates/README.md describes the layout.
-//   TimeZoneNames.bin: 834767 bytes, SHA-256 acee5c5b6c7748ee6e1ca518f533673192b8b3cc70c785fc01d79b30b7611596
-//   inflated content: 2930886 bytes, SHA-256 9b87f924ff1268447ee824fd034ff5cb7371b7f1da1c0696e92ca1aa43171bc3
+//   TimeZoneNames.bin: 367436 bytes, SHA-256 c72103e21f2eca04781da936862efcb9144d25c960e09baeca4b031416275fcf
+//   inflated content: 1790076 bytes, SHA-256 1b3e3fe6a81b128966b822d6e7f73d5a5c22c4b7cf75d775a036e15cdcdc47c3
 // Unicode License v3 (CREDITS.txt). The data is CLDR's own: update it from a later release, not entry by entry.
 
 namespace Jint.Native.Intl.Data;
@@ -23,5 +23,5 @@ internal sealed partial class TimeZoneNameData
     /// The SHA-256 of the inflated index followed by every inflated block in order, which does not depend on the
     /// deflate encoder that wrote the resource.
     /// </summary>
-    internal const string PayloadSha256 = "9b87f924ff1268447ee824fd034ff5cb7371b7f1da1c0696e92ca1aa43171bc3";
+    internal const string PayloadSha256 = "1b3e3fe6a81b128966b822d6e7f73d5a5c22c4b7cf75d775a036e15cdcdc47c3";
 }

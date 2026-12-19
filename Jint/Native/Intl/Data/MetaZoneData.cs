@@ -75,8 +75,8 @@ internal static partial class MetaZoneData
     /// The name of <paramref name="zoneId"/> at <paramref name="instant"/> (UTC) for <c>longGeneric</c> or <c>shortGeneric</c>,
     /// in <paramref name="names"/>' locale, as ICU's <c>TimeZoneGenericNames</c> writes it: the zone's own generic name; else,
     /// for a zone with no daylight saving time around the instant, its standard name (Arizona's Mountain Standard Time); else
-    /// its metazone's generic name; else its generic location name, the locale's region format around its country or its
-    /// city ("France Time", "Chihuahua (Ortszeit)"). Null where it has none of these.
+    /// its metazone's generic name; else, in English, its generic location name, the region format around its country or its
+    /// city ("France Time", "Chihuahua Time"). Null where it has none of these.
     /// </summary>
     internal static string? GetGenericName(TimeZoneNames names, string zoneId, DateTime instant, bool longName, bool observesDaylightSavingTime)
     {
@@ -106,15 +106,15 @@ internal static partial class MetaZoneData
             }
         }
 
-        // A Windows zone spans countries, and so names no location. A country the locale has no name for is written as its
-        // code, as ICU's LocaleDisplayNames writes it.
+        // A Windows zone spans countries, and so names no location. Only English carries the countries and cities
+        // (TimeZoneNameData), so another locale writes the offset, ICU's last resort, where ICU writes the location.
         if (entry.Country is not { } country || WindowsZones.ContainsKey(zoneId))
         {
             return null;
         }
 
-        var place = entry.NamedByCountry ? names.Territory(country) ?? country : names.ExemplarCity(zone) ?? zone;
-        return names.RegionFormat.Replace("{0}", place);
+        var place = entry.NamedByCountry ? names.Territory(country) : names.ExemplarCity(zone);
+        return place is null ? null : names.RegionFormat.Replace("{0}", place);
     }
 
     private static string? GetSpecificName(TimeZoneNames names, string zone, string? metaZone, bool daylight, bool longName)

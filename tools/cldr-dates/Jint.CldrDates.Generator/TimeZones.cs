@@ -418,10 +418,15 @@ internal sealed class TimeZoneNameSlots
         var values = new Dictionary<string, string[]>(StringComparer.Ordinal);
         foreach (var (id, own) in raw)
         {
+            // The countries and cities a generic location names are English's alone: every locale's would be half the
+            // resource (tools/cldr-dates/README.md), for the generic styles' last resort.
+            var english = string.Equals(PatternFile.LanguageOf(id), "en", StringComparison.Ordinal);
             var slots = new string[slotNames.Count];
             for (var i = 0; i < slots.Length; i++)
             {
-                slots[i] = own.GetValueOrDefault(slotNames[i]) ?? defaultCities.GetValueOrDefault(slotNames[i]) ?? "";
+                slots[i] = IsLocation(slotNames[i]) && !english
+                    ? ""
+                    : own.GetValueOrDefault(slotNames[i]) ?? defaultCities.GetValueOrDefault(slotNames[i]) ?? "";
             }
 
             values.Add(id, slots);
@@ -430,6 +435,8 @@ internal sealed class TimeZoneNameSlots
         return new TimeZoneNameSlots([.. slotNames], values);
 
         static string ZoneOf(string key) => key["zone/".Length..key.LastIndexOf('/', key.LastIndexOf('/') - 1)];
+
+        static bool IsLocation(string slot) => slot.StartsWith("territory/", StringComparison.Ordinal) || slot.EndsWith("/exemplarCity", StringComparison.Ordinal);
     }
 
     private static void AddNames(Dictionary<string, string> own, string prefix, JsonElement node)

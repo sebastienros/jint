@@ -9889,8 +9889,8 @@ new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Paris", timeZoneName: "shor
 // 4.x / earlier 5.0: "1/15/2024, CET"                                  5.x: "1/15/2024, GMT+1"
 ```
 
-The names are now every locale's, from CLDR 48.2, which `tools/cldr-dates` generates into `TimeZoneNames.bin`, and every
-name is the one Node (ICU 78) writes:
+The names are now every locale's, from CLDR 48.2, which `tools/cldr-dates` generates into `TimeZoneNames.bin`, and they
+are the ones Node (ICU 78) writes, but for a generic name's last resort outside English:
 
 - A zone is named by the metazone it was in at the instant formatted: America/Chihuahua before 30 October 2022 is
   Mexican Pacific Time.
@@ -9899,9 +9899,10 @@ name is the one Node (ICU 78) writes:
 - An offset is written in the locale's GMT format, in its numbering system's digits: `UTC+1` in French, `UTC+5.30` in
   Finnish, `GMT+01:00` long in English.
 - A `longGeneric` or `shortGeneric` name of a zone with no daylight saving time around the instant is its standard
-  name (America/Phoenix is Mountain Standard Time), else its metazone's generic name, else the zone's country or, in a
-  country of several zones, its city, in the locale's region format (`France Time`, `heure : France`,
-  `Chihuahua (Ortszeit)`).
+  name (America/Phoenix is Mountain Standard Time), else its metazone's generic name, else, in English, the zone's
+  country or, in a country of several zones, its city (`France Time`, `Chihuahua Time`). Another locale writes the
+  offset there (`UTC+1` in French), where ICU writes the location (`heure : France`): every locale's countries and
+  cities would more than double the data Jint carries for a last resort of the generic styles.
 - `Etc/GMT` and `GMT`, which ECMA-402 makes UTC, are named as UTC; a `+00:00` offset as GMT (Greenwich Mean Time).
 - An engine zone known by its Windows identifier is named as CLDR's zone for it, but by no country or city: a Windows
   zone spans several.
