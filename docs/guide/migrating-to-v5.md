@@ -9951,6 +9951,26 @@ options.WebApi.Fetch.Referrer = new Uri("https://example.org/pages/one.html");
 `ReferrerPolicy = ReferrerPolicy.NoReferrer` drops it from all three lanes. A `Jint.Browser` page's streams carry the
 page's own URL, as its fetches do.
 
+### 4.284 `Intl.PluralRules` selects by CLDR's plural rules for every locale
+
+`Intl.PluralRules` knew a hand-written rule for about twenty languages, English's ordinals only, and the rest of the
+world as English; it read the number without its digit options, and a range as its end:
+
+```js
+new Intl.PluralRules("cs").select(2);                                 // 4.x / earlier 5.0: "other"  5.x: "few"
+new Intl.PluralRules("fr", { type: "ordinal" }).select(1);           // 4.x / earlier 5.0: "other"  5.x: "one"
+new Intl.PluralRules("en", { minimumFractionDigits: 2 }).select(1);  // 4.x / earlier 5.0: "one"    5.x: "other"
+new Intl.PluralRules("ru").selectRange(2, 5);                        // 4.x / earlier 5.0: "other"  5.x: "many"
+```
+
+It now selects by CLDR 48's cardinal and ordinal rules for every locale, which `tools/cldr-dates` compiles to code from
+cldr-core, reads the operands from the number as its digit options round it, resolves a range by CLDR's plural ranges,
+and lists `pluralCategories` in CLDR's order - each as Node (ICU 78) answers. `Intl.RelativeTimeFormat` chooses its
+pattern by the same rules.
+
+**What could break:** a category recorded under the old rules: most locales outside Western Europe, every ordinal but
+English's, a number with fraction digits the options write, and every range.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so

@@ -822,6 +822,16 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// though only its digits come back, because <c>GetUnsignedRoundingMode</c> reads it: <c>ceil</c>
     /// rounds a positive value's magnitude up and a negative one's down.
     /// </remarks>
+    /// <summary>
+    /// The ASCII integer and fraction digits https://tc39.es/ecma402/#sec-formatnumberstring writes for a finite value, before
+    /// a separator, sign or pattern goes around them: what a plural rule's operands are read from.
+    /// </summary>
+    internal (string IntegerDigits, string FractionDigits) FormatDigits(double value)
+    {
+        var body = FormatNumericToString(value);
+        return (body.IntegerDigits, body.FractionDigits);
+    }
+
     private NumberBody FormatNumericToString(double value)
     {
         if (string.Equals(RoundingPriority, "auto", StringComparison.Ordinal))

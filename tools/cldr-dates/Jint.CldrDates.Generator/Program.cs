@@ -41,6 +41,7 @@ var zoneNameBinPath = Path.Combine(dataDirectory, "TimeZoneNames.bin");
 var zoneNameCodePath = Path.Combine(dataDirectory, "TimeZoneNameData.Data.cs");
 var metaZoneCodePath = Path.Combine(dataDirectory, "MetaZoneData.Data.cs");
 var numberingCodePath = Path.Combine(dataDirectory, "DefaultNumberingSystemData.Data.cs");
+var pluralCodePath = Path.Combine(dataDirectory, "PluralRulesData.Data.cs");
 
 var pin = Pin.Load(Path.Combine(toolDirectory, "pin.json"));
 Console.WriteLine($"CLDR {pin.CldrVersion} ({pin.CldrReleaseTag}) via cldr-json {pin.CldrJsonVersion}; inputs cached in {cacheDirectory}");
@@ -85,6 +86,7 @@ var metaZoneCode = zoneTable.EmitCode(pin);
 var nonLatinDefaults = DefaultNumberingSystems.NonLatin(inputs, ids);
 Console.WriteLine($"  default numbering systems: {nonLatinDefaults.Count} of {ids.Count} locales default to one that is not latn");
 var numberingCode = DefaultNumberingSystems.EmitCode(pin, ids.Count, nonLatinDefaults);
+var pluralCode = PluralRules.EmitCode(pin, inputs);
 
 var failed = false;
 foreach (var (name, path, bytesPath, payload, bytes, text) in new[]
@@ -127,6 +129,7 @@ foreach (var (name, path, bytesPath, payload, bytes, text) in new[]
 
 failed |= !await WriteCodeAsync(metaZoneCodePath, metaZoneCode, check).ConfigureAwait(false);
 failed |= !await WriteCodeAsync(numberingCodePath, numberingCode, check).ConfigureAwait(false);
+failed |= !await WriteCodeAsync(pluralCodePath, pluralCode, check).ConfigureAwait(false);
 
 return failed ? 1 : 0;
 
