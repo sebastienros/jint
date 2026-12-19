@@ -1,5 +1,6 @@
 ﻿using System.Globalization;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using Jint.Native.Object;
 
 namespace Jint.Native.Intl;
@@ -76,6 +77,7 @@ internal sealed class JsNumberFormat : ObjectInstance
         ObjectInstance prototype,
         string locale,
         in Data.ResolvedNumberingSystem numberingSystem,
+        Data.NumberSymbols symbols,
         string style,
         string? currency,
         string? currencyDisplay,
@@ -103,6 +105,7 @@ internal sealed class JsNumberFormat : ObjectInstance
         _prototype = prototype;
         Locale = locale;
         _numberingSystem = numberingSystem;
+        _numberSymbols = symbols;
         Style = style;
         Currency = currency;
         CurrencyDisplay = currencyDisplay;
@@ -129,6 +132,12 @@ internal sealed class JsNumberFormat : ObjectInstance
     }
 
     private readonly Data.ResolvedNumberingSystem _numberingSystem;
+
+    /// <summary>
+    /// The ILND strings https://tc39.es/ecma402/#sec-partitionnumberpattern writes for the decimal, group, percent,
+    /// plus and minus parts: CLDR's symbols for the data locale and <c>[[NumberingSystem]]</c>, resolved once.
+    /// </summary>
+    private readonly Data.NumberSymbols _numberSymbols;
 
     internal string Locale { get; }
     internal string NumberingSystem => _numberingSystem.Name;
@@ -405,7 +414,7 @@ internal sealed class JsNumberFormat : ObjectInstance
             return FormatToParts(value.Number);
         }
 
-        return TransliterateParts(PartitionExact(value.Mantissa, value.FractionDigits));
+        return FinishParts(PartitionExact(value.Mantissa, value.FractionDigits));
     }
 
     /// <summary>
@@ -682,7 +691,77 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// that this one assembly never throws or drops a part anywhere in the grid.
     /// </para>
     /// </remarks>
-    internal List<NumberFormatPart> FormatToParts(double value) => TransliterateParts(FormatToPartsCore(value));
+    internal List<NumberFormatPart> FormatToParts(double value) => FinishParts(FormatToPartsCore(value));
+
+    /// <summary>
+    /// The last two steps every part list takes: its digits in <c>[[NumberingSystem]]</c>, and the bidi controls of
+    /// its signs reported as literals. A Latin formatter whose symbols carry no bidi control takes neither.
+    /// </summary>
+    private List<NumberFormatPart> FinishParts(List<NumberFormatPart> parts)
+    {
+        parts = TransliterateParts(parts);
+        return _numberSymbols.HasBidiControls ? SplitBidiControls(parts) : parts;
+    }
+
+    /// <summary>
+    /// Reports the bidi controls a sign or the percent sign carries as literal parts around it, as ICU does: its
+    /// formatted value trims U+200E, U+200F and U+061C off the ends of a field, so Arabic's minus <c>"\u061C-"</c> is a
+    /// <c>literal</c> followed by a <c>minusSign</c> of <c>"-"</c>. A control lands in the literal next to it, if any.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static List<NumberFormatPart> SplitBidiControls(List<NumberFormatPart> parts)
+    {
+        var result = new List<NumberFormatPart>(parts.Count + 2);
+        var lastIsSplitLiteral = false;
+        foreach (var part in parts)
+        {
+            if (part.Type is not ("minusSign" or "plusSign" or "percentSign" or "exponentMinusSign"))
+            {
+                if (lastIsSplitLiteral && string.Equals(part.Type, "literal", StringComparison.Ordinal))
+                {
+                    AppendLiteral(result, part.Value);
+                }
+                else
+                {
+                    result.Add(part);
+                }
+
+                lastIsSplitLiteral = false;
+                continue;
+            }
+
+            Data.NumberSymbols.SplitBidiControls(part.Value, out var leading, out var core, out var trailing);
+            if (leading.Length > 0)
+            {
+                AppendLiteral(result, leading);
+            }
+
+            if (core.Length > 0)
+            {
+                result.Add(ReferenceEquals(core, part.Value) ? part : new NumberFormatPart(part.Type, core));
+            }
+
+            lastIsSplitLiteral = trailing.Length > 0;
+            if (lastIsSplitLiteral)
+            {
+                AppendLiteral(result, trailing);
+            }
+        }
+
+        return result;
+    }
+
+    private static void AppendLiteral(List<NumberFormatPart> parts, string value)
+    {
+        if (parts.Count > 0 && string.Equals(parts[parts.Count - 1].Type, "literal", StringComparison.Ordinal))
+        {
+            parts[parts.Count - 1] = new NumberFormatPart("literal", parts[parts.Count - 1].Value + value);
+        }
+        else
+        {
+            parts.Add(new NumberFormatPart("literal", value));
+        }
+    }
 
     /// <summary>
     /// Rewrites every part that carries the number itself in <c>[[NumberingSystem]]</c>, leaving the
@@ -715,17 +794,11 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// gave them.
     /// </summary>
     /// <remarks>
-    /// <c>decimal</c> is a separator rather than a digit, and is here because a numbering system can carry
-    /// one of its own — <c>arab</c> writes U+066B. <c>group</c> is a separator the system has no opinion
-    /// about, and keeps the locale's.
+    /// A separator is not here: the decimal and the group parts were written with <see cref="_numberSymbols"/>, which are
+    /// already the numbering system's — <c>arab</c>'s U+066B and U+066C.
     /// </remarks>
     private string TransliterateNumericPart(string type, string value)
     {
-        if (string.Equals(type, "decimal", StringComparison.Ordinal))
-        {
-            return _numberingSystem.RewritesDecimalSeparator ? _numberingSystem.DecimalSeparator.ToString() : value;
-        }
-
         return type switch
         {
             "integer" or "fraction" or "exponentInteger" => _numberingSystem.TransliterateDigitsOnly(value),
@@ -1131,22 +1204,23 @@ internal sealed class JsNumberFormat : ObjectInstance
 
     /// <remarks>
     /// ECMA-402 calls the sign "the ILND String representing the minus sign", so it is the locale's own
-    /// datum in every lane: <c>ar</c> prefixes U+061C ARABIC LETTER MARK to it.
+    /// datum in every lane, and its numbering system's: <c>ar</c>'s Latin minus is U+200E LEFT-TO-RIGHT MARK
+    /// followed by <c>-</c>, its Arabic-Indic one U+061C ARABIC LETTER MARK followed by <c>-</c>.
     /// </remarks>
     private void AppendSignPart(List<NumberFormatPart> parts, bool showNegativeSign, bool showPositiveSign)
     {
         if (showNegativeSign)
         {
-            parts.Add(new NumberFormatPart("minusSign", NumberFormatInfo.NegativeSign));
+            parts.Add(new NumberFormatPart("minusSign", _numberSymbols.MinusSign));
         }
         else if (showPositiveSign)
         {
-            parts.Add(new NumberFormatPart("plusSign", NumberFormatInfo.PositiveSign));
+            parts.Add(new NumberFormatPart("plusSign", _numberSymbols.PlusSign));
         }
     }
 
     /// <summary>
-    /// Writes the number a pattern wraps, using the locale's number decimal separator.
+    /// Writes the number a pattern wraps, with the decimal and group separators of the locale and numbering system.
     /// </summary>
     private void AddNumberParts(List<NumberFormatPart> parts, in NumberBody body)
     {
@@ -1156,17 +1230,18 @@ internal sealed class JsNumberFormat : ObjectInstance
             return;
         }
 
-        FormatIntegerToParts(parts, body.IntegerDigits);
+        FormatIntegerToParts(parts, body.IntegerDigits, _numberSymbols.Group);
 
         if (body.FractionDigits.Length > 0)
         {
-            parts.Add(new NumberFormatPart("decimal", NumberFormatInfo.NumberDecimalSeparator));
+            parts.Add(new NumberFormatPart("decimal", _numberSymbols.Decimal));
             parts.Add(new NumberFormatPart("fraction", body.FractionDigits));
         }
     }
 
     /// <summary>
-    /// Writes the number a currency pattern wraps, using the locale's currency decimal separator.
+    /// Writes the number a currency pattern wraps, with CLDR's monetary separators: <c>currencyDecimal</c> and
+    /// <c>currencyGroup</c>, which are the ordinary ones except where a locale says otherwise (<c>fr-CH</c>, <c>de-AT</c>).
     /// </summary>
     private void AddCurrencyNumberParts(List<NumberFormatPart> parts, in NumberBody body)
     {
@@ -1176,11 +1251,11 @@ internal sealed class JsNumberFormat : ObjectInstance
             return;
         }
 
-        FormatIntegerToParts(parts, body.IntegerDigits);
+        FormatIntegerToParts(parts, body.IntegerDigits, _numberSymbols.CurrencyGroup);
 
         if (body.FractionDigits.Length > 0)
         {
-            parts.Add(new NumberFormatPart("decimal", NumberFormatInfo.CurrencyDecimalSeparator));
+            parts.Add(new NumberFormatPart("decimal", _numberSymbols.CurrencyDecimal));
             parts.Add(new NumberFormatPart("fraction", body.FractionDigits));
         }
     }
@@ -1233,7 +1308,7 @@ internal sealed class JsNumberFormat : ObjectInstance
 
         if (exponent < 0)
         {
-            parts.Add(new NumberFormatPart("exponentMinusSign", NumberFormatInfo.NegativeSign));
+            parts.Add(new NumberFormatPart("exponentMinusSign", _numberSymbols.MinusSign));
         }
 
         parts.Add(new NumberFormatPart(
@@ -1366,7 +1441,7 @@ internal sealed class JsNumberFormat : ObjectInstance
 
         if (body.FractionDigits.Length > 0)
         {
-            parts.Add(new NumberFormatPart("decimal", NumberFormatInfo.NumberDecimalSeparator));
+            parts.Add(new NumberFormatPart("decimal", _numberSymbols.Decimal));
             parts.Add(new NumberFormatPart("fraction", body.FractionDigits));
         }
     }
@@ -1410,7 +1485,7 @@ internal sealed class JsNumberFormat : ObjectInstance
         return parts;
     }
 
-    private void FormatIntegerToParts(List<NumberFormatPart> parts, string intStr)
+    private void FormatIntegerToParts(List<NumberFormatPart> parts, string intStr, string separator)
     {
         // Pad with zeros if needed
         if (intStr.Length < MinimumIntegerDigits)
@@ -1424,7 +1499,6 @@ internal sealed class JsNumberFormat : ObjectInstance
             return;
         }
 
-        var separator = NumberFormatInfo.NumberGroupSeparator;
         var start = 0;
         foreach (var boundary in GroupBoundariesOf(intStr.Length))
         {
@@ -1446,9 +1520,14 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// the right, and the last one repeats until a zero ends the grouping. Assuming three is the reason the
     /// parts lane wrote <c>1,234,567</c> where the string lane wrote <c>12,34,567</c>.
     /// </remarks>
-    private List<int> GroupBoundariesOf(int digitCount)
+    private List<int> GroupBoundariesOf(int digitCount) => GroupBoundariesOf(digitCount, NumberFormatInfo.NumberGroupSizes);
+
+    /// <summary>
+    /// Where <paramref name="sizes"/>, a <see cref="NumberFormatInfo.NumberGroupSizes"/>, puts a group separator in an
+    /// integer of <paramref name="digitCount"/> digits, left to right.
+    /// </summary>
+    internal static List<int> GroupBoundariesOf(int digitCount, int[] sizes)
     {
-        var sizes = NumberFormatInfo.NumberGroupSizes;
         var boundaries = new List<int>();
         var position = digitCount;
 
@@ -1575,19 +1654,19 @@ internal sealed class JsNumberFormat : ObjectInstance
                 parts.Add(new NumberFormatPart("literal", ")"));
                 break;
             case 1: // -$n
-                parts.Add(new NumberFormatPart("minusSign", NumberFormatInfo.NegativeSign));
+                parts.Add(new NumberFormatPart("minusSign", _numberSymbols.MinusSign));
                 parts.Add(new NumberFormatPart("currency", symbol));
                 AddCurrencyNumberParts(parts, in body);
                 break;
             case 2: // $-n
                 parts.Add(new NumberFormatPart("currency", symbol));
-                parts.Add(new NumberFormatPart("minusSign", NumberFormatInfo.NegativeSign));
+                parts.Add(new NumberFormatPart("minusSign", _numberSymbols.MinusSign));
                 AddCurrencyNumberParts(parts, in body);
                 break;
             case 3: // $n-
                 parts.Add(new NumberFormatPart("currency", symbol));
                 AddCurrencyNumberParts(parts, in body);
-                parts.Add(new NumberFormatPart("minusSign", NumberFormatInfo.NegativeSign));
+                parts.Add(new NumberFormatPart("minusSign", _numberSymbols.MinusSign));
                 break;
             case 4: // (n$)
                 parts.Add(new NumberFormatPart("literal", "("));
@@ -1596,28 +1675,28 @@ internal sealed class JsNumberFormat : ObjectInstance
                 parts.Add(new NumberFormatPart("literal", ")"));
                 break;
             case 5: // -n$
-                parts.Add(new NumberFormatPart("minusSign", NumberFormatInfo.NegativeSign));
+                parts.Add(new NumberFormatPart("minusSign", _numberSymbols.MinusSign));
                 AddCurrencyNumberParts(parts, in body);
                 parts.Add(new NumberFormatPart("currency", symbol));
                 break;
             case 6: // n-$
                 AddCurrencyNumberParts(parts, in body);
-                parts.Add(new NumberFormatPart("minusSign", NumberFormatInfo.NegativeSign));
+                parts.Add(new NumberFormatPart("minusSign", _numberSymbols.MinusSign));
                 parts.Add(new NumberFormatPart("currency", symbol));
                 break;
             case 7: // n$-
                 AddCurrencyNumberParts(parts, in body);
                 parts.Add(new NumberFormatPart("currency", symbol));
-                parts.Add(new NumberFormatPart("minusSign", NumberFormatInfo.NegativeSign));
+                parts.Add(new NumberFormatPart("minusSign", _numberSymbols.MinusSign));
                 break;
             case 8: // -n $
-                parts.Add(new NumberFormatPart("minusSign", NumberFormatInfo.NegativeSign));
+                parts.Add(new NumberFormatPart("minusSign", _numberSymbols.MinusSign));
                 AddCurrencyNumberParts(parts, in body);
                 parts.Add(new NumberFormatPart("literal", Nbsp));
                 parts.Add(new NumberFormatPart("currency", symbol));
                 break;
             case 9: // -$ n
-                parts.Add(new NumberFormatPart("minusSign", NumberFormatInfo.NegativeSign));
+                parts.Add(new NumberFormatPart("minusSign", _numberSymbols.MinusSign));
                 parts.Add(new NumberFormatPart("currency", symbol));
                 parts.Add(new NumberFormatPart("literal", Nbsp));
                 AddCurrencyNumberParts(parts, in body);
@@ -1626,23 +1705,23 @@ internal sealed class JsNumberFormat : ObjectInstance
                 AddCurrencyNumberParts(parts, in body);
                 parts.Add(new NumberFormatPart("literal", Nbsp));
                 parts.Add(new NumberFormatPart("currency", symbol));
-                parts.Add(new NumberFormatPart("minusSign", NumberFormatInfo.NegativeSign));
+                parts.Add(new NumberFormatPart("minusSign", _numberSymbols.MinusSign));
                 break;
             case 11: // $ n-
                 parts.Add(new NumberFormatPart("currency", symbol));
                 parts.Add(new NumberFormatPart("literal", Nbsp));
                 AddCurrencyNumberParts(parts, in body);
-                parts.Add(new NumberFormatPart("minusSign", NumberFormatInfo.NegativeSign));
+                parts.Add(new NumberFormatPart("minusSign", _numberSymbols.MinusSign));
                 break;
             case 12: // $ -n
                 parts.Add(new NumberFormatPart("currency", symbol));
                 parts.Add(new NumberFormatPart("literal", Nbsp));
-                parts.Add(new NumberFormatPart("minusSign", NumberFormatInfo.NegativeSign));
+                parts.Add(new NumberFormatPart("minusSign", _numberSymbols.MinusSign));
                 AddCurrencyNumberParts(parts, in body);
                 break;
             case 13: // n- $
                 AddCurrencyNumberParts(parts, in body);
-                parts.Add(new NumberFormatPart("minusSign", NumberFormatInfo.NegativeSign));
+                parts.Add(new NumberFormatPart("minusSign", _numberSymbols.MinusSign));
                 parts.Add(new NumberFormatPart("literal", Nbsp));
                 parts.Add(new NumberFormatPart("currency", symbol));
                 break;
@@ -1661,7 +1740,7 @@ internal sealed class JsNumberFormat : ObjectInstance
                 parts.Add(new NumberFormatPart("literal", ")"));
                 break;
             default:
-                parts.Add(new NumberFormatPart("minusSign", NumberFormatInfo.NegativeSign));
+                parts.Add(new NumberFormatPart("minusSign", _numberSymbols.MinusSign));
                 parts.Add(new NumberFormatPart("currency", symbol));
                 AddCurrencyNumberParts(parts, in body);
                 break;
@@ -1733,7 +1812,7 @@ internal sealed class JsNumberFormat : ObjectInstance
         if (!symbolAfter)
         {
             // Symbol before number
-            parts.Add(new NumberFormatPart("percentSign", NumberFormatInfo.PercentSymbol));
+            parts.Add(new NumberFormatPart("percentSign", _numberSymbols.PercentSign));
             if (hasSpace)
             {
                 parts.Add(new NumberFormatPart("literal", Nbsp));
@@ -1750,7 +1829,7 @@ internal sealed class JsNumberFormat : ObjectInstance
             {
                 parts.Add(new NumberFormatPart("literal", Nbsp));
             }
-            parts.Add(new NumberFormatPart("percentSign", NumberFormatInfo.PercentSymbol));
+            parts.Add(new NumberFormatPart("percentSign", _numberSymbols.PercentSign));
         }
     }
 
