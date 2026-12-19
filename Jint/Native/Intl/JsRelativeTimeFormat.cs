@@ -386,86 +386,13 @@ internal sealed class JsRelativeTimeFormat : ObjectInstance
     }
 
     /// <summary>
-    /// Gets the plural form for a value using simplified plural rules.
-    /// This implements a subset of CLDR plural rules for the locales we support.
+    /// The plural category of <paramref name="value"/> in this locale's CLDR cardinal rules, read from the number as this
+    /// formatter's NumberFormat writes it: https://tc39.es/ecma402/#sec-PartitionRelativeTimePattern's ResolvePlural.
     /// </summary>
     private string GetPluralForm(double value)
     {
-        // Get integer and fraction parts
-        var i = (long) System.Math.Abs(System.Math.Truncate(value));
-        var v = GetFractionDigitCount(value);
-
-        // Extract language code from locale
-        var language = Locale;
-        var dashIndex = Locale.IndexOf('-');
-        if (dashIndex > 0)
-        {
-            language = Locale.Substring(0, dashIndex).ToLowerInvariant();
-        }
-        else
-        {
-            language = Locale.ToLowerInvariant();
-        }
-
-        // Apply language-specific plural rules (cardinal)
-        // Based on CLDR plural rules: https://cldr.unicode.org/index/cldr-spec/plural-rules
-        switch (language)
-        {
-            case "pl": // Polish
-                if (v != 0)
-                {
-                    return "other";
-                }
-                if (i == 1)
-                {
-                    return "one";
-                }
-                var mod10 = i % 10;
-                var mod100 = i % 100;
-                if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14))
-                {
-                    return "few";
-                }
-                if (mod10 == 0 || mod10 == 1 || (mod10 >= 5 && mod10 <= 9) || (mod100 >= 12 && mod100 <= 14))
-                {
-                    return "many";
-                }
-                return "other";
-
-            case "en": // English
-            case "de": // German
-            case "es": // Spanish
-            default:
-                // Simple rule: one if i == 1 and v == 0, otherwise other
-                if (i == 1 && v == 0)
-                {
-                    return "one";
-                }
-                return "other";
-        }
-    }
-
-    /// <summary>
-    /// Gets the number of fraction digits in a value.
-    /// </summary>
-    private static int GetFractionDigitCount(double value)
-    {
-        var absValue = System.Math.Abs(value);
-        var intPart = System.Math.Truncate(absValue);
-        var fracPart = absValue - intPart;
-
-        if (fracPart == 0)
-        {
-            return 0;
-        }
-
-        var fracStr = fracPart.ToString("0.###############", CultureInfo.InvariantCulture);
-        if (fracStr.StartsWith("0.", StringComparison.Ordinal))
-        {
-            return fracStr.Length - 2; // Subtract "0."
-        }
-
-        return 0;
+        var (integerDigits, fractionDigits) = NumberFormat.FormatDigits(value);
+        return Data.PluralRulesData.Select(Locale, ordinal: false, Data.PluralOperands.Of(integerDigits, fractionDigits, 0));
     }
 
     private string GetUnitName(string unit, bool plural)
