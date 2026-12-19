@@ -10081,6 +10081,33 @@ for the locale, where the formatter fell back to English separators, or commas o
 `en-001` ("and" for "&"), Spanish lists before a word starting with "i", "hi", "o", "ho" or "8", and a provider's pattern
 with text before `{0}` or after `{1}`, which is now written.
 
+### 4.289 A tag's aliases are CLDR 48's, applied as UTS #35 applies them
+
+Canonicalization replaced a tag's deprecated subtags from tables older than CLDR 48, and part of them by hand-written
+fallbacks: it mapped `no` to `nb`, which CLDR no longer does, missed CLDR's newer aliases, and knew a territory that split
+into several only by a few scripts:
+
+```js
+Intl.getCanonicalLocales("no");                // 4.x / earlier 5.0: ["nb"]                 5.x: ["no"]
+Intl.getCanonicalLocales("gom");               // 4.x / earlier 5.0: ["gom"]                5.x: ["kok"]
+Intl.getCanonicalLocales("uz-SU");             // 4.x / earlier 5.0: ["uz-RU"]              5.x: ["uz-UZ"]
+Intl.getCanonicalLocales("en-172");            // 4.x / earlier 5.0: ["en-172"]             5.x: ["en-RU"]
+Intl.getCanonicalLocales("de-arevela");        // 4.x / earlier 5.0: ["hy"]                 5.x: ["de"]
+Intl.getCanonicalLocales("sgn-BR-u-nu-latn");  // 4.x / earlier 5.0: ["sgn-BR-u-nu-latn"]    5.x: ["bzs-u-nu-latn"]
+```
+
+The aliases are now `tools/cldr-dates`' output from CLDR 48.2's `supplemental/aliases.json`, and every alias rule
+applies as UTS #35 Annex C applies it. That covers the language aliases and the rules of several fields that legacy and
+grandfathered tags are (`art-lojban`, `sgn-BR`, `und-aaland`, matched within a longer tag too). A territory that split
+into several becomes the one the language and script are likeliest in, else the first. Script and variant aliases follow,
+in `Intl.getCanonicalLocales`, every constructor's locale list, a `-t-` extension's language and `Intl.Locale`, whose
+tag and options are canonicalized alike. Of 5,544 tags built from every alias CLDR has, Jint and Node 26 now differ in
+three: `bh`, `tw` and `sgn-NO`, which CLDR 48.2 maps (to `bho`, `ak` and `nsi`) and Node, whose ICU carries CLDR 48.0,
+does not.
+
+**What could break:** a canonical tag recorded with `nb` for `no` or `nor`, and a tag with a deprecated subtag that used to
+pass through unchanged.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so

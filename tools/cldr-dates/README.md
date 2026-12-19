@@ -40,7 +40,10 @@ plural operands, which [`PluralRulesData`](../../Jint/Native/Intl/Data/PluralRul
 decimal, group, percent, plus, minus and monetary separators in each numbering system, into
 [`NumberSymbolData.Data.cs`](../../Jint/Native/Intl/Data/NumberSymbolData.Data.cs), which
 [`NumberSymbolData`](../../Jint/Native/Intl/Data/NumberSymbolData.cs) looks up for `Intl.NumberFormat` and
-`Intl.DurationFormat` ([number symbols](#number-symbols)). Last, it writes CLDR's default-content locales into
+`Intl.DurationFormat` ([number symbols](#number-symbols)). It writes CLDR's alias rules into
+[`LocaleAliasData.Data.cs`](../../Jint/Native/Intl/Data/LocaleAliasData.Data.cs), which
+[`LocaleAliasData`](../../Jint/Native/Intl/Data/LocaleAliasData.cs) canonicalizes a tag with ([aliases](#aliases)).
+Last, it writes CLDR's default-content locales into
 [`AvailableLocaleData.Data.cs`](../../Jint/Native/Intl/Data/AvailableLocaleData.Data.cs), with which
 [`AvailableLocaleData`](../../Jint/Native/Intl/Data/AvailableLocaleData.cs) gives `Intl` the locales it negotiates a
 tag against ([available locales](#available-locales)).
@@ -55,7 +58,7 @@ when the pinned release changes.
 | Input | What it gives | Pinned by |
 | --- | --- | --- |
 | [`cldr-dates-full-48.2.0.tgz`](https://www.npmjs.com/package/cldr-dates-full/v/48.2.0) | `main/<locale>/ca-gregorian.json`, `dateFields.json` and `timeZoneNames.json` for 766 locales, each already resolved through CLDR's inheritance | npm integrity `sha512-zMrKvjMO414HDftLr6vKH1fNQHakFNe+F1h4S0eg+zmL4WRi9pI41fxB3UrTJDY42MEM87jCuAw/qlqCgYKcAQ==` |
-| [`cldr-core-48.2.0.tgz`](https://www.npmjs.com/package/cldr-core/v/48.2.0) | `availableLocales.json` (the locale list, cross-checked), `defaultContent.json`, `supplemental/likelySubtags.json`, `supplemental/parentLocales.json` (cross-checked), `supplemental/dayPeriods.json`, and `supplemental/plurals.json`, `ordinals.json` and `pluralRanges.json` | npm integrity `sha512-zfmLothncSwfv2jlevoSrgI2VGgH8SDGHXst6jUEotHA8nq9Igeg9jzdJDFtBso9pgJuG89DK16TzrmZDdo2Bg==` |
+| [`cldr-core-48.2.0.tgz`](https://www.npmjs.com/package/cldr-core/v/48.2.0) | `availableLocales.json` (the locale list, cross-checked), `defaultContent.json`, `supplemental/likelySubtags.json`, `supplemental/parentLocales.json` (cross-checked), `supplemental/dayPeriods.json`, `supplemental/plurals.json`, `ordinals.json` and `pluralRanges.json`, and `supplemental/aliases.json` | npm integrity `sha512-zfmLothncSwfv2jlevoSrgI2VGgH8SDGHXst6jUEotHA8nq9Igeg9jzdJDFtBso9pgJuG89DK16TzrmZDdo2Bg==` |
 | [`common/supplemental/supplementalData.xml`](https://github.com/unicode-org/cldr/blob/release-48-2/common/supplemental/supplementalData.xml) at `release-48-2` | `<parentLocales>`, the parent table, as the other CLDR tables under `Jint/Native/Intl/Data` are read from it | SHA-256 `cd2af39aef82fdbfba4d591c87548203350538ad2318486d104b3b38b8d62f1a` |
 | [`cldr-localenames-full-48.2.0.tgz`](https://www.npmjs.com/package/cldr-localenames-full/v/48.2.0) | `main/<locale>/territories.json`, the countries a time zone's generic location names, resolved as `cldr-dates-full` is | npm integrity `sha512-4o0paYDz0UXhfhChAVFkmVl2CP0YTSEqE6WrC0fNafaSC5u5DAXphxH3SZ1Ujczarikr8DToKZfiok6EqWLdNQ==` |
 | [`cldr-numbers-full-48.2.0.tgz`](https://www.npmjs.com/package/cldr-numbers-full/v/48.2.0) | `main/<locale>/numbers.json`'s `defaultNumberingSystem`, resolved through CLDR's inheritance; cldr-core's `supplemental/numberingSystems.json` checks each is a numeric system. Its `symbols-numberSystem-<nu>` check the [number symbols](#number-symbols) | npm integrity `sha512-0EQ+UkVDsyXOlxnWnL1RIENVZFqCnb04D1Yrku0obnOyttbuZz8tHmUd5c5AEvhGS/Gg2zI4fTaCm51LSGITog==` |
@@ -220,6 +223,17 @@ adds about 13 KB to `Jint.dll`.
 The symbols of the default currency of a locale's region are not here: ICU writes a currency amount in `en-150` and its
 regions with `.` and `,` and one in `pt-CV` with `$`, from currency data rather than number symbols.
 
+## Aliases
+
+[`LocaleAliases.cs`](Jint.CldrDates.Generator/LocaleAliases.cs) reads cldr-core's `supplemental/aliases.json`: the
+language aliases (`iw` to `he`, `sh` to `sr-Latn`), the rules of several fields that legacy and grandfathered tags are
+(`art-lojban`, `sgn-BR`, `und-aaland`), and the territory, script and variant aliases. It keeps only what a tag ECMA-402
+accepts can match: no `i-klingon`, extlang (`zh-cmn-Hans`) or three-letter region (`AFG`). The rules of several fields
+are written most fields first, the order UTS #35 Annex C tries them in. `LocaleAliasData` applies them as that annex
+does, for `Intl.getCanonicalLocales`, every constructor and `Intl.Locale`. A territory that split into several becomes
+the one the tag's language and script are likeliest in, if it is among them, and the first otherwise (`hy-SU` to
+`hy-AM`, `und-Arab-SU` to `und-Arab-RU`).
+
 ## Available locales
 
 [`DefaultContentLocales.cs`](Jint.CldrDates.Generator/DefaultContentLocales.cs) reads cldr-core's `defaultContent.json`:
@@ -245,8 +259,8 @@ It prints each resource's size, in total and for the largest blocks, and leaves 
 committed one as it is. `--check` regenerates in memory and compares the content of the five resources
 (`DateTimePatterns.bin`, `DateTimeCalendarPatterns.bin`, `TimeZoneNames.bin`, `RelativeTimePatterns.bin` and
 `ListPatterns.bin`) with their committed headers instead of writing anything, and the files that are code alone,
-`MetaZoneData.Data.cs`, `DefaultNumberingSystemData.Data.cs`, `PluralRulesData.Data.cs`, `NumberSymbolData.Data.cs` and
-`AvailableLocaleData.Data.cs`, as text.
+`MetaZoneData.Data.cs`, `DefaultNumberingSystemData.Data.cs`, `PluralRulesData.Data.cs`, `NumberSymbolData.Data.cs`,
+`AvailableLocaleData.Data.cs` and `LocaleAliasData.Data.cs`, as text.
 
 The deflated bytes depend on the runtime's zlib, so a different .NET can write a different `.bin` from the same
 inputs. The header therefore records two hashes: the file's, and the **payload's** — the inflated index followed by
