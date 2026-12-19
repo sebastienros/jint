@@ -45,6 +45,22 @@ internal static partial class PluralRulesData
 {
     private static readonly string[] OtherOnly = ["other"];
 
+    private static readonly Lazy<HashSet<string>> _availableLocales = new(BuildAvailableLocales);
+
+    /// <summary>
+    /// <c>Intl.PluralRules</c>' [[AvailableLocales]]: the locales CLDR gives cardinal rules but the root, which are languages
+    /// but for a few (<c>pt-PT</c>, <c>kok-Latn</c>), so <c>af-NA</c> resolves to <c>af</c> and a language CLDR gives no
+    /// rules to the default locale, as ICU's plural rules answer. Read-only by convention.
+    /// </summary>
+    internal static HashSet<string> AvailableLocales => _availableLocales.Value;
+
+    private static HashSet<string> BuildAvailableLocales()
+    {
+        var locales = new HashSet<string>(CardinalRuleSets.Keys, StringComparer.OrdinalIgnoreCase);
+        locales.Remove(DateTimePatternData.Root);
+        return locales;
+    }
+
     /// <summary>The category of <paramref name="operands"/> in <paramref name="locale"/>'s cardinal or ordinal rules.</summary>
     internal static string Select(string locale, bool ordinal, in PluralOperands operands)
         => RuleSetOf(locale, ordinal) is var ruleSet && ruleSet >= 0 ? Select(ruleSet, in operands) : "other";

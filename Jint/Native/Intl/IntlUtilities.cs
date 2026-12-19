@@ -355,6 +355,8 @@ internal static class IntlUtilities
             }
         }
 
+        // .NET on ICU names zh-Hant-TW but not zh-TW, which would otherwise truncate to zh's Simplified collation.
+        Data.AvailableLocaleData.AddScriptlessForms(result);
         return result;
     });
 
@@ -1801,8 +1803,8 @@ internal static class IntlUtilities
     /// <para>
     /// <b>Why the answer cannot move.</b> The truncation visits prefixes longest-first, and a name the probe
     /// returns is either a prefix of the candidate — in which case the first pass reaches that same prefix,
-    /// and no longer one can be available because <see cref="GetAvailableLocales"/> holds .NET culture names
-    /// and none of those carries a <c>-u-</c> sequence — or it is not a prefix, which
+    /// and no longer one can be available because no name in an available-locale set carries a <c>-u-</c>
+    /// sequence — or it is not a prefix, which
     /// <see href="https://tc39.es/ecma402/#sec-bestavailablelocale">the algorithm does not admit</see> as an
     /// answer at all, and which the second pass still produces exactly as before for the tags that reach it.
     /// Casing is not one of the cases either: the set compares ordinal-ignore-case.
@@ -1841,26 +1843,6 @@ internal static class IntlUtilities
                 }
             }
 
-            // Try expanded script form for Chinese regions
-            // zh-TW → zh-Hant-TW, zh-HK → zh-Hant-HK, zh-CN → zh-Hans-CN, etc.
-            // Per spec, BestAvailableLocale must return the candidate (or a truncated prefix), so
-            // the expansion is used only as a data-availability probe — return the original candidate.
-            if (candidate.StartsWith("zh-", StringComparison.OrdinalIgnoreCase) &&
-                !candidate.Contains("-Hant", StringComparison.OrdinalIgnoreCase) &&
-                !candidate.Contains("-Hans", StringComparison.OrdinalIgnoreCase))
-            {
-                var region = candidate.Substring(3);
-                var isTraditional = string.Equals(region, "TW", StringComparison.OrdinalIgnoreCase) ||
-                                    string.Equals(region, "HK", StringComparison.OrdinalIgnoreCase) ||
-                                    string.Equals(region, "MO", StringComparison.OrdinalIgnoreCase);
-                var script = isTraditional ? "Hant" : "Hans";
-                var expandedCandidate = $"zh-{script}-{region}";
-                if (availableLocales.Contains(expandedCandidate))
-                {
-                    return candidate;
-                }
-            }
-
             // b. Let pos be the character index of the last occurrence of "-" in candidate.
             var pos = candidate.LastIndexOf('-');
 
@@ -1892,9 +1874,19 @@ internal static class IntlUtilities
     }
 
     /// <summary>
-    /// Gets a set of available locales from .NET's CultureInfo.
+    /// The [[AvailableLocales]] of every service whose data is CLDR's: the locales that data serves
+    /// (<see cref="Data.AvailableLocaleData"/>), not the cultures the host's .NET happens to have. <c>Intl.PluralRules</c>
+    /// negotiates against its rules' locales (<see cref="Data.PluralRulesData.AvailableLocales"/>) and <c>Intl.Collator</c>
+    /// against .NET's cultures (<see cref="GetCultureLocales"/>), since it still compares with .NET's.
     /// </summary>
-    internal static HashSet<string> GetAvailableLocales() => AllCultures.Value;
+    internal static HashSet<string> GetAvailableLocales() => Data.AvailableLocaleData.Locales;
+
+    /// <summary>
+    /// The names of the cultures the host's .NET has (its ICU's on .NET 5 and later, NLS's on .NET Framework), with each
+    /// language-script-region name's script-less form: <c>Intl.Collator</c>'s [[AvailableLocales]], because a
+    /// collation is .NET's <see cref="CompareInfo"/> for the resolved culture.
+    /// </summary>
+    internal static HashSet<string> GetCultureLocales() => AllCultures.Value;
 
     /// <summary>
     /// Removes Unicode locale extension sequences from a language tag.

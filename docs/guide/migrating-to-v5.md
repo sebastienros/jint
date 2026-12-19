@@ -10024,6 +10024,33 @@ writes. `DefaultCldrProvider.GetRelativeTimePatterns` and `GetRelativeTimeSpecia
 **What could break:** relative times recorded in English for a non-English locale, an English variant that inherits
 from `en-001`, and a fractional value formatted with `numeric: "auto"`.
 
+### 4.287 `Intl` negotiates a locale against the CLDR locales its data serves, not .NET's cultures
+
+Every `Intl` constructor and `supportedLocalesOf` matched a tag against `CultureInfo.GetCultures`, so a locale Jint has
+CLDR data for but the host's .NET has no culture of truncated or fell to the default locale, and the answer depended on
+the platform's ICU or NLS:
+
+```js
+new Intl.RelativeTimeFormat("yue").resolvedOptions().locale;   // 4.x / earlier 5.0: the default locale  5.x: "yue"
+new Intl.DateTimeFormat("en-CZ").resolvedOptions().locale;     // 4.x / earlier 5.0: "en"                5.x: "en-CZ"
+new Intl.DateTimeFormat("sr-RS").resolvedOptions().locale;     // 4.x / earlier 5.0: "sr"                5.x: "sr-RS"
+new Intl.PluralRules("en-US").resolvedOptions().locale;        // 4.x / earlier 5.0: "en-US"             5.x: "en"
+```
+
+A service whose data is CLDR's now negotiates against the locales that data serves, the same on every platform:
+the locales cldr-json carries, CLDR's 355 default-content locales (`en-US`, `zh-Hant-TW`), and each language-script-region locale's
+form without its script (`zh-TW`, `pa-PK`), as V8 builds its locales from ICU's. `Intl.PluralRules` negotiates against
+the locales CLDR gives plural rules, so a region resolves to its language (`af-NA` to `af`). `Intl.Collator` still
+negotiates against .NET's cultures, because it compares with .NET's `CompareInfo`. Of 1,144 tags (those locales and a
+few aliases), Node's (ICU 78) `Intl.DateTimeFormat` supports 959; Jint resolved 851 of them as Node does and now
+resolves 924. The rest are locales ICU does not build, which Node truncates (`az-Arab` to `az`) and Jint writes with
+their CLDR data, and `no`, which Jint still canonicalizes to `nb`. Jint also serves locales Node resolves to its default
+locale (`aa`, `bal`), with their CLDR data, most of which is the root's.
+
+**What could break:** a `resolvedOptions().locale` or `supportedLocalesOf` result recorded on one platform, a tag that
+fell to the default locale and now writes its own locale's data, `Intl.PluralRules`' resolved locale, and a .NET-only
+culture name (`en-029`), which now truncates to the CLDR locale that serves it (`en`).
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so

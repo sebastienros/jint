@@ -36,7 +36,10 @@ plural operands, which [`PluralRulesData`](../../Jint/Native/Intl/Data/PluralRul
 decimal, group, percent, plus, minus and monetary separators in each numbering system, into
 [`NumberSymbolData.Data.cs`](../../Jint/Native/Intl/Data/NumberSymbolData.Data.cs), which
 [`NumberSymbolData`](../../Jint/Native/Intl/Data/NumberSymbolData.cs) looks up for `Intl.NumberFormat` and
-`Intl.DurationFormat` ([number symbols](#number-symbols)).
+`Intl.DurationFormat` ([number symbols](#number-symbols)). Last, it writes CLDR's default-content locales into
+[`AvailableLocaleData.Data.cs`](../../Jint/Native/Intl/Data/AvailableLocaleData.Data.cs), with which
+[`AvailableLocaleData`](../../Jint/Native/Intl/Data/AvailableLocaleData.cs) gives `Intl` the locales it negotiates a
+tag against ([available locales](#available-locales)).
 
 **The build never runs the generator.** Its outputs are committed, and regenerating them is a manual step taken
 when the pinned release changes.
@@ -199,6 +202,19 @@ adds about 13 KB to `Jint.dll`.
 The symbols of the default currency of a locale's region are not here: ICU writes a currency amount in `en-150` and its
 regions with `.` and `,` and one in `pt-CV` with `$`, from currency data rather than number symbols.
 
+## Available locales
+
+[`DefaultContentLocales.cs`](Jint.CldrDates.Generator/DefaultContentLocales.cs) reads cldr-core's `defaultContent.json`:
+the 355 locales cldr-json leaves out because their data is their parent's (`en-US`, `de-DE`, `zh-Hant-TW`). The run fails
+if cldr-json carries one of them, or if one's parent is neither carried nor default content. `AvailableLocaleData` adds
+them to the locales `DateTimePatterns.bin` carries, less the root, and adds each language-script-region name's form
+without its script (`zh-TW`, `sr-RS`, `pa-PK`), as V8 does to ICU's locales. Every service whose data is CLDR's negotiates
+against that set; `Intl.PluralRules` negotiates against the locales its rules are for, and `Intl.Collator` against .NET's
+cultures, since it compares with .NET.
+
+The set is wider than ICU's: ICU does not build some of the locales cldr-json carries (`aa`, `an`, `bal`, `mn-Mong`,
+`nr`), and Node resolves them to its default locale, where Jint writes their CLDR data, most of which is the root's.
+
 ## Regenerating
 
 From the repository root:
@@ -210,7 +226,7 @@ dotnet run --project tools/cldr-dates/Jint.CldrDates.Generator -c Release
 It prints each resource's size, in total and for the largest blocks, and leaves a resource whose content is the
 committed one as it is. `--check` regenerates in memory and compares the content with the committed headers instead of
 writing anything, and the files that are code alone, `MetaZoneData.Data.cs`, `DefaultNumberingSystemData.Data.cs`,
-`PluralRulesData.Data.cs` and `NumberSymbolData.Data.cs`, as text.
+`PluralRulesData.Data.cs`, `NumberSymbolData.Data.cs` and `AvailableLocaleData.Data.cs`, as text.
 
 The deflated bytes depend on the runtime's zlib, so a different .NET can write a different `.bin` from the same
 inputs. The header therefore records two hashes: the file's, and the **payload's** — the inflated index followed by

@@ -71,7 +71,7 @@ internal sealed partial class PluralRulesConstructor : Constructor
         var localeMatcher = GetStringOption(optionsObj, "localeMatcher", in LocaleMatcherValues, "best fit");
 
         // Resolve locale
-        var availableLocales = IntlUtilities.GetAvailableLocales();
+        var availableLocales = Data.PluralRulesData.AvailableLocales;
         var resolvedLocale = ResolvePluralRulesLocale(_engine, availableLocales, requestedLocales, localeMatcher);
 
         // Get type option
@@ -236,7 +236,7 @@ internal sealed partial class PluralRulesConstructor : Constructor
     private JsArray SupportedLocalesOf(JsValue thisObject, JsValue locales, JsValue options)
     {
         var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
-        var availableLocales = IntlUtilities.GetAvailableLocales();
+        var availableLocales = Data.PluralRulesData.AvailableLocales;
 
         // Validate localeMatcher option
         var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);
