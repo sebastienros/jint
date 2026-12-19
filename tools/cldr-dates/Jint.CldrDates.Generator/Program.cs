@@ -5,8 +5,8 @@ using Jint.CldrDates.Generator;
 
 // Regenerates Jint/Native/Intl/Data/DateTimePatterns.bin, DateTimeCalendarPatterns.bin, TimeZoneNames.bin,
 // RelativeTimePatterns.bin and ListPatterns.bin, their headers, and MetaZoneData.Data.cs,
-// DefaultNumberingSystemData.Data.cs, PluralRulesData.Data.cs, NumberSymbolData.Data.cs and AvailableLocaleData.Data.cs
-// from the CLDR release pinned in tools/cldr-dates/pin.json. See tools/cldr-dates/README.md.
+// DefaultNumberingSystemData.Data.cs, PluralRulesData.Data.cs, NumberSymbolData.Data.cs, AvailableLocaleData.Data.cs and
+// LocaleAliasData.Data.cs from the CLDR release pinned in tools/cldr-dates/pin.json. See tools/cldr-dates/README.md.
 // The build never runs this.
 
 string? cacheDirectory = null;
@@ -50,6 +50,7 @@ var numberingCodePath = Path.Combine(dataDirectory, "DefaultNumberingSystemData.
 var pluralCodePath = Path.Combine(dataDirectory, "PluralRulesData.Data.cs");
 var symbolsCodePath = Path.Combine(dataDirectory, "NumberSymbolData.Data.cs");
 var availableCodePath = Path.Combine(dataDirectory, "AvailableLocaleData.Data.cs");
+var aliasCodePath = Path.Combine(dataDirectory, "LocaleAliasData.Data.cs");
 
 var pin = Pin.Load(Path.Combine(toolDirectory, "pin.json"));
 Console.WriteLine($"CLDR {pin.CldrVersion} ({pin.CldrReleaseTag}) via cldr-json {pin.CldrJsonVersion}; inputs cached in {cacheDirectory}");
@@ -145,6 +146,10 @@ var defaultContent = DefaultContentLocales.Read(inputs, ids);
 Console.WriteLine($"  default content: {defaultContent.Count} locales cldr-json leaves out, each under a locale it carries");
 var availableCode = DefaultContentLocales.EmitCode(pin, defaultContent);
 
+var aliases = LocaleAliases.Read(inputs);
+Console.WriteLine($"  aliases: {aliases.Languages.Count} language aliases, {aliases.Rules.Count} rules of more fields, {aliases.Territories.Count} territory aliases; {aliases.Dropped.Count} types no valid tag matches ({string.Join(", ", aliases.Dropped)})");
+var aliasCode = LocaleAliases.EmitCode(pin, aliases);
+
 var failed = false;
 foreach (var (name, path, bytesPath, payload, bytes, text) in new[]
          {
@@ -191,6 +196,7 @@ failed |= !await WriteCodeAsync(numberingCodePath, numberingCode, check).Configu
 failed |= !await WriteCodeAsync(pluralCodePath, pluralCode, check).ConfigureAwait(false);
 failed |= !await WriteCodeAsync(symbolsCodePath, symbolsCode, check).ConfigureAwait(false);
 failed |= !await WriteCodeAsync(availableCodePath, availableCode, check).ConfigureAwait(false);
+failed |= !await WriteCodeAsync(aliasCodePath, aliasCode, check).ConfigureAwait(false);
 
 return failed ? 1 : 0;
 
