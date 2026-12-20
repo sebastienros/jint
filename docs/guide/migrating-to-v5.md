@@ -341,6 +341,8 @@ the protocol for a page it is already running, and Playwright attaches to it the
 Chrome you did not launch:
 
 ```csharp
+using Microsoft.Playwright;
+
 // The endpoint: the jint-browser tool, or a DevToolsServer your own process starts.
 //   jint-browser serve --host 127.0.0.1 --port 9222
 using var playwright = await Playwright.CreateAsync();
@@ -348,10 +350,22 @@ await using var browser = await playwright.Chromium.ConnectOverCDPAsync("http://
 
 // connectOverCDP adopts the browser's existing contexts rather than making one.
 var page = await browser.Contexts[0].NewPageAsync();
-
-await page.GotoAsync("https://example.org/");
-await page.Locator("#save").ClickAsync();
-await Assertions.Expect(page.Locator("#saved")).ToBeVisibleAsync();
+try
+{
+    await page.SetContentAsync("""
+        <button id="save" onclick="document.querySelector('#saved').hidden = false">
+          Save
+        </button>
+        <p id="saved" hidden>Saved</p>
+        """);
+    await Assertions.Expect(page.Locator("#saved")).ToBeHiddenAsync();
+    await page.Locator("#save").ClickAsync();
+    await Assertions.Expect(page.Locator("#saved")).ToBeVisibleAsync();
+}
+finally
+{
+    await page.CloseAsync();
+}
 ```
 
 That path is real Playwright throughout — its locators, its waiting, its assertions — and it is the one the
