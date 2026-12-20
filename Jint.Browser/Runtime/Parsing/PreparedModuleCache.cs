@@ -15,12 +15,12 @@ namespace Jint.Browser.Runtime.Parsing;
 internal static class PreparedModuleCache
 {
     /// <summary>Below this a parse costs less than the lookup's hash of the text.</summary>
-    internal const int MinimumLength = 1024;
+    internal const int MinimumLength = 32;
 
     /// <summary>The bound on the cached source, in UTF-16 code units.</summary>
     private const long MaxCachedCharacters = 16L * 1024 * 1024;
 
-    private static readonly object Gate = new();
+    private static readonly Lock Gate = new();
     private static readonly Dictionary<Key, LinkedListNode<Entry>> Entries = new();
     private static readonly LinkedList<Entry> Recency = new();
     private static long _characters;

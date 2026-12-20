@@ -324,6 +324,8 @@ internal sealed class FlatLayout
         internal Element? ElementFromPoint(double x, double y)
             => double.IsNaN(x) || double.IsNaN(y) || x < 0 || y < 0 || x >= width || y >= height
                 ? null : sizes.ElementFromPoint(x, y + scrollY);
+
+        internal bool HasBox(Element element) => sizes.HasBox(element);
     }
 
     private void Arrange(SizeQuery sizes)
@@ -448,6 +450,11 @@ internal sealed class FlatLayout
 
         private readonly Dictionary<Element, FlatBox> _positions = new(ReferenceEqualityComparer.Instance);
         private readonly Dictionary<Element, (int Next, double Offset)> _childrenPlaced = new(ReferenceEqualityComparer.Instance);
+        private readonly List<(Element Element, bool Visited, FlatBox Box)> _pointPending = [];
+        private readonly List<Element> _scratchAncestors = [];
+        private readonly List<(Element Element, bool Visited)> _rowPending = [];
+        private readonly List<(Element Element, int Next, int Rows, int Limit, bool Horizontal)> _heightUpToPending = [];
+        private Viewport? _viewport;
 
         private bool TryRows(Element element, out int rows)
         {
@@ -462,36 +469,93 @@ internal sealed class FlatLayout
             token.ThrowIfCancellationRequested();
             checkpoint?.Invoke();
             if (document?.DocumentElement is not { } root) return null;
-            var pending = new Stack<(Element Element, bool Visited)>();
-            pending.Push((root, false));
-            while (pending.TryPop(out var frame))
+            var pending = _pointPending;
+            var start = pending.Count;
+            try
             {
-                Step();
-                if (!HasBox(frame.Element)) continue;
-                var box = Place(frame.Element);
-                // Every descendant fits vertically inside its ancestor in the flat model.
-                // Horizontal overflow is possible for nonshrinking flex items: never prune on X.
-                if (y < box.Y || y >= box.Bottom) continue;
-                if (frame.Visited)
+                pending.Add((root, false, default));
+                while (pending.Count > start)
                 {
-                    if (x >= box.X && x < box.Right && !IsUnhittable(frame.Element, visibility, cascade))
-                    {
-                        token.ThrowIfCancellationRequested();
-                        checkpoint?.Invoke();
-                        return frame.Element;
-                    }
-                    continue;
-                }
-                pending.Push((frame.Element, true));
-                foreach (var child in Children(frame.Element))
-                {
+                    var frame = pending[^1];
+                    pending.RemoveAt(pending.Count - 1);
                     Step();
-                    pending.Push((child, false));
+                    if (frame.Visited)
+                    {
+                        var visitedBox = frame.Box;
+                        if (x >= visitedBox.X)
+                        {
+                            var right = double.IsNaN(visitedBox.Width)
+                                ? visitedBox.X + WidthOf(frame.Element)
+                                : visitedBox.Right;
+                            if (x < right && !IsUnhittable(frame.Element, visibility, cascade))
+                            {
+                                token.ThrowIfCancellationRequested();
+                                checkpoint?.Invoke();
+                                return frame.Element;
+                            }
+                        }
+                        continue;
+                    }
+                    if (!HasBox(frame.Element)) continue;
+                    var position = PositionOf(frame.Element);
+                    // Overlay never shifts Y upward, and every descendant fits vertically inside its
+                    // ancestor in the flat model. Prune elements below y without measuring their subtrees.
+                    if (y < position.Y) continue;
+
+                    FlatBox box;
+                    if (_sizes.TryGetValue(frame.Element, out var cachedSize))
+                    {
+                        box = Overlay(frame.Element, cachedSize with { X = position.X, Y = position.Y });
+                        if (y >= box.Bottom) continue;
+                    }
+                    else if (CanPruneHeightBounded(frame.Element))
+                    {
+                        var needed = y - position.Y;
+                        if (needed >= RowHeight)
+                        {
+                            var requiredRows = (int) Math.Min(int.MaxValue, Math.Floor(needed / RowHeight) + 1);
+                            if (HeightUpTo(frame.Element, requiredRows * RowHeight) <= needed)
+                            {
+                                continue;
+                            }
+                        }
+                        // Defer WidthOf until (and only if) no descendant handles the point.
+                        box = new FlatBox(position.X, position.Y, double.NaN, 0);
+                    }
+                    else
+                    {
+                        var measured = Measure(frame.Element);
+                        box = Overlay(frame.Element, measured with { X = position.X, Y = position.Y });
+                        if (y >= box.Bottom) continue;
+                    }
+                    pending.Add((frame.Element, true, box));
+                    foreach (var child in Children(frame.Element))
+                    {
+                        Step();
+                        pending.Add((child, false, default));
+                    }
                 }
+                token.ThrowIfCancellationRequested();
+                checkpoint?.Invoke();
+                return null;
             }
-            token.ThrowIfCancellationRequested();
-            checkpoint?.Invoke();
-            return null;
+            finally
+            {
+                if (pending.Count > start) pending.RemoveRange(start, pending.Count - start);
+            }
+        }
+
+        private bool CanPruneHeightBounded(Element element)
+        {
+            if (cascade?.LayoutOf(element) is { } style && CssCascade.ValueOf(style, "position") == "absolute")
+            {
+                return false;
+            }
+            if (element.ParentNode is Element parent && SizedByParent(element, parent))
+            {
+                return false;
+            }
+            return RatioHeight(element) is null;
         }
 
         // The same placement serves a whole layout and a single rectangle. A rectangle needs its
@@ -503,82 +567,102 @@ internal sealed class FlatLayout
                 return FlatBox.Empty;
             }
 
-            var ancestors = new Stack<Element>();
-            for (var element = target; !_positions.ContainsKey(element); element = (element.ParentNode as Element)!)
-            {
-                Step();
-                if (ReferenceEquals(element, document?.DocumentElement))
-                {
-                    _positions.Add(element, FlatBox.Empty);
-                    break;
-                }
+            var position = PositionOf(target);
+            var measured = Measure(target);
+            return Overlay(target, measured with { X = position.X, Y = position.Y });
+        }
 
-                ancestors.Push(element);
+        private FlatBox PositionOf(Element target)
+        {
+            if (_positions.TryGetValue(target, out var position))
+            {
+                return position;
             }
 
-            while (ancestors.TryPop(out var element))
+            var ancestors = _scratchAncestors;
+            var start = ancestors.Count;
+            try
             {
-                Step();
-                if (_positions.ContainsKey(element))
-                {
-                    continue;
-                }
-
-                var parent = (element.ParentNode as Element)!;
-                var parentBox = _positions[parent];
-                var horizontal = FlexRow.IsHorizontal(parent, cascade);
-                var reverse = horizontal && FlexRow.IsReversed(parent, cascade);
-                var (next, offset) = _childrenPlaced.TryGetValue(parent, out var placed)
-                    ? placed : (0, horizontal ? (reverse ? ContentWidth(parent) : 0) : RowHeight);
-                var contentX = parentBox.X + InsetOf(parent).Left;
-                var children = Children(parent);
-                for (; next < children.Count; next++)
+                for (var element = target; !_positions.ContainsKey(element); element = (element.ParentNode as Element)!)
                 {
                     Step();
-                    var child = children[next];
-                    if (!HasBox(child))
+                    if (ReferenceEquals(element, document?.DocumentElement))
+                    {
+                        _positions.Add(element, FlatBox.Empty);
+                        break;
+                    }
+
+                    ancestors.Add(element);
+                }
+
+                while (ancestors.Count > start)
+                {
+                    var element = ancestors[^1];
+                    ancestors.RemoveAt(ancestors.Count - 1);
+                    Step();
+                    if (_positions.ContainsKey(element))
                     {
                         continue;
                     }
 
-                    if (!horizontal && ReferenceEquals(child, element))
+                    var parent = (element.ParentNode as Element)!;
+                    var parentBox = _positions[parent];
+                    var horizontal = FlexRow.IsHorizontal(parent, cascade);
+                    var reverse = horizontal && FlexRow.IsReversed(parent, cascade);
+                    var (next, offset) = _childrenPlaced.TryGetValue(parent, out var placed)
+                        ? placed : (0, horizontal ? (reverse ? ContentWidth(parent) : 0) : RowHeight);
+                    var contentX = parentBox.X + InsetOf(parent).Left;
+                    var children = Children(parent);
+                    for (; next < children.Count; next++)
                     {
-                        // Its height affects the next sibling, not its own vertical origin. Leave
-                        // this index pending so a later sibling query measures it when needed.
-                        _positions[child] = new FlatBox(PlacedX(child, contentX), PlacedY(child, parentBox, parentBox.Y + offset), 0, 0);
-                        break;
+                        Step();
+                        var child = children[next];
+                        if (!HasBox(child))
+                        {
+                            continue;
+                        }
+
+                        if (!horizontal && ReferenceEquals(child, element))
+                        {
+                            // Its height affects the next sibling, not its own vertical origin. Leave
+                            // this index pending so a later sibling query measures it when needed.
+                            _positions[child] = new FlatBox(PlacedX(child, contentX), PlacedY(child, parentBox, parentBox.Y + offset), 0, 0);
+                            break;
+                        }
+
+                        var width = horizontal ? WidthOf(child) : 0;
+                        if (horizontal && reverse)
+                        {
+                            offset -= width;
+                        }
+
+                        var cross = 0d;
+                        if (horizontal && FlexRow.Alignment(child, parent, cascade) is "center" or "flex-end" or "end")
+                        {
+                            var space = HeightOf(parent) - RowHeight - HeightOf(child);
+                            cross = FlexRow.Alignment(child, parent, cascade) == "center" ? space / 2 : space;
+                        }
+
+                        _positions[child] = new FlatBox(
+                            PlacedX(child, contentX + (horizontal ? offset : 0)),
+                            PlacedY(child, parentBox, parentBox.Y + (horizontal ? RowHeight + cross : offset)), 0, 0);
+                        offset += horizontal ? (reverse ? 0 : width) : HeightOf(child);
+                        if (ReferenceEquals(child, element))
+                        {
+                            next++;
+                            break;
+                        }
                     }
 
-                    var width = horizontal ? WidthOf(child) : 0;
-                    if (horizontal && reverse)
-                    {
-                        offset -= width;
-                    }
-
-                    var cross = 0d;
-                    if (horizontal && FlexRow.Alignment(child, parent, cascade) is "center" or "flex-end" or "end")
-                    {
-                        var space = HeightOf(parent) - RowHeight - HeightOf(child);
-                        cross = FlexRow.Alignment(child, parent, cascade) == "center" ? space / 2 : space;
-                    }
-
-                    _positions[child] = new FlatBox(
-                        PlacedX(child, contentX + (horizontal ? offset : 0)),
-                        PlacedY(child, parentBox, parentBox.Y + (horizontal ? RowHeight + cross : offset)), 0, 0);
-                    offset += horizontal ? (reverse ? 0 : width) : HeightOf(child);
-                    if (ReferenceEquals(child, element))
-                    {
-                        next++;
-                        break;
-                    }
+                    _childrenPlaced[parent] = (next, offset);
                 }
-
-                _childrenPlaced[parent] = (next, offset);
+            }
+            finally
+            {
+                if (ancestors.Count > start) ancestors.RemoveRange(start, ancestors.Count - start);
             }
 
-            var position = _positions[target];
-            var measured = Measure(target);
-            return Overlay(target, measured with { X = position.X, Y = position.Y });
+            return _positions[target];
         }
 
         /// <summary>
@@ -874,43 +958,58 @@ internal sealed class FlatLayout
 
         private double WidthOf(Element target)
         {
-            var ancestors = new Stack<Element>();
-            for (var element = target; !_widths.ContainsKey(element); element = (element.ParentNode as Element)!)
+            if (_widths.TryGetValue(target, out var cachedWidth))
             {
-                Step();
-                if (ReferenceEquals(element, document?.DocumentElement))
-                {
-                    _widths.Add(element, viewportWidth);
-                    break;
-                }
-
-                ancestors.Push(element);
+                return cachedWidth;
             }
 
-            while (ancestors.TryPop(out var element))
+            var ancestors = _scratchAncestors;
+            var start = ancestors.Count;
+            try
             {
-                Step();
-                if (_widths.ContainsKey(element))
+                for (var element = target; !_widths.ContainsKey(element); element = (element.ParentNode as Element)!)
                 {
-                    continue;
+                    Step();
+                    if (ReferenceEquals(element, document?.DocumentElement))
+                    {
+                        _widths.Add(element, viewportWidth);
+                        break;
+                    }
+
+                    ancestors.Add(element);
                 }
 
-                var parent = (element.ParentNode as Element)!;
-                var width = ContentWidth(parent);
-                if (FlexRow.IsHorizontal(parent, cascade))
+                while (ancestors.Count > start)
                 {
-                    var children = Children(parent).Where(HasBox).ToArray();
-                    var widths = FlexRow.Widths(children, width, cascade, child => ContentBasis(child, width, 0), Step, token);
-                    for (var i = 0; i < children.Length; i++)
+                    var element = ancestors[^1];
+                    ancestors.RemoveAt(ancestors.Count - 1);
+                    Step();
+                    if (_widths.ContainsKey(element))
                     {
-                        Step();
-                        _widths.Add(children[i], widths[i]);
+                        continue;
+                    }
+
+                    var parent = (element.ParentNode as Element)!;
+                    var width = ContentWidth(parent);
+                    if (FlexRow.IsHorizontal(parent, cascade))
+                    {
+                        var children = Children(parent).Where(HasBox).ToArray();
+                        var widths = FlexRow.Widths(children, width, cascade, child => ContentBasis(child, width, 0), Step, token);
+                        for (var i = 0; i < children.Length; i++)
+                        {
+                            Step();
+                            _widths.Add(children[i], widths[i]);
+                        }
+                    }
+                    else
+                    {
+                        _widths.Add(element, PositionedWidth(element, width) ?? GridItemWidth(element, parent, width) ?? BlockWidth(element, width) ?? width);
                     }
                 }
-                else
-                {
-                    _widths.Add(element, PositionedWidth(element, width) ?? GridItemWidth(element, parent, width) ?? BlockWidth(element, width) ?? width);
-                }
+            }
+            finally
+            {
+                if (ancestors.Count > start) ancestors.RemoveRange(start, ancestors.Count - start);
             }
 
             return _widths[target];
@@ -1078,16 +1177,15 @@ internal sealed class FlatLayout
 
         private (double Left, double Right) Inset(Styling.NativeCssComputedStyle style, double basis)
         {
-            return (Side("left"), Side("right"));
-
-            double Side(string side)
-            {
-                var padding = LengthOf(style, "padding-" + side, basis) ?? 0;
-                var border = CssCascade.ValueOf(style, "border-" + side + "-style") is null or "" or "none" or "hidden"
-                    ? 0
-                    : LengthOf(style, "border-" + side + "-width", 0) ?? 0;
-                return padding + border;
-            }
+            var leftPadding = LengthOf(style, "padding-left", basis) ?? 0;
+            var leftBorder = CssCascade.ValueOf(style, "border-left-style") is null or "" or "none" or "hidden"
+                ? 0
+                : LengthOf(style, "border-left-width", 0) ?? 0;
+            var rightPadding = LengthOf(style, "padding-right", basis) ?? 0;
+            var rightBorder = CssCascade.ValueOf(style, "border-right-style") is null or "" or "none" or "hidden"
+                ? 0
+                : LengthOf(style, "border-right-width", 0) ?? 0;
+            return (leftPadding + leftBorder, rightPadding + rightBorder);
         }
 
         /// <summary>
@@ -1154,33 +1252,48 @@ internal sealed class FlatLayout
 
         private double HeightOf(Element target)
         {
-            var ancestors = new Stack<Element>();
-            var element = target;
-            while (!_heights.ContainsKey(element))
+            if (_heights.TryGetValue(target, out var cachedHeight))
             {
-                Step();
-                if ((element.ParentNode as Element) is not { } parent || !SizedByParent(element, parent))
-                {
-                    var rows = CountRows(element);
-                    // An aspect ratio's height is reported as it is, not rounded up to the rows it takes, unless
-                    // the content is taller (CSS Sizing 4's automatic minimum).
-                    _heights.Add(element, RatioHeight(element) is { } ratio
-                        ? Math.Max(ratio, ContentRows(element) * RowHeight)
-                        : rows * RowHeight);
-                    break;
-                }
-
-                ancestors.Push(element);
-                element = parent;
+                return cachedHeight;
             }
 
-            while (ancestors.TryPop(out element))
+            var ancestors = _scratchAncestors;
+            var start = ancestors.Count;
+            try
             {
-                Step();
-                var parent = (element.ParentNode as Element)!;
-                _heights.Add(element, FlexRow.IsHorizontal(parent, cascade)
-                    ? _heights[parent] - RowHeight
-                    : Grown(element, parent, _heights[parent]));
+                var element = target;
+                while (!_heights.ContainsKey(element))
+                {
+                    Step();
+                    if ((element.ParentNode as Element) is not { } parent || !SizedByParent(element, parent))
+                    {
+                        var rows = CountRows(element);
+                        // An aspect ratio's height is reported as it is, not rounded up to the rows it takes, unless
+                        // the content is taller (CSS Sizing 4's automatic minimum).
+                        _heights.Add(element, RatioHeight(element) is { } ratio
+                            ? Math.Max(ratio, ContentRows(element) * RowHeight)
+                            : rows * RowHeight);
+                        break;
+                    }
+
+                    ancestors.Add(element);
+                    element = parent;
+                }
+
+                while (ancestors.Count > start)
+                {
+                    element = ancestors[^1];
+                    ancestors.RemoveAt(ancestors.Count - 1);
+                    Step();
+                    var parent = (element.ParentNode as Element)!;
+                    _heights.Add(element, FlexRow.IsHorizontal(parent, cascade)
+                        ? _heights[parent] - RowHeight
+                        : Grown(element, parent, _heights[parent]));
+                }
+            }
+            finally
+            {
+                if (ancestors.Count > start) ancestors.RemoveRange(start, ancestors.Count - start);
             }
 
             return _heights[target];
@@ -1286,7 +1399,7 @@ internal sealed class FlatLayout
 
         /// <summary>The page's viewport, which vw, vh and rem lengths resolve against.</summary>
         private Viewport ViewportOf()
-            => document is not null && Styling.NativeCssStyleSheets.RealmOf(document) is { } host
+            => _viewport ??= document is not null && Styling.NativeCssStyleSheets.RealmOf(document) is { } host
                 && Runtime.PageRuntime.FindBrowsingContext(host.Engine, document) is { } runtime
                     ? runtime.Viewport
                     : Viewport.Default with { Width = (int) viewportWidth };
@@ -1296,105 +1409,130 @@ internal sealed class FlatLayout
         internal double HeightUpTo(Element target, double limit)
         {
             var required = (int) Math.Min(int.MaxValue, Math.Ceiling(limit / RowHeight));
-            var pending = new Stack<(Element Element, int Next, int Rows, int Limit, bool Horizontal)>();
+            var pending = _heightUpToPending;
+            var start = pending.Count;
             var element = target;
             var bound = required;
             var result = 0;
-            while (true)
+            try
             {
-                Step();
-                if (TryRows(element, out var known))
-                {
-                    result = Math.Min(known, bound);
-                }
-                else if (!HasBox(element))
-                {
-                    result = 0;
-                }
-                else
-                {
-                    pending.Push((element, 0, 1, bound, FlexRow.IsHorizontal(element, cascade)));
-                }
-
-                while (pending.TryPop(out var frame))
+                while (true)
                 {
                     Step();
-                    var rows = frame.Next == 0 ? frame.Rows
-                        : frame.Horizontal ? Math.Max(frame.Rows, result + 1) : frame.Rows + result;
-                    if (frame.Next == Children(frame.Element).Count)
+                    if (TryRows(element, out var known))
                     {
-                        rows = Math.Max(rows, DefiniteRows(frame.Element));
+                        result = Math.Min(known, bound);
+                    }
+                    else if (!HasBox(element))
+                    {
+                        result = 0;
+                    }
+                    else
+                    {
+                        pending.Add((element, 0, 1, bound, FlexRow.IsHorizontal(element, cascade)));
                     }
 
-                    if (rows >= frame.Limit || frame.Next == Children(frame.Element).Count)
+                    while (pending.Count > start)
                     {
-                        result = Math.Min(rows, frame.Limit);
-                        if (rows < frame.Limit)
+                        var frame = pending[^1];
+                        pending.RemoveAt(pending.Count - 1);
+                        Step();
+                        var rows = frame.Next == 0 ? frame.Rows
+                            : frame.Horizontal ? Math.Max(frame.Rows, result + 1) : frame.Rows + result;
+                        if (frame.Next == Children(frame.Element).Count)
                         {
-                            _rows.TryAdd(frame.Element, rows);
+                            rows = Math.Max(rows, DefiniteRows(frame.Element));
                         }
-                        continue;
+
+                        if (rows >= frame.Limit || frame.Next == Children(frame.Element).Count)
+                        {
+                            result = Math.Min(rows, frame.Limit);
+                            if (rows < frame.Limit)
+                            {
+                                _rows.TryAdd(frame.Element, rows);
+                            }
+                            continue;
+                        }
+
+                        element = Children(frame.Element)[frame.Next];
+                        bound = frame.Horizontal ? frame.Limit - 1 : frame.Limit - rows;
+                        pending.Add((frame.Element, frame.Next + 1, rows, frame.Limit, frame.Horizontal));
+                        break;
                     }
 
-                    element = Children(frame.Element)[frame.Next];
-                    bound = frame.Horizontal ? frame.Limit - 1 : frame.Limit - rows;
-                    pending.Push((frame.Element, frame.Next + 1, rows, frame.Limit, frame.Horizontal));
-                    break;
+                    if (pending.Count == start)
+                    {
+                        return result * RowHeight;
+                    }
                 }
-
-                if (pending.Count == 0)
-                {
-                    return result * RowHeight;
-                }
+            }
+            finally
+            {
+                if (pending.Count > start) pending.RemoveRange(start, pending.Count - start);
             }
         }
 
         private int CountRows(Element target)
         {
-            var pending = new Stack<(Element Element, bool Visited)>();
-            pending.Push((target, false));
-            while (pending.TryPop(out var item))
+            if (TryRows(target, out var cachedRows))
             {
-                Step();
-                var (element, visited) = item;
-                if (TryRows(element, out _))
-                {
-                    continue;
-                }
+                return cachedRows;
+            }
 
-                if (!visited)
+            var pending = _rowPending;
+            var start = pending.Count;
+            try
+            {
+                pending.Add((target, false));
+                while (pending.Count > start)
                 {
-                    if (!_rendered.TryGetValue(element, out var rendered))
+                    var item = pending[^1];
+                    pending.RemoveAt(pending.Count - 1);
+                    Step();
+                    var (element, visited) = item;
+                    if (TryRows(element, out _))
                     {
-                        rendered = IsRendered(element, visibility, cascade);
-                        _rendered.Add(element, rendered);
-                    }
-
-                    if (!rendered)
-                    {
-                        _rows.Add(element, 0);
                         continue;
                     }
 
-                    pending.Push((element, true));
-                    foreach (var child in Children(element))
+                    if (!visited)
                     {
-                        Step();
-                        pending.Push((child, false));
-                    }
-                }
-                else
-                {
-                    var rows = 0;
-                    var horizontal = FlexRow.IsHorizontal(element, cascade);
-                    foreach (var child in Children(element))
-                    {
-                        Step();
-                        rows = horizontal ? Math.Max(rows, _rows[child]) : rows + _rows[child];
-                    }
+                        if (!_rendered.TryGetValue(element, out var rendered))
+                        {
+                            rendered = IsRendered(element, visibility, cascade);
+                            _rendered.Add(element, rendered);
+                        }
 
-                    _rows.Add(element, Math.Max(rows + 1, DefiniteRows(element)));
+                        if (!rendered)
+                        {
+                            _rows.Add(element, 0);
+                            continue;
+                        }
+
+                        pending.Add((element, true));
+                        foreach (var child in Children(element))
+                        {
+                            Step();
+                            pending.Add((child, false));
+                        }
+                    }
+                    else
+                    {
+                        var rows = 0;
+                        var horizontal = FlexRow.IsHorizontal(element, cascade);
+                        foreach (var child in Children(element))
+                        {
+                            Step();
+                            rows = horizontal ? Math.Max(rows, _rows[child]) : rows + _rows[child];
+                        }
+
+                        _rows.Add(element, Math.Max(rows + 1, DefiniteRows(element)));
+                    }
                 }
+            }
+            finally
+            {
+                if (pending.Count > start) pending.RemoveRange(start, pending.Count - start);
             }
 
             return _rows[target];
