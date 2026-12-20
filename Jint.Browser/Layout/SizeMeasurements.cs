@@ -10,6 +10,36 @@ internal sealed class SizeMeasurements
     internal readonly Dictionary<Element, bool> Rendered = new(ReferenceEqualityComparer.Instance);
     internal readonly Dictionary<Element, int> Rows = new(ReferenceEqualityComparer.Instance);
 
+    // The wrapping rows whose retained count took their width, which a change outside their subtree can move — a
+    // sibling's basis, an ancestor's sibling hidden — without invalidating them. Allocated by the first one: a document
+    // without wrapping rows pays nothing for it.
+    private HashSet<Element>? _widthDependent;
+
+    /// <summary>
+    /// Notes that <paramref name="element"/>'s row count depends on its width: the next invalidation of any kind
+    /// drops it and its ancestors' counts, which include it, so a query recounts them from its own widths.
+    /// </summary>
+    internal void NoteWidthDependent(Element element) => (_widthDependent ??= new(ReferenceEqualityComparer.Instance)).Add(element);
+
+    private void InvalidateWidthDependent(Action checkpoint, CancellationToken token, ref int work)
+    {
+        if (_widthDependent is not { Count: > 0 } dependent)
+        {
+            return;
+        }
+
+        foreach (var element in dependent)
+        {
+            for (Element? ancestor = element; ancestor is not null; ancestor = ancestor.ParentNode as Element)
+            {
+                if ((++work & 255) == 0) { token.ThrowIfCancellationRequested(); checkpoint(); }
+                Rows.Remove(ancestor);
+            }
+        }
+
+        dependent.Clear();
+    }
+
     internal void InvalidateChildren(Element parent, Action checkpoint, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -18,6 +48,7 @@ internal sealed class SizeMeasurements
         // existing siblings' rendering. Flex sizes and positions are never retained.
         Children.Remove(parent);
         var work = 0;
+        InvalidateWidthDependent(checkpoint, token, ref work);
         for (Element? ancestor = parent; ancestor is not null; ancestor = ancestor.ParentNode as Element)
         {
             if ((++work & 255) == 0) { token.ThrowIfCancellationRequested(); checkpoint(); }
@@ -34,6 +65,7 @@ internal sealed class SizeMeasurements
         var visited = new HashSet<Element>(ReferenceEqualityComparer.Instance);
         pending.Push(root);
         var work = 0;
+        InvalidateWidthDependent(checkpoint, token, ref work);
         while (pending.TryPop(out var element))
         {
             if ((++work & 255) == 0) { token.ThrowIfCancellationRequested(); checkpoint(); }

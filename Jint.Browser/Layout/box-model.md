@@ -74,9 +74,17 @@ An absolute box with both `top` and `bottom` set and an `auto` height covers its
 applied, so it stays at its parent's left edge. An inline box keeps its parent's width: `width` does not apply
 to it, and there is no inline flow to place it in.
 
-**A wrapping flex row whose items fit on one line is that line.** Its items' percentage bases share the
-container, their other bases and gaps the viewport, and an automatic basis is one row; when they fit, the
-container is laid out as a single-line row, and when they do not, its items stack as in a block.
+**A wrapping flex row is collected into lines.** [CSS Flexbox §9.3](https://drafts.csswg.org/css-flexbox/#algo-line-break)
+puts items on a line while their hypothetical widths — each one's basis clamped by its min and max widths — and the
+`column-gap`s between them fit the row's inner width, so three 32px groups in an 84px line are two on the first line
+and one on the second, each at its full width. Each line resolves its lengths on its own, is as tall as its tallest
+item, and starts below the one before (above it under `wrap-reverse`, which also puts each line's cross-start edge at
+its bottom); a stretched item is as tall as its line and `center` or `flex-end` aligns inside it. `row-gap` and
+`align-content` are not modelled: lines touch. **Where the lines break depends on the row's width**, which a change
+outside its subtree — a sibling's basis, an ancestor's sibling hidden — can move without invalidating it, so a
+wrapping row of two or more items is noted when its rows are counted (`SizeMeasurements.NoteWidthDependent`), and the
+next invalidation of any kind drops its count and its ancestors' before anything else. A document without one notes
+nothing.
 
 **Grid items are placed in the column tracks auto-placement gives them.** A grid container whose
 `grid-template-columns` resolves to used widths (lengths, percentages, `fr`, `minmax(<length-percentage>, <flex>)`,
@@ -104,11 +112,20 @@ Placement is style-only and query-owned; the container's row count is retained l
 any change to it or a child. A document with a grid takes the rectangle hit test, and every question about a
 container's children reads its `display` once (`FlexRow.ArrangementOf`), so a document without one costs what it did.
 
-**Single-line horizontal flex rows partition their containing width.** `Layout/FlexRow` reads the shared native cascade's
-computed display, direction, basis, growth, shrinkage and cross-axis alignment. The synthetic intrinsic
-size is still a row, not measured text; multi-line wrapping, gaps, margins, main-axis justification, ordering and
-positioned offsets remain unmodeled. A row shares vertical space instead of stacking full-width controls, so a trailing
-button no longer owns its parent's centre. DOM rectangles, hit testing, offsets and resize measurements
+**Horizontal flex rows partition their containing width.** `Layout/FlexRow` reads the shared native cascade's
+computed display, direction, wrapping, basis, min and max widths, growth, shrinkage, `column-gap` and cross-axis
+alignment, and resolves each line's lengths as [§9.7](https://drafts.csswg.org/css-flexbox/#resolve-flexible-lengths)
+does, freezing the items that hit a min or max width until none is left. A `column-gap` (`gap`) separates adjacent
+items and is taken from the space before it is shared ([CSS Box Alignment §8](https://drafts.csswg.org/css-align-3/#gaps)).
+A content-sized row — an item with an automatic basis — is as wide as its in-flow items' hypothetical widths side by
+side, its gaps and its own padding and border, so a toolbar group whose buttons have a `min-width` and no `width` is as
+wide as those minima, and its automatic minimum keeps its items' min-content contributions side by side (the largest
+of them when it wraps): a group is never shrunk below its buttons. An absolutely positioned child is not a flex item
+([§4.1](https://drafts.csswg.org/css-flexbox/#abspos-items)): it takes no share and no gap, starts at the content
+box's main-start edge until its insets move it, and does not widen a content-sized row. The synthetic intrinsic size
+of anything else is still a row, not measured text, and a leaf's own padding is not added to it; margins, main-axis
+justification and ordering remain unmodeled. A row shares vertical space instead of stacking full-width controls, so
+a trailing button no longer owns its parent's centre. DOM rectangles, hit testing, offsets and resize measurements
 use the same boxes. Documents without these rows keep the existing ordinal hit-test path.
 
 Mouse input uses `PageLayout.ReadPoint` over the same `SizeQuery.Place` rectangles instead of
@@ -233,9 +250,9 @@ Native text editing brackets the atomic value/caret commit, not the completed `b
 listener dispatch. Reentrant reads during a native write stay fresh; listeners after the commit can
 reuse proven-unaffected measurements. Event order, trust and cancellation are unchanged.
 
-Only child snapshots, rendered flags and exact row counts cross query boundaries. Widths, stretched
-heights, sizes and placement remain query-owned: flex siblings and following-sibling positions are
-recomputed. Every new query has a fresh cascade, verification callback and budget/token; the retained
+Only child snapshots, rendered flags and exact row counts cross query boundaries, and a wrapping row's count only
+until the next invalidation. Widths, stretched heights, sizes, flex lines and placement remain query-owned: flex
+siblings and following-sibling positions are recomputed. Every new query has a fresh cascade, verification callback and budget/token; the retained
 data contains none of those. This is dependency-aware reuse of the flat model, not incremental CSS or
 pixel layout.
 
