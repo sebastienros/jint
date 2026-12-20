@@ -78,9 +78,25 @@ to it, and there is no inline flow to place it in.
 container, their other bases and gaps the viewport, and an automatic basis is one row; when they fit, the
 container is laid out as a single-line row, and when they do not, its items stack as in a block.
 
-**A grid item is as wide as the column tracks it spans.** The container's `grid-template-columns`, when every
-track is a length or `fr`, gives each track its used width, and an item spans `grid-column`'s tracks and the
-gaps between them from the first column. Items are not placed side by side: each keeps its row.
+**Grid items are placed in the column tracks auto-placement gives them.** A grid container whose
+`grid-template-columns` resolves to used widths (lengths, percentages, `fr`, `minmax(<length-percentage>, <flex>)`,
+an integer `repeat()`) places its in-flow items as [CSS Grid 2 §8](https://drafts.csswg.org/css-grid-2/#placement)
+does (`Layout/GridPlacement`): definite lines and spans from `grid-row`, `grid-column`, `grid-area` and the longhands,
+negative lines counted from the end of the explicit grid, then [§8.5](https://drafts.csswg.org/css-grid-2/#auto-placement-algo)'s
+sparse row auto-placement. An item is offset by the tracks and `column-gap`s before its area and is as wide as the
+tracks it spans and the gaps between them, so a main column auto-placed beside a sidebar spanning `1 / -1` is in the
+second track. A grid row shares vertical space as a flex row does: its items start at one y, it is as tall as its
+tallest single-row item, an item spanning rows that are together shorter grows the last of them, and the next row
+starts below. A stretching item (`normal`, `stretch`) is as tall as its area; `center` and `end` move it down
+inside it. An absolutely positioned child keeps rows of its own below the grid's, at the content box's left edge,
+until its insets move it. Not modelled: named lines and `grid-template-areas` (a named position is `auto`),
+implicit column tracks (a line or span past the explicit grid is clamped into it), dense packing (placed as
+sparse), `order`, `justify-*` (an item fills its area's width), row track sizes and `row-gap`, and a shorthand
+overriding a longhand declared before it. A grid whose tracks need content to size (`auto`, `auto-fill`, line
+names), or whose `grid-auto-flow` is a column, is laid out as a block: its items stack at its full width.
+Placement is style-only and query-owned; the container's row count is retained like any other and dropped with
+any change to it or a child. A document with a grid takes the rectangle hit test, and every question about a
+container's children reads its `display` once (`FlexRow.ArrangementOf`), so a document without one costs what it did.
 
 **Single-line horizontal flex rows partition their containing width.** `Layout/FlexRow` reads the shared native cascade's
 computed display, direction, basis, growth, shrinkage and cross-axis alignment. The synthetic intrinsic

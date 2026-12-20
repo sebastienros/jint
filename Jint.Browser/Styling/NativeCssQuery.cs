@@ -311,6 +311,8 @@ internal sealed partial class NativeCssQuery
         "top", "right", "bottom", "left", "inset-block-start", "inset-block-end", "inset-inline-start", "inset-inline-end", "transform", "pointer-events",
         "overflow-x", "overflow-y", "overflow-inline", "overflow-block",
         "grid-template-columns", "grid-column-start", "grid-column-end", "column-gap", "font-size", "writing-mode",
+        // Grid placement (Layout/GridPlacement): the shorthands are kept as authored, not expanded into the longhands.
+        "grid-template-rows", "grid-auto-flow", "grid-row-start", "grid-row-end", "grid-row", "grid-column", "grid-area",
         "aspect-ratio",
         "padding-left", "padding-right", "border-left-width", "border-right-width", "border-left-style", "border-right-style",
         "box-sizing",
