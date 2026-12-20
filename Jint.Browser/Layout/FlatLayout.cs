@@ -1707,10 +1707,10 @@ internal sealed class FlatLayout
                 return;
             }
 
-            foreach (var (point, (available, items)) in pending)
+            foreach (var (point, available, item, size) in pending)
             {
                 Step();
-                if (!ItemsUnchanged(point, available, items))
+                if (!ItemUnchanged(point, available, item, size))
                 {
                     Measurements.DropCoupledTo(point, checkpoint ?? NoCheckpoint, token);
                 }
@@ -1724,22 +1724,9 @@ internal sealed class FlatLayout
         // The container itself needs no check: a change to its style or an ancestor's invalidates its subtree, which
         // discards what is queued for it, and one reaching its width from above reaches the coupled rows through their
         // own couplings, which drop or check them on their own. So its inner width is the one its lines were laid out at.
-        private bool ItemsUnchanged(Element point, double available, List<(Element Item, FlexRow.Item Size)> items)
-        {
-            Func<Element, double> basis = item => ContentBasis(item, available, 0);
-            Func<Element, double> minimum = item => MinContent(item, available, 0);
-            foreach (var (item, size) in items)
-            {
-                Step();
-                if (!ReferenceEquals(item.ParentNode, point) || !HasBox(item) || IsOutOfFlow(item, cascade)
-                    || FlexRow.ItemOf(item, available, cascade, basis, minimum) != size)
-                {
-                    return false;
-                }
-            }
-
-            return true;
-        }
+        private bool ItemUnchanged(Element point, double available, Element item, FlexRow.Item size)
+            => ReferenceEquals(item.ParentNode, point) && HasBox(item) && !IsOutOfFlow(item, cascade)
+                && FlexRow.ItemOf(item, available, cascade, nested => ContentBasis(nested, available, 0), nested => MinContent(nested, available, 0)) == size;
 
         // The couplings a kept count comes back with, as they were: the styles of the row's ancestors, which decide them,
         // have not changed while it was kept. Only which of a flex row's items are rows themselves reads other elements'

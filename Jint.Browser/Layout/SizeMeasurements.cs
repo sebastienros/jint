@@ -44,9 +44,10 @@ internal sealed class SizeMeasurements
     /// <summary>
     /// The items such changes reached since the last query, per flex row, each with the size its lines were laid out
     /// from: the next query checks each item once (<c>SizeQuery.VerifyPendingCouplings</c>), and drops the counts
-    /// coupled through a flex row only when one of its items moved. A sidebar class no rule reads costs one item.
+    /// coupled through a flex row only when one of its items moved. A sidebar class no rule reads costs one item. One
+    /// list, kept and cleared, so queuing allocates nothing once it has grown.
     /// </summary>
-    internal Dictionary<Element, (double Available, List<(Element Item, FlexRow.Item Size)> Items)>? PendingCouplings;
+    internal List<(Element Point, double Available, Element Item, FlexRow.Item Size)>? PendingCouplings;
 
     /// <summary>Notes what the lines of flex row <paramref name="point"/>, which a noted wrapping row is coupled to, were laid out from.</summary>
     internal void NotePointItems(Element point, double available, Element[] items, FlexRow.Item[] sizes)
@@ -259,19 +260,13 @@ internal sealed class SizeMeasurements
             return false;
         }
 
-        PendingCouplings ??= new(ReferenceEqualityComparer.Instance);
-        if (!PendingCouplings.TryGetValue(point, out var pending))
+        var pending = PendingCouplings ??= [];
+        foreach (var queued in pending)
         {
-            pending = (known.Available, []);
-            PendingCouplings.Add(point, pending);
+            if (ReferenceEquals(queued.Point, point) && ReferenceEquals(queued.Item, item)) return true;
         }
 
-        foreach (var (queued, _) in pending.Items)
-        {
-            if (ReferenceEquals(queued, item)) return true;
-        }
-
-        pending.Items.Add((item, known.Sizes[index]));
+        pending.Add((point, known.Available, item, known.Sizes[index]));
         return true;
     }
 
@@ -321,7 +316,14 @@ internal sealed class SizeMeasurements
             WidthChecked?.Remove(element);
             _widthDependent?.Remove(element);
             _pointItems?.Remove(element);
-            PendingCouplings?.Remove(element);
+            if (PendingCouplings is { Count: > 0 } checks)
+            {
+                // A container whose own subtree changed has its rows' counts evicted already: nothing to check.
+                for (var i = checks.Count - 1; i >= 0; i--)
+                {
+                    if (ReferenceEquals(checks[i].Point, element)) checks.RemoveAt(i);
+                }
+            }
         }
         for (var ancestor = root.ParentNode as Element; ancestor is not null; ancestor = ancestor.ParentNode as Element)
         {
