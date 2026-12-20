@@ -10,19 +10,57 @@ namespace Jint.Browser.Layout;
 /// </summary>
 internal static class FlexRow
 {
-    internal static bool IsHorizontal(Element element, CssCascade.Traversal? cascade)
+    /// <summary>How a container arranges its children in the flat model.</summary>
+    internal enum Arrangement : byte
     {
-        if (cascade?.Of(element) is not { } visibility
-            || CssCascade.ValueOf(visibility, "display") is not ("flex" or "inline-flex"))
+        /// <summary>One below the other, each in its own rows: a block, or a wrapping row that does not fit one line.</summary>
+        Flow,
+
+        /// <summary>Side by side on one line, sharing the container's width (<see cref="IsHorizontal"/>).</summary>
+        Row,
+
+        /// <summary>A flex column, whose growing items share its height.</summary>
+        Column,
+
+        /// <summary>A grid container, whose items are placed in its tracks (<see cref="GridPlacement"/>).</summary>
+        Grid,
+    }
+
+    /// <summary>
+    /// How <paramref name="element"/> arranges its children, from one read of its <c>display</c>: every layout
+    /// question that has to tell a flex row, a flex column and a grid apart asks this, so a document without grids
+    /// reads no more than it did when only flex rows were told apart.
+    /// </summary>
+    internal static Arrangement ArrangementOf(Element element, CssCascade.Traversal? cascade)
+    {
+        if (cascade?.Of(element) is not { } style)
         {
-            return false;
+            return Arrangement.Flow;
         }
 
-        var style = cascade.LayoutOf(element);
-        return style is not null
-            && CssCascade.ValueOf(style, "flex-direction") is not ("column" or "column-reverse")
-            && (CssCascade.ValueOf(style, "flex-wrap") is not ("wrap" or "wrap-reverse") || FitsOnOneLine(element, style, cascade));
+        var display = CssCascade.ValueOf(style, "display");
+        if (display is "grid" or "inline-grid")
+        {
+            return Arrangement.Grid;
+        }
+
+        if (display is not ("flex" or "inline-flex"))
+        {
+            return Arrangement.Flow;
+        }
+
+        if (CssCascade.ValueOf(style, "flex-direction") is "column" or "column-reverse")
+        {
+            return Arrangement.Column;
+        }
+
+        return CssCascade.ValueOf(style, "flex-wrap") is not ("wrap" or "wrap-reverse") || FitsOnOneLine(element, style, cascade)
+            ? Arrangement.Row
+            : Arrangement.Flow;
     }
+
+    internal static bool IsHorizontal(Element element, CssCascade.Traversal? cascade)
+        => ArrangementOf(element, cascade) == Arrangement.Row;
 
     /// <summary>
     /// Whether a wrapping container's items fit on one line, which makes it the single-line row it is laid out as
@@ -66,6 +104,7 @@ internal static class FlexRow
     }
 
     /// <summary>Whether <paramref name="element"/> is a flex container laying its items out in a column.</summary>
+    // Not ArrangementOf: a row would go on to read its wrapping, and DefiniteRows asks this of every element.
     internal static bool IsColumn(Element element, CssCascade.Traversal? cascade)
         => cascade?.Of(element) is { } style
             && CssCascade.ValueOf(style, "display") is "flex" or "inline-flex"
@@ -85,6 +124,16 @@ internal static class FlexRow
 
     internal static string Alignment(Element child, Element parent, CssCascade.Traversal? cascade)
     {
+        var alignment = AuthoredAlignment(child, parent, cascade);
+        return alignment is null or "" or "normal" ? "stretch" : alignment;
+    }
+
+    /// <summary>
+    /// The child's <c>align-self</c>, or its parent's <c>align-items</c> when that is <c>auto</c>, before <c>normal</c>
+    /// is resolved: a grid resolves it differently for a box with an aspect ratio than a flex row does.
+    /// </summary>
+    internal static string? AuthoredAlignment(Element child, Element parent, CssCascade.Traversal? cascade)
+    {
         var style = cascade?.LayoutOf(child);
         var alignment = style is null ? null : CssCascade.ValueOf(style, "align-self");
         if (alignment is null or "" or "auto")
@@ -93,7 +142,7 @@ internal static class FlexRow
             alignment = style is null ? null : CssCascade.ValueOf(style, "align-items");
         }
 
-        return alignment is null or "" or "normal" ? "stretch" : alignment;
+        return alignment;
     }
 
     internal static double[] Widths(IReadOnlyList<Element> children, double available, CssCascade.Traversal? cascade, Action? step = null, CancellationToken cancellationToken = default)

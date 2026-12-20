@@ -34,6 +34,11 @@ namespace Jint.Browser.Layout;
 /// no text measurement, wrapping, gaps, margins, min/max sizing, main-axis justification, ordering or positioned layout.
 /// </para>
 /// <para>
+/// <b>Grid items are placed in their tracks.</b> <see cref="GridPlacement"/> gives each item of a grid whose column
+/// tracks resolve a cell, by CSS Grid 2's line placement and sparse row auto-placement; the item is offset and sized
+/// by the columns of its area, and a grid row shares vertical space as a flex row does.
+/// </para>
+/// <para>
 /// <b>PageLayout owns reuse and invalidation.</b> This factory still builds a fresh layout. The page may
 /// share its size query and cascade until a Browser-owned mutation, environment change or lifecycle boundary.
 /// Unclassified native writers and construction keep query-local measurements. No layout mutation observer
@@ -388,10 +393,10 @@ internal sealed class FlatLayout
             var invisible = IsUnhittable(element, visibility, cascade);
             _invisible.Add(invisible);
             // A positioned box can be narrower than its parent, which the row division cannot answer either.
-            // So can an invisible one, which the row division would hit, and a column whose height or growth
-            // gives a box more rows than its descendants.
-            hasFlexRows = hasFlexRows || invisible || FlexRow.IsHorizontal(element, cascade) || IsOutOfFlow(element, cascade)
-                || FlexRow.IsColumn(element, cascade) || HasAuthoredWidth(element, cascade) || HasAspectRatio(element, cascade);
+            // So can an invisible one, which the row division would hit, a column whose height or growth
+            // gives a box more rows than its descendants, and a grid, whose items sit side by side.
+            hasFlexRows = hasFlexRows || invisible || FlexRow.ArrangementOf(element, cascade) != FlexRow.Arrangement.Flow
+                || IsOutOfFlow(element, cascade) || HasAuthoredWidth(element, cascade) || HasAspectRatio(element, cascade);
 
             for (var child = element.LastChild; child is not null; child = child.PreviousSibling)
             {
@@ -455,6 +460,9 @@ internal sealed class FlatLayout
         private readonly List<(Element Element, bool Visited)> _rowPending = [];
         private readonly List<(Element Element, int Next, int Rows, int Limit, bool Horizontal)> _heightUpToPending = [];
         private Viewport? _viewport;
+
+        // Allocated by the first grid a query meets: a document without one pays nothing for it.
+        private Dictionary<Element, GridPlacement?>? _grids;
 
         private bool TryRows(Element element, out int rows)
         {
@@ -551,9 +559,16 @@ internal sealed class FlatLayout
             {
                 return false;
             }
-            if (element.ParentNode is Element parent && SizedByParent(element, parent))
+            if (element.ParentNode is Element parent)
             {
-                return false;
+                // A box sized by its parent, or a grid item stretched to its area, is taller than its own rows,
+                // which are all HeightUpTo counts.
+                var arrangement = FlexRow.ArrangementOf(parent, cascade);
+                if (SizedByParent(element, parent, arrangement)
+                    || arrangement == FlexRow.Arrangement.Grid && StretchedInGrid(element, parent) is not null)
+                {
+                    return false;
+                }
             }
             return RatioHeight(element) is null;
         }
@@ -607,7 +622,14 @@ internal sealed class FlatLayout
 
                     var parent = (element.ParentNode as Element)!;
                     var parentBox = _positions[parent];
-                    var horizontal = FlexRow.IsHorizontal(parent, cascade);
+                    var arrangement = FlexRow.ArrangementOf(parent, cascade);
+                    if (arrangement == FlexRow.Arrangement.Grid && GridOf(parent) is { } grid)
+                    {
+                        _positions[element] = PlaceInGrid(element, parent, parentBox, grid);
+                        continue;
+                    }
+
+                    var horizontal = arrangement == FlexRow.Arrangement.Row;
                     var reverse = horizontal && FlexRow.IsReversed(parent, cascade);
                     var (next, offset) = _childrenPlaced.TryGetValue(parent, out var placed)
                         ? placed : (0, horizontal ? (reverse ? ContentWidth(parent) : 0) : RowHeight);
@@ -991,7 +1013,8 @@ internal sealed class FlatLayout
 
                     var parent = (element.ParentNode as Element)!;
                     var width = ContentWidth(parent);
-                    if (FlexRow.IsHorizontal(parent, cascade))
+                    var arrangement = FlexRow.ArrangementOf(parent, cascade);
+                    if (arrangement == FlexRow.Arrangement.Row)
                     {
                         var children = Children(parent).Where(HasBox).ToArray();
                         var widths = FlexRow.Widths(children, width, cascade, child => ContentBasis(child, width, 0), Step, token);
@@ -1003,7 +1026,9 @@ internal sealed class FlatLayout
                     }
                     else
                     {
-                        _widths.Add(element, PositionedWidth(element, width) ?? GridItemWidth(element, parent, width) ?? BlockWidth(element, width) ?? width);
+                        _widths.Add(element, PositionedWidth(element, width)
+                            ?? (arrangement == FlexRow.Arrangement.Grid ? GridItemWidth(element, parent, width) : null)
+                            ?? BlockWidth(element, width) ?? width);
                     }
                 }
             }
@@ -1058,49 +1083,138 @@ internal sealed class FlatLayout
 
         /// <summary>
         /// The width of a grid item (https://drafts.csswg.org/css-grid-2/#layout-algorithm, for column tracks
-        /// it can size without content): the tracks it spans and the gaps between them, from the first column —
-        /// items are not placed side by side, each keeps its row, but a dashboard widget is as wide as its cells.
-        /// <see langword="null"/> outside a grid, or for a track list that needs content to size.
+        /// it can size without content): the tracks of the area placement gives it and the gaps between them — a
+        /// dashboard widget is as wide as its cells, and a main column beside a sidebar as wide as its track.
+        /// <see langword="null"/> for a child that is not a placed item: out of flow, or in a grid laid out as a block.
         /// </summary>
         private double? GridItemWidth(Element element, Element parent, double available)
+            => GridOf(parent) is { } grid && grid.IndexOf(element) is >= 0 and var index
+                ? grid.ColumnExtent(grid.Areas[index], available).Width
+                : null;
+
+        /// <summary>
+        /// Where the items of grid container <paramref name="container"/> go (<see cref="GridPlacement"/>), once per
+        /// query, or <see langword="null"/> for a grid laid out as a block: one whose column tracks need content to
+        /// size (<c>auto</c>, an <c>auto-fill</c> repeat, line names), or whose <c>grid-auto-flow</c> is a column.
+        /// Style-only: it needs no width and no rows, so a width query and a row count can both ask for it.
+        /// </summary>
+        private GridPlacement? GridOf(Element container)
         {
-            if (cascade?.LayoutOf(parent) is not { } container
-                || !Dom.Views.ResolvedValueText.IsGridContainer(container)
-                || cascade.LayoutOf(element) is not { } style)
+            _grids ??= new(ReferenceEqualityComparer.Instance);
+            if (!_grids.TryGetValue(container, out var grid))
+            {
+                grid = CreateGrid(container);
+                _grids.Add(container, grid);
+            }
+
+            return grid;
+        }
+
+        private GridPlacement? CreateGrid(Element container)
+        {
+            if (cascade?.LayoutOf(container) is not { } style
+                || CssCascade.ValueOf(style, "grid-auto-flow") is { } flow && flow.Contains("column", StringComparison.Ordinal))
             {
                 return null;
             }
 
-            // Absolute lengths, as getComputedStyle reads them: a gap of 1rem is 16px.
+            // Absolute lengths, as getComputedStyle reads them: a gap of 1rem is 16px. The width only sizes the tracks,
+            // never whether there are any, so counting them needs none.
             var viewport = ViewportOf();
-            var columns = Dom.Views.ResolvedLengths.Resolve("grid-template-columns", container.GetNormalizedProperty("grid-template-columns"), container, viewport);
-            var columnGap = Dom.Views.ResolvedLengths.Resolve("column-gap", container.GetNormalizedProperty("column-gap"), container, viewport);
-            if (Dom.Views.ResolvedValueText.ColumnTracks(columns, available, columnGap, out var gap) is not { } tracks)
+            var columns = ResolvedLengths.Resolve("grid-template-columns", style.GetNormalizedProperty("grid-template-columns"), style, viewport);
+            var columnGap = ResolvedLengths.Resolve("column-gap", style.GetNormalizedProperty("column-gap"), style, viewport);
+            if (ResolvedValueText.ColumnTracks(columns, 0, columnGap, out _) is not { Length: > 0 } tracks)
             {
                 return null;
             }
 
-            // A shorthand with a var() in it leaves its longhands pending; the shorthand has the substituted value.
-            var span = Math.Max(Span(CssCascade.ValueOf(style, "grid-column-start")), Span(CssCascade.ValueOf(style, "grid-column-end")));
-            if (span == 1 && CssCascade.ValueOf(style, "grid-column") is { } shorthand)
+            var items = new List<Element>();
+            var outOfFlow = new List<Element>();
+            foreach (var child in Children(container))
             {
-                span = Span(shorthand.Split('/')[0].Trim());
+                Step();
+                if (HasBox(child))
+                {
+                    (IsOutOfFlow(child, cascade) ? outOfFlow : items).Add(child);
+                }
             }
 
-            span = Math.Min(span, tracks.Length);
-            var width = gap * (span - 1);
-            for (var i = 0; i < span; i++)
+            var lines = new ItemLines[items.Count];
+            for (var i = 0; i < lines.Length; i++)
             {
-                width += tracks[i];
+                Step();
+                lines[i] = GridPlacement.LinesOf(cascade.LayoutOf(items[i]));
             }
 
-            return Math.Min(width, available);
+            return GridPlacement.Place([.. items], lines, [.. outOfFlow], tracks.Length,
+                GridPlacement.TrackCount(CssCascade.ValueOf(style, "grid-template-rows")), columns, columnGap,
+                CssCascade.ValueOf(style, "direction") == "rtl", Step);
+        }
 
-            // "span 2" spans two tracks; a line number or auto spans one.
-            static int Span(string? value)
-                => value is not null && value.StartsWith("span ", StringComparison.Ordinal)
-                    && int.TryParse(value.AsSpan(5).Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var count)
-                    && count > 0 ? count : 1;
+        // The flat rows a placed grid's content takes, sizing its rows from its items' rows when this query has not.
+        private int GridContentRows(GridPlacement grid)
+        {
+            if (!grid.HasRows)
+            {
+                grid.SizeRows(child => TryRows(child, out var rows) ? rows : CountRows(child), Step);
+            }
+
+            return grid.ContentRows;
+        }
+
+        /// <summary>
+        /// Where a child of grid container <paramref name="parent"/> starts: an item at its area's first column and
+        /// first row, lower in the area when it aligns to the centre or the end rather than stretching; an
+        /// out-of-flow child at the content box's left edge, below the grid's rows, keeping rows of its own as it
+        /// would in a block until its insets move it.
+        /// </summary>
+        private FlatBox PlaceInGrid(Element element, Element parent, FlatBox parentBox, GridPlacement grid)
+        {
+            GridContentRows(grid);
+            var contentX = parentBox.X + InsetOf(parent).Left;
+            var top = parentBox.Y + RowHeight;
+            var index = grid.IndexOf(element);
+            if (index < 0)
+            {
+                return new FlatBox(PlacedX(element, contentX), PlacedY(element, parentBox, top + (grid.OutOfFlowStart(element) * RowHeight)), 0, 0);
+            }
+
+            var area = grid.Areas[index];
+            var (offset, _) = grid.ColumnExtent(area, ContentWidth(parent));
+            var cross = 0d;
+            var alignment = FlexRow.Alignment(element, parent, cascade);
+            if (alignment is "center" or "end" or "flex-end" or "self-end")
+            {
+                var space = (grid.AreaRows(area) * RowHeight) - HeightOf(element);
+                cross = alignment == "center" ? space / 2 : space;
+            }
+
+            return new FlatBox(PlacedX(element, contentX + offset),
+                PlacedY(element, parentBox, top + (grid.RowStart(area.Row) * RowHeight) + cross), 0, 0);
+        }
+
+        /// <summary>
+        /// The height of a grid item that stretches (https://drafts.csswg.org/css-align-3/#valdef-align-self-normal,
+        /// <c>normal</c> behaving as <c>stretch</c>): its area's rows, so a sidebar spanning both rows of a shell is
+        /// as tall as the two together and the main column beside it as tall as the first. <see langword="null"/> for
+        /// one that aligns elsewhere and keeps its own rows, for one with a preferred aspect ratio whose alignment is
+        /// <c>normal</c>, which then behaves as <c>start</c> and keeps its ratio, and for a child that is not a placed item.
+        /// </summary>
+        private double? StretchedInGrid(Element element, Element parent)
+        {
+            if (GridOf(parent) is not { } grid || grid.IndexOf(element) is not (>= 0 and var index))
+            {
+                return null;
+            }
+
+            var alignment = FlexRow.AuthoredAlignment(element, parent, cascade);
+            if (alignment is null or "" or "normal" ? RatioHeight(element) is not null : alignment != "stretch")
+            {
+                return null;
+            }
+
+            GridContentRows(grid);
+            return grid.AreaRows(grid.Areas[index]) * RowHeight;
         }
 
         /// <summary>
@@ -1265,14 +1379,17 @@ internal sealed class FlatLayout
                 while (!_heights.ContainsKey(element))
                 {
                     Step();
-                    if ((element.ParentNode as Element) is not { } parent || !SizedByParent(element, parent))
+                    var parent = element.ParentNode as Element;
+                    var arrangement = parent is null ? FlexRow.Arrangement.Flow : FlexRow.ArrangementOf(parent, cascade);
+                    if (parent is null || !SizedByParent(element, parent, arrangement))
                     {
                         var rows = CountRows(element);
                         // An aspect ratio's height is reported as it is, not rounded up to the rows it takes, unless
                         // the content is taller (CSS Sizing 4's automatic minimum).
-                        _heights.Add(element, RatioHeight(element) is { } ratio
-                            ? Math.Max(ratio, ContentRows(element) * RowHeight)
-                            : rows * RowHeight);
+                        _heights.Add(element, (arrangement == FlexRow.Arrangement.Grid ? StretchedInGrid(element, parent!) : null)
+                            ?? (RatioHeight(element) is { } ratio
+                                ? Math.Max(ratio, ContentRows(element) * RowHeight)
+                                : rows * RowHeight));
                         break;
                     }
 
@@ -1299,11 +1416,15 @@ internal sealed class FlatLayout
             return _heights[target];
         }
 
-        // A horizontal flex row stretches its items to its height; a column grows the items that flex-grow.
-        private bool SizedByParent(Element element, Element parent)
-            => FlexRow.IsHorizontal(parent, cascade)
-                ? FlexRow.Alignment(element, parent, cascade) == "stretch"
-                : FlexRow.IsColumn(parent, cascade) && FlexRow.Grow(element, cascade) > 0;
+        // A horizontal flex row stretches its items to its height; a column grows the items that flex-grow. A grid
+        // stretches its items to their areas, which its rows size, not its own height (StretchedInGrid).
+        private bool SizedByParent(Element element, Element parent, FlexRow.Arrangement arrangement)
+            => arrangement switch
+            {
+                FlexRow.Arrangement.Row => FlexRow.Alignment(element, parent, cascade) == "stretch",
+                FlexRow.Arrangement.Column => FlexRow.Grow(element, cascade) > 0,
+                _ => false,
+            };
 
         /// <summary>
         /// https://drafts.csswg.org/css-flexbox/#resolve-flexible-lengths, along a column: the height of a
@@ -1385,8 +1506,14 @@ internal sealed class FlatLayout
         // children's, side by side in a horizontal flex row. CountRows has counted the children already.
         private int ContentRows(Element element)
         {
+            var arrangement = FlexRow.ArrangementOf(element, cascade);
+            if (arrangement == FlexRow.Arrangement.Grid && GridOf(element) is { } grid)
+            {
+                return GridContentRows(grid) + 1;
+            }
+
             var rows = 0;
-            var horizontal = FlexRow.IsHorizontal(element, cascade);
+            var horizontal = arrangement == FlexRow.Arrangement.Row;
             foreach (var child in Children(element))
             {
                 Step();
@@ -1429,7 +1556,16 @@ internal sealed class FlatLayout
                     }
                     else
                     {
-                        pending.Add((element, 0, 1, bound, FlexRow.IsHorizontal(element, cascade)));
+                        var arrangement = FlexRow.ArrangementOf(element, cascade);
+                        if (arrangement == FlexRow.Arrangement.Grid && GridOf(element) is not null)
+                        {
+                            // A grid's rows come from where its items are placed, not from a prefix of its children.
+                            result = Math.Min(CountRows(element), bound);
+                        }
+                        else
+                        {
+                            pending.Add((element, 0, 1, bound, arrangement == FlexRow.Arrangement.Row));
+                        }
                     }
 
                     while (pending.Count > start)
@@ -1519,11 +1655,19 @@ internal sealed class FlatLayout
                     else
                     {
                         var rows = 0;
-                        var horizontal = FlexRow.IsHorizontal(element, cascade);
-                        foreach (var child in Children(element))
+                        var arrangement = FlexRow.ArrangementOf(element, cascade);
+                        if (arrangement == FlexRow.Arrangement.Grid && GridOf(element) is { } grid)
                         {
-                            Step();
-                            rows = horizontal ? Math.Max(rows, _rows[child]) : rows + _rows[child];
+                            rows = GridContentRows(grid);
+                        }
+                        else
+                        {
+                            var horizontal = arrangement == FlexRow.Arrangement.Row;
+                            foreach (var child in Children(element))
+                            {
+                                Step();
+                                rows = horizontal ? Math.Max(rows, _rows[child]) : rows + _rows[child];
+                            }
                         }
 
                         _rows.Add(element, Math.Max(rows + 1, DefiniteRows(element)));
