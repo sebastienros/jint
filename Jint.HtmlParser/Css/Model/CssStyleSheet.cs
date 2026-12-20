@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Jint.HtmlParser.Css.Serialization;
 using Jint.HtmlParser.Css.Conditions;
 using Jint.HtmlParser.Css.Media;
@@ -177,19 +178,70 @@ internal sealed class CssStyleSheet
     }
 
     // Imported sheets inherit the root sheet's tree scope, despite having no owner node themselves.
+    // The cascade asks for every rule it tries, so a sheet with an owner node or without an import owner (the shared
+    // user-agent sheet) ends the walk at once, and a short import chain is walked without allocating. Whichever way
+    // it ends, the walk charges one unit per distinct sheet between a cancellation check on entry and one on exit.
     internal Node? EffectiveOwnerNode(CssValueWork work)
     {
         work.CheckCancellation();
-        var seen = new HashSet<CssStyleSheet>(ReferenceEqualityComparer.Instance);
-        CssStyleSheet? sheet = this;
-        while (sheet is not null && seen.Add(sheet))
+        work.Charge(1);
+        var attachment = Attachment;
+        if (attachment.OwnerNode is { } owner) { work.CheckCancellation(); return owner; }
+        if (attachment.ImportOwner?.ParentStyleSheet is { } importer) return ImportChainOwnerNode(importer, work);
+        work.CheckCancellation();
+        return null;
+    }
+
+    // The walk ends at the first sheet it has already visited. Publication rejects an import cycle, but Replace moves
+    // a published import into another sheet and can close one. The first ImportChain.Length sheets are remembered
+    // inline; a longer chain goes on under a set holding them, from the sheet not yet charged.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private Node? ImportChainOwnerNode(CssStyleSheet importer, CssValueWork work)
+    {
+        var visited = new ImportChain();
+        visited[0] = this;
+        var count = 1;
+        CssStyleSheet? sheet = importer;
+        while (sheet is not null && !ImportChain.Contains(visited[..count], sheet))
         {
+            if (count == ImportChain.Length) return LongImportChainOwnerNode(sheet, visited, work);
+            visited[count++] = sheet;
             work.Charge(1);
-            if (sheet.Attachment.OwnerNode is { } owner) { work.CheckCancellation(); return owner; }
-            sheet = sheet.Attachment.ImportOwner?.ParentStyleSheet;
+            var attachment = sheet.Attachment;
+            if (attachment.OwnerNode is { } owner) { work.CheckCancellation(); return owner; }
+            sheet = attachment.ImportOwner?.ParentStyleSheet;
         }
         work.CheckCancellation();
         return null;
+    }
+
+    private static Node? LongImportChainOwnerNode(CssStyleSheet? sheet, ReadOnlySpan<CssStyleSheet?> visited, CssValueWork work)
+    {
+        var seen = new HashSet<CssStyleSheet>(ReferenceEqualityComparer.Instance);
+        foreach (var earlier in visited) seen.Add(earlier!);
+        while (sheet is not null && seen.Add(sheet))
+        {
+            work.Charge(1);
+            var attachment = sheet.Attachment;
+            if (attachment.OwnerNode is { } owner) { work.CheckCancellation(); return owner; }
+            sheet = attachment.ImportOwner?.ParentStyleSheet;
+        }
+        work.CheckCancellation();
+        return null;
+    }
+
+    [InlineArray(Length)]
+    private struct ImportChain
+    {
+        internal const int Length = 16;
+        private CssStyleSheet? _sheet;
+
+        internal static bool Contains(ReadOnlySpan<CssStyleSheet?> sheets, CssStyleSheet sheet)
+        {
+            foreach (var visited in sheets)
+                if (ReferenceEquals(visited, sheet)) return true;
+            return false;
+        }
     }
 
     internal CssStyleRule[] ApplicableStyleRules(CssMediaEnvironment environment, CssValueWork work)
