@@ -1,0 +1,325 @@
+using Jint.Browser;
+using Jint.Browser.Runtime;
+
+namespace Jint.Tests.Browser.Layout;
+
+/// <summary>
+/// Flex rows laid out from their items' used widths (#4910): a content-sized row is as wide as its items'
+/// hypothetical sizes and the gaps between them (https://drafts.csswg.org/css-flexbox/#intrinsic-main-sizes), a
+/// wrapping row collects its items into lines (https://drafts.csswg.org/css-flexbox/#algo-line-break) and resolves
+/// each line's flexible lengths on its own (https://drafts.csswg.org/css-flexbox/#resolve-flexible-lengths), and a
+/// row's <c>column-gap</c> separates its items (https://drafts.csswg.org/css-align-3/#gaps). Horizontal expectations
+/// are what a browser answers for the same markup; vertically the flat model's rows stand in for line boxes, so only
+/// which items share a line is compared.
+/// </summary>
+public sealed class FlexLineLayoutTests
+{
+    private static readonly Viewport Small = new(800, 600);
+
+    // What makes a page comparable with a browser: no body margin, and buttons as wide as the flat model's row.
+    private const string Reset = "<style>body { margin: 0 } button { border: 0; padding: 0; margin: 0; width: 16px }</style>";
+
+    // The issue's first page: a toolbar group whose buttons and value have a min-width and no width.
+    private const string ToolbarWithMinimums = """
+        <style>
+          body { margin: 0; } button { border: 0; padding: 0; margin: 0; }
+          .tb { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px; box-sizing: border-box; width: 600px; }
+          .grp { display: flex; }
+          .mw { min-width: 22px; }
+          .mv { display: inline-block; min-width: 56px; }
+          .spacer { flex: 1; }
+        </style>
+        <div class="tb" id="tb">
+          <div class="grp" id="g"><button class="mw" id="c">-</button><span class="mv" id="v">depth 2</span><button class="mw" id="d">+</button></div>
+          <div class="spacer" id="sp"></div>
+        </div>
+        """;
+
+    // The issue's second page: three groups of two 16px buttons in a 100px wrapping row, 84px of line.
+    private const string GroupsThatDoNotFit = """
+        <style>
+          body { margin: 0; } button { border: 0; padding: 0; margin: 0; width: 16px; }
+          .row { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px; box-sizing: border-box; width: 100px; }
+          .grp { display: flex; }
+        </style>
+        <div class="row" id="row">
+          <div class="grp" id="g1"><button id="a1">a</button><button id="b1">b</button></div>
+          <div class="grp" id="g2"><button id="a2">a</button><button id="b2">b</button></div>
+          <div class="grp" id="g3"><button id="a3">a</button><button id="b3">b</button></div>
+        </div>
+        """;
+
+    /// <summary>
+    /// §9.9.1: the group's automatic width is its items' hypothetical widths side by side — 22 + 56 + 22, the width
+    /// each one's <c>min-width</c> gives it — so the spacer starts after it and the toolbar's 8px gap.
+    /// </summary>
+    [Test]
+    public async Task AContentSizedRowCountsItsItemsMinimumWidths()
+    {
+        await using var browser = NewBrowser();
+        var page = await PageWithAsync(browser, ToolbarWithMinimums);
+        (await Boxes(page, "c", "v", "d", "g", "sp")).Should().Be("c:8,22 v:30,56 d:86,22 g:8,100 sp:116,476");
+        (await ClicksAtCentres(page, "c", "v", "d")).Should().Be("c,v,d");
+        (await HitsAtCentres(page, "c", "v", "d")).Should().Be("c,v,d");
+        page.Errors.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// §9.3: 32 + 8 + 32 fits the 84px line and a third group does not, so it starts a second line, at the content
+    /// box's left edge below the first; no group is shrunk below the two buttons it holds.
+    /// </summary>
+    [Test]
+    public async Task AWrappingRowThatDoesNotFitCollectsItsItemsIntoLines()
+    {
+        await using var browser = NewBrowser();
+        var page = await PageWithAsync(browser, GroupsThatDoNotFit);
+        (await Boxes(page, "g1", "g2", "g3")).Should().Be("g1:8,32 g2:48,32 g3:8,32");
+        (await Boxes(page, "a1", "b1", "a2", "b2", "a3", "b3")).Should().Be("a1:8,16 b1:24,16 a2:48,16 b2:64,16 a3:8,16 b3:24,16");
+        (await Lines(page, "g1", "g2", "g3")).Should().Be("g1 g2|g3");
+        (await page.EvaluateAsync<bool>(
+            "document.getElementById('g3').getBoundingClientRect().top >= document.getElementById('g1').getBoundingClientRect().bottom"))
+            .Should().BeTrue("the second line starts below the first");
+        (await page.EvaluateAsync<bool>(
+            "(() => { const row = document.getElementById('row').getBoundingClientRect(), g3 = document.getElementById('g3').getBoundingClientRect(); return g3.bottom <= row.bottom; })()"))
+            .Should().BeTrue("the row is as tall as its lines");
+        (await ClicksAtCentres(page, "a1", "b1", "a2", "b2", "a3", "b3")).Should().Be("a1,b1,a2,b2,a3,b3");
+        (await HitsAtCentres(page, "a1", "b1", "a2", "b2", "a3", "b3")).Should().Be("a1,b1,a2,b2,a3,b3");
+        page.Errors.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// CSS Box Alignment §8: a single-line row's <c>column-gap</c> is the space between adjacent items, taken from the
+    /// free space before it is shared; <c>row-gap</c> separates lines, not items.
+    /// </summary>
+    [TestCase("gap: 8px", "row", "a:0,16 b:24,16 c:48,16")]
+    [TestCase("column-gap: 1rem", "row", "a:0,16 b:32,16 c:64,16")]
+    [TestCase("gap: 4px 2%", "row", "a:0,16 b:32,16 c:64,16")]
+    [TestCase("row-gap: 8px", "row", "a:0,16 b:16,16 c:32,16")]
+    [TestCase("gap: 8px", "row-reverse", "a:784,16 b:760,16 c:736,16")]
+    public async Task ARowsGapSeparatesItsItems(string gap, string direction, string expected)
+    {
+        await using var browser = NewBrowser();
+        var page = await PageWithAsync(
+            browser,
+            Reset + $"<div style='display:flex;flex-direction:{direction};{gap}'><button id='a'>a</button><button id='b'>b</button><button id='c'>c</button></div>");
+        (await Boxes(page, "a", "b", "c")).Should().Be(expected);
+        (await HitsAtCentres(page, "a", "b", "c")).Should().Be("a,b,c");
+        page.Errors.Should().BeEmpty();
+    }
+
+    [Test]
+    public async Task AGapIsTakenFromTheSpaceAGrowingItemShares()
+    {
+        await using var browser = NewBrowser();
+        var page = await PageWithAsync(
+            browser,
+            Reset + "<div style='display:flex;gap:8px'><button id='a'>a</button><div id='grow' style='flex:1'></div><button id='b'>b</button></div>");
+        (await Boxes(page, "a", "grow", "b")).Should().Be("a:0,16 grow:24,752 b:784,16");
+        (await ClicksAtCentres(page, "a", "b")).Should().Be("a,b");
+        page.Errors.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// §9.3 and §9.4: lines stack from the cross-start edge, which <c>wrap-reverse</c> puts at the bottom; items in
+    /// a line go from the main-start edge, which <c>row-reverse</c> puts at the right; a stretched item is as tall as
+    /// its line, and a centred one is centred in it, not in the container.
+    /// </summary>
+    [TestCase("wrap", "row", "stretch", "a:0,60 b:60,30 c:0,50 / a b|c / b:16,48 c:64,16")]
+    [TestCase("wrap", "row", "center", "a:0,60 b:60,30 c:0,50 / a b|c / b:32,16 c:64,16")]
+    [TestCase("wrap", "row", "flex-end", "a:0,60 b:60,30 c:0,50 / a b|c / b:48,16 c:64,16")]
+    [TestCase("wrap-reverse", "row", "stretch", "a:0,60 b:60,30 c:0,50 / c|a b / b:32,48 c:16,16")]
+    [TestCase("wrap-reverse", "row", "flex-start", "a:0,60 b:60,30 c:0,50 / c|a b / b:64,16 c:16,16")]
+    [TestCase("wrap", "row-reverse", "stretch", "a:40,60 b:10,30 c:50,50 / a b|c / b:16,48 c:64,16")]
+    public async Task LinesStackAndAlignTheirItemsOnTheirOwn(string wrap, string direction, string alignment, string expected)
+    {
+        await using var browser = NewBrowser();
+        var page = await PageWithAsync(browser, $$"""
+            <style>body { margin: 0 } #row > * { box-sizing: border-box }</style>
+            <div id="row" style="display:flex;flex-wrap:{{wrap}};flex-direction:{{direction}};align-items:{{alignment}};width:100px">
+              <div id="a" style="width:60px"><i>1</i><i>2</i></div>
+              <div id="b" style="width:30px">b</div>
+              <div id="c" style="width:50px">c</div>
+            </div>
+            """);
+        var vertical = await page.EvaluateAsync<string>(
+            "['b','c'].map(id => { const r = document.getElementById(id).getBoundingClientRect(), row = document.getElementById('row').getBoundingClientRect(); return id + ':' + (r.y - row.y) + ',' + r.height; }).join(' ')");
+        ((await Boxes(page, "a", "b", "c")) + " / " + (await Lines(page, "a", "b", "c")) + " / " + vertical).Should().Be(expected);
+        (await page.EvaluateAsync<double>("document.getElementById('row').getBoundingClientRect().height")).Should().Be(80);
+        (await HitsAtCentres(page, "b", "c")).Should().Be("b,c");
+        page.Errors.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// §4.1: an absolutely positioned child of a flex container does not take part in flex layout, so it takes no
+    /// share of the line and no gap; it starts at the static position it would have as the sole item.
+    /// </summary>
+    [Test]
+    public async Task AnAbsolutelyPositionedChildTakesNoPlaceInTheRow()
+    {
+        await using var browser = NewBrowser();
+        var page = await PageWithAsync(browser, Reset + """
+            <div id="row" style="display:flex;position:relative;gap:8px">
+              <button id="a">a</button>
+              <ul id="menu" style="position:absolute;margin:0;padding:0;min-width:160px"><li>item</li></ul>
+              <button id="b">b</button>
+            </div>
+            """);
+        (await Boxes(page, "a", "menu", "b")).Should().Be("a:0,16 menu:0,160 b:24,16");
+        page.Errors.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// A wrapping toolbar placed in a grid's 100px track (#4912) wraps in that track's width, and the item beside it
+    /// starts after the track and the column gap.
+    /// </summary>
+    [Test]
+    public async Task AWrappingRowInAGridTrackWrapsInTheTracksWidth()
+    {
+        await using var browser = NewBrowser();
+        var page = await PageWithAsync(browser, """
+            <style>
+              body { margin: 0 } button { border: 0; padding: 0; margin: 0; width: 16px }
+              .grid { display: grid; grid-template-columns: 100px 1fr; column-gap: 10px }
+              .tb { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px; box-sizing: border-box }
+              .grp { display: flex }
+            </style>
+            <div class="grid">
+              <div class="tb" id="tb">
+                <div class="grp" id="g1"><button id="a1">a</button><button id="b1">b</button></div>
+                <div class="grp" id="g2"><button id="a2">a</button><button id="b2">b</button></div>
+                <div class="grp" id="g3"><button id="a3">a</button><button id="b3">b</button></div>
+              </div>
+              <div id="main"><button id="m">m</button></div>
+            </div>
+            """);
+        (await Boxes(page, "tb", "g1", "g2", "g3", "main")).Should().Be("tb:0,100 g1:8,32 g2:48,32 g3:8,32 main:110,690");
+        (await Lines(page, "g1", "g2", "g3")).Should().Be("g1 g2|g3");
+        (await page.EvaluateAsync<bool>(
+            "document.getElementById('main').getBoundingClientRect().top === document.getElementById('tb').getBoundingClientRect().top"))
+            .Should().BeTrue("the toolbar and the main column share the grid row");
+        (await ClicksAtCentres(page, "a1", "b2", "b3", "m")).Should().Be("a1,b2,b3,m");
+        page.Errors.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// A wrapping row's line count depends on its width, which a change outside its subtree can move: a sibling's
+    /// basis, a sibling hidden, an item that grows. Retained measurements must not keep the old count, so the point
+    /// query and every box agree with a layout made from nothing after each change.
+    /// </summary>
+    [TestCase("void 0", 48)]
+    [TestCase("document.getElementById('side').style.flexBasis = '300px'", 80)]
+    [TestCase("document.getElementById('side').classList.add('wide')", 80)]
+    [TestCase("document.getElementById('side').hidden = true", 48)]
+    [TestCase("document.getElementById('outer').style.width = '200px'", 80)]
+    [TestCase("document.getElementById('a1').style.width = '250px'", 80)]
+    [TestCase("document.getElementById('g3').remove()", 48)]
+    public async Task RetainedRowsFollowAWrappingRowsWidth(string change, double height)
+    {
+        await using var browser = new global::Jint.Browser.Browser(new BrowserOptions { Viewport = new(400, 300) });
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("""
+            <style>
+              body { margin: 0 } button { border: 0; padding: 0; margin: 0; width: 16px }
+              #outer { display: flex; width: 400px }
+              #side { flex: 0 0 100px } #side.wide { flex-basis: 300px }
+              #wrap { flex: 1 1 0%; display: flex; flex-wrap: wrap; gap: 8px }
+              .grp { display: flex }
+            </style>
+            <div id="outer">
+              <div id="side">side</div>
+              <div id="wrap">
+                <div class="grp" id="g1"><button id="a1">a</button><button id="b1">b</button></div>
+                <div class="grp" id="g2"><button id="a2">a</button><button id="b2">b</button></div>
+                <div class="grp" id="g3"><button id="a3">a</button><button id="b3">b</button></div>
+              </div>
+            </div>
+            <button id="after">after</button>
+            """);
+        // Measure first, so that the rows of the wrapping row are retained when the change arrives.
+        await page.EvaluateAsync("document.getElementById('after').getBoundingClientRect()");
+        await page.EvaluateAsync(change);
+        (await page.EvaluateAsync<double>("document.getElementById('wrap').getBoundingClientRect().height")).Should().Be(height);
+        await PointHitTestTests.Compare(page);
+        (await page.ClickAsync("#after")).Should().BeTrue();
+        page.Errors.Should().BeEmpty();
+    }
+
+    [Test]
+    public async Task DomAndSizeQueriesAgreeOnEveryBoxOfAWrappedRow()
+    {
+        await using var browser = NewBrowser();
+        var page = await PageWithAsync(browser, GroupsThatDoNotFit + ToolbarWithMinimums);
+        await page.RunOnLoopAsync(engine =>
+        {
+            var runtime = PageRuntime.Find(engine)!;
+            var layout = runtime.Layout.Current();
+            var sizes = runtime.Layout.MeasureSizes();
+            foreach (var id in new[] { "row", "g1", "g2", "g3", "a1", "b1", "a2", "b2", "a3", "b3", "tb", "g", "c", "v", "d", "sp" })
+            {
+                var target = global::Jint.Browser.Dom.DomDocumentReads.ById(runtime.Dom, runtime.Document!, id)!;
+                var expected = layout.ClientBoxOf(target) ?? global::Jint.Browser.Layout.FlatBox.Empty;
+                var measured = sizes.Measure(target);
+                measured.Width.Should().Be(expected.Width, id + " width");
+                measured.Height.Should().Be(expected.Height, id + " height");
+            }
+
+            return true;
+        });
+        await PointHitTestTests.Compare(page);
+        page.Errors.Should().BeEmpty();
+    }
+
+    private static global::Jint.Browser.Browser NewBrowser() => new(new BrowserOptions { Viewport = Small });
+
+    private static async Task<Page> PageWithAsync(global::Jint.Browser.Browser browser, string markup)
+    {
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync(markup);
+        return page;
+    }
+
+    // "id:x,width" for each element, as getBoundingClientRect answers them.
+    private static async Task<string> Boxes(Page page, params string[] ids)
+        => await page.EvaluateAsync<string>(
+            $"[{string.Join(",", ids.Select(id => $"'{id}'"))}].map(id => {{ const r = document.getElementById(id).getBoundingClientRect(); const round = v => Math.round(v * 100) / 100; return id + ':' + round(r.x) + ',' + round(r.width); }}).join(' ')") ?? "";
+
+    // The lines the elements are in, from the top: an element starts a new line when it is below every element of
+    // the one before, so items aligned differently inside one line still share it.
+    private static async Task<string> Lines(Page page, params string[] ids)
+        => await page.EvaluateAsync<string>(
+            $$"""
+            (() => {
+              const boxes = [{{string.Join(",", ids.Select(id => $"'{id}'"))}}].map((id, order) => {
+                const r = document.getElementById(id).getBoundingClientRect();
+                return { id, order, top: r.top, bottom: r.bottom };
+              }).sort((a, b) => a.top - b.top || a.order - b.order);
+              const lines = [];
+              let bottom = -Infinity;
+              for (const box of boxes) {
+                if (box.top >= bottom) { lines.push([]); bottom = box.bottom; }
+                else bottom = Math.max(bottom, box.bottom);
+                lines[lines.length - 1].push(box);
+              }
+              return lines.map(line => line.sort((a, b) => a.order - b.order).map(box => box.id).join(' ')).join('|');
+            })()
+            """) ?? "";
+
+    // Through the page's input path: the pointer moves to each element's centre, presses and releases there.
+    private static async Task<string> ClicksAtCentres(Page page, params string[] ids)
+    {
+        await page.EvaluateAsync("window.clicked = []; document.addEventListener('click', e => clicked.push(e.target.id), true)");
+        foreach (var id in ids)
+        {
+            var box = (await page.BoundingBoxAsync("#" + id))!.Value;
+            await page.MouseMoveAsync(box.X + (box.Width / 2), box.Y + (box.Height / 2));
+            await page.MouseDownAsync();
+            await page.MouseUpAsync();
+        }
+
+        return await page.EvaluateAsync<string>("clicked.join(',')") ?? "";
+    }
+
+    private static async Task<string> HitsAtCentres(Page page, params string[] ids)
+        => await page.EvaluateAsync<string>(
+            $"[{string.Join(",", ids.Select(id => $"'{id}'"))}].map(id => {{ const r = document.getElementById(id).getBoundingClientRect(); const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return hit && hit.id; }}).join(',')") ?? "";
+}
