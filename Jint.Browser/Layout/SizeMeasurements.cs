@@ -15,16 +15,21 @@ internal sealed class SizeMeasurements
     // Allocated by the first one: a document without wrapping rows pays nothing for it.
     private Dictionary<Element, (double Width, WidthCoupling[] Couplings)>? _widthDependent;
 
-    // The counts an invalidation took from those rows without touching their own subtree, kept with that width: a query
-    // takes one back when the width has not moved, rather than recounting the row's lines. A subtree invalidation
-    // discards them as it discards any count, since their items or the row itself may have changed. Internal so that
-    // a count can test it inline and a page with nothing kept pays no call.
-    internal Dictionary<Element, (int Rows, double Width)>? WidthChecked;
+    // The counts an invalidation took from those rows without touching their own subtree, kept with that width and
+    // their couplings: a query takes one back when the width has not moved, rather than recounting the row's lines or
+    // reading its ancestors' styles again, which have not changed while it is kept. A subtree invalidation discards
+    // them as it discards any count, since their items or the row itself may have changed. Internal so that a count can
+    // test it inline and a page with nothing kept pays no call.
+    internal Dictionary<Element, (int Rows, double Width, WidthCoupling[] Couplings)>? WidthChecked;
 
     // Scratch for an invalidation: each inclusive ancestor of the changed element, with its child on the way down to it
-    // (null for the changed element itself), and the rows it drops with the coupling that dropped them.
+    // (null for the changed element itself); the rows it drops with the coupling that dropped them; and, per flex row's
+    // row items, whether the child on the way down is one of them. The rows noted in one query share a container's
+    // array, so a list of a thousand row cards, each holding a wrapping row, is searched once per invalidation, not once
+    // per row.
     private Dictionary<Element, Element?>? _changedPath;
     private List<(Element Row, Element Point)>? _dropped;
+    private Dictionary<Element[], bool>? _rowItemHits;
 
     /// <summary>How a container above a wrapping row can move its width from outside the row's subtree.</summary>
     internal enum CouplingKind : byte
@@ -57,17 +62,17 @@ internal sealed class SizeMeasurements
 
     /// <summary>
     /// Takes back the count an invalidation dropped from wrapping row <paramref name="element"/> without touching its
-    /// subtree, with the width it was taken at; the caller keeps it only if that width has not moved.
+    /// subtree, with the width it was taken at and its couplings; the caller keeps it only if that width has not moved.
     /// </summary>
-    internal bool TryTakeWidthChecked(Element element, out int rows, out double width)
+    internal bool TryTakeWidthChecked(Element element, out int rows, out double width, out WidthCoupling[] couplings)
     {
         if (WidthChecked is not null && WidthChecked.Remove(element, out var known))
         {
-            (rows, width) = known;
+            (rows, width, couplings) = known;
             return true;
         }
 
-        (rows, width) = (0, 0);
+        (rows, width, couplings) = (0, 0, []);
         return false;
     }
 
@@ -83,6 +88,7 @@ internal sealed class SizeMeasurements
 
         var path = _changedPath ??= new(ReferenceEqualityComparer.Instance);
         var dropped = _dropped ??= [];
+        var hits = _rowItemHits ??= new(ReferenceEqualityComparer.Instance);
         Element? below = null;
         for (Element? ancestor = changed; ancestor is not null; ancestor = ancestor.ParentNode as Element)
         {
@@ -95,12 +101,12 @@ internal sealed class SizeMeasurements
         foreach (var (element, (width, couplings)) in dependent)
         {
             if ((++work & 255) == 0) { token.ThrowIfCancellationRequested(); checkpoint(); }
-            if (DroppingCoupling(couplings, changed, path) is { } point)
+            if (DroppingCoupling(couplings, changed, path, hits) is { } point)
             {
                 dropped.Add((element, point));
                 if (Rows.TryGetValue(element, out var rows))
                 {
-                    (WidthChecked ??= new(ReferenceEqualityComparer.Instance))[element] = (rows, width);
+                    (WidthChecked ??= new(ReferenceEqualityComparer.Instance))[element] = (rows, width, couplings);
                 }
             }
         }
@@ -118,12 +124,16 @@ internal sealed class SizeMeasurements
 
         path.Clear();
         dropped.Clear();
+        hits.Clear();
     }
 
     // The coupling a change at changed reaches, or null: it must be inside the coupling's container, and then reach it
     // through the container's child list (changed is the container), an item's own style (changed is the item on the
     // way down), an item that is a row itself, or, in an absolutely positioned box, anywhere.
-    private static Element? DroppingCoupling(WidthCoupling[] couplings, Element changed, Dictionary<Element, Element?> path)
+    // An array of row items belongs to one container, whose child on the way down is fixed for the invalidation, so
+    // its answer is memoised by the array itself.
+    private static Element? DroppingCoupling(WidthCoupling[] couplings, Element changed, Dictionary<Element, Element?> path,
+        Dictionary<Element[], bool> hits)
     {
         foreach (var coupling in couplings)
         {
@@ -133,13 +143,24 @@ internal sealed class SizeMeasurements
             }
 
             if (coupling.Kind == CouplingKind.Content || item is null || ReferenceEquals(item, changed)
-                || coupling.Kind == CouplingKind.Items && coupling.RowItems is { } rows && Array.IndexOf(rows, item) >= 0)
+                || coupling.Kind == CouplingKind.Items && coupling.RowItems is { } rows && IsRowItem(rows, item, hits))
             {
                 return coupling.Point;
             }
         }
 
         return null;
+
+        static bool IsRowItem(Element[] rows, Element item, Dictionary<Element[], bool> hits)
+        {
+            if (!hits.TryGetValue(rows, out var hit))
+            {
+                hit = Array.IndexOf(rows, item) >= 0;
+                hits.Add(rows, hit);
+            }
+
+            return hit;
+        }
     }
 
     internal void InvalidateChildren(Element parent, Action checkpoint, CancellationToken token)

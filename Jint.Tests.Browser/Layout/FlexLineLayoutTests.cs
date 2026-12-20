@@ -235,10 +235,11 @@ public sealed class FlexLineLayoutTests
             """, "<div id='extra'>extra</div>", change, height);
 
     /// <summary>
-    /// A wrapping row in a block that is a flex item anchors at that flex row: a change to the block's flex sibling
-    /// drops its count, which comes back while the block's content width, which its lines follow from, has not moved —
-    /// a class no rule reads — and is recounted when that width moves, here because the sibling grew, or when the row
-    /// itself changes, whose subtree invalidation discards what was kept. A change outside the anchor drops nothing.
+    /// A wrapping row in a block that is a flex item is coupled to that flex row: a change to the own style of the
+    /// block's flex sibling drops its count, which comes back while the block's content width, which its lines follow
+    /// from, has not moved — a class no rule reads — and is recounted when that width moves, here because the sibling
+    /// grew, or when the row itself changes, whose subtree invalidation discards what was kept. A change that reaches no
+    /// coupling drops nothing.
     /// </summary>
     [TestCase("document.getElementById('side').classList.add('pressed')", 48, true)]
     [TestCase("document.getElementById('after').classList.add('pressed')", 48, false)]
@@ -330,14 +331,16 @@ public sealed class FlexLineLayoutTests
     }
 
     /// <summary>
-    /// The two other ways a change outside a wrapping row's subtree moves its width, each through the row's anchor. A
-    /// grid places its children by one another's styles, so a sibling taking the second column auto-places the row in
-    /// the 100px track below, where it wraps. An absolutely positioned box shrinks to fit its content, so a sibling
-    /// growing past the row's max-content widens the box, and the padded block holding the row with it, until the row
-    /// fits on one line. And every such ancestor counts, not the nearest: in a flex app shell whose main column is
-    /// itself a flex row, the sidebar's basis moves the row's width through the shell, two levels up. A change deep
-    /// inside a flex item reaches the row when the item is a row itself, whose width counts its items: a toolbar's
-    /// button growing narrows the column beside it.
+    /// The ways a change outside a wrapping row's subtree moves its width, each through one of the row's couplings
+    /// (<c>FlatLayout.SizeQuery.WidthCouplings</c>). A grid places its children by one another's styles, so a sibling
+    /// taking the second column auto-places the row in the 100px track below, where it wraps. An absolutely positioned
+    /// box shrinks to fit everything inside it, so an element nested inside it, not one of its children, growing past
+    /// the row's max-content widens the box, and the padded block holding the row with it, until the row fits on one
+    /// line. Every coupling counts, not the nearest: in a flex app shell whose main column is itself a flex row, the
+    /// sidebar's basis moves the row's width through the shell, two levels up. A change deep inside a flex item
+    /// reaches the row when the item is a row itself, whose width counts its items: a toolbar's button growing narrows
+    /// the column beside it. And an item's automatic minimum reads whether it has content, which a change to its own
+    /// children reports on the item: an empty flex item given text takes a row's width from the row beside it.
     /// </summary>
     [TestCase("""
         <div style="display: grid; grid-template-columns: 100px 300px">
@@ -347,7 +350,7 @@ public sealed class FlexLineLayoutTests
         """, "document.getElementById('sibling').style.gridColumn = '2'", 48, 80)]
     [TestCase("""
         <div style="position: absolute; left: 0; top: 0">
-          <div id="sibling" style="width: 50px">first</div>
+          <div><div id="sibling" style="width: 50px">first</div></div>
           <div style="padding: 0 20px"><div id="wrap">{groups}</div></div>
         </div>
         """, "document.getElementById('sibling').style.width = '200px'", 80, 48)]
@@ -363,7 +366,13 @@ public sealed class FlexLineLayoutTests
           <div style="flex: 1"><div id="wrap">{groups}</div></div>
         </div>
         """, "document.getElementById('sibling').style.width = '300px'", 48, 80)]
-    public async Task RetainedRowsFollowAWrappingRowThroughItsAnchor(string markup, string change, double before, double after)
+    [TestCase("""
+        <div style="display: flex; width: 112px">
+          <div id="sibling" style="flex: 0 0 0%"></div>
+          <div id="wrap" style="flex: 1 1 0%">{groups}</div>
+        </div>
+        """, "document.getElementById('sibling').textContent = 'x'", 48, 80)]
+    public async Task RetainedRowsFollowAWrappingRowThroughItsCouplings(string markup, string change, double before, double after)
     {
         await using var browser = new global::Jint.Browser.Browser(new BrowserOptions { Viewport = new(400, 300) });
         var page = await browser.NewPageAsync();

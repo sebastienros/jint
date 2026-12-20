@@ -20,7 +20,9 @@ namespace Jint.Benchmark;
 /// the mailbox round trip is amortised (<c>Jint.Benchmark/AGENTS.md</c>). <c>RepeatedRectangles</c> is a cheap read
 /// of retained boxes and needs the loop to rise above the round trip; <c>ToggleAndMeasure</c> recounts the page's
 /// rows on every pass and is looped the same so the two read the same number of rectangles; <c>ToggleAndMeasureInShell</c>
-/// is that loop on the same rows inside a flex shell, toggling a class on an element of its sidebar.
+/// is that loop on the same rows inside a flex shell, toggling a class on an element inside its sidebar, which reaches
+/// no coupling, and <c>ToggleSidebarAndMeasure</c> toggles one on the sidebar itself, a shell item, which drops all fifty
+/// counts for the next read to take back.
 /// <c>ArithmeticControl</c> cannot reach layout, and is the cross-process floor.
 /// </para>
 /// <para>
@@ -38,6 +40,7 @@ public class BrowserFlexRowLayoutBenchmark
     private Page _reads = null!;
     private Page _toggles = null!;
     private Page _shellToggles = null!;
+    private Page _sidebarToggles = null!;
     private Page _control = null!;
     private string _html = null!;
     private string _shellHtml = null!;
@@ -57,11 +60,21 @@ public class BrowserFlexRowLayoutBenchmark
           } return sum; })()
         """;
 
-    // The same, with the toggled element in the sidebar of the flex shell around the rows: inside every row's anchor.
+    // The same, with the toggled element inside the sidebar of the flex shell around the rows: the sidebar is a block,
+    // whose hypothetical width follows from its own style alone, so the change reaches none of the rows' couplings.
     private const string ShellToggles = """
         (() => { const status = document.getElementById('nav-status'), end = document.getElementById('end'); let sum = 0;
           for (let i = 0; i < 100; i++) {
             status.className = i & 1 ? 'on' : 'off'; sum += end.getBoundingClientRect().top;
+          } return sum; })()
+        """;
+
+    // A class no layout rule reads, on the sidebar itself: a change to a shell item's own style, which can move every
+    // row's width, so it drops all fifty counts, and the read takes each back once the shell's lines are unchanged.
+    private const string SidebarToggles = """
+        (() => { const nav = document.getElementById('nav'), end = document.getElementById('end'); let sum = 0;
+          for (let i = 0; i < 100; i++) {
+            nav.className = i & 1 ? 'on' : 'off'; sum += end.getBoundingClientRect().top;
           } return sum; })()
         """;
 
@@ -96,11 +109,12 @@ public class BrowserFlexRowLayoutBenchmark
         _html = Style + "<header><span id='status' class='off'>status</span>" + Toolbar() + "</header><main class='container'>"
             + rows + "</main><footer><button id='end' class='btn'>End</button></footer>";
         _shellHtml = Style + "<header>" + Toolbar() + "</header><div style='display:flex'>"
-            + "<nav style='flex:0 0 200px'><span id='nav-status' class='off'>status</span><a href='#a'>Overview</a><a href='#b'>Documents</a></nav>"
+            + "<nav id='nav' class='off' style='flex:0 0 200px'><span id='nav-status' class='off'>status</span><a href='#a'>Overview</a><a href='#b'>Documents</a></nav>"
             + "<main class='container' style='flex:1'>" + rows + "</main></div><footer><button id='end' class='btn'>End</button></footer>";
         _reads = await Create(_html, Reads);
         _toggles = await Create(_html, Toggles);
         _shellToggles = await Create(_shellHtml, ShellToggles);
+        _sidebarToggles = await Create(_shellHtml, SidebarToggles);
         _control = await Create(_html, Arithmetic);
     }
 
@@ -138,6 +152,9 @@ public class BrowserFlexRowLayoutBenchmark
 
     [Benchmark]
     public Task<double> ToggleAndMeasureInShell() => _shellToggles.EvaluateAsync<double>(ShellToggles);
+
+    [Benchmark]
+    public Task<double> ToggleSidebarAndMeasure() => _sidebarToggles.EvaluateAsync<double>(SidebarToggles);
 
     [Benchmark]
     public Task<double> ArithmeticControl() => _control.EvaluateAsync<double>(Arithmetic);

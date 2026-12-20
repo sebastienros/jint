@@ -1645,9 +1645,12 @@ internal sealed class FlatLayout
         /// outside it counts in three places only: the items of a flex row share its width by their hypothetical widths,
         /// which follow from each item's own style and, for an item that is itself a row, from its items
         /// (<see cref="ContentBasis"/>, <see cref="MinContent"/>); a grid places its children by their own styles; and an
-        /// absolutely positioned box can shrink to fit everything inside it. A Bootstrap <c>.row</c> in a block container
-        /// has none, and one in a flex app shell is coupled to the shell's items, so a class toggled inside its sidebar
-        /// moves nothing while one on the sidebar itself does. The styles read here are the ones its width already read.
+        /// absolutely positioned box can shrink to fit everything inside it. An item's own style includes, for its
+        /// automatic minimum, whether it has any child element or text that is not blank (<c>FlexRow.HasContent</c>): a
+        /// change to its children is reported on the item itself, so it reaches the coupling as a change to the item. A
+        /// Bootstrap <c>.row</c> in a block container has no coupling, and one in a flex app shell is coupled to the
+        /// shell's items, so a class toggled inside its sidebar moves nothing while one on the sidebar itself does. The
+        /// styles read here are the ones its width already read.
         /// </summary>
         private SizeMeasurements.WidthCoupling[] WidthCouplings(Element element)
         {
@@ -1672,6 +1675,23 @@ internal sealed class FlatLayout
             }
 
             return couplings is null ? [] : [.. couplings];
+        }
+
+        // The couplings a kept count comes back with, as they were: the styles of the row's ancestors, which decide them,
+        // have not changed while it was kept. Only which of a flex row's items are rows themselves reads other elements'
+        // styles, the items', one of which may be the change that dropped the count, so those are read again, once per
+        // container per query. A kept count's array is its own, so it is updated in place.
+        private SizeMeasurements.WidthCoupling[] WithCurrentRowItems(SizeMeasurements.WidthCoupling[] couplings)
+        {
+            for (var i = 0; i < couplings.Length; i++)
+            {
+                if (couplings[i].Kind == SizeMeasurements.CouplingKind.Items)
+                {
+                    couplings[i] = couplings[i] with { RowItems = RowItemsOf(couplings[i].Point) };
+                }
+            }
+
+            return couplings;
         }
 
         // The in-flow items of flex row container that are rows themselves, whose intrinsic widths count their own items:
@@ -2002,11 +2022,11 @@ internal sealed class FlatLayout
                         // width its lines follow from has not moved: its items and its own style have not. Tested
                         // inline first, so a page with nothing kept, one without wrapping rows included, makes no call.
                         if (Measurements.WidthChecked is { Count: > 0 }
-                            && Measurements.TryTakeWidthChecked(element, out var checkedRows, out var checkedWidth)
+                            && Measurements.TryTakeWidthChecked(element, out var checkedRows, out var checkedWidth, out var checkedCouplings)
                             && WidthBasis(element) == checkedWidth)
                         {
                             _rows.Add(element, checkedRows);
-                            Measurements.NoteWidthDependent(element, checkedWidth, WidthCouplings(element));
+                            Measurements.NoteWidthDependent(element, checkedWidth, WithCurrentRowItems(checkedCouplings));
                             diagnostics?.WidthCheckedRowUsed();
                             continue;
                         }
