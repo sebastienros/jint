@@ -55,9 +55,9 @@ unintended public API change: there is no ApiCompat run and no shipped/unshipped
 
 **A failure is a diff to review, not a bug report to act on blindly.** Read it first.
 
-- **Intended?** Accept the new baseline and carry the same diff into the v5 migration guide. Verify writes a
-  `*.received.txt` beside the `*.verified.txt` on failure; accepting is replacing the one with the other (a
-  diff tool, `DiffEngineTray`, or a plain copy — Verify's own docs cover the tooling).
+- **Intended?** Accept the new baseline and carry the same diff into the v5 migration guide. A failing run
+  prints the changed lines and writes a `*.received.txt` beside the `*.verified.txt`; accepting is copying
+  the one over the other.
 - **Not intended?** The diff *is* the bug report. Nothing else in the repository would have caught it.
 - **Never hand-edit a baseline.** A hand-written line is a claim about the assembly that nothing checked, and
   it survives forever because the next run compares against it rather than against the compiler.

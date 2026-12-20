@@ -34,7 +34,7 @@ updates:
           - "Microsoft.NET.Test.Sdk"
           - "Microsoft.Extensions.TimeProvider.Testing"
           - "AwesomeAssertions"
-          - "Verify.*"
+          - "DiffPlex"
           - "GitHubActionsTestLogger"
           - "Test262Harness"
           - "MongoDB.Bson.signed"

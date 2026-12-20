@@ -1,10 +1,7 @@
 #nullable enable
-using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using Jint.HtmlParser;
 using PublicApiGenerator;
-using VerifyTests;
-using VerifyNUnit;
 
 namespace Jint.Tests.HtmlParser.Parsing;
 
@@ -12,7 +9,7 @@ namespace Jint.Tests.HtmlParser.Parsing;
 public class PublicApiTest
 {
     [Test]
-    public async Task PublicApiHasNotChangedUnintentionally()
+    public void PublicApiHasNotChangedUnintentionally()
     {
         var assembly = typeof(Document).Assembly;
         var framework = assembly.GetCustomAttributes(typeof(TargetFrameworkAttribute), false)
@@ -41,15 +38,6 @@ public class PublicApiTest
         };
 
         var publicApi = assembly.GeneratePublicApi(options);
-        await Verifier.Verify(publicApi, extension: "txt")
-            .UseDirectory("Verify")
-            .UseFileName($"PublicApiTest_{targetFramework}")
-            .DisableRequireUniquePrefix();
+        Snapshot.Verify($"Parsing/Verify/PublicApiTest_{targetFramework}.txt", publicApi);
     }
-}
-
-internal static class PublicApiDiffFormat
-{
-    [ModuleInitializer]
-    public static void Initialize() => VerifierSettings.UseTextDiffFormat(DiffEngine.TextDiffFormat.Compact);
 }
