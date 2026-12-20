@@ -363,6 +363,8 @@ internal sealed partial class NativeCssQuery
         "top", "right", "bottom", "left", "inset-block-start", "inset-block-end", "inset-inline-start", "inset-inline-end", "transform", "pointer-events",
         "overflow-x", "overflow-y", "overflow-inline", "overflow-block",
         "grid-template-columns", "grid-column-start", "grid-column-end", "column-gap", "font-size", "writing-mode",
+        // Grid placement (Layout/GridPlacement): the shorthands are kept as authored, not expanded into the longhands.
+        "grid-template-rows", "grid-auto-flow", "grid-row-start", "grid-row-end", "grid-row", "grid-column", "grid-area",
         "aspect-ratio",
         "padding-left", "padding-right", "border-left-width", "border-right-width", "border-left-style", "border-right-style",
         "box-sizing",
@@ -545,6 +547,44 @@ internal sealed partial class NativeCssQuery
             return candidate;
         }
         return null;
+    }
+
+    /// <summary>
+    /// https://drafts.csswg.org/css-cascade-5/#cascade-sort between the declarations that won two different properties
+    /// of one element: positive when <paramref name="left"/>'s wins. A browser expands a shorthand into its longhands,
+    /// where the declarations compete; the catalog keeps some shorthands (<c>grid-area</c>, <c>grid-row</c>) as
+    /// authored, so a reader that needs the expansion compares the winners instead. Within one block the later
+    /// declaration wins.
+    /// </summary>
+    internal int CompareWinners(NativeCssProperty left, NativeCssProperty right)
+    {
+        Verify();
+        if (left.Source is not { } leftSource || right.Source is not { } rightSource
+            || leftSource.Block.ResolveProperty(left.Name, _work) is not { } leftDeclaration
+            || rightSource.Block.ResolveProperty(right.Name, _work) is not { } rightDeclaration)
+        {
+            return (left.Source is not null).CompareTo(right.Source is not null);
+        }
+
+        var comparison = Compare(new(leftDeclaration, leftSource), new(rightDeclaration, rightSource));
+        if (comparison != 0 || !ReferenceEquals(leftSource.Block, rightSource.Block))
+        {
+            return comparison;
+        }
+
+        // A block keeps one entry per property, where its winning declaration was.
+        return Position(leftSource.Block, left.Name).CompareTo(Position(rightSource.Block, right.Name));
+
+        int Position(CssDeclarationBlock block, string name)
+        {
+            for (var i = 0; i < block.Count; i++)
+            {
+                _work.Charge(1);
+                if (string.Equals(block.GetPropertyName(i), name, StringComparison.Ordinal)) return i;
+            }
+
+            return -1;
+        }
     }
 
     private static int Compare(Candidate left, Candidate right)
