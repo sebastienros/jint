@@ -6,8 +6,8 @@ using Jint.HtmlParser.Css.Values;
 namespace Jint.Tests.HtmlParser.Css.Model;
 
 // The cascade scopes every rule it tries by the tree of its sheet's owner node, and a rule of an imported sheet,
-// which has no owner node of its own, by that of the sheet at the root of its import chain (CSS Scoping §3.2.2,
-// https://drafts.csswg.org/css-scoping/#shadow-cascading). The shared user-agent sheet has neither an owner node
+// which has no owner node of its own, by that of the sheet at the root of its import chain (CSS Shadow §4,
+// https://drafts.csswg.org/css-shadow-1/#shadow-cascading). The shared user-agent sheet has neither an owner node
 // nor an import owner, and is asked about for every rule of it the cascade tries.
 [TestFixture]
 public sealed class CssStyleSheetEffectiveOwnerNodeTests
@@ -68,6 +68,25 @@ public sealed class CssStyleSheetEffectiveOwnerNodeTests
         Checkpoints(sheet, 4095 - sheets).Should().Be(2);
         Checkpoints(sheet, 4096 - sheets).Should().Be(3);
         Assert.Throws<OperationCanceledException>(() => sheet.EffectiveOwnerNode(new CssValueWork(new CancellationToken(true))));
+    }
+
+    // The walk charges a sheet before it reads the sheet's attachment, so whatever the checkpoint that charge
+    // reaches does to the sheet is what the walk reads. With 4095 units already charged, the charge reaches the
+    // 4096-unit polling boundary: the second checkpoint, after the one on entry, gives the sheet an owner node.
+    [Test]
+    public void ChargesASheetBeforeReadingItsAttachment()
+    {
+        var sheet = CssStyleSheet.Parse("a {}");
+        var owner = Document.CreateHtml().CreateElement("style");
+        var checkpoints = 0;
+        var work = new CssValueWork(default, () =>
+        {
+            if (++checkpoints == 2) sheet.SetAttachment(new CssStyleSheetAttachment { OwnerNode = owner });
+        });
+        work.Charge(4095);
+        checkpoints.Should().Be(0);
+        sheet.EffectiveOwnerNode(work).Should().BeSameAs(owner);
+        checkpoints.Should().Be(3);
     }
 
     [Test]
