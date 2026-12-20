@@ -197,13 +197,13 @@ internal sealed partial class PageLayout
     /// first row can leave every descendant outside the viewport, so a client clicks the container's empty
     /// row instead of its contents. With <c>nearest</c>, a box spanning both viewport edges stays put.
     /// </remarks>
-    internal void ScrollIntoView(Element element, string block)
+    internal FlatBox? ScrollIntoView(Element element, string block)
     {
         var sizes = MeasureSizes();
         _scrollY = Math.Min(_scrollY, ScrollMaximum(sizes, _scrollY));
         if (!sizes.HasBox(element))
         {
-            return;
+            return null;
         }
 
         var box = sizes.Place(element);
@@ -228,17 +228,17 @@ internal sealed partial class PageLayout
         {
             case "center":
                 Align(((top + bottom) / 2) - (height / 2));
-                return;
+                break;
 
             case "end":
                 Align(bottom - height);
-                return;
+                break;
 
             case "nearest":
                 var visibleTop = _scrollY + paddingTop;
                 if (top < visibleTop && bottom > visibleTop + height)
                 {
-                    return;
+                    break;
                 }
 
                 if ((top < visibleTop && extent <= height)
@@ -252,12 +252,14 @@ internal sealed partial class PageLayout
                     Align(bottom - height);
                 }
 
-                return;
+                break;
 
             default:
                 Align(top);
-                return;
+                break;
         }
+
+        return box with { Y = box.Y - _scrollY };
     }
 
     /// <summary>
@@ -267,7 +269,7 @@ internal sealed partial class PageLayout
     /// </summary>
     private double ScrollLength(FlatLayout.SizeQuery sizes, Element? element, string name, double basis)
     {
-        if (element is null || sizes.Cascade is not { } cascade || cascade.Of(element) is not { } style)
+        if (element is null || sizes.Cascade is not { } cascade || !cascade.MayHaveScrollOffset(element) || cascade.Of(element) is not { } style)
         {
             return 0;
         }

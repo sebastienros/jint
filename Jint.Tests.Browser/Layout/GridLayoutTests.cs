@@ -348,6 +348,46 @@ public sealed class GridLayoutTests
         page.Errors.Should().BeEmpty();
     }
 
+    /// <summary>
+    /// A stretched grid item is taller than its own rows: a short sidebar beside a long column fills the row. A point in
+    /// that stretched part, read on a scrolled page before anything measured the item, is the case where a targeted
+    /// read could prune the item by counting its rows; every path must hit the item, as the complete layout does.
+    /// </summary>
+    [Test]
+    public async Task APointBelowAStretchedGridItemsOwnRowsHitsItThroughEveryPath()
+    {
+        await using var browser = new global::Jint.Browser.Browser(new BrowserOptions { Viewport = new Viewport(800, 120) });
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync(
+            "<style>body { margin: 0 } #g { display: grid; grid-template-columns: 200px 1fr }</style>"
+            + "<div id='g'><nav id='short'><a id='link'>Home</a></nav><div id='long'>"
+            + string.Concat(Enumerable.Range(1, 20).Select(i => $"<p>{i}</p>")) + "</div></div>");
+
+        // The first geometry reads: #short is two rows (nav, link) stretched to the 21 of #long, 48 to 384 in the document.
+        (await page.EvaluateAsync<string>(
+            "(() => { scrollTo(0, 200); return [scrollY, document.elementFromPoint(100, 100).id, document.elementsFromPoint(100, 100)[0].id].join(','); })()"))
+            .Should().Be("200,short,short");
+
+        var complete = await page.RunOnLoopAsync(engine =>
+        {
+            var runtime = PageRuntime.Find(engine)!;
+            return runtime.Layout.Current().ElementFromPoint(100, 100)?.GetAttribute("id");
+        });
+        complete.Should().Be("short");
+
+        await page.EvaluateAsync("window.clicked = []; document.addEventListener('click', e => clicked.push(e.target.id))");
+        await page.MouseMoveAsync(100, 100);
+        await page.MouseDownAsync();
+        await page.MouseUpAsync();
+        (await page.EvaluateAsync<string>("clicked.join(',')")).Should().Be("short");
+
+        // offsetTop is from the body, the offset parent, whose box starts a row below the document's top.
+        (await page.EvaluateAsync<string>(
+            "(() => { const s = document.getElementById('short'); const r = s.getBoundingClientRect(); return [r.y, r.height, s.offsetTop, s.offsetHeight, getComputedStyle(s).height].join(','); })()"))
+            .Should().Be("-152,336,32,336,336px");
+        page.Errors.Should().BeEmpty();
+    }
+
     // Every item's x and width, then the items sharing each grid row, top to bottom.
     private static async Task<string> Placement(Page page)
         => await page.EvaluateAsync<string>(

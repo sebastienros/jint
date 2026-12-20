@@ -176,5 +176,5 @@ docs/.vitepress/cache/
 docs/.vitepress/dist/
 docs/public/playground-runtime/
 
-# Verify.SourceGenerators received snapshots — local-only diffs to inspect, never committed
+# Snapshot test output, written when a test's text differs from its *.verified.* baseline — never committed
 *.received.*

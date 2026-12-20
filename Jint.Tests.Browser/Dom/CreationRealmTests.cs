@@ -101,6 +101,39 @@ public class CreationRealmTests
         dom.TryGetDocumentRealm(document, out _).Should().BeFalse();
     }
 
+    [Test]
+    public void RetainedStandaloneDocumentDoesNotRetainDisposedEngine()
+    {
+        var document = MarkupParser.ParseHtml("<!doctype html><html><head><style>div { color: red; }</style></head><body><div id='a'>hello</div></body></html>");
+        var engineRef = BindAndDispose(document);
+
+        // ConditionalWeakTable.Clear() releases its old container's dependent handles during finalization,
+        // so drain finalizers across multiple full collections before asserting collection.
+        for (var i = 0; i < 3; i++)
+        {
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+            GC.WaitForPendingFinalizers();
+        }
+        GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+
+        engineRef.IsAlive.Should().BeFalse("a host-retained native Document must not keep a disposed standalone Engine alive");
+        GC.KeepAlive(document);
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static WeakReference BindAndDispose(Document doc)
+        {
+            var engine = new Engine(options => options.UseWebApis());
+            DomBindings.Install(engine);
+            var dom = DomRealm.Of(engine);
+            dom.AssociateDocument(doc, associatedGlobal: true);
+            var div = ContentDom.ElementById(doc, "a")!;
+            _ = dom.WrapNode(div);
+            _ = Jint.Browser.Dom.Views.CssCascade.Of(div);
+            engine.Dispose();
+            return new WeakReference(engine);
+        }
+    }
+
     [TestCase("container.innerHTML = '<p>text</p><!--comment-->'")]
     [TestCase("container.textContent = 'text'")]
     [TestCase("container.append('text')")]

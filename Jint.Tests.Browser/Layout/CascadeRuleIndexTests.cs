@@ -133,4 +133,53 @@ public class CascadeRuleIndexTests
             """);
         result.Should().Be("block none flex");
     }
+
+    [Test]
+    public async Task SinglePropertyLookupResolvesInheritedCustomShorthandAndImportantDeclarations()
+    {
+        var result = await ComputedAsync(
+            """
+            <!doctype html>
+            <style>
+              #parent { color: rgb(10, 20, 30); visibility: hidden; direction: rtl; --accent: 12px; }
+              #child { margin: 4px 8px 12px 16px; border-top: 2px solid red; }
+              .override { color: rgb(1, 2, 3) !important; }
+            </style>
+            <div id="parent">
+              <span id="child" class="override" style="color: rgb(9, 9, 9)">hi</span>
+            </div>
+            """,
+            """
+            (() => {
+              const cs = getComputedStyle(document.getElementById('child'));
+              return [
+                cs.getPropertyValue('color'),
+                cs.getPropertyValue('visibility'),
+                cs.getPropertyValue('direction'),
+                cs.getPropertyValue('--accent').trim(),
+                cs.getPropertyValue('margin-top'),
+                cs.getPropertyValue('margin-left'),
+                cs.getPropertyValue('border-top-width')
+              ].join('|');
+            })()
+            """);
+
+        result.Should().Be("rgb(1, 2, 3)|hidden|rtl|12px|4px|16px|2px");
+    }
+
+    [Test]
+    public async Task SharedUserAgentDefaultsStayIsolatedAcrossPagesAndAuthorOverrides()
+    {
+        await using var browser = new global::Jint.Browser.Browser();
+        var first = await browser.NewPageAsync();
+        await first.SetContentAsync("<style>div { display: inline; } head { display: block; }</style><div id='d'>x</div>");
+        (await first.EvaluateAsync<string>("getComputedStyle(document.getElementById('d')).display + ',' + getComputedStyle(document.head).display"))
+            .Should().Be("inline,block");
+
+        var second = await browser.NewPageAsync();
+        await second.SetContentAsync("<div id='d'>x</div><button id='b'>ok</button>");
+        (await second.EvaluateAsync<string>(
+            "getComputedStyle(document.getElementById('d')).display + ',' + getComputedStyle(document.getElementById('b')).display + ',' + getComputedStyle(document.head).display"))
+            .Should().Be("block,inline-block,none");
+    }
 }

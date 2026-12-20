@@ -96,4 +96,10 @@
     <Reference Include="Microsoft.CSharp" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Kept beside the other shared helpers, but this suite has no baselines: the suites that do link it in,
+         with the DiffPlex reference and the ProjectDirectory metadata it needs. -->
+    <Compile Remove="Snapshot.cs" />
+  </ItemGroup>
+
 </Project>

@@ -113,7 +113,9 @@ use the same boxes. Documents without these rows keep the existing ordinal hit-t
 
 Mouse input uses `PageLayout.ReadPoint` over the same `SizeQuery.Place` rectangles instead of
 constructing every document box. It visits intersecting vertical branches in reverse tree order;
-horizontal bounds never prune a subtree because nonshrinking flex children can overflow.
+horizontal bounds never prune a subtree because nonshrinking flex children can overflow. A branch not yet measured is
+pruned when counting its rows proves it ends above the point, except a box taller than its rows: an absolutely
+positioned one, one sized by its parent, one with an aspect ratio, and a grid item stretched to its area.
 The query clamps scroll by the same document extent and is read before the first listener only.
 Each mouse phase and the native click's initial target guard start a current read, so focus, press,
 CSSOM and handler mutations keep their normal invalidation. Full layout remains the reference for

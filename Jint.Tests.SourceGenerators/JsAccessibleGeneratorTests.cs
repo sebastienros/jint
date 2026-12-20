@@ -7,8 +7,6 @@ namespace Jint.Tests.SourceGenerators;
 
 #pragma warning disable NUnit2045 // the assertions describe one location each, and the first failure names it
 
-#pragma warning disable NUnit1032 // Verify is used as a static helper, not async-disposable infra
-
 /// <summary>
 /// The emitted text for <c>[JsAccessible]</c>. The behavioural contract lives in
 /// <c>Jint.Tests.PublicInterface</c>, where it is asserted against the reflected path from outside the
@@ -19,12 +17,12 @@ namespace Jint.Tests.SourceGenerators;
 public class JsAccessibleGeneratorTests
 {
     [Test]
-    public Task EveryMemberLane()
+    public void EveryMemberLane()
     {
         // int / long / double / bool / string / JsValue take both typed lanes; a JsValue subtype takes the
         // typed read lane only (a write of one goes through the type converter, exactly as the run-time
         // compiled lane leaves it); anything else is reached through the boxed lanes alone.
-        return VerifyJsAccessibleGenerator("""
+        VerifyJsAccessibleGenerator("""
             using Jint;
             using Jint.Native;
 
@@ -46,9 +44,9 @@ public class JsAccessibleGeneratorTests
     }
 
     [Test]
-    public Task ReadOnlyAndWriteOnlyMembers()
+    public void ReadOnlyAndWriteOnlyMembers()
     {
-        return VerifyJsAccessibleGenerator("""
+        VerifyJsAccessibleGenerator("""
             using Jint;
 
             namespace Sample;
@@ -66,9 +64,9 @@ public class JsAccessibleGeneratorTests
     }
 
     [Test]
-    public Task Methods()
+    public void Methods()
     {
-        return VerifyJsAccessibleGenerator("""
+        VerifyJsAccessibleGenerator("""
             using Jint;
             using Jint.Native;
 
@@ -86,11 +84,11 @@ public class JsAccessibleGeneratorTests
     }
 
     [Test]
-    public Task ShapesTheGeneratorDeclines()
+    public void ShapesTheGeneratorDeclines()
     {
         // Each of these has a reflected binding the generator will not reproduce, so none of them appears in
         // the output and every one keeps the reflection path it had before the type was annotated.
-        return VerifyJsAccessibleGenerator("""
+        VerifyJsAccessibleGenerator("""
             using Jint;
             using Jint.Native;
             using System.Collections.Generic;
@@ -131,11 +129,11 @@ public class JsAccessibleGeneratorTests
     }
 
     [Test]
-    public Task NestedTypeAndItsTopLevelNamesake()
+    public void NestedTypeAndItsTopLevelNamesake()
     {
         // The MVP derived a hint name from {Namespace}.{Name}, so these two claimed the same one and the
         // second AddSource threw "hint name already added" instead of reporting anything.
-        return VerifyJsAccessibleGenerator("""
+        VerifyJsAccessibleGenerator("""
             using Jint;
 
             namespace Sample;
@@ -158,10 +156,10 @@ public class JsAccessibleGeneratorTests
     }
 
     [Test]
-    public Task PartialDeclarations()
+    public void PartialDeclarations()
     {
         // Two files, one symbol: every part's members have to be emitted, and exactly one file produced.
-        return VerifyJsAccessibleGenerator([
+        VerifyJsAccessibleGenerator([
             """
             using Jint;
 
@@ -185,9 +183,9 @@ public class JsAccessibleGeneratorTests
     }
 
     [Test]
-    public Task GlobalNamespace()
+    public void GlobalNamespace()
     {
-        return VerifyJsAccessibleGenerator("""
+        VerifyJsAccessibleGenerator("""
             using Jint;
 
             [JsAccessible]
@@ -199,10 +197,10 @@ public class JsAccessibleGeneratorTests
     }
 
     [Test]
-    public Task TypesTheGeneratorDeclinesEntirely()
+    public void TypesTheGeneratorDeclinesEntirely()
     {
         // Nothing is emitted at all - not even a registration entry point.
-        return VerifyJsAccessibleGenerator("""
+        VerifyJsAccessibleGenerator("""
             using Jint;
 
             namespace Sample;
@@ -333,11 +331,11 @@ public class JsAccessibleGeneratorTests
     }
 
     [Test]
-    public Task IneligibleType_ProducesDiagnostic()
+    public void IneligibleType_ProducesDiagnostic()
     {
         // JINT030, once per reason a whole type stays on the reflection path. The record is the one that
         // used to be dropped by the syntax predicate before any of this could run.
-        return VerifyJsAccessibleGenerator("""
+        VerifyJsAccessibleGenerator("""
             using Jint;
 
             namespace Sample;
@@ -378,11 +376,11 @@ public class JsAccessibleGeneratorTests
     }
 
     [Test]
-    public Task TypeRegistersNothing_ProducesDiagnostic()
+    public void TypeRegistersNothing_ProducesDiagnostic()
     {
         // JINT031. The static members are not reported themselves: the default reported binding flags for
         // properties and fields are Public | Instance, so declining them takes nothing away.
-        return VerifyJsAccessibleGenerator("""
+        VerifyJsAccessibleGenerator("""
             using Jint;
 
             namespace Sample;
@@ -402,12 +400,12 @@ public class JsAccessibleGeneratorTests
     }
 
     [Test]
-    public Task AmbiguousMethodName_ProducesDiagnostic()
+    public void AmbiguousMethodName_ProducesDiagnostic()
     {
         // JINT032, in its three shapes: two declarations on the type, one inherited from a base type
         // (System.Object counts, which is why an override of ToString is never taken), and one an
         // implemented interface also declares.
-        return VerifyJsAccessibleGenerator("""
+        VerifyJsAccessibleGenerator("""
             using Jint;
             using Jint.Native;
 
@@ -434,11 +432,11 @@ public class JsAccessibleGeneratorTests
     }
 
     [Test]
-    public Task MethodSignature_ProducesDiagnostic()
+    public void MethodSignature_ProducesDiagnostic()
     {
         // JINT033. Every one of these has a reflected binding steered by engine options or by the binder,
         // and reproducing it in emitted code is where a generated accessor would stop being equivalent.
-        return VerifyJsAccessibleGenerator("""
+        VerifyJsAccessibleGenerator("""
             using Jint;
             using Jint.Native;
 
@@ -463,13 +461,13 @@ public class JsAccessibleGeneratorTests
     }
 
     [Test]
-    public Task MemberDeclaration_ProducesDiagnostic()
+    public void MemberDeclaration_ProducesDiagnostic()
     {
         // JINT034. Reflection reads and writes every one of these; emitted C# cannot, and half a member
         // would be worse than none. What is deliberately not here is a `const` field: a constant is static,
         // so the default reported field binding flags never report it and declining it costs nothing —
         // ReadOnlyAndWriteOnlyMembers has one, and produces no diagnostics file at all.
-        return VerifyJsAccessibleGenerator("""
+        VerifyJsAccessibleGenerator("""
             using Jint;
 
             namespace Sample;
@@ -490,11 +488,11 @@ public class JsAccessibleGeneratorTests
     }
 
     [Test]
-    public Task MemberTypeCannotBeNamed_ProducesDiagnostic()
+    public void MemberTypeCannotBeNamed_ProducesDiagnostic()
     {
         // JINT035. Not "the engine has no lane for this type" - the boxed lane carries anything - but "the
         // emitted file cannot name or box it at all".
-        return VerifyJsAccessibleGenerator("""
+        VerifyJsAccessibleGenerator("""
             using Jint;
 
             namespace Sample;
@@ -516,11 +514,11 @@ public class JsAccessibleGeneratorTests
     }
 
     [Test]
-    public Task Indexer_ProducesDiagnostic()
+    public void Indexer_ProducesDiagnostic()
     {
         // JINT036, which is not merely "this member is declined": an indexer is probed ahead of the
         // declared members, so every name it answers for resolves through it whatever the registry holds.
-        return VerifyJsAccessibleGenerator("""
+        VerifyJsAccessibleGenerator("""
             using Jint;
 
             namespace Sample;

@@ -10108,6 +10108,24 @@ does not.
 **What could break:** a canonical tag recorded with `nb` for `no` or `nor`, and a tag with a deprecated subtag that used to
 pass through unchanged.
 
+### 4.290 `Number.prototype.toString(radix)` writes the fraction digits that identify the Number, not up to 50
+
+In a radix other than 10 the fraction was written digit by digit until nothing was left or 50 digits were reached. Most
+of those digits were below the precision of the Number, and a Number that needs more than 50 lost its value:
+
+```js
+(0.1).toString(36);     // 4.x / earlier 5.0: "0.3llllllllllqsn8td1p464unmi"   5.x: "0.3lllllllllm"
+(123.456).toString(36); // 4.x / earlier 5.0: "3f.gez4w97ry0a18ymf6qadcxr"     5.x: "3f.gez4w97ry"
+(2 ** -60).toString(2); // 4.x / earlier 5.0: "0." and 50 zeros                5.x: "0." and 59 zeros, then "1"
+```
+
+It now stops where the digits tell the Number from its neighbours and rounds the last one, as radix 10 always did and
+[Number.prototype.toString](https://tc39.es/ecma262/#sec-number.prototype.tostring) recommends. The digits are the ones
+V8 writes. Integer digits are unchanged.
+
+**What could break:** a recorded string of a fraction in another radix, and code that counts on the length of
+`Math.random().toString(36).slice(2)`, which was 25 characters on average and is now about 11, as in Node.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so

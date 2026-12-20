@@ -1,9 +1,6 @@
 #if PUBLIC_API_BASELINES
 
-using System.Runtime.CompilerServices;
 using PublicApiGenerator;
-using VerifyTests;
-using VerifyNUnit;
 
 namespace Jint.Tests.Browser;
 
@@ -25,7 +22,7 @@ namespace Jint.Tests.Browser;
 public class PublicApiTest
 {
     [Test]
-    public async Task PublicApiHasNotChangedUnintentionally()
+    public void PublicApiHasNotChangedUnintentionally()
     {
         var options = new ApiGeneratorOptions
         {
@@ -47,10 +44,7 @@ public class PublicApiTest
 
         var publicApi = typeof(global::Jint.Browser.Browser).Assembly.GeneratePublicApi(options);
 
-        await Verifier.Verify(publicApi, extension: "txt")
-            .UseDirectory("Verify")
-            .UseFileName("PublicApiTest")
-            .DisableRequireUniquePrefix();
+        Snapshot.Verify("Verify/PublicApiTest.txt", publicApi);
     }
 
     /// <summary>
@@ -94,15 +88,6 @@ public class PublicApiTest
             Jint.Tests.PublicInterface does.
             """);
     }
-}
-
-internal static class PublicApiDiffFormat
-{
-    /// <summary>
-    /// Makes a baseline mismatch print the lines that changed rather than both files in full.
-    /// </summary>
-    [ModuleInitializer]
-    public static void Initialize() => VerifierSettings.UseTextDiffFormat(DiffEngine.TextDiffFormat.Compact);
 }
 
 #endif
