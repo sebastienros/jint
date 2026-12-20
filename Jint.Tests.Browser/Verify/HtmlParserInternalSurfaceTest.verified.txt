@@ -461,6 +461,7 @@ internal Jint.HtmlParser.HtmlPopoverState
     OpenedMode
     ShowingAutoList
     TopLayer
+    TopLayerView
     TopmostAuto
     TypeOf
 internal Jint.HtmlParser.HtmlPopoverType

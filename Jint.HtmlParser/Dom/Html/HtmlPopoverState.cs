@@ -74,6 +74,13 @@ internal static class HtmlPopoverState
     internal static Element[] TopLayer(Document document) => document.PopoverTopLayer?.ToArray() ?? [];
 
     /// <summary>
+    /// <paramref name="document"/>'s top layer read in place, bottom first, for a caller that only looks: no copy, and
+    /// invalid the moment anything shows or hides a popover.
+    /// </summary>
+    internal static IReadOnlyList<Element> TopLayerView(Document document)
+        => (IReadOnlyList<Element>?) document.PopoverTopLayer ?? Array.Empty<Element>();
+
+    /// <summary>
     /// <a href="https://html.spec.whatwg.org/multipage/popover.html#showing-auto-popover-list">The showing auto popover
     /// list</a>: the top layer's showing popovers opened in the auto mode, bottom first. A snapshot, because the
     /// algorithms that walk it hide as they go.

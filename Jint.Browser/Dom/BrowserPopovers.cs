@@ -496,17 +496,35 @@ internal static class BrowserPopovers
     /// <remarks>
     /// It runs from <see cref="DomFailures.CompleteMutation"/>, which every generated mutator reaches after its native
     /// call: a native attribute write may not run script, so the hide waits for the write to complete. A document
-    /// with no showing popover pays one field read.
+    /// with no showing popover pays one field read. One that keeps a popover open while it mutates around it — a
+    /// manual toast region — reads the live top layer in place and allocates nothing; only a mutation that does
+    /// change a showing popover's attribute takes a snapshot, because the hide's listeners may change the layer.
     /// </remarks>
     internal static void AfterMutation(DomRealm realm, Document document)
     {
         if (!HtmlPopoverState.AnyShowing(document)) return;
+        var layer = HtmlPopoverState.TopLayerView(document);
+        for (var i = 0; i < layer.Count; i++)
+        {
+            if (AttributeChangeHides(layer[i]))
+            {
+                HideChangedPopovers(realm, document);
+                return;
+            }
+        }
+    }
+
+    // A showing popover whose attribute is no longer in the state it was shown in, and which no hide is already under way for.
+    private static bool AttributeChangeHides(Element popover)
+        => HtmlPopoverState.IsShowing(popover) && Elements.TryGetValue(popover, out var state) && !state.Hiding
+            && HtmlPopoverState.TypeOf(popover) != state.ShownAs;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void HideChangedPopovers(DomRealm realm, Document document)
+    {
         foreach (var popover in HtmlPopoverState.TopLayer(document))
         {
-            if (!HtmlPopoverState.IsShowing(popover) || !Elements.TryGetValue(popover, out var state)
-                || state.Hiding || HtmlPopoverState.TypeOf(popover) == state.ShownAs)
-                continue;
-
+            if (!AttributeChangeHides(popover)) continue;
             using var mutation = realm.MutateLayout();
             Hide(realm, popover, focusPreviousElement: true, fireEvents: true, throwExceptions: false, source: null, attributeChanged: true);
         }

@@ -15,7 +15,8 @@ using Browser = global::Jint.Browser.Browser;
 /// The markup is reduced from an application built on the native popover: one shared copy menu opened by
 /// every row's key button through <c>popovertarget</c>, and a header Find box that an author rule turns from
 /// a closed popover into a static field at desktop widths. Expected values are derived from the
-/// specification's algorithms, step by step.
+/// specification's algorithms, step by step, except the one step a test says pins a deviation recorded in
+/// <c>Dom/divergences.md</c>: removing the <c>popover</c> attribute hides a showing popover, as browsers do.
 /// </remarks>
 public sealed class PopoverTests
 {
@@ -23,68 +24,68 @@ public sealed class PopoverTests
 
     internal const string CopyMenu = """
         <style>
-          .ms-copy-menu { min-width: 280px; max-width: min(520px, 92vw); padding: 4px; border: 1px solid #ccc; }
-          .ms-copy-menu:popover-open { display: block; }
-          .ms-copy-menu::backdrop { background-color: transparent; }
-          .ms-menu-item { display: block; width: 100%; }
+          .copy-menu { min-width: 280px; max-width: min(520px, 92vw); padding: 4px; border: 1px solid #ccc; }
+          .copy-menu:popover-open { display: block; }
+          .copy-menu::backdrop { background-color: transparent; }
+          .menu-item { display: block; width: 100%; }
         </style>
         <div role="tree">
-          <div role="treeitem"><button type="button" class="ms-json-key" id="key-a" tabindex="-1" popovertarget="ms-copy-menu-1"><span class="ms-json-key-text">alpha</span></button></div>
-          <div role="treeitem"><button type="button" class="ms-json-key" id="key-b" tabindex="-1" popovertarget="ms-copy-menu-1"><span class="ms-json-key-text">beta</span></button></div>
+          <div role="treeitem"><button type="button" class="row-key" id="key-a" tabindex="-1" popovertarget="copy-menu-1"><span class="key-text">alpha</span></button></div>
+          <div role="treeitem"><button type="button" class="row-key" id="key-b" tabindex="-1" popovertarget="copy-menu-1"><span class="key-text">beta</span></button></div>
         </div>
-        <div id="ms-copy-menu-1" popover="auto" class="ms-menu ms-copy-menu" role="menu" aria-label="Copy from this node">
-          <div class="ms-copy-menu-header"><span class="ms-copy-menu-path">$.alpha</span></div>
-          <button type="button" id="item-0" class="ms-menu-item" role="menuitem" tabindex="0"><span class="ms-menu-item-label">Copy value</span></button>
-          <button type="button" id="item-1" class="ms-menu-item" role="menuitem" tabindex="-1"><span class="ms-menu-item-label">Copy JSONPath</span></button>
+        <div id="copy-menu-1" popover="auto" class="menu copy-menu" role="menu" aria-label="Copy">
+          <div class="copy-menu-header"><span class="copy-menu-path">$.alpha</span></div>
+          <button type="button" id="item-0" class="menu-item" role="menuitem" tabindex="0"><span class="menu-item-label">Copy value</span></button>
+          <button type="button" id="item-1" class="menu-item" role="menuitem" tabindex="-1"><span class="menu-item-label">Copy JSONPath</span></button>
         </div>
         <p id="outside">Outside the menu</p>
         <script>
           window.log = [];
-          const menu = document.getElementById('ms-copy-menu-1');
+          const menu = document.getElementById('copy-menu-1');
           for (const type of ['beforetoggle', 'toggle'])
             menu.addEventListener(type, e => log.push(e.type + ':' + e.oldState + '>' + e.newState + ':' + (e.source ? e.source.id : '-') + ':' + e.cancelable + ':' + e.isTrusted));
-          document.addEventListener('click', e => { const item = e.target.closest && e.target.closest('.ms-menu-item'); if (item) log.push('item:' + item.id); });
+          document.addEventListener('click', e => { const item = e.target.closest && e.target.closest('.menu-item'); if (item) log.push('item:' + item.id); });
         </script>
         """;
 
     internal const string FindBox = """
         <style>
-          .ms-header { display: flex; align-items: center; }
-          .ms-header-find { position: relative; display: flex; align-items: center; flex: 1 1 auto; min-width: 0; max-width: 26rem; margin-inline: 16px; }
-          .ms-find-toggle { display: none; flex-shrink: 0; }
-          .ms-popover { border: 1px solid #ccc; padding: 16px; max-width: 420px; }
-          .ms-popover:popover-open { position: fixed; inset: auto; position-anchor: --ms-capability-anchor; top: anchor(bottom); right: anchor(right); margin-top: 4px; }
-          .ms-find { position: relative; width: 100%; }
-          .ms-find-input { width: 100%; }
+          .site-header { display: flex; align-items: center; }
+          .header-find { position: relative; display: flex; align-items: center; flex: 1 1 auto; min-width: 0; max-width: 26rem; margin-inline: 16px; }
+          .find-toggle { display: none; flex-shrink: 0; }
+          .drop-popover { border: 1px solid #ccc; padding: 16px; max-width: 420px; }
+          .drop-popover:popover-open { position: fixed; inset: auto; position-anchor: --chip-anchor; top: anchor(bottom); right: anchor(right); margin-top: 4px; }
+          .find-box { position: relative; width: 100%; }
+          .find-input { width: 100%; }
           @media (min-width: 1024px) {
-            .ms-popover.ms-find-popover,
-            .ms-popover.ms-find-popover:popover-open {
+            .drop-popover.find-popover,
+            .drop-popover.find-popover:popover-open {
               display: block; position: static; inset: auto; width: 100%; max-width: none; height: auto;
               margin: 0; padding: 0; overflow: visible; border: 0; background: transparent; box-shadow: none;
             }
           }
           @media (max-width: 1023.98px) {
-            .ms-header-find { flex: 0 0 auto; margin-inline: 0; }
-            .ms-find-toggle { display: inline-flex; }
-            .ms-popover.ms-find-popover:popover-open {
+            .header-find { flex: 0 0 auto; margin-inline: 0; }
+            .find-toggle { display: inline-flex; }
+            .drop-popover.find-popover:popover-open {
               position: fixed; inset: 8px 16px auto 16px; position-anchor: auto;
               width: min(34rem, calc(100vw - 32px)); max-width: none; margin: 0 auto; overflow: auto;
             }
           }
         </style>
-        <header class="ms-header">
-          <span class="ms-brand">Studio</span>
-          <div class="ms-header-find" role="search">
-            <button type="button" class="ms-find-toggle" popovertarget="ms-find-popover" aria-label="Find">F</button>
-            <div id="ms-find-popover" popover="auto" class="ms-popover ms-find-popover">
-              <div class="ms-find"><input id="ms-find-input" type="search" class="ms-find-input" aria-label="Find"></div>
+        <header class="site-header">
+          <span class="brand">Example</span>
+          <div class="header-find" role="search">
+            <button type="button" class="find-toggle" popovertarget="find-popover" aria-label="Find">F</button>
+            <div id="find-popover" popover="auto" class="drop-popover find-popover">
+              <div class="find-box"><input id="find-input" type="search" class="find-input" aria-label="Find"></div>
             </div>
           </div>
-          <span class="ms-actions">Actions</span>
+          <span class="actions">Actions</span>
         </header>
         <script>
-          window.pop = document.getElementById('ms-find-popover');
-          window.field = document.getElementById('ms-find-input');
+          window.pop = document.getElementById('find-popover');
+          window.field = document.getElementById('find-input');
         </script>
         """;
 
@@ -164,7 +165,7 @@ public sealed class PopoverTests
         (await page.EvaluateAsync<string>("getComputedStyle(pop).position")).Should().Be("static");
         (await page.EvaluateAsync<bool>("field.checkVisibility()")).Should().BeTrue();
         (await page.EvaluateAsync<double>("field.getBoundingClientRect().width")).Should().BeGreaterThan(100);
-        (await page.FillAsync("#ms-find-input", "orders/1")).Should().BeTrue();
+        (await page.FillAsync("#find-input", "orders/1")).Should().BeTrue();
         (await page.EvaluateAsync<string>("field.value")).Should().Be("orders/1");
         page.Errors.Should().BeEmpty();
     }
@@ -188,9 +189,9 @@ public sealed class PopoverTests
         (await page.EvaluateAsync<bool>("field.checkVisibility()")).Should().BeFalse();
 
         // The magnifier opens it declaratively.
-        (await page.ClickAsync(".ms-find-toggle")).Should().BeTrue();
+        (await page.ClickAsync(".find-toggle")).Should().BeTrue();
         (await page.WaitForAsync("pop.matches(':popover-open')", Patience)).Should().BeTrue();
-        (await page.FillAsync("#ms-find-input", "orders/2")).Should().BeTrue();
+        (await page.FillAsync("#find-input", "orders/2")).Should().BeTrue();
         page.Errors.Should().BeEmpty();
     }
 
@@ -204,11 +205,11 @@ public sealed class PopoverTests
         var page = await Open(browser, CopyMenu);
 
         (await page.ClickAsync("#key-a")).Should().BeTrue();
-        (await page.EvaluateAsync<int>("document.querySelectorAll('.ms-copy-menu:popover-open').length")).Should().Be(1);
-        (await page.IsVisibleAsync(".ms-copy-menu:popover-open")).Should().BeTrue();
+        (await page.EvaluateAsync<int>("document.querySelectorAll('.copy-menu:popover-open').length")).Should().Be(1);
+        (await page.IsVisibleAsync(".copy-menu:popover-open")).Should().BeTrue();
         (await page.EvaluateAsync<double>("menu.getBoundingClientRect().width")).Should().BeGreaterThan(0);
         (await page.EvaluateAsync<double>("menu.getBoundingClientRect().height")).Should().BeGreaterThan(0);
-        (await page.TextsAsync(".ms-copy-menu:popover-open .ms-menu-item-label", visibleOnly: true))
+        (await page.TextsAsync(".copy-menu:popover-open .menu-item-label", visibleOnly: true))
             .Should().Equal("Copy value", "Copy JSONPath");
         (await page.WaitForAsync("log.length === 2", Patience)).Should().BeTrue();
         (await page.EvaluateAsync<string>("log.join('|')")).Should().Be(
@@ -225,7 +226,7 @@ public sealed class PopoverTests
         await page.EvaluateAsync("log.length = 0;");
         (await page.PressAsync("Escape")).Should().BeTrue();
         (await page.EvaluateAsync<bool>("menu.matches(':popover-open')")).Should().BeFalse();
-        (await page.IsVisibleAsync("#ms-copy-menu-1")).Should().BeFalse();
+        (await page.IsVisibleAsync("#copy-menu-1")).Should().BeFalse();
         (await page.EvaluateAsync<string>("document.activeElement.id")).Should().Be("key-a");
         (await page.WaitForAsync("log.length === 2", Patience)).Should().BeTrue();
         (await page.EvaluateAsync<string>("log.join('|')")).Should().Be(
@@ -436,8 +437,19 @@ public sealed class PopoverTests
     public async Task EscapeHidesOnlyTheTopmostAutoPopoverAndNeverAManualOne()
     {
         await using var browser = new Browser();
-        var page = await Open(browser, "<div id=a popover><div id=nested popover>N</div></div><div id=m popover=manual>M</div>");
-        await page.EvaluateAsync("m.showPopover(); a.showPopover(); nested.showPopover();");
+        var page = await Open(browser, """
+            <button id=open-a popovertarget=a>A</button>
+            <div id=a popover><button id=open-nested popovertarget=nested>Nested</button><div id=nested popover>N</div></div>
+            <div id=m popover=manual>M</div>
+            """);
+        // Each auto popover is opened by a trusted click, so each close watcher starts a group of its own
+        // (https://html.spec.whatwg.org/multipage/interaction.html#close-watcher-infrastructure) and one Escape
+        // closes one popover. Two popovers shown by script without an activation between them would share a group,
+        // which a single Escape closes whole; Dom/divergences.md records that the grouping is not modelled.
+        await page.EvaluateAsync("m.showPopover();");
+        (await page.ClickAsync("#open-a")).Should().BeTrue();
+        (await page.ClickAsync("#open-nested")).Should().BeTrue();
+        (await page.EvaluateAsync<string>("[...document.querySelectorAll(':popover-open')].map(e => e.id).join()")).Should().Be("a,nested,m");
         (await page.PressAsync("Escape")).Should().BeTrue();
         (await page.EvaluateAsync<string>("[...document.querySelectorAll(':popover-open')].map(e => e.id).join()")).Should().Be("a,m");
         (await page.PressAsync("Escape")).Should().BeTrue();
@@ -520,11 +532,42 @@ public sealed class PopoverTests
         await page.EvaluateAsync("p.addEventListener('beforetoggle', () => window.openDuringHide = p.matches(':popover-open'), { once: true }); p.popover = 'manual';");
         (await page.EvaluateAsync<bool>("p.matches(':popover-open')")).Should().BeFalse();
         (await page.EvaluateAsync<bool>("window.openDuringHide")).Should().BeTrue();
+        // The stated deviation: as written, the attribute change steps' hide refuses a No Popover element in its
+        // validity check and leaves it showing; browsers hide it, events and all, and so does this.
         await page.EvaluateAsync("p.showPopover(); p.removeAttribute('popover');");
         (await page.EvaluateAsync<bool>("p.matches(':popover-open')")).Should().BeFalse();
         await page.EvaluateAsync("p.popover = 'auto';");
         (await page.EvaluateAsync<bool>("p.matches(':popover-open')")).Should().BeFalse();
         (await page.EvaluateAsync<string>("events.join('|')")).Should().Be("closed>open|open>closed|closed>open|open>closed");
+    }
+
+    [Test]
+    public async Task MutationsBesideAnOpenManualPopoverHideOnlyThePopoverWhoseAttributeChanged()
+    {
+        // A page that keeps a manual popover open — a toast region — and mutates around it: unrelated mutations hide
+        // nothing, and an attribute change still hides the one popover it changed, at either end of the top layer.
+        await using var browser = new Browser();
+        var page = await Open(browser, "<div id=toast popover=manual>Saved</div><div id=menu popover>Menu</div><ul id=list></ul>");
+        const string Showing = "[...document.querySelectorAll(':popover-open')].map(e => e.id).join()";
+        await page.EvaluateAsync("""
+            window.events = [];
+            for (const el of [toast, menu]) el.addEventListener('beforetoggle', e => events.push(el.id + ':' + e.oldState + '>' + e.newState));
+            toast.showPopover(); menu.showPopover();
+            for (let i = 0; i < 50; i++) list.append(document.createElement('li'));
+            list.firstChild.remove(); list.lastChild.textContent = 'last'; menu.title = 'menu'; toast.className = 'busy';
+            toast.setAttribute('popover', 'MANUAL'); menu.setAttribute('popover', '');
+            """);
+        (await page.EvaluateAsync<string>(Showing)).Should().Be("toast,menu");
+
+        // The changed popover is the second of the top layer.
+        await page.EvaluateAsync("menu.popover = 'manual';");
+        (await page.EvaluateAsync<string>(Showing)).Should().Be("toast");
+
+        // And the first, with another one still showing above it.
+        await page.EvaluateAsync("menu.showPopover(); toast.popover = 'auto';");
+        (await page.EvaluateAsync<string>(Showing)).Should().Be("menu");
+        (await page.EvaluateAsync<string>("events.join()")).Should().Be(
+            "toast:closed>open,menu:closed>open,menu:open>closed,menu:closed>open,toast:open>closed");
     }
 
     [Test]
