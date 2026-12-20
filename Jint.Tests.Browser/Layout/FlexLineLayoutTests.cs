@@ -330,7 +330,8 @@ public sealed class FlexLineLayoutTests
     /// grid places its children by one another's styles, so a sibling taking the second column auto-places the row in
     /// the 100px track below, where it wraps. An absolutely positioned box shrinks to fit its content, so a sibling
     /// growing past the row's max-content widens the box, and the padded block holding the row with it, until the row
-    /// fits on one line.
+    /// fits on one line. And the anchor is the highest such ancestor, not the nearest: in a flex app shell whose main
+    /// column is itself a flex row, the sidebar's basis moves the row's width through the shell, two levels up.
     /// </summary>
     [TestCase("""
         <div style="display: grid; grid-template-columns: 100px 300px">
@@ -344,6 +345,12 @@ public sealed class FlexLineLayoutTests
           <div style="padding: 0 20px"><div id="wrap">{groups}</div></div>
         </div>
         """, "document.getElementById('sibling').style.width = '200px'", 80, 48)]
+    [TestCase("""
+        <div style="display: flex; width: 400px">
+          <div id="sibling" style="flex: 0 0 100px">side</div>
+          <div style="flex: 1; display: flex"><div style="flex: 1"><div id="wrap">{groups}</div></div></div>
+        </div>
+        """, "document.getElementById('sibling').style.flexBasis = '300px'", 48, 80)]
     public async Task RetainedRowsFollowAWrappingRowThroughItsAnchor(string markup, string change, double before, double after)
     {
         await using var browser = new global::Jint.Browser.Browser(new BrowserOptions { Viewport = new(400, 300) });

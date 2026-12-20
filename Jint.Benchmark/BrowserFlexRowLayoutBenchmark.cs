@@ -8,7 +8,9 @@ namespace Jint.Benchmark;
 /// wrapping toolbar of nested rows at the top. A wrapping row's row count depends on its width, so any invalidation
 /// drops the counts of every wrapping row and its ancestors, and the next read recounts them through their lines
 /// (<c>Layout/box-model.md</c>, "A wrapping flex row is collected into lines"). These rows measure that, and the
-/// retained-query read beside it.
+/// retained-query read beside it. A wrapping row's count is dropped only by a change inside its anchor, the highest flex
+/// row or grid above it: in a block <c>.container</c> each row anchors at itself, and inside a <c>display: flex</c> app
+/// shell every row anchors at the shell, so a change in the shell's sidebar reaches all fifty.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -16,7 +18,8 @@ namespace Jint.Benchmark;
 /// excluded. Every row loops 100 passes inside one <c>Page.EvaluateAsync</c> and sums a value each pass depends on, so
 /// the mailbox round trip is amortised (<c>Jint.Benchmark/AGENTS.md</c>). <c>RepeatedRectangles</c> is a cheap read
 /// of retained boxes and needs the loop to rise above the round trip; <c>ToggleAndMeasure</c> recounts the page's
-/// rows on every pass and is looped the same so the two read the same number of rectangles.
+/// rows on every pass and is looped the same so the two read the same number of rectangles; <c>ToggleAndMeasureInShell</c>
+/// is that loop on the same rows inside a flex shell, toggling a class on an element of its sidebar.
 /// <c>ArithmeticControl</c> cannot reach layout, and is the cross-process floor.
 /// </para>
 /// <para>
@@ -33,8 +36,10 @@ public class BrowserFlexRowLayoutBenchmark
     private Browser.Browser _browser = null!;
     private Page _reads = null!;
     private Page _toggles = null!;
+    private Page _shellToggles = null!;
     private Page _control = null!;
     private string _html = null!;
+    private string _shellHtml = null!;
 
     // An item deep in the page, in the 41st of the 50 rows: its rectangle needs every row above it.
     private const string Reads = """
@@ -46,6 +51,14 @@ public class BrowserFlexRowLayoutBenchmark
     // A class toggle on a header element no layout rule reads, then a read below every row.
     private const string Toggles = """
         (() => { const status = document.getElementById('status'), end = document.getElementById('end'); let sum = 0;
+          for (let i = 0; i < 100; i++) {
+            status.className = i & 1 ? 'on' : 'off'; sum += end.getBoundingClientRect().top;
+          } return sum; })()
+        """;
+
+    // The same, with the toggled element in the sidebar of the flex shell around the rows: inside every row's anchor.
+    private const string ShellToggles = """
+        (() => { const status = document.getElementById('nav-status'), end = document.getElementById('end'); let sum = 0;
           for (let i = 0; i < 100; i++) {
             status.className = i & 1 ? 'on' : 'off'; sum += end.getBoundingClientRect().top;
           } return sum; })()
@@ -78,12 +91,16 @@ public class BrowserFlexRowLayoutBenchmark
     public async Task Setup()
     {
         _browser = new Browser.Browser();
+        var rows = string.Concat(Enumerable.Range(0, 50).Select(Row));
         _html = Style + "<header><span id='status' class='off'>status</span>" + Toolbar() + "</header><main class='container'>"
-            + string.Concat(Enumerable.Range(0, 50).Select(Row))
-            + "</main><footer><button id='end' class='btn'>End</button></footer>";
-        _reads = await Create(Reads);
-        _toggles = await Create(Toggles);
-        _control = await Create(Arithmetic);
+            + rows + "</main><footer><button id='end' class='btn'>End</button></footer>";
+        _shellHtml = Style + "<header>" + Toolbar() + "</header><div style='display:flex'>"
+            + "<nav style='flex:0 0 200px'><span id='nav-status' class='off'>status</span><a href='#a'>Overview</a><a href='#b'>Documents</a></nav>"
+            + "<main class='container' style='flex:1'>" + rows + "</main></div><footer><button id='end' class='btn'>End</button></footer>";
+        _reads = await Create(_html, Reads);
+        _toggles = await Create(_html, Toggles);
+        _shellToggles = await Create(_shellHtml, ShellToggles);
+        _control = await Create(_html, Arithmetic);
     }
 
     private static string Toolbar()
@@ -104,10 +121,10 @@ public class BrowserFlexRowLayoutBenchmark
             + $"<button class='btn'{(row == 40 && column == 1 ? " id='target'" : "")}>Open</button></div></div></div>")) + "</div>";
     }
 
-    private async Task<Page> Create(string script)
+    private async Task<Page> Create(string html, string script)
     {
         var page = await _browser.NewPageAsync();
-        await page.SetContentAsync(_html);
+        await page.SetContentAsync(html);
         await page.EvaluateAsync(script);
         return page;
     }
@@ -117,6 +134,9 @@ public class BrowserFlexRowLayoutBenchmark
 
     [Benchmark]
     public Task<double> ToggleAndMeasure() => _toggles.EvaluateAsync<double>(Toggles);
+
+    [Benchmark]
+    public Task<double> ToggleAndMeasureInShell() => _shellToggles.EvaluateAsync<double>(ShellToggles);
 
     [Benchmark]
     public Task<double> ArithmeticControl() => _control.EvaluateAsync<double>(Arithmetic);

@@ -1014,6 +1014,8 @@ internal sealed class FlatLayout
                     }
                     else
                     {
+                        // Only a flex row, a grid or an absolutely positioned box sizes a child from content outside it;
+                        // WidthAnchor's rules assume so, and change with any shrink-to-fit this gains (float, fit-content).
                         _widths.Add(element, PositionedWidth(element, width)
                             ?? (arrangement == FlexRow.Arrangement.Grid ? GridItemWidth(element, parent, width) : null)
                             ?? BlockWidth(element, width) ?? width);
@@ -1214,6 +1216,8 @@ internal sealed class FlatLayout
         /// </summary>
         private double? BlockWidth(Element element, double available)
         {
+            // No shrink-to-fit: an inline-block's width is its own or its parent's, never its content's. WidthAnchor relies
+            // on that, so making one shrink to fit makes it an anchor too.
             if (cascade?.LayoutOf(element) is not { } style
                 || CssCascade.ValueOf(style, "display") is not ("block" or "flow-root" or "list-item" or "flex" or "grid"
                     or "inline-block" or "inline-flex" or "inline-grid"))
