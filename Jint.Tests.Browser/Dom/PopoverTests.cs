@@ -14,8 +14,8 @@ using Browser = global::Jint.Browser.Browser;
 /// <remarks>
 /// The markup is reduced from an application built on the native popover: one shared copy menu opened by
 /// every row's key button through <c>popovertarget</c>, and a header Find box that an author rule turns from
-/// a closed popover into a static field at desktop widths. Expected values follow the specification and
-/// were cross-checked against Chromium.
+/// a closed popover into a static field at desktop widths. Expected values are derived from the
+/// specification's algorithms, step by step.
 /// </remarks>
 public sealed class PopoverTests
 {
@@ -242,8 +242,8 @@ public sealed class PopoverTests
         (await page.ClickAsync("#key-a")).Should().BeTrue();
         (await page.EvaluateAsync<bool>("menu.matches(':popover-open')")).Should().BeTrue();
 
-        // The second key button names the open menu, so its press is no light dismiss, and its activation
-        // toggles the shared menu closed — as in Chromium.
+        // The second key button names the open menu, so its press is no light dismiss (the nearest inclusive
+        // target popover of the press is the menu), and its activation behaviour hides the showing menu.
         (await page.ClickAsync("#key-b")).Should().BeTrue();
         (await page.EvaluateAsync<bool>("menu.matches(':popover-open')")).Should().BeFalse();
 
