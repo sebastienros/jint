@@ -22,6 +22,8 @@ Playwright clients use `ConnectOverCDPAsync` or the equivalent API. No browser e
 
 The endpoint is unauthenticated, as CDP endpoints normally are. A client can execute page JavaScript and access anything pages can reach. Keep the default loopback binding unless network-level controls protect the endpoint.
 
+Like Chrome, `serve` refuses with `403` a request whose `Host` header is not an IP address, `localhost` or the `--host` name, and a request that carries an `Origin` header, so a web page open in a local browser cannot reach the endpoint by opening a WebSocket to it or by DNS rebinding. Puppeteer, Playwright and other protocol clients send no `Origin` and are unaffected. To admit a client that runs in a web page, pass `--allow-origin <origin>` (repeatable; `*` admits any origin). To admit a host name clients use to reach the server, pass `--allow-host <name>` (repeatable, no port).
+
 Browser options accepted by `serve` include `--untrusted`, `--user-agent`, per-turn time and memory budgets, and private-network switches.
 
 The command runs until interrupted. It cannot serve screenshot or PDF operations because the underlying browser has no renderer; those calls return explicit protocol errors.

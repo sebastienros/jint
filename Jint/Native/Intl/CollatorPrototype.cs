@@ -50,10 +50,17 @@ internal sealed partial class CollatorPrototype : Prototype
     {
         var collator = ValidateCollator(thisObject);
 
-        // Return a bound compare function
-        // The spec requires this to be a bound function stored on the collator
-        // For simplicity, we create a new function each time
-        return new ClrFunction(Engine, "", (_, args) =>
+        // [[BoundCompare]] is created once, by the first read, and every later read answers it.
+        return collator.BoundCompare ??= CreateBoundCompare(collator);
+    }
+
+    /// <summary>
+    /// The bound compare function of the getter, https://tc39.es/ecma402/#sec-intl.collator.prototype.compare: anonymous, length 2,
+    /// created in the realm of the getter that made it.
+    /// </summary>
+    private ClrFunction CreateBoundCompare(JsCollator collator)
+    {
+        return new ClrFunction(Engine, _realm, "", (_, args) =>
         {
             var x = TypeConverter.ToString(args.At(0));
             var y = TypeConverter.ToString(args.At(1));

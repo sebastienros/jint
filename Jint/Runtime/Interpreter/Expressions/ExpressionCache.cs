@@ -232,15 +232,28 @@ internal sealed class ExpressionCache
                 JsValue? iteratorMethod = null;
                 if (argument is JsArray ai && ai.HasOriginalIterator(out iteratorMethod))
                 {
+                    var baseCount = (uint) target.Count;
                     var length = ai.GetLength();
                     if (limited)
                     {
-                        ArrayInstance.ValidateListLength(engine, (ulong) (uint) target.Count + length);
+                        ArrayInstance.ValidateListLength(engine, (ulong) baseCount + length);
                     }
 
                     for (uint j = 0; j < length; ++j)
                     {
-                        target.Add(ai.GetElement(j));
+                        // A present dense element is a plain value, and reading it runs no code. Anything else (a
+                        // hole read through the prototype chain, an accessor in sparse storage) may run a getter
+                        // that changes the length, which %ArrayIteratorPrototype%.next reads again on every step
+                        // (https://tc39.es/ecma262/#sec-%arrayiteratorprototype%.next, sebastienros/jint#4761).
+                        if (ai.TryGetValueFast(j, out var value))
+                        {
+                            target.Add(value);
+                        }
+                        else
+                        {
+                            target.Add(ai.GetElement(j));
+                            length = LengthAfterElementRead(engine, ai, baseCount, length, limited);
+                        }
                     }
                 }
                 else
@@ -274,6 +287,23 @@ internal sealed class ExpressionCache
         }
 
         return i;
+    }
+
+    /// <summary>
+    /// The length an array spread walks to after a read that may have run a getter: the array's length now, as the
+    /// next step of its iterator would read it. A spread that grows past <c>MaxArraySize</c> is refused as the list
+    /// that would hold it is (sebastienros/jint#4505).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static uint LengthAfterElementRead(Engine engine, JsArray array, uint baseCount, uint length, bool limited)
+    {
+        var current = array.GetLength();
+        if (limited && current > length)
+        {
+            ArrayInstance.ValidateListLength(engine, (ulong) baseCount + current);
+        }
+
+        return current;
     }
 
     /// <summary>

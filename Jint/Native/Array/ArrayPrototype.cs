@@ -1525,6 +1525,13 @@ public sealed partial class ArrayPrototype : ArrayInstance
             return newLenU;
         }
 
+        if (argCount == 0)
+        {
+            // the move and the front writes run only "If argCount > 0"; otherwise just Set(O, "length", len, true)
+            o.SetLength(len);
+            return len;
+        }
+
         // only prepare for larger if we cannot rely on default growth algorithm
         if (len + argCount > 2 * len)
         {
@@ -1735,6 +1742,8 @@ public sealed partial class ArrayPrototype : ArrayInstance
         var o = ArrayOperations.For(_realm, thisObject, forWrite: false);
         var len = o.GetLongLength();
 
+        // Step 3, k = ? ToClampedIndex(start, len) (https://tc39.es/ecma262/#sec-toclampedindex): start is
+        // converted once, and a non-negative start clamps the value already converted.
         var relativeStart = TypeConverter.ToInteger(start);
         ulong k;
         if (relativeStart < 0)
@@ -1743,7 +1752,7 @@ public sealed partial class ArrayPrototype : ArrayInstance
         }
         else
         {
-            k = (ulong) System.Math.Min(TypeConverter.ToInteger(start), len);
+            k = (ulong) System.Math.Min(relativeStart, len);
         }
 
         ulong final;
@@ -2050,7 +2059,10 @@ public sealed partial class ArrayPrototype : ArrayInstance
                     JsString.ThrowIfLengthExceeded(_realm, (long) r.Length + Separator.Length);
                     r.Append(Separator);
                 }
-                if (array.TryGetValue(k, out var nextElement) && !nextElement.IsNullOrUndefined())
+                // The algorithm reads every index with Get ("Let nextElement be ? Get(array, ...)"), a hole
+                // included, so no HasProperty first (https://tc39.es/ecma262/#sec-array.prototype.tolocalestring).
+                var nextElement = array.Get(k);
+                if (!nextElement.IsNullOrUndefined())
                 {
                     var s = TypeConverter.ToString(Invoke(nextElement, "toLocaleString", invokeArgs));
                     JsString.ThrowIfLengthExceeded(_realm, (long) r.Length + s.Length);
@@ -2445,7 +2457,10 @@ public sealed partial class ArrayPrototype : ArrayInstance
             return new JsArray(_constructor);
         }
 
-        var array = o.GetAll(skipHoles: true);
+        // SortIndexedProperties with read-through-holes (https://tc39.es/ecma262/#sec-sortindexedproperties):
+        // Get for every index below the length already read above, so a hole reads as undefined and "length"
+        // is not read a second time.
+        var array = o.GetAllOfLength(len, ArrayOperations.AllElementTypes, _realm);
 
         array = SortArray(array, compareFn);
 

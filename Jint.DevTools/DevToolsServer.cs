@@ -55,9 +55,14 @@ public sealed class DevToolsServer : IAsyncDisposable
 
     /// <summary>Creates a server over <paramref name="options"/>.</summary>
     /// <param name="options">How to listen and what to call itself, or the defaults.</param>
+    /// <exception cref="ArgumentException">
+    /// <see cref="DevToolsServerOptions.AllowedHostNames"/> or <see cref="DevToolsServerOptions.AllowedOrigins"/>
+    /// holds a blank entry, or a host name carries a port.
+    /// </exception>
     public DevToolsServer(DevToolsServerOptions? options = null)
     {
         Options = options ?? new DevToolsServerOptions();
+        Gate = new RequestGate(Options);
         Version = BrowserDomain.Version(Options.Product);
         BrowserId = Identifiers.New();
     }
@@ -141,6 +146,9 @@ public sealed class DevToolsServer : IAsyncDisposable
 
     /// <summary>Gets how this server is configured.</summary>
     internal DevToolsServerOptions Options { get; }
+
+    /// <summary>Gets which requests may reach the endpoint, snapshotted from <see cref="Options"/> at construction.</summary>
+    internal RequestGate Gate { get; }
 
     /// <summary>Gets what <c>Browser.getVersion</c> and <c>/json/version</c> answer.</summary>
     internal GetVersionResponse Version { get; }

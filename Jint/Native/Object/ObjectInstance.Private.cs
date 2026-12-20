@@ -268,6 +268,15 @@ internal sealed class ClassFieldDefinition
 {
     public required JsValue Name { get; set; }
     public Function.Function? Initializer { get; set; }
+
+    /// <summary>
+    /// The name <see cref="ObjectInstance.DefineField"/> gives the function its initializer answers, or <c>null</c> when it
+    /// gives none. It is decided once, from the syntax, when the class is defined: ClassFieldDefinitionEvaluation applies
+    /// NamedEvaluation "If IsAnonymousFunctionDefinition(AssignmentExpression) is true"
+    /// (https://tc39.es/ecma262/#sec-isanonymousfunctiondefinition), and a function that an <c>eval</c>, a comma or a call
+    /// produced is not one, however anonymous it is. Deciding at each construction, from the value, would name it.
+    /// </summary>
+    public JsValue? InitializerFunctionName { get; set; }
 }
 
 /// <summary>

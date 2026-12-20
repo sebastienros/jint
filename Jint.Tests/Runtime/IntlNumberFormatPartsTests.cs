@@ -330,8 +330,9 @@ public class IntlNumberFormatPartsTests
 
         Join("new Intl.NumberFormat('en', { style: 'currency', currency: 'USD' })", "987654321987654321n")
             .Should().Be("$987,654,321,987,654,321.00");
+        // the root's arab group separator, U+066C, which is the one ICU writes for en in that system
         Join("new Intl.NumberFormat('en', { numberingSystem: 'arab' })", "987654321987654321n")
-            .Should().Be("٩٨٧,٦٥٤,٣٢١,٩٨٧,٦٥٤,٣٢١");
+            .Should().Be("٩٨٧٬٦٥٤٬٣٢١٬٩٨٧٬٦٥٤٬٣٢١");
     }
 
     /// <summary>
@@ -413,15 +414,18 @@ public class IntlNumberFormatPartsTests
             """);
     }
 
-    /// <summary>The reported issue, verbatim: the parts lane wrote Latin digits the string lane never did.</summary>
+    /// <summary>
+    /// The reported issue, verbatim: the parts lane wrote Latin digits the string lane never did. Both separators are
+    /// the root's arab ones, U+066C and U+066B, which ICU writes for a locale that defines no arab symbols of its own.
+    /// </summary>
     [Test]
     public void TheResolvedNumberingSystemReachesTheParts()
     {
         _engine.Evaluate("new Intl.NumberFormat('en', { numberingSystem: 'arab' }).format(1234.5)")
-            .AsString().Should().Be("١,٢٣٤٫٥");
+            .AsString().Should().Be("١٬٢٣٤٫٥");
         _engine.Evaluate(
             "new Intl.NumberFormat('en', { numberingSystem: 'arab' }).formatToParts(1234.5).map(function (p) { return p.value; }).join('')")
-            .AsString().Should().Be("١,٢٣٤٫٥");
+            .AsString().Should().Be("١٬٢٣٤٫٥");
 
         _engine.Evaluate("new Intl.RelativeTimeFormat('en', { numberingSystem: 'arab' }).format(3, 'day')")
             .AsString().Should().Be("in ٣ days");
@@ -465,8 +469,9 @@ public class IntlNumberFormatPartsTests
         var compact = _engine.Evaluate(
             "new Intl.NumberFormat('de-DE', { numberingSystem: 'arab', notation: 'compact' }).format(1234567.891)").AsString();
         compact.Should().StartWith("١٫٢").And.EndWith("Mio.");
+        // German defines no arab symbols, so the root's are the ones, as in ICU
         _engine.Evaluate("new Intl.NumberFormat('de-DE', { numberingSystem: 'arab' }).format(1234.5)")
-            .AsString().Should().Be("١.٢٣٤٫٥");
+            .AsString().Should().Be("١٬٢٣٤٫٥");
     }
 
     /// <summary>
@@ -604,31 +609,32 @@ public class IntlNumberFormatPartsTests
 
     /// <summary>
     /// ECMA-402 calls the sign "the ILND String representing the minus sign", so it is the locale's own
-    /// datum in both lanes: <c>ar</c> prefixes U+061C ARABIC LETTER MARK, which the string lane wrote for a
-    /// plain number and not for a currency.
+    /// datum in both lanes: <c>ar-EG</c>'s Arabic-Indic signs are U+061C ARABIC LETTER MARK and the sign, which
+    /// the string lane wrote for a plain number and not for a currency.
     /// </summary>
     /// <remarks>
-    /// The sign itself is read back out of the formatter rather than written here, because it is locale data
-    /// and the two frameworks do not carry the same: .NET gives <c>ar</c> the directionality mark, .NET
-    /// Framework a plain hyphen.
+    /// The signs are CLDR's, the same on .NET and .NET Framework, so they are written here; the parts report the
+    /// mark as a literal before the sign, as ICU does.
     /// </remarks>
     [Test]
     public void TheCurrencySignIsTheOneTheLocaleWrites()
     {
-        var minusSign = PartValue("new Intl.NumberFormat('ar-EG')", "-5", "minusSign");
-        var plusSign = PartValue("new Intl.NumberFormat('ar-EG', { signDisplay: 'always' })", "5", "plusSign");
+        const string MinusSign = "\u061c-";
+        const string PlusSign = "\u061c+";
+        Format("new Intl.NumberFormat('ar-EG')", "-5").Should().StartWith(MinusSign);
+        PartValue("new Intl.NumberFormat('ar-EG')", "-5", "minusSign").Should().Be("-");
 
         const string Egp = "new Intl.NumberFormat('ar-EG', { style: 'currency', currency: 'EGP' })";
-        Format(Egp, "-5").Should().StartWith(minusSign).And.Be(Join(Egp, "-5"));
+        Format(Egp, "-5").Should().StartWith(MinusSign).And.Be(Join(Egp, "-5"));
 
         const string Always =
             "new Intl.NumberFormat('ar-EG', { style: 'currency', currency: 'EGP', signDisplay: 'always' })";
-        Format(Always, "5").Should().StartWith(plusSign).And.Be(Join(Always, "5"));
+        Format(Always, "5").Should().StartWith(PlusSign).And.Be(Join(Always, "5"));
 
         // ar has no accounting parentheses, so accounting falls through to the same negative pattern
         const string Accounting =
             "new Intl.NumberFormat('ar-EG', { style: 'currency', currency: 'EGP', currencySign: 'accounting' })";
-        Format(Accounting, "-5").Should().StartWith(minusSign).And.Be(Join(Accounting, "-5"));
+        Format(Accounting, "-5").Should().StartWith(MinusSign).And.Be(Join(Accounting, "-5"));
     }
 
     /// <summary>

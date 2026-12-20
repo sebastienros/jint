@@ -23,13 +23,13 @@ public class CallableFlagTests
         {
             typeof(Function),
             typeof(NamespaceReference),
-            // internal: JsProxy and IsHTMLDDA are resolved by name below
+            // internal: the callable JsProxy and IsHTMLDDA are resolved by name below
         };
 
         var assembly = typeof(Engine).Assembly;
         var callableInterface = assembly.GetType("Jint.Native.ICallable", throwOnError: true)!;
         var roots = flagSettingRoots
-            .Concat(new[] { assembly.GetType("Jint.Native.JsProxy", throwOnError: true)!, assembly.GetType("Jint.Native.IsHTMLDDA", throwOnError: true)! })
+            .Concat(new[] { assembly.GetType("Jint.Native.JsProxy+Callable", throwOnError: true)!, assembly.GetType("Jint.Native.IsHTMLDDA", throwOnError: true)! })
             .ToArray();
 
         var unflagged = assembly.GetTypes()
@@ -70,7 +70,7 @@ public class CallableFlagTests
         AssertFunctionFlag(engine.Evaluate("System.String.Format"), expected: true);
 
         // ICallable but NOT Function — these must not be reinterpreted as functions
-        AssertFunctionFlag(engine.Evaluate("new Proxy(function () {}, {})"), expected: false); // JsProxy
+        AssertFunctionFlag(engine.Evaluate("new Proxy(function () {}, {})"), expected: false); // JsProxy+Callable
         AssertFunctionFlag(engine.Evaluate("importNamespace('System.Collections.Generic')"), expected: false); // NamespaceReference
         AssertFunctionFlag(new Jint.Native.IsHTMLDDA(engine, engine.Realm), expected: false); // Annex B's [[IsHTMLDDA]] bearer
 

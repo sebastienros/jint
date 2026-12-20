@@ -74,6 +74,12 @@
     Raw BenchmarkDotNet glob(s) for one-off rows, e.g. '*SunSpiderBenchmark.Run*access-nbody*'.
     The glob also matches [Params] values - see the preflight above.
 
+.PARAMETER Framework
+    The target framework both worktrees are built and run for ('dotnet run -f'). Default net10.0, the
+    framework every command in Jint.Benchmark/AGENTS.md uses. Jint.Benchmark also targets net11.0, and
+    'dotnet run' refuses a multi-targeted project without one. A baseline older than the net11.0 target
+    has net10.0 alone, which the default still runs.
+
 .PARAMETER Rounds
     Number of A/B pairs. 8 is a reasonable floor; the paired CI narrows roughly as 1/sqrt(Rounds).
 
@@ -109,6 +115,7 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'Measure')] [string]   $Candidate,
     [Parameter(ParameterSetName = 'Measure')] [string[]] $Suite = @(),
     [Parameter(ParameterSetName = 'Measure')] [string[]] $Filter = @(),
+    [Parameter(ParameterSetName = 'Measure')] [string]   $Framework = 'net10.0',
     [Parameter(ParameterSetName = 'Measure')] [int]    $Rounds = 8,
     [Parameter(ParameterSetName = 'Measure')] [double] $MaxHours = 3,
     [Parameter(ParameterSetName = 'Measure')] [switch] $Force,
@@ -516,6 +523,19 @@ function Get-RunProjection([TimeSpan] $elapsed, [int] $completedRounds, [int] $t
     }
 }
 
+# The 'dotnet run' arguments of the preflight listing and of one round. dotnet's own options come before
+# '--', after which everything goes to the benchmark program. '-f' picks the target framework, without
+# which 'dotnet run' refuses a multi-targeted project, as Jint.Benchmark is (net10.0 and net11.0).
+function Get-ListArguments([string] $framework, [bool] $cases, [string[]] $filters) {
+    $listArgs = if ($cases) { @('--list-cases', '--filter') + $filters } else { @('--filter') + $filters + @('--list', 'flat') }
+    @('run', '-c', 'Release', '-f', $framework, '--project', '.', '--') + $listArgs
+}
+
+function Get-RunArguments([string] $framework, [string[]] $filters, [string] $artifacts) {
+    @('run', '-c', 'Release', '-f', $framework, '--project', '.', '--', '--filter') + $filters +
+        @('--artifacts', $artifacts, '--launchCount', '1')
+}
+
 # --- self test -----------------------------------------------------------------------------
 
 <#
@@ -773,6 +793,19 @@ function Invoke-SelfTest {
     Assert-Equal '4.2s' (Format-Duration ([TimeSpan]::FromSeconds(4.2))) 'seconds format'
 
     Write-Host ''
+    Write-Host 'dotnet arguments'
+    Assert-Equal 'run -c Release -f net10.0 --project . -- --list-cases --filter Jint.Benchmark.AsyncAwaitBenchmark.*' `
+        ((Get-ListArguments 'net10.0' $true @('Jint.Benchmark.AsyncAwaitBenchmark.*')) -join ' ') `
+        "the preflight listing names the framework before '--'"
+    Assert-Equal 'run -c Release -f net10.0 --project . -- --filter Jint.Benchmark.AsyncAwaitBenchmark.* --list flat' `
+        ((Get-ListArguments 'net10.0' $false @('Jint.Benchmark.AsyncAwaitBenchmark.*')) -join ' ') `
+        "an old baseline's '--list flat' listing names it too"
+    Assert-Equal 'run -c Release -f net10.0 --project . -- --filter A.* B.* --artifacts C:\art --launchCount 1' `
+        ((Get-RunArguments 'net10.0' @('A.*', 'B.*') 'C:\art') -join ' ') `
+        "a round names the framework before '--'"
+    Assert-Equal 'net11.0' ((Get-RunArguments 'net11.0' @('A.*') 'C:\art')[4]) '-Framework reaches the round'
+
+    Write-Host ''
     if ($script:SelfTestFailed -eq 0) { Write-Host 'SELF-TEST PASSED' } else { Write-Host "SELF-TEST FAILED: $($script:SelfTestFailed) assertion(s)" }
     return $script:SelfTestFailed
 }
@@ -807,10 +840,9 @@ function Get-Selection([string] $root, [string] $tag) {
     $program = Join-Path $proj 'Program.cs'
     $cases   = (Test-Path -LiteralPath $program) -and
                [bool](Select-String -LiteralPath $program -SimpleMatch '"--list-cases"' -Quiet)
-    $listArgs = if ($cases) { @('--list-cases', '--filter') + $Filters } else { @('--filter') + $Filters + @('--list', 'flat') }
     Push-Location $proj
     try {
-        $a = @('run', '-c', 'Release', '--project', '.', '--') + $listArgs
+        $a = Get-ListArguments $Framework $cases $Filters
         & dotnet @a *> $log
         if ($LASTEXITCODE -ne 0) { throw "preflight, side '$tag': dotnet exited with $LASTEXITCODE. Log: $log" }
     } finally { Pop-Location }
@@ -823,7 +855,7 @@ function Get-Selection([string] $root, [string] $tag) {
 }
 
 Write-Host "filters : '$($Filters -join "', '")'"
-Write-Host "rounds  : $Rounds   -MaxHours: $(if ($MaxHours -gt 0) { $MaxHours } else { 'off' })   output: $OutputRoot"
+Write-Host "rounds  : $Rounds   -MaxHours: $(if ($MaxHours -gt 0) { $MaxHours } else { 'off' })   -Framework: $Framework   output: $OutputRoot"
 
 $baseSelection = Get-Selection $Baseline  'base'
 $candSelection = Get-Selection $Candidate 'cand'
@@ -872,8 +904,7 @@ function Invoke-Side([string] $root, [string] $tag, [int] $round) {
     $log  = Join-Path $OutputRoot "$tag-r$round.log"
     Push-Location $proj
     try {
-        $a = @('run','-c','Release','--project','.','--','--filter') + $Filters +
-             @('--artifacts', $art, '--launchCount','1')
+        $a = Get-RunArguments $Framework $Filters $art
         & dotnet @a *> $log
         if ($LASTEXITCODE -ne 0) {
             throw "round $round, side '$tag': dotnet exited with $LASTEXITCODE. Log: $log"

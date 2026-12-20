@@ -50,6 +50,8 @@ internal static class ServeCommand
         {
             ["port"] = OptionKind.Value,
             ["host"] = OptionKind.Value,
+            ["allow-host"] = OptionKind.Repeated,
+            ["allow-origin"] = OptionKind.Repeated,
         };
 
         BrowserSettings.Declare(syntax);
@@ -72,6 +74,30 @@ internal static class ServeCommand
             throw new ToolUsageException($"'--port {port.ToString(CultureInfo.InvariantCulture)}' is not a port");
         }
 
+        // A web page the user has open sends an Origin on every socket it opens, and a rebinding one names
+        // itself in Host; the server refuses both unless they are listed here. Checked before a browser
+        // exists, so a typo is a usage error rather than a server that refuses its own client.
+        var serverOptions = new DevToolsServerOptions { Host = host, Port = port };
+        foreach (var name in line.Values("allow-host"))
+        {
+            if (string.IsNullOrWhiteSpace(name) || name.AsSpan().IndexOfAny(":/[]") >= 0)
+            {
+                throw new ToolUsageException($"'--allow-host {name}' is not a host name; give the name without a port");
+            }
+
+            serverOptions.AllowedHostNames.Add(name);
+        }
+
+        foreach (var origin in line.Values("allow-origin"))
+        {
+            if (string.IsNullOrWhiteSpace(origin))
+            {
+                throw new ToolUsageException("'--allow-origin' needs an origin such as https://example.com, or *");
+            }
+
+            serverOptions.AllowedOrigins.Add(origin);
+        }
+
         var settings = BrowserSettings.Read(line);
 
         // A protocol client is automation, and automation waits for frames: Playwright's actionability check
@@ -80,7 +106,7 @@ internal static class ServeCommand
         var browserOptions = settings.ToBrowserOptions(ServeAnimationFrameInterval, ServeMaxTaskDuration);
         settings.HttpCache.ConfigureBrowser(browserOptions);
         await using var browser = new Browser(browserOptions);
-        await using var server = new DevToolsServer(new DevToolsServerOptions { Host = host, Port = port });
+        await using var server = new DevToolsServer(serverOptions);
 
         // AddBrowser awaits publication of existing pages. A page opened afterwards is registered in
         // the background, so create the initial tab first to make the ready banner a discovery barrier.

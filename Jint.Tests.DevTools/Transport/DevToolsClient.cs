@@ -57,6 +57,15 @@ internal sealed class DevToolsClient : IAsyncDisposable
         return ((int) response.StatusCode, body);
     }
 
+    /// <summary>Asks one of the discovery endpoints that act, which answer <c>PUT</c> only.</summary>
+    internal static async Task<(int Status, string Body)> PutAsync(string url)
+    {
+        using var http = new HttpClient { Timeout = Bound };
+        using var response = await http.PutAsync(new Uri(url), content: null).ConfigureAwait(false);
+        var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+        return ((int) response.StatusCode, body);
+    }
+
     /// <summary>Sends one command and waits for its reply.</summary>
     internal async Task<JsonElement> SendAsync(string method, string? parameters = null, string? sessionId = null)
     {

@@ -11,7 +11,7 @@ public static partial class State
 {
     // Canonical SHA-256 over every /harness and /test path and per-file SHA-256 at GitHubSha.
     // A Test262 pin bump must update this digest from the reviewed corpus too.
-    private const string CorpusContentSha256 = "adca162230ea2c3a4b9a43c936e9f1a17ed77f945a53f0033372896f809106ba";
+    private const string CorpusContentSha256 = "4c872ecea410036673cf896c5f7b351d4db63a699640caab00b64ddfa32f01c5";
 
     private static readonly Lazy<Task<Test262Stream>> _test262Stream = new(LoadTest262Stream);
 

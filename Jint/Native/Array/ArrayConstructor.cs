@@ -259,8 +259,26 @@ public sealed partial class ArrayConstructor : Constructor
         ICallable? usingAsyncIterator,
         ICallable? usingSyncIterator)
     {
-        // ii. Let iteratorRecord be ? GetIterator(asyncItems, async).
-        // We'll handle both async and sync iterators
+        // The iterator record comes first, https://tc39.es/ecma262/#sec-array.fromasync: ? GetIteratorFromMethod
+        // (or CreateAsyncFromSyncIterator around it), and only then does the result get constructed, so a throwing
+        // or non-object iterator method never reaches the constructor.
+        // The loop calls the record's [[NextMethod]], which GetIteratorFromMethod read once, and never reads `next`
+        // again (sebastienros/jint#4410).
+        IteratorInstance iterator;
+        if (usingAsyncIterator is not null)
+        {
+            // Use async iterator directly - GetIterator with Async hint handles the wrapping
+            iterator = asyncItems.GetIterator(_realm, GeneratorKind.Async, usingAsyncIterator);
+        }
+        else
+        {
+            // CreateAsyncFromSyncIterator, https://tc39.es/ecma262/#sec-createasyncfromsynciterator: the record around
+            // the wrapper, whose [[NextMethod]] is the wrapper's own `next`.
+            var syncIterator = asyncItems.GetIterator(_realm, GeneratorKind.Sync, usingSyncIterator!);
+            iterator = new IteratorInstance.ObjectIterator(new AsyncFromSyncIterator(_engine, syncIterator));
+        }
+
+        // If iteratorRecord is not undefined: If IsConstructor(C), let A be ? Construct(C), else ! ArrayCreate(0).
         ObjectInstance instance;
         if (!ReferenceEquals(this, c) && c.IsConstructor)
         {
@@ -272,23 +290,7 @@ public sealed partial class ArrayConstructor : Constructor
         }
 
         var target = ArrayOperations.For(instance, forWrite: true);
-
-        // The loop calls the record's [[NextMethod]], which GetIteratorFromMethod read once, and never reads `next`
-        // again (sebastienros/jint#4410).
-        if (usingAsyncIterator is not null)
-        {
-            // Use async iterator directly - GetIterator with Async hint handles the wrapping
-            var iterator = asyncItems.GetIterator(_realm, GeneratorKind.Async, usingAsyncIterator);
-            FromAsyncIteratorLoop(iterator, target, callable, thisArg, promiseCapability, 0);
-        }
-        else if (usingSyncIterator is not null)
-        {
-            // CreateAsyncFromSyncIterator, https://tc39.es/ecma262/#sec-createasyncfromsynciterator: the record around
-            // the wrapper, whose [[NextMethod]] is the wrapper's own `next`.
-            var syncIterator = asyncItems.GetIterator(_realm, GeneratorKind.Sync, usingSyncIterator);
-            var asyncIterator = new IteratorInstance.ObjectIterator(new AsyncFromSyncIterator(_engine, syncIterator));
-            FromAsyncIteratorLoop(asyncIterator, target, callable, thisArg, promiseCapability, 0);
-        }
+        FromAsyncIteratorLoop(iterator, target, callable, thisArg, promiseCapability, 0);
     }
 
     private void FromAsyncIteratorLoop(

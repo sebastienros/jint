@@ -63,8 +63,17 @@ internal sealed partial class NumberFormatPrototype : Prototype
     {
         var numberFormat = ValidateNumberFormat(thisObject);
 
-        // Return a bound format function
-        return new ClrFunction(Engine, "", (_, args) =>
+        // [[BoundFormat]] is created once, by the first read, and every later read answers it.
+        return numberFormat.BoundFormat ??= CreateBoundFormat(numberFormat);
+    }
+
+    /// <summary>
+    /// The bound format function of the getter, https://tc39.es/ecma402/#sec-intl.numberformat.prototype.format: anonymous, length 1,
+    /// created in the realm of the getter that made it.
+    /// </summary>
+    private ClrFunction CreateBoundFormat(JsNumberFormat numberFormat)
+    {
+        return new ClrFunction(Engine, _realm, "", (_, args) =>
             numberFormat.Format(ToIntlMathematicalValue(args.At(0))), 1, PropertyFlag.Configurable);
     }
 

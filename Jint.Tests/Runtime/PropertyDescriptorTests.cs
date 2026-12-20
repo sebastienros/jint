@@ -275,14 +275,18 @@ public class PropertyDescriptorTests
     [Test]
     public void PropertyDescriptorNestedType()
     {
-        var pdMethod = _engine.Evaluate("Object.getOwnPropertyDescriptor(testClass, 'NestedType')");
+        // A nested type is a static member: the type's own TypeReference has it, an instance of the type does not.
+        _engine.SetValue("TestClassType", TypeReference.CreateTypeReference(_engine, typeof(TestClass)));
+
+        var pdMethod = _engine.Evaluate("Object.getOwnPropertyDescriptor(TestClassType, 'NestedType')");
         CheckPropertyDescriptor(pdMethod, false, false, false, true, false, false);
 
-        var pd = _engine.Evaluate("testClass").AsObject().GetOwnProperty("NestedType");
-        // use PropertyDescriptor to wrap nested type directly
-        //if (checkType) pd.Should().BeOfType<PropertyDescriptor>();
+        var pd = _engine.Evaluate("TestClassType").AsObject().GetOwnProperty("NestedType");
         pd.IsAccessorDescriptor().Should().BeFalse();
         pd.IsDataDescriptor().Should().BeTrue();
+
+        _engine.Evaluate("Object.getOwnPropertyDescriptor(testClass, 'NestedType')").IsUndefined().Should().BeTrue();
+        _engine.Evaluate("testClass").AsObject().GetOwnProperty("NestedType").Should().BeSameAs(PropertyDescriptor.Undefined);
     }
 
     [Test]

@@ -10,8 +10,11 @@
 document's fetch", and every one of them is off by default**, so an engine whose host names none behaves
 byte-for-byte as it did before they existed: `BaseUrl` (the API base URL a relative input resolves against),
 `Referrer` + `ReferrerPolicy`, `Origin`, `CookieJar`, and `Observer`. They exist for `Jint.Browser`, and they
-are ordinary settings any embedder can use. Three things about them are decisions rather than
-implementations.
+are ordinary settings any embedder can use. `BaseUrl` and `Referrer` are read once, and a document's base
+URL and URL are not — a `<base href>`, a `pushState` and a child frame each move them — so the lanes ask
+`WebApiEngineState.ApiBaseUrl(realm)` and `ClientReferrer(realm)` on the engine thread, which consult the
+internal `IEnvironmentSettingsProvider` a browser host installs and fall back to the settings. Three things
+about them are decisions rather than implementations.
 
 **`UserAgent` is a sixth setting and is deliberately not one of the five**: it is on by default, because the
 standard's *default `User-Agent` value* is what a user agent appends when the request named none
@@ -28,7 +31,16 @@ header from that hop on: the value a hop computed becomes the next hop's *source
 already reduced a URL to its origin never widens it again. `FetchTransport.Append` is the one place all three
 are decided, and it appends each **only when the script did not set that header itself** — a divergence from
 the standard, which appends unconditionally because its forbidden-request-header list has already stopped a
-script setting them, and Jint deliberately does not enforce that list (see `HeadersGuard`). The one thing
+script setting them, and Jint does not enforce that list by default (see `HeadersGuard`). **A browser host
+does:** the internal `EnforceForbiddenHeaders`, which `Jint.Browser` sets on every page and worker engine,
+makes the `request`/`response` guards and `setRequestHeader` drop the forbidden names and keeps
+`Set-Cookie` out of every response script reads, while the jar, the cache and the observer still see it.
+Beside it, the internal `EnforceCors` holds `fetch`, XHR and `EventSource` to the CORS protocol
+(`FetchCors`): **tainting is decided per hop inside the redirect loop**, because a redirect re-enters main
+fetch, and the CORS check runs on every response that loop reaches — a redirect's and a cached one's — while
+the CORS and opaque *filters* are applied only to the script's copy, after the observer was told the whole
+response. A host's `Fulfill` is not checked. The only loads a browser host drives itself that set the flag
+are module scripts, which are `cors`-mode fetches; their CORS origin is the document's, never its base URL. The one thing
 that is *not* recomputed is a `Continue` interception's rewrites: they apply to the hop that was answered,
 because the observer is asked again for the next one.
 

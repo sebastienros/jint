@@ -36,7 +36,10 @@ Either address works and they are worth knowing apart:
 - **`devtools://devtools/bundled/js_app.html?experiments=true&v8only=true&ws=127.0.0.1:9229/devtools/page/<targetId>`**
   — paste it into the address bar of a Chrome tab. `v8only=true` is what makes the front end open its
   JavaScript-only layout rather than asking for a page that does not exist. Chrome refuses to navigate to
-  `devtools://` from a link or from automation, so this one has to be typed.
+  `devtools://` from a link or from automation, so this one has to be typed. Its socket carries
+  `Origin: devtools://devtools`, which the server always accepts, so no `AllowedOrigins` entry is needed. A
+  front end served from a web origin instead is answered `403` until a host adds the origin the `403` body
+  names to `AllowedOrigins` (`jint-browser serve --allow-origin <origin>`).
 
 ## What each panel should show
 

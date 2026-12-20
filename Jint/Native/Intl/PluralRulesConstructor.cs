@@ -57,18 +57,21 @@ internal sealed partial class PluralRulesConstructor : Constructor
         var locales = arguments.At(0);
         var options = arguments.At(1);
 
-        // Get options object
+        // https://tc39.es/ecma402/#sec-initializepluralrules: OrdinaryCreateFromConstructor reads
+        // newTarget.prototype first, then ResolveOptions canonicalizes locales (step 1) and only then coerces
+        // options (step 3), so a throwing locales argument is the error the caller sees, not an options one.
+        var proto = GetPrototypeFromConstructor(newTarget, static intrinsics => intrinsics.PluralRules.PrototypeObject);
+        var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
         var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);
 
-        // https://tc39.es/ecma402/#sec-resolveoptions step 3: the localeMatcher option is read - and
+        // https://tc39.es/ecma402/#sec-resolveoptions step 4: the localeMatcher option is read - and
         // validated against « "lookup", "best fit" » - before any of the options below it. Reading it
         // through ResolveLocale instead skipped the validation entirely, so a bad value was silently
         // accepted rather than raising a RangeError.
         var localeMatcher = GetStringOption(optionsObj, "localeMatcher", in LocaleMatcherValues, "best fit");
 
         // Resolve locale
-        var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
-        var availableLocales = IntlUtilities.GetAvailableLocales();
+        var availableLocales = Data.PluralRulesData.AvailableLocales;
         var resolvedLocale = ResolvePluralRulesLocale(_engine, availableLocales, requestedLocales, localeMatcher);
 
         // Get type option
@@ -125,8 +128,29 @@ internal sealed partial class PluralRulesConstructor : Constructor
         // Get CultureInfo for the locale
         var culture = IntlUtilities.GetCultureInfo(resolvedLocale) ?? CultureInfo.InvariantCulture;
 
-        // Get prototype from newTarget (for cross-realm construction)
-        var proto = GetPrototypeFromConstructor(newTarget, static intrinsics => intrinsics.PluralRules.PrototypeObject);
+        // https://tc39.es/ecma402/#sec-intl.pluralrules.prototype.select reads the plural operands from the number as
+        // FormatNumericToString rounds it with these digit options; a NumberFormat holding them writes it.
+        var digitOptions = OrdinaryObjectCreate(_engine, null);
+        digitOptions.CreateDataPropertyOrThrow("numberingSystem", "latn");
+        digitOptions.CreateDataPropertyOrThrow("useGrouping", false);
+        digitOptions.CreateDataPropertyOrThrow("minimumIntegerDigits", minimumIntegerDigits);
+        if (minimumSignificantDigits is { } minimumSignificant)
+        {
+            digitOptions.CreateDataPropertyOrThrow("minimumSignificantDigits", minimumSignificant);
+            digitOptions.CreateDataPropertyOrThrow("maximumSignificantDigits", maximumSignificantDigits!.Value);
+        }
+        else
+        {
+            digitOptions.CreateDataPropertyOrThrow("minimumFractionDigits", minimumFractionDigits!.Value);
+            digitOptions.CreateDataPropertyOrThrow("maximumFractionDigits", maximumFractionDigits!.Value);
+        }
+
+        digitOptions.CreateDataPropertyOrThrow("roundingIncrement", roundingIncrement);
+        digitOptions.CreateDataPropertyOrThrow("roundingMode", roundingMode);
+        digitOptions.CreateDataPropertyOrThrow("roundingPriority", roundingPriority);
+        digitOptions.CreateDataPropertyOrThrow("trailingZeroDisplay", trailingZeroDisplay);
+        var numberFormatConstructor = (NumberFormatConstructor) _realm.Intrinsics.NumberFormat;
+        var digits = (JsNumberFormat) numberFormatConstructor.Construct([new JsString("en"), digitOptions], numberFormatConstructor);
 
         return new JsPluralRules(
             _engine,
@@ -144,7 +168,8 @@ internal sealed partial class PluralRulesConstructor : Constructor
             roundingPriority,
             roundingIncrement,
             trailingZeroDisplay,
-            culture);
+            culture,
+            digits);
     }
 
     private string GetStringOption(ObjectInstance options, string property, in StringSearchValues values, string fallback)
@@ -211,7 +236,7 @@ internal sealed partial class PluralRulesConstructor : Constructor
     private JsArray SupportedLocalesOf(JsValue thisObject, JsValue locales, JsValue options)
     {
         var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
-        var availableLocales = IntlUtilities.GetAvailableLocales();
+        var availableLocales = Data.PluralRulesData.AvailableLocales;
 
         // Validate localeMatcher option
         var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);

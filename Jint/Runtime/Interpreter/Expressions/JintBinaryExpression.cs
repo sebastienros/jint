@@ -782,13 +782,41 @@ internal abstract class JintBinaryExpression : JintExpression
     /// answers <see langword="false"/> through <see cref="HostInterop"/>; the selection rules are on
     /// <see cref="TryOperatorOverloadingWithReflection"/>.
     /// </summary>
+    /// <remarks>
+    /// Only a pair with at least one <see cref="IsHostOperand">host operand</see> is offered to the lookup. The
+    /// other operand may be anything, so <c>v + 1</c> and <c>'s' + v</c> still find a host's <c>(T, double)</c> and
+    /// <c>(string, T)</c> operators.
+    /// </remarks>
     internal static bool TryOperatorOverloading(
         EvaluationContext context,
         JsValue leftValue,
         JsValue rightValue,
         string? clrName,
-        [NotNullWhen(true)] out object? result) =>
-        HostInterop.Instance.TryBinaryOperator(context, leftValue, rightValue, clrName, out result);
+        [NotNullWhen(true)] out object? result)
+    {
+        if (!IsHostOperand(leftValue) && !IsHostOperand(rightValue))
+        {
+            result = null;
+            return false;
+        }
+
+        return HostInterop.Instance.TryBinaryOperator(context, leftValue, rightValue, clrName, out result);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="value"/> is a CLR object projected into script, which is what makes an operator
+    /// expression eligible for a CLR operator at all.
+    /// </summary>
+    /// <remarks>
+    /// The lookup reads an operand's CLR form, <see cref="JsValue.ToObject"/>, and a value the engine created has
+    /// one too: a BigInt is a <see cref="BigInteger"/>, a string a <see cref="string"/>, a Date a
+    /// <see cref="DateTime"/>, and each of those declares operators of its own. Offering them let <c>5n + 1n</c>
+    /// answer a wrapped <see cref="BigInteger"/>, <c>5n + 1</c> skip its <c>TypeError</c>, the difference of two
+    /// Dates be a <see cref="TimeSpan"/> and two String objects with the same contents be loosely equal. Their
+    /// meaning is the specification's, whatever the option says; the option is for host types.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool IsHostOperand(JsValue value) => value.IsObject() && value is IObjectWrapper;
 
     /// <summary>
     /// The reflection lane behind <see cref="TryOperatorOverloading"/>.
@@ -1058,6 +1086,13 @@ internal abstract class JintBinaryExpression : JintExpression
             return new SingletonStrictEqualityExpression(expression, operandIsLeft: false, leftSingleton.Value, invert);
         }
 
+        // x === undefined where the analysis did not fold `undefined`; only with `undefined` on the right, where the
+        // operand is read first and nothing has to be parked across its suspension
+        if (leftSingleton is null && IsRuntimeUndefinedCandidate(expression.Right) && !IsRuntimeUndefinedCandidate(expression.Left))
+        {
+            return new RuntimeUndefinedStrictEqualityExpression(expression, invert);
+        }
+
         // x === true / x === "literal" (either orientation)
         if (expression.Right is Literal rightLiteral && expression.Left is not Literal && GetFusibleLiteralValue(rightLiteral) is { } rightValue)
         {
@@ -1087,10 +1122,15 @@ internal abstract class JintBinaryExpression : JintExpression
     /// when BOTH sides are singletons (e.g. `null == undefined`) — that is left to the generic path,
     /// mirroring <see cref="TryBuildFusedStrictEquality"/>, so cross-singleton semantics are preserved.
     /// </summary>
-    private static SingletonLooseEqualityExpression? TryBuildFusedLooseEquality(NonLogicalBinaryExpression expression, bool invert)
+    private static JintBinaryExpression? TryBuildFusedLooseEquality(NonLogicalBinaryExpression expression, bool invert)
     {
         var leftSingleton = GetKnownSingletonType(expression.Left);
         var rightSingleton = GetKnownSingletonType(expression.Right);
+
+        if (leftSingleton is null && IsRuntimeUndefinedCandidate(expression.Right) && !IsRuntimeUndefinedCandidate(expression.Left))
+        {
+            return new RuntimeUndefinedLooseEqualityExpression(expression, invert);
+        }
 
         if (rightSingleton is not null && leftSingleton is null)
         {
@@ -1116,6 +1156,12 @@ internal abstract class JintBinaryExpression : JintExpression
         Literal literal when JintLiteralExpression.ConvertToJsValue(literal) is JsNull => InternalTypes.Null,
         _ => null,
     };
+
+    // The identifier `undefined` the analysis did not fold, which JintIdentifierExpression may fold at run time: the
+    // same test its constructor makes.
+    private static bool IsRuntimeUndefinedCandidate(Expression expression)
+        => expression is Identifier { Name: "undefined" } identifier
+           && identifier.UserData is not Jint.Runtime.Environments.Environment.BindingName { CalculatedValue: not null };
 
     // typeof only ever returns these interned singletons (JintTypeOfExpression.GetTypeOfString and
     // the unresolvable-reference shortcut), so a mapped literal compares by reference and an
@@ -1395,6 +1441,128 @@ internal abstract class JintBinaryExpression : JintExpression
     }
 
     /// <summary>
+    /// `x === undefined` (and !==) for an <c>undefined</c> the static analysis did not fold. Once the read has been
+    /// folded at run time (JintIdentifierExpression.TryFoldUndefinedAtRunTime) its name carries the value, so this
+    /// answers with <see cref="SingletonStrictEqualityExpression"/>'s one type test, the fold's own test standing in
+    /// for the read it replaces; until then, or for a read that is shadowed and never folds, it reads the identifier
+    /// and compares as the generic strict equality does. The operand is evaluated first either way, as the left
+    /// operand is, and the identifier can neither suspend nor run code, so nothing has to be parked for a resume.
+    /// </summary>
+    private sealed class RuntimeUndefinedStrictEqualityExpression : JintBinaryExpression
+    {
+        private readonly JintIdentifierExpression _undefined;
+        private readonly bool _invert;
+
+        public RuntimeUndefinedStrictEqualityExpression(NonLogicalBinaryExpression expression, bool invert) : base(expression)
+        {
+            _undefined = (JintIdentifierExpression) _right;
+            _invert = invert;
+        }
+
+        protected override object EvaluateInternal(EvaluationContext context)
+        {
+            var value = _left.GetValue(context);
+            if (context.IsSuspended())
+            {
+                return JsValue.Undefined;
+            }
+
+            return Matches(context, value) ? JsBoolean.True : JsBoolean.False;
+        }
+
+        public override bool GetBooleanValue(EvaluationContext context)
+        {
+            var value = _left.GetValue(context);
+            if (context.IsSuspended())
+            {
+                return false;
+            }
+
+            return Matches(context, value);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private bool Matches(EvaluationContext context, JsValue value)
+        {
+            var equal = _undefined.Identifier.CalculatedValue is not null
+                ? value._type == InternalTypes.Undefined
+                : value == _undefined.GetValue(context);
+            return equal != _invert;
+        }
+    }
+
+    /// <summary>
+    /// `x == undefined` (and !=) for an <c>undefined</c> the static analysis did not fold; see
+    /// <see cref="RuntimeUndefinedStrictEqualityExpression"/>. Folded, it answers with
+    /// <see cref="SingletonLooseEqualityExpression"/>'s mask, except where operator overloading is on: the generic
+    /// path then asks the operand's CLR type first, and so does this.
+    /// </summary>
+    private sealed class RuntimeUndefinedLooseEqualityExpression : JintBinaryExpression
+    {
+        private const InternalTypes NullOrUndefinedOrHtmlDda = InternalTypes.Null | InternalTypes.Undefined | InternalTypes.IsHTMLDDA;
+
+        private readonly JintIdentifierExpression _undefined;
+        private readonly bool _invert;
+
+        public RuntimeUndefinedLooseEqualityExpression(NonLogicalBinaryExpression expression, bool invert) : base(expression)
+        {
+            _undefined = (JintIdentifierExpression) _right;
+            _invert = invert;
+        }
+
+        protected override object EvaluateInternal(EvaluationContext context)
+        {
+            var value = _left.GetValue(context);
+            if (context.IsSuspended())
+            {
+                return JsValue.Undefined;
+            }
+
+            if (_undefined.Identifier.CalculatedValue is not null && !context.OperatorOverloadingAllowed)
+            {
+                var nullish = (value._type & NullOrUndefinedOrHtmlDda) != InternalTypes.Empty;
+                return nullish != _invert ? JsBoolean.True : JsBoolean.False;
+            }
+
+            return CompareGeneric(context, value);
+        }
+
+        public override bool GetBooleanValue(EvaluationContext context)
+        {
+            var value = _left.GetValue(context);
+            if (context.IsSuspended())
+            {
+                return false;
+            }
+
+            if (_undefined.Identifier.CalculatedValue is not null && !context.OperatorOverloadingAllowed)
+            {
+                return ((value._type & NullOrUndefinedOrHtmlDda) != InternalTypes.Empty) != _invert;
+            }
+
+            return TypeConverter.ToBoolean(CompareGeneric(context, value));
+        }
+
+        // EqualBinaryExpression's path from its operator-overloading probe on
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private JsValue CompareGeneric(EvaluationContext context, JsValue left)
+        {
+            var right = _undefined.GetValue(context);
+            if (context.OperatorOverloadingAllowed
+                && TryOperatorOverloading(context, left, right, _invert ? "op_Inequality" : "op_Equality", out var opResult))
+            {
+                return JsValue.FromObject(context.Engine, opResult);
+            }
+
+            var equality = left.Type == right.Type
+                ? left.Equals(right)
+                : left.IsLooselyEqual(right);
+
+            return equality != _invert ? JsBoolean.True : JsBoolean.False;
+        }
+    }
+
+    /// <summary>
     /// Fused `typeof x === "literal"` (and !==): the typeof side evaluates through the normal
     /// JintTypeOfExpression — keeping the unresolvable-identifier shortcut and host-object
     /// classification untouched — and since typeof only ever produces the interned JsString
@@ -1586,6 +1754,19 @@ internal abstract class JintBinaryExpression : JintExpression
                 return unboxedLeft < unboxedRight;
             }
 
+            if (context.CanEvaluateUnboxed)
+            {
+                var leftVal = _left.EvaluateNumberOrValue(context, out var leftNum);
+                var rightVal = _right.EvaluateNumberOrValue(context, out var rightNum);
+                if (leftVal is null && rightVal is null)
+                {
+                    return leftNum < rightNum;
+                }
+
+                var cmpVal = Compare(leftVal ?? JsNumber.Create(leftNum), rightVal ?? JsNumber.Create(rightNum));
+                return cmpVal._type != InternalTypes.Undefined && Unsafe.As<JsBoolean>(cmpVal)._value;
+            }
+
             if (!TryEvaluateOperands(context, out var left, out var right))
             {
                 return false;
@@ -1652,6 +1833,19 @@ internal abstract class JintBinaryExpression : JintExpression
                 return unboxedLeft > unboxedRight;
             }
 
+            if (context.CanEvaluateUnboxed)
+            {
+                var leftVal = _left.EvaluateNumberOrValue(context, out var leftNum);
+                var rightVal = _right.EvaluateNumberOrValue(context, out var rightNum);
+                if (leftVal is null && rightVal is null)
+                {
+                    return leftNum > rightNum;
+                }
+
+                var cmpVal = Compare(rightVal ?? JsNumber.Create(rightNum), leftVal ?? JsNumber.Create(leftNum), false);
+                return cmpVal._type != InternalTypes.Undefined && Unsafe.As<JsBoolean>(cmpVal)._value;
+            }
+
             if (!TryEvaluateOperands(context, out var left, out var right))
             {
                 return false;
@@ -1716,11 +1910,57 @@ internal abstract class JintBinaryExpression : JintExpression
             return JintStackProbeExpression.BuildOperand(left);
         }
 
+        internal override JsValue? EvaluateNumberOrValue(EvaluationContext context, out double number)
+        {
+            if (_numericLane is not null && _numericLane.Lane.TryGetOperands(context, out var unboxedLeft, out var unboxedRight))
+            {
+                number = unboxedLeft + unboxedRight;
+                return null;
+            }
+
+            if (context.CanEvaluateUnboxed)
+            {
+                return EvaluatePlusNumberOrValue(context, out number);
+            }
+
+            return base.EvaluateNumberOrValue(context, out number);
+        }
+
+        private JsValue? EvaluatePlusNumberOrValue(EvaluationContext context, out double number)
+        {
+            var leftVal = _left.EvaluateNumberOrValue(context, out var leftNum);
+            var rightVal = _right.EvaluateNumberOrValue(context, out var rightNum);
+            if (leftVal is null && rightVal is null)
+            {
+                number = leftNum + rightNum;
+                return null;
+            }
+
+            context.LastSyntaxElement = _expression;
+            var lprim = TypeConverter.ToPrimitive(leftVal ?? JsNumber.Create(leftNum));
+            var rprim = TypeConverter.ToPrimitive(rightVal ?? JsNumber.Create(rightNum));
+            var result = ApplyAdditionToPrimitives(context, lprim, rprim);
+            if (result.IsNumber())
+            {
+                number = Unsafe.As<JsNumber>(result)._value;
+                return null;
+            }
+
+            number = 0;
+            return result;
+        }
+
         protected override object EvaluateInternal(EvaluationContext context)
         {
             if (_numericLane is not null && _numericLane.Lane.TryGetOperands(context, out var unboxedLeft, out var unboxedRight))
             {
                 return JsNumber.Create(unboxedLeft + unboxedRight);
+            }
+
+            if (context.CanEvaluateUnboxed)
+            {
+                var val = EvaluatePlusNumberOrValue(context, out var num);
+                return val ?? JsNumber.Create(num);
             }
 
             if (!TryEvaluateOperands(context, out var left, out var right))
@@ -1930,6 +2170,24 @@ internal abstract class JintBinaryExpression : JintExpression
             }
 
             return operands;
+        }
+
+        internal override JsValue? EvaluateNumberOrValue(EvaluationContext context, out double number)
+        {
+            if (_kind == ChainKind.NotString && context.CanEvaluateUnboxed)
+            {
+                return base.EvaluateNumberOrValue(context, out number);
+            }
+
+            var val = (JsValue) EvaluateInternal(context);
+            if (val.IsNumber())
+            {
+                number = Unsafe.As<JsNumber>(val)._value;
+                return null;
+            }
+
+            number = 0;
+            return val;
         }
 
         protected override object EvaluateInternal(EvaluationContext context)
@@ -2325,11 +2583,57 @@ internal abstract class JintBinaryExpression : JintExpression
             _numericLane.Initialize(_left, _right);
         }
 
+        internal override JsValue? EvaluateNumberOrValue(EvaluationContext context, out double number)
+        {
+            if (_numericLane.TryGetOperands(context, out var unboxedLeft, out var unboxedRight))
+            {
+                number = unboxedLeft - unboxedRight;
+                return null;
+            }
+
+            if (context.CanEvaluateUnboxed)
+            {
+                return EvaluateMinusNumberOrValue(context, out number);
+            }
+
+            return base.EvaluateNumberOrValue(context, out number);
+        }
+
+        private JsBigInt? EvaluateMinusNumberOrValue(EvaluationContext context, out double number)
+        {
+            var leftVal = _left.EvaluateNumberOrValue(context, out var leftNum);
+            var rightVal = _right.EvaluateNumberOrValue(context, out var rightNum);
+            if (leftVal is null && rightVal is null)
+            {
+                number = leftNum - rightNum;
+                return null;
+            }
+
+            context.LastSyntaxElement = _expression;
+            var left = TypeConverter.ToNumeric(leftVal ?? JsNumber.Create(leftNum));
+            var right = TypeConverter.ToNumeric(rightVal ?? JsNumber.Create(rightNum));
+            if (AreNonBigIntOperands(left, right))
+            {
+                number = left.AsNumber() - right.AsNumber();
+                return null;
+            }
+
+            AssertValidBigIntArithmeticOperands(left, right);
+            number = 0;
+            return JsBigInt.Create(TypeConverter.ToBigInt(left) - TypeConverter.ToBigInt(right));
+        }
+
         protected override object EvaluateInternal(EvaluationContext context)
         {
             if (_numericLane.TryGetOperands(context, out var unboxedLeft, out var unboxedRight))
             {
                 return JsNumber.Create(unboxedLeft - unboxedRight);
+            }
+
+            if (context.CanEvaluateUnboxed)
+            {
+                var val = EvaluateMinusNumberOrValue(context, out var num);
+                return (JsValue?) val ?? JsNumber.Create(num);
             }
 
             if (!TryEvaluateOperands(context, out var left, out var right))
@@ -2380,6 +2684,46 @@ internal abstract class JintBinaryExpression : JintExpression
             _numericLane.Initialize(_left, _right);
         }
 
+        internal override JsValue? EvaluateNumberOrValue(EvaluationContext context, out double number)
+        {
+            if (_numericLane.TryGetOperands(context, out var unboxedLeft, out var unboxedRight))
+            {
+                number = unboxedLeft * unboxedRight;
+                return null;
+            }
+
+            if (context.CanEvaluateUnboxed)
+            {
+                return EvaluateTimesNumberOrValue(context, out number);
+            }
+
+            return base.EvaluateNumberOrValue(context, out number);
+        }
+
+        private JsBigInt? EvaluateTimesNumberOrValue(EvaluationContext context, out double number)
+        {
+            var leftVal = _left.EvaluateNumberOrValue(context, out var leftNum);
+            var rightVal = _right.EvaluateNumberOrValue(context, out var rightNum);
+            if (leftVal is null && rightVal is null)
+            {
+                number = leftNum * rightNum;
+                return null;
+            }
+
+            context.LastSyntaxElement = _expression;
+            var leftNumeric = TypeConverter.ToNumeric(leftVal ?? JsNumber.Create(leftNum));
+            var rightNumeric = TypeConverter.ToNumeric(rightVal ?? JsNumber.Create(rightNum));
+            if (leftNumeric.IsNumber() && rightNumeric.IsNumber())
+            {
+                number = leftNumeric.AsNumber() * rightNumeric.AsNumber();
+                return null;
+            }
+
+            AssertValidBigIntArithmeticOperands(leftNumeric, rightNumeric);
+            number = 0;
+            return JsBigInt.Create(leftNumeric.AsBigInt() * rightNumeric.AsBigInt());
+        }
+
         protected override object EvaluateInternal(EvaluationContext context)
         {
             if (_numericLane.TryGetOperands(context, out var unboxedLeft, out var unboxedRight))
@@ -2387,6 +2731,12 @@ internal abstract class JintBinaryExpression : JintExpression
                 // raw-double multiply is Number::multiply bit for bit, including -0 for zero
                 // products of opposite signs
                 return JsNumber.Create(unboxedLeft * unboxedRight);
+            }
+
+            if (context.CanEvaluateUnboxed)
+            {
+                var val = EvaluateTimesNumberOrValue(context, out var num);
+                return (JsValue?) val ?? JsNumber.Create(num);
             }
 
             if (!TryEvaluateOperands(context, out var left, out var right))
@@ -2442,11 +2792,57 @@ internal abstract class JintBinaryExpression : JintExpression
             _numericLane.Initialize(_left, _right);
         }
 
+        internal override JsValue? EvaluateNumberOrValue(EvaluationContext context, out double number)
+        {
+            if (_numericLane.TryGetOperands(context, out var unboxedLeft, out var unboxedRight))
+            {
+                number = unboxedLeft / unboxedRight;
+                return null;
+            }
+
+            if (context.CanEvaluateUnboxed)
+            {
+                return EvaluateDivideNumberOrValue(context, out number);
+            }
+
+            return base.EvaluateNumberOrValue(context, out number);
+        }
+
+        private JsValue? EvaluateDivideNumberOrValue(EvaluationContext context, out double number)
+        {
+            var leftVal = _left.EvaluateNumberOrValue(context, out var leftNum);
+            var rightVal = _right.EvaluateNumberOrValue(context, out var rightNum);
+            if (leftVal is null && rightVal is null)
+            {
+                number = leftNum / rightNum;
+                return null;
+            }
+
+            context.LastSyntaxElement = _expression;
+            var left = TypeConverter.ToNumeric(leftVal ?? JsNumber.Create(leftNum));
+            var right = TypeConverter.ToNumeric(rightVal ?? JsNumber.Create(rightNum));
+            var res = Divide(context, left, right);
+            if (res.IsNumber())
+            {
+                number = Unsafe.As<JsNumber>(res)._value;
+                return null;
+            }
+
+            number = 0;
+            return res;
+        }
+
         protected override object EvaluateInternal(EvaluationContext context)
         {
             if (_numericLane.TryGetOperands(context, out var unboxedLeft, out var unboxedRight))
             {
                 return JsNumber.Create(unboxedLeft / unboxedRight);
+            }
+
+            if (context.CanEvaluateUnboxed)
+            {
+                var val = EvaluateDivideNumberOrValue(context, out var num);
+                return val ?? JsNumber.Create(num);
             }
 
             if (!TryEvaluateOperands(context, out var left, out var right))
@@ -2598,6 +2994,21 @@ internal abstract class JintBinaryExpression : JintExpression
             if (_numericLane.TryGetOperands(context, out var unboxedLeft, out var unboxedRight))
             {
                 return _leftFirst ? unboxedLeft >= unboxedRight : unboxedLeft <= unboxedRight;
+            }
+
+            if (context.CanEvaluateUnboxed)
+            {
+                var leftVal = _left.EvaluateNumberOrValue(context, out var leftNum);
+                var rightVal = _right.EvaluateNumberOrValue(context, out var rightNum);
+                if (leftVal is null && rightVal is null)
+                {
+                    return _leftFirst ? leftNum >= rightNum : leftNum <= rightNum;
+                }
+
+                var l = leftVal ?? JsNumber.Create(leftNum);
+                var r = rightVal ?? JsNumber.Create(rightNum);
+                var cmpVal = Compare(_leftFirst ? l : r, _leftFirst ? r : l, _leftFirst);
+                return !cmpVal.IsUndefined() && !Unsafe.As<JsBoolean>(cmpVal)._value;
             }
 
             if (!TryEvaluateOperands(context, out var leftValue, out var rightValue))
@@ -2813,6 +3224,16 @@ internal abstract class JintBinaryExpression : JintExpression
                 return privateName is not null && oi.PrivateElementFind(privateName) is not null ? JsBoolean.True : JsBoolean.False;
             }
 
+            // ? HasProperty(rval, ? ToPropertyKey(lval)): an Object key is converted exactly once, here, so an
+            // exotic HasProperty (an Array's, a typed array's) cannot convert it a second time. A primitive key
+            // converts without a side effect, and HasProperty keeps its own number fast lanes (an array index), so
+            // only an Object pays for the conversion. A CLR wrapper is the exception: a Dictionary<TKey, _> it
+            // wraps answers `model in obj` by the host key object, which the conversion would turn into its string.
+            if (left.IsObject() && oi is not ObjectWrapper)
+            {
+                left = TypeConverter.ToPropertyKey(left);
+            }
+
             return oi.HasProperty(left) ? JsBoolean.True : JsBoolean.False;
         }
     }
@@ -2826,6 +3247,44 @@ internal abstract class JintBinaryExpression : JintExpression
             _numericLane.Initialize(_left, _right);
         }
 
+        internal override JsValue? EvaluateNumberOrValue(EvaluationContext context, out double number)
+        {
+            if (_numericLane.TryGetOperands(context, out var unboxedLeft, out var unboxedRight))
+            {
+                number = RemainderUnboxed(unboxedLeft, unboxedRight);
+                return null;
+            }
+
+            if (context.CanEvaluateUnboxed)
+            {
+                return EvaluateModuloNumberOrValue(context, out number);
+            }
+
+            return base.EvaluateNumberOrValue(context, out number);
+        }
+
+        private JsValue? EvaluateModuloNumberOrValue(EvaluationContext context, out double number)
+        {
+            var leftVal = _left.EvaluateNumberOrValue(context, out var leftNum);
+            var rightVal = _right.EvaluateNumberOrValue(context, out var rightNum);
+            if (leftVal is null && rightVal is null)
+            {
+                number = RemainderUnboxed(leftNum, rightNum);
+                return null;
+            }
+
+            context.LastSyntaxElement = _expression;
+            var res = Remainder(context, leftVal ?? JsNumber.Create(leftNum), rightVal ?? JsNumber.Create(rightNum));
+            if (res.IsNumber())
+            {
+                number = Unsafe.As<JsNumber>(res)._value;
+                return null;
+            }
+
+            number = 0;
+            return res;
+        }
+
         protected override object EvaluateInternal(EvaluationContext context)
         {
             if (_numericLane.TryGetOperands(context, out var unboxedLeft, out var unboxedRight))
@@ -2833,6 +3292,12 @@ internal abstract class JintBinaryExpression : JintExpression
                 // Number::remainder: reuse the raw-number operation, preserving -0 and
                 // special values without materializing slot-stored numeric operands.
                 return JsNumber.Create(RemainderUnboxed(unboxedLeft, unboxedRight));
+            }
+
+            if (context.CanEvaluateUnboxed)
+            {
+                var val = EvaluateModuloNumberOrValue(context, out var num);
+                return val ?? JsNumber.Create(num);
             }
 
             if (!TryEvaluateOperands(context, out var left, out var right))
@@ -2878,6 +3343,46 @@ internal abstract class JintBinaryExpression : JintExpression
             _lane.Initialize(_left, _right);
         }
 
+        internal override JsValue? EvaluateNumberOrValue(EvaluationContext context, out double number)
+        {
+            if (_lane.TryGetInt32Operands(context, out var leftInt, out var rightInt))
+            {
+                number = EvaluateIntegerBitwiseDouble(_operator, leftInt, rightInt);
+                return null;
+            }
+
+            if (context.CanEvaluateUnboxed)
+            {
+                return EvaluateBitwiseNumberOrValue(context, out number);
+            }
+
+            return base.EvaluateNumberOrValue(context, out number);
+        }
+
+        private JsValue? EvaluateBitwiseNumberOrValue(EvaluationContext context, out double number)
+        {
+            var leftVal = _left.EvaluateNumberOrValue(context, out var leftNum);
+            var rightVal = _right.EvaluateNumberOrValue(context, out var rightNum);
+            if (leftVal is null && rightVal is null)
+            {
+                number = EvaluateBitwiseDouble(_operator, leftNum, rightNum);
+                return null;
+            }
+
+            context.LastSyntaxElement = _expression;
+            var lnum = TypeConverter.ToNumeric(leftVal ?? JsNumber.Create(leftNum));
+            var rnum = TypeConverter.ToNumeric(rightVal ?? JsNumber.Create(rightNum));
+            var res = EvaluateBitwiseOperation(context.Engine, _operator, lnum, rnum, _left._expression);
+            if (res.IsNumber())
+            {
+                number = Unsafe.As<JsNumber>(res)._value;
+                return null;
+            }
+
+            number = 0;
+            return res;
+        }
+
         protected override object EvaluateInternal(EvaluationContext context)
         {
             // `x ^ y` / `z & 3` over slot/global numbers: both operands read unboxed, the
@@ -2886,6 +3391,12 @@ internal abstract class JintBinaryExpression : JintExpression
             if (_lane.TryGetInt32Operands(context, out var leftInt, out var rightInt))
             {
                 return EvaluateIntegerBitwise(_operator, leftInt, rightInt);
+            }
+
+            if (context.CanEvaluateUnboxed)
+            {
+                var val = EvaluateBitwiseNumberOrValue(context, out var num);
+                return val ?? JsNumber.Create(num);
             }
 
             if (!TryEvaluateOperands(context, out var lval, out var rval))
@@ -2911,6 +3422,46 @@ internal abstract class JintBinaryExpression : JintExpression
     /// int32 (via integer-typed JsNumbers or the lane's int32-representability check, both of
     /// which agree with ToInt32 exactly).
     /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static double EvaluateIntegerBitwiseDouble(Operator op, int leftValue, int rightValue)
+    {
+        return op switch
+        {
+            Operator.BitwiseAnd => leftValue & rightValue,
+            Operator.BitwiseOr => leftValue | rightValue,
+            Operator.BitwiseXor => leftValue ^ rightValue,
+            Operator.LeftShift => leftValue << (rightValue & 0x1F),
+            Operator.RightShift => leftValue >> (rightValue & 0x1F),
+            Operator.UnsignedRightShift => (uint) leftValue >> (rightValue & 0x1F),
+            _ => ThrowUnknownBitwiseOp(op)
+        };
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static double EvaluateBitwiseDouble(Operator op, double leftNum, double rightNum)
+    {
+        var leftInt = (int) leftNum;
+        if (leftInt != leftNum)
+        {
+            leftInt = TypeConverter.ToInt32(leftNum);
+        }
+
+        var rightInt = (int) rightNum;
+        if (rightInt != rightNum)
+        {
+            rightInt = TypeConverter.ToInt32(rightNum);
+        }
+
+        return EvaluateIntegerBitwiseDouble(op, leftInt, rightInt);
+    }
+
+    [DoesNotReturn]
+    private static double ThrowUnknownBitwiseOp(Operator op)
+    {
+        Throw.ArgumentOutOfRangeException(nameof(op), "unknown shift operator");
+        return 0;
+    }
+
     internal static JsValue EvaluateIntegerBitwise(Operator op, int leftValue, int rightValue)
     {
         JsValue? result = null;

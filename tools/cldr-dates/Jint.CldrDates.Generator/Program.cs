@@ -3,8 +3,11 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Jint.CldrDates.Generator;
 
-// Regenerates Jint/Native/Intl/Data/DateTimePatterns.bin and DateTimePatternData.Data.cs from the CLDR release
-// pinned in tools/cldr-dates/pin.json. See tools/cldr-dates/README.md. The build never runs this.
+// Regenerates Jint/Native/Intl/Data/DateTimePatterns.bin, DateTimeCalendarPatterns.bin, TimeZoneNames.bin,
+// RelativeTimePatterns.bin and ListPatterns.bin, their headers, and MetaZoneData.Data.cs,
+// DefaultNumberingSystemData.Data.cs, PluralRulesData.Data.cs, NumberSymbolData.Data.cs, AvailableLocaleData.Data.cs and
+// LocaleAliasData.Data.cs from the CLDR release pinned in tools/cldr-dates/pin.json. See tools/cldr-dates/README.md.
+// The build never runs this.
 
 string? cacheDirectory = null;
 string? repository = null;
@@ -36,6 +39,18 @@ var binPath = Path.Combine(dataDirectory, "DateTimePatterns.bin");
 var codePath = Path.Combine(dataDirectory, "DateTimePatternData.Data.cs");
 var calendarBinPath = Path.Combine(dataDirectory, "DateTimeCalendarPatterns.bin");
 var calendarCodePath = Path.Combine(dataDirectory, "DateTimeCalendarPatternData.Data.cs");
+var zoneNameBinPath = Path.Combine(dataDirectory, "TimeZoneNames.bin");
+var zoneNameCodePath = Path.Combine(dataDirectory, "TimeZoneNameData.Data.cs");
+var relativeTimeBinPath = Path.Combine(dataDirectory, "RelativeTimePatterns.bin");
+var relativeTimeCodePath = Path.Combine(dataDirectory, "RelativeTimePatternData.Data.cs");
+var listBinPath = Path.Combine(dataDirectory, "ListPatterns.bin");
+var listCodePath = Path.Combine(dataDirectory, "ListPatternData.Data.cs");
+var metaZoneCodePath = Path.Combine(dataDirectory, "MetaZoneData.Data.cs");
+var numberingCodePath = Path.Combine(dataDirectory, "DefaultNumberingSystemData.Data.cs");
+var pluralCodePath = Path.Combine(dataDirectory, "PluralRulesData.Data.cs");
+var symbolsCodePath = Path.Combine(dataDirectory, "NumberSymbolData.Data.cs");
+var availableCodePath = Path.Combine(dataDirectory, "AvailableLocaleData.Data.cs");
+var aliasCodePath = Path.Combine(dataDirectory, "LocaleAliasData.Data.cs");
 
 var pin = Pin.Load(Path.Combine(toolDirectory, "pin.json"));
 Console.WriteLine($"CLDR {pin.CldrVersion} ({pin.CldrReleaseTag}) via cldr-json {pin.CldrJsonVersion}; inputs cached in {cacheDirectory}");
@@ -61,11 +76,88 @@ Console.WriteLine("  calendar round trip: every locale of every calendar decodes
 PrintCalendarStatistics(calendarResult);
 var calendarCode = EmitCalendarCode(pin, locales.Count, calendars, calendarResult);
 
+ZoneTable zoneTable;
+using (var englishTerritories = System.Text.Json.JsonDocument.Parse(inputs.LocaleNameFiles["package/main/en/territories.json"]))
+{
+    var territoryCodes = englishTerritories.RootElement.GetProperty("main").GetProperty("en").GetProperty("localeDisplayNames").GetProperty("territories")
+        .EnumerateObject().Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
+    zoneTable = ZoneTable.Read(inputs, territoryCodes);
+}
+
+var zoneNames = TimeZoneNameSlots.ExtractAll(inputs, ids, zoneTable);
+var zoneNameResult = SlotFile.Write("JTZN", pin.CldrVersion, zoneNames, parents);
+SlotFile.VerifyRoundTrip(zoneNameResult.Bytes, "JTZN", zoneNames, parents);
+Console.WriteLine($"  time zone names: {zoneTable.Zones.Count} zones, {zoneNames.SlotNames.Length} slots; round trip: every locale decodes to what was written");
+PrintSlotStatistics("TimeZoneNames.bin", zoneNameResult);
+var zoneNameCode = EmitSlotHeaderCode(
+    pin,
+    "TimeZoneNameData",
+    "TimeZoneNames.bin",
+    [
+        $"{pin.Package("cldr-dates-full").FileName} (timeZoneNames.json), npm integrity {pin.Package("cldr-dates-full").Integrity}",
+        $"{pin.Package("cldr-localenames-full").FileName} (territories.json), npm integrity {pin.Package("cldr-localenames-full").Integrity}",
+    ],
+    "the offset and region formats and each metazone's and each named zone's long and short names, and English's exemplar cities and countries a zone's generic location names. Which zones and countries are named is MetaZoneData.Data.cs's.",
+    locales.Count,
+    zoneNames,
+    zoneNameResult);
+
+var relativeTimes = RelativeTimeSlots.ExtractAll(inputs, ids);
+var relativeTimeResult = SlotFile.Write("JRTP", pin.CldrVersion, relativeTimes, parents);
+SlotFile.VerifyRoundTrip(relativeTimeResult.Bytes, "JRTP", relativeTimes, parents);
+Console.WriteLine($"  relative time patterns: {relativeTimes.SlotNames.Length} slots; round trip: every locale decodes to what was written");
+PrintSlotStatistics("RelativeTimePatterns.bin", relativeTimeResult);
+var relativeTimeCode = EmitSlotHeaderCode(
+    pin,
+    "RelativeTimePatternData",
+    "RelativeTimePatterns.bin",
+    [$"{pin.Package("cldr-dates-full").FileName} (dateFields.json), npm integrity {pin.Package("cldr-dates-full").Integrity}"],
+    "each unit's future and past pattern of each plural category in each style, and the phrases numeric: \"auto\" writes for -2 to 2.",
+    locales.Count,
+    relativeTimes,
+    relativeTimeResult);
+
+var lists = ListPatternSlots.ExtractAll(inputs, ids);
+var listResult = SlotFile.Write("JLPT", pin.CldrVersion, lists, parents);
+SlotFile.VerifyRoundTrip(listResult.Bytes, "JLPT", lists, parents);
+Console.WriteLine($"  list patterns: {lists.SlotNames.Length} slots; round trip: every locale decodes to what was written");
+PrintSlotStatistics("ListPatterns.bin", listResult);
+var listCode = EmitSlotHeaderCode(
+    pin,
+    "ListPatternData",
+    "ListPatterns.bin",
+    [$"{pin.Package("cldr-misc-full").FileName} (listPatterns.json), npm integrity {pin.Package("cldr-misc-full").Integrity}"],
+    "the start, middle, end and two-element patterns of each type (standard, or, unit) in each style.",
+    locales.Count,
+    lists,
+    listResult);
+var metaZoneCode = zoneTable.EmitCode(pin);
+
+var nonLatinDefaults = DefaultNumberingSystems.NonLatin(inputs, ids);
+Console.WriteLine($"  default numbering systems: {nonLatinDefaults.Count} of {ids.Count} locales default to one that is not latn");
+var numberingCode = DefaultNumberingSystems.EmitCode(pin, ids.Count, nonLatinDefaults);
+var pluralCode = PluralRules.EmitCode(pin, inputs);
+
+var numberSymbols = NumberSymbols.Build(inputs, ids, parents);
+Console.WriteLine($"  number symbols: {numberSymbols.Entries.Count} entries over {numberSymbols.Sets.Count} distinct sets give all {ids.Count} locales in all {numberSymbols.NumericSystems.Length} numeric systems");
+var symbolsCode = NumberSymbols.EmitCode(pin, ids.Count, numberSymbols);
+
+var defaultContent = DefaultContentLocales.Read(inputs, ids);
+Console.WriteLine($"  default content: {defaultContent.Count} locales cldr-json leaves out, each under a locale it carries");
+var availableCode = DefaultContentLocales.EmitCode(pin, defaultContent);
+
+var aliases = LocaleAliases.Read(inputs);
+Console.WriteLine($"  aliases: {aliases.Languages.Count} language aliases, {aliases.Rules.Count} rules of more fields, {aliases.Territories.Count} territory aliases; {aliases.Dropped.Count} types no valid tag matches ({string.Join(", ", aliases.Dropped)})");
+var aliasCode = LocaleAliases.EmitCode(pin, aliases);
+
 var failed = false;
 foreach (var (name, path, bytesPath, payload, bytes, text) in new[]
          {
              ("DateTimePatterns.bin", codePath, binPath, result.PayloadSha256, result.Bytes, code),
              ("DateTimeCalendarPatterns.bin", calendarCodePath, calendarBinPath, calendarResult.PayloadSha256, calendarResult.Bytes, calendarCode),
+             ("TimeZoneNames.bin", zoneNameCodePath, zoneNameBinPath, zoneNameResult.PayloadSha256, zoneNameResult.Bytes, zoneNameCode),
+             ("RelativeTimePatterns.bin", relativeTimeCodePath, relativeTimeBinPath, relativeTimeResult.PayloadSha256, relativeTimeResult.Bytes, relativeTimeCode),
+             ("ListPatterns.bin", listCodePath, listBinPath, listResult.PayloadSha256, listResult.Bytes, listCode),
          })
 {
     var committed = File.Exists(path) ? File.ReadAllText(path) : "";
@@ -99,7 +191,37 @@ foreach (var (name, path, bytesPath, payload, bytes, text) in new[]
     }
 }
 
+failed |= !await WriteCodeAsync(metaZoneCodePath, metaZoneCode, check).ConfigureAwait(false);
+failed |= !await WriteCodeAsync(numberingCodePath, numberingCode, check).ConfigureAwait(false);
+failed |= !await WriteCodeAsync(pluralCodePath, pluralCode, check).ConfigureAwait(false);
+failed |= !await WriteCodeAsync(symbolsCodePath, symbolsCode, check).ConfigureAwait(false);
+failed |= !await WriteCodeAsync(availableCodePath, availableCode, check).ConfigureAwait(false);
+failed |= !await WriteCodeAsync(aliasCodePath, aliasCode, check).ConfigureAwait(false);
+
 return failed ? 1 : 0;
+
+// A generated file that is code alone is compared as text, so a checkout's line endings are not a difference. Answers
+// whether the committed file is, or now is, what the pinned data generates.
+static async Task<bool> WriteCodeAsync(string path, string code, bool check)
+{
+    var name = Path.GetFileName(path);
+    var committed = File.Exists(path) ? File.ReadAllText(path).ReplaceLineEndings("\n") : "";
+    if (string.Equals(committed, code, StringComparison.Ordinal))
+    {
+        Console.WriteLine(check ? $"--check: {name} is what the pinned data generates" : $"  {name}: the content is the committed one; left as it is");
+        return true;
+    }
+
+    if (check)
+    {
+        Console.Error.WriteLine($"--check: {name} differs from what the pinned data generates");
+        return false;
+    }
+
+    await File.WriteAllTextAsync(path, code, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)).ConfigureAwait(false);
+    Console.WriteLine($"  wrote {path}");
+    return true;
+}
 
 static string FindRepository(string start)
 {
@@ -219,6 +341,74 @@ static void PrintCalendarStatistics(PatternFileResult result)
     }
 
     foreach (var block in result.Blocks.OrderByDescending(b => b.RawLength).Take(5))
+    {
+        Console.WriteLine($"  largest: {block.Language} {block.RawLength:N0} / {block.CompressedLength:N0} ({block.Locales.Count} locales)");
+    }
+}
+
+// The header of a resource of slots per locale (SlotFile): where it came from, what it holds and the hashes that tie the two.
+static string EmitSlotHeaderCode(Pin pin, string className, string resourceName, string[] inputs, string contents, int localeCount, SlotTable slots, PatternFileResult result)
+{
+    var payloadLength = result.IndexRawLength + result.Blocks.Sum(b => b.RawLength);
+    var fileSha256 = Inputs.Sha256(result.Bytes);
+    var builder = new StringBuilder();
+    builder.Append(CultureInfo.InvariantCulture, $$"""
+        // Generated from CLDR {{pin.CldrVersion}} (https://github.com/unicode-org/cldr/releases/tag/{{pin.CldrReleaseTag}}) by tools/cldr-dates;
+        // do not edit. The data is cldr-json {{pin.CldrJsonVersion}}'s, which resolves each locale's inheritance itself:
+        {{string.Join("\n", inputs.Select(i => "//   " + i))}}
+        {{Wrap($"{resourceName} carries, for each of the {localeCount} locales cldr-json has, {slots.SlotNames.Length} slots: {contents}")}}
+        // Every locale but the root stores only what differs from its CLDR parent, in DateTimePatterns.bin's language blocks
+        // ({{result.Blocks.Count}}). tools/cldr-dates/README.md describes the layout.
+        //   {{resourceName}}: {{result.Bytes.Length}} bytes, SHA-256 {{fileSha256}}
+        //   inflated content: {{payloadLength}} bytes, SHA-256 {{result.PayloadSha256}}
+        // Unicode License v3 (CREDITS.txt). The data is CLDR's own: update it from a later release, not entry by entry.
+
+        namespace Jint.Native.Intl.Data;
+
+        internal sealed partial class {{className}}
+        {
+            internal const string CldrVersion = "{{pin.CldrVersion}}";
+            internal const int LocaleCount = {{localeCount}};
+            internal const int SlotCount = {{slots.SlotNames.Length}};
+
+            /// <summary>
+            /// The SHA-256 of the inflated index followed by every inflated block in order, which does not depend on the
+            /// deflate encoder that wrote the resource.
+            /// </summary>
+            internal const string PayloadSha256 = "{{result.PayloadSha256}}";
+        }
+
+        """);
+    return builder.ToString().ReplaceLineEndings("\n");
+}
+
+// A comment's text in lines of at most 120 characters, each a "// " line.
+static string Wrap(string text)
+{
+    var lines = new List<string>();
+    var line = new StringBuilder("//");
+    foreach (var word in text.Split(' '))
+    {
+        if (line.Length + 1 + word.Length > 120)
+        {
+            lines.Add(line.ToString());
+            line.Clear().Append("//");
+        }
+
+        line.Append(' ').Append(word);
+    }
+
+    lines.Add(line.ToString());
+    return string.Join("\n", lines);
+}
+
+static void PrintSlotStatistics(string resourceName, PatternFileResult result)
+{
+    var payload = result.Blocks.Sum(b => b.RawLength);
+    Console.WriteLine($"{resourceName}: {result.Bytes.Length:N0} bytes");
+    Console.WriteLine($"  index: {result.IndexRawLength:N0} bytes inflated, {result.IndexCompressedLength:N0} deflated");
+    Console.WriteLine($"  {result.Blocks.Count} language blocks: {payload:N0} bytes inflated, {result.Blocks.Sum(b => b.CompressedLength):N0} deflated");
+    foreach (var block in result.Blocks.OrderByDescending(b => b.CompressedLength).Take(5))
     {
         Console.WriteLine($"  largest: {block.Language} {block.RawLength:N0} / {block.CompressedLength:N0} ({block.Locales.Count} locales)");
     }

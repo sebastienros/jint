@@ -627,6 +627,29 @@ internal sealed class JintMemberExpression : JintExpression
             && engine.ExecutionContext.Suspendable is null)
         {
             var baseValue = _objectExpression.GetValue(context);
+
+            if (_determinedProperty is null && baseValue is JsArray unboxedFastArray && unboxedFastArray.CanUseFastAccess)
+            {
+                var propVal = _propertyExpression!.EvaluateNumberOrValue(context, out var propNum);
+                context.LastSyntaxElement = _expression;
+                if (propVal is null)
+                {
+                    if (propNum >= 0 && propNum < uint.MaxValue)
+                    {
+                        var fastIdx = (uint) propNum;
+                        if (fastIdx == propNum && unboxedFastArray.TryGetValueFast(fastIdx, out var fastVal))
+                        {
+                            return fastVal;
+                        }
+                    }
+
+                    propVal = JsNumber.Create(propNum);
+                }
+
+                var unboxedRentedRef = engine._referencePool.Rent(baseValue, propVal, engine.ExecutionContext.Strict, thisValue: null);
+                return CompleteReadFromReference(context, engine, unboxedRentedRef);
+            }
+
             var property = _determinedProperty ?? _propertyExpression!.GetValue(context);
             context.LastSyntaxElement = _expression;
 
@@ -689,20 +712,19 @@ internal sealed class JintMemberExpression : JintExpression
     /// </summary>
     private JsValue CompleteReadFromReference(EvaluationContext context, Engine engine, Reference reference)
     {
-        // Fast path for string character access: str[intIndex]
+        // Fast path for string character access: str[intIndex] inside the string. An index outside it is no own
+        // property of the string, and is read from the prototype by the full pipeline below (sebastienros/jint#4759).
         if (_memberExpression.Computed
             && reference.Base is JsString str
             && reference.ReferencedName is JsNumber num
             && num.IsInteger())
         {
-            engine._referencePool.Return(reference);
             var index = num.AsInteger();
             if ((uint) index < (uint) str.Length)
             {
+                engine._referencePool.Return(reference);
                 return JsString.Create(str[index]);
             }
-
-            return JsValue.Undefined;
         }
 
         // Fast path for dense array element access: arr[intIndex] with a clean prototype chain.

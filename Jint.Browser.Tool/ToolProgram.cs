@@ -144,6 +144,10 @@ internal static class ToolProgram
         output.WriteLine("serve:");
         output.WriteLine("  --port <n>                Port to listen on; 9222, or 0 for one the banner names");
         output.WriteLine("  --host <address>          Address to bind; 127.0.0.1");
+        output.WriteLine("  --allow-host <name>       A Host header name to accept besides IP addresses,");
+        output.WriteLine("                            localhost and --host; repeatable");
+        output.WriteLine("  --allow-origin <origin>   An Origin to accept, or * for any; repeatable. A client");
+        output.WriteLine("                            that sends no Origin (Puppeteer, Playwright) needs none");
         output.WriteLine();
         output.WriteLine("fetch:");
         output.WriteLine("  --dump html|text|markdown|ax   What to write; markdown");

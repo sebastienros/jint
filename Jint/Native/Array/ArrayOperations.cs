@@ -120,13 +120,29 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
 
     public abstract JsValue Get(ulong index);
 
+    internal const Types AllElementTypes = Types.Undefined | Types.Null | Types.Boolean | Types.String | Types.Symbol | Types.Number | Types.BigInt | Types.Object;
+
+    /// <summary>
+    /// Reads <c>"length"</c>, then every index below it with <c>Get</c>. A hole reads as whatever <c>Get</c> answers
+    /// for it, never as a skipped index: the algorithms that skip holes ask <see cref="HasProperty"/> themselves.
+    /// </summary>
     public virtual JsValue[] GetAll(
-        Types elementTypes = Types.Undefined | Types.Null | Types.Boolean | Types.String | Types.Symbol | Types.Number | Types.BigInt | Types.Object,
-        bool skipHoles = false,
+        Types elementTypes = AllElementTypes,
+        Realm? errorRealm = null)
+        => GetAllOfLength(GetLongLength(), elementTypes, errorRealm);
+
+    /// <summary>
+    /// <see cref="GetAll"/> for a caller that has already read <c>"length"</c> and must not read it again, as
+    /// SortIndexedProperties does (https://tc39.es/ecma262/#sec-sortindexedproperties, whose <c>len</c> is an argument):
+    /// <c>Array.prototype.toSorted</c> reads the length once, in step 3 of
+    /// https://tc39.es/ecma262/#sec-array.prototype.tosorted, and a getter or a Proxy trap sees the second read.
+    /// </summary>
+    internal virtual JsValue[] GetAllOfLength(
+        ulong length,
+        Types elementTypes = AllElementTypes,
         Realm? errorRealm = null)
     {
         uint writeIndex = 0;
-        var length = GetLongLength();
         if (length > ClrLimits.MaxArrayLength)
         {
             Throw.RangeError(errorRealm ?? Target.Engine.Realm, "Invalid array-like length");
@@ -143,7 +159,7 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
                 Target.Engine.Constraints.Check();
             }
 
-            var jsValue = skipHoles && !HasProperty(i) ? JsValue.Undefined : Get(i);
+            var jsValue = Get(i);
             if ((jsValue.Type & elementTypes) == Types.Empty)
             {
                 Throw.TypeErrorNoEngine("invalid type");
@@ -161,7 +177,7 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
     /// is read (sebastienros/jint#4505). It is a twin rather than a parameter on <see cref="GetAll"/> because
     /// <see cref="GetAll"/> is inlined into <c>JsProxy.ValidateOwnKeysTrapResult</c>, and any change to it, a
     /// signature alone included, moved the inliner's other decisions there and slowed that path. The loop is
-    /// <see cref="GetAll"/>'s with <c>skipHoles</c> off; keep the two in step.
+    /// <see cref="GetAllOfLength"/>'s; keep the two in step.
     /// </summary>
     internal JsValue[] GetAllWithinLimit(uint maxLength, Types elementTypes, Realm errorRealm)
     {
@@ -180,7 +196,7 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
         // keeps its dense copy. Any other array-like is read here, once.
         if (this is JsArrayOperations)
         {
-            return GetAll(elementTypes, skipHoles: false, errorRealm);
+            return GetAll(elementTypes, errorRealm);
         }
 
         var n = (int) length;
@@ -366,20 +382,25 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
 
         public override JsValue Get(ulong index) => _target.Get((uint) index);
 
+        // An array's "length" is an own data property, so this read observes nothing.
         public override JsValue[] GetAll(
             Types elementTypes = Types.Empty | Types.Undefined | Types.Null | Types.Boolean | Types.String | Types.Number | Types.Symbol | Types.BigInt | Types.Object,
-            bool skipHoles = false,
+            Realm? errorRealm = null)
+            => GetAllOfLength(_target.GetLength(), elementTypes, errorRealm);
+
+        internal override JsValue[] GetAllOfLength(
+            ulong n,
+            Types elementTypes = Types.Empty | Types.Undefined | Types.Null | Types.Boolean | Types.String | Types.Number | Types.Symbol | Types.BigInt | Types.Object,
             Realm? errorRealm = null)
         {
-            var n = _target.GetLength();
             if (n > ClrLimits.MaxArrayLength)
             {
                 Throw.RangeError(errorRealm ?? _target.Engine.Realm, "Invalid array-like length");
             }
 
-            if (_target._dense == null || _target._dense.Length < n)
+            if (_target._dense == null || (ulong) _target._dense.Length < n)
             {
-                return base.GetAll(elementTypes, skipHoles, errorRealm);
+                return base.GetAllOfLength(n, elementTypes, errorRealm);
             }
 
             // optimized
@@ -390,7 +411,9 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
                 var value = _target._dense[i];
                 if (value is null)
                 {
-                    value = _target.Prototype?.Get(i) ?? JsValue.Undefined;
+                    // Get(O, k) with the array as the receiver, which is what a getter or a Proxy trap on the
+                    // prototype chain is told.
+                    value = _target.GetElement(i);
                 }
 
                 if ((value.Type & elementTypes) == Types.Empty)

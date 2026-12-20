@@ -27,7 +27,9 @@ while (running)
 Point Chrome's `chrome://inspect` at `127.0.0.1:9222`, or connect PuppeteerSharp with
 `new ConnectOptions { BrowserURL = "http://127.0.0.1:9222" }`. **The endpoint is unauthenticated**, exactly as
 it is in Chrome: anything that can reach it can evaluate arbitrary script in your process, so `Host` defaults
-to `127.0.0.1` and should stay there.
+to `127.0.0.1` and should stay there. As in Chrome, a request whose `Host` is not an IP address or `localhost`,
+or that carries an `Origin` not in `AllowedOrigins`, is refused with `403`, so a web page open on the machine
+cannot open a socket to the endpoint or read its discovery documents by DNS rebinding.
 
 Requires .NET 10 or later, and is Native AOT compatible — everything the protocol serializes goes through a
 source-generated `System.Text.Json` context, and a published native binary is driven over a real socket in

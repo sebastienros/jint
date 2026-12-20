@@ -730,7 +730,11 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                             {
                                 Throw.ReferenceError(engine.Realm, "Invalid left-hand side in assignment");
                             }
-                            if (lhsKind == LhsKind.LexicalBinding || _leftNode.Type == NodeType.Identifier && !reference.IsUnresolvableReference)
+                            // Only a lexical head initializes its binding. An identifier head that declares nothing
+                            // (`for (x of xs)`) is an assignment and goes through PutValue like any other: initializing
+                            // the binding instead overwrote a const and wrote through a temporal dead zone
+                            // (https://tc39.es/ecma262/#sec-runtime-semantics-forin-div-ofbodyevaluation-lhs-stmt-iterator-lhskind-labelset).
+                            if (lhsKind == LhsKind.LexicalBinding)
                             {
                                 reference.InitializeReferencedBinding(nextValue, _disposeHint);
                             }

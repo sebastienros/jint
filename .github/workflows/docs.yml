@@ -6,6 +6,12 @@ on:
     branches: [ main ]
     paths:
       - 'docs/**'
+      # The playground runs the engine of main, compiled to WebAssembly: an engine change redeploys it.
+      - 'Jint/**'
+      - 'Jint.Playground/**'
+      - 'Directory.Build.props'
+      - 'Directory.Packages.props'
+      - 'global.json'
       - 'README.md'
       - 'Jint.DevTools/README.md'
       - 'Jint.Browser/README.md'
@@ -18,6 +24,7 @@ on:
     branches: [ main ]
     paths:
       - 'docs/**'
+      - 'Jint.Playground/**'
       - 'README.md'
       - 'Jint.DevTools/README.md'
       - 'Jint.Browser/README.md'
@@ -69,6 +76,16 @@ jobs:
 
       - name: Build documentation samples
         run: dotnet build snippets/Jint.Documentation.Samples/Jint.Documentation.Samples.csproj -c Release
+        working-directory: docs
+
+      # Jint.Playground, compiled to WebAssembly, into docs/public/playground-runtime/, which the build copies as is.
+      - name: Publish the playground runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run playground:publish
+          echo "### Playground runtime" >> "$GITHUB_STEP_SUMMARY"
+          echo "_framework: $(du -cb public/playground-runtime/_framework/* | tail -1 | cut -f1) bytes (uncompressed)" >> "$GITHUB_STEP_SUMMARY"
         working-directory: docs
 
       - name: Build documentation

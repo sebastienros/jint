@@ -122,15 +122,16 @@ internal sealed partial class ReflectInstance : BuiltinShapeObject
     private JsValue Set(JsValue thisObject, JsCallArguments arguments)
     {
         var target = arguments.At(0);
-        var property = TypeConverter.ToPropertyKey(arguments.At(1));
-        var value = arguments.At(2);
-        var receiver = arguments.At(3, target);
-
         var o = target as ObjectInstance;
         if (o is null)
         {
             Throw.TypeError(_realm, "Reflect.set called on non-object");
         }
+
+        // the target is checked before the key is converted
+        var property = TypeConverter.ToPropertyKey(arguments.At(1));
+        var value = arguments.At(2);
+        var receiver = arguments.At(3, target);
 
         return o.Set(property, value, receiver);
     }

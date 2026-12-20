@@ -737,6 +737,30 @@ $variable1 + -variable2 - variable3;");
         e.JavaScriptStackTrace.Should().Be("    at <anonymous>:5:15");
     }
 
+    // An assignment run only for its effect - a for update, a statement of a function body, one half of a comma
+    // sequence - skips the generic evaluation entry that points the error location at the assignment. Whatever
+    // the assignment throws (https://tc39.es/ecma262/#sec-assignment-operators-runtime-semantics-evaluation,
+    // PutValue) must still be located at the assignment, not at the loop head or the sequence around it.
+    // Lines cross-checked against Node.
+    [TestCase("const c = 'a';\nfor (var i = 0; i < 2;\n  c = 'b') { i++; }", "Assignment to constant variable.", 3, 2)]
+    [TestCase("const c = 'a';\nfor (var i = 0; i < 2;\n  c = 2) { i++; }", "Assignment to constant variable.", 3, 2)]
+    [TestCase("const c = 'a';\nfor (var i = 0; i < 2;\n  i++, c = 'b') { i++; }", "Assignment to constant variable.", 3, 7)]
+    [TestCase("const c = 'a';\nfunction f() {\n  var x;\n  (x = 1,\n    c = 'b');\n}\nf();", "Assignment to constant variable.", 5, 4)]
+    [TestCase("const c = 'a';\nfunction f() {\n  var x;\n  (x = 1,\n    c = 2);\n}\nf();", "Assignment to constant variable.", 5, 4)]
+    [TestCase("const c = 'a';\nfunction f() {\n  c = 'b';\n}\nf();", "Assignment to constant variable.", 3, 2)]
+    [TestCase("const c = 'a';\nfunction f() {\n  for (var i = 0; i < 3; i++) {\n    c = 'b';\n  }\n}\nf();", "Assignment to constant variable.", 4, 4)]
+    [TestCase("const c = 'a';\nfor (var i = 0; i < 3; i++) {\n  c = 'b';\n}", "Assignment to constant variable.", 3, 2)]
+    [TestCase("function f() {\n  x = 'b';\n  let x;\n}\nf();", "Cannot access 'x' before initialization", 2, 2)]
+    [TestCase("'use strict';\nfunction f() {\n  nothere = 'b';\n}\nf();", "nothere is not defined", 3, 2)]
+    public void AnAssignmentRunForItsEffectReportsItsOwnLocation(string script, string message, int line, int column)
+    {
+        var e = Invoking(() => new Engine().Execute(script)).Should().ThrowExactly<JavaScriptException>().Which;
+
+        e.Message.Should().Be(message);
+        e.Location.Start.Line.Should().Be(line);
+        e.Location.Start.Column.Should().Be(column);
+    }
+
     [Test]
     public void InvokingDelegateShouldContainJavascriptExceptionAsInnerException()
     {

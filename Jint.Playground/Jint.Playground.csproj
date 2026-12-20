@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+  <!-- The Jint side of the documentation site's playground (docs/playground.md). It is not a page: it is a WebAssembly
+       module that wwwroot/worker.js boots inside a Web Worker, so that a script the page cannot interrupt only ever
+       blocks a thread the page can terminate. `npm run playground:publish` in docs/ publishes it into
+       docs/public/playground-runtime/, and .github/workflows/docs.yml does the same before building the site.
+       No workload is needed: the publish is trimmed and interpreted. See README.md. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Jint.Playground</RootNamespace>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <!-- [JSExport] and [JSImport] are source generated into unsafe code. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PublishTrimmed>true</PublishTrimmed>
+    <!-- The worker imports _framework/dotnet.js by that name: there is no index.html for the SDK to rewrite. -->
+    <WasmFingerprintAssets>false</WasmFingerprintAssets>
+    <!-- GitHub Pages compresses on its own and never serves the .br and .gz copies. -->
+    <CompressionEnabled>false</CompressionEnabled>
+    <!-- The culture option and Intl's locales reach cultures outside the ICU shard of the browser's language (ja-JP
+         is not in the shard of an English browser), and time zone names need the full data too. The WebAssembly SDK
+         reads this Blazor-named property, not WasmIncludeFullIcuData. -->
+    <BlazorWebAssemblyLoadAllGlobalizationData>true</BlazorWebAssemblyLoadAllGlobalizationData>
+    <!-- Readable messages for the BCL exceptions the runner reports, instead of resource keys. -->
+    <UseSystemResourceKeys>false</UseSystemResourceKeys>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Jint/Jint.csproj" />
+    <!-- The playground exposes no CLR interop, so the reflection-based interop is trimmed away, as in
+         Jint.TrimmedExample; it also keeps the trim analysis clean under TreatWarningsAsErrors. -->
+    <RuntimeHostConfigurationOption Include="Jint.Runtime.Interop.ReflectionEnabled" Value="false" Trim="true" />
+  </ItemGroup>
+</Project>

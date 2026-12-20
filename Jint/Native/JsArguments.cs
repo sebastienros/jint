@@ -163,8 +163,6 @@ public sealed class JsArguments : ObjectInstance
         set => _parameterMap = value;
     }
 
-    internal override bool IsArrayLike => true;
-
     internal override bool IsIntegerIndexedArray => true;
 
     public uint Length => (uint) _args.Length;

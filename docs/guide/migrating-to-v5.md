@@ -4167,10 +4167,10 @@ number on `net472` and on the `netstandard` assets loaded there:
 1.95232124646081910e-200 === Number('1.95232124646081910e-200');
 ```
 
-The literal now reads its own digits through the same `NumberParser` §4.90 gave the string lanes, so all
-four routes to a Number denote one double on every target framework. Measured over 2000 random literals per
-shape on `net472`, the number that were not the nearest double, with `net8.0` and `net10.0` at zero for
-every row and all rows zero afterwards:
+The literal is now read by a correctly rounded decimal reader — Jint's own `NumberParser` at first, and
+Acornima's scanner since 1.9.0 — so all four routes to a Number denote one double on every target
+framework. Measured over 2000 random literals per shape on `net472`, the number that were not the nearest
+double, with `net8.0` and `net10.0` at zero for every row and all rows zero afterwards:
 
 | literal shape | 5.0 on `net472` |
 | --- | --- |
@@ -4257,12 +4257,12 @@ one it owed nothing to the platform — every target framework was wrong in the 
 
 Measured over 500 random literals per shape, and identical on `net472`, `net8.0` and `net10.0`, the number
 that were not the nearest double: 28 of 17 hexadecimal digits, 25 of 20, 24 of 60; 35 of 25 octal digits
-and 43 of 90; 77 of 70 binary digits and 62 of 200. All zero afterwards. `AstExtensions.NearestDouble`
-re-reads such a literal's own text — every radix a literal can be written in is a power of two, so the
-exact value is the digits' own bits and rounding them costs no big-integer arithmetic.
+and 43 of 90; 77 of 70 binary digits and 62 of 200. All zero afterwards. Every radix a literal can be
+written in is a power of two, so the exact value is the digits' own bits and rounding them costs no
+big-integer arithmetic; since Acornima 1.9.0 the scanner does that itself.
 
-**A wide sloppy-mode legacy octal literal moved further than one ULP**, because the scanner does not fall
-back to `double` accumulation for that spelling at all — it abandons the octal reading and re-reads the
+**A wide sloppy-mode legacy octal literal moved further than one ULP**, because the scanner did not fall
+back to `double` accumulation for that spelling at all — it abandoned the octal reading and re-read the
 digits as decimal, which is the wrong base:
 
 ```js
@@ -9261,6 +9261,852 @@ rather than its first `StringInfo` text element, so a conjunct or a letter with 
 framework: on Windows `km`'s narrow December is U+1792 U+17D2 U+1793 U+17BC on `net10.0` (U+1792 U+17D2 before), and `ccp`'s
 narrow Thursday the whole conjunct on `net472`. A derived provider that compares against these answers sees the new
 ones. There is no switch back.
+
+### 4.254 With operator overloading on, a BigInt, a string or a Date keeps its own operators ([#4737](https://github.com/sebastienros/jint/pull/4737))
+
+With `Options.Interop.AllowOperatorOverloading = true`, an operator expression asked the CLR operator lookup about
+every pair of operands, and the lookup reads each operand's CLR form. A value the engine created has one with operators
+of its own: a BigInt is a `System.Numerics.BigInteger`, a string a `System.String`, a Date a `System.DateTime`. So
+those operators answered in place of the specification's:
+
+| Expression, with `a = 5n` | Node, and now with or without the option | Before, with the option on |
+| --- | --- | --- |
+| `a + 1n`, `-a`, `a << 2n`, `c += 1n` | a `bigint` | an `object` wrapping the `BigInteger` |
+| `a + 1`, `a * 1.5` | `TypeError` | `6`, `5`, as wrapped `BigInteger`s |
+| `+a`, `a >>> 1n` | `TypeError` | a wrapped `BigInteger` |
+| `new Date(86400000) - new Date(0)` | `86400000` | a wrapped `TimeSpan` |
+| `new String('a') == new String('a')` | `false` | `true` |
+| `Symbol.iterator == Symbol.iterator` | `true` | `ArgumentException` out of `Evaluate` |
+
+A CLR operator is now selected only when at least one operand is a host object, a CLR object projected into script.
+The other operand may be anything, so a host `operator +(T, double)`, `(string, T)` or `(T, BigInteger)` still answers
+`v + 1`, `'s' + v` and `v * 3n`, and two host objects still use `operator ==(T, T)`.
+
+**What could break:** script that read a BigInt result's CLR members, or relied on `date1 - date2` being a `TimeSpan`.
+Expose a host method for that instead. Nothing changes for `AllowOperatorOverloading = false`.
+
+### 4.255 A projected `System.Type` no longer exposes its reflection-invocation members unless system reflection is enabled
+
+A host that exposes a `System.Type` to script - as a property, a field, a method return value, or
+`Engine.SetValue(name, (object) aType)` - still crosses it as a wrapped object, and its ordinary members
+(`Name`, `FullName`, `IsAbstract`, ...) read as before. What changed is that the members that *invoke or
+instantiate through reflection* - `Type.InvokeMember` chief among them, and `Invoke`, `CreateInstance`,
+`CreateDelegate`, `GetValue`/`SetValue`, `MakeGenericType`/`MakeGenericMethod` on a reflection type - are now
+hidden, reading as `undefined`, while `Interop.AllowSystemReflection` is off, which it is by default and under
+`ForUntrustedCode`.
+
+`Type.InvokeMember` returned its call's result directly, so unlike a returned `MethodInfo` or `Assembly` -
+which the engine already refused to cross while reflection was off - it never passed through that guard, and
+script holding any projected `Type` could invoke arbitrary CLR members by reflection (reading environment
+variables, calling static methods) regardless of `AllowGetType`, `AllowSystemReflection` or `ForUntrustedCode`.
+The hiding also covers the copies of these members script reaches them through: the `System.Reflection.IReflect`
+interface that `System.Type` implements, and the .NET Framework `_Type`/`_MethodBase` COM mirror interfaces.
+
+Set `Interop.AllowSystemReflection = true` to expose the invocation surface again; nothing else changes, and a
+host that never projected a `Type` is unaffected.
+### 4.256 A projected object no longer resolves the nested types of its class, and a type reference inside an array or object crosses as a function
+
+Two ways a projected CLR object handed script more than the host projected are closed.
+
+**An instance no longer answers a nested type.** Reading `instance.Nested` on a wrapped CLR object, where
+`Nested` is a public nested type of the object's class, used to return a type reference to it - constructors and
+static members included - even with CLR access off. C# has no `instance.Nested` either, and every `List<T>` and
+`Dictionary<TKey, TValue>` declares a public `Enumerator`, so any projected collection was a type reference away.
+It now reads as `undefined`. A nested type is still reached through its declaring type's own type reference,
+`SomeType.Nested`, as before: export that with `TypeReference.CreateTypeReference` or reach it through
+`importNamespace`.
+
+**A type reference in an array or object crosses as the function it is.** A bare type reference passed to a CLR
+parameter of type `object` crosses as a host-callable delegate. One inside an array or an object, such as
+`host.Put([SomeType])`, used to cross as its `System.Type` instead, so any CLR member that stores an `object` and
+returns it, `Dictionary<string, object>.Add` among them, gave script a wrapped `System.Type`. It now crosses as
+the same delegate a bare one does.
+
+**What could break:** script that read a nested type through an instance, or a host that expected the
+`System.Type` inside an array or object script passed it. Take the type from its declaring type reference, or
+pass the type from the host side.
+### 4.257 `normalize`, `localeCompare` and `Intl.Collator` accept a lone surrogate, and a Lithuanian upper-casing keeps a leading dot above
+
+Three string operations threw a raw CLR exception, which escaped `Evaluate` past a `catch (JavaScriptException)`
+and past the script's own `try`/`catch`, on input any script can build.
+
+- `String.prototype.normalize` normalizes the string as the code points the specification reads it as, so a lone
+  surrogate stays where it is and the runs on either side of it are normalized: `'\uD800'.normalize()` is
+  `'\uD800'`. It threw `ArgumentException`.
+- `String.prototype.localeCompare`, `Intl.Collator.prototype.compare` and a `sort` given that comparator normalize
+  the same way before comparing. They threw `ArgumentException` for a lone surrogate on either side.
+- `toLocaleUpperCase('lt')` keeps a U+0307 COMBINING DOT ABOVE that starts the string, since nothing soft-dotted
+  precedes it. It threw `IndexOutOfRangeException`.
+
+**What could break:** nothing that worked before; each of these inputs threw.
+
+### 4.258 A `Jint.Browser` page can no longer set a forbidden request header or read a `Set-Cookie` ([#4751](https://github.com/sebastienros/jint/pull/4751))
+
+A page's script, and its workers' scripts, are now held to the Fetch Standard's
+[forbidden request-header](https://fetch.spec.whatwg.org/#forbidden-request-header) and
+[forbidden response-header name](https://fetch.spec.whatwg.org/#forbidden-response-header-name) lists, as a
+browser's are. Before, a page could put `Host`, `Cookie`, `Origin`, `Referer`, `Content-Length`, a `Sec-` or
+`Proxy-` header and the rest of the list on the wire, and could read every `Set-Cookie` — an `HttpOnly` one
+included — through `response.headers`, `getSetCookie()`, `getResponseHeader` and `getAllResponseHeaders`.
+
+- `fetch`, `new Request(…)`, a request's `headers.append`/`set`/`delete` and `XMLHttpRequest.setRequestHeader`
+  silently drop a forbidden request header, as the standard's `request` guard does; the engine's own `Origin`,
+  `Referer` and `Cookie` are still sent.
+- A fetched response, an `XMLHttpRequest`'s response headers and `new Response(…, { headers })` never carry
+  `Set-Cookie` or `Set-Cookie2`. The context's cookie jar still stores them, the request log and the DevTools
+  `Network` domain still show them, and `HttpOnly` cookies are still sent.
+
+An engine that is not a `Jint.Browser` page is unchanged: core `fetch` and `XMLHttpRequest` run server-side,
+where those headers are exactly what a script needs, and enforce neither list.
+
+**What could break:** a page script that set one of those headers, or parsed `Set-Cookie` off a response. Set a
+request header from the host instead — a `Page.RouteAsync` handler or the DevTools `Fetch` domain — and read
+cookies through `BrowserContext.CookieJar`.
+
+### 4.259 A `Jint.Browser` page's cross-origin `fetch`, `XMLHttpRequest` and `EventSource` follow CORS ([#4753](https://github.com/sebastienros/jint/pull/4753))
+
+A request a page's script (or its worker's) makes to another origin is now held to the
+[CORS protocol](https://fetch.spec.whatwg.org/#http-cors-protocol). Before, the page read any origin's
+response whole, including a credentialed one that carried that origin's `HttpOnly` session.
+
+- A cross-origin request sends `Origin`, a `GET` included. It fails with `TypeError: Failed to fetch` (an
+  `XMLHttpRequest` fires `error`, an `EventSource` fires `error`) unless every response it reaches carries
+  `Access-Control-Allow-Origin` naming the page's origin — or `*` for a request without credentials — and,
+  for `credentials: "include"` / `withCredentials`, `Access-Control-Allow-Credentials: true`.
+- A request a simple form could not have sent — a method other than `GET`, `HEAD` or `POST`, or a header
+  outside the CORS safelist such as `Content-Type: application/json` — is preceded by an `OPTIONS`
+  preflight, and is never sent when the preflight's `Access-Control-Allow-Methods`/`-Headers` do not allow it.
+- What script reads of an allowed response is CORS-filtered: `response.type` is `"cors"`, and only the
+  safelisted headers and those `Access-Control-Expose-Headers` names are visible.
+- `mode: "no-cors"` keeps only safelisted headers and `GET`/`HEAD`/`POST`, and answers an opaque response
+  (`type: "opaque"`, status 0, no headers, no body).
+
+A module script - a page's `<script type=module>` or `import()`, and a worker's `import` - is a `cors`-mode
+fetch too, so a cross-origin one needs `Access-Control-Allow-Origin`.
+
+Same-origin requests, the document, its classic subresources, and any request a host answers
+through `Page.RouteAsync` or the DevTools `Fetch` domain are unchanged. An engine that is not a
+`Jint.Browser` page is unchanged: it has no origin, and reads every response whole.
+
+**What could break:** a page whose script reads another origin that does not send CORS headers. Make that
+origin send them, or have the host fetch it and answer the page through a `Page.RouteAsync` route.
+
+### 4.260 The DevTools endpoint refuses a request a web page sent: a foreign `Host`, an unlisted `Origin`, or `/json/new` without `PUT` ([#4752](https://github.com/sebastienros/jint/pull/4752))
+
+`DevToolsServer` — and so `jint-browser serve` and `Jint.Browser`'s CDP endpoint — served `/json`,
+`/json/list`, `/json/version`, `/json/new` and `/json/close` and accepted the WebSocket upgrade whatever the
+`Host` and `Origin` headers said. A web page open in the user's browser could therefore open a socket to the
+loopback port, which CORS does not cover, or reach the documents by DNS rebinding, and call
+`Runtime.evaluate` in the host process.
+
+Every request on the port now passes Chrome's remote-debugging checks first, and a refused one is answered
+`403 Forbidden` with a plain-text reason:
+
+| Header | Accepted | Refused |
+| --- | --- | --- |
+| `Host` | absent; an IP address (`127.0.0.1:9222`, `[::1]:9222`); `localhost`; the name `DevToolsServerOptions.Host` was set to; a name in the new `AllowedHostNames` | any other name, a repeated header |
+| `Origin` | absent; `devtools://devtools`, Chrome's bundled front end; a value in the new `AllowedOrigins`; anything when `AllowedOrigins` contains `*` | any other value, including `null` and an empty one; a repeated header |
+
+Puppeteer, Playwright, chromedp, PuppeteerSharp and `ClientWebSocket` send no `Origin` and connect to
+`127.0.0.1` or `localhost`, so they are unaffected. Both lists are empty by default and read when the server
+is constructed; a blank entry, or a host name with a port, throws `ArgumentException` there.
+
+`/json/new` answers only `PUT`, as Chrome's does since version 111: a `GET`, `POST` or any other method is
+`405 Method Not Allowed` with `Allow: PUT`, so a cross-site `<img>` or form cannot create a target.
+
+**What could break:** a client that runs in a web page, such as a DevTools front end served from a web
+origin, a client whose WebSocket library adds an `Origin` header of its own, and a client
+that reaches the server by a host name. Restore any of them with
+`options.AllowedOrigins.Add("<the origin the 403 names>")` or `options.AllowedHostNames.Add("jint-debug")`;
+`jint-browser serve` takes `--allow-origin` and `--allow-host`, each repeatable. A client that sent
+`GET /json/new` sends `PUT /json/new` instead.
+
+### 4.261 A reflection value is refused with a catchable `TypeError`, and the runtime handles count as reflection ([#4754](https://github.com/sebastienros/jint/pull/4754))
+
+While `Interop.AllowSystemReflection` is off, which it is by default and under `ForUntrustedCode`, two things
+change.
+
+**The refusal is a `TypeError`.** A value from a `System.Reflection` namespace - a `MethodInfo`, an `Assembly`,
+a `Module` - crossing into script, whether a host member returns it or the host passes it to `Engine.SetValue`
+or `JsValue.FromObject`, threw a raw `InvalidOperationException`, which escaped `Evaluate` past the script's own
+`try`/`catch` and past a host `catch (JavaScriptException)`. It is now a `TypeError` with the same message,
+`Cannot access System.Reflection namespace, check Engine's interop options`, which script can catch and which
+reaches the host as a `JavaScriptException` - out of `Engine.SetValue` and `JsValue.FromObject` too.
+
+**The runtime handles are refused the same way.** `RuntimeTypeHandle`, `RuntimeMethodHandle`,
+`RuntimeFieldHandle` and `ModuleHandle` live in namespace `System`, so they used to cross as wrapped objects,
+though each resolves to the next and back to a `Type`, a `MethodBase` or a `FieldInfo`. A value of one is now
+refused like a `MethodInfo`, and a projected `System.Type` (or a type reference to it) hides the members that
+hand one out or resolve one, reading as `undefined`: `TypeHandle`, `GetTypeHandle`, `GetTypeFromHandle`, and
+the COM lookups `GetTypeFromProgID` and `GetTypeFromCLSID`, and the .NET Framework `ReflectionOnlyGetType`,
+with the `get_` getter of each property; the matching `MethodHandle`, `FieldHandle`, `ModuleHandle`,
+`GetMethodFromHandle` and `GetFieldFromHandle` on the other reflection types are hidden as well.
+
+**`Type.GetTypeArray` follows `AllowGetType`.** It answers the runtime type of each object it is given, which is
+`GetType()` by another name, so while `Interop.AllowGetType` is off (the default) it reads as `undefined` on a
+projected `System.Type` and on a type reference to it, as `GetType` does.
+
+**What could break:** a host that caught `InvalidOperationException` for this refusal catches
+`JavaScriptException` instead; script that read a handle, or called one of those members, while reflection was
+off. Set `Interop.AllowSystemReflection = true` to restore both, and `Interop.AllowGetType = true` to restore
+`GetTypeArray`.
+
+### 4.263 `find`, `findIndex`, `findLast`, `findLastIndex`, `toLocaleString` and `toSorted` read every index with `[[Get]]` alone, and `toSorted` reads `length` once ([#4779](https://github.com/sebastienros/jint/issues/4779))
+
+These `Array.prototype` methods read every index from `0` to `length - 1` with a plain `Get`, holes included
+([FindViaPredicate](https://tc39.es/ecma262/#sec-findviapredicate),
+[`toLocaleString`](https://tc39.es/ecma262/#sec-array.prototype.tolocalestring),
+[`toSorted`](https://tc39.es/ecma262/#sec-array.prototype.tosorted) with
+[SortIndexedProperties](https://tc39.es/ecma262/#sec-sortindexedproperties) in read-through-holes mode). Called on an
+array-like that is not one of Jint's own arrays, they asked `[[HasProperty]]` before each `[[Get]]`, and `toSorted`
+read `length` a second time and skipped what `[[HasProperty]]` said was absent. They no longer do:
+
+```js
+var log = [];
+var a = new Proxy([5, 6], {
+  get(t, k, r) { log.push("get " + String(k)); return Reflect.get(t, k, r); },
+  has(t, k) { log.push("has " + String(k)); return Reflect.has(t, k); }
+});
+Array.prototype.find.call(a, () => false);
+log.join(", ");
+// 4.x / earlier 5.0: get length, has 0, get 0, has 1, get 1
+// 5.x:               get length, get 0, get 1
+```
+
+`toSorted` on a receiver whose `length` is a getter, or a Proxy's `get` trap, now runs it once. A hole on an array
+whose prototype is a Proxy or a host object overriding `Get` reaches that object's `get` trap with the array as the
+receiver (it was the prototype before, for `toSorted` and `apply`'s argument list over a dense array).
+
+**What could break:** a host `ObjectInstance` that overrides `HasProperty` and relied on these six methods asking it,
+or a Proxy `has` trap that logged or filtered them. `some`, `every`, `forEach`, `map`, `filter`, `indexOf`,
+`lastIndexOf`, `reduce` and the rest of the methods whose specification asks `HasProperty` still ask both. There is no
+switch back.
+
+### 4.264 An `Intl` constructor reads `locales` before `options`, and `Date.prototype.toLocale*String` leaves `options` to `CreateDateTimeFormat` ([#4778](https://github.com/sebastienros/jint/issues/4778))
+
+`Intl.Collator`, `Intl.NumberFormat`, `Intl.DateTimeFormat`, `Intl.DurationFormat`, `Intl.RelativeTimeFormat`,
+`Intl.PluralRules`, `Intl.ListFormat`, `Intl.Segmenter`, `Intl.DisplayNames` and `Intl.Locale` now take their
+arguments in the order [ECMA-402](https://tc39.es/ecma402/#sec-resolveoptions) gives, which V8, SpiderMonkey and
+JavaScriptCore agree on: `newTarget.prototype`, then `locales`, then `options` (`localeMatcher`, the option for each
+of the keys the locale carries, and the constructor's own options in the order of its steps; `Intl.Collator` reads
+`usage` first). The constructors read `localeMatcher` and a few more options before `locales`, so a `Proxy` or a
+getter saw the reads in another order, and with a throwing `locales` and a throwing `options` the options error won.
+The locales error wins now, and so does a throwing `newTarget.prototype` over both. `Intl.Collator` also reads
+`sensitivity` after `collation`, `numeric` and `caseFirst`, as the specification does, and `Intl.DisplayNames` reads
+`type` once, not twice, and validates `languageDisplay` whatever the type. `Intl.Locale` coerces `options` before it
+tests the tag, so `new Intl.Locale("!!", null)` is a `TypeError` and `new Intl.Locale("!!", {})` a `RangeError`.
+
+`Date.prototype.toLocaleString`, `toLocaleDateString` and `toLocaleTimeString` no longer read `options` themselves to
+decide the defaults, and hand `locales` and `options` to `CreateDateTimeFormat` with the `required` and `defaults`
+the specification names, so each option is read once and after `locales`. Two results follow: `toLocaleDateString`
+with a `timeStyle`, and `toLocaleTimeString` with a `dateStyle`, throw a `TypeError` instead of formatting the style,
+as they do in Node.
+
+**What could break:** script that observes the order of reads of `locales` and `options` (a logging `Proxy`, a getter
+with a side effect), or that passed `timeStyle` to `toLocaleDateString` or `dateStyle` to `toLocaleTimeString`, or a
+`languageDisplay` of an invalid value to a `DisplayNames` of another type than `"language"`. There is nothing to
+switch back: the old order was a deviation from the specification.
+
+### 4.265 `ArrayBuffer` options through a Proxy, `Object.getOwnPropertyNames`/`getOwnPropertySymbols` on a Proxy and a typed array, the order of a `RegExp`'s and an iterator result's keys, `Proxy.revocable`'s keys, and `BigInt == object` ([#4793](https://github.com/sebastienros/jint/issues/4793), [#4796](https://github.com/sebastienros/jint/issues/4796), [#4799](https://github.com/sebastienros/jint/issues/4799), [#4800](https://github.com/sebastienros/jint/issues/4800), [#4801](https://github.com/sebastienros/jint/issues/4801))
+
+Five groups of results a script can observe now match the specification, and V8, SpiderMonkey and JavaScriptCore:
+
+```js
+// 4.x / earlier 5.0                                    // 5.x
+new ArrayBuffer(8, new Proxy({ maxByteLength: 64 }, {})).resizable   // false              -> true
+var s = Symbol(), p = new Proxy({ a: 1, [s]: 2 }, { ownKeys: t => Reflect.ownKeys(t) });
+Object.getOwnPropertyNames(p)                                       // ["a", Symbol()]    -> ["a"]
+Object.getOwnPropertySymbols(p)                                     // ["a", Symbol()]    -> [Symbol()]
+var re = /a/; re[0] = 1; Reflect.ownKeys(re)                        // ["lastIndex", "0"] -> ["0", "lastIndex"]
+Object.keys(Proxy.revocable({}, {}))                                // ["revoke", "proxy"] -> ["proxy", "revoke"]
+1n == { [Symbol.toPrimitive](hint) { return 1n; } }                 // hint "number"      -> hint "default"
+```
+
+- [`GetArrayBufferMaxByteLengthOption`](https://tc39.es/ecma262/#sec-getarraybuffermaxbytelengthoption) reads
+  `maxByteLength` from any Object, so a Proxy, a function or an array passed as the options of `new ArrayBuffer` or
+  `new SharedArrayBuffer` is read (through the `get` trap) and makes the buffer resizable or growable. They were treated as
+  "not an Object" and ignored.
+- [`GetOwnPropertyKeys`](https://tc39.es/ecma262/#sec-getownpropertykeys) keeps only the keys of the requested type, but a
+  Proxy with an `ownKeys` trap and a typed array returned both, so `Object.getOwnPropertyNames` listed symbols,
+  `Object.getOwnPropertySymbols` listed strings, and `for...in` over either could reach a symbol. A host `ProxyHandler.OwnKeys`
+  result is filtered the same way. The trap's result is still validated whole, before it is narrowed.
+- [`OrdinaryOwnPropertyKeys`](https://tc39.es/ecma262/#sec-ordinaryownpropertykeys) lists integer indices first, ascending.
+  A `RegExp` listed `lastIndex` before them, and so did an iterator result (`next()`'s `{ value, done }`) with `value` and
+  `done`. `lastIndex` also no longer appears in `Object.getOwnPropertySymbols(regexp)`.
+- [`Proxy.revocable`](https://tc39.es/ecma262/#sec-proxy.revocable) creates `proxy` before `revoke`, which `Object.keys`,
+  `for...in`, `Object.entries` and `JSON.stringify` show.
+- [`IsLooselyEqual`](https://tc39.es/ecma262/#sec-islooselyequal) converts the object of `bigint == object` with
+  [`ToPrimitive`](https://tc39.es/ecma262/#sec-toprimitive) and no preferred type, as it already did for `object == bigint`
+  and for a Number. A `Symbol.toPrimitive` method sees `"default"` where it saw `"number"`, and a `Date` is compared as its
+  string, so `0n == new Date(0)` is `false`.
+
+**What could break:** script that relied on `getOwnPropertyNames` returning the symbols of a Proxy or a typed array, that read
+`proxy`/`revoke` by position, or whose `Symbol.toPrimitive` branched on the hint of a `BigInt` comparison. A host
+`ProxyHandler.OwnKeys` needs no change. There is nothing to switch back.
+
+### 4.268 `key in array`, a descriptor's `get` and `set`, `Array.fromAsync`, `Reflect.set`, `SharedArrayBuffer.prototype.grow` and `unshift()` run their steps in the specified order ([#4815](https://github.com/sebastienros/jint/issues/4815), [#4816](https://github.com/sebastienros/jint/issues/4816), [#4817](https://github.com/sebastienros/jint/issues/4817), [#4818](https://github.com/sebastienros/jint/issues/4818), [#4819](https://github.com/sebastienros/jint/issues/4819), [#4820](https://github.com/sebastienros/jint/issues/4820))
+
+Six built-ins did their steps in an order a script can see through a `toString`, a `valueOf`, a getter or a Proxy trap, and
+now run them as the specification, and V8, SpiderMonkey and JavaScriptCore, do:
+
+```js
+// 4.x / earlier 5.0                                                     // 5.x
+var n = 0, key = { toString() { n++; return "foo"; } }; key in [];       // n === 2     -> n === 1
+Object.defineProperty({}, "x", new Proxy({ get: 1 }, { has: logKey }))   // ..."get", "set" -> ..."get", then TypeError
+Array.fromAsync.call(C, asyncIterable)                                   // C, @@asyncIterator -> @@asyncIterator, C
+Reflect.set(1, key, 1)                                                   // key.toString(), TypeError -> TypeError
+new SharedArrayBuffer(8).grow(len)                                       // len.valueOf(), TypeError -> TypeError
+Array.prototype.unshift.call(new Proxy([1, 2], logAll))                  // get length, has/get/set 1 and 0, set length -> get length, set length
+```
+
+- [`lval in rval`](https://tc39.es/ecma262/#sec-relational-operators-runtime-semantics-evaluation) is
+  `HasProperty(rval, ? ToPropertyKey(lval))`: an Object key is converted once, before `HasProperty`. An Array, whose own
+  `HasProperty` converted the key again, ran `toString`/`Symbol.toPrimitive` twice. A string, number or symbol key is unchanged.
+- [`ToPropertyDescriptor`](https://tc39.es/ecma262/#sec-topropertydescriptor) rejects a non-callable `get` or `set` as soon as
+  it is read, so a bad `get` no longer lets `has "set"` / `get "set"` run first (visible through a Proxy descriptor, and in every
+  caller: `Object.defineProperty`, `defineProperties`, `Object.create`, `Reflect.defineProperty` and a Proxy trap result). The
+  accessor/data conflict is rejected after both are read, as before.
+- [`Array.fromAsync`](https://tc39.es/ecma262/#sec-array.fromasync) gets the iterator of an async or sync iterable first and
+  calls `this` as a constructor only once it has one. A throwing or non-object `@@asyncIterator` / `@@iterator` method no
+  longer constructs anything.
+- [`Reflect.set`](https://tc39.es/ecma262/#sec-reflect.set) throws `TypeError` for a non-object target before it converts the key,
+  as the other `Reflect` methods already did.
+- [`SharedArrayBuffer.prototype.grow`](https://tc39.es/ecma262/#sec-sharedarraybuffer.prototype.grow) throws `TypeError` for a
+  fixed-length buffer before it converts the new length, as `ArrayBuffer.prototype.resize` does.
+- [`Array.prototype.unshift`](https://tc39.es/ecma262/#sec-array.prototype.unshift) with no arguments only reads and sets `length`;
+  it used to read and write every element back onto itself, which a Proxy, a setter or a frozen array could see.
+
+**What could break:** script whose `toString`/`valueOf`, descriptor getters, Proxy traps or constructor logged or counted these
+calls. A host `ObjectInstance` (other than an `ObjectWrapper`, which still receives the key object so
+`model in dictionary` finds a `Dictionary<Model, _>` entry) whose `HasProperty` expected the *unconverted* Object key from
+`in` now receives the converted string or symbol. There is nothing to switch back.
+
+### 4.269 A throw no longer reads `stack`, so no proxy trap or `stack` getter runs ([#4813](https://github.com/sebastienros/jint/issues/4813))
+
+A [throw](https://tc39.es/ecma262/#sec-throw-statement-runtime-semantics-evaluation) performs no operation on the
+value it throws. Jint asked the value `[[HasProperty]]("stack")` and then `[[Get]]("stack")` to record the call stack a
+host reads, at every function, generator, `eval` and `await` boundary the throw left. A proxy's `has` and `get` traps,
+a `stack` getter and a replaced `Error.prototype.stack` accessor therefore ran on an ordinary `throw`, once per
+boundary, and one that threw replaced the value being thrown:
+
+```js
+var log = [];
+var p = new Proxy({}, { has(t, k) { log.push("has " + String(k)); return Reflect.has(t, k); } });
+function thrower(x) { throw x; }
+try { thrower(p); } catch (e) { e === p; log; }
+
+// 4.x / earlier 5.0: ["has stack"], and one more entry for each function the throw leaves
+// 5.x:               [], as in V8, SpiderMonkey and JavaScriptCore
+```
+
+`stack` is now read from descriptors alone. `JavaScriptException.JavaScriptStackTrace` is unchanged for an ordinary
+error, which reports its own stack from where it was constructed; for a thrown primitive; for a `DOMException`; for a
+`stack` string in a data property, own or inherited, including the one the `stack` setter leaves on an error; and for
+any other object, which reports the stack from where it was thrown.
+
+**What could break:** `JavaScriptStackTrace` no longer comes from a getter or a proxy.
+
+| Thrown | `JavaScriptStackTrace` before | `JavaScriptStackTrace` after |
+| --- | --- | --- |
+| an error whose `stack` is a getter: its own, a subclass's `get stack()`, or a replaced `Error.prototype.stack` | the getter's result | the error's own stack, from where it was constructed |
+| an error with a proxy on its prototype chain | what the traps returned | the error's own stack, from where it was constructed |
+| a proxy, or an object with a `stack` getter or a proxy on its prototype chain | what the traps or the getter returned | the stack from where it was thrown |
+
+A host that wants a script's own rendering reads `stack` from `JavaScriptException.Error` itself, on the engine's
+thread. There is nothing to switch back.
+
+### 4.270 An array pattern asks the value it destructures for `Symbol.iterator` first, and never for `length` before it ([#4814](https://github.com/sebastienros/jint/issues/4814))
+
+An array pattern — in `var`/`let`/`const`, an assignment, a `for`-`of` head or a `catch` parameter — starts with
+[GetIterator](https://tc39.es/ecma262/#sec-getiterator), whose first step reads `Symbol.iterator`; `length` is read
+only by the array iterator's `next`, once per step, and not at all by an iterator of the object's own. Handed anything
+but an array, an arguments object, a typed array, an `ArrayLikeObject` or a CLR collection, Jint read `length` first, to
+decide whether it could read the elements by index. It no longer does:
+
+```js
+var log = [];
+var p = new Proxy([1, 2], {
+  get(t, k, r) { log.push("get " + String(k)); return Reflect.get(t, k, r); },
+  getOwnPropertyDescriptor(t, k) { log.push("getOwnPropertyDescriptor " + String(k)); return Reflect.getOwnPropertyDescriptor(t, k); }
+});
+var [a] = p;
+log.join(", ");
+// 4.x / earlier 5.0: getOwnPropertyDescriptor length, get Symbol(Symbol.iterator), get length, get 0
+// 5.x:               get Symbol(Symbol.iterator), get length, get 0
+
+var [b] = { get length() { throw new Error("read"); }, *[Symbol.iterator]() { yield 1; } };
+// 4.x / earlier 5.0: Error: read
+// 5.x:               b === 1
+```
+
+A `length` getter on such an object, own or inherited, no longer runs, and a host `ObjectInstance` that overrides
+`GetOwnProperty` or `Get` is asked for `Symbol.iterator` and then only for what its iterator reads.
+
+**What could break:** a host object or a Proxy trap that counted, logged or did work on the `length` read an array
+pattern made before asking for the iterator. Arrays, arguments objects, typed arrays, `ArrayLikeObject` and CLR
+collections never made that read, and spread, `for`-`of`, `Array.from` and parameter patterns never did either. There
+is nothing to switch back.
+
+### 4.271 `Temporal.Now` answers in the zone the engine was given, not the machine's ([#4857](https://github.com/sebastienros/jint/issues/4857))
+
+[SystemTimeZoneIdentifier](https://tc39.es/ecma262/#sec-systemtimezoneidentifier) is the host's zone, and `Date` has
+always read it from `Options.TimeZone` (or `Options.TimeSystem.DefaultTimeZone`). `Temporal.Now` asked the time zone
+provider instead, and `DefaultTimeZoneProvider.GetDefaultTimeZone` answers from `TimeZoneInfo.Local`, so the two
+disagreed whenever a host set a zone:
+
+```c#
+var engine = new Engine(options => options.TimeZone = TimeZoneInfo.Utc);   // on a machine in Helsinki
+engine.Evaluate("new Date().toString()");                     // ... GMT+0000 (Coordinated Universal Time)
+engine.Evaluate("Temporal.Now.zonedDateTimeISO().toString()");
+// 4.x / earlier 5.0: 2026-12-10T08:55:54.726+02:00[EET]
+// 5.x:               2026-12-10T06:55:54.726+00:00[UTC]
+```
+
+`timeZoneId()` and every `*ISO()` form called without a zone now use the engine's zone, named the way the time zone
+provider spells it (`Asia/Tokyo`, `UTC`), as the IANA name of a Windows Id (`Tokyo Standard Time` → `Asia/Tokyo`), or
+by its standard offset when it has neither (a `TimeZoneInfo.CreateCustomTimeZone` zone → `+05:30`). On .NET 8 and later
+on Windows, a machine zone outside `DefaultTimeZoneProvider`'s own table is now named by its IANA name rather than its
+Windows Id, which no `Temporal` constructor accepted.
+
+**What could break:** an engine given a zone no longer answers `Temporal.Now` in the machine's zone, and an
+`ITimeZoneProvider.GetDefaultTimeZone` override is consulted only for an engine left on the default
+`Options.TimeZone`. A script that wants the machine's zone back names it, `Temporal.Now.zonedDateTimeISO("Europe/Helsinki")`;
+a host that wants its provider's default back leaves `Options.TimeZone` alone.
+
+### 4.272 Two time zones are equal when they share a primary identifier, and a Link resolves only within its country
+
+[TimeZoneEquals](https://tc39.es/proposal-temporal/#sec-temporal-timezoneequals) compares primary identifiers, and
+[ECMA-402](https://tc39.es/ecma402/#sec-use-of-iana-time-zone-database) makes every Zone and every `zone.tab` name
+primary, resolves every other Link to a zone of its own country, and every alias of UTC to `"UTC"`.
+`DefaultTimeZoneProvider.GetPrimaryTimeZoneIdentifier` instead asked .NET for the Windows zone of a name and back on
+.NET 8 and later, which answers one city per Windows zone, and resolved nothing on .NET Framework:
+
+```js
+const instant = Temporal.Instant.from("2024-01-15T12:00:00Z");
+instant.toZonedDateTimeISO("Europe/Helsinki").equals(instant.toZonedDateTimeISO("Europe/Kyiv"));
+// 4.x / earlier 5.0 on .NET 8+: true      5.x: false
+instant.toZonedDateTimeISO("Europe/Amsterdam").equals(instant.toZonedDateTimeISO("Europe/Berlin"));
+// 4.x / earlier 5.0 on .NET 8+: true      5.x: false
+instant.toZonedDateTimeISO("Asia/Calcutta").equals(instant.toZonedDateTimeISO("Asia/Kolkata"));
+// 4.x / earlier 5.0 on .NET Framework: false      5.x: true
+```
+
+The answer comes from a table built from CLDR's `timezone.xml` and checked against tzdata, not from the machine, so it
+is the same on every target and operating system. `Temporal.Now.timeZoneId()` for a zone the host gave the engine
+(§4.271) is that primary identifier as well: a host zone named `Asia/Calcutta` reports `Asia/Kolkata`.
+
+**What could break:** code that relied on `ZonedDateTime.prototype.equals` treating two zones of one Windows zone as
+one, or on `GetPrimaryTimeZoneIdentifier` answering the Windows zone's city. A host that wants the old answer derives
+from `DefaultTimeZoneProvider` and overrides `GetPrimaryTimeZoneIdentifier`.
+
+### 4.273 On Windows, a Windows zone is named by its city: `FLE Standard Time` is `Europe/Helsinki`, not `EET`
+
+`DefaultTimeZoneProvider` names a Windows zone through its own table, and took the first name the table listed for it.
+For `FLE Standard Time` - the zone of Finland, the Baltic states and Ukraine - that was `EET`, which tzdata 2024b made a
+Link to `Europe/Athens`; for `W. Europe Standard Time` it was `Antarctica/Troll`, a zone the table maps there only for
+want of a closer one, and whose own rules are UTC+0/+2. It now prefers a city and never names a zone by such an
+approximation, both for the machine's zone (`GetDefaultTimeZone`, so `Temporal.Now.timeZoneId()` on an engine given no
+zone) and for a zone a host gives the engine by its Windows Id:
+
+| Windows zone | Before | After |
+| --- | --- | --- |
+| `FLE Standard Time` | `EET` | `Europe/Helsinki` |
+| `W. Europe Standard Time` | `Antarctica/Troll` | `Europe/Berlin` |
+| `Qyzylorda Standard Time` | `Antarctica/Vostok` | .NET 8 and later: CLDR's name (`Asia/Qyzylorda`); .NET Framework: the Windows Id |
+| `Central Asia Standard Time` | `Asia/Urumqi` | .NET 8 and later: CLDR's name (`Asia/Almaty`); .NET Framework: the Windows Id |
+
+`GetAvailableTimeZones` names the system's zones the same way, so on .NET 8 and later a Windows zone outside the table is
+listed by its CLDR name rather than its Windows Id.
+
+**What could break:** a script or host that compared `Temporal.Now.timeZoneId()` with one of the old names. There is
+nothing to switch back; a host that wants another name for the machine's zone overrides `GetDefaultTimeZone` with a
+primary identifier.
+
+### 4.274 An `Intl.DateTimeFormat` given no `timeZone` formats in, and reports, the engine's zone
+
+[CreateDateTimeFormat](https://tc39.es/ecma402/#sec-createdatetimeformat) gives a formatter without a `timeZone`
+option the host's zone, which for an engine is `Options.TimeZone` (or `Options.TimeSystem.DefaultTimeZone`), the zone
+`Date` and `Temporal.Now` answer in (§4.271). `format`, `formatToParts`, `formatRange` and `formatRangeToParts` turned
+a `Date` or a time value into the machine's local time instead, read the machine's clock for `format()` with no
+argument, and `resolvedOptions().timeZone` reported the machine's zone - on .NET Framework as its Windows Id:
+
+```c#
+var engine = new Engine(options => options.TimeZone = TimeZoneInfo.Utc);   // on a machine in Helsinki
+engine.Evaluate("new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).format(0)");
+// 4.x / earlier 5.0: "02:00"      5.x: "00:00", as new Date(0).toLocaleTimeString() already said
+engine.Evaluate("new Intl.DateTimeFormat().resolvedOptions().timeZone");
+// 4.x / earlier 5.0: "Europe/Kiev" (net472: "FLE Standard Time")      5.x: "UTC"
+```
+
+The zone is reported as `Temporal.Now.timeZoneId()` names it, so the two agree, except when a host overrides
+`ITimeZoneProvider.GetDefaultTimeZone`, which only `Temporal.Now` reads, and on .NET Framework for a machine zone the
+default provider has no IANA name for, which `Temporal.Now` reports by its Windows Id and the formatter by its UTC
+offset. A formatter given a `timeZone` is unchanged.
+
+Both now answer a primary identifier for the machine's zone too, as [SystemTimeZoneIdentifier](https://tc39.es/ecma262/#sec-systemtimezoneidentifier)
+requires: `Temporal.Now.timeZoneId()` on an engine given no zone is `UTC` rather than `Etc/UTC` on a Linux machine set
+to UTC, and a Link name a host's `GetDefaultTimeZone` returns is resolved the way §4.272 resolves any other.
+
+**What could break:** an engine given a zone no longer formats `Intl.DateTimeFormat` output in the machine's zone, and
+code that compared `Temporal.Now.timeZoneId()` with `Etc/UTC` or another Link name sees its primary identifier. A
+script that wants the machine's zone back names it in the `timeZone` option.
+
+### 4.275 `Intl.DateTimeFormat` converts a named `timeZone` through the engine's time zone provider
+
+An `Intl.DateTimeFormat` given a named `timeZone` looked the zone up with `TimeZoneInfo` itself, and a lookup that failed
+- on .NET Framework, which knows no IANA names, nearly every one - left the time unconverted: the formatter showed the
+UTC wall clock under the zone's name. It now takes the zone's offset from `Options.Temporal.TimeZoneProvider`, the
+resolution `Temporal` uses, which maps IANA names to Windows zones on .NET Framework and is the host's own provider
+when one is installed:
+
+```js
+new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Tokyo", hour: "numeric", minute: "numeric", hourCycle: "h23" }).format(0);
+// 4.x / earlier 5.0 on .NET Framework: "00:00"      5.x: "09:00", as on every other target
+```
+
+A zone that provider cannot resolve is refused at construction with a `RangeError`, as `Temporal` refuses it, rather
+than accepted and formatted in UTC.
+
+**What could break:** on .NET Framework, `Intl.DateTimeFormat` (and `Date.prototype.toLocaleString`) with a `timeZone`
+outside `DefaultTimeZoneProvider`'s IANA-to-Windows table - `Europe/Riga`, `Pacific/Apia` - throws a `RangeError`
+instead of formatting the UTC wall clock. A host that needs those zones there installs a provider that knows them
+(`Options.Temporal.TimeZoneProvider`, for example over NodaTime). A host provider's offsets and refusals now apply
+to `Intl.DateTimeFormat` too.
+
+### 4.276 `Intl.supportedValuesOf('timeZone')` lists every available primary identifier
+
+[AvailablePrimaryTimeZoneIdentifiers](https://tc39.es/ecma402/#sec-availableprimarytimezoneidentifiers) is every
+primary identifier the implementation supports, and a `zone.tab` name is primary even where tzdata's default build
+links it to another country's zone (§4.272). `DefaultCldrProvider.GetSupportedTimeZones` answered a hand-kept list of
+tzdata's 337 Zones instead, so `Europe/Amsterdam`, `Atlantic/Reykjavik`, `Europe/Bratislava`, `Arctic/Longyearbyen`,
+`Antarctica/Vostok`, the four POSIX Zones and some hundred more were missing. It now answers the 449 primaries of
+its table (tzdata 2026e), and `Intl.supportedValuesOf` keeps those the engine's time zone provider resolves and
+names by themselves, so every zone it lists is one `Intl.DateTimeFormat` and `Temporal` accept, and no two of them
+are equal:
+
+```js
+Intl.supportedValuesOf("timeZone").includes("Europe/Amsterdam");
+// 4.x / earlier 5.0: false      5.x: true
+```
+
+**What could break:** the list is longer on .NET 8 and later. On .NET Framework, where the default provider resolves
+only the IANA names it maps to Windows zones, it is shorter, about a hundred zones and no `Etc/GMT±N` among them: it no
+longer lists zones `Intl.DateTimeFormat` and `Temporal` refuse there (§4.275). A host's time zone provider decides for
+its zones: one that follows tzdata's merges, as NodaTime's does, names `Africa/Accra` by `Africa/Abidjan`, and the list
+then holds only the latter. A host that relied on the old list installs a CLDR provider of its own.
+
+### 4.277 `Intl.DateTimeFormat` names a zone's standard or summer time by the instant it formats
+
+A `timeZoneName` chose between a zone's standard and daylight name by asking .NET about the local time it was writing as
+if it were a UTC time, so for hours on either side of a change of clocks the name was the other one. A host's time zone
+provider (§4.275), whose offset the time is written in, was not asked at all:
+
+```js
+new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Helsinki", hour: "numeric", minute: "numeric", hourCycle: "h23", timeZoneName: "long" })
+  .format(Date.UTC(2024, 2, 31, 0, 30));
+// 4.x / earlier 5.0: "02:30 Eastern European Summer Time"      5.x: "02:30 Eastern European Standard Time"
+```
+
+The name is now chosen by the instant formatted, as [ToLocalTime](https://tc39.es/ecma402/#sec-tolocaltime)'s
+`[[InDST]]` is, for a `timeZone` and for the engine's own zone (§4.274) alike, the hour a change of clocks repeats
+included. Where the provider's offset at that instant is the one the zone's .NET rules give - always with the default
+provider, and with a provider derived from it that changes no offset - those rules decide. Otherwise the provider's own
+offsets and transitions do: an instant is summer time when its offset exceeds the offsets on both sides of the
+transitions around it and those are under a year apart.
+
+**What could break:** output recorded with the old name for an instant near a change of clocks. With a host's provider
+that writes other offsets than the machine's, the name follows the provider's, and a summer time lasting a year or more
+is named as standard time.
+
+### 4.278 The default time zone provider finds a zone's transitions from its offsets
+
+`DefaultTimeZoneProvider.GetNextTransition` and `GetPreviousTransition` read a .NET adjustment rule's transition time - a
+wall-clock time in the offset before it - as a UTC time, took the first daylight saving time start or end a rule listed
+without checking that the offset changed there, and looked no further back than the year before. So on an engine without
+a host provider, `ZonedDateTime.prototype.getTimeZoneTransition` was hours off or named a day nothing changed on, and
+`startOfDay()` of a day whose midnight a change skips (Chile's in September) fell on the day before:
+
+```js
+Temporal.ZonedDateTime.from("2024-07-01T00:00[America/New_York]").getTimeZoneTransition("next").toInstant().toString();
+// 4.x / earlier 5.0: "2024-11-03T02:00:00Z"      5.x: "2024-11-03T06:00:00Z"
+```
+
+Each day a rule says the offset may change on is now searched for the instant it does, so a transition is the zone's own
+on every target, a change of base offset with no daylight saving time (Volgograd's in 2018 and 2020) included. Nothing
+before a zone's first rule is known, as before; a host provider is unaffected.
+
+**What could break:** code that relied on the old instants from `getTimeZoneTransition` or `startOfDay()`.
+
+### 4.279 A zone's own CLDR names come before its metazone's, and a name CLDR lacks is written as an offset
+
+CLDR names some zones themselves: Europe/London's summer is British Summer Time and Europe/Dublin's Irish Standard
+Time, though their metazone, GMT, has no daylight names. `Intl.DateTimeFormat` knew only metazone names, and had filled
+GMT's daylight ones in with its standard ones, so London and Dublin were Greenwich Mean Time all year; where CLDR has no
+name for a zone in the form asked for, it wrote the system's instead (Indian/Cocos's short name was `Cocos`):
+
+```js
+new Intl.DateTimeFormat("en-US", { timeZone: "Europe/London", hour: "numeric", minute: "numeric", hourCycle: "h23", timeZoneName: "long" })
+  .format(Date.UTC(2024, 6, 15, 12));
+// 4.x / earlier 5.0: "13:00 Greenwich Mean Time"      5.x: "13:00 British Summer Time"
+```
+
+A zone's own names are now looked up before its metazone's, and a zone CLDR names but not in the form asked for is
+written in CLDR's GMT format, as ICU writes it: London's short summer name is `GMT+1`, Indian/Cocos's `GMT+6:30`. A
+system whose data gives Dublin a negative daylight saving time - tzdata's own does - still has Irish Standard Time in
+summer.
+
+**What could break:** output recorded with the old names: Greenwich Mean Time for London and Dublin in summer, `GMT`
+as London's short summer name, or a short name that was the last part of the zone's identifier.
+
+### 4.280 `timeZoneName: "longOffset"` and `"shortOffset"` write the zone's offset
+
+An `Intl.DateTimeFormat` wrote a `longOffset` or `shortOffset` time zone name as the offset of the machine's zone,
+whatever zone it formatted in, and `shortOffset` in the long form:
+
+```js
+new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", timeZoneName: "longOffset" })
+  .format(Date.UTC(2024, 6, 15, 12));
+// 4.x / earlier 5.0 on a machine in Helsinki: "8 AM GMT+03:00"      5.x: "8 AM GMT-04:00"
+```
+
+Both are now the offset of the formatter's zone - or the engine's, given no `timeZone` - at the instant formatted, in
+CLDR's GMT format as ICU 78 writes it: `GMT-04:00` long and `GMT-4` short, `GMT+05:30` and `GMT+5:30` for a half hour,
+`GMT+00:00` and `GMT+0` for UTC.
+
+**What could break:** output that recorded the machine's offset, or `shortOffset` in its long form.
+
+### 4.281 Time zone names are CLDR 48's, in the formatter's locale, looked up as ICU looks them up
+
+`Intl.DateTimeFormat`'s time zone names came from a hand-kept table of English names, whatever the formatter's locale: a
+metazone for each zone, stale for some (America/Chihuahua was Mountain Time, the Kazakhstan zones still split), missing
+for 78 (America/Panama, Europe/Istanbul, most of the Pacific), whose names were then the system's, and short names CLDR
+gives only North American metazones. An offset was written in English's GMT format in every locale:
+
+```js
+new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", timeZoneName: "long" }).format(Date.UTC(2024, 0, 15));
+// 4.x / earlier 5.0: "15.1.2024, Central European Standard Time"      5.x: "15.1.2024, Mitteleuropäische Normalzeit"
+new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Paris", timeZoneName: "short" }).format(Date.UTC(2024, 0, 15));
+// 4.x / earlier 5.0: "1/15/2024, CET"                                  5.x: "1/15/2024, GMT+1"
+```
+
+The names are now every locale's, from CLDR 48.2, which `tools/cldr-dates` generates into `TimeZoneNames.bin`, and they
+are the ones Node (ICU 78) writes, but for a generic name's last resort outside English:
+
+- A zone is named by the metazone it was in at the instant formatted: America/Chihuahua before 30 October 2022 is
+  Mexican Pacific Time.
+- A metazone's names are the locale's, inherited from its CLDR parents: German writes `MEZ`, British English `CET`, and
+  American English the offset (`GMT+1`), CLDR giving it abbreviations for North America only.
+- An offset is written in the locale's GMT format, in its numbering system's digits: `UTC+1` in French, `UTC+5.30` in
+  Finnish, `GMT+01:00` long in English.
+- A `longGeneric` or `shortGeneric` name of a zone with no daylight saving time around the instant is its standard
+  name (America/Phoenix is Mountain Standard Time), else its metazone's generic name, else, in English, the zone's
+  country or, in a country of several zones, its city (`France Time`, `Chihuahua Time`). Another locale writes the
+  offset there (`UTC+1` in French), where ICU writes the location (`heure : France`): every locale's countries and
+  cities would more than double the data Jint carries for a last resort of the generic styles.
+- `Etc/GMT` and `GMT`, which ECMA-402 makes UTC, are named as UTC; a `+00:00` offset as GMT (Greenwich Mean Time).
+- An engine zone known by its Windows identifier is named as CLDR's zone for it, but by no country or city: a Windows
+  zone spans several.
+
+**What could break:** output recorded with the old names: English names in another locale, an offset in English's GMT
+format where the locale's differs, abbreviations CLDR does not give English (`CET`, `CEST`, `JST`, `EAT`, `BRT`), the
+system's names for the zones the table lacked (W. Central Africa Standard Time for Africa/Algiers), the stale metazones, a
+metazone's generic name for a zone without daylight saving time, or Coordinated Universal Time as UTC's generic name (now
+`GMT+00:00`).
+
+### 4.282 A locale's own numbering system is its formatters' default
+
+The shipped `DefaultCldrProvider` answered no default numbering system for any locale, so every formatter wrote Latin
+digits unless a `-u-nu-` extension or the `numberingSystem` option asked otherwise. It now answers CLDR's
+`defaultNumberingSystem`, the default ICU reads, for every locale `tools/cldr-dates` carries:
+
+```js
+new Intl.NumberFormat("ar-EG").format(12);                         // 4.x / earlier 5.0: "12"        5.x: "١٢"
+new Intl.NumberFormat("ar-EG").resolvedOptions().numberingSystem;  // 4.x / earlier 5.0: "latn"      5.x: "arab"
+new Intl.DateTimeFormat("bn-BD", { timeZone: "UTC" }).format(0);   // 4.x / earlier 5.0: "1/1/1970"  5.x: "১/১/১৯৭০"
+```
+
+84 of the 766 locales have another default: Arabic-Indic digits in most Middle Eastern Arabic locales (not `ar` itself,
+nor the Maghreb's), Extended Arabic-Indic in Persian, Pashto and India's Urdu, Bengali, Devanagari in Marathi and
+Nepali, Burmese, Tibetan in Dzongkha, and others. `Intl.NumberFormat`, `Intl.DateTimeFormat`, `Intl.RelativeTimeFormat`
+and `Intl.DurationFormat` report and write it alike.
+
+**What could break:** output recorded, or parsed, with Latin digits in those locales. Ask for `-u-nu-latn` or
+`numberingSystem: "latn"` to keep them, or override `GetDefaultNumberingSystem` in a provider derived from
+`DefaultCldrProvider`, which now answers where it answered null.
+
+### 4.283 `EventSource` sends the configured `Referer`, as `fetch` and `XMLHttpRequest` do ([#4893](https://github.com/sebastienros/jint/pull/4893))
+
+An `EventSource` connection carried no `Referer` whatever `Options.WebApi.Fetch.Referrer` said, while `fetch` and
+`XMLHttpRequest` sent it under `Options.WebApi.Fetch.ReferrerPolicy`. [HTML's `EventSource`
+request](https://html.spec.whatwg.org/multipage/server-sent-events.html#dom-eventsource) keeps the default referrer,
+`"client"`, so every connection and every reconnect now sends the same value the other two lanes do:
+
+```csharp
+options.WebApi.Fetch.Referrer = new Uri("https://example.org/pages/one.html");
+// new EventSource('https://example.org/stream')    ->  Referer: https://example.org/pages/one.html
+// new EventSource('https://other.example/stream')  ->  Referer: https://example.org/
+```
+
+**An engine that sets no `Referrer` is unchanged.** There is no setting that drops it from event streams alone:
+`ReferrerPolicy = ReferrerPolicy.NoReferrer` drops it from all three lanes. A `Jint.Browser` page's streams carry the
+page's own URL, as its fetches do.
+
+### 4.284 `Intl.PluralRules` selects by CLDR's plural rules for every locale
+
+`Intl.PluralRules` knew a hand-written rule for about twenty languages, English's ordinals only, and the rest of the
+world as English; it read the number without its digit options, and a range as its end:
+
+```js
+new Intl.PluralRules("cs").select(2);                                 // 4.x / earlier 5.0: "other"  5.x: "few"
+new Intl.PluralRules("fr", { type: "ordinal" }).select(1);           // 4.x / earlier 5.0: "other"  5.x: "one"
+new Intl.PluralRules("en", { minimumFractionDigits: 2 }).select(1);  // 4.x / earlier 5.0: "one"    5.x: "other"
+new Intl.PluralRules("ru").selectRange(2, 5);                        // 4.x / earlier 5.0: "other"  5.x: "many"
+```
+
+It now selects by CLDR 48's cardinal and ordinal rules for every locale, which `tools/cldr-dates` compiles to code from
+cldr-core, reads the operands from the number as its digit options round it, resolves a range by CLDR's plural ranges,
+and lists `pluralCategories` in CLDR's order - each as Node (ICU 78) answers. `Intl.RelativeTimeFormat` chooses its
+pattern by the same rules.
+
+**What could break:** a category recorded under the old rules: most locales outside Western Europe, every ordinal but
+English's, a number with fraction digits the options write, and every range.
+
+### 4.285 A number's separators and signs are CLDR's, for its numbering system
+
+`Intl.NumberFormat` took its decimal and group separators and its percent, plus and minus signs from .NET's
+`NumberFormatInfo`, which has one set per culture whatever the numbering system, and a different one on .NET Framework
+than on modern .NET. It now writes CLDR's symbols for the formatter's locale and numbering system, as ICU does, on every
+runtime:
+
+```js
+new Intl.NumberFormat("ar").format(1234.5);               // 4.x / earlier 5.0: "1٬234٫5"      5.x: "1,234.5"
+new Intl.NumberFormat("fa-IR-u-nu-latn").format(1234.5);  // 4.x / earlier 5.0: "1٬234٫5"      5.x: "1,234.5"
+new Intl.NumberFormat("en-u-nu-arab").format(1234.5);     // 4.x / earlier 5.0: "١,٢٣٤٫٥"      5.x: "١٬٢٣٤٫٥"
+new Intl.NumberFormat("de-CH").format(1234567.5);         // 4.x / earlier 5.0: "1’234’567.5"  5.x: "1'234'567.5"
+new Intl.DurationFormat("de", { style: "digital" })
+    .format({ hours: 1, minutes: 2, seconds: 3, milliseconds: 456 });  // 4.x / earlier 5.0: "1:02:03.456"  5.x: "1:02:03,456"
+```
+
+The values on the left are modern .NET's; .NET Framework's differed from them in other locales. The same symbols reach
+`Number.prototype.toLocaleString`, `BigInt.prototype.toLocaleString`, `Intl.RelativeTimeFormat`'s number and
+`Intl.DurationFormat`'s decimal separator, group separator and minus sign. A currency amount takes CLDR's monetary
+separators where a locale has its own (`fr-CH` writes francs with `.`, `de-AT` groups euros with `.`). The group sizes,
+the percent and currency patterns and the text of `NaN` and `Infinity` are still .NET's.
+
+`formatToParts` reports a sign's bidi controls the way ICU does, as `literal` parts around it: `ar-EG`'s `-1` was a
+`minusSign` of U+061C ARABIC LETTER MARK and `-`, and is now a `literal` U+061C followed by a `minusSign` of `-`. The
+concatenation, `format`'s result, is unchanged by that split.
+
+**What could break:** output recorded, compared or parsed with .NET's separators, above all in Arabic, Persian, Urdu,
+Hebrew and Swiss locales, and code that read a `minusSign`, `plusSign` or `percentSign` part expecting its bidi mark.
+No option restores .NET's symbols.
+
+### 4.286 `Intl.RelativeTimeFormat` writes CLDR's patterns in every locale
+
+`Intl.RelativeTimeFormat` had patterns for German, English, Spanish and Polish and wrote every other locale in English,
+knew `numeric: "auto"`'s phrases in English only, and wrote a phrase for any value that rounded to one:
+
+```js
+new Intl.RelativeTimeFormat("ar").format(3, "day");                           // 4.x / earlier 5.0: "in 3 days"    5.x: "خلال 3 أيام"
+new Intl.RelativeTimeFormat("pt", { style: "short" }).format(5, "month");       // 4.x / earlier 5.0: "in 5 mo."     5.x: "em 5 meses"
+new Intl.RelativeTimeFormat("en-GB", { style: "short" }).format(-2, "year");   // 4.x / earlier 5.0: "2 yr. ago"    5.x: "2 yr ago"
+new Intl.RelativeTimeFormat("de", { numeric: "auto" }).format(-2, "day");      // 4.x / earlier 5.0: "vor 2 Tagen"  5.x: "vorgestern"
+new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(0.6, "day");     // 4.x / earlier 5.0: "tomorrow"     5.x: "in 0.6 days"
+```
+
+It now writes CLDR 48's patterns for every locale, each unit in each style with a pattern per plural category, which
+`tools/cldr-dates` embeds as `RelativeTimePatterns.bin` (80 KB), and the phrases CLDR has for -2 to 2 in each locale
+("anteayer", "后天"). A phrase is written only for an integer, as
+[PartitionRelativeTimePattern](https://tc39.es/ecma402/#sec-PartitionRelativeTimePattern) looks it up by the value's
+string. Where Jint resolves the same locale as Node (ICU 78), every unit, style and plural category writes what Node
+writes. `DefaultCldrProvider.GetRelativeTimePatterns` and `GetRelativeTimeSpecialPhrase` answer from the same data.
+
+**What could break:** relative times recorded in English for a non-English locale, an English variant that inherits
+from `en-001`, and a fractional value formatted with `numeric: "auto"`.
+
+### 4.287 `Intl` negotiates a locale against the CLDR locales its data serves, not .NET's cultures
+
+Every `Intl` constructor and `supportedLocalesOf` matched a tag against `CultureInfo.GetCultures`, so a locale Jint has
+CLDR data for but the host's .NET has no culture of truncated or fell to the default locale, and the answer depended on
+the platform's ICU or NLS:
+
+```js
+new Intl.RelativeTimeFormat("yue").resolvedOptions().locale;   // 4.x / earlier 5.0: the default locale  5.x: "yue"
+new Intl.DateTimeFormat("en-CZ").resolvedOptions().locale;     // 4.x / earlier 5.0: "en"                5.x: "en-CZ"
+new Intl.DateTimeFormat("sr-RS").resolvedOptions().locale;     // 4.x / earlier 5.0: "sr"                5.x: "sr-RS"
+new Intl.PluralRules("en-US").resolvedOptions().locale;        // 4.x / earlier 5.0: "en-US"             5.x: "en"
+```
+
+A service whose data is CLDR's now negotiates against the locales that data serves, the same on every platform:
+the locales cldr-json carries, CLDR's 355 default-content locales (`en-US`, `zh-Hant-TW`), and each language-script-region locale's
+form without its script (`zh-TW`, `pa-PK`), as V8 builds its locales from ICU's. `Intl.PluralRules` negotiates against
+the locales CLDR gives plural rules, so a region resolves to its language (`af-NA` to `af`). `Intl.Collator` still
+negotiates against .NET's cultures, because it compares with .NET's `CompareInfo`. Of 1,144 tags (those locales and a
+few aliases), Node's (ICU 78) `Intl.DateTimeFormat` supports 959; Jint resolved 851 of them as Node does and now
+resolves 924. The rest are locales ICU does not build, which Node truncates (`az-Arab` to `az`) and Jint writes with
+their CLDR data, and `no`, which Jint still canonicalizes to `nb`. Jint also serves locales Node resolves to its default
+locale (`aa`, `bal`), with their CLDR data, most of which is the root's.
+
+**What could break:** a `resolvedOptions().locale` or `supportedLocalesOf` result recorded on one platform, a tag that
+fell to the default locale and now writes its own locale's data, `Intl.PluralRules`' resolved locale, and a .NET-only
+culture name (`en-029`), which now truncates to the CLDR locale that serves it (`en`).
+
+### 4.288 `Intl.ListFormat` writes CLDR's list patterns in every locale
+
+`Intl.ListFormat` had patterns for German, English, Spanish and Polish and wrote every other locale in English. It kept
+only the text between a pattern's `{0}` and `{1}`, joined every element but the last two with the middle pattern, and
+wrote Spanish "y" and "o" before any word:
+
+```js
+new Intl.ListFormat("fr").format(["a", "b", "c"]);                          // 4.x / earlier 5.0: "a, b, and c"  5.x: "a, b et c"
+new Intl.ListFormat("ja").format(["a", "b", "c"]);                          // 4.x / earlier 5.0: "a, b, and c"  5.x: "a、b、c"
+new Intl.ListFormat("en-GB", { style: "short" }).format(["a", "b", "c"]);   // 4.x / earlier 5.0: "a, b, & c"    5.x: "a, b and c"
+new Intl.ListFormat("mi", { type: "disjunction" }).format(["a", "b", "c"]); // 4.x / earlier 5.0: "a, b, or c"   5.x: "a, b, c rānei"
+new Intl.ListFormat("es").format(["agua", "hielo", "iglesia"]);              // 4.x / earlier 5.0: "agua, hielo y iglesia"  5.x: "agua, hielo e iglesia"
+new Intl.ListFormat("es", { type: "disjunction" }).format(["siete", "ocho"]); // 4.x / earlier 5.0: "siete o ocho"  5.x: "siete u ocho"
+new Intl.ListFormat("he").format(["א", "abc"]);                             // 4.x / earlier 5.0: "א and abc"    5.x: "א ו-abc"
+```
+
+It now writes CLDR 48's start, middle, end and two-element patterns for every locale, each type in each style, which
+`tools/cldr-dates` embeds as `ListPatterns.bin` (10 KB), and composes them as
+[CreatePartsFromList](https://tc39.es/ecma402/#sec-createpartsfromlist) does, text outside the placeholders included.
+Before the last element it writes Spanish "e" for "y" and "u" for "o", and Hebrew "ו-" for "ו", where ICU does. Where Jint
+resolves the same locale as Node (ICU 78), `format` writes what Node writes for every type and style, and
+`formatToParts` does too, except that an empty element is still a part of its own, as the specification says, where
+Node leaves it out. `DefaultCldrProvider.GetListPatterns` answers from the same data, the root's patterns for a tag CLDR
+does not serve where it answered English's. A provider whose `GetListPatterns` answers `null` now gets CLDR's patterns
+for the locale, where the formatter fell back to English separators, or commas outside English.
+
+**What could break:** lists recorded in English for a non-English locale, an English variant that inherits from
+`en-001` ("and" for "&"), Spanish lists before a word starting with "i", "hi", "o", "ho" or "8", and a provider's pattern
+with text before `{0}` or after `{1}`, which is now written.
+
+### 4.289 A tag's aliases are CLDR 48's, applied as UTS #35 applies them
+
+Canonicalization replaced a tag's deprecated subtags from tables older than CLDR 48, and part of them by hand-written
+fallbacks: it mapped `no` to `nb`, which CLDR no longer does, missed CLDR's newer aliases, and knew a territory that split
+into several only by a few scripts:
+
+```js
+Intl.getCanonicalLocales("no");                // 4.x / earlier 5.0: ["nb"]                 5.x: ["no"]
+Intl.getCanonicalLocales("gom");               // 4.x / earlier 5.0: ["gom"]                5.x: ["kok"]
+Intl.getCanonicalLocales("uz-SU");             // 4.x / earlier 5.0: ["uz-RU"]              5.x: ["uz-UZ"]
+Intl.getCanonicalLocales("en-172");            // 4.x / earlier 5.0: ["en-172"]             5.x: ["en-RU"]
+Intl.getCanonicalLocales("de-arevela");        // 4.x / earlier 5.0: ["hy"]                 5.x: ["de"]
+Intl.getCanonicalLocales("sgn-BR-u-nu-latn");  // 4.x / earlier 5.0: ["sgn-BR-u-nu-latn"]    5.x: ["bzs-u-nu-latn"]
+```
+
+The aliases are now `tools/cldr-dates`' output from CLDR 48.2's `supplemental/aliases.json`, and every alias rule
+applies as UTS #35 Annex C applies it. That covers the language aliases and the rules of several fields that legacy and
+grandfathered tags are (`art-lojban`, `sgn-BR`, `und-aaland`, matched within a longer tag too). A territory that split
+into several becomes the one the language and script are likeliest in, else the first. Script and variant aliases follow,
+in `Intl.getCanonicalLocales`, every constructor's locale list, a `-t-` extension's language and `Intl.Locale`, whose
+tag and options are canonicalized alike. Of 5,544 tags built from every alias CLDR has, Jint and Node 26 now differ in
+three: `bh`, `tw` and `sgn-NO`, which CLDR 48.2 maps (to `bho`, `ak` and `nsi`) and Node, whose ICU carries CLDR 48.0,
+does not.
+
+**What could break:** a canonical tag recorded with `nb` for `no` or `nor`, and a tag with a deprecated subtag that used to
+pass through unchanged.
 
 ## 5. New in v5
 

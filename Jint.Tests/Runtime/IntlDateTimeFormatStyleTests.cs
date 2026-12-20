@@ -25,21 +25,12 @@ namespace Jint.Tests.Runtime;
 /// model's AdjustDateTimeStyleFormat matched, which is what an engine built on ICU writes for it.
 /// </para>
 /// <para>
-/// The zone column is CLDR's <c>Etc/UTC</c> name; Jint writes the English one for every locale (localized zone names
-/// are not embedded), so a row's text is compared with Jint's zone part put back to CLDR's, and
-/// <see cref="EveryGoldenRowFormatsAsTheReferenceModel"/> counts the rows where the two differ.
+/// The zone column is CLDR's <c>Etc/UTC</c> name in the row's locale, which Jint writes from <see cref="TimeZoneNameData"/>.
 /// </para>
 /// </remarks>
 public class IntlDateTimeFormatStyleTests
 {
     private const string GoldenResource = "cldr-dates-golden-styles.tsv";
-
-    /// <summary>
-    /// The rows whose <c>timeStyle</c> writes a long zone name CLDR localizes — the seven <c>full</c> time-style cases of
-    /// each of the 46 locales but English and Filipino — where Jint writes "Coordinated Universal Time" and CLDR, say,
-    /// "Koordinierte Weltzeit".
-    /// </summary>
-    private const int RowsWithAnEnglishZoneName = 322;
 
     private static readonly long[] GoldenInstants =
     [
@@ -127,7 +118,6 @@ public class IntlDateTimeFormatStyleTests
             """);
 
         var problems = new List<string>();
-        var englishZoneNames = 0;
         var rows = ReadGoldenTable();
         foreach (var golden in rows)
         {
@@ -161,15 +151,7 @@ public class IntlDateTimeFormatStyleTests
                     var value = part.AsArray()[1].AsString();
                     if (string.Equals(type, "timeZoneName", StringComparison.Ordinal))
                     {
-                        // Jint writes CLDR's English Etc/UTC names, and the golden table the locale's own.
-                        var english = golden.Pattern.Contains("zzzz", StringComparison.Ordinal) ? "Coordinated Universal Time" : "UTC";
-                        Check(problems, label, $"zone@{i + 1}", english, value);
-                        if (i == 0 && !string.Equals(value, golden.Zone, StringComparison.Ordinal))
-                        {
-                            englishZoneNames++;
-                        }
-
-                        value = golden.Zone;
+                        Check(problems, label, $"zone@{i + 1}", golden.Zone, value);
                     }
 
                     text.Append(value);
@@ -184,7 +166,6 @@ public class IntlDateTimeFormatStyleTests
 
         problems.Should().BeEmpty();
         rows.Count.Should().Be(2703);
-        englishZoneNames.Should().Be(RowsWithAnEnglishZoneName);
     }
 
     [Test]
@@ -229,7 +210,7 @@ public class IntlDateTimeFormatStyleTests
     [TestCase("ko", "{ timeStyle: 'medium' }", "오후 3:07:09")]
     [TestCase("zh", "{ timeStyle: 'long' }", "UTC 15:07:09")]
     [TestCase("zh-Hant", "{ timeStyle: 'medium' }", "下午3:07:09")]
-    [TestCase("ja", "{ timeStyle: 'full' }", "15時07分09秒 Coordinated Universal Time")]
+    [TestCase("ja", "{ timeStyle: 'full' }", "15時07分09秒 協定世界時")]
     [TestCase("es-MX", "{ timeStyle: 'short' }", "3:07 p.m.")]
     [TestCase("he", "{ timeStyle: 'short', hour12: true }", "3:07 PM")]
     public void AStyleWritesTheLocalesCldrPattern(string locale, string options, string expected)

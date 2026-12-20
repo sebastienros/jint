@@ -68,6 +68,10 @@ internal sealed record FetchedSubresource(byte[] Bytes, string? ContentType, str
 /// <param name="UserAgent">The user agent the page reports, which every resource it asks for carries.</param>
 /// <param name="Kind">What the resource is for, which is what a protocol client filters requests on.</param>
 /// <param name="Timing">The engine-free recorder for the requesting document's performance timeline.</param>
+/// <param name="EnforceCors">
+/// Whether the load is a CORS-mode fetch held to the CORS check when it leaves <paramref name="Origin"/>, as a
+/// module script's is - https://html.spec.whatwg.org/multipage/webappapis.html#fetch-a-single-module-script.
+/// </param>
 internal sealed record SubresourceRequest(
     UrlRecord Url,
     UrlRecord? Referrer,
@@ -77,7 +81,8 @@ internal sealed record SubresourceRequest(
     RequestInitiator Initiator,
     string UserAgent,
     PageRequestKind Kind = PageRequestKind.Other,
-    FetchResourceTiming? Timing = null);
+    FetchResourceTiming? Timing = null,
+    bool EnforceCors = false);
 
 /// <summary>Raised when a subresource could not be obtained, with the sentence a page error should carry.</summary>
 internal sealed class SubresourceFetchException : Exception
@@ -163,6 +168,7 @@ internal static class SubresourceFetch
             SameOriginReference = request.Origin,
             CookieJar = network.CookieJar,
             UserAgent = request.UserAgent,
+            EnforceCors = request.EnforceCors,
         };
 
         try

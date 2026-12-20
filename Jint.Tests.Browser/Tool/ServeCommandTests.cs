@@ -106,6 +106,44 @@ public sealed class ServeCommandTests
     }
 
     [Test]
+    public async Task AnOriginIsRefusedUnlessAllowOriginNamesIt()
+    {
+        using var stopping = new CancellationTokenSource();
+        var (exit, output, _) = ToolRun.Start(stopping.Token, "serve", "--port", "0", "--allow-origin", "https://tooling.example");
+
+        var version = new Uri(await ReadVersionUrlAsync(output));
+
+        using var client = new HttpClient();
+
+        using var allowed = new HttpRequestMessage(HttpMethod.Get, version);
+        allowed.Headers.Add("Origin", "https://tooling.example");
+        using (var response = await client.SendAsync(allowed))
+        {
+            ((int) response.StatusCode).Should().Be(200);
+        }
+
+        using var foreign = new HttpRequestMessage(HttpMethod.Get, version);
+        foreign.Headers.Add("Origin", "https://attacker.example");
+        using (var response = await client.SendAsync(foreign))
+        {
+            ((int) response.StatusCode).Should().Be(403);
+        }
+
+        await stopping.CancelAsync();
+        (await exit).Should().Be(0);
+    }
+
+    [TestCase("devbox.internal:9222")]
+    [TestCase("")]
+    public async Task AnAllowHostThatIsNotAHostNameIsExitCodeOne(string name)
+    {
+        var run = await ToolRun.RunAsync("serve", "--port", "0", "--allow-host", name);
+
+        run.ExitCode.Should().Be(1);
+        run.Error.Should().Contain("is not a host name");
+    }
+
+    [Test]
     public async Task APositionalArgumentIsExitCodeOne()
     {
         var run = await ToolRun.RunAsync("serve", "https://example.com");

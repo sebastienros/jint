@@ -221,3 +221,29 @@
     align-items: flex-start;
   }
 }
+
+/* The playground (playground.md, `layout: playground`) fills the window under the navigation bar. */
+.playground-page .VPFooter {
+  display: none;
+}
+
+/* Syntax colors of the playground's editor. */
+.pg {
+  --pg-token-keyword: #cf222e;
+  --pg-token-string: #0a3069;
+  --pg-token-number: #0550ae;
+  --pg-token-comment: #6e7781;
+  --pg-token-function: #8250df;
+  --pg-token-type: #953800;
+  --pg-token-property: #0550ae;
+}
+
+.dark .pg {
+  --pg-token-keyword: #ff7b72;
+  --pg-token-string: #a5d6ff;
+  --pg-token-number: #79c0ff;
+  --pg-token-comment: #8b949e;
+  --pg-token-function: #d2a8ff;
+  --pg-token-type: #ffa657;
+  --pg-token-property: #79c0ff;
+}

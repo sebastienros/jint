@@ -13,6 +13,9 @@ namespace Jint.DevTools.Transport;
 [StructLayout(LayoutKind.Auto)]
 internal readonly record struct HttpDiscoveryResponse(int Status, string Reason, string ContentType, string Body)
 {
+    /// <summary>Gets the methods a <c>405</c> names in its <c>Allow</c> header, or <see langword="null"/> for no header.</summary>
+    internal string? Allow { get; init; }
+
     /// <summary>The answer to a path no endpoint claims.</summary>
     internal static HttpDiscoveryResponse NotFound { get; } = new(404, "Not Found", "text/plain; charset=UTF-8", "No such endpoint");
 
@@ -62,7 +65,7 @@ internal static class HttpDiscovery
             "/json/version" => Answered(HttpDiscoveryResponse.Json(Version(server))),
             "/json" or "/json/list" => Answered(HttpDiscoveryResponse.Json(List(server))),
             "/json/protocol" => Answered(HttpDiscoveryResponse.Json(Protocol())),
-            "/json/new" => Answered(New(server)),
+            "/json/new" => Answered(string.Equals(request.Method, "PUT", StringComparison.Ordinal) ? New(server) : UnsafeVerb(request.Method, path)),
             _ => CommandAsync(server, path),
         };
 
@@ -114,6 +117,27 @@ internal static class HttpDiscovery
         }
 
         return Utf8(buffer);
+    }
+
+    /// <summary>
+    /// The answer to <c>/json/new</c> by any method but <c>PUT</c>, which is Chrome's answer since version 111.
+    /// </summary>
+    /// <remarks>
+    /// The one discovery endpoint that acts without an identifier a caller has to know. A cross-site
+    /// <c>&lt;img&gt;</c>, form or no-cors <c>fetch</c> can send a <c>GET</c> or a simple <c>POST</c> carrying an
+    /// IP-address <c>Host</c> and no <c>Origin</c>, which the request gate lets through; it cannot send a
+    /// <c>PUT</c> without a CORS preflight, and nothing here answers one.
+    /// </remarks>
+    private static HttpDiscoveryResponse UnsafeVerb(string method, string path)
+    {
+        return new HttpDiscoveryResponse(
+            405,
+            "Method Not Allowed",
+            "text/plain; charset=UTF-8",
+            string.Create(CultureInfo.InvariantCulture, $"Using unsafe HTTP verb {method} to invoke {path}. This action supports only PUT verb."))
+        {
+            Allow = "PUT",
+        };
     }
 
     private static HttpDiscoveryResponse New(DevToolsServer server)

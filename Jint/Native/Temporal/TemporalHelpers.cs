@@ -1415,6 +1415,49 @@ internal static class TemporalHelpers
     }
 
     /// <summary>
+    /// https://tc39.es/ecma262/#sec-systemtimezoneidentifier — the zone <c>Temporal.Now</c> answers in whenever a
+    /// script names none. It is the zone <c>Date</c> runs on, so that the two agree about the local time.
+    /// </summary>
+    internal static string SystemTimeZoneIdentifier(Engine engine)
+    {
+        var provider = engine.Options.Temporal.TimeZoneProvider;
+        var zone = engine.Options.TimeSystem.DefaultTimeZone;
+
+        // An engine whose host named no zone is on the machine's, and asks the provider, which a host may override
+        // to name another. Options' own default rather than TimeZoneInfo.Local: a ClearCachedData replaces the
+        // latter, and must not move an engine that was never given a zone onto the path below.
+        if (ReferenceEquals(zone, Options.DefaultTimeZone))
+        {
+            var machineZone = provider.GetDefaultTimeZone();
+            return provider.GetPrimaryTimeZoneIdentifier(machineZone) ?? machineZone;
+        }
+
+        return TimeZoneIdentifierOf(zone, provider);
+    }
+
+    /// <summary>
+    /// The primary identifier a .NET zone goes by: as <paramref name="provider"/> spells its Id, or the IANA name of a
+    /// Windows Id. A zone with neither, such as one <see cref="TimeZoneInfo.CreateCustomTimeZone(string, TimeSpan, string, string)"/>
+    /// made, is named by its standard offset, so in its daylight saving time the name and the zone part.
+    /// </summary>
+    internal static string TimeZoneIdentifierOf(TimeZoneInfo zone, ITimeZoneProvider provider)
+    {
+        var identifier = provider.CanonicalizeTimeZone(zone.Id);
+        if (identifier is null && DefaultTimeZoneProvider.TryGetIanaIdForWindowsId(zone.Id, out var ianaId))
+        {
+            identifier = provider.CanonicalizeTimeZone(ianaId);
+        }
+
+        if (identifier is null)
+        {
+            return FormatOffsetRounded((long) zone.BaseUtcOffset.TotalMinutes * NanosecondsPerMinute);
+        }
+
+        // The specification asks for a primary identifier: Asia/Calcutta answers Asia/Kolkata, Etc/UTC answers UTC.
+        return provider.GetPrimaryTimeZoneIdentifier(identifier) ?? identifier;
+    }
+
+    /// <summary>
     /// Compares two time zone identifiers for equality per TC39 TimeZoneEquals.
     /// Resolves IANA aliases to their primary identifiers before comparing.
     /// https://tc39.es/proposal-temporal/#sec-temporal-timezoneequals
@@ -3386,7 +3429,7 @@ internal static class TemporalHelpers
 
         // Slow path: implement IEEE 754 round-to-nearest-even via bit manipulation
         // Double has 53-bit significand (52 explicit + 1 implicit)
-        var bitLength = GetBigIntegerBitLength(abs);
+        var bitLength = (int) abs.GetBitLength();
 
         // Need rounding: extract top 54 bits (53 significand + 1 guard bit)
         var shift = bitLength - 54;
@@ -3422,10 +3465,6 @@ internal static class TemporalHelpers
         return negative ? -result : result;
     }
 
-    /// <summary>
-    /// Returns the number of bits in the absolute value of a positive BigInteger.
-    /// Uses native GetBitLength() on .NET 5+, falls back to byte array on older frameworks.
-    /// </summary>
     /// <summary>
     /// Parses a fractional digit group (1-9 digits) into ms/us/ns without string allocation.
     /// Each output is a 3-digit group: digits 0-2 → ms, 3-5 → µs, 6-8 → ns.
@@ -3469,36 +3508,6 @@ internal static class TemporalHelpers
         }
 
         return result;
-    }
-
-    // Not routed through a BigInteger.GetBitLength polyfill (the API is .NET 5+). The real one is
-    // defined over the shortest two's complement representation, so it differs from this magnitude
-    // count for negative values; every caller here passes an absolute value, but a backfill carrying
-    // that discrepancy under the BCL's name is the kind of near-miss that goes unnoticed. Kept local.
-    private static int GetBigIntegerBitLength(BigInteger abs)
-    {
-#if NET8_0_OR_GREATER
-        return (int) abs.GetBitLength();
-#else
-        // Convert to byte array (little-endian, unsigned)
-        var bytes = abs.ToByteArray();
-        var length = bytes.Length;
-        // Skip trailing zero bytes (sign extension)
-        while (length > 0 && bytes[length - 1] == 0)
-            length--;
-        if (length == 0)
-            return 0;
-        // Count bits in the most significant byte
-        var msb = bytes[length - 1];
-        var bits = (length - 1) * 8;
-        while (msb > 0)
-        {
-            bits++;
-            msb >>= 1;
-        }
-
-        return bits;
-#endif
     }
 
     /// <summary>

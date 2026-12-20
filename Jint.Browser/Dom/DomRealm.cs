@@ -267,6 +267,11 @@ internal sealed class DomRealm
         return secondary;
     }
 
+    /// <summary>The binding state <paramref name="realm"/> already has, or null; unlike <see cref="Of(Engine, Realm)"/> it creates none.</summary>
+    internal DomRealm? Find(Realm realm)
+        => ReferenceEquals(realm, Engine._mainRealm) ? _principal
+            : realm._browserDomRealm is DomRealm dom && ReferenceEquals(dom._principal, _principal) ? dom : null;
+
     internal static void Validate(Engine engine, Realm realm)
     {
         ArgumentNullException.ThrowIfNull(engine);
