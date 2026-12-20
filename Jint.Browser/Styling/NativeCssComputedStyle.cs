@@ -22,6 +22,8 @@ internal sealed partial class NativeCssComputedStyle(NativeCssQuery query, Eleme
     internal NativeCssProperty GetProperty(string name) => query.GetProperty(Element, Pseudo, name, ref _matching);
     internal NativeCssProperty GetNormalizedProperty(string name) => query.GetNormalizedProperty(Element, Pseudo, name, ref _matching);
     internal bool HasPropertyInput(string name) => query.HasPropertyInput(Element, Pseudo, name, ref _matching);
+    // Which of two winning declarations of this element the cascade orders first (NativeCssQuery.CompareWinners).
+    internal int CompareWinners(NativeCssProperty left, NativeCssProperty right) => query.CompareWinners(left, right);
     internal NativeCssComputedStyle For(Element target)
     {
         var view = new NativeCssComputedStyle(query, target, _matching, witness);

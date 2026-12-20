@@ -1,4 +1,5 @@
 using System.Globalization;
+using Jint.Browser.Styling;
 using Jint.HtmlParser;
 
 namespace Jint.Browser.Layout;
@@ -13,17 +14,24 @@ namespace Jint.Browser.Layout;
 /// <remarks>
 /// Not modelled, each stated rather than approximated: named lines and <c>grid-template-areas</c> (a named
 /// position is <c>auto</c>), implicit column tracks (a position or span past the explicit grid is clamped into
-/// it, since an <c>auto</c> track's width needs content), dense packing (placed as sparse), <c>order</c>, and a
-/// shorthand overriding a longhand declared before it (an authored longhand wins).
+/// it, since an <c>auto</c> track's width needs content), dense packing (placed as sparse), <c>order</c>, and
+/// text directly inside the container, which is no anonymous grid item: only element children take cells.
 /// </remarks>
 internal sealed class GridPlacement
 {
-    // CSS Grid 2 §8.4 lets a UA clamp the implicit grid; a page's CSS cannot make a placement allocate more.
+    // https://drafts.csswg.org/css-grid-2/#overlarge-grids lets a UA clamp the implicit grid; a page's CSS cannot make
+    // a placement allocate more.
     private const int LineLimit = 1000;
     private const int RowLimit = 10_000;
 
     private readonly Dictionary<Element, int> _index;
+    private readonly Element[] _items;
     private readonly Element[] _outOfFlow;
+    private readonly int _columns;
+    private readonly int _rows;
+    private readonly string _columnTemplate;
+    private readonly string _columnGap;
+    private readonly bool _rightToLeft;
     private int[]? _rowStarts;
     private int[]? _outOfFlowStarts;
     private double[]? _tracks;
@@ -32,38 +40,22 @@ internal sealed class GridPlacement
     private GridPlacement(Element[] items, GridArea[] areas, Element[] outOfFlow, int columns, int rows,
         string columnTemplate, string columnGap, bool rightToLeft)
     {
-        Items = items;
+        _items = items;
         Areas = areas;
         _outOfFlow = outOfFlow;
-        Columns = columns;
-        Rows = rows;
-        ColumnTemplate = columnTemplate;
-        ColumnGap = columnGap;
-        RightToLeft = rightToLeft;
+        _columns = columns;
+        _rows = rows;
+        _columnTemplate = columnTemplate;
+        _columnGap = columnGap;
+        _rightToLeft = rightToLeft;
         _index = new Dictionary<Element, int>(items.Length, ReferenceEqualityComparer.Instance);
         for (var i = 0; i < items.Length; i++) _index.Add(items[i], i);
     }
 
-    /// <summary>The in-flow items, in tree order.</summary>
-    internal Element[] Items { get; }
-
-    /// <summary>Each item's grid area, by index into <see cref="Items"/>.</summary>
+    /// <summary>Each in-flow item's grid area, by its index among the in-flow items in tree order.</summary>
     internal GridArea[] Areas { get; }
 
-    /// <summary>How many explicit column tracks there are, which is every column this model has.</summary>
-    internal int Columns { get; }
-
-    /// <summary>How many rows the placement used, implicit ones included.</summary>
-    internal int Rows { get; }
-
-    internal string ColumnTemplate { get; }
-
-    internal string ColumnGap { get; }
-
-    /// <summary>Whether the container's <c>direction</c> is <c>rtl</c>, which puts its first column on the right.</summary>
-    internal bool RightToLeft { get; }
-
-    /// <summary>The index of <paramref name="item"/> in <see cref="Items"/>, or <c>-1</c> for an out-of-flow child.</summary>
+    /// <summary>The index of <paramref name="item"/> among the in-flow items, or <c>-1</c> for an out-of-flow child.</summary>
     internal int IndexOf(Element item) => _index.TryGetValue(item, out var index) ? index : -1;
 
     /// <summary>Whether the rows have been sized in this query.</summary>
@@ -86,7 +78,7 @@ internal sealed class GridPlacement
             if (ReferenceEquals(_outOfFlow[i], child)) return _outOfFlowStarts![i];
         }
 
-        return _rowStarts![Rows];
+        return _rowStarts![_rows];
     }
 
     /// <summary>How many flat rows <paramref name="area"/> spans.</summary>
@@ -99,15 +91,15 @@ internal sealed class GridPlacement
     /// </summary>
     internal void SizeRows(Func<Element, int> rowsOf, Action step)
     {
-        var heights = new long[Rows];
+        var heights = new long[_rows];
         var spanning = new List<int>();
-        for (var i = 0; i < Items.Length; i++)
+        for (var i = 0; i < _items.Length; i++)
         {
             step();
             var area = Areas[i];
             if (area.RowSpan == 1)
             {
-                heights[area.Row] = Math.Max(heights[area.Row], rowsOf(Items[i]));
+                heights[area.Row] = Math.Max(heights[area.Row], rowsOf(_items[i]));
             }
             else
             {
@@ -128,19 +120,19 @@ internal sealed class GridPlacement
                 sum += heights[row];
             }
 
-            var need = rowsOf(Items[i]);
+            var need = rowsOf(_items[i]);
             if (need > sum) heights[area.Row + area.RowSpan - 1] += need - sum;
         }
 
-        var starts = new int[Rows + 1];
+        var starts = new int[_rows + 1];
         var total = 0L;
-        for (var row = 0; row < Rows; row++)
+        for (var row = 0; row < _rows; row++)
         {
             starts[row] = Clamp(total);
             total += heights[row];
         }
 
-        starts[Rows] = Clamp(total);
+        starts[_rows] = Clamp(total);
         var outOfFlow = new int[_outOfFlow.Length];
         for (var i = 0; i < _outOfFlow.Length; i++)
         {
@@ -165,8 +157,8 @@ internal sealed class GridPlacement
     {
         if (_tracks is null)
         {
-            _tracks = Dom.Views.ResolvedValueText.ColumnTracks(ColumnTemplate, available, ColumnGap, out _gap)
-                ?? Enumerable.Repeat(available / Columns, Columns).ToArray();
+            _tracks = Dom.Views.ResolvedValueText.ColumnTracks(_columnTemplate, available, _columnGap, out _gap)
+                ?? Enumerable.Repeat(available / _columns, _columns).ToArray();
         }
 
         var offset = 0d;
@@ -174,7 +166,7 @@ internal sealed class GridPlacement
         var width = _gap * (area.ColumnSpan - 1);
         for (var i = area.Column; i < area.Column + area.ColumnSpan; i++) width += _tracks[i];
         width = Math.Min(width, available);
-        return (RightToLeft ? available - offset - width : offset, width);
+        return (_rightToLeft ? available - offset - width : offset, width);
     }
 
     /// <summary>
@@ -347,33 +339,47 @@ internal sealed class GridPlacement
     }
 
     /// <summary>
-    /// The four lines of an item from its placement properties as the cascade has them: an authored longhand, else
-    /// its part of <c>grid-row</c>/<c>grid-column</c>, else its part of <c>grid-area</c>. The shorthands are kept as
-    /// authored (with any <c>var()</c> substituted), so they are split here; a part a shorthand leaves out is
-    /// <c>auto</c>, or the same name, which this model does not resolve either.
+    /// The four lines of an item from its placement properties. A browser expands <c>grid-area</c>, <c>grid-row</c>
+    /// and <c>grid-column</c> into the longhands, so for each line the declaration that wins the cascade among the
+    /// longhand and the two shorthands covering it decides; the catalog keeps the shorthands as authored (with any
+    /// <c>var()</c> substituted), so the winners are compared and the shorthands split here. A part a shorthand leaves
+    /// out is <c>auto</c>, or the same name, which this model does not resolve either.
     /// </summary>
-    internal static ItemLines LinesOf(Func<string, string?> value)
+    internal static ItemLines LinesOf(NativeCssComputedStyle style)
     {
-        var area = Parts(value("grid-area"), 4);
-        var row = Parts(value("grid-row"), 2);
-        var column = Parts(value("grid-column"), 2);
+        var area = Authored(style, "grid-area");
+        var row = Authored(style, "grid-row");
+        var column = Authored(style, "grid-column");
         return new ItemLines(
-            Line(First(value("grid-row-start"), row?[0], area?[0])),
-            Line(First(value("grid-row-end"), row?[1], area?[2])),
-            Line(First(value("grid-column-start"), column?[0], area?[1])),
-            Line(First(value("grid-column-end"), column?[1], area?[3])));
+            Edge(style, Authored(style, "grid-row-start"), row, 0, area, 0),
+            Edge(style, Authored(style, "grid-row-end"), row, 1, area, 2),
+            Edge(style, Authored(style, "grid-column-start"), column, 0, area, 1),
+            Edge(style, Authored(style, "grid-column-end"), column, 1, area, 3));
 
-        static string?[]? Parts(string? text, int count)
+        static NativeCssProperty? Authored(NativeCssComputedStyle style, string name)
+            => style.GetNormalizedProperty(name) is { Disposition: NativeCssDisposition.Cascaded, Source: not null } property
+                && !string.IsNullOrWhiteSpace(property.Text) ? property : null;
+
+        // One line: the longhand, or its part of the shorthand or of grid-area, whichever declaration wins.
+        static GridLine Edge(NativeCssComputedStyle style, NativeCssProperty? longhand,
+            NativeCssProperty? shorthand, int shorthandPart, NativeCssProperty? area, int areaPart)
         {
-            if (string.IsNullOrWhiteSpace(text)) return null;
-            var parts = text.Split('/');
-            var result = new string?[count];
-            for (var i = 0; i < count; i++) result[i] = i < parts.Length ? parts[i].Trim() : "auto";
-            return result;
-        }
+            var winner = longhand;
+            var part = 0;
+            if (shorthand is not null && (winner is null || style.CompareWinners(shorthand, winner) > 0))
+            {
+                (winner, part) = (shorthand, shorthandPart);
+            }
 
-        static string? First(string? longhand, string? shorthand, string? area)
-            => !string.IsNullOrWhiteSpace(longhand) ? longhand : shorthand ?? area;
+            if (area is not null && (winner is null || style.CompareWinners(area, winner) > 0))
+            {
+                (winner, part) = (area, areaPart);
+            }
+
+            if (winner is null) return default;
+            var parts = winner.Text.Split('/');
+            return part < parts.Length ? Line(parts[part].Trim()) : default;
+        }
     }
 
     /// <summary>
@@ -381,7 +387,7 @@ internal sealed class GridPlacement
     /// number, <c>span</c> and a count, or <c>auto</c>. A name, alone or beside a number, is <c>auto</c> here: named
     /// lines and areas are not resolved.
     /// </summary>
-    internal static GridLine Line(string? text)
+    private static GridLine Line(string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) return default;
         var span = false;

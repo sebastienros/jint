@@ -124,6 +124,16 @@ internal static class FlexRow
 
     internal static string Alignment(Element child, Element parent, CssCascade.Traversal? cascade)
     {
+        var alignment = AuthoredAlignment(child, parent, cascade);
+        return alignment is null or "" or "normal" ? "stretch" : alignment;
+    }
+
+    /// <summary>
+    /// The child's <c>align-self</c>, or its parent's <c>align-items</c> when that is <c>auto</c>, before <c>normal</c>
+    /// is resolved: a grid resolves it differently for a box with an aspect ratio than a flex row does.
+    /// </summary>
+    internal static string? AuthoredAlignment(Element child, Element parent, CssCascade.Traversal? cascade)
+    {
         var style = cascade?.LayoutOf(child);
         var alignment = style is null ? null : CssCascade.ValueOf(style, "align-self");
         if (alignment is null or "" or "auto")
@@ -132,7 +142,7 @@ internal static class FlexRow
             alignment = style is null ? null : CssCascade.ValueOf(style, "align-items");
         }
 
-        return alignment is null or "" or "normal" ? "stretch" : alignment;
+        return alignment;
     }
 
     internal static double[] Widths(IReadOnlyList<Element> children, double available, CssCascade.Traversal? cascade, Action? step = null, CancellationToken cancellationToken = default)

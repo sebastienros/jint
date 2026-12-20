@@ -1037,8 +1037,7 @@ internal sealed class FlatLayout
             for (var i = 0; i < lines.Length; i++)
             {
                 Step();
-                var item = cascade.LayoutOf(items[i]);
-                lines[i] = GridPlacement.LinesOf(name => CssCascade.ValueOf(item, name));
+                lines[i] = GridPlacement.LinesOf(cascade.LayoutOf(items[i]));
             }
 
             return GridPlacement.Place([.. items], lines, [.. outOfFlow], tracks.Length,
@@ -1092,12 +1091,18 @@ internal sealed class FlatLayout
         /// The height of a grid item that stretches (https://drafts.csswg.org/css-align-3/#valdef-align-self-normal,
         /// <c>normal</c> behaving as <c>stretch</c>): its area's rows, so a sidebar spanning both rows of a shell is
         /// as tall as the two together and the main column beside it as tall as the first. <see langword="null"/> for
-        /// one that aligns elsewhere and keeps its own rows, and for a child that is not a placed item.
+        /// one that aligns elsewhere and keeps its own rows, for one with a preferred aspect ratio whose alignment is
+        /// <c>normal</c>, which then behaves as <c>start</c> and keeps its ratio, and for a child that is not a placed item.
         /// </summary>
         private double? StretchedInGrid(Element element, Element parent)
         {
-            if (GridOf(parent) is not { } grid || grid.IndexOf(element) is not (>= 0 and var index)
-                || FlexRow.Alignment(element, parent, cascade) != "stretch")
+            if (GridOf(parent) is not { } grid || grid.IndexOf(element) is not (>= 0 and var index))
+            {
+                return null;
+            }
+
+            var alignment = FlexRow.AuthoredAlignment(element, parent, cascade);
+            if (alignment is null or "" or "normal" ? RatioHeight(element) is not null : alignment != "stretch")
             {
                 return null;
             }

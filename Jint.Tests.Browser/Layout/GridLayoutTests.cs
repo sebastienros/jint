@@ -287,7 +287,66 @@ public sealed class GridLayoutTests
             <div id="g">{{items}}</div>
             """);
 
+        (await Placement(page)).Should().Be(expected);
+        page.Errors.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// A browser expands <c>grid-area</c>, <c>grid-row</c> and <c>grid-column</c> into the four longhands, so the three
+    /// levels compete in the cascade (https://drafts.csswg.org/css-cascade-5/#cascade-sort) like any other declarations:
+    /// a more specific rule's <c>grid-area</c> beats a <c>grid-row</c>, and within one block the later declaration wins.
+    /// </summary>
+    [TestCase(".a { grid-row: 1 / 3 } #g > #x.a { grid-area: 2 / 2 }",
+        """<i id="x" class="a">x</i><i id="y">y</i><i id="z">z</i>""",
+        "x:110,200 y:0,100 z:110,200 / y z|x",
+        TestName = "{m}(a more specific grid-area beats a grid-row)")]
+    [TestCase("",
+        """<i id="p" style="grid-column-start: 3; grid-column: 2">p</i><i id="q" style="grid-column: 2; grid-column-start: 3">q</i><i id="s">s</i>""",
+        "p:110,200 q:320,300 s:0,100 / p q|s",
+        TestName = "{m}(the later of a longhand and a shorthand in one block wins)")]
+    [TestCase("",
+        """<i id="u" style="grid-area: 1 / 3">u</i><i id="v" style="grid-row: 2; grid-area: 1 / 2">v</i><i id="w" style="grid-column: 1">w</i>""",
+        "u:320,300 v:110,200 w:0,100 / u v w",
+        TestName = "{m}(a later grid-area overrides a grid-row in one block)")]
+    public async Task PlacementPropertiesCompeteInCascadeOrder(string rules, string items, string expected)
+    {
+        await using var browser = new global::Jint.Browser.Browser(new BrowserOptions { Viewport = Desktop });
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync(
+            $$"""
+            <style>body { margin: 0 } #g { display: grid; grid-template-columns: 100px 200px 300px; column-gap: 10px } {{rules}}</style>
+            <div id="g">{{items}}</div>
+            """);
+
+        (await Placement(page)).Should().Be(expected);
+        page.Errors.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// https://drafts.csswg.org/css-align-3/#valdef-align-self-normal: <c>normal</c> stretches a grid item, but behaves
+    /// as <c>start</c> for one with a preferred aspect ratio, which keeps its ratio; an authored <c>stretch</c> still
+    /// stretches it to the row. Chromium answers 472 × 265.5 for <c>#c</c> at a 1,416px viewport: a third of it, 16:9.
+    /// </summary>
+    [Test]
+    public async Task AGridItemWithAnAspectRatioKeepsItUnlessItIsToldToStretch()
+    {
+        await using var browser = new global::Jint.Browser.Browser(new BrowserOptions { Viewport = Desktop });
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync(
+            "<style>body { margin: 0 } #g { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) }</style>"
+            + "<div id='g'><div id='tall'>" + string.Concat(Enumerable.Range(1, 20).Select(i => $"<div>{i}</div>"))
+            + "</div><div id='c' style='aspect-ratio: 16 / 9'></div><div id='d' style='aspect-ratio: 16 / 9; align-self: stretch'></div></div>");
+
         (await page.EvaluateAsync<string>(
+            """
+            ['tall', 'c', 'd'].map(id => { const r = document.getElementById(id).getBoundingClientRect(); return id + ':' + r.x + ',' + r.y + ',' + r.width + 'x' + r.height; }).join(' ')
+            """)).Should().Be("tall:0,48,480x336 c:480,48,480x270 d:960,48,480x336");
+        page.Errors.Should().BeEmpty();
+    }
+
+    // Every item's x and width, then the items sharing each grid row, top to bottom.
+    private static async Task<string> Placement(Page page)
+        => await page.EvaluateAsync<string>(
             """
             (() => {
               const round = v => Math.round(v * 100) / 100;
@@ -296,9 +355,7 @@ public sealed class GridLayoutTests
               const tops = [...new Set(boxes.map(([, r]) => r.y))].sort((a, b) => a - b);
               return columns + ' / ' + tops.map(t => boxes.filter(([, r]) => r.y === t).map(([id]) => id).join(' ')).join('|');
             })()
-            """)).Should().Be(expected);
-        page.Errors.Should().BeEmpty();
-    }
+            """) ?? "";
 
     /// <summary>
     /// One geometry: the point hit test, the complete layout's boxes and the size-only measurements agree on every
