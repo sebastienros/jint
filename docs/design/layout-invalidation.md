@@ -58,10 +58,11 @@ When selectors prove a child-list edit local, unaffected siblings retain renderi
 measurements; membership and changed subtrees do not. Text-control state is explicit native evidence,
 not an attribute mutation, and semantic selector dependencies retain their global fallback.
 Only rendered flags, exact row counts and child snapshots are retained. A wrapping flex row's row count depends on
-its width, which a change outside its subtree can move only through its anchor: the highest flex row or grid that is
-the parent of one of its inclusive ancestors, or absolutely positioned inclusive ancestor (`SizeQuery.WidthAnchor`).
-An invalidation inside the anchor drops the count and the counts up to the anchor first
-(`SizeMeasurements.NoteWidthDependent`); one anywhere else leaves it. The dropped count is kept with the width its
+its width, which a change outside its subtree can move only through its couplings (`SizeQuery.WidthCouplings`): a flex
+row or grid that is the parent of one of its inclusive ancestors — through its child list, its children's own styles,
+and the content of an item that is a row itself — and an absolutely positioned inclusive ancestor, through anything
+inside it. An invalidation that reaches one drops the count and the counts up to it first
+(`SizeMeasurements.NoteWidthDependent`); any other leaves it. The dropped count is kept with the width its
 lines followed from, and the next count takes it back only while that width is unchanged; an invalidation of the
 row's subtree or of an ancestor discards it. Cascade/work/token ownership,
 widths, stretched heights, complete sizes and placement are always fresh after a write. See

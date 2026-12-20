@@ -8,9 +8,10 @@ namespace Jint.Benchmark;
 /// wrapping toolbar of nested rows at the top. A wrapping row's row count depends on its width, so any invalidation
 /// drops the counts of every wrapping row and its ancestors, and the next read recounts them through their lines
 /// (<c>Layout/box-model.md</c>, "A wrapping flex row is collected into lines"). These rows measure that, and the
-/// retained-query read beside it. A wrapping row's count is dropped only by a change inside its anchor, the highest flex
-/// row or grid above it: in a block <c>.container</c> each row anchors at itself, and inside a <c>display: flex</c> app
-/// shell every row anchors at the shell, so a change in the shell's sidebar reaches all fifty.
+/// retained-query read beside it. A wrapping row's count is dropped only by a change that reaches one of its couplings
+/// (<c>FlatLayout.SizeQuery.WidthCouplings</c>): in a block <c>.container</c> a row has none, and inside a
+/// <c>display: flex</c> app shell every row is coupled to the shell's items, so a class on the sidebar itself drops all
+/// fifty while one on an element inside the sidebar, which is a block, drops none.
 /// </summary>
 /// <remarks>
 /// <para>

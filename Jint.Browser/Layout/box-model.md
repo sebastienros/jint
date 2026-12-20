@@ -83,15 +83,19 @@ its bottom); a stretched item is as tall as its line and `center` or `flex-end` 
 `align-content` are not modelled: lines touch. **Where the lines break depends on the row's width**, which a change
 outside its subtree — a sibling's basis, an ancestor's sibling hidden — can move without invalidating it, so a
 wrapping row of two or more items is noted when its rows are counted (`SizeMeasurements.NoteWidthDependent`) with its
-anchor (`SizeQuery.WidthAnchor`): the parent of each inclusive ancestor laid out in a flex row or a grid, whose items
-share or place one another, and each absolutely positioned inclusive ancestor, which can shrink to fit its content —
-the highest of them, else the row itself. Everything else above it holds its width from its own style and its parent's
-width, which only an invalidation of its subtree changes. An invalidation inside the anchor drops the row's count and
-the counts up to the anchor before anything else, keeping it with the width its lines followed from — its parent's
-content width when it sits in a block or a column, which needs none of its own styles, else its own — for the next
-count to take back while that width has not moved; an invalidation of its subtree or of an ancestor discards it as it
-would any count. An invalidation anywhere else leaves it alone, so a class toggled outside a Bootstrap `.row` in a
-block container moves none of the page's rows. A document without one notes nothing.
+couplings (`SizeQuery.WidthCouplings`), every place above it through which content outside its subtree reaches its
+width: each flex row that is the parent of an inclusive ancestor, whose items share its width by their hypothetical
+widths — which follow from an item's own style, and from its items when it is a row itself — each grid that is such
+a parent, which places its children by their own styles, and each absolutely positioned inclusive ancestor, which can
+shrink to fit everything inside it. Everything else above the row holds its width from its own style and its parent's
+width, which only an invalidation of its subtree changes. An invalidation drops the row's count, and the counts up to
+the coupling, only when it reaches a coupling: a change to the container's child list, to the own style of its child on
+the way down, inside that child when the child is a row in a flex row, or anywhere inside an absolutely positioned
+box. The count is kept with the width its lines followed from — its parent's content width when it sits in a block or
+a column, which needs none of its own styles, else its own — for the next count to take back while that width has not
+moved; an invalidation of its subtree or of an ancestor discards it as it would any count. Every other invalidation
+leaves it alone: a class toggled outside a Bootstrap `.row` in a block container, or inside the sidebar of a flex app
+shell around it, moves none of the page's rows. A document without one notes nothing.
 
 **Grid items are placed in the column tracks auto-placement gives them.** A grid container whose
 `grid-template-columns` resolves to used widths (lengths, percentages, `fr`, `minmax(<length-percentage>, <flex>)`,
@@ -258,7 +262,7 @@ listener dispatch. Reentrant reads during a native write stay fresh; listeners a
 reuse proven-unaffected measurements. Event order, trust and cancellation are unchanged.
 
 Only child snapshots, rendered flags and exact row counts cross query boundaries, a wrapping row's count among them
-until an invalidation inside its anchor, and after one only while the width it followed from is unchanged. Widths, stretched heights, sizes, flex lines and placement remain query-owned: flex
+until an invalidation reaches one of its couplings, and after one only while the width it followed from is unchanged. Widths, stretched heights, sizes, flex lines and placement remain query-owned: flex
 siblings and following-sibling positions are recomputed. Every new query has a fresh cascade, verification callback and budget/token; the retained
 data contains none of those. This is dependency-aware reuse of the flat model, not incremental CSS or
 pixel layout.

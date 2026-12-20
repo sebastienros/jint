@@ -286,14 +286,16 @@ public sealed class FlexLineLayoutTests
     }
 
     /// <summary>
-    /// An unrelated class toggle — below the rows, or above them beside a block — moves no wrapping row's width, so it
-    /// leaves their counts as they were: the next read neither takes one back nor lays a line out. A Bootstrap
-    /// <c>.row</c> in a block container anchors at itself (<c>FlatLayout.SizeQuery.WidthAnchor</c>), and only a change
-    /// inside it or to an ancestor's style can move it.
+    /// An unrelated class toggle — below the rows, above them beside a block, or inside the sidebar of the flex app
+    /// shell around them — moves no wrapping row's width, so it leaves their counts as they were: the next read neither
+    /// takes one back nor lays a line out. A Bootstrap <c>.row</c> in a block container has no coupling
+    /// (<c>FlatLayout.SizeQuery.WidthCouplings</c>); in a shell it is coupled to the shell's items, and the sidebar is a
+    /// block whose hypothetical width follows from its own style alone, so nothing inside it reaches the rows.
     /// </summary>
-    [TestCase("end")]
-    [TestCase("status")]
-    public async Task AnUnrelatedClassToggleLeavesWrappingRowsCountsUntouched(string id)
+    [TestCase("end", false, "b0-3:600,16 b1-4:0,16 end:0,16")]
+    [TestCase("status", false, "b0-3:600,16 b1-4:0,16 end:0,16")]
+    [TestCase("nav-status", true, "b0-3:650,16 b1-4:200,16 end:0,16")]
+    public async Task AnUnrelatedClassToggleLeavesWrappingRowsCountsUntouched(string id, bool shell, string boxes)
     {
         await using var browser = NewBrowser();
         var rows = string.Concat(Enumerable.Range(0, 6).Select(row =>
@@ -305,7 +307,9 @@ public sealed class FlexLineLayoutTests
               .row { display: flex; flex-wrap: wrap } .col { flex: 0 0 auto; width: 25% } .on { color: green }
             </style>
             <header><span id="status">status</span></header>
-            <main>{{rows}}</main>
+            {{(shell
+                ? $"<div style='display: flex'><nav style='flex: 0 0 200px'><span id='nav-status'>nav</span></nav><main style='flex: 1'>{rows}</main></div>"
+                : $"<main>{rows}</main>")}}
             <footer><button id="end">end</button></footer>
             """);
         // Host code on the loop is an unknown writer and resets measurements, so the counters are read off the object
@@ -320,7 +324,7 @@ public sealed class FlexLineLayoutTests
         diagnostics.RetainedQueries.Should().BeGreaterThan(retained, "the toggle is a tracked write the measurements survive");
         diagnostics.FlexLinesBuilds.Should().Be(lines, "no row's lines are laid out again");
         diagnostics.WidthCheckedRowHits.Should().Be(takenBack, "no row's count was dropped to be taken back");
-        (await Boxes(page, "b0-3", "b1-4", "end")).Should().Be("b0-3:600,16 b1-4:0,16 end:0,16");
+        (await Boxes(page, "b0-3", "b1-4", "end")).Should().Be(boxes);
         await PointHitTestTests.Compare(page);
         page.Errors.Should().BeEmpty();
     }
@@ -330,8 +334,10 @@ public sealed class FlexLineLayoutTests
     /// grid places its children by one another's styles, so a sibling taking the second column auto-places the row in
     /// the 100px track below, where it wraps. An absolutely positioned box shrinks to fit its content, so a sibling
     /// growing past the row's max-content widens the box, and the padded block holding the row with it, until the row
-    /// fits on one line. And the anchor is the highest such ancestor, not the nearest: in a flex app shell whose main
-    /// column is itself a flex row, the sidebar's basis moves the row's width through the shell, two levels up.
+    /// fits on one line. And every such ancestor counts, not the nearest: in a flex app shell whose main column is
+    /// itself a flex row, the sidebar's basis moves the row's width through the shell, two levels up. A change deep
+    /// inside a flex item reaches the row when the item is a row itself, whose width counts its items: a toolbar's
+    /// button growing narrows the column beside it.
     /// </summary>
     [TestCase("""
         <div style="display: grid; grid-template-columns: 100px 300px">
@@ -351,6 +357,12 @@ public sealed class FlexLineLayoutTests
           <div style="flex: 1; display: flex"><div style="flex: 1"><div id="wrap">{groups}</div></div></div>
         </div>
         """, "document.getElementById('sibling').style.flexBasis = '300px'", 48, 80)]
+    [TestCase("""
+        <div style="display: flex; width: 400px">
+          <div style="display: flex"><button id="sibling" style="width: 100px">tool</button></div>
+          <div style="flex: 1"><div id="wrap">{groups}</div></div>
+        </div>
+        """, "document.getElementById('sibling').style.width = '300px'", 48, 80)]
     public async Task RetainedRowsFollowAWrappingRowThroughItsAnchor(string markup, string change, double before, double after)
     {
         await using var browser = new global::Jint.Browser.Browser(new BrowserOptions { Viewport = new(400, 300) });

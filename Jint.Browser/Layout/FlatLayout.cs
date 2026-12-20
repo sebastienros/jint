@@ -469,6 +469,9 @@ internal sealed class FlatLayout
         private Dictionary<Element, FlexRow.Lines>? _flexLines;
         private Dictionary<Element, (FlexRow.Lines Lines, int Index)>? _flexItems;
 
+        // The items of each flex row that are rows themselves, for the couplings of the wrapping rows inside it.
+        private Dictionary<Element, Element[]?>? _rowItems;
+
         // A row container's max-content and min-content widths as a flex item, with the width its percentages took, by
         // the depth they were asked at: a value cut off by the depth limit is an answer for that depth only.
         private Dictionary<(Element Element, int Depth), (double Available, double Size)>? _maxContent;
@@ -1015,7 +1018,7 @@ internal sealed class FlatLayout
                     else
                     {
                         // Only a flex row, a grid or an absolutely positioned box sizes a child from content outside it;
-                        // WidthAnchor's rules assume so, and change with any shrink-to-fit this gains (float, fit-content).
+                        // WidthCouplings assumes so, and changes with any shrink-to-fit this gains (float, fit-content).
                         _widths.Add(element, PositionedWidth(element, width)
                             ?? (arrangement == FlexRow.Arrangement.Grid ? GridItemWidth(element, parent, width) : null)
                             ?? BlockWidth(element, width) ?? width);
@@ -1216,8 +1219,8 @@ internal sealed class FlatLayout
         /// </summary>
         private double? BlockWidth(Element element, double available)
         {
-            // No shrink-to-fit: an inline-block's width is its own or its parent's, never its content's. WidthAnchor relies
-            // on that, so making one shrink to fit makes it an anchor too.
+            // No shrink-to-fit: an inline-block's width is its own or its parent's, never its content's. WidthCouplings
+            // relies on that, so making one shrink to fit makes it a coupling too.
             if (cascade?.LayoutOf(element) is not { } style
                 || CssCascade.ValueOf(style, "display") is not ("block" or "flow-root" or "list-item" or "flex" or "grid"
                     or "inline-block" or "inline-flex" or "inline-grid"))
@@ -1636,33 +1639,64 @@ internal sealed class FlatLayout
                     : ContentWidth(element);
 
         /// <summary>
-        /// The highest element a change inside which can move <paramref name="element"/>'s width without invalidating
-        /// its own subtree or an ancestor's style (<see cref="SizeMeasurements.NoteWidthDependent"/>). A width follows
-        /// from the element's own style and its parent's width, all the way up, and from content in two places only:
-        /// the items of a flex row or the children of a grid share or place one another, so the parent of each
-        /// inclusive ancestor laid out in one counts; and an absolutely positioned box can shrink to fit its content, so
-        /// each absolutely positioned inclusive ancestor counts. The highest of them is the anchor, or the element itself
-        /// when there is none: a Bootstrap <c>.row</c> in a block container anchors at itself, so a class toggled anywhere
-        /// outside it leaves its count alone. The ancestors' styles are the ones its width already read.
+        /// Where above <paramref name="element"/> a change outside its own subtree can move its width
+        /// (<see cref="SizeMeasurements.NoteWidthDependent"/>). A width follows from the element's own style and its
+        /// parent's width, all the way up, and a change to any of those styles invalidates the element's subtree. Content
+        /// outside it counts in three places only: the items of a flex row share its width by their hypothetical widths,
+        /// which follow from each item's own style and, for an item that is itself a row, from its items
+        /// (<see cref="ContentBasis"/>, <see cref="MinContent"/>); a grid places its children by their own styles; and an
+        /// absolutely positioned box can shrink to fit everything inside it. A Bootstrap <c>.row</c> in a block container
+        /// has none, and one in a flex app shell is coupled to the shell's items, so a class toggled inside its sidebar
+        /// moves nothing while one on the sidebar itself does. The styles read here are the ones its width already read.
         /// </summary>
-        private Element WidthAnchor(Element element)
+        private SizeMeasurements.WidthCoupling[] WidthCouplings(Element element)
         {
-            var anchor = element;
+            List<SizeMeasurements.WidthCoupling>? couplings = null;
             for (var current = element; current.ParentNode is Element parent; current = parent)
             {
                 Step();
                 if (IsOutOfFlow(current, cascade))
                 {
-                    anchor = current;
+                    (couplings ??= []).Add(new(current, SizeMeasurements.CouplingKind.Content, null));
                 }
 
-                if (FlexRow.ArrangementOf(parent, cascade) is FlexRow.Arrangement.Row or FlexRow.Arrangement.Wrap or FlexRow.Arrangement.Grid)
+                switch (FlexRow.ArrangementOf(parent, cascade))
                 {
-                    anchor = parent;
+                    case FlexRow.Arrangement.Row or FlexRow.Arrangement.Wrap:
+                        (couplings ??= []).Add(new(parent, SizeMeasurements.CouplingKind.Items, RowItemsOf(parent)));
+                        break;
+                    case FlexRow.Arrangement.Grid:
+                        (couplings ??= []).Add(new(parent, SizeMeasurements.CouplingKind.Placement, null));
+                        break;
                 }
             }
 
-            return anchor;
+            return couplings is null ? [] : [.. couplings];
+        }
+
+        // The in-flow items of flex row container that are rows themselves, whose intrinsic widths count their own items:
+        // the only items whose hypothetical widths follow from more than their own style. Once per container per query.
+        private Element[]? RowItemsOf(Element container)
+        {
+            _rowItems ??= new(ReferenceEqualityComparer.Instance);
+            if (_rowItems.TryGetValue(container, out var known))
+            {
+                return known;
+            }
+
+            List<Element>? rows = null;
+            foreach (var child in Children(container))
+            {
+                Step();
+                if (HasBox(child) && !IsOutOfFlow(child, cascade) && FlexRow.IsHorizontal(child, cascade))
+                {
+                    (rows ??= []).Add(child);
+                }
+            }
+
+            var items = rows?.ToArray();
+            _rowItems.Add(container, items);
+            return items;
         }
 
         // The height of an item a flex row stretches: its line's when the row has several, else the row's below its own row.
@@ -1968,11 +2002,11 @@ internal sealed class FlatLayout
                         // width its lines follow from has not moved: its items and its own style have not. Tested
                         // inline first, so a page with nothing kept, one without wrapping rows included, makes no call.
                         if (Measurements.WidthChecked is { Count: > 0 }
-                            && Measurements.TryTakeWidthChecked(element, out var checkedRows, out var checkedWidth, out var checkedAnchor)
+                            && Measurements.TryTakeWidthChecked(element, out var checkedRows, out var checkedWidth)
                             && WidthBasis(element) == checkedWidth)
                         {
                             _rows.Add(element, checkedRows);
-                            Measurements.NoteWidthDependent(element, checkedWidth, checkedAnchor!);
+                            Measurements.NoteWidthDependent(element, checkedWidth, WidthCouplings(element));
                             diagnostics?.WidthCheckedRowUsed();
                             continue;
                         }
@@ -2010,7 +2044,7 @@ internal sealed class FlatLayout
                         _rows.Add(element, Math.Max(rows + 1, DefiniteRows(element)));
                         if (widthDependent)
                         {
-                            Measurements.NoteWidthDependent(element, WidthBasis(element), WidthAnchor(element));
+                            Measurements.NoteWidthDependent(element, WidthBasis(element), WidthCouplings(element));
                         }
                     }
                 }
