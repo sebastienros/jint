@@ -1677,6 +1677,70 @@ internal sealed class FlatLayout
             return couplings is null ? [] : [.. couplings];
         }
 
+        // Notes a wrapping row's count as following from width and couplings, and what the lines of each flex row it is
+        // coupled to were laid out from, which this query has: its width went through them.
+        private void NoteWidthDependent(Element element, double width, SizeMeasurements.WidthCoupling[] couplings)
+        {
+            Measurements.NoteWidthDependent(element, width, couplings);
+            foreach (var coupling in couplings)
+            {
+                if (coupling.Kind == SizeMeasurements.CouplingKind.Items && _flexLines is not null
+                    && _flexLines.TryGetValue(coupling.Point, out var lines))
+                {
+                    Measurements.NotePointItems(coupling.Point, lines.Available, lines.Items, lines.Sizes);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Checks, before this query reads anything, the flex row items that changes since the last query reached
+        /// (<see cref="SizeMeasurements.PendingCouplings"/>): each one's size against the size the container's lines were
+        /// laid out from, at the same inner width. Only the items' own sizes can have moved — any other change reaching
+        /// the rows coupled through the container dropped them already — so equal sizes leave every line, and every count
+        /// coupled through the container, as it was: a class no rule reads on a shell's sidebar costs one item's style.
+        /// A moved size drops those counts, for the counts to come back or be recounted by their own widths.
+        /// </summary>
+        internal void VerifyPendingCouplings()
+        {
+            if (Measurements.PendingCouplings is not { Count: > 0 } pending)
+            {
+                return;
+            }
+
+            foreach (var (point, (available, items)) in pending)
+            {
+                Step();
+                if (!ItemsUnchanged(point, available, items))
+                {
+                    Measurements.DropCoupledTo(point, checkpoint ?? NoCheckpoint, token);
+                }
+            }
+
+            pending.Clear();
+        }
+
+        private static void NoCheckpoint() { }
+
+        // The container itself needs no check: a change to its style or an ancestor's invalidates its subtree, which
+        // discards what is queued for it, and one reaching its width from above reaches the coupled rows through their
+        // own couplings, which drop or check them on their own. So its inner width is the one its lines were laid out at.
+        private bool ItemsUnchanged(Element point, double available, List<(Element Item, FlexRow.Item Size)> items)
+        {
+            Func<Element, double> basis = item => ContentBasis(item, available, 0);
+            Func<Element, double> minimum = item => MinContent(item, available, 0);
+            foreach (var (item, size) in items)
+            {
+                Step();
+                if (!ReferenceEquals(item.ParentNode, point) || !HasBox(item) || IsOutOfFlow(item, cascade)
+                    || FlexRow.ItemOf(item, available, cascade, basis, minimum) != size)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
         // The couplings a kept count comes back with, as they were: the styles of the row's ancestors, which decide them,
         // have not changed while it was kept. Only which of a flex row's items are rows themselves reads other elements'
         // styles, the items', one of which may be the change that dropped the count, so those are read again, once per
@@ -2026,7 +2090,7 @@ internal sealed class FlatLayout
                             && WidthBasis(element) == checkedWidth)
                         {
                             _rows.Add(element, checkedRows);
-                            Measurements.NoteWidthDependent(element, checkedWidth, WithCurrentRowItems(checkedCouplings));
+                            NoteWidthDependent(element, checkedWidth, WithCurrentRowItems(checkedCouplings));
                             diagnostics?.WidthCheckedRowUsed();
                             continue;
                         }
@@ -2064,7 +2128,7 @@ internal sealed class FlatLayout
                         _rows.Add(element, Math.Max(rows + 1, DefiniteRows(element)));
                         if (widthDependent)
                         {
-                            Measurements.NoteWidthDependent(element, WidthBasis(element), WidthCouplings(element));
+                            NoteWidthDependent(element, WidthBasis(element), WidthCouplings(element));
                         }
                     }
                 }

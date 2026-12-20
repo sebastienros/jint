@@ -31,6 +31,80 @@ internal sealed class SizeMeasurements
     private List<(Element Row, Element Point)>? _dropped;
     private Dictionary<Element[], bool>? _rowItemHits;
 
+    // Scratch for an invalidation: whether a flex row's child on the way down was queued for a check, per container —
+    // the child is fixed for the invalidation, so a thousand coupled rows search the container's items once.
+    private Dictionary<Element, bool>? _deferred;
+
+    // Each flex row a noted wrapping row is coupled to, with the items its lines were laid out from, their sizes and its
+    // inner width, from the query that noted the row. A change to one item's own style or content reaches every row
+    // coupled through the container, and moves their widths only if that item's size moved: the rest of its lines did
+    // not change, or the change would have reached the rows through them too.
+    private Dictionary<Element, (double Available, Element[] Items, FlexRow.Item[] Sizes)>? _pointItems;
+
+    /// <summary>
+    /// The items such changes reached since the last query, per flex row, each with the size its lines were laid out
+    /// from: the next query checks each item once (<c>SizeQuery.VerifyPendingCouplings</c>), and drops the counts
+    /// coupled through a flex row only when one of its items moved. A sidebar class no rule reads costs one item.
+    /// </summary>
+    internal Dictionary<Element, (double Available, List<(Element Item, FlexRow.Item Size)> Items)>? PendingCouplings;
+
+    /// <summary>Notes what the lines of flex row <paramref name="point"/>, which a noted wrapping row is coupled to, were laid out from.</summary>
+    internal void NotePointItems(Element point, double available, Element[] items, FlexRow.Item[] sizes)
+        => (_pointItems ??= new(ReferenceEqualityComparer.Instance))[point] = (available, items, sizes);
+
+    /// <summary>
+    /// Drops the counts of the wrapping rows coupled through flex row <paramref name="point"/>, whose item a pending
+    /// check found moved, and every count between each of them and the container, keeping each for
+    /// <see cref="TryTakeWidthChecked"/>. The container and what is above it were dropped by the change itself.
+    /// </summary>
+    internal void DropCoupledTo(Element point, Action checkpoint, CancellationToken token)
+    {
+        _pointItems?.Remove(point);
+        if (_widthDependent is not { Count: > 0 } dependent)
+        {
+            return;
+        }
+
+        var work = 0;
+        var dropped = _dropped ??= [];
+        foreach (var (element, (width, couplings)) in dependent)
+        {
+            if ((++work & 255) == 0) { token.ThrowIfCancellationRequested(); checkpoint(); }
+            foreach (var coupling in couplings)
+            {
+                if (coupling.Kind == CouplingKind.Items && ReferenceEquals(coupling.Point, point))
+                {
+                    dropped.Add((element, point));
+                    if (Rows.TryGetValue(element, out var rows))
+                    {
+                        (WidthChecked ??= new(ReferenceEqualityComparer.Instance))[element] = (rows, width, couplings);
+                    }
+
+                    break;
+                }
+            }
+        }
+
+        DropCounts(dropped, dependent, checkpoint, token, ref work);
+    }
+
+    private void DropCounts(List<(Element Row, Element Point)> dropped, Dictionary<Element, (double Width, WidthCoupling[] Couplings)> dependent,
+        Action checkpoint, CancellationToken token, ref int work)
+    {
+        foreach (var (element, point) in dropped)
+        {
+            dependent.Remove(element);
+            for (Element? ancestor = element; ancestor is not null; ancestor = ancestor.ParentNode as Element)
+            {
+                if ((++work & 255) == 0) { token.ThrowIfCancellationRequested(); checkpoint(); }
+                Rows.Remove(ancestor);
+                if (ReferenceEquals(ancestor, point)) break;
+            }
+        }
+
+        dropped.Clear();
+    }
+
     /// <summary>How a container above a wrapping row can move its width from outside the row's subtree.</summary>
     internal enum CouplingKind : byte
     {
@@ -111,28 +185,19 @@ internal sealed class SizeMeasurements
             }
         }
 
-        foreach (var (element, point) in dropped)
-        {
-            dependent.Remove(element);
-            for (Element? ancestor = element; ancestor is not null; ancestor = ancestor.ParentNode as Element)
-            {
-                if ((++work & 255) == 0) { token.ThrowIfCancellationRequested(); checkpoint(); }
-                Rows.Remove(ancestor);
-                if (ReferenceEquals(ancestor, point)) break;
-            }
-        }
-
+        DropCounts(dropped, dependent, checkpoint, token, ref work);
         path.Clear();
-        dropped.Clear();
         hits.Clear();
+        _deferred?.Clear();
     }
 
     // The coupling a change at changed reaches, or null: it must be inside the coupling's container, and then reach it
     // through the container's child list (changed is the container), an item's own style (changed is the item on the
     // way down), an item that is a row itself, or, in an absolutely positioned box, anywhere.
     // An array of row items belongs to one container, whose child on the way down is fixed for the invalidation, so
-    // its answer is memoised by the array itself.
-    private static Element? DroppingCoupling(WidthCoupling[] couplings, Element changed, Dictionary<Element, Element?> path,
+    // its answer is memoised by the array itself. A change that reaches a flex row through one of its items, whose size
+    // the row's lines were laid out from and are remembered, drops nothing yet: the item is checked by the next query.
+    private Element? DroppingCoupling(WidthCoupling[] couplings, Element changed, Dictionary<Element, Element?> path,
         Dictionary<Element[], bool> hits)
     {
         foreach (var coupling in couplings)
@@ -142,8 +207,18 @@ internal sealed class SizeMeasurements
                 continue;
             }
 
-            if (coupling.Kind == CouplingKind.Content || item is null || ReferenceEquals(item, changed)
-                || coupling.Kind == CouplingKind.Items && coupling.RowItems is { } rows && IsRowItem(rows, item, hits))
+            if (coupling.Kind == CouplingKind.Content || item is null)
+            {
+                return coupling.Point;
+            }
+
+            if (!ReferenceEquals(item, changed)
+                && !(coupling.Kind == CouplingKind.Items && coupling.RowItems is { } rows && IsRowItem(rows, item, hits)))
+            {
+                continue;
+            }
+
+            if (coupling.Kind != CouplingKind.Items || !TryDefer(coupling.Point, item))
             {
                 return coupling.Point;
             }
@@ -163,6 +238,43 @@ internal sealed class SizeMeasurements
         }
     }
 
+    // Queues item of flex row point for the next query to check against the size its lines were laid out from, once
+    // however many rows are coupled through it and however many changes reach it; false when that size is not known.
+    private bool TryDefer(Element point, Element item)
+    {
+        var deferred = _deferred ??= new(ReferenceEqualityComparer.Instance);
+        if (!deferred.TryGetValue(point, out var queued))
+        {
+            queued = Defer(point, item);
+            deferred.Add(point, queued);
+        }
+
+        return queued;
+    }
+
+    private bool Defer(Element point, Element item)
+    {
+        if (_pointItems is null || !_pointItems.TryGetValue(point, out var known) || Array.IndexOf(known.Items, item) is not (>= 0 and var index))
+        {
+            return false;
+        }
+
+        PendingCouplings ??= new(ReferenceEqualityComparer.Instance);
+        if (!PendingCouplings.TryGetValue(point, out var pending))
+        {
+            pending = (known.Available, []);
+            PendingCouplings.Add(point, pending);
+        }
+
+        foreach (var (queued, _) in pending.Items)
+        {
+            if (ReferenceEquals(queued, item)) return true;
+        }
+
+        pending.Items.Add((item, known.Sizes[index]));
+        return true;
+    }
+
     internal void InvalidateChildren(Element parent, Action checkpoint, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -170,6 +282,7 @@ internal sealed class SizeMeasurements
         // Only used when selector dependencies prove that a child-list edit cannot change
         // existing siblings' rendering. Flex sizes and positions are never retained.
         Children.Remove(parent);
+        _pointItems?.Remove(parent);
         var work = 0;
         InvalidateWidthDependent(parent, checkpoint, token, ref work);
         for (Element? ancestor = parent; ancestor is not null; ancestor = ancestor.ParentNode as Element)
@@ -207,6 +320,8 @@ internal sealed class SizeMeasurements
             Rows.Remove(element);
             WidthChecked?.Remove(element);
             _widthDependent?.Remove(element);
+            _pointItems?.Remove(element);
+            PendingCouplings?.Remove(element);
         }
         for (var ancestor = root.ParentNode as Element; ancestor is not null; ancestor = ancestor.ParentNode as Element)
         {

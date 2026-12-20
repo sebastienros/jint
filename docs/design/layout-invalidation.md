@@ -62,7 +62,8 @@ its width, which a change outside its subtree can move only through its coupling
 row or grid that is the parent of one of its inclusive ancestors — through its child list, its children's own styles,
 and the content of an item that is a row itself — and an absolutely positioned inclusive ancestor, through anything
 inside it. An invalidation that reaches one drops the count and the counts up to it first
-(`SizeMeasurements.NoteWidthDependent`); any other leaves it. The dropped count is kept with the width its
+(`SizeMeasurements.NoteWidthDependent`); any other leaves it. One that reaches a flex row through an item, whose size
+the container's lines were laid out from, is checked by the next query instead: only a moved size drops the counts. The dropped count is kept with the width its
 lines followed from, and the next count takes it back only while that width is unchanged; an invalidation of the
 row's subtree or of an ancestor discards it. Cascade/work/token ownership,
 widths, stretched heights, complete sizes and placement are always fresh after a write. See

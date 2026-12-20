@@ -341,6 +341,8 @@ internal static class FlexRow
         internal Lines(Element[] items, Item[] sizes, double available, double gap, bool wrap, bool reverse, Action? step, CancellationToken cancellationToken)
         {
             Items = items;
+            Sizes = sizes;
+            Available = available;
             Widths = new double[items.Length];
             Offsets = new double[items.Length];
             List<int>? breaks = null;
@@ -404,6 +406,12 @@ internal static class FlexRow
 
         /// <summary>The container's in-flow items with boxes, in tree order.</summary>
         internal Element[] Items { get; }
+
+        /// <summary>Each item's sizes (<see cref="ItemOf"/>), which the lines were collected and resolved from.</summary>
+        internal Item[] Sizes { get; }
+
+        /// <summary>The container's inner width, which the sizes' percentages resolved against.</summary>
+        internal double Available { get; }
 
         /// <summary>Each item's used width.</summary>
         internal double[] Widths { get; }

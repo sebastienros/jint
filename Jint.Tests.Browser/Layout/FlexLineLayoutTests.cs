@@ -235,13 +235,15 @@ public sealed class FlexLineLayoutTests
             """, "<div id='extra'>extra</div>", change, height);
 
     /// <summary>
-    /// A wrapping row in a block that is a flex item is coupled to that flex row: a change to the own style of the
-    /// block's flex sibling drops its count, which comes back while the block's content width, which its lines follow
-    /// from, has not moved — a class no rule reads — and is recounted when that width moves, here because the sibling
-    /// grew, or when the row itself changes, whose subtree invalidation discards what was kept. A change that reaches no
-    /// coupling drops nothing.
+    /// A wrapping row in a block that is a flex item is coupled to that flex row, and a change to the own style of the
+    /// block's flex sibling is checked once against the size the row's lines were laid out from. A class no rule reads
+    /// leaves that size, so nothing is dropped. A min-width below the sibling's basis moves its size and not the lines,
+    /// so the count is dropped and comes back while the block's content width, which its lines follow from, has not
+    /// moved. It is recounted when that width moves, here because the sibling grew, or when the row itself changes,
+    /// whose subtree invalidation discards what was kept. A change that reaches no coupling drops nothing.
     /// </summary>
-    [TestCase("document.getElementById('side').classList.add('pressed')", 48, true)]
+    [TestCase("document.getElementById('side').classList.add('pressed')", 48, false)]
+    [TestCase("document.getElementById('side').style.minWidth = '50px'", 48, true)]
     [TestCase("document.getElementById('after').classList.add('pressed')", 48, false)]
     [TestCase("document.getElementById('side').style.flexBasis = '300px'", 80, false)]
     // A change on the row itself leaves its parent's width as it was, and still breaks its lines: the subtree
@@ -291,11 +293,15 @@ public sealed class FlexLineLayoutTests
     /// shell around them — moves no wrapping row's width, so it leaves their counts as they were: the next read neither
     /// takes one back nor lays a line out. A Bootstrap <c>.row</c> in a block container has no coupling
     /// (<c>FlatLayout.SizeQuery.WidthCouplings</c>); in a shell it is coupled to the shell's items, and the sidebar is a
-    /// block whose hypothetical width follows from its own style alone, so nothing inside it reaches the rows.
+    /// block whose hypothetical width follows from its own style alone, so nothing inside it reaches the rows. A class on
+    /// the sidebar itself does reach them, and is checked once against the size the shell's lines were laid out from
+    /// (<c>FlatLayout.SizeQuery.VerifyPendingCouplings</c>): unchanged, it drops nothing either.
     /// </summary>
     [TestCase("end", false, "b0-3:600,16 b1-4:0,16 end:0,16")]
     [TestCase("status", false, "b0-3:600,16 b1-4:0,16 end:0,16")]
     [TestCase("nav-status", true, "b0-3:650,16 b1-4:200,16 end:0,16")]
+    // On a shell item itself: checked once against the size the shell's lines were laid out from, and unchanged.
+    [TestCase("nav", true, "b0-3:650,16 b1-4:200,16 end:0,16")]
     public async Task AnUnrelatedClassToggleLeavesWrappingRowsCountsUntouched(string id, bool shell, string boxes)
     {
         await using var browser = NewBrowser();
@@ -309,7 +315,7 @@ public sealed class FlexLineLayoutTests
             </style>
             <header><span id="status">status</span></header>
             {{(shell
-                ? $"<div style='display: flex'><nav style='flex: 0 0 200px'><span id='nav-status'>nav</span></nav><main style='flex: 1'>{rows}</main></div>"
+                ? $"<div style='display: flex'><nav id='nav' style='flex: 0 0 200px'><span id='nav-status'>nav</span></nav><main style='flex: 1'>{rows}</main></div>"
                 : $"<main>{rows}</main>")}}
             <footer><button id="end">end</button></footer>
             """);
