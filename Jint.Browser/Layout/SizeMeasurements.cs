@@ -17,8 +17,9 @@ internal sealed class SizeMeasurements
 
     // The counts an invalidation took from those rows without touching their subtrees, kept with that width: a query
     // takes one back when the width has not moved, rather than recounting the row's lines. A subtree invalidation
-    // discards them as it discards any count, since their items or the row itself may have changed.
-    private Dictionary<Element, (int Rows, double Width)>? _widthChecked;
+    // discards them as it discards any count, since their items or the row itself may have changed. Internal so that
+    // a count can test it inline and a page with nothing kept pays no call.
+    internal Dictionary<Element, (int Rows, double Width)>? WidthChecked;
 
     /// <summary>
     /// Notes that <paramref name="element"/>'s row count depends on <paramref name="width"/>, the width its lines
@@ -34,7 +35,7 @@ internal sealed class SizeMeasurements
     /// </summary>
     internal bool TryTakeWidthChecked(Element element, out int rows, out double width)
     {
-        if (_widthChecked is not null && _widthChecked.Remove(element, out var known))
+        if (WidthChecked is not null && WidthChecked.Remove(element, out var known))
         {
             (rows, width) = known;
             return true;
@@ -57,7 +58,7 @@ internal sealed class SizeMeasurements
             if ((++work & 255) == 0) { token.ThrowIfCancellationRequested(); checkpoint(); }
             if (Rows.TryGetValue(element, out var rows))
             {
-                (_widthChecked ??= new(ReferenceEqualityComparer.Instance))[element] = (rows, width);
+                (WidthChecked ??= new(ReferenceEqualityComparer.Instance))[element] = (rows, width);
             }
         }
 
@@ -86,7 +87,7 @@ internal sealed class SizeMeasurements
         {
             if ((++work & 255) == 0) { token.ThrowIfCancellationRequested(); checkpoint(); }
             Rows.Remove(ancestor);
-            _widthChecked?.Remove(ancestor);
+            WidthChecked?.Remove(ancestor);
         }
         token.ThrowIfCancellationRequested();
     }
@@ -115,13 +116,13 @@ internal sealed class SizeMeasurements
             }
             Rendered.Remove(element);
             Rows.Remove(element);
-            _widthChecked?.Remove(element);
+            WidthChecked?.Remove(element);
         }
         for (var ancestor = root.ParentNode as Element; ancestor is not null; ancestor = ancestor.ParentNode as Element)
         {
             if ((++work & 255) == 0) { token.ThrowIfCancellationRequested(); checkpoint(); }
             Rows.Remove(ancestor);
-            _widthChecked?.Remove(ancestor);
+            WidthChecked?.Remove(ancestor);
         }
         token.ThrowIfCancellationRequested();
     }

@@ -1930,8 +1930,10 @@ internal sealed class FlatLayout
                         }
 
                         // A wrapping row whose count an invalidation outside its subtree dropped keeps it while the
-                        // width its lines follow from has not moved: its items and its own style have not.
-                        if (Measurements.TryTakeWidthChecked(element, out var checkedRows, out var checkedWidth)
+                        // width its lines follow from has not moved: its items and its own style have not. Tested
+                        // inline first, so a page with nothing kept, one without wrapping rows included, makes no call.
+                        if (Measurements.WidthChecked is { Count: > 0 }
+                            && Measurements.TryTakeWidthChecked(element, out var checkedRows, out var checkedWidth)
                             && WidthBasis(element) == checkedWidth)
                         {
                             _rows.Add(element, checkedRows);

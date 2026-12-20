@@ -237,10 +237,14 @@ public sealed class FlexLineLayoutTests
     /// <summary>
     /// A wrapping row in a block keeps the count an invalidation elsewhere dropped while its parent's content width,
     /// which its lines follow from, has not moved — an unrelated class toggle takes it back without recounting the
-    /// row's lines — and recounts it when that width moves, here because the block's flex sibling grew.
+    /// row's lines — and recounts it when that width moves, here because the block's flex sibling grew, or when the
+    /// row itself changes, whose subtree invalidation discards what was kept.
     /// </summary>
     [TestCase("document.getElementById('after').classList.add('pressed')", 48, true)]
     [TestCase("document.getElementById('side').style.flexBasis = '300px'", 80, false)]
+    // A change on the row itself leaves its parent's width as it was, and still breaks its lines: the subtree
+    // invalidation discards the kept count, which the width check alone would take back.
+    [TestCase("document.getElementById('wrap').style.columnGap = '120px'", 80, false)]
     public async Task ARetainedWrappingRowIsCheckedAgainstTheWidthItsLinesFollow(string change, double height, bool takenBack)
     {
         await using var browser = new global::Jint.Browser.Browser(new BrowserOptions { Viewport = new(400, 300) });
