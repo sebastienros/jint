@@ -82,11 +82,16 @@ item, and starts below the one before (above it under `wrap-reverse`, which also
 its bottom); a stretched item is as tall as its line and `center` or `flex-end` aligns inside it. `row-gap` and
 `align-content` are not modelled: lines touch. **Where the lines break depends on the row's width**, which a change
 outside its subtree — a sibling's basis, an ancestor's sibling hidden — can move without invalidating it, so a
-wrapping row of two or more items is noted when its rows are counted (`SizeMeasurements.NoteWidthDependent`), and the
-next invalidation of any kind drops its count and its ancestors' before anything else. The dropped count is kept with
-the width its lines followed from — its parent's content width when it sits in a block or a column, which needs none
-of its own styles, else its own — and the next count takes it back while that width has not moved; an invalidation of
-its subtree or of an ancestor discards it as it would any count. A document without one notes nothing.
+wrapping row of two or more items is noted when its rows are counted (`SizeMeasurements.NoteWidthDependent`) with its
+anchor (`SizeQuery.WidthAnchor`): the parent of each inclusive ancestor laid out in a flex row or a grid, whose items
+share or place one another, and each absolutely positioned inclusive ancestor, which can shrink to fit its content —
+the highest of them, else the row itself. Everything else above it holds its width from its own style and its parent's
+width, which only an invalidation of its subtree changes. An invalidation inside the anchor drops the row's count and
+the counts up to the anchor before anything else, keeping it with the width its lines followed from — its parent's
+content width when it sits in a block or a column, which needs none of its own styles, else its own — for the next
+count to take back while that width has not moved; an invalidation of its subtree or of an ancestor discards it as it
+would any count. An invalidation anywhere else leaves it alone, so a class toggled outside a Bootstrap `.row` in a
+block container moves none of the page's rows. A document without one notes nothing.
 
 **Grid items are placed in the column tracks auto-placement gives them.** A grid container whose
 `grid-template-columns` resolves to used widths (lengths, percentages, `fr`, `minmax(<length-percentage>, <flex>)`,
@@ -252,8 +257,8 @@ Native text editing brackets the atomic value/caret commit, not the completed `b
 listener dispatch. Reentrant reads during a native write stay fresh; listeners after the commit can
 reuse proven-unaffected measurements. Event order, trust and cancellation are unchanged.
 
-Only child snapshots, rendered flags and exact row counts cross query boundaries, and a wrapping row's count only
-until the next invalidation unless the width it followed from is unchanged. Widths, stretched heights, sizes, flex lines and placement remain query-owned: flex
+Only child snapshots, rendered flags and exact row counts cross query boundaries, a wrapping row's count among them
+until an invalidation inside its anchor, and after one only while the width it followed from is unchanged. Widths, stretched heights, sizes, flex lines and placement remain query-owned: flex
 siblings and following-sibling positions are recomputed. Every new query has a fresh cascade, verification callback and budget/token; the retained
 data contains none of those. This is dependency-aware reuse of the flat model, not incremental CSS or
 pixel layout.

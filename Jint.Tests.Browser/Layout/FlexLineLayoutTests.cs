@@ -235,12 +235,13 @@ public sealed class FlexLineLayoutTests
             """, "<div id='extra'>extra</div>", change, height);
 
     /// <summary>
-    /// A wrapping row in a block keeps the count an invalidation elsewhere dropped while its parent's content width,
-    /// which its lines follow from, has not moved — an unrelated class toggle takes it back without recounting the
-    /// row's lines — and recounts it when that width moves, here because the block's flex sibling grew, or when the
-    /// row itself changes, whose subtree invalidation discards what was kept.
+    /// A wrapping row in a block that is a flex item anchors at that flex row: a change to the block's flex sibling
+    /// drops its count, which comes back while the block's content width, which its lines follow from, has not moved —
+    /// a class no rule reads — and is recounted when that width moves, here because the sibling grew, or when the row
+    /// itself changes, whose subtree invalidation discards what was kept. A change outside the anchor drops nothing.
     /// </summary>
-    [TestCase("document.getElementById('after').classList.add('pressed')", 48, true)]
+    [TestCase("document.getElementById('side').classList.add('pressed')", 48, true)]
+    [TestCase("document.getElementById('after').classList.add('pressed')", 48, false)]
     [TestCase("document.getElementById('side').style.flexBasis = '300px'", 80, false)]
     // A change on the row itself leaves its parent's width as it was, and still breaks its lines: the subtree
     // invalidation discards the kept count, which the width check alone would take back.
@@ -280,6 +281,86 @@ public sealed class FlexLineLayoutTests
         });
         (hits > 0).Should().Be(takenBack, report);
         (await page.EvaluateAsync<double>("document.getElementById('wrap').getBoundingClientRect().height")).Should().Be(height);
+        await PointHitTestTests.Compare(page);
+        page.Errors.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// An unrelated class toggle — below the rows, or above them beside a block — moves no wrapping row's width, so it
+    /// leaves their counts as they were: the next read neither takes one back nor lays a line out. A Bootstrap
+    /// <c>.row</c> in a block container anchors at itself (<c>FlatLayout.SizeQuery.WidthAnchor</c>), and only a change
+    /// inside it or to an ancestor's style can move it.
+    /// </summary>
+    [TestCase("end")]
+    [TestCase("status")]
+    public async Task AnUnrelatedClassToggleLeavesWrappingRowsCountsUntouched(string id)
+    {
+        await using var browser = NewBrowser();
+        var rows = string.Concat(Enumerable.Range(0, 6).Select(row =>
+            "<div class='row'>" + string.Concat(Enumerable.Range(0, row % 2 == 0 ? 4 : 5).Select(column =>
+                $"<div class='col'><button id='b{row}-{column}'>{column}</button></div>")) + "</div>"));
+        var page = await PageWithAsync(browser, $$"""
+            <style>
+              body { margin: 0 } button { border: 0; padding: 0; margin: 0; width: 16px }
+              .row { display: flex; flex-wrap: wrap } .col { flex: 0 0 auto; width: 25% } .on { color: green }
+            </style>
+            <header><span id="status">status</span></header>
+            <main>{{rows}}</main>
+            <footer><button id="end">end</button></footer>
+            """);
+        // Host code on the loop is an unknown writer and resets measurements, so the counters are read off the object
+        // between page calls, while the loop is idle, rather than through another loop request.
+        var diagnostics = await page.RunOnLoopAsync(engine => PageRuntime.Find(engine)!.Layout.Diagnostics = new());
+        var top = await page.EvaluateAsync<double>("document.getElementById('end').getBoundingClientRect().top");
+        var (lines, takenBack, retained) = (diagnostics.FlexLinesBuilds, diagnostics.WidthCheckedRowHits, diagnostics.RetainedQueries);
+        lines.Should().BeGreaterThan(0, "the first read lays every row's lines out");
+
+        await page.EvaluateAsync($"document.getElementById('{id}').classList.toggle('on')");
+        (await page.EvaluateAsync<double>("document.getElementById('end').getBoundingClientRect().top")).Should().Be(top);
+        diagnostics.RetainedQueries.Should().BeGreaterThan(retained, "the toggle is a tracked write the measurements survive");
+        diagnostics.FlexLinesBuilds.Should().Be(lines, "no row's lines are laid out again");
+        diagnostics.WidthCheckedRowHits.Should().Be(takenBack, "no row's count was dropped to be taken back");
+        (await Boxes(page, "b0-3", "b1-4", "end")).Should().Be("b0-3:600,16 b1-4:0,16 end:0,16");
+        await PointHitTestTests.Compare(page);
+        page.Errors.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// The two other ways a change outside a wrapping row's subtree moves its width, each through the row's anchor. A
+    /// grid places its children by one another's styles, so a sibling taking the second column auto-places the row in
+    /// the 100px track below, where it wraps. An absolutely positioned box shrinks to fit its content, so a sibling
+    /// growing past the row's max-content widens the box, and the padded block holding the row with it, until the row
+    /// fits on one line.
+    /// </summary>
+    [TestCase("""
+        <div style="display: grid; grid-template-columns: 100px 300px">
+          <div id="sibling">first</div>
+          <div id="wrap">{groups}</div>
+        </div>
+        """, "document.getElementById('sibling').style.gridColumn = '2'", 48, 80)]
+    [TestCase("""
+        <div style="position: absolute; left: 0; top: 0">
+          <div id="sibling" style="width: 50px">first</div>
+          <div style="padding: 0 20px"><div id="wrap">{groups}</div></div>
+        </div>
+        """, "document.getElementById('sibling').style.width = '200px'", 80, 48)]
+    public async Task RetainedRowsFollowAWrappingRowThroughItsAnchor(string markup, string change, double before, double after)
+    {
+        await using var browser = new global::Jint.Browser.Browser(new BrowserOptions { Viewport = new(400, 300) });
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("""
+            <style>
+              body { margin: 0 } button { border: 0; padding: 0; margin: 0; width: 16px }
+              #wrap { display: flex; flex-wrap: wrap; gap: 8px } .grp { display: flex }
+            </style>
+            """ + markup.Replace("{groups}", """
+                <div class="grp" id="g1"><button id="a1">a</button><button id="b1">b</button></div>
+                <div class="grp" id="g2"><button id="a2">a</button><button id="b2">b</button></div>
+                <div class="grp" id="g3"><button id="a3">a</button><button id="b3">b</button></div>
+                """, StringComparison.Ordinal) + "<button id='after'>after</button>");
+        (await page.EvaluateAsync<double>("document.getElementById('wrap').getBoundingClientRect().height")).Should().Be(before);
+        await page.EvaluateAsync(change);
+        (await page.EvaluateAsync<double>("document.getElementById('wrap').getBoundingClientRect().height")).Should().Be(after);
         await PointHitTestTests.Compare(page);
         page.Errors.Should().BeEmpty();
     }

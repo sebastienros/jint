@@ -10,68 +10,91 @@ internal sealed class SizeMeasurements
     internal readonly Dictionary<Element, bool> Rendered = new(ReferenceEqualityComparer.Instance);
     internal readonly Dictionary<Element, int> Rows = new(ReferenceEqualityComparer.Instance);
 
-    // The wrapping rows whose retained count took a width, which a change outside their subtree can move — a
-    // sibling's basis, an ancestor's sibling hidden — without invalidating them, with the width each one's lines
-    // followed from. Allocated by the first one: a document without wrapping rows pays nothing for it.
-    private Dictionary<Element, double>? _widthDependent;
+    // The wrapping rows whose retained count took a width, each with the width its lines followed from and its anchor:
+    // the highest element a change inside which can move that width from outside the row's own subtree (see
+    // SizeQuery.WidthAnchor). Allocated by the first one: a document without wrapping rows pays nothing for it.
+    private Dictionary<Element, (double Width, Element Anchor)>? _widthDependent;
 
-    // The counts an invalidation took from those rows without touching their subtrees, kept with that width: a query
-    // takes one back when the width has not moved, rather than recounting the row's lines. A subtree invalidation
-    // discards them as it discards any count, since their items or the row itself may have changed. Internal so that
-    // a count can test it inline and a page with nothing kept pays no call.
-    internal Dictionary<Element, (int Rows, double Width)>? WidthChecked;
+    // The counts an invalidation inside their anchor took from those rows without touching their own subtree, kept with
+    // that width and anchor: a query takes one back when the width has not moved, rather than recounting the row's
+    // lines. A subtree invalidation discards them as it discards any count, since their items or the row itself may have
+    // changed. Internal so that a count can test it inline and a page with nothing kept pays no call.
+    internal Dictionary<Element, (int Rows, double Width, Element Anchor)>? WidthChecked;
+
+    // Scratch for an invalidation: the changed element's inclusive ancestors, and the rows it drops.
+    private HashSet<Element>? _changedAncestors;
+    private List<Element>? _dropped;
 
     /// <summary>
     /// Notes that <paramref name="element"/>'s row count depends on <paramref name="width"/>, the width its lines
-    /// followed from: the next invalidation of any kind drops it and its ancestors' counts, which include it, and
-    /// keeps it for <see cref="TryTakeWidthChecked"/>.
+    /// followed from, which only a change inside <paramref name="anchor"/>'s subtree or to an ancestor's style can move:
+    /// an invalidation there drops it and its ancestors' counts, which include it, and keeps it for
+    /// <see cref="TryTakeWidthChecked"/>. An invalidation anywhere else leaves it as it is.
     /// </summary>
-    internal void NoteWidthDependent(Element element, double width)
-        => (_widthDependent ??= new(ReferenceEqualityComparer.Instance))[element] = width;
+    internal void NoteWidthDependent(Element element, double width, Element anchor)
+        => (_widthDependent ??= new(ReferenceEqualityComparer.Instance))[element] = (width, anchor);
 
     /// <summary>
     /// Takes back the count an invalidation dropped from wrapping row <paramref name="element"/> without touching its
-    /// subtree, with the width it was taken at; the caller keeps it only if that width has not moved.
+    /// subtree, with the width it was taken at and its anchor; the caller keeps it only if that width has not moved.
     /// </summary>
-    internal bool TryTakeWidthChecked(Element element, out int rows, out double width)
+    internal bool TryTakeWidthChecked(Element element, out int rows, out double width, out Element? anchor)
     {
         if (WidthChecked is not null && WidthChecked.Remove(element, out var known))
         {
-            (rows, width) = known;
+            (rows, width, anchor) = known;
             return true;
         }
 
-        (rows, width) = (0, 0);
+        (rows, width, anchor) = (0, 0, null);
         return false;
     }
 
-    private void InvalidateWidthDependent(Action checkpoint, CancellationToken token, ref int work)
+    // Drops the counts of the wrapping rows whose anchor is an inclusive ancestor of changed, which are the only ones
+    // whose width the change can have moved without invalidating their own subtree, and every count between each of
+    // them and its anchor; the anchor and what is above it are changed's ancestors, which the caller drops.
+    private void InvalidateWidthDependent(Element changed, Action checkpoint, CancellationToken token, ref int work)
     {
         if (_widthDependent is not { Count: > 0 } dependent)
         {
             return;
         }
 
-        // Keep every count before dropping any: a wrapping row inside another is the outer one's descendant.
-        foreach (var (element, width) in dependent)
+        var ancestors = _changedAncestors ??= new(ReferenceEqualityComparer.Instance);
+        var dropped = _dropped ??= [];
+        for (Element? ancestor = changed; ancestor is not null; ancestor = ancestor.ParentNode as Element)
         {
             if ((++work & 255) == 0) { token.ThrowIfCancellationRequested(); checkpoint(); }
-            if (Rows.TryGetValue(element, out var rows))
+            ancestors.Add(ancestor);
+        }
+
+        // Keep every count before dropping any: a wrapping row inside another is the outer one's descendant.
+        foreach (var (element, (width, anchor)) in dependent)
+        {
+            if ((++work & 255) == 0) { token.ThrowIfCancellationRequested(); checkpoint(); }
+            if (ancestors.Contains(anchor))
             {
-                (WidthChecked ??= new(ReferenceEqualityComparer.Instance))[element] = (rows, width);
+                dropped.Add(element);
+                if (Rows.TryGetValue(element, out var rows))
+                {
+                    (WidthChecked ??= new(ReferenceEqualityComparer.Instance))[element] = (rows, width, anchor);
+                }
             }
         }
 
-        foreach (var element in dependent.Keys)
+        foreach (var element in dropped)
         {
+            dependent.Remove(element, out var entry);
             for (Element? ancestor = element; ancestor is not null; ancestor = ancestor.ParentNode as Element)
             {
                 if ((++work & 255) == 0) { token.ThrowIfCancellationRequested(); checkpoint(); }
                 Rows.Remove(ancestor);
+                if (ReferenceEquals(ancestor, entry.Anchor)) break;
             }
         }
 
-        dependent.Clear();
+        ancestors.Clear();
+        dropped.Clear();
     }
 
     internal void InvalidateChildren(Element parent, Action checkpoint, CancellationToken token)
@@ -82,7 +105,7 @@ internal sealed class SizeMeasurements
         // existing siblings' rendering. Flex sizes and positions are never retained.
         Children.Remove(parent);
         var work = 0;
-        InvalidateWidthDependent(checkpoint, token, ref work);
+        InvalidateWidthDependent(parent, checkpoint, token, ref work);
         for (Element? ancestor = parent; ancestor is not null; ancestor = ancestor.ParentNode as Element)
         {
             if ((++work & 255) == 0) { token.ThrowIfCancellationRequested(); checkpoint(); }
@@ -100,7 +123,7 @@ internal sealed class SizeMeasurements
         var visited = new HashSet<Element>(ReferenceEqualityComparer.Instance);
         pending.Push(root);
         var work = 0;
-        InvalidateWidthDependent(checkpoint, token, ref work);
+        InvalidateWidthDependent(root, checkpoint, token, ref work);
         while (pending.TryPop(out var element))
         {
             if ((++work & 255) == 0) { token.ThrowIfCancellationRequested(); checkpoint(); }
@@ -117,6 +140,7 @@ internal sealed class SizeMeasurements
             Rendered.Remove(element);
             Rows.Remove(element);
             WidthChecked?.Remove(element);
+            _widthDependent?.Remove(element);
         }
         for (var ancestor = root.ParentNode as Element; ancestor is not null; ancestor = ancestor.ParentNode as Element)
         {

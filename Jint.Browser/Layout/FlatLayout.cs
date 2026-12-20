@@ -1458,6 +1458,7 @@ internal sealed class FlatLayout
 
         private FlexRow.Lines CreateLines(Element container)
         {
+            diagnostics?.FlexLinesBuilt();
             var available = ContentWidth(container);
             var items = new List<Element>();
             foreach (var child in Children(container))
@@ -1629,6 +1630,36 @@ internal sealed class FlatLayout
                 && FlexRow.ArrangementOf(parent, cascade) is FlexRow.Arrangement.Flow or FlexRow.Arrangement.Column
                     ? ContentWidth(parent)
                     : ContentWidth(element);
+
+        /// <summary>
+        /// The highest element a change inside which can move <paramref name="element"/>'s width without invalidating
+        /// its own subtree or an ancestor's style (<see cref="SizeMeasurements.NoteWidthDependent"/>). A width follows
+        /// from the element's own style and its parent's width, all the way up, and from content in two places only:
+        /// the items of a flex row or the children of a grid share or place one another, so the parent of each
+        /// inclusive ancestor laid out in one counts; and an absolutely positioned box can shrink to fit its content, so
+        /// each absolutely positioned inclusive ancestor counts. The highest of them is the anchor, or the element itself
+        /// when there is none: a Bootstrap <c>.row</c> in a block container anchors at itself, so a class toggled anywhere
+        /// outside it leaves its count alone. The ancestors' styles are the ones its width already read.
+        /// </summary>
+        private Element WidthAnchor(Element element)
+        {
+            var anchor = element;
+            for (var current = element; current.ParentNode is Element parent; current = parent)
+            {
+                Step();
+                if (IsOutOfFlow(current, cascade))
+                {
+                    anchor = current;
+                }
+
+                if (FlexRow.ArrangementOf(parent, cascade) is FlexRow.Arrangement.Row or FlexRow.Arrangement.Wrap or FlexRow.Arrangement.Grid)
+                {
+                    anchor = parent;
+                }
+            }
+
+            return anchor;
+        }
 
         // The height of an item a flex row stretches: its line's when the row has several, else the row's below its own row.
         private double StretchedInRow(Element element, Element parent, FlexRow.Arrangement arrangement)
@@ -1933,11 +1964,11 @@ internal sealed class FlatLayout
                         // width its lines follow from has not moved: its items and its own style have not. Tested
                         // inline first, so a page with nothing kept, one without wrapping rows included, makes no call.
                         if (Measurements.WidthChecked is { Count: > 0 }
-                            && Measurements.TryTakeWidthChecked(element, out var checkedRows, out var checkedWidth)
+                            && Measurements.TryTakeWidthChecked(element, out var checkedRows, out var checkedWidth, out var checkedAnchor)
                             && WidthBasis(element) == checkedWidth)
                         {
                             _rows.Add(element, checkedRows);
-                            Measurements.NoteWidthDependent(element, checkedWidth);
+                            Measurements.NoteWidthDependent(element, checkedWidth, checkedAnchor!);
                             diagnostics?.WidthCheckedRowUsed();
                             continue;
                         }
@@ -1975,7 +2006,7 @@ internal sealed class FlatLayout
                         _rows.Add(element, Math.Max(rows + 1, DefiniteRows(element)));
                         if (widthDependent)
                         {
-                            Measurements.NoteWidthDependent(element, WidthBasis(element));
+                            Measurements.NoteWidthDependent(element, WidthBasis(element), WidthAnchor(element));
                         }
                     }
                 }

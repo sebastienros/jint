@@ -311,6 +311,7 @@ internal sealed class PageLayoutDiagnostics
     internal long RetainedQueries { get; private set; }
     internal long RetainedRowHits { get; private set; }
     internal long WidthCheckedRowHits { get; private set; }
+    internal long FlexLinesBuilds { get; private set; }
     internal Dictionary<string, long> MeasurementDiscardReasons { get; } = new(StringComparer.Ordinal);
     internal void SizeQueryRequested() => SizeQueryRequests++;
     internal void PointQueryRequested() => PointQueries++;
@@ -318,6 +319,7 @@ internal sealed class PageLayoutDiagnostics
     internal void MeasurementsRetained() => RetainedQueries++;
     internal void RetainedRowUsed() => RetainedRowHits++;
     internal void WidthCheckedRowUsed() => WidthCheckedRowHits++;
+    internal void FlexLinesBuilt() => FlexLinesBuilds++;
     internal void MeasurementsDiscarded(string reason)
         => MeasurementDiscardReasons[reason] = MeasurementDiscardReasons.GetValueOrDefault(reason) + 1;
 }
