@@ -53,6 +53,7 @@ internal static class DomFailures
             var parser = Runtime.PageRuntime.FindBrowsingContext(realm.Engine, document)?.Parser
                 ?? Runtime.PageRuntime.Find(realm.Engine)?.Parser;
             parser?.CompleteNativeMutation(node);
+            BrowserPopovers.AfterMutation(realm, document);
         }
         CustomElements.CustomElementRegistry.Of(realm.Engine)?.Drain();
         Files.FileTransferRealm.IfCreated(realm.Engine)?.FlushChanges();

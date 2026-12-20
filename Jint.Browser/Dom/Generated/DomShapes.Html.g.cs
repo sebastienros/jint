@@ -148,6 +148,13 @@ internal static partial class DomInterfaces
                     var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLElement.hidden");
                     return global::Jint.Browser.Dom.DomReflected.HTMLElementHidden.Set(self.Realm, self.Target, args);
                 }))
+            .Method("hidePopover",
+                global::Jint.Browser.Dom.DomFailures.GuardMutation("HTMLElement.hidePopover", static (thisObj, args) =>
+                {
+                    var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLElement.hidePopover");
+                    global::Jint.Browser.Dom.BrowserPopovers.HidePopover(self.Realm, self.Target); return global::Jint.Native.JsValue.Undefined;
+                }),
+                length: 0)
             .Accessor("inputMode",
                 global::Jint.Browser.Dom.DomFailures.Guard("HTMLElement.inputMode", static (thisObj, args) =>
                 {
@@ -217,6 +224,24 @@ internal static partial class DomInterfaces
                     var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLElement.offsetWidth");
                     return global::Jint.Browser.Layout.LayoutMembers.OffsetWidth(self.Realm, self.Target);
                 }))
+            .Accessor("popover",
+                global::Jint.Browser.Dom.DomFailures.Guard("HTMLElement.popover", static (thisObj, args) =>
+                {
+                    var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLElement.popover");
+                    return global::Jint.Browser.Dom.DomReflected.HTMLElementPopover.Get(self.Realm, self.Target);
+                }),
+                global::Jint.Browser.Dom.DomFailures.GuardMutation("HTMLElement.popover", static (thisObj, args) =>
+                {
+                    var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLElement.popover");
+                    return global::Jint.Browser.Dom.DomReflected.HTMLElementPopover.Set(self.Realm, self.Target, args);
+                }))
+            .Method("showPopover",
+                global::Jint.Browser.Dom.DomFailures.GuardMutation("HTMLElement.showPopover", static (thisObj, args) =>
+                {
+                    var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLElement.showPopover");
+                    global::Jint.Browser.Dom.BrowserPopovers.ShowPopover(self.Realm, self.Target, args); return global::Jint.Native.JsValue.Undefined;
+                }),
+                length: 0)
             .Accessor("spellcheck",
                 global::Jint.Browser.Dom.DomFailures.Guard("HTMLElement.spellcheck", static (thisObj, args) =>
                 {
@@ -250,6 +275,13 @@ internal static partial class DomInterfaces
                     var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLElement.title");
                     return global::Jint.Browser.Dom.DomReflected.HTMLElementTitle.Set(self.Realm, self.Target, args);
                 }))
+            .Method("togglePopover",
+                global::Jint.Browser.Dom.DomFailures.GuardMutation("HTMLElement.togglePopover", static (thisObj, args) =>
+                {
+                    var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLElement.togglePopover");
+                    return global::Jint.Browser.Dom.BrowserPopovers.TogglePopover(self.Realm, self.Target, args);
+                }),
+                length: 0)
             .Accessor("translate",
                 global::Jint.Browser.Dom.DomFailures.Guard("HTMLElement.translate", static (thisObj, args) =>
                 {
@@ -1359,6 +1391,28 @@ internal static partial class DomInterfaces
                 {
                     var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLButtonElement.name");
                     return global::Jint.Browser.Dom.DomReflected.HTMLButtonElementName.Set(self.Realm, self.Target, args);
+                }))
+            .Accessor("popoverTargetAction",
+                global::Jint.Browser.Dom.DomFailures.Guard("HTMLButtonElement.popoverTargetAction", static (thisObj, args) =>
+                {
+                    var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLButtonElement.popoverTargetAction");
+                    return global::Jint.Browser.Dom.DomReflected.HTMLButtonElementPopoverTargetAction.Get(self.Realm, self.Target);
+                }),
+                global::Jint.Browser.Dom.DomFailures.GuardMutation("HTMLButtonElement.popoverTargetAction", static (thisObj, args) =>
+                {
+                    var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLButtonElement.popoverTargetAction");
+                    return global::Jint.Browser.Dom.DomReflected.HTMLButtonElementPopoverTargetAction.Set(self.Realm, self.Target, args);
+                }))
+            .Accessor("popoverTargetElement",
+                global::Jint.Browser.Dom.DomFailures.Guard("HTMLButtonElement.popoverTargetElement", static (thisObj, args) =>
+                {
+                    var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLButtonElement.popoverTargetElement");
+                    return global::Jint.Browser.Dom.BrowserPopovers.GetTargetElement(self.Realm, self.Target);
+                }),
+                global::Jint.Browser.Dom.DomFailures.GuardMutation("HTMLButtonElement.popoverTargetElement", static (thisObj, args) =>
+                {
+                    var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLButtonElement.popoverTargetElement");
+                    return global::Jint.Browser.Dom.BrowserPopovers.SetTargetElement(self.Realm, self.Target, args, "HTMLButtonElement.popoverTargetElement");
                 }))
             .Method("setCustomValidity",
                 global::Jint.Browser.Dom.DomFailures.GuardMutation("HTMLButtonElement.setCustomValidity", static (thisObj, args) =>
@@ -2886,6 +2940,28 @@ internal static partial class DomInterfaces
                 {
                     var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLInputElement.placeholder");
                     return global::Jint.Browser.Dom.DomReflected.HTMLInputElementPlaceholder.Set(self.Realm, self.Target, args);
+                }))
+            .Accessor("popoverTargetAction",
+                global::Jint.Browser.Dom.DomFailures.Guard("HTMLInputElement.popoverTargetAction", static (thisObj, args) =>
+                {
+                    var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLInputElement.popoverTargetAction");
+                    return global::Jint.Browser.Dom.DomReflected.HTMLInputElementPopoverTargetAction.Get(self.Realm, self.Target);
+                }),
+                global::Jint.Browser.Dom.DomFailures.GuardMutation("HTMLInputElement.popoverTargetAction", static (thisObj, args) =>
+                {
+                    var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLInputElement.popoverTargetAction");
+                    return global::Jint.Browser.Dom.DomReflected.HTMLInputElementPopoverTargetAction.Set(self.Realm, self.Target, args);
+                }))
+            .Accessor("popoverTargetElement",
+                global::Jint.Browser.Dom.DomFailures.Guard("HTMLInputElement.popoverTargetElement", static (thisObj, args) =>
+                {
+                    var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLInputElement.popoverTargetElement");
+                    return global::Jint.Browser.Dom.BrowserPopovers.GetTargetElement(self.Realm, self.Target);
+                }),
+                global::Jint.Browser.Dom.DomFailures.GuardMutation("HTMLInputElement.popoverTargetElement", static (thisObj, args) =>
+                {
+                    var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLInputElement.popoverTargetElement");
+                    return global::Jint.Browser.Dom.BrowserPopovers.SetTargetElement(self.Realm, self.Target, args, "HTMLInputElement.popoverTargetElement");
                 }))
             .Accessor("readOnly",
                 global::Jint.Browser.Dom.DomFailures.Guard("HTMLInputElement.readOnly", static (thisObj, args) =>

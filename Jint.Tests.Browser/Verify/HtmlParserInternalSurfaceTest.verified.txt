@@ -452,6 +452,18 @@ internal Jint.HtmlParser.HtmlOptionState
     SetValue
     get_DefaultSelected
     get_Selected
+internal Jint.HtmlParser.HtmlPopoverMode
+internal Jint.HtmlParser.HtmlPopoverState
+    AnyShowing
+    IsShowing
+    MarkHidden
+    MarkShowing
+    OpenedMode
+    ShowingAutoList
+    TopLayer
+    TopmostAuto
+    TypeOf
+internal Jint.HtmlParser.HtmlPopoverType
 internal Jint.HtmlParser.HtmlRadioGroupFacts
     get_CheckedCount
     get_RequiredCount

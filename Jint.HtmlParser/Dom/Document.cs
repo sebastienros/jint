@@ -37,6 +37,8 @@ public sealed partial class Document : Node
     internal int IteratorSweepCursor;
     internal int RangeOperationDepth;
     internal HashSet<DomRange>? ChangedRanges;
+    // The top layer, which holds only showing popovers here, in the order they were shown (HtmlPopoverState).
+    internal List<Element>? PopoverTopLayer;
     // Trusted scheduling only: no script, endpoint reads or mutation at this sink.
     internal Action? PendingRangeChanges { get; set; }
     private ulong _mutationStamp;

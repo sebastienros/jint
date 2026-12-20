@@ -376,6 +376,11 @@ internal sealed partial class NativeCssQuery
                             case PredicateKind.Hover:
                             case PredicateKind.Target:
                                 break; // Page's independent interaction/URL witnesses invalidate globally.
+                            case PredicateKind.PopoverOpen:
+                                // Browser advances the semantic revision at every show and hide, and the native
+                                // removing steps signal an unknown write when they hide a popover the removal
+                                // does not contain, so the UA sheet's :popover-open rules add no fallback here.
+                                break;
                             case PredicateKind.AnyLink:
                             case PredicateKind.Link:
                             case PredicateKind.Visited:
