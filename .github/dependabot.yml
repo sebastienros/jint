@@ -37,6 +37,7 @@ updates:
           - "Verify.*"
           - "GitHubActionsTestLogger"
           - "Test262Harness"
+          - "Zio"
           - "MongoDB.Bson.signed"
           - "Flurl.Http.Signed"
       # Benchmarking tooling.
