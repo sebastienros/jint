@@ -2,10 +2,7 @@
 #nullable enable
 
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using PublicApiGenerator;
-using VerifyTests;
-using VerifyNUnit;
 
 namespace Jint.Tests.PublicInterface;
 
@@ -54,7 +51,7 @@ public class PublicApiTest
     public static TestCases<string> ShippedTargetFrameworks() => new(_shippedTargetFrameworks);
 
     [TestCaseSource(nameof(ShippedTargetFrameworks))]
-    public async Task PublicApiHasNotChangedUnintentionally(string targetFramework)
+    public void PublicApiHasNotChangedUnintentionally(string targetFramework)
     {
         var assemblyPath = ShippedJintBuildOutput.AssemblyPath(targetFramework);
         if (!File.Exists(assemblyPath))
@@ -86,10 +83,7 @@ public class PublicApiTest
 
         var publicApi = assembly.GeneratePublicApi(options);
 
-        await Verifier.Verify(publicApi, extension: "txt")
-            .UseDirectory("Verify")
-            .UseFileName($"PublicApiTest_{targetFramework}")
-            .DisableRequireUniquePrefix();
+        Snapshot.Verify($"Verify/PublicApiTest_{targetFramework}.txt", publicApi);
     }
 
     /// <summary>
@@ -136,16 +130,5 @@ public class PublicApiTest
             {(found.Count == 0 ? "  (nothing)" : string.Join(Environment.NewLine, found))}
             """);
     }
-}
-
-internal static class PublicApiDiffFormat
-{
-    /// <summary>
-    /// Makes a baseline mismatch print the lines that changed. Without it Verify falls back to printing both
-    /// files in full, and a baseline here is 2,800 lines of API — a diff nobody reads is a baseline nobody
-    /// reviews, which is the one thing this suite cannot afford.
-    /// </summary>
-    [ModuleInitializer]
-    public static void Initialize() => VerifierSettings.UseTextDiffFormat(DiffEngine.TextDiffFormat.Compact);
 }
 #endif

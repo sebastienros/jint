@@ -89,8 +89,12 @@
   </PropertyGroup>
 
   <ItemGroup Condition="'$(RunsPublicApiBaselines)' == 'true'">
+    <PackageReference Include="DiffPlex" />
     <PackageReference Include="PublicApiGenerator" />
-    <PackageReference Include="Verify.NUnit" />
+    <!-- Shared so that every baseline in the repository is compared, reported and accepted the same way. It
+         reads them relative to ProjectDirectory: a deterministic build maps [CallerFilePath] away. -->
+    <Compile Include="..\Jint.Tests\Snapshot.cs" Link="Snapshot.cs" />
+    <AssemblyMetadata Include="ProjectDirectory" Value="$(MSBuildProjectDirectory)" />
   </ItemGroup>
 
   <ItemGroup>

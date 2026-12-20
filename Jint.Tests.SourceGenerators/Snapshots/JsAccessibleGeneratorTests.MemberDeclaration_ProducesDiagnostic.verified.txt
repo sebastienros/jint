@@ -1,84 +1,15 @@
-﻿{
-  Diagnostics: [
-    {
-      Location: /*
+﻿(12,16)-(12,29): info JINT034: Property 'PrivateSetter' on 'Model' is reached through reflection: its set accessor is not public, and generated code cannot call it
+        public int PrivateSetter { get; private set; }
+                   ^^^^^^^^^^^^^
 
-    public int PrivateSetter { get; private set; }
-               ^^^^^^^^^^^^^
-    public int PrivateGetter { private get; set; }
-*/
- : (11,15)-(11,28),
-      Message: Property 'PrivateSetter' on 'Model' is reached through reflection: its set accessor is not public, and generated code cannot call it,
-      Severity: Info,
-      WarningLevel: 1,
-      Descriptor: {
-        Id: JINT034,
-        Title: [JsAccessible] member declaration is outside the generated lane,
-        MessageFormat: {0} '{1}' on '{2}' is reached through reflection: {3},
-        Category: Jint.SourceGenerators,
-        DefaultSeverity: Info,
-        IsEnabledByDefault: true
-      }
-    },
-    {
-      Location: /*
-    public int PrivateSetter { get; private set; }
-    public int PrivateGetter { private get; set; }
-               ^^^^^^^^^^^^^
-    public int InitOnly { get; init; }
-*/
- : (12,15)-(12,28),
-      Message: Property 'PrivateGetter' on 'Model' is reached through reflection: its get accessor is not public, and generated code cannot call it,
-      Severity: Info,
-      WarningLevel: 1,
-      Descriptor: {
-        Id: JINT034,
-        Title: [JsAccessible] member declaration is outside the generated lane,
-        MessageFormat: {0} '{1}' on '{2}' is reached through reflection: {3},
-        Category: Jint.SourceGenerators,
-        DefaultSeverity: Info,
-        IsEnabledByDefault: true
-      }
-    },
-    {
-      Location: /*
-    public int PrivateGetter { private get; set; }
-    public int InitOnly { get; init; }
-               ^^^^^^^^
-    public ref int Slot => ref _slot;
-*/
- : (13,15)-(13,23),
-      Message: Property 'InitOnly' on 'Model' is reached through reflection: its setter is 'init', which only an object initializer or reflection can call,
-      Severity: Info,
-      WarningLevel: 1,
-      Descriptor: {
-        Id: JINT034,
-        Title: [JsAccessible] member declaration is outside the generated lane,
-        MessageFormat: {0} '{1}' on '{2}' is reached through reflection: {3},
-        Category: Jint.SourceGenerators,
-        DefaultSeverity: Info,
-        IsEnabledByDefault: true
-      }
-    },
-    {
-      Location: /*
-    public int InitOnly { get; init; }
-    public ref int Slot => ref _slot;
-                   ^^^^
-}
-*/
- : (14,19)-(14,23),
-      Message: Property 'Slot' on 'Model' is reached through reflection: it returns by reference,
-      Severity: Info,
-      WarningLevel: 1,
-      Descriptor: {
-        Id: JINT034,
-        Title: [JsAccessible] member declaration is outside the generated lane,
-        MessageFormat: {0} '{1}' on '{2}' is reached through reflection: {3},
-        Category: Jint.SourceGenerators,
-        DefaultSeverity: Info,
-        IsEnabledByDefault: true
-      }
-    }
-  ]
-}
+(13,16)-(13,29): info JINT034: Property 'PrivateGetter' on 'Model' is reached through reflection: its get accessor is not public, and generated code cannot call it
+        public int PrivateGetter { private get; set; }
+                   ^^^^^^^^^^^^^
+
+(14,16)-(14,24): info JINT034: Property 'InitOnly' on 'Model' is reached through reflection: its setter is 'init', which only an object initializer or reflection can call
+        public int InitOnly { get; init; }
+                   ^^^^^^^^
+
+(15,20)-(15,24): info JINT034: Property 'Slot' on 'Model' is reached through reflection: it returns by reference
+        public ref int Slot => ref _slot;
+                       ^^^^
