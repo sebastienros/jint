@@ -85,19 +85,21 @@ does (`Layout/GridPlacement`): definite lines and spans from `grid-row`, `grid-c
 negative lines counted from the end of the explicit grid, then [§8.5](https://drafts.csswg.org/css-grid-2/#auto-placement-algo)'s
 sparse row auto-placement. The cascade keeps those shorthands as authored rather than expanding them, so for each
 line the winning declarations of the longhand and the shorthands covering it are compared in cascade order
-(`NativeCssQuery.CompareWinners`), as the expanded longhands would compete. An item is offset by the tracks and `column-gap`s before its area and is as wide as the
-tracks it spans and the gaps between them, so a main column auto-placed beside a sidebar spanning `1 / -1` is in the
-second track. A grid row shares vertical space as a flex row does: its items start at one y, it is as tall as its
-tallest single-row item, an item spanning rows that are together shorter grows the last of them, and the next row
-starts below. A stretching item (`stretch`, or `normal` without a preferred aspect ratio, for which
+(`NativeCssQuery.CompareWinners`), as the expanded longhands would compete; a winning `initial`, `unset` or `inherit`
+competes too. An item is offset by the tracks and `column-gap`s before its area and is as wide as the tracks it
+spans and the gaps between them, so a main column auto-placed beside a sidebar spanning `1 / -1` is in the second
+track. A grid row shares vertical space as a flex row does: its items start at one y, it is as tall as its tallest
+single-row item, an item spanning rows that are together shorter grows the last of them, and the next row starts
+below. A stretching item (`stretch`, or `normal` on an item without a preferred aspect ratio; with one,
 [css-align-3](https://drafts.csswg.org/css-align-3/#valdef-align-self-normal) makes `normal` behave as `start`) is
 as tall as its area; `center` and `end` move it down inside it. An absolutely positioned child keeps rows of its own
 below the grid's, at the content box's left edge, until its insets move it. Not modelled: named lines and
 `grid-template-areas` (a named position is `auto`), implicit column tracks (a line or span past the explicit grid
 is clamped into it), dense packing (placed as sparse), `order`, `justify-*` (an item fills its area's width), row
 track sizes and `row-gap`, and text directly inside the container, which is no anonymous grid item: only element
-children take cells, so a span after a label's text is in the first column. A grid whose tracks need content to size (`auto`, `auto-fill`, line
-names), or whose `grid-auto-flow` is a column, is laid out as a block: its items stack at its full width.
+children take cells, so a span after a label's text is in the first column. A grid whose tracks need content to
+size (`auto`, `auto-fill`, line names), or whose `grid-auto-flow` is a column, is laid out as a block: its items
+stack at its full width.
 Placement is style-only and query-owned; the container's row count is retained like any other and dropped with
 any change to it or a child. A document with a grid takes the rectangle hit test, and every question about a
 container's children reads its `display` once (`FlexRow.ArrangementOf`), so a document without one costs what it did.

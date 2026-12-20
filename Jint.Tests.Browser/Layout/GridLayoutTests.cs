@@ -308,6 +308,10 @@ public sealed class GridLayoutTests
         """<i id="u" style="grid-area: 1 / 3">u</i><i id="v" style="grid-row: 2; grid-area: 1 / 2">v</i><i id="w" style="grid-column: 1">w</i>""",
         "u:320,300 v:110,200 w:0,100 / u v w",
         TestName = "{m}(a later grid-area overrides a grid-row in one block)")]
+    [TestCase(".a { grid-row-start: 2 } .a.reset { grid-row: unset }",
+        """<i id="x" class="a reset">x</i><i id="y">y</i>""",
+        "x:0,100 y:110,200 / x y",
+        TestName = "{m}(a CSS-wide keyword wins like any other declaration)")]
     public async Task PlacementPropertiesCompeteInCascadeOrder(string rules, string items, string expected)
     {
         await using var browser = new global::Jint.Browser.Browser(new BrowserOptions { Viewport = Desktop });

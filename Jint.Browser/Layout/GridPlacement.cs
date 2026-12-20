@@ -356,9 +356,10 @@ internal sealed class GridPlacement
             Edge(style, Authored(style, "grid-column-start"), column, 0, area, 1),
             Edge(style, Authored(style, "grid-column-end"), column, 1, area, 3));
 
+        // Any declaration that won on the item competes: initial, unset, inherit and a var() invalid at computed-value
+        // time too, whose text ("" when initial) is auto, so a more specific reset beats a less specific line.
         static NativeCssProperty? Authored(NativeCssComputedStyle style, string name)
-            => style.GetNormalizedProperty(name) is { Disposition: NativeCssDisposition.Cascaded, Source: not null } property
-                && !string.IsNullOrWhiteSpace(property.Text) ? property : null;
+            => style.GetNormalizedProperty(name) is { Source: not null } property ? property : null;
 
         // One line: the longhand, or its part of the shorthand or of grid-area, whichever declaration wins.
         static GridLine Edge(NativeCssComputedStyle style, NativeCssProperty? longhand,
