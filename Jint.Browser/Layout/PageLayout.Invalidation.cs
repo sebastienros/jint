@@ -17,6 +17,7 @@ internal sealed partial class PageLayout
     private PageMediaEnvironment? _cachedMedia;
     private ulong _cachedNativeStamp;
     private ulong _cachedControlRevision;
+    private ulong _cachedPopoverRevision;
     private string? _cachedUrl;
     private Element? _cachedFocus;
     private bool _cachedFocusIndicated;
@@ -149,6 +150,8 @@ internal sealed partial class PageLayout
         var changed = InteractionChanges(events);
         var controlChanged = _cachedControlRevision != controlRevision;
         if (controlChanged) changed |= CssInteractionDependencies.ControlState;
+        var popoverRevision = document is null ? 0 : HtmlPopoverState.Revision(document);
+        if (_cachedPopoverRevision != popoverRevision || popoverRevision == ulong.MaxValue) changed |= CssInteractionDependencies.Popover;
         var globalChange = documentChange || controlChanged || (changed & interactions) != 0;
         if (globalChange || _cachedNativeStamp != document?.MutationStamp)
         {
@@ -156,6 +159,7 @@ internal sealed partial class PageLayout
             if (documentChange || moved != 0 || !ReferenceEquals(_observedDocument, document) || _observedStamp != document?.MutationStamp)
                 ResetMeasurements(stylesChanged ? "stylesheet"
                     : (moved & CssInteractionDependencies.ControlState) != 0 || controlRevision == ulong.MaxValue ? "control-state"
+                    : (moved & CssInteractionDependencies.Popover) != 0 ? "popover"
                     : (moved & CssInteractionDependencies.Focus) != 0 ? "focus"
                     : (moved & CssInteractionDependencies.Active) != 0 ? "press"
                     : (moved & CssInteractionDependencies.Hover) != 0 ? "hover"
@@ -167,6 +171,7 @@ internal sealed partial class PageLayout
             _cachedDocument = document;
             _cachedNativeStamp = document?.MutationStamp ?? 0;
             _cachedControlRevision = controlRevision;
+            _cachedPopoverRevision = popoverRevision;
             _cachedResources = document is null ? default : NativeCssStyleSheets.Stamp(document);
             _cachedMedia = _runtime.Media;
             _cachedUrl = url;
@@ -237,7 +242,8 @@ internal sealed partial class PageLayout
         Element? press,
         Element? focus,
         bool focusIndicated,
-        CssInteractionDependencies measurementInteractions)
+        CssInteractionDependencies measurementInteractions,
+        ulong popoverRevision)
     {
         internal readonly bool Valid = valid;
         internal readonly Document? Document = document;
@@ -252,6 +258,7 @@ internal sealed partial class PageLayout
         internal readonly Element? Focus = focus;
         internal readonly bool FocusIndicated = focusIndicated;
         internal readonly CssInteractionDependencies MeasurementInteractions = measurementInteractions;
+        internal readonly ulong PopoverRevision = popoverRevision;
     }
 
     /// <summary>
@@ -288,7 +295,8 @@ internal sealed partial class PageLayout
             events.MousePressTarget,
             events.FocusedElement,
             events.FocusIndicated,
-            _cachedMeasurementInteractions);
+            _cachedMeasurementInteractions,
+            HtmlPopoverState.Revision(document));
     }
 
     /// <summary>Whether no mutation, scroll, stylesheet edit or layout-affecting interaction happened since <paramref name="snapshot"/>.</summary>
@@ -318,6 +326,9 @@ internal sealed partial class PageLayout
 
         if ((deps & CssInteractionDependencies.ControlState) != 0
             && Dom.BrowserSelectorSemanticRevision.Read(document) != snapshot.ControlRevision)
+            return false;
+        if ((deps & CssInteractionDependencies.Popover) != 0
+            && (HtmlPopoverState.Revision(document) != snapshot.PopoverRevision || snapshot.PopoverRevision == ulong.MaxValue))
             return false;
 
         var events = BrowserEventRealm.Of(_runtime.Engine);

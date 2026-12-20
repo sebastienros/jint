@@ -73,6 +73,13 @@ internal sealed partial class NativeCssQuery
                     return string.Equals(element.LocalName, Key.Name, StringComparison.OrdinalIgnoreCase);
                 case SelectorSubjectKeyKind.Id:
                     return string.Equals(element.GetAttribute("id"), Key.Name, StringComparison.OrdinalIgnoreCase);
+                case SelectorSubjectKeyKind.Attribute:
+                    for (uint i = 0; i < (uint) element.AttributeCount; i++)
+                    {
+                        if (string.Equals(element.GetAttributeAt(i)!.LocalName, Key.Name, StringComparison.OrdinalIgnoreCase)) return true;
+                    }
+
+                    return false;
                 default:
                     if (element.GetAttribute("class") is not { } classes) return false;
                     foreach (var token in classes.Split([' ', '\t', '\n', '\f', '\r'], StringSplitOptions.RemoveEmptyEntries))
@@ -383,6 +390,11 @@ internal sealed partial class NativeCssQuery
                             case PredicateKind.Hover:
                             case PredicateKind.Target:
                                 break; // Page's independent interaction/URL witnesses invalidate globally.
+                            case PredicateKind.PopoverOpen:
+                                // HtmlPopoverState's revision witnesses every show and hide, the removing steps'
+                                // included (CssInteractionDependencies.Popover), so the UA sheet's :popover-open
+                                // rules add no structural fallback here.
+                                break;
                             case PredicateKind.AnyLink:
                             case PredicateKind.Link:
                             case PredicateKind.Visited:
@@ -483,6 +495,7 @@ internal sealed partial class NativeCssQuery
                                     or PredicateKind.ReadOnly or PredicateKind.ReadWrite
                                     or PredicateKind.PlaceholderShown or PredicateKind.Open or PredicateKind.Closed
                                     => CssInteractionDependencies.ControlState,
+                                PredicateKind.PopoverOpen => CssInteractionDependencies.Popover,
                                 _ => CssInteractionDependencies.None,
                             };
                             if (predicate.Arguments is { } nested) pending.Push(nested);
@@ -521,5 +534,11 @@ internal enum CssInteractionDependencies
     Active = 2,
     Focus = 4,
     ControlState = 8,
-    All = Hover | Active | Focus | ControlState,
+
+    /// <summary>
+    /// <c>:popover-open</c>, witnessed by <c>HtmlPopoverState.Revision</c> rather than the control revision: the UA
+    /// sheet names it in every document, and a control-state change must not retire every page's boxes for it.
+    /// </summary>
+    Popover = 16,
+    All = Hover | Active | Focus | ControlState | Popover,
 }

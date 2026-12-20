@@ -19,9 +19,10 @@ internal sealed partial class NativeCssQuery
 
     /// <summary>
     /// Style rules bucketed by the id, class or type name their selector's subject must carry, as in
-    /// LightPanda's StyleManager. It narrows which rules are tried on an element; the matcher still decides.
-    /// Keys compare case-insensitively, a superset of quirks-mode and HTML type-name matching, so the
-    /// filter can only admit extra rules, never drop one.
+    /// LightPanda's StyleManager, or failing those by an attribute it must carry. It narrows which rules are tried
+    /// on an element; the matcher still decides. Keys compare case-insensitively, a superset of quirks-mode, HTML
+    /// type-name and HTML attribute-name matching, and an attribute key is looked up for every attribute whatever
+    /// its namespace, so the filter can only admit extra rules, never drop one.
     /// </summary>
     private sealed class RuleIndex
     {
@@ -30,6 +31,8 @@ internal sealed partial class NativeCssQuery
         // Keyed by an ASCII-case-folded hash so a class token is looked up as a span, without a substring.
         private readonly Dictionary<int, ClassBucket> _classes = new();
         private readonly Dictionary<string, List<int>> _types = new(StringComparer.OrdinalIgnoreCase);
+        // The UA sheet's [hidden], [dir] and [popover] rules, which would otherwise be tried on every element.
+        private readonly Dictionary<string, List<int>> _attributes = new(StringComparer.OrdinalIgnoreCase);
 
         // Per rule: the hashes of the keys each branch needs among the subject's ancestors (null: none can rule it
         // out), and whether its subjects are all, or none, pseudo-elements.
@@ -90,7 +93,12 @@ internal sealed partial class NativeCssQuery
                     if (key.Kind == SelectorSubjectKeyKind.Class) bucket = ClassBucketFor(key.Name);
                     else
                     {
-                        var buckets = key.Kind == SelectorSubjectKeyKind.Id ? _ids : _types;
+                        var buckets = key.Kind switch
+                        {
+                            SelectorSubjectKeyKind.Id => _ids,
+                            SelectorSubjectKeyKind.Attribute => _attributes,
+                            _ => _types,
+                        };
                         if (!buckets.TryGetValue(key.Name, out bucket)) buckets.Add(key.Name, bucket = []);
                     }
                     // A selector list may key one rule into the same bucket twice.
@@ -235,11 +243,16 @@ internal sealed partial class NativeCssQuery
             var sorted = true;
             Add(candidates, _universal, seen, generation, ref sorted, work);
             if (_types.Count != 0 && _types.TryGetValue(element.LocalName, out var typed)) Add(candidates, typed, seen, generation, ref sorted, work);
-            if (_ids.Count != 0 || _classes.Count != 0)
+            if (_ids.Count != 0 || _classes.Count != 0 || _attributes.Count != 0)
                 for (uint i = 0; i < (uint) element.AttributeCount; i++)
                 {
                     work.Charge(1);
                     var attribute = element.GetAttributeAt(i)!;
+                    // Selectors 4 §6: the matcher compares an attribute's local name with the selector's, ASCII
+                    // case-insensitively on an HTML element in an HTML document and exactly elsewhere, in whatever
+                    // namespace the selector allows; a case-insensitive lookup of every attribute admits all of those.
+                    if (_attributes.Count != 0 && _attributes.TryGetValue(attribute.LocalName, out var attributed))
+                        Add(candidates, attributed, seen, generation, ref sorted, work);
                     if (attribute.NamespaceUri is not null) continue;
                     if (attribute.LocalName == "id")
                     {

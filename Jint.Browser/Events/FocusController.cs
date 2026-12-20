@@ -764,7 +764,7 @@ internal static class FocusController
 
     // The flat tree's parent: a shadow root's host, a shadow host's child's assigned slot (null when no
     // slot takes it), and otherwise the tree parent.
-    private static Node? FlatParent(Node node)
+    internal static Node? FlatParent(Node node)
     {
         if (node is ShadowRoot root)
         {

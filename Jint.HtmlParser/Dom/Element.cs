@@ -83,6 +83,7 @@ public sealed class Element : Node
     internal HtmlSelectState? ExistingSelectState => ExistingRare?.HtmlState?.ExistingSelect;
     internal HtmlInputCheckedState? ExistingCheckedState => ExistingRare?.HtmlState?.ExistingCheckedState;
     internal bool HasHtmlState => ExistingRare?.HtmlState is not null;
+    internal HtmlElementState? ExistingHtmlState => ExistingRare?.HtmlState;
     internal HtmlTextAreaState? ExistingTextAreaState => ExistingRare?.HtmlState?.ExistingTextArea;
     internal HtmlInputValueState? ExistingInputValueState => ExistingRare?.HtmlState?.ExistingInputValue;
     internal ShadowRoot? AttachedShadowRoot => ExistingRare?.AttachedShadowRoot;

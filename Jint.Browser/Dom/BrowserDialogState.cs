@@ -13,7 +13,7 @@ internal sealed class BrowserDialogState
     private static readonly ConditionalWeakTable<Element, BrowserDialogState> States = new();
     private readonly Element _element;
     private WeakReference<Element>? _previousFocus;
-    private PendingToggle? _toggle;
+    private readonly ToggleTaskTracker _toggle = new();
 
     private BrowserDialogState(Element element) => _element = element;
 
@@ -53,7 +53,7 @@ internal sealed class BrowserDialogState
         // uses the existing Events focus update algorithm and does not allocate a second store.
         var control = FindFocusDelegate(realm, work);
         work.Check();
-        ScheduleToggle(realm, "closed", "open");
+        _toggle.Queue(realm, _element, "closed", "open");
         _element.SetAttributeNS(null, "open", "");
         var focused = BrowserEventRealm.Of(realm.Engine).FocusedElement;
         _previousFocus = focused is null ? null : new WeakReference<Element>(focused);
@@ -81,7 +81,7 @@ internal sealed class BrowserDialogState
         var focused = BrowserEventRealm.Of(realm.Engine).FocusedElement;
         var restore = focused is not null && IsWithin(work, focused, _element);
         work.Check();
-        ScheduleToggle(realm, "open", "closed");
+        _toggle.Queue(realm, _element, "open", "closed");
         _element.RemoveAttributeNS(null, "open");
         if (result is not null) ReturnValue = result;
         var previous = _previousFocus;
@@ -121,23 +121,6 @@ internal sealed class BrowserDialogState
     private bool FireToggle(DomRealm realm, string type, string oldState, string newState, bool cancelable)
         => realm.WrapNode(_element).DispatchEvent(Events.JsToggleEvent.CreateTrusted(realm, type, oldState, newState, cancelable));
 
-    private void ScheduleToggle(DomRealm realm, string oldState, string newState)
-    {
-        // Preserve the earliest old state while updating the eventual new state.
-        if (_toggle is { } previous) oldState = previous.OldState;
-        var pending = new PendingToggle(oldState, newState);
-        _toggle = pending;
-        var wrapper = realm.WrapNode(_element);
-        realm.Engine.Tasks.Post(() =>
-        {
-            // Supersede the previous queued task so the final toggle takes its actual
-            // position after tasks queued between this element's transitions.
-            if (!ReferenceEquals(_toggle, pending)) return;
-            _toggle = null;
-            wrapper.DispatchEvent(Events.JsToggleEvent.CreateTrusted(wrapper.DomRealm, "toggle", pending.OldState, pending.NewState, cancelable: false));
-        });
-    }
-
     private static IEnumerable<Element> Descendants(Element root, DomReadWork work)
     {
         Node? node = root.FirstChild;
@@ -158,11 +141,5 @@ internal sealed class BrowserDialogState
                 if (ReferenceEquals(node, root)) { node = null; break; }
             }
         }
-    }
-
-    private sealed class PendingToggle(string oldState, string newState)
-    {
-        internal readonly string OldState = oldState;
-        internal readonly string NewState = newState;
     }
 }

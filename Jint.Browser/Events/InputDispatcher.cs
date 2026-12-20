@@ -176,6 +176,9 @@ internal static partial class InputDispatcher
 
             case MouseInputKind.Pressed:
                 Pointer(target, "pointerdown", options, cancelable: true, hitBox);
+                // https://html.spec.whatwg.org/multipage/popover.html#light-dismiss-open-popovers — a trusted
+                // pointerdown remembers which auto popover the press was in, or that it was in none.
+                BrowserPopovers.LightDismiss(dom, hit, pointerDown: true);
 
                 if (Mouse(target, "mousedown", options, cancelable: true, runtime.Layout.IsBoxSnapshotCurrent(boxSnapshot) ? hitBox : null))
                 {
@@ -247,6 +250,13 @@ internal static partial class InputDispatcher
         Element? expectedClickTarget)
     {
         Pointer(target, "pointerup", options, cancelable: true, hitBox);
+        // A release in the same popover as its press — or outside all of them, for both — hides every auto
+        // popover above that one before mouseup, as a browser's light dismiss does. The hide runs in a layout
+        // mutation scope, which advances PageLayout.Version, and advances HtmlPopoverState.Revision, which the box
+        // snapshot checks through the Popover dependency bit; either leaves the snapshot below no longer current,
+        // so mouseup and click measure afresh. (The semantic revision it also advances is checked only for a
+        // document whose layout depends on control state.)
+        BrowserPopovers.LightDismiss(dom, hit, pointerDown: false);
         Mouse(target, "mouseup", options, cancelable: true, runtime.Layout.IsBoxSnapshotCurrent(boxSnapshot) ? hitBox : null);
 
         var clicked = dom.WrapNode(CommonAncestor(events.MousePressTarget, hit) ?? hit);
@@ -735,6 +745,12 @@ internal static partial class InputDispatcher
 
         switch (options.Key)
         {
+            // https://html.spec.whatwg.org/multipage/interaction.html#close-requests — on a platform where Escape
+            // is the close request, the keydown nothing cancelled processes the close watchers, which here are the
+            // auto popovers: the topmost hides. With none showing the key keeps its ordinary default action.
+            case "Escape" when BrowserPopovers.CloseRequest(dom, focused.OwnerDocument ?? document):
+                return;
+
             case "Tab":
                 MoveFocus(dom, document, focused, backwards: (options.Modifiers & EventModifiers.Shift) != EventModifiers.None);
                 return;

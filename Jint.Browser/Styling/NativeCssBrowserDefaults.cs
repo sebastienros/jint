@@ -4,8 +4,8 @@ using Jint.HtmlParser.Css.Values;
 
 namespace Jint.Browser.Styling;
 
-// HTML Rendering §15.3.1: the supported display rules from the HTML user-agent sheet, and §15.3.5's
-// bidirectional text rules.
+// HTML Rendering §15.3.1: the supported display rules from the HTML user-agent sheet, §15.3.3's popover rules
+// (https://html.spec.whatwg.org/multipage/rendering.html#flow-content-3), and §15.3.5's bidirectional text rules.
 // https://html.spec.whatwg.org/multipage/rendering.html#the-css-user-agent-style-sheet-and-presentational-hints
 internal static class NativeCssBrowserDefaults
 {
@@ -28,6 +28,10 @@ internal static class NativeCssBrowserDefaults
         td, th { display: table-cell; }
         button, input, select, textarea { display: inline-block; }
         input[type="hidden" i], dialog:not([open]), [hidden]:not([hidden="until-found" i]) { display: none; }
+        [popover]:not(:popover-open):not(dialog[open]) { display: none; }
+        dialog:popover-open { display: block; }
+        [popover] { position: fixed; inset: 0; width: fit-content; height: fit-content; margin: auto; border: solid;
+            padding: 0.25em; overflow: auto; }
         ruby { display: ruby; }
         rt { display: ruby-text; }
         rp { display: none; }

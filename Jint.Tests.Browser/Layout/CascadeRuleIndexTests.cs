@@ -1,3 +1,11 @@
+using Jint.Browser.Dom;
+using Jint.Browser.Dom.Views;
+using Jint.Browser.Styling;
+using Jint.HtmlParser;
+using Jint.HtmlParser.Css.Media;
+using Jint.HtmlParser.Css.Model;
+using Jint.HtmlParser.Css.Values;
+
 namespace Jint.Tests.Browser.Layout;
 
 /// <summary>
@@ -70,6 +78,64 @@ public class CascadeRuleIndexTests
             "<!doctype html><style>.z{display:none}</style><p class='x\ty\n z\f' data-t=w></p><p class='zz' data-t=n></p>",
             Hidden);
         result.Should().Be("w:none n:block");
+    }
+
+    // Selectors 4 §6: an attribute selector compares the attribute's local name ASCII case-insensitively on an HTML
+    // element in an HTML document and exactly elsewhere, in any namespace the selector allows. Keyed by that name,
+    // every rule below must still reach the elements it matched before, and only those.
+    [Test]
+    public async Task AttributeKeyedRulesMatchInEveryCaseTheMatcherAccepts()
+    {
+        var result = await ComputedAsync(
+            "<!doctype html><style>[DATA-X]{display:none} [data-y='On' i]{display:none} :is([data-a], [data-b]){display:none}"
+            + " [dir=rtl] .in{display:none} *[title]{display:none} [viewBox]{display:none} [*|href]{display:none}</style>"
+            + "<p data-x data-t=x></p><p data-y=ON data-t=y></p><p data-y=off data-t=y2></p><p data-b data-t=ab></p>"
+            + "<div dir=RTL><span class=in data-t=anc></span></div><div><span class=in data-t=anc2></span></div>"
+            + "<p title=t data-t=title></p><p hidden data-t=hidden></p><p hidden=until-found data-t=found></p><p data-t=plain></p>"
+            + "<svg viewBox='0 0 1 1' data-t=svg></svg><svg><a xlink:href='#x' data-t=xlink></a></svg>",
+            Hidden + " + ' ' + getComputedStyle(document.querySelector('[dir]')).direction");
+        result.Should().Be("x:none y:none y2:block ab:none anc:none anc2:inline title:none hidden:none found:block plain:block"
+            + " svg:none xlink:none rtl");
+    }
+
+    // The UA sheet's [popover], [hidden] and [dir] rules and an author attribute rule are tried on the elements that
+    // carry the attribute, in whatever case the matcher accepts, and on no other: an element without it pays them
+    // no candidate, no match attempt and no allocation.
+    [Test]
+    public void AttributeKeyedRulesAreCandidatesOnlyForElementsCarryingTheAttribute()
+    {
+        using var fixture = DomTestFixture.Create(
+            "<!doctype html><style>[DATA-FLAG]{display:none} [viewBox]{display:none} [*|href]{display:none}</style>"
+            + "<main><div></div><p title=t></p><span data-flag></span><div popover></div><div POPOVER=manual></div>"
+            + "<svg viewBox='0 0 1 1'><g viewBox='0 0 1 1'></g><a xlink:href='#x'></a></svg><ul><li>a</li><li>b</li></ul></main>");
+        var document = fixture.Document;
+        var work = new CssValueWork(default);
+        var userAgent = NativeCssParsing.ApplicableRules(NativeCssBrowserDefaults.Sheet(document, work).Sheet, new CssMediaEnvironment(), work)
+            .OfType<CssStyleRule>().ToArray();
+        var author = NativeCssParsing.ApplicableRules(NativeCssStyleSheets.Get(document, work).Single().Sheet, new CssMediaEnvironment(), work)
+            .OfType<CssStyleRule>().ToArray();
+        var popoverRules = userAgent.Where(rule => rule.SelectorText.StartsWith("[popover]", StringComparison.Ordinal)).ToArray();
+        popoverRules.Should().HaveCount(2);
+        var hiddenRule = userAgent.Single(rule => rule.SelectorText.Contains("[hidden]", StringComparison.Ordinal));
+        var dirRules = userAgent.Where(rule => rule.SelectorText.StartsWith("[dir=", StringComparison.Ordinal)).ToArray();
+        dirRules.Should().HaveCount(2);
+
+        var diagnostics = new NativeCssQueryDiagnostics(captureDetails: true);
+        var traversal = CssCascade.Traversal.For(document, CssCascade.StyleScope.Visibility, diagnostics)!;
+        var elements = DomSelectors.QuerySelectorAll(NativeCssStyleSheets.RealmOf(document)!, document, "*");
+        foreach (var element in elements) traversal.Of(element).GetPropertyValue("display");
+        var record = diagnostics.Queries.Single();
+
+        (long Attempts, long Matches) Tried(CssStyleRule rule) =>
+            record.Rules!.TryGetValue(rule, out var tried) ? (tried.Attempts, tried.Matches) : (0, 0);
+
+        foreach (var rule in popoverRules) Tried(rule).Should().Be((2, 2), rule.SelectorText + " is tried on the two popovers alone");
+        Tried(hiddenRule).Should().Be((0, 0));
+        foreach (var rule in dirRules) Tried(rule).Should().Be((0, 0));
+        Tried(author[0]).Should().Be((1, 1), "[DATA-FLAG] reaches data-flag on an HTML element, and nothing else");
+        Tried(author[1]).Should().Be((2, 2), "[viewBox] reaches the camel-cased SVG attribute it matches exactly");
+        Tried(author[2]).Should().Be((1, 1), "[*|href] reaches xlink:href by its local name");
+        record.Elements!.Should().ContainKey(elements[0]);
     }
 
     [Test]

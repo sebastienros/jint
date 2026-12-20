@@ -48,7 +48,7 @@ internal sealed class CompiledSelector
         OnlyOfType, AnyLink, Link, Visited, Checked, Unchecked, Indeterminate,
         Default, Enabled, Disabled, Required, Optional, Valid, Invalid, InRange,
         OutOfRange, ReadOnly, ReadWrite, PlaceholderShown, Open, Closed, Hover,
-        Active, Focus, FocusWithin, FocusVisible, Target, Autofill
+        Active, Focus, FocusWithin, FocusVisible, Target, Autofill, PopoverOpen
     }
 
     internal sealed class Complex
