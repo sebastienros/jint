@@ -59,7 +59,9 @@ measurements; membership and changed subtrees do not. Text-control state is expl
 not an attribute mutation, and semantic selector dependencies retain their global fallback.
 Only rendered flags, exact row counts and child snapshots are retained. A wrapping flex row's row count depends on
 its width, which a change outside its subtree can move, so it lasts only until the next invalidation of any kind:
-that drops it and its ancestors' counts first (`SizeMeasurements.NoteWidthDependent`). Cascade/work/token ownership,
+that drops it and its ancestors' counts first (`SizeMeasurements.NoteWidthDependent`). The dropped count is kept with
+the width its lines followed from, and the next count takes it back only while that width is unchanged; an
+invalidation of the row's subtree or of an ancestor discards it. Cascade/work/token ownership,
 widths, stretched heights, complete sizes and placement are always fresh after a write. See
 [`Layout/box-model.md`](https://github.com/sebastienros/jint/blob/main/Jint.Browser/Layout/box-model.md) for the dependency boundaries.
 

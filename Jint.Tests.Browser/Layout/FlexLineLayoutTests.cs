@@ -234,6 +234,52 @@ public sealed class FlexLineLayoutTests
             #extra { flex: 0 0 200px } #extra.narrow { flex-basis: 100px }
             """, "<div id='extra'>extra</div>", change, height);
 
+    /// <summary>
+    /// A wrapping row in a block keeps the count an invalidation elsewhere dropped while its parent's content width,
+    /// which its lines follow from, has not moved — an unrelated class toggle takes it back without recounting the
+    /// row's lines — and recounts it when that width moves, here because the block's flex sibling grew.
+    /// </summary>
+    [TestCase("document.getElementById('after').classList.add('pressed')", 48, true)]
+    [TestCase("document.getElementById('side').style.flexBasis = '300px'", 80, false)]
+    public async Task ARetainedWrappingRowIsCheckedAgainstTheWidthItsLinesFollow(string change, double height, bool takenBack)
+    {
+        await using var browser = new global::Jint.Browser.Browser(new BrowserOptions { Viewport = new(400, 300) });
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("""
+            <style>
+              body { margin: 0 } button { border: 0; padding: 0; margin: 0; width: 16px }
+              #outer { display: flex; width: 400px } #side { flex: 0 0 100px } #col { flex: 1 1 0% }
+              #wrap { display: flex; flex-wrap: wrap; gap: 8px } .grp { display: flex }
+            </style>
+            <div id="outer">
+              <div id="side">side</div>
+              <div id="col">
+                <div id="wrap">
+                  <div class="grp" id="g1"><button id="a1">a</button><button id="b1">b</button></div>
+                  <div class="grp" id="g2"><button id="a2">a</button><button id="b2">b</button></div>
+                  <div class="grp" id="g3"><button id="a3">a</button><button id="b3">b</button></div>
+                </div>
+              </div>
+            </div>
+            <button id="after">after</button>
+            """);
+        // Host code on the loop is an unknown writer and resets measurements, so diagnostics go on before the first read.
+        await page.RunOnLoopAsync(engine => PageRuntime.Find(engine)!.Layout.Diagnostics = new());
+        await page.EvaluateAsync("document.getElementById('after').getBoundingClientRect()");
+        await page.EvaluateAsync(change);
+        (await page.EvaluateAsync<double>("document.getElementById('after').getBoundingClientRect().top")).Should().Be(height + 64);
+        var (hits, report) = await page.RunOnLoopAsync(engine =>
+        {
+            var diagnostics = PageRuntime.Find(engine)!.Layout.Diagnostics!;
+            return (diagnostics.WidthCheckedRowHits, $"retained queries {diagnostics.RetainedQueries}, retained rows {diagnostics.RetainedRowHits}, discarded "
+                + string.Join(",", diagnostics.MeasurementDiscardReasons.Select(reason => reason.Key + "=" + reason.Value)));
+        });
+        (hits > 0).Should().Be(takenBack, report);
+        (await page.EvaluateAsync<double>("document.getElementById('wrap').getBoundingClientRect().height")).Should().Be(height);
+        await PointHitTestTests.Compare(page);
+        page.Errors.Should().BeEmpty();
+    }
+
     private static async Task AssertRetainedHeightAsync(string siblingStyle, string extraSibling, string change, double height)
     {
         await using var browser = new global::Jint.Browser.Browser(new BrowserOptions { Viewport = new(400, 300) });

@@ -1578,10 +1578,11 @@ internal sealed class FlatLayout
         /// <summary>
         /// The rows a wrapping row's content takes: its lines', one under the other, and no fewer than any child's,
         /// an absolutely positioned one included. Where its lines break depends on its width, which a change outside its
-        /// subtree can move, so a count that took more than one item is noted as such (<see cref="SizeMeasurements.NoteWidthDependent"/>).
+        /// subtree can move, so <paramref name="widthDependent"/> says when the count took more than one item.
         /// </summary>
-        private int WrappedRows(Element element)
+        private int WrappedRows(Element element, out bool widthDependent)
         {
+            widthDependent = false;
             var rows = 0;
             var items = 0;
             foreach (var child in Children(element))
@@ -1600,7 +1601,7 @@ internal sealed class FlatLayout
                 return rows;
             }
 
-            Measurements.NoteWidthDependent(element);
+            widthDependent = true;
             var lines = LinesOf(element);
             if (lines.Count > 1)
             {
@@ -1615,6 +1616,19 @@ internal sealed class FlatLayout
 
             return rows;
         }
+
+        /// <summary>
+        /// The width a wrapping row's lines follow from, for a retained count to be checked against
+        /// (<see cref="SizeMeasurements.TryTakeWidthChecked"/>). A row in a block or a column is as wide as its own style
+        /// makes it in its parent's content box, and its style has not changed while its count is kept, so that width
+        /// is its parent's, which every row in the same parent shares and which needs none of their styles. A row whose
+        /// width also depends on its siblings — a flex or grid item — answers its own content width.
+        /// </summary>
+        private double WidthBasis(Element element)
+            => element.ParentNode is Element parent && !ReferenceEquals(element, document?.DocumentElement)
+                && FlexRow.ArrangementOf(parent, cascade) is FlexRow.Arrangement.Flow or FlexRow.Arrangement.Column
+                    ? ContentWidth(parent)
+                    : ContentWidth(element);
 
         // The height of an item a flex row stretches: its line's when the row has several, else the row's below its own row.
         private double StretchedInRow(Element element, Element parent, FlexRow.Arrangement arrangement)
@@ -1778,7 +1792,7 @@ internal sealed class FlatLayout
 
             if (arrangement == FlexRow.Arrangement.Wrap)
             {
-                return WrappedRows(element) + 1;
+                return WrappedRows(element, out _) + 1;
             }
 
             var rows = 0;
@@ -1915,6 +1929,17 @@ internal sealed class FlatLayout
                             continue;
                         }
 
+                        // A wrapping row whose count an invalidation outside its subtree dropped keeps it while the
+                        // width its lines follow from has not moved: its items and its own style have not.
+                        if (Measurements.TryTakeWidthChecked(element, out var checkedRows, out var checkedWidth)
+                            && WidthBasis(element) == checkedWidth)
+                        {
+                            _rows.Add(element, checkedRows);
+                            Measurements.NoteWidthDependent(element, checkedWidth);
+                            diagnostics?.WidthCheckedRowUsed();
+                            continue;
+                        }
+
                         pending.Add((element, true));
                         foreach (var child in Children(element))
                         {
@@ -1925,6 +1950,7 @@ internal sealed class FlatLayout
                     else
                     {
                         var rows = 0;
+                        var widthDependent = false;
                         var arrangement = FlexRow.ArrangementOf(element, cascade);
                         if (arrangement == FlexRow.Arrangement.Grid && GridOf(element) is { } grid)
                         {
@@ -1932,7 +1958,7 @@ internal sealed class FlatLayout
                         }
                         else if (arrangement == FlexRow.Arrangement.Wrap)
                         {
-                            rows = WrappedRows(element);
+                            rows = WrappedRows(element, out widthDependent);
                         }
                         else
                         {
@@ -1945,6 +1971,10 @@ internal sealed class FlatLayout
                         }
 
                         _rows.Add(element, Math.Max(rows + 1, DefiniteRows(element)));
+                        if (widthDependent)
+                        {
+                            Measurements.NoteWidthDependent(element, WidthBasis(element));
+                        }
                     }
                 }
             }
