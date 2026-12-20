@@ -70,22 +70,29 @@ public sealed class CssStyleSheetEffectiveOwnerNodeTests
         Assert.Throws<OperationCanceledException>(() => sheet.EffectiveOwnerNode(new CssValueWork(new CancellationToken(true))));
     }
 
-    // The walk charges a sheet before it reads the sheet's attachment, so whatever the checkpoint that charge
-    // reaches does to the sheet is what the walk reads. With 4095 units already charged, the charge reaches the
-    // 4096-unit polling boundary: the second checkpoint, after the one on entry, gives the sheet an owner node.
-    [Test]
-    public void ChargesASheetBeforeReadingItsAttachment()
+    // The walk charges each sheet before it reads the sheet's attachment, so whatever the checkpoint that charge
+    // reaches does to the sheet is what the walk reads. Rows: an ownerless chain of n sheets asked about at its far
+    // end, whose root (the one sheet of a chain that may be given an owner node) is the n-th sheet charged: the
+    // first sheet itself; a later one, kept in the walk's 16-slot buffer; one past the switch to the set. With
+    // 4096 - n units already charged, the root's charge reaches the 4096-unit polling boundary, and the second
+    // checkpoint, after the one on entry, gives the root an owner node.
+    [TestCase(1)]
+    [TestCase(2)]
+    [TestCase(16)]
+    [TestCase(17)]
+    [TestCase(40)]
+    public void ChargesASheetBeforeReadingItsAttachment(int sheets)
     {
-        var sheet = CssStyleSheet.Parse("a {}");
+        var first = Chain(sheets, null, out var root);
         var owner = Document.CreateHtml().CreateElement("style");
         var checkpoints = 0;
         var work = new CssValueWork(default, () =>
         {
-            if (++checkpoints == 2) sheet.SetAttachment(new CssStyleSheetAttachment { OwnerNode = owner });
+            if (++checkpoints == 2) root.SetAttachment(new CssStyleSheetAttachment { OwnerNode = owner });
         });
-        work.Charge(4095);
+        work.Charge(4096 - sheets);
         checkpoints.Should().Be(0);
-        sheet.EffectiveOwnerNode(work).Should().BeSameAs(owner);
+        first.EffectiveOwnerNode(work).Should().BeSameAs(owner);
         checkpoints.Should().Be(3);
     }
 
