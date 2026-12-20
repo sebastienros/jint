@@ -251,8 +251,11 @@ internal static partial class InputDispatcher
     {
         Pointer(target, "pointerup", options, cancelable: true, hitBox);
         // A release in the same popover as its press — or outside all of them, for both — hides every auto
-        // popover above that one before mouseup, as a browser's light dismiss does. A hide advances the semantic
-        // revision, so the box snapshot below is no longer current and mouseup measures afresh.
+        // popover above that one before mouseup, as a browser's light dismiss does. The hide runs in a layout
+        // mutation scope, which advances PageLayout.Version, and advances HtmlPopoverState.Revision, which the box
+        // snapshot checks through the Popover dependency bit; either leaves the snapshot below no longer current,
+        // so mouseup and click measure afresh. (The semantic revision it also advances is checked only for a
+        // document whose layout depends on control state.)
         BrowserPopovers.LightDismiss(dom, hit, pointerDown: false);
         Mouse(target, "mouseup", options, cancelable: true, runtime.Layout.IsBoxSnapshotCurrent(boxSnapshot) ? hitBox : null);
 

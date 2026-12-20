@@ -273,6 +273,38 @@ public sealed class PopoverTests
     }
 
     [Test]
+    public async Task AReleaseThatLightDismissesAPopoverAboveTheTargetMeasuresMouseupAndClickAfterTheHide()
+    {
+        // The open popover's rows come before the target's, so the release that light-dismisses it moves the
+        // target up: pointerdown and pointerup are measured against the box before the hide, mouseup and click
+        // against the box after it, as a browser measures each event against the target as it is then.
+        await using var browser = new Browser();
+        var page = await Open(browser, """
+            <div id=menu popover><p>One</p><p>Two</p><p>Three</p><p>Four</p></div>
+            <div id=target>Target</div>
+            <script>
+              window.seen = {};
+              for (const type of ['pointerdown', 'pointerup', 'mouseup', 'click'])
+                target.addEventListener(type, e => seen[type] = { offsetY: e.offsetY, clientY: e.clientY });
+            </script>
+            """);
+        await page.EvaluateAsync("menu.showPopover();");
+        var before = await page.EvaluateAsync<double>("target.getBoundingClientRect().top");
+
+        (await page.ClickAsync("#target")).Should().BeTrue();
+        (await page.EvaluateAsync<bool>("menu.matches(':popover-open')")).Should().BeFalse();
+        var after = await page.EvaluateAsync<double>("target.getBoundingClientRect().top");
+        after.Should().BeLessThan(before, "hiding the popover above the target takes its rows away");
+
+        var clientY = await page.EvaluateAsync<double>("seen.mouseup.clientY");
+        (await page.EvaluateAsync<double>("seen.pointerdown.offsetY")).Should().Be(clientY - before);
+        (await page.EvaluateAsync<double>("seen.pointerup.offsetY")).Should().Be(clientY - before);
+        (await page.EvaluateAsync<double>("seen.mouseup.offsetY")).Should().Be(clientY - after);
+        (await page.EvaluateAsync<double>("seen.click.offsetY")).Should().Be(clientY - after);
+        page.Errors.Should().BeEmpty();
+    }
+
+    [Test]
     public async Task TargetActionsShowHideAndToggle()
     {
         await using var browser = new Browser();
