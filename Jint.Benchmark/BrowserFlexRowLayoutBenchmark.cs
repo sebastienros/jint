@@ -5,24 +5,25 @@ namespace Jint.Benchmark;
 
 /// <summary>
 /// Flex-row geometry on a Bootstrap-shaped page: 50 wrapping <c>.row</c>s of three or four <c>.col-md-*</c> cards and a
-/// wrapping toolbar of nested rows at the top. A wrapping row's row count depends on its width, so any invalidation
-/// drops the counts of every wrapping row and its ancestors, and the next read recounts them through their lines
-/// (<c>Layout/box-model.md</c>, "A wrapping flex row is collected into lines"). These rows measure that, and the
-/// retained-query read beside it. A wrapping row's count is dropped only by a change that reaches one of its couplings
-/// (<c>FlatLayout.SizeQuery.WidthCouplings</c>): in a block <c>.container</c> a row has none, and inside a
-/// <c>display: flex</c> app shell every row is coupled to the shell's items, so a class on the sidebar itself drops all
-/// fifty while one on an element inside the sidebar, which is a block, drops none.
+/// wrapping toolbar of nested rows at the top. A wrapping row's row count depends on its width, which a change outside
+/// the row can move only through one of its couplings (<c>FlatLayout.SizeQuery.WidthCouplings</c>; <c>Layout/box-model.md</c>,
+/// "A wrapping flex row is collected into lines"): in a block <c>.container</c> a row has none, and inside a
+/// <c>display: flex</c> app shell every row is coupled to the shell's items. These rows measure the re-layout after a
+/// change that reaches no coupling, after one that reaches all fifty through a shell item's own style — which drops
+/// nothing: the next query checks that one item's size once (<c>SizeQuery.VerifyPendingCouplings</c>) and keeps the
+/// counts when it has not moved — and the retained-query read beside them.
 /// </summary>
 /// <remarks>
 /// <para>
 /// Each row owns a page, warmed once with its own script and nothing else; engine construction and parsing are
 /// excluded. Every row loops 100 passes inside one <c>Page.EvaluateAsync</c> and sums a value each pass depends on, so
 /// the mailbox round trip is amortised (<c>Jint.Benchmark/AGENTS.md</c>). <c>RepeatedRectangles</c> is a cheap read
-/// of retained boxes and needs the loop to rise above the round trip; <c>ToggleAndMeasure</c> recounts the page's
-/// rows on every pass and is looped the same so the two read the same number of rectangles; <c>ToggleAndMeasureInShell</c>
-/// is that loop on the same rows inside a flex shell, toggling a class on an element inside its sidebar, which reaches
-/// no coupling, and <c>ToggleSidebarAndMeasure</c> toggles one on the sidebar itself, a shell item, which drops all fifty
-/// counts for the next read to take back.
+/// of retained boxes and needs the loop to rise above the round trip; <c>ToggleAndMeasure</c> re-lays the page out
+/// after an unrelated class toggle on every pass, the rows' counts kept, and is looped the same so the two read the same
+/// number of rectangles; <c>ToggleAndMeasureInShell</c> is that loop on the same rows inside a flex shell, toggling a
+/// class on an element inside its sidebar, which reaches no coupling; and <c>ToggleSidebarAndMeasure</c> toggles one on
+/// the sidebar itself, a shell item, which reaches all fifty rows: each pass checks the sidebar's size once, finds it
+/// unchanged and drops no count, so the row measures that check over <c>ToggleAndMeasureInShell</c>'s work.
 /// <c>ArithmeticControl</c> cannot reach layout, and is the cross-process floor.
 /// </para>
 /// <para>
@@ -69,8 +70,9 @@ public class BrowserFlexRowLayoutBenchmark
           } return sum; })()
         """;
 
-    // A class no layout rule reads, on the sidebar itself: a change to a shell item's own style, which can move every
-    // row's width, so it drops all fifty counts, and the read takes each back once the shell's lines are unchanged.
+    // A class no layout rule reads, on the sidebar itself: a change to a shell item's own style, which could move every
+    // row's width through the shell's lines. It drops no count: the next query recomputes the sidebar's size once,
+    // finds it equal to the size the lines were laid out from, and keeps all fifty.
     private const string SidebarToggles = """
         (() => { const nav = document.getElementById('nav'), end = document.getElementById('end'); let sum = 0;
           for (let i = 0; i < 100; i++) {

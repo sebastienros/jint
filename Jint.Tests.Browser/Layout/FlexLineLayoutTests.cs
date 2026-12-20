@@ -228,6 +228,8 @@ public sealed class FlexLineLayoutTests
     [TestCase("document.getElementById('side').classList.add('gone')", 48)]
     [TestCase("document.getElementById('extra').remove()", 48)]
     [TestCase("document.getElementById('extra').classList.add('narrow')", 48)]
+    // Out of the flow, the sibling is no flex item: its size is unchanged, but it no longer takes any of the line.
+    [TestCase("document.getElementById('side').style.position = 'absolute'", 48)]
     public async Task RetainedRowsFollowAWrappingRowThatUnwraps(string change, double height)
         => await AssertRetainedHeightAsync("""
             #side { flex: 0 0 100px } #side.gone { display: none }
