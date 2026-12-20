@@ -469,9 +469,10 @@ internal sealed class FlatLayout
         private Dictionary<Element, FlexRow.Lines>? _flexLines;
         private Dictionary<Element, (FlexRow.Lines Lines, int Index)>? _flexItems;
 
-        // A row container's max-content and min-content widths as a flex item, with the width its percentages took.
-        private Dictionary<Element, (double Available, double Size)>? _maxContent;
-        private Dictionary<Element, (double Available, double Size)>? _minContent;
+        // A row container's max-content and min-content widths as a flex item, with the width its percentages took, by
+        // the depth they were asked at: a value cut off by the depth limit is an answer for that depth only.
+        private Dictionary<(Element Element, int Depth), (double Available, double Size)>? _maxContent;
+        private Dictionary<(Element Element, int Depth), (double Available, double Size)>? _minContent;
 
         private bool TryRows(Element element, out int rows)
         {
@@ -1301,7 +1302,7 @@ internal sealed class FlatLayout
                 return authored;
             }
 
-            if (depth >= 8)
+            if (depth >= IntrinsicDepth)
             {
                 return RowHeight;
             }
@@ -1334,18 +1335,25 @@ internal sealed class FlatLayout
         /// padding and border, so a toolbar group holds its buttons and the spacer after it starts where it ends. A
         /// wrapping row counts its items on one line, as its max-content width does. Anything else is one row.
         /// </summary>
+        /// <remarks>
+        /// Nested rows are counted <see cref="IntrinsicDepth"/> levels down. The answer is cached per query by element
+        /// and depth, since a row cut off by the limit is sized differently when it is asked about closer to the top.
+        /// The guard allocates nothing: the delegates the nested items need are made on a cache miss only.
+        /// </remarks>
         private double ContentBasis(Element element, double available, int depth)
         {
-            if (depth >= 8 || !FlexRow.IsHorizontal(element, cascade))
+            if (depth >= IntrinsicDepth || !FlexRow.IsHorizontal(element, cascade))
             {
                 return RowHeight;
             }
 
-            if (_maxContent is not null && _maxContent.TryGetValue(element, out var known) && known.Available == available)
-            {
-                return known.Size;
-            }
+            return _maxContent is not null && _maxContent.TryGetValue((element, depth), out var known) && known.Available == available
+                ? known.Size
+                : ContentBasisCore(element, available, depth);
+        }
 
+        private double ContentBasisCore(Element element, double available, int depth)
+        {
             var sum = 0d;
             var items = 0;
             Func<Element, double> nestedBasis = nested => ContentBasis(nested, available, depth + 1);
@@ -1361,7 +1369,7 @@ internal sealed class FlatLayout
             }
 
             var size = Math.Max(RowHeight, sum + IntrinsicGaps(element, items)) + IntrinsicInset(element);
-            (_maxContent ??= new(ReferenceEqualityComparer.Instance))[element] = (available, size);
+            (_maxContent ??= new())[(element, depth)] = (available, size);
             return size;
         }
 
@@ -1371,19 +1379,26 @@ internal sealed class FlatLayout
         /// side with the gaps between them, or, when it wraps, the largest of them; and its own padding and border.
         /// A toolbar group is never shrunk below its buttons. Anything else is one row, without text measurement.
         /// </summary>
+        /// <remarks>
+        /// Every item without a min-width reaches this through its automatic minimum, a leaf included, so the guard
+        /// allocates nothing; the delegates the nested items need are made on a cache miss only. Cached by element and
+        /// depth, as <see cref="ContentBasis"/> is.
+        /// </remarks>
         private double MinContent(Element element, double available, int depth)
         {
-            var arrangement = depth >= 8 ? FlexRow.Arrangement.Flow : FlexRow.ArrangementOf(element, cascade);
+            var arrangement = depth >= IntrinsicDepth ? FlexRow.Arrangement.Flow : FlexRow.ArrangementOf(element, cascade);
             if (arrangement is not (FlexRow.Arrangement.Row or FlexRow.Arrangement.Wrap))
             {
                 return RowHeight;
             }
 
-            if (_minContent is not null && _minContent.TryGetValue(element, out var known) && known.Available == available)
-            {
-                return known.Size;
-            }
+            return _minContent is not null && _minContent.TryGetValue((element, depth), out var known) && known.Available == available
+                ? known.Size
+                : MinContentCore(element, arrangement, available, depth);
+        }
 
+        private double MinContentCore(Element element, FlexRow.Arrangement arrangement, double available, int depth)
+        {
             var total = 0d;
             var items = 0;
             Func<Element, double> nestedBasis = nested => ContentBasis(nested, available, depth + 1);
@@ -1402,9 +1417,12 @@ internal sealed class FlatLayout
 
             var gaps = arrangement == FlexRow.Arrangement.Wrap ? 0 : IntrinsicGaps(element, items);
             var size = Math.Max(RowHeight, total + gaps) + IntrinsicInset(element);
-            (_minContent ??= new(ReferenceEqualityComparer.Instance))[element] = (available, size);
+            (_minContent ??= new())[(element, depth)] = (available, size);
             return size;
         }
+
+        // How many levels of nested rows an intrinsic width counts: deeper ones are one row, and the recursion stays bounded.
+        private const int IntrinsicDepth = 8;
 
         // The gaps between a row's items in its intrinsic widths. A percentage gap is cyclic there and contributes
         // nothing (CSS Box Alignment §8.3), and so does percentage padding (CSS Sizing 3 §5.2.1).
@@ -1434,14 +1452,12 @@ internal sealed class FlatLayout
         /// its inner width: every in-flow item's width and offset. An absolutely positioned child is not an item
         /// (https://drafts.csswg.org/css-flexbox/#abspos-items), so it takes no share of a line and no gap.
         /// </summary>
+        // Every item of a row asks this for its width, its place and its stretched height, so a hit allocates nothing.
         private FlexRow.Lines LinesOf(Element container)
-        {
-            _flexLines ??= new(ReferenceEqualityComparer.Instance);
-            if (_flexLines.TryGetValue(container, out var lines))
-            {
-                return lines;
-            }
+            => _flexLines is not null && _flexLines.TryGetValue(container, out var lines) ? lines : CreateLines(container);
 
+        private FlexRow.Lines CreateLines(Element container)
+        {
             var available = ContentWidth(container);
             var items = new List<Element>();
             foreach (var child in Children(container))
@@ -1463,9 +1479,9 @@ internal sealed class FlatLayout
             }
 
             var gap = items.Count > 1 ? ColumnGap(container, available) : 0;
-            lines = new FlexRow.Lines([.. items], sizes, available, gap, FlexRow.ArrangementOf(container, cascade) == FlexRow.Arrangement.Wrap,
+            var lines = new FlexRow.Lines([.. items], sizes, available, gap, FlexRow.ArrangementOf(container, cascade) == FlexRow.Arrangement.Wrap,
                 FlexRow.IsReversed(container, cascade), Step, token);
-            _flexLines[container] = lines;
+            (_flexLines ??= new(ReferenceEqualityComparer.Instance))[container] = lines;
             _flexItems ??= new(ReferenceEqualityComparer.Instance);
             for (var i = 0; i < items.Count; i++)
             {

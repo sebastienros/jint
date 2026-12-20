@@ -203,30 +203,52 @@ public sealed class FlexLineLayoutTests
 
     /// <summary>
     /// A wrapping row's line count depends on its width, which a change outside its subtree can move: a sibling's
-    /// basis, a sibling hidden, an item that grows. Retained measurements must not keep the old count, so the point
-    /// query and every box agree with a layout made from nothing after each change.
+    /// basis or class, an ancestor's width, an item that grows. Retained measurements must not keep the old count, so
+    /// the point query and every box agree with a layout made from nothing after each change. Here the row starts on
+    /// one line (48px: its own row and one line of 32px groups) and the change makes it wrap (80px).
     /// </summary>
     [TestCase("void 0", 48)]
     [TestCase("document.getElementById('side').style.flexBasis = '300px'", 80)]
     [TestCase("document.getElementById('side').classList.add('wide')", 80)]
-    [TestCase("document.getElementById('side').hidden = true", 48)]
     [TestCase("document.getElementById('outer').style.width = '200px'", 80)]
     [TestCase("document.getElementById('a1').style.width = '250px'", 80)]
-    [TestCase("document.getElementById('g3').remove()", 48)]
-    public async Task RetainedRowsFollowAWrappingRowsWidth(string change, double height)
+    public async Task RetainedRowsFollowAWrappingRowThatWraps(string change, double height)
+        => await AssertRetainedHeightAsync("""
+            #side { flex: 0 0 100px } #side.wide { flex-basis: 300px }
+            """, "", change, height);
+
+    /// <summary>
+    /// The other way: the row starts on two lines (80px) because two siblings leave it 100px, and hiding or removing
+    /// one of them, outside the row's subtree, gives it room for one line (48px). None of these changes touches the
+    /// row or its items, so only its width dependency drops its retained count.
+    /// </summary>
+    [TestCase("void 0", 80)]
+    [TestCase("document.getElementById('side').hidden = true", 48)]
+    [TestCase("document.getElementById('side').style.display = 'none'", 48)]
+    [TestCase("document.getElementById('side').classList.add('gone')", 48)]
+    [TestCase("document.getElementById('extra').remove()", 48)]
+    [TestCase("document.getElementById('extra').classList.add('narrow')", 48)]
+    public async Task RetainedRowsFollowAWrappingRowThatUnwraps(string change, double height)
+        => await AssertRetainedHeightAsync("""
+            #side { flex: 0 0 100px } #side.gone { display: none }
+            #extra { flex: 0 0 200px } #extra.narrow { flex-basis: 100px }
+            """, "<div id='extra'>extra</div>", change, height);
+
+    private static async Task AssertRetainedHeightAsync(string siblingStyle, string extraSibling, string change, double height)
     {
         await using var browser = new global::Jint.Browser.Browser(new BrowserOptions { Viewport = new(400, 300) });
         var page = await browser.NewPageAsync();
-        await page.SetContentAsync("""
+        await page.SetContentAsync($$"""
             <style>
               body { margin: 0 } button { border: 0; padding: 0; margin: 0; width: 16px }
               #outer { display: flex; width: 400px }
-              #side { flex: 0 0 100px } #side.wide { flex-basis: 300px }
+              {{siblingStyle}}
               #wrap { flex: 1 1 0%; display: flex; flex-wrap: wrap; gap: 8px }
               .grp { display: flex }
             </style>
             <div id="outer">
               <div id="side">side</div>
+              {{extraSibling}}
               <div id="wrap">
                 <div class="grp" id="g1"><button id="a1">a</button><button id="b1">b</button></div>
                 <div class="grp" id="g2"><button id="a2">a</button><button id="b2">b</button></div>
@@ -241,6 +263,29 @@ public sealed class FlexLineLayoutTests
         (await page.EvaluateAsync<double>("document.getElementById('wrap').getBoundingClientRect().height")).Should().Be(height);
         await PointHitTestTests.Compare(page);
         (await page.ClickAsync("#after")).Should().BeTrue();
+        page.Errors.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// An intrinsic width counts nested rows eight levels down, and each item counts its own eight: the cache of those
+    /// widths is keyed by the depth they were asked at, so a value cut off by the limit is not reused closer to the
+    /// top. Here every row grows into its parent, so each one's items are measured against the same 800px, which is
+    /// what let a depth-blind cache hand <c>r2</c> the 16px <c>r1</c>'s measurement had cut its content to. The 900px
+    /// button is nine rows below <c>r1</c>, past its limit, and within eight of every row below it, whose automatic
+    /// minimum then keeps it. A browser has no limit and would make <c>r1</c> 900px too.
+    /// </summary>
+    [Test]
+    public async Task NestedRowsDeeperThanTheIntrinsicLimitAreSizedFromTheirOwnDepth()
+    {
+        await using var browser = NewBrowser();
+        var rows = string.Concat(Enumerable.Range(0, 10).Select(i => $"<div class='r' id='r{i}'>"))
+            + "<button id='deep'>x</button>" + string.Concat(Enumerable.Repeat("</div>", 10));
+        var page = await PageWithAsync(
+            browser,
+            "<style>body { margin: 0 } .r { display: flex } .r > .r { flex-grow: 1 } button { border: 0; padding: 0; margin: 0; width: 900px }</style>" + rows);
+        (await Boxes(page, "r0", "r1", "r2", "r3", "r8", "r9", "deep"))
+            .Should().Be("r0:0,800 r1:0,800 r2:0,900 r3:0,900 r8:0,900 r9:0,900 deep:0,900");
+        await PointHitTestTests.Compare(page);
         page.Errors.Should().BeEmpty();
     }
 

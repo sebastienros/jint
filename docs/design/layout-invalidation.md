@@ -57,7 +57,9 @@ Subtrees follow old child snapshots as well as current links, and ancestor row t
 When selectors prove a child-list edit local, unaffected siblings retain rendering and exact row
 measurements; membership and changed subtrees do not. Text-control state is explicit native evidence,
 not an attribute mutation, and semantic selector dependencies retain their global fallback.
-Only rendered flags, exact row counts and child snapshots are retained. Cascade/work/token ownership,
+Only rendered flags, exact row counts and child snapshots are retained. A wrapping flex row's row count depends on
+its width, which a change outside its subtree can move, so it lasts only until the next invalidation of any kind:
+that drops it and its ancestors' counts first (`SizeMeasurements.NoteWidthDependent`). Cascade/work/token ownership,
 widths, stretched heights, complete sizes and placement are always fresh after a write. See
 [`Layout/box-model.md`](https://github.com/sebastienros/jint/blob/main/Jint.Browser/Layout/box-model.md) for the dependency boundaries.
 
