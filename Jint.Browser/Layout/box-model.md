@@ -98,7 +98,8 @@ CSSOM and handler mutations keep their normal invalidation. Full layout remains 
 DOM/protocol box enumeration. This changes neither the rendered set nor pointer/event dispatch.
 
 The native cascade indexes candidate rules by required subject ID, class or type while retaining rule
-order. Unkeyed rules remain candidates for every element. The native selector matcher still checks
+order, and a rule with none of those by an attribute its subject requires, looked up for every attribute of the
+element whatever its case or namespace. Unkeyed rules remain candidates for every element. The native selector matcher still checks
 attributes, ancestors and pseudo-class state for each candidate; the index is only a filter.
 Native text-valued queries supply inheritance and custom-property resolution with the same work guards.
 

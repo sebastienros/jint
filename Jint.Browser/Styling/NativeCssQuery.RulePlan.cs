@@ -73,6 +73,13 @@ internal sealed partial class NativeCssQuery
                     return string.Equals(element.LocalName, Key.Name, StringComparison.OrdinalIgnoreCase);
                 case SelectorSubjectKeyKind.Id:
                     return string.Equals(element.GetAttribute("id"), Key.Name, StringComparison.OrdinalIgnoreCase);
+                case SelectorSubjectKeyKind.Attribute:
+                    for (uint i = 0; i < (uint) element.AttributeCount; i++)
+                    {
+                        if (string.Equals(element.GetAttributeAt(i)!.LocalName, Key.Name, StringComparison.OrdinalIgnoreCase)) return true;
+                    }
+
+                    return false;
                 default:
                     if (element.GetAttribute("class") is not { } classes) return false;
                     foreach (var token in classes.Split([' ', '\t', '\n', '\f', '\r'], StringSplitOptions.RemoveEmptyEntries))
