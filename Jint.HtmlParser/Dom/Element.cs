@@ -120,6 +120,10 @@ public sealed class Element : Node
         }
 
         ElementRare.AttachedShadowRoot = root;
+        if (root._subtreeMayContainMeta)
+        {
+            MarkSubtreeMayContainMeta();
+        }
     }
     internal void SetTemplateContent(ShadowRoot root) => ElementRare.TemplateContent = root;
     internal void InitializeCustomElementRegistry(CustomElementRegistryIdentity? registry) => CustomElementRegistry = registry;
@@ -130,14 +134,24 @@ public sealed class Element : Node
         LocalName = localName;
         Prefix = prefix;
         if (isValue is not null) ElementRare.IsValue = isValue;
-        if (namespaceUri == Namespaces.Html && localName == "template")
+        if (namespaceUri == Namespaces.Html)
         {
-            ElementRare.TemplateContent = new DocumentFragment(owner.GetTemplateContentsOwnerDocument(), this);
-        }
-        else if (namespaceUri == Namespaces.Html)
-        {
-            if (localName == "selectedcontent") owner.RecordCreatedElementKinds(DocumentElementKinds.SelectedContent);
-            else if (localName == "base") owner.RecordCreatedElementKinds(DocumentElementKinds.Base);
+            if (localName == "template")
+            {
+                ElementRare.TemplateContent = new DocumentFragment(owner.GetTemplateContentsOwnerDocument(), this);
+            }
+            else if (localName == "meta")
+            {
+                _subtreeMayContainMeta = true;
+            }
+            else if (localName == "selectedcontent")
+            {
+                owner.RecordCreatedElementKinds(DocumentElementKinds.SelectedContent);
+            }
+            else if (localName == "base")
+            {
+                owner.RecordCreatedElementKinds(DocumentElementKinds.Base);
+            }
         }
     }
 

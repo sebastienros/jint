@@ -198,7 +198,10 @@ reads, and unrecognized programs always fall back. A style-only write cannot cha
 that never observes the style attribute, but still invalidates the target subtree's geometry. Native text-control edits invalidate their subtree, with global fallback
 for semantic selectors; moving a focused descendant also invalidates `:focus-within` dependencies.
 Focus, Browser-owned semantic revisions, CSSOM, media, sheet membership/order, URL and
-document changes retain independent global invalidation. Custom engine configuration and arbitrary
+document changes retain independent global invalidation. `:popover-open` has a witness of its own, the native
+`HtmlPopoverState.Revision` every show and hide advances (the removing steps' too): the UA sheet names it in every
+document, so folding it into the control revision would retire every page's boxes on any control-state change.
+Custom engine configuration and arbitrary
 native callbacks remain unretained.
 
 Native text editing brackets the atomic value/caret commit, not the completed `beforeinput`/`input`

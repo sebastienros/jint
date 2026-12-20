@@ -67,6 +67,13 @@ internal static class HtmlPopoverState
     /// <summary><paramref name="element"/>'s opened in popover mode.</summary>
     internal static HtmlPopoverMode OpenedMode(Element element) => element.ExistingHtmlState?.PopoverOpenedMode ?? HtmlPopoverMode.None;
 
+    /// <summary>
+    /// A revision of <paramref name="document"/>'s popover visibility states: every show and hide, the removing steps'
+    /// included, advances it, so a host that retained styles or boxes matched against <c>:popover-open</c> can tell
+    /// they are stale. Saturation is permanent.
+    /// </summary>
+    internal static ulong Revision(Document document) => document.PopoverRevision;
+
     /// <summary>Whether <paramref name="document"/> has a showing popover at all.</summary>
     internal static bool AnyShowing(Document document) => document.PopoverTopLayer is { Count: > 0 };
 
@@ -126,6 +133,7 @@ internal static class HtmlPopoverState
         layer.Add(element);
         state.PopoverOpenedMode = mode;
         state.PopoverShowing = true;
+        Advance(document);
     }
 
     /// <summary>
@@ -137,7 +145,16 @@ internal static class HtmlPopoverState
         if (element.ExistingHtmlState is not { } state) return;
         state.PopoverShowing = false;
         state.PopoverOpenedMode = HtmlPopoverMode.None;
-        element.OwnerDocument?.PopoverTopLayer?.Remove(element);
+        if (element.OwnerDocument is { } document)
+        {
+            document.PopoverTopLayer?.Remove(element);
+            Advance(document);
+        }
+    }
+
+    private static void Advance(Document document)
+    {
+        if (document.PopoverRevision != ulong.MaxValue) document.PopoverRevision++;
     }
 
     /// <summary>

@@ -90,7 +90,9 @@ public sealed class PointHitTestTests
             return (diagnostics.FullLayouts, diagnostics.PointQueries);
         });
         counts.FullLayouts.Should().Be(before);
-        counts.PointQueries.Should().BeGreaterThanOrEqualTo(8);
+        // Each click runs one point query (reused across Moved/Pressed/Released when boxes are unchanged)
+        // plus the 4 script elementFromPoint calls during the first click.
+        counts.PointQueries.Should().BeGreaterThanOrEqualTo(6);
         page.Errors.Should().BeEmpty();
     }
 
