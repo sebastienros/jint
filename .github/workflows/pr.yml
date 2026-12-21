@@ -9,6 +9,9 @@ on:
   # little more CI on the rare cross-branch PR and makes a stack reviewable.
   pull_request:
 
+permissions:
+  contents: read
+
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: 1

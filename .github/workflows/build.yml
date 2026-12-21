@@ -8,6 +8,10 @@ on:
     - 'doc/**'
     - '**.md'
 
+# Nothing in these jobs writes to the repository: the publish step pushes to Feedz with its own key.
+permissions:
+  contents: read
+
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: 1
