@@ -562,13 +562,12 @@ internal sealed partial class NativeCssQuery
         => SourcesAre(StateOf(element, null, ref matching, custom: true).Sources, expected);
 
     /// <summary>Whether any declaration of <paramref name="sources"/> substitutes a <c>var()</c> or an <c>env()</c>.</summary>
-    internal static bool SubstitutesVariables(LayoutSource[] sources)
+    internal bool SubstitutesVariables(LayoutSource[] sources)
     {
         foreach (var source in sources)
         {
-            for (var i = 0; i < source.Block.Count; i++)
+            foreach (var declaration in source.Block.ResolveAll(_work))
             {
-                var declaration = source.Block.GetDeclaration(i);
                 if (Substitutes(declaration.Value) || declaration.PendingShorthand is { } pending && Substitutes(pending))
                 {
                     return true;
@@ -607,7 +606,7 @@ internal sealed partial class NativeCssQuery
             _work.Charge(1);
             var source = sources[i];
             var known = expected[i];
-            if (!ReferenceEquals(source.Block, known.Block) || source.Block.Stamp != known.Stamp || source.Specificity != known.Specificity
+            if (!ReferenceEquals(source.Block, known.Block) || source.Block.Stamp != known.Stamp || source.Specificity.CompareTo(known.Specificity) != 0
                 || source.ScopeProximity != known.ScopeProximity || source.EncapsulationDepth != known.EncapsulationDepth)
             {
                 return false;

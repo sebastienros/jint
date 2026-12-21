@@ -1739,7 +1739,7 @@ internal sealed class FlatLayout
 
                     // A var() takes its text from the item's custom properties, which rules outside its layout state can
                     // declare; inherited ones come from the container or above, which a change invalidates as a subtree.
-                    if (Styling.NativeCssQuery.SubstitutesVariables(sources[i]!))
+                    if (cascade.SubstitutesVariables(sources[i]!))
                     {
                         customs[i] = cascade.CustomSourcesOf(item);
                     }

@@ -173,6 +173,9 @@ internal static class CssCascade
             return query.LayoutSourcesAre(element, expected, ref _matching);
         }
 
+        /// <summary>Whether any declaration of <paramref name="sources"/> substitutes a <c>var()</c> or an <c>env()</c>.</summary>
+        internal bool SubstitutesVariables(NativeCssQuery.LayoutSource[] sources) => query.SubstitutesVariables(sources);
+
         /// <summary>The rules declaring a custom property that match <paramref name="element"/> (<see cref="NativeCssQuery.CustomSourcesOf"/>).</summary>
         internal NativeCssQuery.LayoutSource[] CustomSourcesOf(Element element)
         {
