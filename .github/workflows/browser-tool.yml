@@ -33,12 +33,12 @@ jobs:
         shell: bash
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
           ref: ${{ github.event.release.tag_name || github.ref }}
 
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/setup-dotnet@v6.1.0
         with:
           global-json-file: global.json
           dotnet-version: 10.0
@@ -148,13 +148,13 @@ jobs:
           "artifacts/browser-tool-downloads/jint-browser-$RID$TOOL_EXTENSION" --version
           test "$("artifacts/browser-tool-downloads/jint-browser-$RID$TOOL_EXTENSION" eval about:blank '6 * 7' --timeout 10s | tr -d '\r')" = 42
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: browser-tool-packages-${{ matrix.rid }}
           path: artifacts/browser-tool-packages/Jint.Browser.Tool.${{ matrix.rid }}.*.nupkg
           if-no-files-found: error
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: browser-tool-binary-${{ matrix.rid }}
           path: artifacts/browser-tool-downloads/*
@@ -162,7 +162,7 @@ jobs:
 
       - name: Preserve native publish diagnostics
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: browser-tool-diagnostics-${{ matrix.rid }}
           path: browser-tool-*.log

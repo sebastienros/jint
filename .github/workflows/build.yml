@@ -31,12 +31,12 @@ jobs:
     steps:
 
     - name: Checkout source code
-      uses: actions/checkout@v7
+      uses: actions/checkout@v7.0.1
       with:
         persist-credentials: false
 
     - name: Setup NET
-      uses: actions/setup-dotnet@v6
+      uses: actions/setup-dotnet@v6.1.0
       with:
         global-json-file: global.json
         # Also install .NET 10 for runtime coverage.
@@ -51,7 +51,7 @@ jobs:
     # below runs right after the suite is generated, before publishing.
     - name: Restore Test262 generated suite
       id: cache-test262
-      uses: actions/cache/restore@v6
+      uses: actions/cache/restore@v6.1.0
       with:
         path: Jint.Tests.Test262/Generated
         key: test262-generated-${{ hashFiles('Jint.Tests.Test262/Test262Harness.settings.json', 'Jint.Tests.Test262/.config/dotnet-tools.json') }}
@@ -60,7 +60,7 @@ jobs:
 
     - name: Restore W3C XML conformance corpus
       id: cache-xml
-      uses: actions/cache/restore@v6
+      uses: actions/cache/restore@v6.1.0
       with:
         path: Jint.Tests.HtmlParser/Xml/Conformance/Cache/xmlts20130923.tar.gz
         key: xml-conformance-${{ hashFiles('Jint.Tests.HtmlParser/Xml/Conformance/corpus.lock.json') }}
@@ -72,7 +72,7 @@ jobs:
 
     - name: Save Test262 generated suite
       if: steps.cache-test262.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v6
+      uses: actions/cache/save@v6.1.0
       with:
         path: Jint.Tests.Test262/Generated
         key: test262-generated-${{ hashFiles('Jint.Tests.Test262/Test262Harness.settings.json', 'Jint.Tests.Test262/.config/dotnet-tools.json') }}
@@ -80,7 +80,7 @@ jobs:
 
     - name: Save W3C XML conformance corpus
       if: steps.cache-xml.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v6
+      uses: actions/cache/save@v6.1.0
       with:
         path: Jint.Tests.HtmlParser/Xml/Conformance/Cache/xmlts20130923.tar.gz
         key: xml-conformance-${{ hashFiles('Jint.Tests.HtmlParser/Xml/Conformance/corpus.lock.json') }}
@@ -139,12 +139,12 @@ jobs:
     steps:
 
     - name: Checkout source code
-      uses: actions/checkout@v7
+      uses: actions/checkout@v7.0.1
       with:
         persist-credentials: false
 
     - name: Setup NET
-      uses: actions/setup-dotnet@v6
+      uses: actions/setup-dotnet@v6.1.0
       with:
         global-json-file: global.json
         dotnet-version: 10.0
