@@ -22,9 +22,55 @@ public sealed class FlexItemSizeTests
     public async Task APercentageInAContentSizedRowIsItsItemsContentWhileTheRowIsSized(string size)
     {
         await using var browser = NewBrowser();
-        var page = await PageWithAsync(browser,
-            $"<div style='display:flex;width:400px'><div id=g style='display:flex'><span id=a style='{size}'><i></i></span><span id=b><i></i></span></div><div id=sp style='flex:1'></div></div>");
+        var page = await PageWithAsync(browser, ContentSizedRow(size));
         (await Boxes(page, "g", "a", "b", "sp")).Should().Be("g:0,32 a:0,16 b:16,16 sp:32,368");
+        page.Errors.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// https://drafts.csswg.org/css-flexbox/#flex-basis-property: a <c>content</c> basis is the item's content size,
+    /// whatever its width (§9.2 step 3, https://drafts.csswg.org/css-flexbox/#algo-main-item), and the item grows
+    /// from there.
+    /// </summary>
+    [TestCase("<div style='display:flex;width:400px'><span id=x style='flex-basis:content;width:100px'><i></i></span><div id=y style='flex:1'></div></div>",
+        "x:0,16 y:16,384", TestName = "{m}(flex-basis)")]
+    [TestCase("<div style='display:flex;width:400px'><span id=x style='flex:1 1 content;width:100px'><i></i></span><span id=y style='flex:1 1 content'><i></i></span></div>",
+        "x:0,200 y:200,200", TestName = "{m}(flex)")]
+    public async Task AContentBasisIsTheItemsContentWhateverItsWidth(string markup, string expected)
+    {
+        await using var browser = NewBrowser();
+        var page = await PageWithAsync(browser, markup);
+        (await Boxes(page, "x", "y")).Should().Be(expected);
+        page.Errors.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// While a content-sized row is sized from its items, an item whose basis is no length — <c>content</c>, or a
+    /// percentage of the row's indefinite width — counts its width, as Edge's does; laid out at the row's width, the
+    /// basis is its content or that percentage.
+    /// </summary>
+    [TestCase("flex-basis: content; width: 100px", "g:0,116 a:0,16 b:16,16 sp:116,284", TestName = "{m}(content)")]
+    [TestCase("flex-basis: 50%; width: 100px", "g:0,116 a:0,58 b:58,16 sp:116,284", TestName = "{m}(percentage)")]
+    public async Task AContentSizedRowCountsTheWidthOfAnItemWithoutALengthBasis(string size, string expected)
+    {
+        await using var browser = NewBrowser();
+        var page = await PageWithAsync(browser, ContentSizedRow(size));
+        (await Boxes(page, "g", "a", "b", "sp")).Should().Be(expected);
+        page.Errors.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// https://drafts.csswg.org/css-sizing-3/#cyclic-percentage-contribution: while a content-sized row is sized from
+    /// its items, an item's percentage min-width resolves against zero rather than giving way to its automatic
+    /// minimum, so it widens the row no more than its basis does; laid out at the row's width, the percentage resolves.
+    /// </summary>
+    [TestCase("flex-basis: 0; min-width: 50%", "g:0,16 a:0,8 b:8,16 sp:16,384", TestName = "{m}(zero basis)")]
+    [TestCase("min-width: 50%", "g:0,32 a:0,16 b:16,16 sp:32,368", TestName = "{m}(content basis)")]
+    public async Task APercentageMinWidthIsZeroWhileAContentSizedRowIsSized(string size, string expected)
+    {
+        await using var browser = NewBrowser();
+        var page = await PageWithAsync(browser, ContentSizedRow(size));
+        (await Boxes(page, "g", "a", "b", "sp")).Should().Be(expected);
         page.Errors.Should().BeEmpty();
     }
 
@@ -69,6 +115,10 @@ public sealed class FlexItemSizeTests
         (await Boxes(page, "a", "x")).Should().Be($"a:0,100 x:100,{width}");
         page.Errors.Should().BeEmpty();
     }
+
+    // A content-sized row g of two one-row items, a styled by itemStyle, beside a spacer in a 400px row.
+    private static string ContentSizedRow(string itemStyle)
+        => $"<div style='display:flex;width:400px'><div id=g style='display:flex'><span id=a style='{itemStyle}'><i></i></span><span id=b><i></i></span></div><div id=sp style='flex:1'></div></div>";
 
     private static global::Jint.Browser.Browser NewBrowser() => new(new BrowserOptions { Viewport = new Viewport(800, 600) });
 
