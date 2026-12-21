@@ -10,8 +10,8 @@ namespace Jint.Benchmark;
 /// "A wrapping flex row is collected into lines"): in a block <c>.container</c> a row has none, and inside a
 /// <c>display: flex</c> app shell every row is coupled to the shell's items. These rows measure the re-layout after a
 /// change that reaches no coupling, after one that reaches all fifty through a shell item's own style — which drops
-/// nothing: the next query checks that one item's size once (<c>SizeQuery.VerifyPendingCouplings</c>) and keeps the
-/// counts when it has not moved — and the retained-query read beside them.
+/// nothing: the next query checks that one item once (<c>SizeQuery.VerifyPendingCouplings</c>), by the layout state its
+/// own layout builds anyway, and keeps the counts when it has not moved — and the retained-query read beside them.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -22,8 +22,8 @@ namespace Jint.Benchmark;
 /// after an unrelated class toggle on every pass, the rows' counts kept, and is looped the same so the two read the same
 /// number of rectangles; <c>ToggleAndMeasureInShell</c> is that loop on the same rows inside a flex shell, toggling a
 /// class on an element inside its sidebar, which reaches no coupling; and <c>ToggleSidebarAndMeasure</c> toggles one on
-/// the sidebar itself, a shell item, which reaches all fifty rows: each pass checks the sidebar's size once, finds it
-/// unchanged and drops no count, so the row measures that check over <c>ToggleAndMeasureInShell</c>'s work.
+/// the sidebar itself, a shell item, which reaches all fifty rows: each pass checks the sidebar once, by its layout
+/// state, finds it unchanged and drops no count, so the row measures that check over <c>ToggleAndMeasureInShell</c>'s work.
 /// <c>ArithmeticControl</c> cannot reach layout, and is the cross-process floor.
 /// </para>
 /// <para>
@@ -71,8 +71,8 @@ public class BrowserFlexRowLayoutBenchmark
         """;
 
     // A class no layout rule reads, on the sidebar itself: a change to a shell item's own style, which could move every
-    // row's width through the shell's lines. It drops no count: the next query recomputes the sidebar's size once,
-    // finds it equal to the size the lines were laid out from, and keeps all fifty.
+    // row's width through the shell's lines. It drops no count: the next query finds the sidebar's layout state made of
+    // the rules and inline style the shell's lines were laid out from, and keeps all fifty.
     private const string SidebarToggles = """
         (() => { const nav = document.getElementById('nav'), end = document.getElementById('end'); let sum = 0;
           for (let i = 0; i < 100; i++) {

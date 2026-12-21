@@ -1009,13 +1009,9 @@ internal sealed class FlatLayout
                     var parent = (element.ParentNode as Element)!;
                     var width = ContentWidth(parent);
                     var arrangement = FlexRow.ArrangementOf(parent, cascade);
-                    if (arrangement is FlexRow.Arrangement.Row or FlexRow.Arrangement.Wrap && !IsOutOfFlow(element, cascade))
-                    {
-                        // The lines record every item's width at once.
-                        LinesOf(parent);
-                        _widths.TryAdd(element, width);
-                    }
-                    else
+                    // A flex row's lines record every in-flow item's width at once; a child they did not record is out
+                    // of flow, which they read already, so its own width is the one any other box takes.
+                    if (arrangement is not (FlexRow.Arrangement.Row or FlexRow.Arrangement.Wrap) || !IsItemOf(parent, element))
                     {
                         // Only a flex row, a grid or an absolutely positioned box sizes a child from content outside it;
                         // WidthCouplings assumes so, and changes with any shrink-to-fit this gains (float, fit-content).
@@ -1459,6 +1455,14 @@ internal sealed class FlatLayout
         /// its inner width: every in-flow item's width and offset. An absolutely positioned child is not an item
         /// (https://drafts.csswg.org/css-flexbox/#abspos-items), so it takes no share of a line and no gap.
         /// </summary>
+        // Whether child is an in-flow item of flex row container, as its lines found when they read every child's position:
+        // asking them again costs a lookup rather than another style read per item.
+        private bool IsItemOf(Element container, Element child)
+        {
+            var lines = LinesOf(container);
+            return _flexItems is not null && _flexItems.TryGetValue(child, out var item) && ReferenceEquals(item.Lines, lines);
+        }
+
         // Every item of a row asks this for its width, its place and its stretched height, so a hit allocates nothing.
         private FlexRow.Lines LinesOf(Element container)
             => _flexLines is not null && _flexLines.TryGetValue(container, out var lines) ? lines : CreateLines(container);
@@ -1512,7 +1516,7 @@ internal sealed class FlatLayout
         {
             var contentX = parentBox.X + InsetOf(parent).Left;
             var top = parentBox.Y + RowHeight;
-            if (IsOutOfFlow(element, cascade))
+            if (!IsItemOf(parent, element))
             {
                 var x = FlexRow.IsReversed(parent, cascade) ? ContentWidth(parent) - WidthOf(element) : 0;
                 return new FlatBox(PlacedX(element, contentX + x), PlacedY(element, parentBox, top), 0, 0);
@@ -1817,7 +1821,7 @@ internal sealed class FlatLayout
         // The height of an item a flex row stretches: its line's when the row has several, else the row's below its own row.
         private double StretchedInRow(Element element, Element parent, FlexRow.Arrangement arrangement)
         {
-            if (arrangement == FlexRow.Arrangement.Wrap && !IsOutOfFlow(element, cascade) && LinesOf(parent) is { Count: > 1 } lines)
+            if (arrangement == FlexRow.Arrangement.Wrap && LinesOf(parent) is { Count: > 1 } lines && IsItemOf(parent, element))
             {
                 return LineRows(lines)[lines.LineOf(_flexItems![element].Index)] * RowHeight;
             }
