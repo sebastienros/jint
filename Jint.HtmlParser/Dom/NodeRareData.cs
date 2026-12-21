@@ -1,8 +1,8 @@
 namespace Jint.HtmlParser;
 
-// State that only forms, slots, shadow trees, live ranges, iterators and mutation observers
-// give a node. Parsed documents rarely need any of it, so it lives in one lazily allocated
-// object instead of widening every node.
+// State that only forms, slots, shadow trees, live ranges, iterators, mutation observers and
+// a host's per-node views give a node. Parsed documents rarely need any of it, so it lives in
+// one lazily allocated object instead of widening every node.
 internal class NodeRareData
 {
     internal NativeIdIndex? IdIndex;
@@ -16,6 +16,14 @@ internal class NodeRareData
     internal List<WeakReference<DomNodeIterator>>? RootIterators;
     internal int IteratorRootSweepCursor;
     internal List<NodeMutationRegistration>? MutationRegistrations;
+
+    // The live child-list cursor of a node a host asked for childNodes of (ChildNodeCursor).
+    internal ChildNodeCursor? ChildCursor;
+
+    // An opaque, engine-free object the host hangs its per-node views on (Browser's childNodes, children,
+    // attributes and classList). Native code never reads it; it exists so those views live and die with
+    // the node instead of in a ConditionalWeakTable entry, which costs two GC dependent handles per node.
+    internal object? BrowserViews;
 }
 
 internal sealed class ElementRareData : NodeRareData

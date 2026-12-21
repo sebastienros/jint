@@ -93,6 +93,20 @@ public abstract partial class Node
         set { if (value != 0 || _rare is not null) Rare.IteratorRootSweepCursor = value; }
     }
 
+    /// <summary>The cursor behind this node's live child list, or null when nothing asked for one.</summary>
+    internal ChildNodeCursor? ExistingChildCursor => _rare?.ChildCursor;
+
+    /// <summary>This node's live child-list cursor, created on first use.</summary>
+    internal ChildNodeCursor ChildCursor => Rare.ChildCursor ??= new ChildNodeCursor();
+
+    /// <summary>The host's per-node view bundle (Browser's <c>childNodes</c>, <c>children</c>, <c>attributes</c>, <c>classList</c>).</summary>
+    /// <remarks>Opaque to native code, which never reads it. The host decides what it holds and clears whatever references an engine when that engine is disposed.</remarks>
+    internal object? BrowserViews
+    {
+        get => _rare?.BrowserViews;
+        set { if (value is not null || _rare is not null) Rare.BrowserViews = value; }
+    }
+
     internal Node(Document? ownerDocument) => _ownerDocument = ownerDocument;
 
     public abstract NodeType NodeType { get; }
