@@ -177,6 +177,19 @@ public class DefaultTimeSystem : ITimeSystem
         return true;
     }
 
+    /// <summary>
+    /// Whether the string starts with a year and a two-digit month that no year has. The loose parser reads
+    /// "2020-13-01" with the month and the day swapped, as 13 January, but
+    /// https://tc39.es/ecma262/#sec-date.parse asks for NaN when a format element value is out of bounds.
+    /// </summary>
+    private static bool HasMonthOutOfBounds(string date)
+    {
+        return date.Length > 7
+               && char.IsDigit(date[0]) && char.IsDigit(date[1]) && char.IsDigit(date[2]) && char.IsDigit(date[3])
+               && date[4] == '-' && char.IsDigit(date[5]) && char.IsDigit(date[6]) && date[7] == '-'
+               && (date[5] - '0') * 10 + (date[6] - '0') is < 1 or > 12;
+    }
+
     private bool TryParseThroughDateTime(string date, out long epochMilliseconds)
     {
         epochMilliseconds = long.MinValue;
@@ -194,6 +207,11 @@ public class DefaultTimeSystem : ITimeSystem
         {
             if (!DateTime.TryParseExact(date, _secondaryFormats, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out result))
             {
+                if (HasMonthOutOfBounds(date))
+                {
+                    return false;
+                }
+
                 if (!DateTime.TryParse(date, _parsingCulture, DateTimeStyles.AdjustToUniversal, out result))
                 {
                     if (!DateTime.TryParse(date, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out result))

@@ -598,6 +598,20 @@ public class DateTests
     }
 
     /// <summary>
+    /// https://tc39.es/ecma262/#sec-date.parse: strings that "contain out-of-bounds format element values
+    /// shall cause this function to return NaN". The loose parser behind the exact formats read these with
+    /// the month and the day swapped.
+    /// </summary>
+    [TestCase("2020-13-01")]
+    [TestCase("2020-13-01T10:00")]
+    [TestCase("+002020-13-01")]
+    [TestCase("+012020-13-01")]
+    public void ParseRejectsAMonthThatDoesNotExist(string input)
+    {
+        double.IsNaN(_engine.Evaluate($"Date.parse('{input}')").AsNumber()).Should().BeTrue();
+    }
+
+    /// <summary>
     /// The round trip year 0 could not make, and its neighbour one millisecond below year 1.
     /// </summary>
     [Test]
