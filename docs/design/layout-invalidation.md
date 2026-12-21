@@ -89,7 +89,8 @@ included, and an unread plan or an unknown selector counts as all three. Without
 click retired measurements twice, on press and on release, for documents whose rules never mention `:active`.
 Measurements are retired only for the ones named by rules that can change a measurement; a rule such as
 Bootstrap's `.btn:active`, which recolours a button, retires the query alone.
-The shared `getComputedStyle` traversal applies the same test. Replacing the document releases retained work immediately. Sizes and
+The shared `getComputedStyle` traversal applies the same test, and has witnesses of its own
+([below](#the-computed-style-traversal)). Replacing the document releases retained work immediately. Sizes and
 placement stay in document coordinates; scroll projection and content-shrink clamping remain current.
 A complete layout can share the retained size query and cascade, but never causes a single-rectangle
 request to eagerly lay out unrelated descendants.
@@ -118,6 +119,35 @@ that stronger contract is not silently assumed for the default Browser API.
 External sheets and imports use resource revisions and recursive CSSOM snapshots, rather than a permanent
 reuse ban. Their attachment, source, order, scope and media changes also replace the immutable rule plan,
 preventing retained native measurements from crossing a changed style environment.
+
+## The computed-style traversal
+
+`CssCascade.Traversal.Current` shares one traversal per document across script reads. A mutation scope says only
+that a writer *might* have run, and every generated mutator opens one, so witnessing the traversal with `Version`
+retired every computed style of the document for `document.createElement`, `createTextNode`, `createComment`, a
+`focus()` no rule names and an `innerHTML = ''` on an empty element. The traversal is instead witnessed by what a style can
+observe, and `PageLayout.StyleRevision` covers only what no witness can see: it advances for `Invalidate`,
+`DisableReuse`, an unknown scope (`BeginMutation(unknown: true)`, which may run any native writer) and the close of an
+outermost scope inside which a traversal was built, because that traversal may have read what the scope was still
+writing. Saturation declines reuse. `Version` and the measurement retention above are untouched.
+
+| A style observes | A change to it is witnessed by |
+| --- | --- |
+| Tree shape, `:empty`, `:nth-*`, `:has()`, sibling combinators, slot assignment | `Document.MutationStamp`, advanced synchronously by every native tree write (a write inside a detached subtree advances it too) |
+| Attributes, `class`, `id`, `lang`, `dir`, `href` (`:link`, `:any-link`), `:enabled`/`:disabled`, `:required`, `:read-only`/`:read-write`, `:default`, `:open` | the same stamp |
+| Control state: `:checked`, `:indeterminate`, `:placeholder-shown`, `:in-range`, `:valid`/`:invalid` and the value behind them, option selectedness | the same stamp (`NativeMutationKind.ControlState`) |
+| Custom validity, popover state (`:popover-open`), `designMode`, file-input lists | `BrowserSelectorSemanticRevision`, which `NativeCssQuery` reads from the control-fact factory |
+| Inline declarations, CSSOM rule and declaration edits, `Animation.commitStyles` | `CssMutationStamp` of each demanded block and the process epoch |
+| Sheets, `disabled`, media lists, `<style>` text, `@import`, `<link>` completion | the sheet revision snapshot and the resource stamp |
+| `:focus`, `:focus-within`, `:focus-visible`, `:hover`, `:active` | the traversal's own witness, filtered by which of them the rules name (an unread plan counts as all) |
+| `:target`, the document URL | the traversal's URL and target witness |
+| Viewport, media type and preferences, and the width and height resolved from them | `PageRuntime.Media` |
+| The displayed document, a frame's active document | the traversal's browsing-context witness |
+| `:defined`, `:state()`, `:modal`, `:fullscreen`, `:user-invalid`, `:local-link` | not supported pseudo-classes: a rule naming one is invalid and no state can reach the cascade |
+
+Supporting one of the last row's pseudo-classes, or adding a writer of state the matcher reads, therefore owes a
+witness in this table, not a mutation scope. `StyleInvalidationTests` reads before and after every row in one script
+turn, and `StyleReuseTests` pins what a scope that changes none of it keeps.
 
 ## Validation and completion
 
