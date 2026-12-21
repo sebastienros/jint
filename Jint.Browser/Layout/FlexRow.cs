@@ -128,6 +128,13 @@ internal static class FlexRow
     /// or a percentage of an indefinite <paramref name="available"/> (<see cref="Indefinite"/>).
     /// </summary>
     private static double? Resolved(Styling.NativeCssComputedStyle? style, string name, double available, CssCascade.Traversal? cascade)
+        => Length(ResolvedText(style, name, cascade), available);
+
+    /// <summary>
+    /// The text of a length property of a flex item as <c>getComputedStyle</c> resolves it, for the items whose
+    /// keyword or percentage <see cref="Length"/> alone cannot tell apart.
+    /// </summary>
+    private static string? ResolvedText(Styling.NativeCssComputedStyle? style, string name, CssCascade.Traversal? cascade)
     {
         if (style is null)
         {
@@ -135,7 +142,7 @@ internal static class FlexRow
         }
 
         var viewport = Viewport.Default with { Width = (int) (cascade?.ReadContext?.ViewportWidth ?? Viewport.Default.Width) };
-        return Length(ResolvedLengths.Resolve(name, style.GetNormalizedProperty(name), style, viewport), available);
+        return ResolvedLengths.Resolve(name, style.GetNormalizedProperty(name), style, viewport);
     }
 
     /// <summary>
@@ -149,7 +156,8 @@ internal static class FlexRow
     /// <summary>
     /// The inner width of a row that is being sized from its items (https://drafts.csswg.org/css-flexbox/#algo-main-item,
     /// step 3, and https://drafts.csswg.org/css-flexbox/#flex-basis-property): indefinite, so an item's percentage
-    /// flex-basis is <c>content</c> and its percentage width, min-width and max-width are <c>auto</c> and <c>none</c>.
+    /// flex-basis does not resolve, its percentage width and max-width are <c>auto</c> and <c>none</c>, and its
+    /// percentage min-width resolves against zero (https://drafts.csswg.org/css-sizing-3/#cyclic-percentage-contribution).
     /// </summary>
     internal const double Indefinite = double.NaN;
 
@@ -157,8 +165,10 @@ internal static class FlexRow
     /// <paramref name="child"/>'s sizes as a flex item of a row <paramref name="available"/> wide: its flex base size —
     /// its flex-basis, else its width, else <paramref name="autoBasis"/>'s content estimate or one row — its
     /// <c>min-width</c> or else its automatic minimum, its <c>max-width</c>, its hypothetical width between them (§9.2
-    /// step 3.E), and its growth and shrinkage. Under the initial <c>box-sizing: content-box</c> a specified length sizes
-    /// the content box, and the item's border box, which every width here is, adds its horizontal padding and border
+    /// step 3.E), and its growth and shrinkage. A <c>content</c> basis skips the width (§9.2 step 3.E), except while a
+    /// row is sized from its items (<see cref="Indefinite"/>): then an item whose basis is no length counts its width,
+    /// as Edge's does. Under the initial <c>box-sizing: content-box</c> a specified length sizes the content box, and
+    /// the item's border box, which every width here is, adds its horizontal padding and border
     /// (https://drafts.csswg.org/css-box-sizing-3/#box-sizing): read only for an item that specifies one.
     /// </summary>
     /// <param name="child">The item.</param>
@@ -170,11 +180,16 @@ internal static class FlexRow
     {
         var style = cascade?.LayoutOf(child);
         var extra = double.NaN;
-        var basis = Resolved(style, "flex-basis", available, cascade) is { } flexBasis ? flexBasis + Extra()
-            : Resolved(style, "width", available, cascade) is { } width ? width + Extra()
+        var flexBasis = ResolvedText(style, "flex-basis", cascade);
+        var basis = Length(flexBasis, available) is { } length ? length + Extra()
+            : (flexBasis != "content" || double.IsNaN(available)) && Resolved(style, "width", available, cascade) is { } width ? width + Extra()
             : autoBasis?.Invoke(child) ?? FlatLayout.RowHeight;
         var maximum = Resolved(style, "max-width", available, cascade) is { } max ? max + Extra() : double.PositiveInfinity;
-        var minimum = Resolved(style, "min-width", available, cascade) is { } min ? min + Extra() : AutomaticMinimum();
+        var minWidth = ResolvedText(style, "min-width", cascade);
+        // A percentage min-width of a row being sized from its items is zero (Indefinite), not the automatic minimum.
+        var minimum = Length(minWidth, available) is { } min ? min + Extra()
+            : double.IsNaN(available) && minWidth is not null && minWidth.EndsWith('%') ? Extra()
+            : AutomaticMinimum();
         var grow = Number(style is null ? null : CssCascade.ValueOf(style, "flex-grow")) ?? 0;
         var shrink = Number(style is null ? null : CssCascade.ValueOf(style, "flex-shrink")) ?? 1;
         return new Item(basis, Math.Max(Math.Min(basis, maximum), minimum), minimum, maximum, grow, shrink);
