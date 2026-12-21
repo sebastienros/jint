@@ -42,6 +42,7 @@ internal sealed partial class NativeCssQuery
         private readonly bool[] _declaresLayout;
         private readonly bool[] _affectsMeasurements;
         private readonly bool[] _declaresCustom;
+        private readonly RuleFlags[] _flags;
         private readonly ulong[] _propertyMasks;
         private readonly bool _hasScrollOffsets;
 
@@ -56,6 +57,7 @@ internal sealed partial class NativeCssQuery
             _declaresLayout = new bool[rules.Count];
             _affectsMeasurements = new bool[rules.Count];
             _declaresCustom = new bool[rules.Count];
+            _flags = flags;
             _propertyMasks = propertyMasks;
             var hasScrollOffsets = false;
             for (var i = 0; i < rules.Count; i++)
@@ -202,6 +204,9 @@ internal sealed partial class NativeCssQuery
 
         /// <summary>Whether the rule at <paramref name="position"/> declares a custom property.</summary>
         internal bool DeclaresCustom(int position) => _declaresCustom[position];
+
+        /// <summary>What the rule at <paramref name="position"/> declares, as far as the index and the measurements care.</summary>
+        internal RuleFlags FlagsOf(int position) => _flags[position];
 
         /// <summary>
         /// Whether the rule can change a measurement: it declares a property the layout reads, or a custom property,
