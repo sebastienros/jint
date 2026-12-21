@@ -245,6 +245,14 @@ mutators drain reactions before returning to script. Each drain takes the curren
 a fresh one for nested callbacks. Do not restore the old inline-notification drain or an attribute-service
 side channel.
 
+**The registry watches nothing until its first `define`.** With no definition every reaction is a no-op
+(a callback needs a custom element, an upgrade needs a definition), and `define` walks the document for the
+elements already there. So `EnsureWatchingNode`, which every generated mutator reaches through
+`DomFailures.PrepareMutation`, returns before it allocates, walks or subscribes: a page that only reads
+`customElements` must not pay a `MutationRecord` and a drain job per mutation. A definition is never removed,
+so the gate only opens, and a shadow root holding a custom element is watched from that element's record.
+`CustomElementMutationWatchTests` holds both halves.
+
 **Parser-created custom elements are upgraded, not synchronously constructed before attributes exist.**
 The native session can yield `CustomElementReactions` after a potential custom-element insertion; the driver
 drains before continuing. `UpgradeParsedElements` remains a fallback at script and parse-end boundaries,
