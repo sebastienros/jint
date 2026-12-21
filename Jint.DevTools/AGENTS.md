@@ -206,13 +206,20 @@ publish a protocol shape is the one that carries the attribute; putting it on th
 every host write a `#pragma` to use the package at all. It is separate from Jint's `JINT0001` because the
 two say different things.
 
-**There is deliberately no `InternalsVisibleTo` grant from `Jint` to this package.** It consumes the
-published engine API and nothing else, which is the point: a protocol server that could only be written
-from inside the engine assembly is one no third party could have written. Every seam it turns out to need
-is a seam the engine should expose — as public API with a row in
+**Everything the protocol answers goes through the published engine API**, which is the point: a protocol
+server that could only be written from inside the engine assembly is one no third party could have written.
+Every seam a domain turns out to need is a seam the engine should expose — as public API with a row in
 [`docs/guide/migrating-to-v5.md`](../docs/guide/migrating-to-v5.md), on the terms
-[`Jint/AGENTS.md`](../Jint/AGENTS.md#what-counts-as-a-public-contract) sets. `Jint.DevTools` does grant
-`InternalsVisibleTo` to `Jint.Tests.DevTools`, `Jint.Browser` and `Jint.Tests.Browser`.
+[`Jint/AGENTS.md`](../Jint/AGENTS.md#what-counts-as-a-public-contract) sets.
+
+**`Jint` grants this package `InternalsVisibleTo` for one thing that is not protocol behaviour.**
+`PreparedScriptCache` answers a script that differs from a cached one only inside one literal — Playwright's
+injected script, whose frame sequence number changes on every navigation — through
+`Engine.TryPrepareScriptVariant`, a parse-equivalent path copy of the cached tree. Its correctness rests on
+the private conventions of the AST `UserData` the static analysis publishes, and a public API would freeze
+them. A further use of an engine internal here needs the same argument, an optimisation whose contract
+cannot be stated publicly; a domain never qualifies. `Jint.DevTools` grants `InternalsVisibleTo` to
+`Jint.Tests.DevTools`, `Jint.Browser`, `Jint.Tests.Browser` and `Jint.Benchmark`.
 
 ### What is deliberately absent
 

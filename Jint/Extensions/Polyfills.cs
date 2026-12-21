@@ -63,6 +63,24 @@ internal static class Polyfills
     }
 #endif
 
+#if !NET7_0_OR_GREATER
+    // MemoryExtensions.CommonPrefixLength arrived in .NET 7. The BCL's is vectorized; this one compares an
+    // element at a time, as a call site on these targets would have had to.
+    internal static int CommonPrefixLength<T>(this ReadOnlySpan<T> span, ReadOnlySpan<T> other)
+    {
+        var length = Math.Min(span.Length, other.Length);
+        for (var i = 0; i < length; i++)
+        {
+            if (!EqualityComparer<T>.Default.Equals(span[i], other[i]))
+            {
+                return i;
+            }
+        }
+
+        return length;
+    }
+#endif
+
 #if !NET8_0_OR_GREATER
     // The span overloads of string.Concat arrived in .NET Core 2.1 and were never exposed by
     // netstandard2.1, so every target below net8.0 needs them. The fallback materializes both slices,
