@@ -71,6 +71,8 @@ jobs:
 
     - name: Checkout Jint
       uses: actions/checkout@v7
+      with:
+        persist-credentials: false
 
     - name: Setup NET
       uses: actions/setup-dotnet@v6
@@ -96,6 +98,7 @@ jobs:
     - name: Checkout web-platform-tests at the pin
       uses: actions/checkout@v7
       with:
+        persist-credentials: false
         repository: web-platform-tests/wpt
         ref: ${{ steps.pin.outputs.sha }}
         path: wpt

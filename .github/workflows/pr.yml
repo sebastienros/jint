@@ -59,6 +59,8 @@ jobs:
 
     - name: Checkout source code
       uses: actions/checkout@v7
+      with:
+        persist-credentials: false
 
     - name: Setup NET
       uses: actions/setup-dotnet@v6
@@ -135,6 +137,8 @@ jobs:
 
     - name: Checkout source code
       uses: actions/checkout@v7
+      with:
+        persist-credentials: false
 
     - name: Setup NET
       uses: actions/setup-dotnet@v6
@@ -170,6 +174,8 @@ jobs:
 
     - name: Checkout source code
       uses: actions/checkout@v7
+      with:
+        persist-credentials: false
 
     - name: Publish with the switch off, fully trimmed, linker warnings as errors
       run: dotnet publish Jint.TrimmedExample/Jint.TrimmedExample.csproj --configuration Release --runtime linux-x64 --output "$RUNNER_TEMP/trimmed"
@@ -229,6 +235,8 @@ jobs:
 
     - name: Checkout source code
       uses: actions/checkout@v7
+      with:
+        persist-credentials: false
 
     - name: Setup NET
       uses: actions/setup-dotnet@v6
@@ -269,6 +277,8 @@ jobs:
 
     - name: Checkout source code
       uses: actions/checkout@v7
+      with:
+        persist-credentials: false
 
     - name: Setup NET
       uses: actions/setup-dotnet@v6
