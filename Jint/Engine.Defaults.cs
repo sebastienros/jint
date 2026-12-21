@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Jint.Native.Function;
 using Jint.Native.RegExp;
 
@@ -99,10 +100,18 @@ public partial class Engine
         // ClassDeclaration/ClassExpression and a class without an explicit constructor has no function
         // node of its own to read it from - the engine synthesizes one shared constructor AST for all
         // of them. https://tc39.es/ecma262/#sec-class-definitions-runtime-semantics-evaluation
-        if (node.Type is NodeType.ArrowFunctionExpression or NodeType.FunctionDeclaration or NodeType.FunctionExpression
-            or NodeType.ClassDeclaration or NodeType.ClassExpression)
+        if (CarriesSourceText(node.Type))
         {
             node.UserData = ctx.Input;
         }
     };
+
+    /// <summary>
+    /// Whether a parse that retains source text stamps it onto a node of type <paramref name="type"/>; see
+    /// <see cref="DefaultNodeHandler"/>.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool CarriesSourceText(NodeType type)
+        => type is NodeType.ArrowFunctionExpression or NodeType.FunctionDeclaration or NodeType.FunctionExpression
+            or NodeType.ClassDeclaration or NodeType.ClassExpression;
 }
