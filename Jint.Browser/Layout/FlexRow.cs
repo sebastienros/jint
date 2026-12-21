@@ -122,23 +122,19 @@ internal static class FlexRow
     }
 
     /// <summary>
-    /// The main size an item with no definite basis or width starts from: its explicit flex-basis or width in
-    /// pixels, or <paramref name="autoBasis"/>'s content estimate, or one row.
-    /// </summary>
-    internal static double BaseSize(Element child, double available, CssCascade.Traversal? cascade, Func<Element, double>? autoBasis)
-    {
-        var style = cascade?.LayoutOf(child);
-        return Resolved(style, "flex-basis", available, cascade) ?? Resolved(style, "width", available, cascade)
-            ?? autoBasis?.Invoke(child) ?? FlatLayout.RowHeight;
-    }
-
-    /// <summary>
     /// A length property of a flex item in pixels, resolved as <c>getComputedStyle</c> resolves it — a pagination
     /// button's <c>min-width: 2.5rem</c>, a filter's <c>flex: 0 0 8.5rem</c> — with a percentage of
-    /// <paramref name="available"/>; <see langword="null"/> for <c>auto</c>, <c>none</c> or a length that needs
-    /// layout.
+    /// <paramref name="available"/>; <see langword="null"/> for <c>auto</c>, <c>none</c>, a length that needs layout,
+    /// or a percentage of an indefinite <paramref name="available"/> (<see cref="Indefinite"/>).
     /// </summary>
     private static double? Resolved(Styling.NativeCssComputedStyle? style, string name, double available, CssCascade.Traversal? cascade)
+        => Length(ResolvedText(style, name, cascade), available);
+
+    /// <summary>
+    /// The text of a length property of a flex item as <c>getComputedStyle</c> resolves it, for the items whose
+    /// keyword or percentage <see cref="Length"/> alone cannot tell apart.
+    /// </summary>
+    private static string? ResolvedText(Styling.NativeCssComputedStyle? style, string name, CssCascade.Traversal? cascade)
     {
         if (style is null)
         {
@@ -146,7 +142,7 @@ internal static class FlexRow
         }
 
         var viewport = Viewport.Default with { Width = (int) (cascade?.ReadContext?.ViewportWidth ?? Viewport.Default.Width) };
-        return Length(ResolvedLengths.Resolve(name, style.GetNormalizedProperty(name), style, viewport), available);
+        return ResolvedLengths.Resolve(name, style.GetNormalizedProperty(name), style, viewport);
     }
 
     /// <summary>
@@ -158,58 +154,109 @@ internal static class FlexRow
     internal readonly record struct Item(double Base, double Hypothetical, double Minimum, double Maximum, double Grow, double Shrink);
 
     /// <summary>
-    /// <paramref name="child"/>'s sizes as a flex item of a row <paramref name="available"/> wide: its base size
-    /// (<see cref="BaseSize"/>), its <c>min-width</c> or else its automatic minimum, its <c>max-width</c>, its
-    /// hypothetical width between them (§9.2 step 3.E), and its growth and shrinkage.
+    /// The inner width of a row that is being sized from its items (https://drafts.csswg.org/css-flexbox/#algo-main-item,
+    /// step 3, and https://drafts.csswg.org/css-flexbox/#flex-basis-property): indefinite, so an item's percentage
+    /// flex-basis does not resolve, its percentage width and max-width are <c>auto</c> and <c>none</c>, and its
+    /// percentage min-width resolves against zero (https://drafts.csswg.org/css-sizing-3/#cyclic-percentage-contribution).
+    /// </summary>
+    internal const double Indefinite = double.NaN;
+
+    /// <summary>
+    /// <paramref name="child"/>'s sizes as a flex item of a row <paramref name="available"/> wide: its flex base size —
+    /// its flex-basis, else its width, else <paramref name="autoBasis"/>'s content estimate or one row — its
+    /// <c>min-width</c> or else its automatic minimum, its <c>max-width</c>, its hypothetical width between them (§9.2
+    /// step 3.E), and its growth and shrinkage. A <c>content</c> basis skips the width (§9.2 step 3.E), except while a
+    /// row is sized from its items (<see cref="Indefinite"/>): then an item whose basis is no length counts its width,
+    /// as Edge's does. Under the initial <c>box-sizing: content-box</c> a specified length sizes the content box, and
+    /// the item's border box, which every width here is, adds its horizontal padding and border
+    /// (https://drafts.csswg.org/css-box-sizing-3/#box-sizing): read only for an item that specifies one.
     /// </summary>
     /// <param name="child">The item.</param>
-    /// <param name="available">The container's inner width, which percentages resolve against.</param>
+    /// <param name="available">The container's inner width, which percentages resolve against, or <see cref="Indefinite"/>.</param>
     /// <param name="cascade">The query's cascade.</param>
     /// <param name="autoBasis">The content width an item with an automatic basis starts from.</param>
     /// <param name="autoMinimum">The min-content width of an item's content, for its automatic minimum.</param>
     internal static Item ItemOf(Element child, double available, CssCascade.Traversal? cascade, Func<Element, double>? autoBasis, Func<Element, double>? autoMinimum)
     {
         var style = cascade?.LayoutOf(child);
-        var basis = BaseSize(child, available, cascade, autoBasis);
-        var maximum = Resolved(style, "max-width", available, cascade) ?? double.PositiveInfinity;
-        var minimum = Resolved(style, "min-width", available, cascade) ?? AutomaticMinimum(child, style, available, cascade, maximum, autoMinimum);
+        var extra = double.NaN;
+        var flexBasis = ResolvedText(style, "flex-basis", cascade);
+        var basis = Length(flexBasis, available) is { } length ? length + Extra()
+            : (flexBasis != "content" || double.IsNaN(available)) && Resolved(style, "width", available, cascade) is { } width ? width + Extra()
+            : autoBasis?.Invoke(child) ?? FlatLayout.RowHeight;
+        var maximum = Resolved(style, "max-width", available, cascade) is { } max ? max + Extra() : double.PositiveInfinity;
+        var minWidth = ResolvedText(style, "min-width", cascade);
+        // A percentage min-width of a row being sized from its items is zero (Indefinite), not the automatic minimum.
+        var minimum = Length(minWidth, available) is { } min ? min + Extra()
+            : double.IsNaN(available) && minWidth is not null && minWidth.EndsWith('%') ? Extra()
+            : AutomaticMinimum();
         var grow = Number(style is null ? null : CssCascade.ValueOf(style, "flex-grow")) ?? 0;
         var shrink = Number(style is null ? null : CssCascade.ValueOf(style, "flex-shrink")) ?? 1;
         return new Item(basis, Math.Max(Math.Min(basis, maximum), minimum), minimum, maximum, grow, shrink);
+
+        double Extra() => double.IsNaN(extra) ? extra = ContentBoxExtra(style, available, cascade) : extra;
+
+        // https://drafts.csswg.org/css-flexbox/#min-size-auto: an item that is not a scroll container does not shrink
+        // below its content's minimum width. There is no text measurement here, so content is taken to be at least one
+        // row wide — enough for a port, a toggle or an icon to keep a box a pointer can hit — and a row of items as wide
+        // as autoMinimum makes it (its min-content width). The content size suggestion is capped by a definite width,
+        // never by the flex basis: a `flex: 1 0 0%` column holding a checkbox keeps its row, it does not collapse to
+        // nothing under its neighbour. An item with no content has none to keep, and the whole is clamped by the item's
+        // max-width.
+        double AutomaticMinimum()
+        {
+            if (IsScrollContainer(style) || !HasContent(child))
+            {
+                return 0;
+            }
+
+            var content = autoMinimum?.Invoke(child) ?? FlatLayout.RowHeight;
+            var specified = Resolved(style, "width", available, cascade) is { } width ? width + Extra() : double.PositiveInfinity;
+            return Math.Min(Math.Min(specified, content), maximum);
+        }
     }
 
     /// <summary>
-    /// https://drafts.csswg.org/css-flexbox/#min-size-auto: an item whose overflow is visible does not shrink below
-    /// its content's minimum width. There is no text measurement here, so content is taken to be at least one row
-    /// wide — enough for a port, a toggle or an icon to keep a box a pointer can hit — and a row of items as wide as
-    /// <paramref name="autoMinimum"/> makes it (its min-content width). The content size suggestion is capped by a
-    /// definite width, never by the flex basis: a <c>flex: 1 0 0%</c> column holding a checkbox keeps its row, it
-    /// does not collapse to nothing under its neighbour. An item with no content has none to keep, and the whole is
-    /// clamped by the item's <c>max-width</c>.
+    /// Whether a box is a scroll container (https://drafts.csswg.org/css-overflow-3/#scroll-container), whose automatic
+    /// minimum is zero: either axis <c>hidden</c>, <c>scroll</c> or <c>auto</c>, a <c>visible</c> or <c>clip</c> other
+    /// axis then computing to <c>auto</c> or <c>hidden</c>. <c>clip</c> on both axes clips without making one.
     /// </summary>
-    private static double AutomaticMinimum(Element child, Styling.NativeCssComputedStyle? style, double available, CssCascade.Traversal? cascade,
-        double maximum, Func<Element, double>? autoMinimum)
+    private static bool IsScrollContainer(Styling.NativeCssComputedStyle? style)
     {
-        if (style is not null && CssCascade.ValueOf(style, "overflow-x") is not (null or "" or "visible") || !HasContent(child))
+        return style is not null && (Scrolls(CssCascade.ValueOf(style, "overflow-x")) || Scrolls(CssCascade.ValueOf(style, "overflow-y")));
+
+        static bool Scrolls(string? overflow) => overflow is "hidden" or "scroll" or "auto" or "overlay";
+    }
+
+    /// <summary>
+    /// What a <c>content-box</c> item's border box adds to a length it specifies: its horizontal padding, a percentage
+    /// of <paramref name="available"/>, and its border where its style draws one. Nothing under <c>border-box</c>.
+    /// </summary>
+    private static double ContentBoxExtra(Styling.NativeCssComputedStyle? style, double available, CssCascade.Traversal? cascade)
+    {
+        if (style is null || CssCascade.ValueOf(style, "box-sizing") == "border-box")
         {
             return 0;
         }
 
-        var content = autoMinimum?.Invoke(child) ?? FlatLayout.RowHeight;
-        var specified = Resolved(style, "width", available, cascade) ?? double.PositiveInfinity;
-        return Math.Min(Math.Min(specified, content), maximum);
+        return (Resolved(style, "padding-left", available, cascade) ?? 0) + (Resolved(style, "padding-right", available, cascade) ?? 0)
+            + Border(style, "border-left-style", "border-left-width", cascade) + Border(style, "border-right-style", "border-right-width", cascade);
+
+        static double Border(Styling.NativeCssComputedStyle style, string drawn, string width, CssCascade.Traversal? cascade)
+            => CssCascade.ValueOf(style, drawn) is null or "" or "none" or "hidden" ? 0 : Resolved(style, width, 0, cascade) ?? 0;
     }
 
     /// <summary>
     /// <paramref name="child"/>'s min-content contribution to a row container's own min-content width
     /// (https://drafts.csswg.org/css-flexbox/#intrinsic-item-contributions): the larger of its content's min-content
-    /// width and its <c>width</c>, no more than its base size when it cannot grow and no less when it cannot shrink,
-    /// then clamped by its min and max widths.
+    /// width and its <c>width</c> as a border box, no more than its base size when it cannot grow and no less when it
+    /// cannot shrink, then clamped by its min and max widths.
     /// </summary>
     internal static double MinContribution(Element child, in Item item, double available, CssCascade.Traversal? cascade, Func<Element, double>? autoMinimum)
     {
+        var style = cascade?.LayoutOf(child);
         var size = HasContent(child) ? autoMinimum?.Invoke(child) ?? FlatLayout.RowHeight : 0;
-        size = Math.Max(size, Resolved(cascade?.LayoutOf(child), "width", available, cascade) ?? 0);
+        size = Math.Max(size, Resolved(style, "width", available, cascade) is { } width ? width + ContentBoxExtra(style, available, cascade) : 0);
         if (item.Grow == 0) size = Math.Min(size, item.Base);
         if (item.Shrink == 0) size = Math.Max(size, item.Base);
         return Math.Max(Math.Min(size, item.Maximum), item.Minimum);
@@ -466,7 +513,8 @@ internal static class FlexRow
 
         if (value.EndsWith('%'))
         {
-            return Number(value[..^1]) * available / 100;
+            // A percentage of an indefinite size does not resolve (Indefinite).
+            return double.IsNaN(available) ? null : Number(value[..^1]) * available / 100;
         }
 
         return value == "0" ? 0 : null;

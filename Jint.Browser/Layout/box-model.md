@@ -140,7 +140,15 @@ items and is taken from the space before it is shared ([CSS Box Alignment §8](h
 A content-sized row — an item with an automatic basis — is as wide as its in-flow items' hypothetical widths side by
 side, its gaps and its own padding and border, so a toolbar group whose buttons have a `min-width` and no `width` is as
 wide as those minima, and its automatic minimum keeps its items' min-content contributions side by side (the largest
-of them when it wraps): a group is never shrunk below its buttons. An absolutely positioned child is not a flex item
+of them when it wraps): a group is never shrunk below its buttons. While a row is sized from its items its width is
+indefinite ([§7.2.3](https://drafts.csswg.org/css-flexbox/#flex-basis-property)): an item whose `flex-basis` is a
+percentage or `content` counts its `width` there, else its content, as Edge's does; its percentage `width` does not
+resolve, its percentage `min-width` is zero ([CSS Sizing 3 §5.2.1](https://drafts.csswg.org/css-sizing-3/#cyclic-percentage-contribution)),
+and each resolves against the width the row then gets, where a `content` basis is the item's content whatever its
+`width`. An item's `flex-basis`, `width`, `min-width` and `max-width` size its content box under the initial `content-box`, so its
+box adds its horizontal padding and border to them ([CSS Box Sizing 3](https://drafts.csswg.org/css-box-sizing-3/#box-sizing)).
+Only a scroll container — either axis `hidden`, `scroll` or `auto` — loses its automatic minimum; `overflow: clip` keeps
+it. An absolutely positioned child is not a flex item
 ([§4.1](https://drafts.csswg.org/css-flexbox/#abspos-items)): it takes no share and no gap, starts at the content
 box's main-start edge until its insets move it, and does not widen a content-sized row. The synthetic intrinsic size
 of anything else is still a row, not measured text, and a leaf's own padding is not added to it; margins, main-axis
