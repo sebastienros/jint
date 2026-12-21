@@ -81,9 +81,40 @@ internal static class WindowInstaller
         "error", "unhandledrejection", "rejectionhandled",
     ];
 
+    private static readonly string[] _selfAliases = ["window", "self", "frames", "top", "parent"];
     private static readonly JsObjectShape _frameWindowShape = BuildFrameWindowShape();
     private static readonly JsObjectShape _windowShape = BuildWindowShape();
     private static readonly JsObjectShape _mediaQueryListShape = BuildMediaQueryListShape();
+
+    private static ObjectInstance GetMediaQueryListPrototype(PageRuntime runtime)
+    {
+        if (runtime.MediaQueryListPrototype is { } existing)
+        {
+            return existing;
+        }
+
+        var engine = runtime.Engine;
+        var realm = engine._mainRealm;
+        var prototype = _mediaQueryListShape.Instantiate(engine, realm.Intrinsics.EventTarget.PrototypeObject);
+        var iface = new MediaQueryListInterfaceObject(engine, realm, prototype);
+        prototype.DefineOwnPropertyUnchecked(
+            "constructor",
+            new PropertyDescriptor(iface, PropertyFlag.NonEnumerable));
+        runtime.MediaQueryListPrototype = prototype;
+        runtime.MediaQueryListInterface = iface;
+        return prototype;
+    }
+
+    private static ObjectInstance GetMediaQueryListInterface(PageRuntime runtime)
+    {
+        if (runtime.MediaQueryListInterface is { } existing)
+        {
+            return existing;
+        }
+
+        GetMediaQueryListPrototype(runtime);
+        return runtime.MediaQueryListInterface!;
+    }
 
 
     /// <summary>Installs <c>Window</c> on <paramref name="runtime"/>'s engine. Called once, at construction.</summary>
@@ -117,15 +148,6 @@ internal static class WindowInstaller
 
         runtime.WindowPrototype = windowPrototype;
 
-        var mediaQueryListPrototype = _mediaQueryListShape.Instantiate(engine, realm.Intrinsics.EventTarget.PrototypeObject);
-        var mediaQueryListInterface = new MediaQueryListInterfaceObject(engine, realm, mediaQueryListPrototype);
-
-        mediaQueryListPrototype.DefineOwnPropertyUnchecked(
-            "constructor",
-            new PropertyDescriptor(mediaQueryListInterface, PropertyFlag.NonEnumerable));
-
-        runtime.MediaQueryListPrototype = mediaQueryListPrototype;
-
         // Before anything reads a property off the global, so no cached lookup predates the new chain.
         global.Prototype = windowPrototype;
 
@@ -156,7 +178,7 @@ internal static class WindowInstaller
                     PropertyFlag.Configurable | PropertyFlag.Enumerable));
         }
 
-        foreach (var name in (string[]) ["window", "self", "frames", "top", "parent"])
+        foreach (var name in _selfAliases)
         {
             engine.AddLazyGlobal(name, static e => e._mainRealm.GlobalObject);
         }
@@ -194,7 +216,7 @@ internal static class WindowInstaller
         // Both interface objects are handed in as state rather than built by the factory, because the one the
         // global names has to be the one the prototype's `constructor` slot already holds.
         engine.AddLazyGlobal("Window", windowInterface, static (_, value) => value, PropertyFlag.NonEnumerable);
-        engine.AddLazyGlobal("MediaQueryList", mediaQueryListInterface, static (_, value) => value, PropertyFlag.NonEnumerable);
+        engine.AddLazyGlobal("MediaQueryList", static e => GetMediaQueryListInterface(PageRuntime.Find(e)!), PropertyFlag.NonEnumerable);
 
         // The observers and the views the window carries, each as lazy globals of their own so that a page
         // touching none of them builds none of their prototypes.
@@ -441,7 +463,7 @@ internal static class WindowInstaller
                 return dialog.Accepted ? JsString.Create(dialog.PromptText) : JsValue.Null;
             }), enumerable: true)
             .PerRealmSlot("matchMedia", Operation("matchMedia", 1, static (runtime, args) =>
-                new JsMediaQueryList(runtime, runtime.MediaQueryListPrototype!, TypeConverter.ToString(args.At(0)))), enumerable: true)
+                new JsMediaQueryList(runtime, GetMediaQueryListPrototype(runtime), TypeConverter.ToString(args.At(0)))), enumerable: true)
             .PerRealmSlot("getComputedStyle", Operation("getComputedStyle", 1, GetComputedStyle), enumerable: true)
             .PerRealmSlot("requestAnimationFrame", Operation("requestAnimationFrame", 1, static (runtime, args) =>
             {

@@ -61,11 +61,13 @@ public sealed class ComputedStyleTests
         (await page.EvaluateAsync<int>("hidden.getClientRects().length")).Should().Be(0);
         (await page.EvaluateAsync<int>("invisible.getClientRects().length")).Should().Be(1, "a visibility: hidden box is still laid out");
         (await page.EvaluateAsync<string>("document.body.innerText")).Should().Be("sized text");
+        // The valid width and padding win: a content-box item's border box is 24 + 3 wide, as in a browser, and the flat
+        // model's resolved width is its box's (Layout/box-model.md), where a browser would answer the content's 24px.
         (await page.EvaluateAsync<string>("getComputedStyle(sized).width + '|' + getComputedStyle(sized).height + '|' + getComputedStyle(sized).paddingLeft"))
-            .Should().Be("24px|16px|3px");
-        (await page.EvaluateAsync<double>("sized.getBoundingClientRect().width")).Should().Be(24);
+            .Should().Be("27px|16px|3px");
+        (await page.EvaluateAsync<double>("sized.getBoundingClientRect().width")).Should().Be(27);
         await page.EvaluateAsync("sized.style.setProperty('width', 'bogus', 'important'); sized.style.paddingLeft='auto'");
-        (await page.EvaluateAsync<double>("sized.getBoundingClientRect().width")).Should().Be(24);
+        (await page.EvaluateAsync<double>("sized.getBoundingClientRect().width")).Should().Be(27);
         page.Errors.Should().BeEmpty();
     }
 

@@ -633,18 +633,21 @@ public sealed partial class Page
 
         try
         {
-            var creator = await _loop.PostAsync(engine => CreationFactsOf(engine, Dom.DomDocumentOrigin.InheritsCreator(url))).ConfigureAwait(false);
+            var inheritsCreator = Dom.DomDocumentOrigin.InheritsCreator(url);
+            var creator = !inheritsCreator || !_loop.HasEngine
+                ? new DocumentCreationFacts(Dom.DomDocumentOrigin.Opaque(), null)
+                : await _loop.PostAsync(engine => CreationFactsOf(engine, includeBaseUrl: true)).ConfigureAwait(false);
             var loaderId = NextLoaderId();
             _observer?.NavigationStarted(url, loaderId);
 
-            if (_load is not null)
+            if (_load is not null || _loop.HasEngine)
             {
                 // beforeunload fires and is never honoured: a host replacing the content means it, and there
                 // is no NavigationOptions here to say otherwise.
                 await _loop.PostAsync(FireBeforeUnload).ConfigureAwait(false);
             }
 
-            await _loop.PostAsync(engine => Commit(
+            await _loop.PostWithoutEngineAsync(engine => Commit(
                 engine,
                 new CommitRequest(url, html, Response: null, HistoryMode.Push, TraversalIndex: -1, Referrer: ReferrerFor(_url), OnPhase: null, LoaderId: loaderId, Creator: creator))).ConfigureAwait(false);
         }
@@ -797,17 +800,35 @@ public sealed partial class Page
         }
 
         var href = target.Serialize();
-        var creator = request.Creator ?? await _loop.PostAsync(engine => CreationFactsOf(engine, Dom.DomDocumentOrigin.InheritsCreator(href))).ConfigureAwait(false);
+        var inheritsCreator = Dom.DomDocumentOrigin.InheritsCreator(href);
+        var creator = request.Creator ?? (!inheritsCreator || !_loop.HasEngine
+            ? new DocumentCreationFacts(Dom.DomDocumentOrigin.Opaque(), null)
+            : await _loop.PostAsync(engine => CreationFactsOf(engine, includeBaseUrl: true)).ConfigureAwait(false));
 
         // https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate step 3: a URL equal to the
         // current one with fragments excluded, and whose own fragment is non-null, keeps the document, the
         // engine and everything on it. The fragment being non-null is what makes navigating to the same URL
         // without one a reload rather than a no-op — and `location.reload()` says so outright, because the
         // URL it re-navigates to may well carry a fragment already.
-        if (!request.Reload && _load is not null && target.Fragment is not null && PageUrl.IsSameDocument(current, href))
+        // Check _loop.HasEngine as well as _load: a prior navigation with WaitUntil.Commit/DomContentLoaded
+        // may still be finishing LoadInto on the loop thread, so checking _load inside the loop serializes
+        // behind that commit rather than observing a transient null _load from the caller thread.
+        if (!request.Reload && (_load is not null || _loop.HasEngine) && target.Fragment is not null && PageUrl.IsSameDocument(current, href))
         {
-            await _loop.PostAsync(engine => FragmentNavigate(engine, href, request.History)).ConfigureAwait(false);
-            return _response;
+            var handled = await _loop.PostAsync(engine =>
+            {
+                if (_load is null)
+                {
+                    return false;
+                }
+
+                FragmentNavigate(engine, href, request.History);
+                return true;
+            }).ConfigureAwait(false);
+            if (handled)
+            {
+                return _response;
+            }
         }
 
         // Minted here rather than at the commit, because a client is told a navigation started before
@@ -815,7 +836,7 @@ public sealed partial class Page
         var loaderId = NextLoaderId();
         _observer?.NavigationStarted(href, loaderId);
 
-        if (_load is not null)
+        if (_load is not null || _loop.HasEngine)
         {
             var stay = await _loop.PostAsync(FireBeforeUnload).ConfigureAwait(false);
             if (stay && request.Options.AllowCancel)
@@ -863,7 +884,7 @@ public sealed partial class Page
         var signals = new NavigationSignals();
         var referrer = request.Referrer ?? ReferrerFor(initiatorUrl);
 
-        var commit = _loop.PostAsync(engine =>
+        var commit = _loop.PostWithoutEngineAsync(engine =>
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (_browserUiNavigation is { } ui && ui.Token == request.NavigationCancellation)
@@ -883,28 +904,38 @@ public sealed partial class Page
                     ResourceTiming: resourceTiming));
         });
 
-        // The signal for the requested phase, so that WaitUntil.Commit really does answer before the load
-        // events have run. A commit that fails before its phase arrives wins the race and throws.
-        var wanted = signals.For(request.Options.WaitUntil);
-        var finished = await Task.WhenAny(commit, wanted).ConfigureAwait(false);
-
-        if (ReferenceEquals(finished, commit))
+        if (request.Options.WaitUntil == WaitUntilState.Load)
         {
+            // NavigationPhase.Loaded is raised inside PageDocument.Load just before LoadInto publishes
+            // _load and _mainFrame (and Commit fires popstate on traversals). Awaiting commit itself ensures
+            // those fields are published before NavigateAsync returns.
             await commit.ConfigureAwait(false);
         }
         else
         {
-            // The rest of the load runs on; its failure would otherwise be an unobserved faulted task.
-            _ = commit.ContinueWith(
-                static (task, state) =>
-                {
-                    if (task.Exception is { } exception)
+            // The signal for the requested phase, so that WaitUntil.Commit really does answer before the load
+            // events have run. A commit that fails before its phase arrives wins the race and throws.
+            var wanted = signals.For(request.Options.WaitUntil);
+            var finished = await Task.WhenAny(commit, wanted).ConfigureAwait(false);
+
+            if (ReferenceEquals(finished, commit))
+            {
+                await commit.ConfigureAwait(false);
+            }
+            else
+            {
+                // The rest of the load runs on; its failure would otherwise be an unobserved faulted task.
+                _ = commit.ContinueWith(
+                    static (task, state) =>
                     {
-                        ((Page) state!)._recorder.Add(PageErrorKind.ReportedError, exception.GetBaseException().Message, "Navigation");
-                    }
-                },
-                this,
-                TaskScheduler.Default);
+                        if (task.Exception is { } exception)
+                        {
+                            ((Page) state!)._recorder.Add(PageErrorKind.ReportedError, exception.GetBaseException().Message, "Navigation");
+                        }
+                    },
+                    this,
+                    TaskScheduler.Default);
+            }
         }
 
         return response;
@@ -940,12 +971,12 @@ public sealed partial class Page
             fetchOptions.MaxRedirects,
             Emulation.EffectiveUserAgent);
 
-        // Resolved on the page's own thread, because that is where a host's client factory is documented to
-        // be called and where the engine it is handed belongs. The engine it sees is the one the outgoing
-        // document ran in — the engine that will show the new one does not exist yet — which is the same
-        // engine every subresource of that document already went through.
-        var transport = await _loop.PostAsync(engine =>
-            new DocumentTransport(_network.ClientFor(engine), engine._webApi?.TimeProvider ?? TimeProvider.System)).ConfigureAwait(false);
+        // Resolved on the page's own thread only when a custom per-engine client factory or engine configuration
+        // callback may supply a custom client/TimeProvider; otherwise avoid a mailbox hop and lazy-engine init.
+        var transport = _network.ClientFactory is null && _options.EngineConfiguration.Count == 0
+            ? new DocumentTransport(_network.Client ?? FetchTransport.SharedClient, TimeProvider.System)
+            : await _loop.PostAsync(engine =>
+                new DocumentTransport(_network.ClientFor(engine), engine._webApi?.TimeProvider ?? TimeProvider.System)).ConfigureAwait(false);
 
         try
         {
@@ -965,9 +996,12 @@ public sealed partial class Page
     /// <summary>
     /// The commit, on the page loop: unload the old document, swap the engine, parse the new one.
     /// </summary>
-    private object? Commit(Engine current, CommitRequest request)
+    private object? Commit(Engine? current, CommitRequest request)
     {
-        Unload(current);
+        if (current is not null)
+        {
+            Unload(current);
+        }
 
         var documentId = _history.NextDocumentId();
         var history = request.History;
@@ -994,7 +1028,14 @@ public sealed partial class Page
             switch (history)
             {
                 case HistoryMode.Replace:
-                    _history.Replace(request.Url, documentId);
+                    if (_history.Current is null)
+                    {
+                        _history.Push(request.Url, documentId);
+                    }
+                    else
+                    {
+                        _history.Replace(request.Url, documentId);
+                    }
                     break;
 
                 case HistoryMode.Traverse:
@@ -1045,7 +1086,7 @@ public sealed partial class Page
     /// </summary>
     private bool FireBeforeUnload(Engine engine)
     {
-        if (PageRuntime.Find(engine) is not { } runtime || engine._webApi?.GlobalEventTarget is not { } window)
+        if (_load is null || PageRuntime.Find(engine) is not { } runtime || engine._webApi?.GlobalEventTarget is not { } window)
         {
             return false;
         }
@@ -1094,7 +1135,8 @@ public sealed partial class Page
         string loaderId,
         string contentType = Dom.DomContentType.Html,
         DocumentCreationFacts? creator = null,
-        FetchResourceTiming? resourceTiming = null)
+        FetchResourceTiming? resourceTiming = null,
+        bool signalNavigation = true)
     {
         // The previous document goes first, and the page describes nothing until the new one exists. The
         // engine that document belonged to has already been replaced, so nothing can reach it; and a parse
@@ -1136,7 +1178,11 @@ public sealed partial class Page
             // line after it — the wait would answer for the wrong navigation and the page would still be showing
             // the previous document. Waking here means every waiter is woken before any caller can arm one.
             // What a woken waiter then posts queues behind this request, so it still observes the parsed document.
-            SignalNavigation();
+            // Initial about:blank materialization (eager or lazy) is not a navigation and must not wake waiters.
+            if (signalNavigation)
+            {
+                SignalNavigation();
+            }
 
             var load = PageDocument.Load(runtime, markup, url, contentType, phase =>
             {
@@ -1182,7 +1228,10 @@ public sealed partial class Page
         }
 
         observer.Phase(phase, loaderId);
-        ReportTitle(Dom.DomDocumentReads.Title(runtime.Dom, runtime.Document));
+        if (_observer is not null)
+        {
+            ReportTitle(Dom.DomDocumentReads.Title(runtime.Dom, runtime.Document));
+        }
 
         if (phase == NavigationPhase.Loaded)
         {

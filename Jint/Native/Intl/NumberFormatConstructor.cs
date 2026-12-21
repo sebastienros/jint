@@ -362,6 +362,7 @@ internal sealed partial class NumberFormatConstructor : Constructor
             proto,
             finalResolvedLocale,
             Data.ResolvedNumberingSystem.Resolve(_engine, resolvedNumberingSystem),
+            Data.NumberSymbolData.Of(resolvedLocale, resolvedNumberingSystem),
             style,
             currency,
             currencyDisplay,

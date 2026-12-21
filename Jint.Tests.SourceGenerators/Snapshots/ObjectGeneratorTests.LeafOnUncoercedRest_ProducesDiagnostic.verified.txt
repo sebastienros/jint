@@ -1,17 +1,2 @@
-﻿{
-  Diagnostics: [
-    {
-      Location: : (13,27)-(13,30),
-      Message: Method 'Bad' requests Leaf = true but the generator cannot honor it: its [Rest] tail hands the body raw JsValues, so nothing stops it coercing one through a user valueOf/toString inside the frameless window — declare the tail's conversion ([Rest, ToNumber] ReadOnlySpan<double>, …) so the lane can guard it,
-      Severity: Error,
-      Descriptor: {
-        Id: JINT023,
-        Title: [JsFunction] cannot be invoked through the requested fast-call lane,
-        MessageFormat: Method '{0}' requests {1} = true but the generator cannot honor it: {2},
-        Category: Jint.SourceGenerators,
-        DefaultSeverity: Error,
-        IsEnabledByDefault: true
-      }
-    }
-  ]
-}
+﻿(14,28)-(14,31): error JINT023: Method 'Bad' requests Leaf = true but the generator cannot honor it: its [Rest] tail hands the body raw JsValues, so nothing stops it coercing one through a user valueOf/toString inside the frameless window — declare the tail's conversion ([Rest, ToNumber] ReadOnlySpan<double>, …) so the lane can guard it
+    (no syntax tree)

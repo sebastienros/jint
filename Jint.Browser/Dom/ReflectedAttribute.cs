@@ -117,6 +117,7 @@ internal sealed class ReflectedAttribute
     private readonly string[] _keywords;
     private readonly string? _missing;
     private readonly string? _invalid;
+    private readonly string? _empty;
     private readonly double _default;
     private readonly long _min;
     private readonly long _max;
@@ -136,7 +137,8 @@ internal sealed class ReflectedAttribute
         long max = 0,
         bool legacyNull = false,
         bool documentUrlWhenEmpty = false,
-        ReflectedTarget target = ReflectedTarget.Self)
+        ReflectedTarget target = ReflectedTarget.Self,
+        string? empty = null)
     {
         Member = member;
         _attribute = attribute;
@@ -144,6 +146,7 @@ internal sealed class ReflectedAttribute
         _keywords = keywords ?? [];
         _missing = missing;
         _invalid = invalid;
+        _empty = empty;
         _default = fallback;
         _min = min;
         _max = max;
@@ -203,14 +206,19 @@ internal sealed class ReflectedAttribute
     /// </param>
     /// <param name="invalid">The invalid value default; the missing value default when there is none.</param>
     /// <param name="target">Which element the content attribute lives on.</param>
+    /// <param name="empty">
+    /// The empty value default, for an attribute whose empty string is a state without being one of its keywords —
+    /// <c>popover=""</c> is the Auto state, whose keyword is <c>auto</c>, while an invalid value is Manual.
+    /// </param>
     internal static ReflectedAttribute Enumerated(
         string member,
         string attribute,
         string[] keywords,
         string? missing,
         string? invalid,
-        ReflectedTarget target = ReflectedTarget.Self)
-        => new(member, attribute, ReflectedKind.Enumerated, keywords, missing, invalid, target: target);
+        ReflectedTarget target = ReflectedTarget.Self,
+        string? empty = null)
+        => new(member, attribute, ReflectedKind.Enumerated, keywords, missing, invalid, target: target, empty: empty);
 
     /// <summary>A <c>boolean</c> attribute: the attribute's presence and nothing else.</summary>
     internal static ReflectedAttribute Boolean(string member, string attribute)
@@ -616,6 +624,11 @@ internal sealed class ReflectedAttribute
         if (value is null)
         {
             return _missing is null ? JsValue.Null : JsString.Create(_missing);
+        }
+
+        if (value.Length == 0 && _empty is not null)
+        {
+            return JsString.Create(_empty);
         }
 
         foreach (var keyword in _keywords)

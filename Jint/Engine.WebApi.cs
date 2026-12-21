@@ -486,6 +486,29 @@ internal sealed class WebApiEngineState
     private FetchNetworkContext? _fetchNetwork;
 
     /// <summary>
+    /// What a host with documents answers about a realm's environment settings object, or
+    /// <see langword="null"/> to leave <see cref="FetchNetwork"/>'s settings the answer for every realm.
+    /// </summary>
+    internal IEnvironmentSettingsProvider? EnvironmentSettings { get; set; }
+
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/webappapis.html#api-base-url of the environment
+    /// <paramref name="realm"/> belongs to — what <c>Request</c>, <c>XMLHttpRequest.open</c>,
+    /// <c>EventSource</c> and <c>WebSocket</c> parse a relative URL against.
+    /// </summary>
+    internal Jint.WebApi.Url.Parsing.UrlRecord? ApiBaseUrl(Realm realm)
+        => EnvironmentSettings?.ApiBaseUrl(realm) ?? FetchNetwork.BaseUrl;
+
+    /// <summary>
+    /// What a request from <paramref name="realm"/> whose referrer is <c>"client"</c> starts from, or
+    /// <see langword="null"/> for no referrer. Engine thread: a host's answer reads the document.
+    /// </summary>
+    internal Jint.WebApi.Url.Parsing.UrlRecord? ClientReferrer(Realm realm)
+        => EnvironmentSettings is { } settings && settings.TryGetClientReferrer(realm, out var referrer)
+            ? referrer
+            : FetchNetwork.Referrer;
+
+    /// <summary>
     /// Where the <c>caches</c> object keeps what a script stored, or <see langword="null"/> when the Cache
     /// API is off. Resolved once, when the engine is built — either the host's provider or a private
     /// in-memory one — so two engines built from one shared <see cref="Options"/> do not share a cache

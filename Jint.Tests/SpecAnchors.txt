@@ -15,7 +15,7 @@
 # resolving here until somebody re-runs that.
 #
 verified: 2026-12-03
-anchors: 1400
+anchors: 1406
 absent: 2
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
@@ -280,6 +280,7 @@ ecma262 sec-definefield
 ecma262 sec-definemethodproperty
 ecma262 sec-deletepropertyorthrow
 ecma262 sec-detacharraybuffer
+ecma262 sec-directive-prologues-and-the-use-strict-directive
 ecma262 sec-disposablestack.prototype.dispose
 ecma262 sec-disposablestack.prototype.move
 ecma262 sec-disposeresources
@@ -471,6 +472,7 @@ ecma262 sec-lengthofarraylike
 ecma262 sec-let-and-const-declarations-runtime-semantics-evaluation
 ecma262 sec-line-terminators
 ecma262 sec-literals-numeric-literals
+ecma262 sec-literals-string-literals
 ecma262 sec-localtime
 ecma262 sec-loopcontinues
 ecma262 sec-makedataviewwithbufferwitnessrecord
@@ -551,6 +553,7 @@ ecma262 sec-object-environment-records-initializebinding-n-v
 ecma262 sec-object-environment-records-setmutablebinding-n-v-s
 ecma262 sec-object-initializer
 ecma262 sec-object-initializer-runtime-semantics-propertydefinitionevaluation
+ecma262 sec-object-initializer-static-semantics-early-errors
 ecma262 sec-object-value
 ecma262 sec-object.assign
 ecma262 sec-object.create
@@ -974,6 +977,7 @@ ecma402 sec-collationsoflocale
 ecma402 sec-computeexponent
 ecma402 sec-computeexponentformagnitude
 ecma402 sec-createdatetimeformat
+ecma402 sec-createpartsfromlist
 ecma402 sec-createsegmentdataobject
 ecma402 sec-createsegmentiterator
 ecma402 sec-createsegmentsobject
@@ -988,6 +992,8 @@ ecma402 sec-formatdatetimepattern
 ecma402 sec-formatdatetimerange
 ecma402 sec-formatdatetimerangetoparts
 ecma402 sec-formatdatetimetoparts
+ecma402 sec-formatlist
+ecma402 sec-formatlisttoparts
 ecma402 sec-formatnumber
 ecma402 sec-formatnumberstring
 ecma402 sec-formatnumbertoparts

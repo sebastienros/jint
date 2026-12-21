@@ -19,6 +19,18 @@ public abstract partial class Node
 {
     private Document? _ownerDocument;
     private protected NodeRareData? _rare;
+    internal object? _browserWrapper;
+    internal object? _browserCreationRealm;
+    internal bool _subtreeMayContainMeta;
+
+    internal void MarkSubtreeMayContainMeta()
+    {
+        for (Node? current = this; current is not null && !current._subtreeMayContainMeta;
+            current = current.ParentNode ?? (current as ShadowRoot)?.Host)
+        {
+            current._subtreeMayContainMeta = true;
+        }
+    }
 
     private protected virtual NodeRareData CreateRareData() => new();
     private protected NodeRareData Rare => _rare ??= CreateRareData();
@@ -628,7 +640,10 @@ public abstract partial class Node
         node.PreviousSibling = null;
         node.NextSibling = null;
         removalCapture?.CommittedRemoval(node);
-        (parent as Document ?? parent._ownerDocument!).MarkMutation(parent, NativeMutationKind.ChildList, changedChild: node);
+        var owner = parent as Document ?? parent._ownerDocument!;
+        // HTML's removing steps hide a showing popover in the removed subtree; a document with none pays a null check.
+        if (owner.PopoverTopLayer is { Count: > 0 }) HtmlPopoverState.Removing(owner, node);
+        owner.MarkMutation(parent, NativeMutationKind.ChildList, changedChild: node);
         SlotAssignment.AfterRemoval(parent, node);
         HtmlFormAssociation.Removed(node, formRemoval);
         HtmlSelectMutations.Removed(node, parent);
@@ -661,6 +676,11 @@ public abstract partial class Node
         else
         {
             LastChild = node;
+        }
+
+        if (node._subtreeMayContainMeta)
+        {
+            MarkSubtreeMayContainMeta();
         }
 
         (this as Document ?? _ownerDocument!).MarkTreeMutation(node);

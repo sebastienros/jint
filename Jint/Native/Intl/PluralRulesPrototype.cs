@@ -79,9 +79,7 @@ internal sealed partial class PluralRulesPrototype : Prototype
             Throw.RangeError(_realm, "Invalid number");
         }
 
-        // For range, we typically use the end value's plural category
-        // This is a simplification - full CLDR data would have specific range rules
-        return pluralRules.Select(y);
+        return pluralRules.SelectRange(x, y);
     }
 
     /// <summary>

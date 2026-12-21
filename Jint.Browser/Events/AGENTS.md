@@ -32,13 +32,14 @@ second bus:
 | a form submits or resets | `invalid` at each failing control, `submit` (cancelable, carrying the `submitter`), `reset` (cancelable) | `Events/FormSubmission` |
 | focus moves | `blur`, `focusout`, `focus`, `focusin`, and `change` for a control the user edited | `Events/FocusController` |
 | a key edits a text control | `keydown`, `keypress`, `beforeinput` (cancelable), `input`, `keyup` | `Events/InputDispatcher`, `Events/TextEditing`, `Events/ContentEditing` ([below](#the-keyboard-and-the-editor-under-it)) |
+| a popover shows or hides | `beforetoggle` (cancelable when showing), then a queued, coalesced `toggle`, both carrying the invoker as `source` | `Dom/BrowserPopovers`: `showPopover`/`hidePopover`/`togglePopover`, a `popovertarget` button's activation behaviour, light dismiss from a trusted press and release in `InputDispatcher`, and <kbd>Escape</kbd> as the close request |
 | the selection moves | `selectionchange`, queued and coalesced | `Events/SelectionChange`, from `Events/TextEditing` for a text control and from `Dom/Views/JsSelection` for the document |
 | a client drives a touch | `touchstart`, `touchmove`, `touchend`, `touchcancel`, and the four compatibility mouse events a tap leaves | `Events/InputDispatcher.Touch` ([below](#touch-a-gesture-outlives-the-command)) |
 
 Every listener on that table returns to a microtask checkpoint, because the point that fires it is a turn of the loop rather than a script — see [`Jint/WebApi/AGENTS.md`](../../Jint/WebApi/AGENTS.md#web-apis). `AnimationFrameLane` owes the same cleanup by hand, since one frame is one job over many callbacks.
 
 `toggle` and `selectionchange` are the two that are **queued** rather than fired in place, on the engine's
-own task queue, because their specifications say so — a test that clicks a `<summary>` or moves the caret has
+own task queue (a dialog's and a popover's `toggle` through one `Events/ToggleTaskTracker`), because their specifications say so — a test that clicks a `<summary>` or moves the caret has
 to pump before it sees the event. `selectionchange` is also **coalesced**: the Selection API gives each
 document and each text control a *has scheduled selectionchange event* flag, so a script that moves the
 caret ten times in one turn is heard once, after its own code returns. **Where it is fired is the target's

@@ -19,9 +19,12 @@ internal sealed partial class NativeCssComputedStyle(NativeCssQuery query, Eleme
     // Set when this view answers for a pseudo-element of Element (its originating element) rather than Element.
     internal SelectorPseudoElement? Pseudo { get; init; }
     internal string GetPropertyValue(string name) => query.GetProperty(Element, Pseudo, name, ref _matching).Text;
+    internal string GetNormalizedPropertyValue(string name) => query.GetNormalizedProperty(Element, Pseudo, name, ref _matching).Text;
     internal NativeCssProperty GetProperty(string name) => query.GetProperty(Element, Pseudo, name, ref _matching);
     internal NativeCssProperty GetNormalizedProperty(string name) => query.GetNormalizedProperty(Element, Pseudo, name, ref _matching);
     internal bool HasPropertyInput(string name) => query.HasPropertyInput(Element, Pseudo, name, ref _matching);
+    // Which of two winning declarations of this element the cascade orders first (NativeCssQuery.CompareWinners).
+    internal int CompareWinners(NativeCssProperty left, NativeCssProperty right) => query.CompareWinners(left, right);
     internal NativeCssComputedStyle For(Element target)
     {
         var view = new NativeCssComputedStyle(query, target, _matching, witness);

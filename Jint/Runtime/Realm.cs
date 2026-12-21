@@ -10,6 +10,8 @@ public sealed class Realm
 {
     // HTML document settings can supply a module map without changing the engine's default loader.
     internal IModuleLoader? ModuleLoader;
+    internal object? _browserDomRealm;
+    internal object? _browserEventRealm;
 
     /// <summary>
     /// The realm's [[TemplateMap]]: the template object canonicalized for each tagged-template Parse Node

@@ -60,6 +60,11 @@ internal sealed class HtmlElementState
 
     internal bool SelectedContentDisabled { get; set; }
 
+    // HTML §6.12's popover visibility state and opened in popover mode, which HtmlPopoverState sets and
+    // :popover-open reads (https://html.spec.whatwg.org/multipage/popover.html#popover-visibility-state).
+    internal bool PopoverShowing;
+    internal HtmlPopoverMode PopoverOpenedMode;
+
     private HtmlSelectState? _select;
     internal HtmlSelectState? Select => GetSelectState(default);
     internal HtmlSelectState? GetSelectState(CancellationToken token)

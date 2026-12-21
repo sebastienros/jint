@@ -452,6 +452,20 @@ internal Jint.HtmlParser.HtmlOptionState
     SetValue
     get_DefaultSelected
     get_Selected
+internal Jint.HtmlParser.HtmlPopoverMode
+internal Jint.HtmlParser.HtmlPopoverState
+    AnyShowing
+    IsShowing
+    MarkHidden
+    MarkShowing
+    OpenedMode
+    Revision
+    ShowingAutoList
+    TopLayer
+    TopLayerView
+    TopmostAuto
+    TypeOf
+internal Jint.HtmlParser.HtmlPopoverType
 internal Jint.HtmlParser.HtmlRadioGroupFacts
     get_CheckedCount
     get_RequiredCount
@@ -664,6 +678,14 @@ public Jint.HtmlParser.Document
     FlushPendingMutationNotifications
     MarkMutation
     SetCustomElementRegistry
+    _browserBrowsingContext (field)
+    _browserCssHost (field)
+    _browserCssResources (field)
+    _browserCssTraversal (field)
+    _browserDomState (field)
+    _browserFocusStore (field)
+    _browserRulePlan (field)
+    _browserSemanticRevision (field)
     get_AdoptionObserver
     get_CustomElementRegistry
     get_ExistingTemplateContentsOwnerDocument
@@ -710,6 +732,8 @@ public Jint.HtmlParser.NativeXPath
 public Jint.HtmlParser.NativeXPathExpression
     EvaluatePrepared
 public Jint.HtmlParser.Node
+    _browserCreationRealm (field)
+    _browserWrapper (field)
     get_TreeShadowRoot
 public Jint.HtmlParser.Text
     DataAt

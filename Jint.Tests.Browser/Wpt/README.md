@@ -40,9 +40,9 @@ vendored here yet. Its plugin is [`tools/wpt-scoreboard/`](../../tools/wpt-score
 | `html/semantics/selectors/pseudo-classes/` | 27 | 0 | 122 | 1 |
 | `custom-elements/` | 16 | 0 | 513 | 7 |
 | `custom-elements/parser/` | 8 | 0 | 20 | 6 |
-| `custom-elements/reactions/` | 14 | 0 | 255 | 28 |
+| `custom-elements/reactions/` | 14 | 0 | 255 | 26 |
 | `custom-elements/upgrading/` | 2 | 0 | 7 | 0 |
-| **total** | **392** | **9** | **66,930** | **76** |
+| **total** | **392** | **9** | **66,930** | **74** |
 
 *Measured on Windows.* **Documents** are `.html` files in this repository; **Synthesized** are the
 `<name>.any.html` wrappers `WptServerWrappers` manufactures for a suite's `.any.js` files, which are bytes

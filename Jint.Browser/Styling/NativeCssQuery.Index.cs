@@ -19,9 +19,10 @@ internal sealed partial class NativeCssQuery
 
     /// <summary>
     /// Style rules bucketed by the id, class or type name their selector's subject must carry, as in
-    /// LightPanda's StyleManager. It narrows which rules are tried on an element; the matcher still decides.
-    /// Keys compare case-insensitively, a superset of quirks-mode and HTML type-name matching, so the
-    /// filter can only admit extra rules, never drop one.
+    /// LightPanda's StyleManager, or failing those by an attribute it must carry. It narrows which rules are tried
+    /// on an element; the matcher still decides. Keys compare case-insensitively, a superset of quirks-mode, HTML
+    /// type-name and HTML attribute-name matching, and an attribute key is looked up for every attribute whatever
+    /// its namespace, so the filter can only admit extra rules, never drop one.
     /// </summary>
     private sealed class RuleIndex
     {
@@ -30,6 +31,8 @@ internal sealed partial class NativeCssQuery
         // Keyed by an ASCII-case-folded hash so a class token is looked up as a span, without a substring.
         private readonly Dictionary<int, ClassBucket> _classes = new();
         private readonly Dictionary<string, List<int>> _types = new(StringComparer.OrdinalIgnoreCase);
+        // The UA sheet's [hidden], [dir] and [popover] rules, which would otherwise be tried on every element.
+        private readonly Dictionary<string, List<int>> _attributes = new(StringComparer.OrdinalIgnoreCase);
 
         // Per rule: the hashes of the keys each branch needs among the subject's ancestors (null: none can rule it
         // out), and whether its subjects are all, or none, pseudo-elements.
@@ -38,9 +41,13 @@ internal sealed partial class NativeCssQuery
         private readonly bool[] _noPseudo;
         private readonly bool[] _declaresLayout;
         private readonly bool[] _affectsMeasurements;
+        private readonly bool[] _declaresCustom;
+        private readonly RuleFlags[] _flags;
+        private readonly ulong[] _propertyMasks;
+        private readonly bool _hasScrollOffsets;
 
         internal RuleIndex(List<(CssStyleRule Rule, NativeCssOrigin Origin, long Order, string? NamespaceUri, NativeCssLayer Layer)> rules,
-            CssValueWork work)
+            RuleFlags[] flags, ulong[] propertyMasks, CssValueWork work)
         {
             var keys = new List<SelectorSubjectKey>();
             var ancestors = new List<List<SelectorSubjectKey>>();
@@ -49,15 +56,21 @@ internal sealed partial class NativeCssQuery
             _noPseudo = new bool[rules.Count];
             _declaresLayout = new bool[rules.Count];
             _affectsMeasurements = new bool[rules.Count];
+            _declaresCustom = new bool[rules.Count];
+            _flags = flags;
+            _propertyMasks = propertyMasks;
+            var hasScrollOffsets = false;
             for (var i = 0; i < rules.Count; i++)
             {
                 work.Charge(1);
                 var selector = rules[i].Rule.Selector;
                 _pseudoOnly[i] = SelectorSubjectKeys.AllSubjectsArePseudoElements(selector);
                 _noPseudo[i] = SelectorSubjectKeys.NoSubjectIsAPseudoElement(selector);
-                var flags = FlagsOf(rules[i].Rule);
-                _declaresLayout[i] = (flags & RuleFlags.DeclaresLayout) != 0;
-                _affectsMeasurements[i] = (flags & RuleFlags.AffectsMeasurements) != 0;
+                var ruleFlags = flags[i];
+                _declaresLayout[i] = (ruleFlags & RuleFlags.DeclaresLayout) != 0;
+                _affectsMeasurements[i] = (ruleFlags & RuleFlags.AffectsMeasurements) != 0;
+                _declaresCustom[i] = (ruleFlags & RuleFlags.DeclaresCustom) != 0;
+                hasScrollOffsets |= (ruleFlags & RuleFlags.DeclaresScrollOffset) != 0;
 
                 ancestors.Clear();
                 if (SelectorSubjectKeys.TryCollectAncestorKeys(selector, ancestors))
@@ -85,14 +98,24 @@ internal sealed partial class NativeCssQuery
                     if (key.Kind == SelectorSubjectKeyKind.Class) bucket = ClassBucketFor(key.Name);
                     else
                     {
-                        var buckets = key.Kind == SelectorSubjectKeyKind.Id ? _ids : _types;
+                        var buckets = key.Kind switch
+                        {
+                            SelectorSubjectKeyKind.Id => _ids,
+                            SelectorSubjectKeyKind.Attribute => _attributes,
+                            _ => _types,
+                        };
                         if (!buckets.TryGetValue(key.Name, out bucket)) buckets.Add(key.Name, bucket = []);
                     }
                     // A selector list may key one rule into the same bucket twice.
                     if (bucket.Count == 0 || bucket[^1] != i) bucket.Add(i);
                 }
             }
+            _hasScrollOffsets = hasScrollOffsets;
         }
+
+        internal bool HasScrollOffsets => _hasScrollOffsets;
+
+        internal ulong PropertyMask(int position) => _propertyMasks[position];
 
         /// <summary>
         /// Whether the rule at <paramref name="position"/> can match an element — or, when <paramref name="pseudo"/>,
@@ -123,23 +146,67 @@ internal sealed partial class NativeCssQuery
             return false;
         }
 
-        /// <summary>What a rule's declarations tell the index and the measurement dependencies.</summary>
-        internal static RuleFlags FlagsOf(CssStyleRule rule)
+        /// <summary>What a rule's declarations tell the index, measurement dependencies and property Bloom mask.</summary>
+        internal static RuleFlags InspectRule(CssStyleRule rule, out ulong propertyMask)
         {
             var flags = RuleFlags.None;
+            ulong mask = 0;
             var style = rule.Style;
             for (var d = 0; d < style.Count; d++)
             {
                 var property = style.GetPropertyName(d);
-                if (LayoutProperties.Contains(property)) return RuleFlags.DeclaresLayout | RuleFlags.AffectsMeasurements;
-                if (property.StartsWith("--", StringComparison.Ordinal)) flags = RuleFlags.AffectsMeasurements;
+                mask = property == "all" ? ulong.MaxValue : mask | PropertyMaskOf(property);
+                if (property is "scroll-padding-top" or "scroll-padding-bottom" or "scroll-margin-top" or "scroll-margin-bottom")
+                {
+                    flags |= RuleFlags.DeclaresLayout | RuleFlags.AffectsMeasurements | RuleFlags.DeclaresScrollOffset;
+                }
+                else if (LayoutProperties.Contains(property))
+                {
+                    flags |= RuleFlags.DeclaresLayout | RuleFlags.AffectsMeasurements;
+                }
+                else if (property.StartsWith("--", StringComparison.Ordinal))
+                {
+                    flags |= RuleFlags.AffectsMeasurements | RuleFlags.DeclaresCustom;
+                }
             }
 
+            propertyMask = mask;
             return flags;
+        }
+
+        internal static ulong BlockPropertyMask(CssDeclarationBlock block)
+        {
+            ulong mask = 0;
+            var count = block.Count;
+            for (var d = 0; d < count; d++)
+            {
+                var property = block.GetPropertyName(d);
+                if (property == "all") return ulong.MaxValue;
+                mask |= PropertyMaskOf(property);
+            }
+
+            return mask;
+        }
+
+        // Exact ordinal 2-bit Bloom mask over normalized property names.
+        internal static ulong PropertyMaskOf(string name)
+        {
+            var hash = 2166136261u;
+            for (var i = 0; i < name.Length; i++)
+            {
+                hash = (hash ^ name[i]) * 16777619u;
+            }
+            return (1UL << (int) (hash & 63)) | (1UL << (int) ((hash >> 6) & 63));
         }
 
         /// <summary>Whether the rule at <paramref name="position"/> declares a property a layout state answers.</summary>
         internal bool DeclaresLayout(int position) => _declaresLayout[position];
+
+        /// <summary>Whether the rule at <paramref name="position"/> declares a custom property.</summary>
+        internal bool DeclaresCustom(int position) => _declaresCustom[position];
+
+        /// <summary>What the rule at <paramref name="position"/> declares, as far as the index and the measurements care.</summary>
+        internal RuleFlags FlagsOf(int position) => _flags[position];
 
         /// <summary>
         /// Whether the rule can change a measurement: it declares a property the layout reads, or a custom property,
@@ -187,11 +254,16 @@ internal sealed partial class NativeCssQuery
             var sorted = true;
             Add(candidates, _universal, seen, generation, ref sorted, work);
             if (_types.Count != 0 && _types.TryGetValue(element.LocalName, out var typed)) Add(candidates, typed, seen, generation, ref sorted, work);
-            if (_ids.Count != 0 || _classes.Count != 0)
+            if (_ids.Count != 0 || _classes.Count != 0 || _attributes.Count != 0)
                 for (uint i = 0; i < (uint) element.AttributeCount; i++)
                 {
                     work.Charge(1);
                     var attribute = element.GetAttributeAt(i)!;
+                    // Selectors 4 §6: the matcher compares an attribute's local name with the selector's, ASCII
+                    // case-insensitively on an HTML element in an HTML document and exactly elsewhere, in whatever
+                    // namespace the selector allows; a case-insensitive lookup of every attribute admits all of those.
+                    if (_attributes.Count != 0 && _attributes.TryGetValue(attribute.LocalName, out var attributed))
+                        Add(candidates, attributed, seen, generation, ref sorted, work);
                     if (attribute.NamespaceUri is not null) continue;
                     if (attribute.LocalName == "id")
                     {

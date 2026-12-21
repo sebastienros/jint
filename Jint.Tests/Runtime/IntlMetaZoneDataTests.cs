@@ -5,8 +5,8 @@ using Jint.Native.Intl.Data;
 namespace Jint.Tests.Runtime;
 
 /// <summary>
-/// <see cref="MetaZoneData"/>'s names are generated from CLDR by tools/cldr-metazones/generate.py, from the release the
-/// other CLDR tables are, and cover every zone the engine lists.
+/// <see cref="MetaZoneData"/>'s zones are generated from CLDR by tools/cldr-dates, from the release the other CLDR tables
+/// are, and cover every zone the engine lists.
 /// </summary>
 public class IntlMetaZoneDataTests
 {

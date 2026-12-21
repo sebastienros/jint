@@ -16,9 +16,13 @@
     <PackageReference Include="AwesomeAssertions" />
     <PackageReference Include="GitHubActionsTestLogger" />
     <PackageReference Include="PublicApiGenerator" />
-    <PackageReference Include="Verify.NUnit" />
+    <PackageReference Include="DiffPlex" />
     <Compile Include="..\Jint.Tests\DedicatedThread.cs" Link="DedicatedThread.cs" />
     <Compile Include="..\Jint.Tests\TestFrameworkConventions.cs" Link="TestFrameworkConventions.cs" />
+    <!-- Shared so that every baseline in the repository is compared, reported and accepted the same way. It
+         reads them relative to ProjectDirectory: a deterministic build maps [CallerFilePath] away. -->
+    <Compile Include="..\Jint.Tests\Snapshot.cs" Link="Snapshot.cs" />
+    <AssemblyMetadata Include="ProjectDirectory" Value="$(MSBuildProjectDirectory)" />
     <!-- The Browser cascade is tested here without an engine: these files must build against the parser alone. -->
     <Compile Include="..\Jint.Browser\Styling\NativeCssStyleSheets.Query.cs" Link="Styling\NativeCssStyleSheets.Query.cs" />
     <Compile Include="..\Jint.Browser\Styling\NativeCssParsing.cs" Link="Styling\NativeCssParsing.cs" />
