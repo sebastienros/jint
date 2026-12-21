@@ -64,6 +64,7 @@ internal static class DomFailures
         Runtime.PageRuntime.Find(realm.Engine)?.Parser?.RecoverNativeMutationNotifications();
         if (node is not null)
         {
+            // A no-op until the registry has a definition: nothing it could watch for exists before then.
             CustomElements.CustomElementRegistry.Of(realm.Engine)?.EnsureWatchingNode(node);
             if ((node as Document ?? node.OwnerDocument) is { } document)
                 Runtime.PageRuntime.FindBrowsingContext(realm.Engine, document)?.Parser?.EnsureWatchingNode(node);
