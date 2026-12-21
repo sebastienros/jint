@@ -5,19 +5,26 @@ using Jint.Browser.Dom.Views;
 namespace Jint.Browser.Layout;
 
 /// <summary>
-/// https://drafts.csswg.org/css-flexbox/#layout-algorithm - single-line horizontal placement in the
-/// synthetic box model. Intrinsic text measurement is still one row, not a font or CSS layout engine.
+/// https://drafts.csswg.org/css-flexbox/#layout-algorithm - horizontal placement in the synthetic box model: items
+/// collected into lines (§9.3), each line's flexible lengths resolved (§9.7), gaps between items. Intrinsic text
+/// measurement is still one row, not a font or CSS layout engine.
 /// </summary>
 internal static class FlexRow
 {
     /// <summary>How a container arranges its children in the flat model.</summary>
     internal enum Arrangement : byte
     {
-        /// <summary>One below the other, each in its own rows: a block, or a wrapping row that does not fit one line.</summary>
+        /// <summary>One below the other, each in its own rows: a block.</summary>
         Flow,
 
         /// <summary>Side by side on one line, sharing the container's width (<see cref="IsHorizontal"/>).</summary>
         Row,
+
+        /// <summary>
+        /// A wrapping row: side by side in as many lines as its width needs (<see cref="Lines"/>), so how many rows it
+        /// takes depends on how wide it is.
+        /// </summary>
+        Wrap,
 
         /// <summary>A flex column, whose growing items share its height.</summary>
         Column,
@@ -29,7 +36,8 @@ internal static class FlexRow
     /// <summary>
     /// How <paramref name="element"/> arranges its children, from one read of its <c>display</c>: every layout
     /// question that has to tell a flex row, a flex column and a grid apart asks this, so a document without grids
-    /// reads no more than it did when only flex rows were told apart.
+    /// reads no more than it did when only flex rows were told apart. Style alone decides it: where a wrapping row's
+    /// lines break needs its width, which only a size query has.
     /// </summary>
     internal static Arrangement ArrangementOf(Element element, CssCascade.Traversal? cascade)
     {
@@ -54,54 +62,22 @@ internal static class FlexRow
             return Arrangement.Column;
         }
 
-        return CssCascade.ValueOf(style, "flex-wrap") is not ("wrap" or "wrap-reverse") || FitsOnOneLine(element, style, cascade)
-            ? Arrangement.Row
-            : Arrangement.Flow;
+        return CssCascade.ValueOf(style, "flex-wrap") is "wrap" or "wrap-reverse" ? Arrangement.Wrap : Arrangement.Row;
     }
-
-    internal static bool IsHorizontal(Element element, CssCascade.Traversal? cascade)
-        => ArrangementOf(element, cascade) == Arrangement.Row;
 
     /// <summary>
-    /// Whether a wrapping container's items fit on one line, which makes it the single-line row it is laid out as
-    /// (https://drafts.csswg.org/css-flexbox/#algo-line-break): their percentage bases share the container, their
-    /// other bases and the gaps the viewport, and an automatic basis is one row. A Bootstrap row of a 25% and a 75%
-    /// column, or a breadcrumb, stays on one line; three full-width columns wrap, one under the other.
+    /// Whether <paramref name="element"/> lays its items out side by side, on one line or wrapping: a wrapping row's
+    /// max-content width is still its items on one line (https://drafts.csswg.org/css-flexbox/#intrinsic-main-sizes).
     /// </summary>
-    private static bool FitsOnOneLine(Element element, Styling.NativeCssComputedStyle style, CssCascade.Traversal cascade)
-    {
-        var width = cascade.ReadContext?.ViewportWidth ?? Viewport.Default.Width;
-        var share = 0d;
-        var pixels = 0d;
-        var items = 0;
-        for (var node = element.FirstChild; node is not null; node = node.NextSibling)
-        {
-            if (node is not Element child || cascade.Of(child) is not { } item || CssCascade.ValueOf(item, "display") is "none" || FlatLayout.IsMetadata(child)
-                || CssCascade.ValueOf(item, "position") is "absolute" or "fixed")
-            {
-                continue;
-            }
+    internal static bool IsHorizontal(Element element, CssCascade.Traversal? cascade)
+        => ArrangementOf(element, cascade) is Arrangement.Row or Arrangement.Wrap;
 
-            items++;
-            var basis = CssCascade.ValueOf(item, "flex-basis");
-            if (basis is null or "" or "auto" or "content")
-            {
-                basis = CssCascade.ValueOf(item, "width");
-            }
-
-            if (basis is not null && basis.EndsWith('%') && Number(basis[..^1]) is { } percent)
-            {
-                share += percent / 100;
-            }
-            else
-            {
-                pixels += Length(basis, width) ?? FlatLayout.RowHeight;
-            }
-        }
-
-        pixels += (Length(CssCascade.ValueOf(style, "column-gap"), width) ?? 0) * Math.Max(0, items - 1);
-        return share <= 1.0001 && pixels <= (1 - Math.Min(1, share)) * width;
-    }
+    /// <summary>
+    /// Whether a wrapping row's lines stack from the bottom (<c>wrap-reverse</c>), which also puts each line's
+    /// cross-start edge at its bottom (https://drafts.csswg.org/css-flexbox/#flex-wrap-property).
+    /// </summary>
+    internal static bool IsWrapReversed(Element element, CssCascade.Traversal? cascade)
+        => cascade?.LayoutOf(element) is { } style && CssCascade.ValueOf(style, "flex-wrap") == "wrap-reverse";
 
     /// <summary>Whether <paramref name="element"/> is a flex container laying its items out in a column.</summary>
     // Not ArrangementOf: a row would go on to read its wrapping, and DefiniteRows asks this of every element.
@@ -145,9 +121,6 @@ internal static class FlexRow
         return alignment;
     }
 
-    internal static double[] Widths(IReadOnlyList<Element> children, double available, CssCascade.Traversal? cascade, Action? step = null, CancellationToken cancellationToken = default)
-        => Widths(children, available, cascade, autoBasis: null, step, cancellationToken);
-
     /// <summary>
     /// The main size an item with no definite basis or width starts from: its explicit flex-basis or width in
     /// pixels, or <paramref name="autoBasis"/>'s content estimate, or one row.
@@ -176,86 +149,297 @@ internal static class FlexRow
         return Length(ResolvedLengths.Resolve(name, style.GetNormalizedProperty(name), style, viewport), available);
     }
 
-    internal static double[] Widths(IReadOnlyList<Element> children, double available, CssCascade.Traversal? cascade, Func<Element, double>? autoBasis, Action? step = null, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// What the flex layout algorithm needs of one item (https://drafts.csswg.org/css-flexbox/#algo-main-item): its
+    /// flex base size, its used min and max main sizes, its hypothetical main size — the base size clamped by them,
+    /// which lines are collected with and a content-sized container counts — and its flex factors.
+    /// </summary>
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
+    internal readonly record struct Item(double Base, double Hypothetical, double Minimum, double Maximum, double Grow, double Shrink);
+
+    /// <summary>
+    /// <paramref name="child"/>'s sizes as a flex item of a row <paramref name="available"/> wide: its base size
+    /// (<see cref="BaseSize"/>), its <c>min-width</c> or else its automatic minimum, its <c>max-width</c>, its
+    /// hypothetical width between them (§9.2 step 3.E), and its growth and shrinkage.
+    /// </summary>
+    /// <param name="child">The item.</param>
+    /// <param name="available">The container's inner width, which percentages resolve against.</param>
+    /// <param name="cascade">The query's cascade.</param>
+    /// <param name="autoBasis">The content width an item with an automatic basis starts from.</param>
+    /// <param name="autoMinimum">The min-content width of an item's content, for its automatic minimum.</param>
+    internal static Item ItemOf(Element child, double available, CssCascade.Traversal? cascade, Func<Element, double>? autoBasis, Func<Element, double>? autoMinimum)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        var widths = new double[children.Count];
-        var minimums = new double[children.Count];
-        var explicitMinimums = new double?[children.Count];
-        var maximums = new double?[children.Count];
-        var growth = new double[children.Count];
-        var shrinkage = new double[children.Count];
-        var basisTotal = 0d;
-        var growthTotal = 0d;
-        var shrinkFactorTotal = 0d;
-        var shrinkageTotal = 0d;
-        for (var i = 0; i < children.Count; i++)
+        var style = cascade?.LayoutOf(child);
+        var basis = BaseSize(child, available, cascade, autoBasis);
+        var maximum = Resolved(style, "max-width", available, cascade) ?? double.PositiveInfinity;
+        var minimum = Resolved(style, "min-width", available, cascade) ?? AutomaticMinimum(child, style, available, cascade, maximum, autoMinimum);
+        var grow = Number(style is null ? null : CssCascade.ValueOf(style, "flex-grow")) ?? 0;
+        var shrink = Number(style is null ? null : CssCascade.ValueOf(style, "flex-shrink")) ?? 1;
+        return new Item(basis, Math.Max(Math.Min(basis, maximum), minimum), minimum, maximum, grow, shrink);
+    }
+
+    /// <summary>
+    /// https://drafts.csswg.org/css-flexbox/#min-size-auto: an item whose overflow is visible does not shrink below
+    /// its content's minimum width. There is no text measurement here, so content is taken to be at least one row
+    /// wide — enough for a port, a toggle or an icon to keep a box a pointer can hit — and a row of items as wide as
+    /// <paramref name="autoMinimum"/> makes it (its min-content width). The content size suggestion is capped by a
+    /// definite width, never by the flex basis: a <c>flex: 1 0 0%</c> column holding a checkbox keeps its row, it
+    /// does not collapse to nothing under its neighbour. An item with no content has none to keep, and the whole is
+    /// clamped by the item's <c>max-width</c>.
+    /// </summary>
+    private static double AutomaticMinimum(Element child, Styling.NativeCssComputedStyle? style, double available, CssCascade.Traversal? cascade,
+        double maximum, Func<Element, double>? autoMinimum)
+    {
+        if (style is not null && CssCascade.ValueOf(style, "overflow-x") is not (null or "" or "visible") || !HasContent(child))
         {
-            step?.Invoke();
-            if ((i & 255) == 0) cancellationToken.ThrowIfCancellationRequested();
-            var style = cascade?.LayoutOf(children[i]);
-            widths[i] = BaseSize(children[i], available, cascade, autoBasis);
-
-            // https://drafts.csswg.org/css-flexbox/#min-size-auto: an item whose overflow is visible does not
-            // shrink below its content's minimum width. There is no text measurement here, so the content is
-            // taken to be at least one row wide — enough for a port, a toggle or an icon to keep a box a pointer
-            // can hit — unless the author gave a minimum of their own.
-            //
-            // The content-based minimum is capped by a definite width, never by the flex basis: a `flex: 1 0 0%`
-            // column holding a checkbox keeps its row, it does not collapse to nothing under its neighbour. An item
-            // with no content has none to keep.
-            var overflow = style is null ? null : CssCascade.ValueOf(style, "overflow-x");
-            explicitMinimums[i] = Resolved(style, "min-width", available, cascade);
-            maximums[i] = Resolved(style, "max-width", available, cascade);
-            var specified = Resolved(style, "width", available, cascade);
-            minimums[i] = explicitMinimums[i]
-                ?? (overflow is null or "" or "visible"
-                    ? Math.Min(specified ?? FlatLayout.RowHeight, HasContent(children[i]) ? FlatLayout.RowHeight : 0)
-                    : 0);
-
-            // §9.2 step 3.E: the hypothetical main size is the base size clamped by the min and max main sizes,
-            // and it is what the free space is computed from.
-            if (maximums[i] is { } hypotheticalMaximum) widths[i] = Math.Min(widths[i], hypotheticalMaximum);
-            if (explicitMinimums[i] is { } hypotheticalMinimum) widths[i] = Math.Max(widths[i], hypotheticalMinimum);
-            growth[i] = Number(style is null ? null : CssCascade.ValueOf(style, "flex-grow")) ?? 0;
-            var shrink = Number(style is null ? null : CssCascade.ValueOf(style, "flex-shrink")) ?? 1;
-            shrinkage[i] = shrink * widths[i];
-            basisTotal += widths[i];
-            growthTotal += growth[i];
-            shrinkFactorTotal += shrink;
-            shrinkageTotal += shrinkage[i];
+            return 0;
         }
 
-        var free = available - basisTotal;
-        for (var i = 0; i < widths.Length; i++)
+        var content = autoMinimum?.Invoke(child) ?? FlatLayout.RowHeight;
+        var specified = Resolved(style, "width", available, cascade) ?? double.PositiveInfinity;
+        return Math.Min(Math.Min(specified, content), maximum);
+    }
+
+    /// <summary>
+    /// <paramref name="child"/>'s min-content contribution to a row container's own min-content width
+    /// (https://drafts.csswg.org/css-flexbox/#intrinsic-item-contributions): the larger of its content's min-content
+    /// width and its <c>width</c>, no more than its base size when it cannot grow and no less when it cannot shrink,
+    /// then clamped by its min and max widths.
+    /// </summary>
+    internal static double MinContribution(Element child, in Item item, double available, CssCascade.Traversal? cascade, Func<Element, double>? autoMinimum)
+    {
+        var size = HasContent(child) ? autoMinimum?.Invoke(child) ?? FlatLayout.RowHeight : 0;
+        size = Math.Max(size, Resolved(cascade?.LayoutOf(child), "width", available, cascade) ?? 0);
+        if (item.Grow == 0) size = Math.Min(size, item.Base);
+        if (item.Shrink == 0) size = Math.Max(size, item.Base);
+        return Math.Max(Math.Min(size, item.Maximum), item.Minimum);
+    }
+
+    /// <summary>
+    /// https://drafts.csswg.org/css-flexbox/#resolve-flexible-lengths for the items of one line: grow or shrink by
+    /// whether their hypothetical sizes fill <paramref name="available"/> (the line's inner width less its gaps),
+    /// freeze the inflexible items at their hypothetical sizes, then share the free space by flex factor, clamping and
+    /// freezing the items that violate their min or max width until none is left to resolve. Each pass freezes at
+    /// least one item, so the loop ends.
+    /// </summary>
+    internal static void Resolve(ReadOnlySpan<Item> items, double available, Span<double> widths, Action? step, CancellationToken cancellationToken)
+    {
+        var count = items.Length;
+        Span<bool> frozen = count <= 64 ? stackalloc bool[count] : new bool[count];
+        Span<double> adjustments = count <= 64 ? stackalloc double[count] : new double[count];
+        var hypotheticalTotal = 0d;
+        for (var i = 0; i < count; i++)
         {
-            step?.Invoke();
-            if ((i & 255) == 0) cancellationToken.ThrowIfCancellationRequested();
-            if (free > 0 && growthTotal > 0)
+            hypotheticalTotal += items[i].Hypothetical;
+        }
+
+        // Step 1: the flex factor in use. Step 2: an item that cannot flex that way, or whose base size is already
+        // past its hypothetical size in that direction, is frozen at its hypothetical size.
+        var growing = hypotheticalTotal < available;
+        var initialFree = available;
+        for (var i = 0; i < count; i++)
+        {
+            var item = items[i];
+            var factor = growing ? item.Grow : item.Shrink;
+            frozen[i] = factor == 0 || (growing ? item.Base > item.Hypothetical : item.Base < item.Hypothetical);
+            widths[i] = frozen[i] ? item.Hypothetical : item.Base;
+            initialFree -= widths[i];
+        }
+
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // Step 4.b: the remaining free space, scaled down when the unfrozen factors sum to less than one.
+            var remaining = available;
+            var factors = 0d;
+            var scaledShrink = 0d;
+            var unfrozen = false;
+            for (var i = 0; i < count; i++)
             {
-                widths[i] += free * growth[i] / Math.Max(1, growthTotal);
+                step?.Invoke();
+                if (frozen[i])
+                {
+                    remaining -= widths[i];
+                    continue;
+                }
+
+                unfrozen = true;
+                remaining -= items[i].Base;
+                factors += growing ? items[i].Grow : items[i].Shrink;
+                scaledShrink += items[i].Shrink * items[i].Base;
             }
-            else if (free < 0 && shrinkageTotal > 0)
+
+            if (!unfrozen)
             {
-                widths[i] = Math.Max(minimums[i], widths[i] + free * Math.Min(1, shrinkFactorTotal) * shrinkage[i] / shrinkageTotal);
+                return;
+            }
+
+            if (factors < 1 && Math.Abs(initialFree * factors) < Math.Abs(remaining))
+            {
+                remaining = initialFree * factors;
+            }
+
+            // Step 4.c and 4.d: distribute, then clamp each unfrozen item by its min and max widths.
+            var violation = 0d;
+            for (var i = 0; i < count; i++)
+            {
+                if (frozen[i])
+                {
+                    continue;
+                }
+
+                var item = items[i];
+                var target = item.Base;
+                if (remaining != 0 && double.IsFinite(remaining))
+                {
+                    target += growing
+                        ? remaining * item.Grow / factors
+                        : scaledShrink > 0 ? remaining * item.Shrink * item.Base / scaledShrink : 0;
+                }
+
+                var clamped = Math.Max(Math.Max(Math.Min(target, item.Maximum), item.Minimum), 0);
+                adjustments[i] = clamped - target;
+                violation += adjustments[i];
+                widths[i] = clamped;
+            }
+
+            // Step 4.e: freeze every item when nothing was clamped, else the ones clamped the way the total went.
+            for (var i = 0; i < count; i++)
+            {
+                if (!frozen[i])
+                {
+                    frozen[i] = violation == 0 || (violation > 0 ? adjustments[i] > 0 : adjustments[i] < 0);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The flex lines of one row container in one size query: its in-flow items collected into lines
+    /// (https://drafts.csswg.org/css-flexbox/#algo-line-break), each line's lengths resolved on its own
+    /// (<see cref="Resolve"/>), and each item's main-axis offset in the content box, its gaps included
+    /// (https://drafts.csswg.org/css-align-3/#column-row-gap). A row that does not wrap is one line however wide its
+    /// items are.
+    /// </summary>
+    internal sealed class Lines
+    {
+        // A sum of percentages that lands a hair over the line, as 3 × 33.333333% can, still fits: a layout unit is 1/64px.
+        private const double Tolerance = 1d / 64;
+
+        private readonly int[] _starts;
+        private readonly int[]? _lineOf;
+
+        /// <param name="items">The container's in-flow items with boxes, in order.</param>
+        /// <param name="sizes">Their sizes (<see cref="ItemOf"/>).</param>
+        /// <param name="available">The container's inner width.</param>
+        /// <param name="gap">Its <c>column-gap</c>, between adjacent items of a line.</param>
+        /// <param name="wrap">Whether it wraps, which lets a line end before its last item.</param>
+        /// <param name="reverse">Whether the main axis runs right to left (<see cref="IsReversed"/>).</param>
+        /// <param name="step">Accounts for the work.</param>
+        /// <param name="cancellationToken">Cancels it.</param>
+        internal Lines(Element[] items, Item[] sizes, double available, double gap, bool wrap, bool reverse, Action? step, CancellationToken cancellationToken)
+        {
+            Items = items;
+            Sizes = sizes;
+            Available = available;
+            Widths = new double[items.Length];
+            Offsets = new double[items.Length];
+            List<int>? breaks = null;
+            if (wrap)
+            {
+                // §9.3 step 5: collect items until the next one's outer hypothetical size, and the gap before it, would not fit.
+                var used = 0d;
+                var start = 0;
+                for (var i = 0; i < items.Length; i++)
+                {
+                    step?.Invoke();
+                    var outer = sizes[i].Hypothetical;
+                    if (i > start && used + gap + outer > available + Tolerance)
+                    {
+                        (breaks ??= []).Add(i);
+                        start = i;
+                        used = outer;
+                    }
+                    else
+                    {
+                        used += (i > start ? gap : 0) + outer;
+                    }
+                }
+            }
+
+            _starts = new int[(breaks?.Count ?? 0) + 2];
+            for (var line = 1; line < _starts.Length - 1; line++)
+            {
+                _starts[line] = breaks![line - 1];
+            }
+
+            _starts[^1] = items.Length;
+            if (breaks is not null)
+            {
+                _lineOf = new int[items.Length];
+            }
+
+            for (var line = 0; line < Count; line++)
+            {
+                var start = _starts[line];
+                var length = _starts[line + 1] - start;
+                Resolve(sizes.AsSpan(start, length), available - (gap * Math.Max(0, length - 1)), Widths.AsSpan(start, length), step, cancellationToken);
+                var x = reverse ? available : 0;
+                for (var i = start; i < start + length; i++)
+                {
+                    if (_lineOf is not null) _lineOf[i] = line;
+                    if (reverse)
+                    {
+                        x -= Widths[i];
+                        Offsets[i] = x;
+                        x -= gap;
+                    }
+                    else
+                    {
+                        Offsets[i] = x;
+                        x += Widths[i] + gap;
+                    }
+                }
             }
         }
 
-        // https://drafts.csswg.org/css-flexbox/#resolve-flexible-lengths step 4.c: every item's used size is
-        // clamped by its min and max main sizes, the minimum winning a conflict (CSS 2 §10.4). One pass, without
-        // the redistribution the algorithm loops for: what the flat model needs is that an item's own
-        // min-width or max-width holds, as a sidebar's `min-width: 240px` does in a browser.
-        for (var i = 0; i < widths.Length; i++)
-        {
-            if (maximums[i] is { } maximum) widths[i] = Math.Min(widths[i], maximum);
-            widths[i] = Math.Max(widths[i], minimums[i]);
-        }
+        /// <summary>The container's in-flow items with boxes, in tree order.</summary>
+        internal Element[] Items { get; }
 
-        return widths;
+        /// <summary>Each item's sizes (<see cref="ItemOf"/>), which the lines were collected and resolved from.</summary>
+        internal Item[] Sizes { get; }
+
+        /// <summary>The container's inner width, which the sizes' percentages resolved against.</summary>
+        internal double Available { get; }
+
+        /// <summary>Each item's used width.</summary>
+        internal double[] Widths { get; }
+
+        /// <summary>Each item's left edge, from the container's content box.</summary>
+        internal double[] Offsets { get; }
+
+        /// <summary>How many lines there are: one for a row that does not wrap, or whose items fit.</summary>
+        internal int Count => _starts.Length - 1;
+
+        /// <summary>The index of the first item of <paramref name="line"/>.</summary>
+        internal int Start(int line) => _starts[line];
+
+        /// <summary>The index after the last item of <paramref name="line"/>.</summary>
+        internal int End(int line) => _starts[line + 1];
+
+        /// <summary>The line the item at <paramref name="index"/> is in.</summary>
+        internal int LineOf(int index) => _lineOf?[index] ?? 0;
+
+        /// <summary>The rows each line takes, its tallest item's, once a layout has counted them.</summary>
+        internal int[]? Rows { get; set; }
+
+        /// <summary>How far below the container's own row each line starts, in pixels, once a layout has counted them.</summary>
+        internal double[]? Tops { get; set; }
     }
 
     // Whether an item has anything for its content-based minimum to keep: an element, or text that is not blank.
-    private static bool HasContent(Element item)
+    internal static bool HasContent(Element item)
     {
         for (var node = item.FirstChild; node is not null; node = node.NextSibling)
         {

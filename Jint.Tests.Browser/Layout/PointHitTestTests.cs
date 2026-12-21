@@ -145,7 +145,7 @@ public sealed class PointHitTestTests
         });
     }
 
-    private static async Task Compare(Page page)
+    internal static async Task Compare(Page page)
     {
         await page.RunOnLoopAsync(engine =>
         {

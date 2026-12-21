@@ -159,6 +159,37 @@ internal static class CssCascade
 
         internal NativeCssComputedStyle LayoutOf(Element element) => Of(element);
 
+        /// <summary>What <paramref name="element"/>'s layout state is made of (<see cref="NativeCssQuery.LayoutSourcesOf"/>).</summary>
+        internal NativeCssQuery.LayoutSource[] LayoutSourcesOf(Element element)
+        {
+            _matching.VerifyRead();
+            return query.LayoutSourcesOf(element, ref _matching);
+        }
+
+        /// <summary>Whether <paramref name="element"/>'s layout state is still made of <paramref name="expected"/>.</summary>
+        internal bool LayoutSourcesAre(Element element, NativeCssQuery.LayoutSource[] expected)
+        {
+            _matching.VerifyRead();
+            return query.LayoutSourcesAre(element, expected, ref _matching);
+        }
+
+        /// <summary>Whether any declaration of <paramref name="sources"/> substitutes a <c>var()</c> or an <c>env()</c>.</summary>
+        internal bool SubstitutesVariables(NativeCssQuery.LayoutSource[] sources) => query.SubstitutesVariables(sources);
+
+        /// <summary>The rules declaring a custom property that match <paramref name="element"/> (<see cref="NativeCssQuery.CustomSourcesOf"/>).</summary>
+        internal NativeCssQuery.LayoutSource[] CustomSourcesOf(Element element)
+        {
+            _matching.VerifyRead();
+            return query.CustomSourcesOf(element, ref _matching);
+        }
+
+        /// <summary>Whether the rules declaring a custom property that match <paramref name="element"/> are still <paramref name="expected"/>.</summary>
+        internal bool CustomSourcesAre(Element element, NativeCssQuery.LayoutSource[] expected)
+        {
+            _matching.VerifyRead();
+            return query.CustomSourcesAre(element, expected, ref _matching);
+        }
+
         internal bool MayHaveScrollOffset(Element element) => query.MayHaveScrollOffset(element);
     }
 }

@@ -14,7 +14,7 @@ internal enum NativeCssDisposition { Cascaded, Initial, Inherited, InvalidAtComp
 internal sealed record NativeCssSheet(CssStyleSheet Sheet, NativeCssOrigin Origin, string? NamespaceUri = null);
 internal sealed record NativeCssSource(CssStyleRule? Rule, CssDeclarationBlock Block,
     NativeCssOrigin Origin, SelectorSpecificity Specificity, long Order, bool Inline, NativeCssLayer? Layer = null,
-    int EncapsulationDepth = 0, int ScopeProximity = int.MaxValue, ulong PropertyMask = ulong.MaxValue);
+    int EncapsulationDepth = 0, int ScopeProximity = int.MaxValue, ulong PropertyMask = ulong.MaxValue, RuleFlags Flags = RuleFlags.None);
 internal sealed record NativeCssProperty(string Name, string Text, NativeCssSource? Source, NativeCssDisposition Disposition);
 
 // CSS Cascade 5 §§6-7. One synchronous query, with text values and iterative inheritance.
@@ -60,6 +60,11 @@ internal sealed partial class NativeCssQuery
     // States made of the rules that declare a property geometry reads (LayoutProperties), which is all a
     // layout pass asks of an element: the same winners for those properties, from a fraction of the rules.
     private readonly Dictionary<Element, State> _layoutStates = new();
+
+    // States made of the rules that declare a custom property, which answer custom property reads (StateFor) until an
+    // element has a full state, and the custom part of a coupled flex item's fingerprint (CustomSourcesOf). Allocated by
+    // the first one, so a query that reads no custom property pays nothing for it.
+    private Dictionary<Element, State>? _customStates;
     private readonly Dictionary<(Element Element, SelectorPseudoElement Pseudo), State> _pseudoStates = new();
     private readonly CssMediaEnvironment _media;
     private readonly SelectorEnvironment _selectors;
@@ -142,7 +147,7 @@ internal sealed partial class NativeCssQuery
             }
             return result;
         }
-        catch { _aborted = true; _states.Clear(); _layoutStates.Clear(); _pseudoStates.Clear(); _ancestorFilters?.Clear(); throw; }
+        catch { _aborted = true; _states.Clear(); _layoutStates.Clear(); _customStates?.Clear(); _pseudoStates.Clear(); _ancestorFilters?.Clear(); throw; }
     }
 
     internal bool HasPropertyInput(Element element, string name, ref SelectorMatchWork matching) =>
@@ -344,13 +349,16 @@ internal sealed partial class NativeCssQuery
     private State StateOf(Element element, ref SelectorMatchWork matching) => StateOf(element, null, ref matching);
 
     /// <summary>
-    /// The state a read of <paramref name="name"/> needs: the element's full state when it has one or the property
-    /// is not one geometry reads, else its layout state — the rules that declare one of those properties, which
-    /// answer every one of them exactly as the full state does, since only such a rule can be a winner for it.
+    /// The state a read of <paramref name="name"/> needs: the element's full state when it has one, else for a property
+    /// geometry reads its layout state — the rules that declare one of those properties — and for a custom property its
+    /// custom state — the rules that declare a custom property — each of which answers its properties exactly as the
+    /// full state does, since only a rule declaring a property can be a winner for it; else its full state. A var() in
+    /// a layout value then substitutes without matching every rule against the element and its ancestors.
     /// </summary>
     private State StateFor(Element element, string name, ref SelectorMatchWork matching, bool verifyEntry = true)
-        => LayoutProperties.Contains(name) && !_states.ContainsKey(element)
-            ? StateOf(element, null, ref matching, layout: true, verifyEntry: verifyEntry)
+        => _states.ContainsKey(element) ? StateOf(element, null, ref matching, verifyEntry: verifyEntry)
+            : LayoutProperties.Contains(name) ? StateOf(element, null, ref matching, layout: true, verifyEntry: verifyEntry)
+            : name.StartsWith("--", StringComparison.Ordinal) ? StateOf(element, null, ref matching, verifyEntry: verifyEntry, custom: true)
             : StateOf(element, null, ref matching, verifyEntry: verifyEntry);
 
     /// <summary>The longhands the flat layout and the visibility rules read, and what resolving their lengths reads.</summary>
@@ -391,15 +399,21 @@ internal sealed partial class NativeCssQuery
 
     // A pseudo-element's state holds the rules whose subject is that pseudo-element of the element; it has
     // no style attribute of its own, so inline declarations never reach it.
-    private State StateOf(Element element, SelectorPseudoElement? pseudo, ref SelectorMatchWork matching, bool layout = false, bool verifyEntry = true)
+    private State StateOf(Element element, SelectorPseudoElement? pseudo, ref SelectorMatchWork matching, bool layout = false, bool verifyEntry = true,
+        bool custom = false)
     {
         if (verifyEntry) Verify();
         if (!ReferenceEquals(element.OwnerDocument, _document)) throw new ArgumentException("Element belongs to another document.");
         if (pseudo is { } kind ? _pseudoStates.TryGetValue((element, kind), out var cached)
+            : custom ? _customStates is not null && _customStates.TryGetValue(element, out cached)
             : (layout ? _layoutStates : _states).TryGetValue(element, out cached))
             return cached;
         if (!verifyEntry) Verify();
         matching.Observe(element);
+
+        // The first state an element has, of whichever kind, is the one that publishes: each element publishes once.
+        var first = pseudo is null && !_states.ContainsKey(element) && !_layoutStates.ContainsKey(element)
+            && (_customStates is null || !_customStates.ContainsKey(element));
         var state = new State(element, pseudo);
         PrepareRules();
         var depth = 0;
@@ -414,24 +428,22 @@ internal sealed partial class NativeCssQuery
         _index!.Collect(element, candidates, _seenCandidates!, ref _candidateGeneration, _work);
         var ancestors = AncestorsOf(element);
 
-        // A full state after a layout state takes the rules that one matched as they are: each rule is matched once.
+        // A full state after a layout or custom state takes the rules those matched as they are: each rule is matched once.
         Dictionary<CssStyleRule, NativeCssSource>? matchedForLayout = null;
-        if (!layout && pseudo is null && _layoutStates.TryGetValue(element, out var partial))
+        var reuseLayout = false;
+        var reuseCustom = false;
+        if (!layout && !custom && pseudo is null)
         {
-            matchedForLayout = new(ReferenceEqualityComparer.Instance);
-            foreach (var source in partial.Sources)
+            if (_layoutStates.TryGetValue(element, out var partial))
             {
-                if (source.Rule is { } matchedRule) matchedForLayout[matchedRule] = source;
+                reuseLayout = true;
+                Reuse(partial, state, ref matchedForLayout);
             }
 
-            // The values it computed are the full state's too: the same rules decide them.
-            if (partial.Computed is { Count: > 0 } partialComputed)
+            if (_customStates is not null && _customStates.TryGetValue(element, out var customPartial))
             {
-                var targetComputed = state.EnsureComputed();
-                foreach (var computed in partialComputed)
-                {
-                    targetComputed[computed.Key] = computed.Value;
-                }
+                reuseCustom = true;
+                Reuse(customPartial, state, ref matchedForLayout);
             }
         }
 
@@ -439,8 +451,8 @@ internal sealed partial class NativeCssQuery
         {
             _work.Charge(1);
             var (rule, origin, order, namespaceUri, layer) = _rules![position];
-            if (layout && !_index.DeclaresLayout(position)) continue;
-            if (matchedForLayout is not null && _index.DeclaresLayout(position))
+            if (layout && !_index.DeclaresLayout(position) || custom && !_index.DeclaresCustom(position)) continue;
+            if (matchedForLayout is not null && (reuseLayout && _index.DeclaresLayout(position) || reuseCustom && _index.DeclaresCustom(position)))
             {
                 if (matchedForLayout.TryGetValue(rule, out var reused))
                 {
@@ -470,7 +482,7 @@ internal sealed partial class NativeCssQuery
                 _diagnostics?.RuleMatched(element, rule);
                 state.Matches.Add(rule);
                 state.AddSource(new(rule, rule.Style, origin, specificity, order, false, layer, depth + (hostRule ? 1 : 0),
-                    proximity, _index.PropertyMask(position)));
+                    proximity, _index.PropertyMask(position), _index.FlagsOf(position)));
             }
         }
         _candidateBuffer = candidates;
@@ -497,16 +509,161 @@ internal sealed partial class NativeCssQuery
                 EncapsulationDepth: depth, PropertyMask: RuleIndex.BlockPropertyMask(inline.Block)));
         matching.VerifyRead();
         Verify();
-        if (layout)
+        if (custom)
+        {
+            (_customStates ??= []).Add(element, state);
+        }
+        else if (layout)
         {
             _layoutStates.Add(element, state);
-            _diagnostics?.StatePublished(element);
-            return state;
+        }
+        else
+        {
+            _states.Add(element, state);
         }
 
-        _states.Add(element, state);
-        if (matchedForLayout is null) _diagnostics?.StatePublished(element);
+        if (first) _diagnostics?.StatePublished(element);
         return state;
+    }
+
+    /// <summary>
+    /// One source of an element's layout state — a rule that declares a property geometry reads and matched it, or the
+    /// element's inline style — as its declaration block, that block's stamp, and what the cascade orders matches by that
+    /// can differ from one match of the same rule to the next (<see cref="Compare"/>): the specificity of the selector
+    /// that matched, the scope proximity, and the encapsulation depth. Origin, layer and order are the rule's own.
+    /// </summary>
+    internal readonly record struct LayoutSource(CssDeclarationBlock Block, CssMutationStamp Stamp, SelectorSpecificity Specificity,
+        int ScopeProximity, int EncapsulationDepth);
+
+    /// <summary>
+    /// What <paramref name="element"/>'s layout state is made of, in cascade order: the rules that declare a property
+    /// geometry reads and match it, and its inline style. Over one rule plan, an element whose sources are the same
+    /// blocks at the same stamps, matched with the same specificity, proximity and depth, with the same parent, has
+    /// every such property at the same value — the plan's rules and blocks outlive a query, and any change to a sheet or
+    /// a rule changes the plan or a stamp — except where a value substitutes a custom property, which rules outside the
+    /// layout state can declare (<see cref="CustomSourcesOf"/>, <see cref="SubstitutesVariables"/>). The state is the one
+    /// the element's own layout reads use, built here only if this query has not built it yet.
+    /// </summary>
+    internal LayoutSource[] LayoutSourcesOf(Element element, ref SelectorMatchWork matching)
+        => _states.TryGetValue(element, out var full)
+            ? SourcesOf(full.Sources, RuleFlags.DeclaresLayout)
+            : SourcesOf(StateOf(element, null, ref matching, layout: true).Sources, RuleFlags.None);
+
+    /// <summary>Whether <paramref name="element"/>'s layout state is made of <paramref name="expected"/> (<see cref="LayoutSourcesOf"/>), without allocating.</summary>
+    internal bool LayoutSourcesAre(Element element, LayoutSource[] expected, ref SelectorMatchWork matching)
+        => _states.TryGetValue(element, out var full)
+            ? SourcesAre(full.Sources, RuleFlags.DeclaresLayout, expected)
+            : SourcesAre(StateOf(element, null, ref matching, layout: true).Sources, RuleFlags.None, expected);
+
+    /// <summary>
+    /// The rules that declare a custom property and match <paramref name="element"/>, and its inline style, as
+    /// <see cref="LayoutSourcesOf"/> gives them: unchanged, with the same parent, the element's own custom properties have
+    /// the values they had, so a <c>var()</c> in its layout values substitutes the same text. Matching only those rules
+    /// is a pass over few candidates, built once per query and only for an item whose layout values substitute one.
+    /// </summary>
+    internal LayoutSource[] CustomSourcesOf(Element element, ref SelectorMatchWork matching)
+        => _states.TryGetValue(element, out var full)
+            ? SourcesOf(full.Sources, RuleFlags.DeclaresCustom)
+            : SourcesOf(StateOf(element, null, ref matching, custom: true).Sources, RuleFlags.None);
+
+    /// <summary>Whether <paramref name="element"/>'s custom property sources are <paramref name="expected"/> (<see cref="CustomSourcesOf"/>).</summary>
+    internal bool CustomSourcesAre(Element element, LayoutSource[] expected, ref SelectorMatchWork matching)
+        => _states.TryGetValue(element, out var full)
+            ? SourcesAre(full.Sources, RuleFlags.DeclaresCustom, expected)
+            : SourcesAre(StateOf(element, null, ref matching, custom: true).Sources, RuleFlags.None, expected);
+
+    /// <summary>Whether any declaration of <paramref name="sources"/> substitutes a <c>var()</c> or an <c>env()</c>.</summary>
+    internal bool SubstitutesVariables(LayoutSource[] sources)
+    {
+        foreach (var source in sources)
+        {
+            foreach (var declaration in source.Block.ResolveAll(_work))
+            {
+                if (Substitutes(declaration.Value) || declaration.PendingShorthand is { } pending && Substitutes(pending))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+
+        static bool Substitutes(string text)
+            => text.Contains("var(", StringComparison.OrdinalIgnoreCase) || text.Contains("env(", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // The sources of a state, or of a full state those a layout or custom state of the element would have had: its
+    // inline style and the rules declaring what only (flags) — in the same order, since every state matches its rules in
+    // candidate order and adds the inline style last — so an element whose full state was built first is not matched again.
+    private LayoutSource[] SourcesOf(List<NativeCssSource> sources, RuleFlags only)
+    {
+        var count = 0;
+        foreach (var source in sources)
+        {
+            if (Kept(source, only)) count++;
+        }
+
+        var result = new LayoutSource[count];
+        var next = 0;
+        foreach (var source in sources)
+        {
+            _work.Charge(1);
+            if (Kept(source, only))
+            {
+                result[next++] = new(source.Block, source.Block.Stamp, source.Specificity, source.ScopeProximity, source.EncapsulationDepth);
+            }
+        }
+
+        return result;
+    }
+
+    private bool SourcesAre(List<NativeCssSource> sources, RuleFlags only, LayoutSource[] expected)
+    {
+        var index = 0;
+        foreach (var source in sources)
+        {
+            _work.Charge(1);
+            if (!Kept(source, only))
+            {
+                continue;
+            }
+
+            if (index == expected.Length)
+            {
+                return false;
+            }
+
+            var known = expected[index++];
+            if (!ReferenceEquals(source.Block, known.Block) || source.Block.Stamp != known.Stamp || source.Specificity.CompareTo(known.Specificity) != 0
+                || source.ScopeProximity != known.ScopeProximity || source.EncapsulationDepth != known.EncapsulationDepth)
+            {
+                return false;
+            }
+        }
+
+        return index == expected.Length;
+    }
+
+    private static bool Kept(NativeCssSource source, RuleFlags only) => only == RuleFlags.None || source.Inline || (source.Flags & only) != 0;
+
+    // Takes into a full state what a partial one of the same element matched, and the values it computed: the same rules
+    // decide them.
+    private static void Reuse(State partial, State state, ref Dictionary<CssStyleRule, NativeCssSource>? matched)
+    {
+        matched ??= new(ReferenceEqualityComparer.Instance);
+        foreach (var source in partial.Sources)
+        {
+            if (source.Rule is { } matchedRule) matched[matchedRule] = source;
+        }
+
+        if (partial.Computed is { Count: > 0 } partialComputed)
+        {
+            var targetComputed = state.EnsureComputed();
+            foreach (var computed in partialComputed)
+            {
+                targetComputed[computed.Key] = computed.Value;
+            }
+        }
     }
 
     private Candidate? Winner(State state, string name)

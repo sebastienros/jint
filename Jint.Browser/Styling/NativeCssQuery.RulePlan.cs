@@ -523,6 +523,9 @@ internal enum RuleFlags : byte
 
     /// <summary>It declares a scroll-padding or scroll-margin vertical offset.</summary>
     DeclaresScrollOffset = 4,
+
+    /// <summary>It declares a custom property, which a <c>var()</c> in any property can substitute.</summary>
+    DeclaresCustom = 8,
 }
 
 /// <summary>The page interaction state a document's style rules can observe.</summary>
