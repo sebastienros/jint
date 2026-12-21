@@ -173,6 +173,20 @@ internal static class CssCascade
             return query.LayoutSourcesAre(element, expected, ref _matching);
         }
 
+        /// <summary>The rules declaring a custom property that match <paramref name="element"/> (<see cref="NativeCssQuery.CustomSourcesOf"/>).</summary>
+        internal NativeCssQuery.LayoutSource[] CustomSourcesOf(Element element)
+        {
+            _matching.VerifyRead();
+            return query.CustomSourcesOf(element, ref _matching);
+        }
+
+        /// <summary>Whether the rules declaring a custom property that match <paramref name="element"/> are still <paramref name="expected"/>.</summary>
+        internal bool CustomSourcesAre(Element element, NativeCssQuery.LayoutSource[] expected)
+        {
+            _matching.VerifyRead();
+            return query.CustomSourcesAre(element, expected, ref _matching);
+        }
+
         internal bool MayHaveScrollOffset(Element element) => query.MayHaveScrollOffset(element);
     }
 }

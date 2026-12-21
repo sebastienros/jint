@@ -84,6 +84,13 @@ internal sealed class SizeMeasurements
         /// </summary>
         internal Styling.NativeCssQuery.LayoutSource[]?[]? Sources;
         internal bool[]? Contents;
+
+        /// <summary>
+        /// Per item whose layout values substitute a <c>var()</c>, the rules declaring a custom property that matched it
+        /// (<c>NativeCssQuery.CustomSourcesOf</c>): a design token changed by a class on the item moves its size without
+        /// changing its layout state. Null for an item that substitutes none.
+        /// </summary>
+        internal Styling.NativeCssQuery.LayoutSource[]?[]? CustomSources;
     }
 
     /// <summary>The coupling kept for container <paramref name="point"/>, created when there is none yet.</summary>

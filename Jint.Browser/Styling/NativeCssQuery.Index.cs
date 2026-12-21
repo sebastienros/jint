@@ -41,6 +41,7 @@ internal sealed partial class NativeCssQuery
         private readonly bool[] _noPseudo;
         private readonly bool[] _declaresLayout;
         private readonly bool[] _affectsMeasurements;
+        private readonly bool[] _declaresCustom;
         private readonly ulong[] _propertyMasks;
         private readonly bool _hasScrollOffsets;
 
@@ -54,6 +55,7 @@ internal sealed partial class NativeCssQuery
             _noPseudo = new bool[rules.Count];
             _declaresLayout = new bool[rules.Count];
             _affectsMeasurements = new bool[rules.Count];
+            _declaresCustom = new bool[rules.Count];
             _propertyMasks = propertyMasks;
             var hasScrollOffsets = false;
             for (var i = 0; i < rules.Count; i++)
@@ -65,6 +67,7 @@ internal sealed partial class NativeCssQuery
                 var ruleFlags = flags[i];
                 _declaresLayout[i] = (ruleFlags & RuleFlags.DeclaresLayout) != 0;
                 _affectsMeasurements[i] = (ruleFlags & RuleFlags.AffectsMeasurements) != 0;
+                _declaresCustom[i] = (ruleFlags & RuleFlags.DeclaresCustom) != 0;
                 hasScrollOffsets |= (ruleFlags & RuleFlags.DeclaresScrollOffset) != 0;
 
                 ancestors.Clear();
@@ -161,7 +164,7 @@ internal sealed partial class NativeCssQuery
                 }
                 else if (property.StartsWith("--", StringComparison.Ordinal))
                 {
-                    flags |= RuleFlags.AffectsMeasurements;
+                    flags |= RuleFlags.AffectsMeasurements | RuleFlags.DeclaresCustom;
                 }
             }
 
@@ -196,6 +199,9 @@ internal sealed partial class NativeCssQuery
 
         /// <summary>Whether the rule at <paramref name="position"/> declares a property a layout state answers.</summary>
         internal bool DeclaresLayout(int position) => _declaresLayout[position];
+
+        /// <summary>Whether the rule at <paramref name="position"/> declares a custom property.</summary>
+        internal bool DeclaresCustom(int position) => _declaresCustom[position];
 
         /// <summary>
         /// Whether the rule can change a measurement: it declares a property the layout reads, or a custom property,

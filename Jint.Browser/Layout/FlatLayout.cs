@@ -1726,6 +1726,7 @@ internal sealed class FlatLayout
             }
 
             var sources = new Styling.NativeCssQuery.LayoutSource[]?[lines.Items.Length];
+            var customs = new Styling.NativeCssQuery.LayoutSource[]?[lines.Items.Length];
             var contents = new bool[lines.Items.Length];
             for (var i = 0; i < sources.Length; i++)
             {
@@ -1735,10 +1736,18 @@ internal sealed class FlatLayout
                 if (cascade is not null && (kept.RowItems is null || Array.IndexOf(kept.RowItems, item) < 0))
                 {
                     sources[i] = cascade.LayoutSourcesOf(item);
+
+                    // A var() takes its text from the item's custom properties, which rules outside its layout state can
+                    // declare; inherited ones come from the container or above, which a change invalidates as a subtree.
+                    if (Styling.NativeCssQuery.SubstitutesVariables(sources[i]!))
+                    {
+                        customs[i] = cascade.CustomSourcesOf(item);
+                    }
                 }
             }
 
-            (kept.Available, kept.Items, kept.Sizes, kept.Sources, kept.Contents) = (lines.Available, lines.Items, lines.Sizes, sources, contents);
+            (kept.Available, kept.Items, kept.Sizes, kept.Sources, kept.Contents, kept.CustomSources)
+                = (lines.Available, lines.Items, lines.Sizes, sources, contents, customs);
         }
 
         /// <summary>
@@ -1783,7 +1792,8 @@ internal sealed class FlatLayout
             }
 
             if (coupling.Sources?[index] is { } sources && FlexRow.HasContent(item) == coupling.Contents![index]
-                && cascade?.LayoutSourcesAre(item, sources) == true)
+                && cascade?.LayoutSourcesAre(item, sources) == true
+                && (coupling.CustomSources![index] is not { } customs || cascade.CustomSourcesAre(item, customs)))
             {
                 return true;
             }

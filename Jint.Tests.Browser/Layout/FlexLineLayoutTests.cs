@@ -401,6 +401,56 @@ public sealed class FlexLineLayoutTests
         page.Errors.Should().BeEmpty();
     }
 
+    /// <summary>
+    /// A flex sibling's size comes from the declarations that win for it, and a class can change which win without
+    /// changing which rules its layout state matched: one that changes only a custom property its width substitutes — a
+    /// design system's sidebar collapse, <c>.collapsed { --sidebar-width: 64px }</c> — one that makes a higher-specificity
+    /// selector of the same list match, and one that makes the item the nearer root of a scoped rule it already matched.
+    /// Each moves the sibling and the row beside it, so the kept count is checked by more than its layout rules' blocks,
+    /// and the row recounted. Widths are what Edge gives the same markup. A document with an <c>@scope</c> rule resets
+    /// every measurement on any change today (its rule plan's dependencies are unknown), so the third case is kept by that
+    /// reset; were the plan narrowed, the proximity in the layout state's fingerprint would keep it.
+    /// </summary>
+    [TestCase("#side { flex: 0 0 auto; width: var(--w, 100px) } #side.wide { --w: 300px }", "", "", "",
+        "document.getElementById('side').classList.add('wide')", 100, 300, 48, 80, TestName = "{m}(a custom property its width substitutes)")]
+    [TestCase("#side { flex-grow: 0; flex-shrink: 0 } #side.big, .s { flex-basis: 100px } .x.s { flex-basis: 300px }", "s x", "", "",
+        "document.getElementById('side').classList.add('big')", 300, 100, 80, 48, TestName = "{m}(the specificity of the selector that matched)")]
+    [TestCase("#side { flex-grow: 0; flex-shrink: 0 } @scope (.a) { :scope, .s { flex-basis: 300px } } @scope (.b) { .s { flex-basis: 100px } }", "s", "b", "a",
+        "document.getElementById('side').classList.add('a')", 100, 300, 48, 80, TestName = "{m}(the proximity of its scope root)")]
+    public async Task AKeptCountFollowsWhichDeclarationsWinForAFlexSibling(string style, string sideClass, string outerClass, string wrapperClass,
+        string change, double sideBefore, double sideAfter, double before, double after)
+    {
+        await using var browser = new global::Jint.Browser.Browser(new BrowserOptions { Viewport = new(400, 300) });
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync($$"""
+            <style>
+              body { margin: 0 } button { border: 0; padding: 0; margin: 0; width: 16px }
+              #outer { display: flex; width: 400px }
+              #wrap { flex: 1 1 0%; display: flex; flex-wrap: wrap; gap: 8px } .grp { display: flex }
+              {{style}}
+            </style>
+            <div class="{{wrapperClass}}">
+              <div id="outer" class="{{outerClass}}">
+                <div id="side" class="{{sideClass}}">side</div>
+                <div id="wrap">
+                  <div class="grp" id="g1"><button id="a1">a</button><button id="b1">b</button></div>
+                  <div class="grp" id="g2"><button id="a2">a</button><button id="b2">b</button></div>
+                  <div class="grp" id="g3"><button id="a3">a</button><button id="b3">b</button></div>
+                </div>
+              </div>
+            </div>
+            <button id="after">after</button>
+            """);
+        // Measure first, so that the rows of the wrapping row are retained when the change arrives.
+        (await page.EvaluateAsync<double>("document.getElementById('side').getBoundingClientRect().width")).Should().Be(sideBefore);
+        (await page.EvaluateAsync<double>("document.getElementById('wrap').getBoundingClientRect().height")).Should().Be(before);
+        await page.EvaluateAsync(change);
+        (await page.EvaluateAsync<double>("document.getElementById('side').getBoundingClientRect().width")).Should().Be(sideAfter);
+        (await page.EvaluateAsync<double>("document.getElementById('wrap').getBoundingClientRect().height")).Should().Be(after);
+        await PointHitTestTests.Compare(page);
+        page.Errors.Should().BeEmpty();
+    }
+
     private static async Task AssertRetainedHeightAsync(string siblingStyle, string extraSibling, string change, double height)
     {
         await using var browser = new global::Jint.Browser.Browser(new BrowserOptions { Viewport = new(400, 300) });

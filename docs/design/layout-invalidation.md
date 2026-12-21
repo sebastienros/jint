@@ -64,8 +64,9 @@ and the content of an item that is a row itself — and an absolutely positioned
 inside it. An invalidation that reaches one drops the count and the counts up to it first
 (`SizeMeasurements.NoteWidthDependent`); any other leaves it. Rows are indexed by container, so
 an invalidation looks up only the changed element's ancestors. One that reaches a flex row through an item, whose size
-the container's lines were laid out from, is checked by the next query instead — by the item's layout state and
-content, then if those moved by its size — and only a moved size drops the counts. The dropped count is kept with the width its
+the container's lines were laid out from, is checked by the next query instead — by the item's layout state (each
+matched rule's block, stamp, specificity and scope proximity), the rules declaring the custom properties its layout
+values substitute, and its content, then if those moved by its size — and only a moved size drops the counts. The dropped count is kept with the width its
 lines followed from, and the next count takes it back only while that width is unchanged; an invalidation of the
 row's subtree or of an ancestor discards it. Cascade/work/token ownership,
 widths, stretched heights, complete sizes and placement are always fresh after a write. See

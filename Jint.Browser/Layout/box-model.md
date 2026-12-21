@@ -95,9 +95,11 @@ box. Kept rows are indexed by the containers they are coupled through, and an in
 element and its ancestors, deciding at each container once for all its rows: a change that reaches none touches no
 row. A change that reaches a flex row through one of its items drops nothing yet: the next query checks that item
 once (`SizeQuery.VerifyPendingCouplings`) against what the container's lines were laid out from — first its layout
-state, the matched rules that declare a property layout reads and its inline style, by block and stamp
-(`NativeCssQuery.LayoutSourcesOf`), and whether it has content, which unchanged leave its size where it was; else its
-size, computed again — and drops the counts coupled through the container only if it moved. A class no rule reads on a
+state, the matched rules that declare a property layout reads and its inline style, each by block, stamp, and the
+specificity, scope proximity and encapsulation depth it matched with (`NativeCssQuery.LayoutSourcesOf`), together with
+the matched rules that declare a custom property when its layout values substitute a `var()` (`CustomSourcesOf`;
+inherited ones come from the container or above) and whether it has content, which unchanged leave its size where it
+was; else its size, computed again — and drops the counts coupled through the container only if it moved. A class no rule reads on a
 shell's sidebar costs the sidebar's layout state, which its own layout builds anyway. A dropped count is kept with the width its lines followed from — its parent's content width when it sits in a block or
 a column, which needs none of its own styles, else its own — for the next count to take back while that width has not
 moved; an invalidation of its subtree or of an ancestor discards it as it would any count. Every other invalidation

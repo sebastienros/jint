@@ -23,7 +23,10 @@ namespace Jint.Benchmark;
 /// number of rectangles; <c>ToggleAndMeasureInShell</c> is that loop on the same rows inside a flex shell, toggling a
 /// class on an element inside its sidebar, which reaches no coupling; and <c>ToggleSidebarAndMeasure</c> toggles one on
 /// the sidebar itself, a shell item, which reaches all fifty rows: each pass checks the sidebar once, by its layout
-/// state, finds it unchanged and drops no count, so the row measures that check over <c>ToggleAndMeasureInShell</c>'s work.
+/// state, finds it unchanged and drops no count, so the row measures that check over <c>ToggleAndMeasureInShell</c>'s work;
+/// <c>ToggleSidebarTokenAndMeasure</c> sizes the sidebar with <c>width: var(--sidebar-width)</c> and toggles a class on it
+/// that sets the token to the value it already has, so the check finds the rules declaring its custom properties changed,
+/// computes its size, finds it equal and drops no count either.
 /// <c>ArithmeticControl</c> cannot reach layout, and is the cross-process floor.
 /// </para>
 /// <para>
@@ -42,9 +45,11 @@ public class BrowserFlexRowLayoutBenchmark
     private Page _toggles = null!;
     private Page _shellToggles = null!;
     private Page _sidebarToggles = null!;
+    private Page _tokenToggles = null!;
     private Page _control = null!;
     private string _html = null!;
     private string _shellHtml = null!;
+    private string _tokenHtml = null!;
 
     // An item deep in the page, in the 41st of the 50 rows: its rectangle needs every row above it.
     private const string Reads = """
@@ -77,6 +82,15 @@ public class BrowserFlexRowLayoutBenchmark
         (() => { const nav = document.getElementById('nav'), end = document.getElementById('end'); let sum = 0;
           for (let i = 0; i < 100; i++) {
             nav.className = i & 1 ? 'on' : 'off'; sum += end.getBoundingClientRect().top;
+          } return sum; })()
+        """;
+
+    // A class on the sidebar that sets the design token its width substitutes to the value it already has: the rules
+    // declaring its custom properties change, so its size is computed, and it has not moved.
+    private const string TokenToggles = """
+        (() => { const nav = document.getElementById('nav'), end = document.getElementById('end'); let sum = 0;
+          for (let i = 0; i < 100; i++) {
+            nav.classList.toggle('compact'); sum += end.getBoundingClientRect().top;
           } return sum; })()
         """;
 
@@ -113,10 +127,15 @@ public class BrowserFlexRowLayoutBenchmark
         _shellHtml = Style + "<header>" + Toolbar() + "</header><div style='display:flex'>"
             + "<nav id='nav' class='off' style='flex:0 0 200px'><span id='nav-status' class='off'>status</span><a href='#a'>Overview</a><a href='#b'>Documents</a></nav>"
             + "<main class='container' style='flex:1'>" + rows + "</main></div><footer><button id='end' class='btn'>End</button></footer>";
+        _tokenHtml = Style + "<style>:root { --sidebar-width: 200px } .compact { --sidebar-width: 200px }</style><header>" + Toolbar()
+            + "</header><div style='display:flex'>"
+            + "<nav id='nav' style='flex:0 0 auto;width:var(--sidebar-width)'><span class='off'>status</span><a href='#a'>Overview</a><a href='#b'>Documents</a></nav>"
+            + "<main class='container' style='flex:1'>" + rows + "</main></div><footer><button id='end' class='btn'>End</button></footer>";
         _reads = await Create(_html, Reads);
         _toggles = await Create(_html, Toggles);
         _shellToggles = await Create(_shellHtml, ShellToggles);
         _sidebarToggles = await Create(_shellHtml, SidebarToggles);
+        _tokenToggles = await Create(_tokenHtml, TokenToggles);
         _control = await Create(_html, Arithmetic);
     }
 
@@ -157,6 +176,9 @@ public class BrowserFlexRowLayoutBenchmark
 
     [Benchmark]
     public Task<double> ToggleSidebarAndMeasure() => _sidebarToggles.EvaluateAsync<double>(SidebarToggles);
+
+    [Benchmark]
+    public Task<double> ToggleSidebarTokenAndMeasure() => _tokenToggles.EvaluateAsync<double>(TokenToggles);
 
     [Benchmark]
     public Task<double> ArithmeticControl() => _control.EvaluateAsync<double>(Arithmetic);
