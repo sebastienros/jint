@@ -236,7 +236,7 @@ internal sealed partial class RegExpPrototype : Prototype
         if (global)
         {
             fullUnicode = flags.Contains('u') || flags.Contains('v');
-            rx.Set(JsRegExp.PropertyLastIndex, 0, true);
+            SetLastIndex(rx, 0);
         }
 
         // Step 9 above is the only lastIndex write this algorithm performs of its own accord; everything
@@ -258,7 +258,7 @@ internal sealed partial class RegExpPrototype : Prototype
         // https://tc39.es/ecma262/#sec-regexpbuiltinexec
         var canFuseExecLoop = rx is JsRegExp fusable
                               && !fusable.Sticky
-                              && (global || fusable.Get(JsRegExp.PropertyLastIndex) is JsNumber);
+                              && (global || fusable.GetLastIndex() is JsNumber);
 
         // Custom engine fast path for simple string replacement (no $-substitutions, no function)
         if (canFuseExecLoop
@@ -1692,7 +1692,7 @@ internal sealed partial class RegExpPrototype : Prototype
 
         // ToLength(lastIndex) can invoke user code that recompiles the regexp. Only
         // numeric values let this fast path read the matcher before coercion.
-        if (r is JsRegExp R && R.HasDefaultRegExpExec && R.Get(JsRegExp.PropertyLastIndex) is JsNumber numericLastIndex)
+        if (r is JsRegExp R && R.HasDefaultRegExpExec && R.GetLastIndex() is JsNumber numericLastIndex)
         {
             // Fast path for custom engine (allocation-free IsMatch)
             if (!R.UsesDotNetEngine)
@@ -1720,10 +1720,10 @@ internal sealed partial class RegExpPrototype : Prototype
                 if (!TryMatchRangeWithTimeout(R, customEngine, s, lastIndex, out var matchIndex, out var matchLength)
                     || (R.Sticky && matchIndex != lastIndex))
                 {
-                    R.Set(JsRegExp.PropertyLastIndex, 0, throwOnError: true);
+                    R.SetLastIndex(0);
                     return JsBoolean.False;
                 }
-                R.Set(JsRegExp.PropertyLastIndex, matchIndex + matchLength, throwOnError: true);
+                R.SetLastIndex(matchIndex + matchLength);
                 RecordLegacyRange(R, customEngine, s, matchIndex, matchLength);
                 return JsBoolean.True;
             }
@@ -1747,16 +1747,42 @@ internal sealed partial class RegExpPrototype : Prototype
                 var m = R.HostRegex!.Match(s, lastIndex);
                 if (!m.Success || (R.Sticky && m.Index != lastIndex))
                 {
-                    R.Set(JsRegExp.PropertyLastIndex, 0, throwOnError: true);
+                    R.SetLastIndex(0);
                     return JsBoolean.False;
                 }
-                R.Set(JsRegExp.PropertyLastIndex, m.Index + m.Length, throwOnError: true);
+                R.SetLastIndex(m.Index + m.Length);
                 return JsBoolean.True;
             }
         }
 
         var match = RegExpExec(r, s, _realm);
         return !match.IsNull();
+    }
+
+    /// <summary>
+    /// <c>Get(O, "lastIndex")</c> for a receiver a lane has only typed as an object. A <see cref="JsRegExp"/> answers from
+    /// its own slot (<see cref="JsRegExp.GetLastIndex"/>); anything else - a <c>Proxy</c>, or the plain object a script
+    /// hands to <c>RegExp.prototype.test.call</c> - is the generic <c>[[Get]]</c> it always was, because only a regexp's
+    /// <c>lastIndex</c> is known to be an own, non-configurable data property.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static JsValue GetLastIndex(ObjectInstance o)
+        => o is JsRegExp regExp ? regExp.GetLastIndex() : o.Get(JsRegExp.PropertyLastIndex);
+
+    /// <summary>
+    /// <c>Set(O, "lastIndex", value, true)</c>, split as <see cref="GetLastIndex(ObjectInstance)"/> is.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void SetLastIndex(ObjectInstance o, JsValue value)
+    {
+        if (o is JsRegExp regExp)
+        {
+            regExp.SetLastIndex(value);
+        }
+        else
+        {
+            o.Set(JsRegExp.PropertyLastIndex, value, true);
+        }
     }
 
     /// <summary>
@@ -1772,7 +1798,7 @@ internal sealed partial class RegExpPrototype : Prototype
         var lastIndex = TypeConverter.ToLength(numericLastIndex);
         if (lastIndex > (ulong) s.Length)
         {
-            R.Set(JsRegExp.PropertyLastIndex, 0, throwOnError: true);
+            R.SetLastIndex(0);
             start = 0;
             return false;
         }
@@ -1790,10 +1816,10 @@ internal sealed partial class RegExpPrototype : Prototype
         var rx = AssertThisIsObjectInstance(thisObject, "RegExp.prototype.search");
 
         var s = TypeConverter.ToString(stringArg);
-        var previousLastIndex = rx.Get(JsRegExp.PropertyLastIndex);
+        var previousLastIndex = GetLastIndex(rx);
         if (!SameValue(previousLastIndex, 0))
         {
-            rx.Set(JsRegExp.PropertyLastIndex, 0, true);
+            SetLastIndex(rx, 0);
         }
 
         // Global/sticky exec must perform its lastIndex writes, including throwing
@@ -1824,20 +1850,20 @@ internal sealed partial class RegExpPrototype : Prototype
                 }
             }
 
-            var currentLastIndex2 = rx.Get(JsRegExp.PropertyLastIndex);
+            var currentLastIndex2 = customR.GetLastIndex();
             if (!SameValue(currentLastIndex2, previousLastIndex))
             {
-                rx.Set(JsRegExp.PropertyLastIndex, previousLastIndex, true);
+                customR.SetLastIndex(previousLastIndex);
             }
 
             return found ? searchIndex : -1;
         }
 
         var result = RegExpExec(rx, s, _realm);
-        var currentLastIndex = rx.Get(JsRegExp.PropertyLastIndex);
+        var currentLastIndex = GetLastIndex(rx);
         if (!SameValue(currentLastIndex, previousLastIndex))
         {
-            rx.Set(JsRegExp.PropertyLastIndex, previousLastIndex, true);
+            SetLastIndex(rx, previousLastIndex);
         }
 
         if (result.IsNull())
@@ -1865,7 +1891,7 @@ internal sealed partial class RegExpPrototype : Prototype
         }
 
         var fullUnicode = flags.Contains('u') || flags.Contains('v');
-        rx.Set(JsRegExp.PropertyLastIndex, JsNumber.PositiveZero, true);
+        SetLastIndex(rx, JsNumber.PositiveZero);
 
         if (rx is JsRegExp rei && rei.HasDefaultRegExpExec && !rei.UsesDotNetEngine)
         {
@@ -2177,7 +2203,7 @@ internal sealed partial class RegExpPrototype : Prototype
     internal static JsValue RegExpBuiltinExec(JsRegExp R, string s, Realm thisRealm)
     {
         var length = (ulong) s.Length;
-        var lastIndex = TypeConverter.ToLength(R.Get(JsRegExp.PropertyLastIndex));
+        var lastIndex = TypeConverter.ToLength(R.GetLastIndex());
 
         var global = R.Global;
         var sticky = R.Sticky;
@@ -2220,7 +2246,7 @@ internal sealed partial class RegExpPrototype : Prototype
 
         if (lastIndex > length)
         {
-            R.Set(JsRegExp.PropertyLastIndex, JsNumber.PositiveZero, true);
+            R.SetLastIndex(JsNumber.PositiveZero);
             return Null;
         }
 
@@ -2256,7 +2282,7 @@ internal sealed partial class RegExpPrototype : Prototype
         var success = match.Success && (!sticky || match.Index == (int) lastIndex);
         if (!success)
         {
-            R.Set(JsRegExp.PropertyLastIndex, JsNumber.PositiveZero, true);
+            R.SetLastIndex(JsNumber.PositiveZero);
             return Null;
         }
 
@@ -2266,7 +2292,7 @@ internal sealed partial class RegExpPrototype : Prototype
 
         if (global || sticky)
         {
-            R.Set(JsRegExp.PropertyLastIndex, e, true);
+            R.SetLastIndex(e);
         }
 
         return CreateReturnValueArray(R, match, s, fullUnicode, hasIndices, thisRealm);
@@ -2304,7 +2330,7 @@ internal sealed partial class RegExpPrototype : Prototype
         {
             if (global || sticky)
             {
-                R.Set(JsRegExp.PropertyLastIndex, JsNumber.PositiveZero, true);
+                R.SetLastIndex(JsNumber.PositiveZero);
             }
 
             return Null;
@@ -2318,7 +2344,7 @@ internal sealed partial class RegExpPrototype : Prototype
         {
             if (global || sticky)
             {
-                R.Set(JsRegExp.PropertyLastIndex, JsNumber.PositiveZero, true);
+                R.SetLastIndex(JsNumber.PositiveZero);
             }
 
             return Null;
@@ -2327,7 +2353,7 @@ internal sealed partial class RegExpPrototype : Prototype
         var e = groups[0].Index + groups[0].Length;
         if (global || sticky)
         {
-            R.Set(JsRegExp.PropertyLastIndex, e, true);
+            R.SetLastIndex(e);
         }
 
         return CreateReturnValueArrayFromCustom(R, customEngine, groups, s, hasIndices, thisRealm);
