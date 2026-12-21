@@ -268,69 +268,81 @@ internal sealed partial class RegExpPrototype : Prototype
         {
             var customEngine = customRei.Matcher!;
             var replStr = TypeConverter.ToString(replaceValue);
-            var sb = new ValueStringBuilder(stackalloc char[256]);
+            var loopTimeout = GetCustomEngineTimeout(customRei);
+
+            // A global replace takes its matches from the matcher a batch at a time, as split does: one entry
+            // into the executor per batch, and one search budget and one timeout interval shared by the batch's
+            // matches, where a search per match paid each of them again. FindRanges only ever searches forward,
+            // which is what this lane needs: canFuseExecLoop has already sent a sticky regexp down the generic
+            // path, the only kind whose search is anchored at lastIndex. A batch ends after an empty match, so
+            // moving on from it is the loop's own rule: AdvanceStringIndex, by code point under u and v.
+            // https://tc39.es/ecma262/#sec-regexp.prototype-@@replace
+            Span<RegexMatchRange> ranges = stackalloc RegexMatchRange[32];
+            int found;
+            if (global)
+            {
+                found = FindRangesWithTimeout(customRei, customEngine, s, 0, ranges, loopTimeout);
+            }
+            else
+            {
+                // A non-global replace stops at its first match, so there is no second search to batch with it.
+                found = TryMatchRangeWithTimeout(customRei, customEngine, s, 0, out var firstIndex, out var firstLength, loopTimeout) ? 1 : 0;
+                ranges[0] = new RegexMatchRange(firstIndex, firstLength);
+            }
+
+            if (found == 0)
+            {
+                // Nothing matched: the result is the subject, which needs no copy and, found first, no builder.
+                return s;
+            }
+
+            // The builder is made only now that there is a match to put in it, and is sized from the subject: one of up
+            // to StackBuilderLength chars gets that much stack, as a replace over it always did, and a longer one a
+            // pooled array as long as the subject itself. That holds the whole result unless the replacement is longer
+            // than what it replaces, when it grows by doubling; starting from 256 chars meant a grow-and-copy at every
+            // doubling up to the subject's length. Making it before the first search would rent that array for a long
+            // subject with nothing to replace, which is the usual outcome of a global replace used as a filter.
+            const int StackBuilderLength = 256;
+            var sb = s.Length <= StackBuilderLength
+                ? new ValueStringBuilder(stackalloc char[StackBuilderLength])
+                : new ValueStringBuilder(s.Length);
 
             int lastPos = 0;
             int lastMatchIndex = 0;
+            int searchStart = 0;
             int count = 0;
-            var loopTimeout = GetCustomEngineTimeout(customRei);
-
-            if (global)
+            while (true)
             {
-                // A global replace takes its matches from the matcher a batch at a time, as split does: one entry
-                // into the executor per batch, and one search budget and one timeout interval shared by the batch's
-                // matches, where a search per match paid each of them again. FindRanges only ever searches forward,
-                // which is what this lane needs: canFuseExecLoop has already sent a sticky regexp down the generic
-                // path, the only kind whose search is anchored at lastIndex. A batch ends after an empty match, so
-                // moving on from it is the loop's own rule: AdvanceStringIndex, by code point under u and v.
-                // https://tc39.es/ecma262/#sec-regexp.prototype-@@replace
-                Span<RegexMatchRange> ranges = stackalloc RegexMatchRange[32];
-                var searchStart = 0;
-                while (searchStart <= s.Length)
+                for (var i = 0; i < found; i++)
                 {
-                    var found = FindRangesWithTimeout(customRei, customEngine, s, searchStart, ranges, loopTimeout);
-                    if (found == 0)
+                    if (count > 0 && count % ConstraintCheckInterval == 0)
                     {
-                        break;
+                        _engine.Constraints.Check();
                     }
 
-                    for (var i = 0; i < found; i++)
-                    {
-                        if (count > 0 && count % ConstraintCheckInterval == 0)
-                        {
-                            _engine.Constraints.Check();
-                        }
+                    var matchIndex = ranges[i].Index;
+                    var matchLength = ranges[i].Length;
+                    sb.Append(s.AsSpan(lastPos, matchIndex - lastPos));
+                    sb.Append(replStr);
 
-                        var matchIndex = ranges[i].Index;
-                        var matchLength = ranges[i].Length;
-                        sb.Append(s.AsSpan(lastPos, matchIndex - lastPos));
-                        sb.Append(replStr);
-
-                        lastMatchIndex = matchIndex;
-                        lastPos = matchIndex + matchLength;
-                        searchStart = matchLength == 0
-                            ? (int) AdvanceStringIndex(s, (ulong) matchIndex, fullUnicode)
-                            : lastPos;
-                        count++;
-                    }
+                    lastMatchIndex = matchIndex;
+                    lastPos = matchIndex + matchLength;
+                    searchStart = matchLength == 0
+                        ? (int) AdvanceStringIndex(s, (ulong) matchIndex, fullUnicode)
+                        : lastPos;
+                    count++;
                 }
-            }
-            else if (TryMatchRangeWithTimeout(customRei, customEngine, s, 0, out var firstIndex, out var firstLength, loopTimeout))
-            {
-                // A non-global replace stops at its first match, so there is no second search to batch with it.
-                sb.Append(s.AsSpan(0, firstIndex));
-                sb.Append(replStr);
 
-                lastMatchIndex = firstIndex;
-                lastPos = firstIndex + firstLength;
-                count = 1;
-            }
+                if (!global || searchStart > s.Length)
+                {
+                    break;
+                }
 
-            if (count == 0)
-            {
-                // Nothing matched: the result is the subject, which needs no copy.
-                sb.Dispose();
-                return s;
+                found = FindRangesWithTimeout(customRei, customEngine, s, searchStart, ranges, loopTimeout);
+                if (found == 0)
+                {
+                    break;
+                }
             }
 
             // The statics report the last match only: lastPos is where it ended.

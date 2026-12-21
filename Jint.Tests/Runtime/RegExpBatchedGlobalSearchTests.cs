@@ -412,6 +412,53 @@ public class RegExpBatchedGlobalSearchTests
         Run(script).Should().Be(expected);
     }
 
+    // ---- the result's buffer
+
+    [TestCase(0)]
+    [TestCase(1)]
+    [TestCase(255)]
+    [TestCase(256)]
+    [TestCase(257)]
+    [TestCase(258)]
+    [TestCase(511)]
+    [TestCase(512)]
+    [TestCase(513)]
+    [TestCase(4096)]
+    [TestCase(65536)]
+    [TestCase(65537)]
+    [TestCase(100_000)]
+    public void AReplaceOverASubjectOfAnyLengthIsExactWhateverItsReplacementLength(int length)
+    {
+        // Subjects either side of the length a result starts on the stack up to (256 chars), of the pool's power-of-two
+        // sizes and past them, with a replacement that shrinks the subject, keeps its length and outgrows it.
+        var subject = Repeat("a-", (length + 1) / 2).Substring(0, length);
+        var first = subject.IndexOf('-');
+        var expected = Quoted([
+            subject.Replace("-", ""),
+            subject.Replace("-", "="),
+            subject.Replace("-", "<<<<<<<<>>>>>>>>"),
+            first < 0 ? subject : subject.Substring(0, first) + "<<<<<<<<>>>>>>>>" + subject.Substring(first + 1)
+        ]);
+
+        var engine = new Engine();
+        engine.SetValue("S", subject);
+
+        engine.Evaluate("""JSON.stringify([S.replace(/-/g, ''), S.replace(/-/g, '='), S.replace(/-/g, '<<<<<<<<>>>>>>>>'), S.replace(/-/, '<<<<<<<<>>>>>>>>')])""")
+            .ToString().Should().Be(expected);
+    }
+
+    [TestCase(10)]
+    [TestCase(300)]
+    [TestCase(1_000_000)]
+    public void AReplaceThatFindsNothingReturnsTheSubjectWhateverItsLength(int length)
+    {
+        var engine = new Engine();
+        engine.SetValue("S", new string('a', length));
+
+        engine.Evaluate("""[S.replace(/b/g, 'x') === S, S.replace(/b/, 'x') === S, S.replace(/b/g, '') === S].join()""")
+            .ToString().Should().Be("true,true,true");
+    }
+
     // ---- constraints and the timeout
 
     [TestCase("""small.replace(/a/g, 'b')""", """big.replace(/a/g, 'b')""")]
