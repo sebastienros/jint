@@ -68,11 +68,12 @@ public class BrowserNodeViewsBenchmark
         0;
         """;
 
-    // What each read answers over the tree above, summed over every element, so a row that stopped reaching its
-    // view (or reached the wrong node) fails in its setup instead of reporting a fast number.
-    private const int LocalNameChars = 3 + Sections * 7 + Rows * 1 + Rows * 4;                       // div, section, p, span
-    private const int ChildNodes = Sections + Sections * RowsPerSection + Rows * 2 + Rows * 1;       // root, sections, rows, cells
-    private const int Children = Sections + Sections * RowsPerSection + Rows * 1;                    // a cell is an element, a text is not
+    // What each read answers over the tree above, summed over every element querySelectorAll('*') returns - the
+    // root's descendants, not the root - so a row that stopped reaching its view (or reached the wrong node) fails
+    // in its setup instead of reporting a fast number.
+    private const int LocalNameChars = Sections * 7 + Rows * 1 + Rows * 4;                           // section, p, span
+    private const int ChildNodes = Sections * RowsPerSection + Rows * 2 + Rows * 1;                  // sections, rows, cells
+    private const int Children = Sections * RowsPerSection + Rows * 1;                               // a cell is an element, a text is not
     private const int Attributes = Sections * 1 + Rows * 2;                                          // class; class and data-i
     private const int Classes = Sections * 2 + Rows * 2;                                             // 'block open'; 'row rN'
 
