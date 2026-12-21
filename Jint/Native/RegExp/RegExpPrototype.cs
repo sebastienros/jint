@@ -272,32 +272,58 @@ internal sealed partial class RegExpPrototype : Prototype
 
             int lastPos = 0;
             int lastMatchIndex = 0;
-            int searchStart = 0;
-            int maxCount = global ? int.MaxValue : 1;
             int count = 0;
             var loopTimeout = GetCustomEngineTimeout(customRei);
 
-            while (count < maxCount && searchStart <= s.Length)
+            if (global)
             {
-                if (count > 0 && count % ConstraintCheckInterval == 0)
+                // A global replace takes its matches from the matcher a batch at a time, as split does: one entry
+                // into the executor per batch, and one search budget and one timeout interval shared by the batch's
+                // matches, where a search per match paid each of them again. FindRanges only ever searches forward,
+                // which is what this lane needs: canFuseExecLoop has already sent a sticky regexp down the generic
+                // path, the only kind whose search is anchored at lastIndex. A batch ends after an empty match, so
+                // moving on from it is the loop's own rule: AdvanceStringIndex, by code point under u and v.
+                // https://tc39.es/ecma262/#sec-regexp.prototype-@@replace
+                Span<RegexMatchRange> ranges = stackalloc RegexMatchRange[32];
+                var searchStart = 0;
+                while (searchStart <= s.Length)
                 {
-                    _engine.Constraints.Check();
-                }
+                    var found = FindRangesWithTimeout(customRei, customEngine, s, searchStart, ranges, loopTimeout);
+                    if (found == 0)
+                    {
+                        break;
+                    }
 
-                if (!TryMatchRangeWithTimeout(customRei, customEngine, s, searchStart, out var matchIndex, out var matchLength, loopTimeout))
-                {
-                    break;
-                }
+                    for (var i = 0; i < found; i++)
+                    {
+                        if (count > 0 && count % ConstraintCheckInterval == 0)
+                        {
+                            _engine.Constraints.Check();
+                        }
 
-                sb.Append(s.AsSpan(lastPos, matchIndex - lastPos));
+                        var matchIndex = ranges[i].Index;
+                        var matchLength = ranges[i].Length;
+                        sb.Append(s.AsSpan(lastPos, matchIndex - lastPos));
+                        sb.Append(replStr);
+
+                        lastMatchIndex = matchIndex;
+                        lastPos = matchIndex + matchLength;
+                        searchStart = matchLength == 0
+                            ? (int) AdvanceStringIndex(s, (ulong) matchIndex, fullUnicode)
+                            : lastPos;
+                        count++;
+                    }
+                }
+            }
+            else if (TryMatchRangeWithTimeout(customRei, customEngine, s, 0, out var firstIndex, out var firstLength, loopTimeout))
+            {
+                // A non-global replace stops at its first match, so there is no second search to batch with it.
+                sb.Append(s.AsSpan(0, firstIndex));
                 sb.Append(replStr);
 
-                lastMatchIndex = matchIndex;
-                lastPos = matchIndex + matchLength;
-                searchStart = matchLength == 0
-                    ? (int) AdvanceStringIndex(s, (ulong) matchIndex, fullUnicode)
-                    : lastPos;
-                count++;
+                lastMatchIndex = firstIndex;
+                lastPos = firstIndex + firstLength;
+                count = 1;
             }
 
             if (count == 0)
@@ -1869,55 +1895,7 @@ internal sealed partial class RegExpPrototype : Prototype
 
         if (rx is JsRegExp rei && rei.HasDefaultRegExpExec && !rei.UsesDotNetEngine)
         {
-            // fast path for custom engine: call Execute directly, skip building
-            // full JS result arrays per match (saves 15-20 allocations per match)
-            var customEngine = rei.Matcher!;
-            var builder = new JsValueListBuilder(16);
-            try
-            {
-                int lastIndex = 0;
-                int lastMatchIndex = 0;
-                int lastMatchLength = 0;
-                var loopTimeout = GetCustomEngineTimeout(rei);
-                while (lastIndex <= s.Length)
-                {
-                    if (builder.Length > 0 && builder.Length % ConstraintCheckInterval == 0)
-                    {
-                        _engine.Constraints.Check();
-                    }
-
-                    if (!TryMatchRangeWithTimeout(rei, customEngine, s, lastIndex, out var matchIndex, out var matchLength, loopTimeout))
-                    {
-                        break;
-                    }
-
-                    builder.Add(s.Substring(matchIndex, matchLength));
-                    lastMatchIndex = matchIndex;
-                    lastMatchLength = matchLength;
-
-                    if (matchLength == 0)
-                    {
-                        lastIndex = (int) AdvanceStringIndex(s, (ulong) matchIndex, fullUnicode);
-                    }
-                    else
-                    {
-                        lastIndex = matchIndex + matchLength;
-                    }
-                }
-
-                if (builder.Length == 0)
-                {
-                    return Null;
-                }
-
-                // The statics report the last match only.
-                RecordLegacyRange(rei, customEngine, s, lastMatchIndex, lastMatchLength);
-                return _realm.Intrinsics.Array.ConstructFromBuilder(ref builder);
-            }
-            finally
-            {
-                builder.Dispose();
-            }
+            return MatchGlobalWithMatcher(rei, s, fullUnicode);
         }
 
         if (!fullUnicode
@@ -1983,6 +1961,96 @@ internal sealed partial class RegExpPrototype : Prototype
         }
 
         return MatchSlow(rx, s, fullUnicode);
+    }
+
+    /// <summary>
+    /// The global lane of <see cref="Match"/> for a regexp on the ECMAScript matcher: it calls the matcher directly and
+    /// builds no result array per match (saving 15-20 allocations a match), since a global match returns only the
+    /// matched strings. A method of its own so that the batch buffer it keeps on the stack is not part of the frame of
+    /// every call of <see cref="Match"/>, most of which never get here.
+    /// </summary>
+    private JsValue MatchGlobalWithMatcher(JsRegExp rei, string s, bool fullUnicode)
+    {
+        var matcher = rei.Matcher!;
+        var builder = new JsValueListBuilder(16);
+        try
+        {
+            int lastIndex = 0;
+            int lastMatchIndex = 0;
+            int lastMatchLength = 0;
+            var loopTimeout = GetCustomEngineTimeout(rei);
+            if (!rei.Sticky)
+            {
+                // The matches come from the matcher a batch at a time, as split's do: one entry into the executor per
+                // batch, and one search budget and one timeout interval shared by the batch's matches, where a search
+                // per match paid each of them again. A batch ends after an empty match, so moving on from it is the
+                // loop's own rule: AdvanceStringIndex, by code point under u and v. A batch is a forward search, which
+                // is why a sticky regexp does not take it: its search is anchored at lastIndex and the first position
+                // where it does not match ends the loop, where a forward search would carry on past the gap.
+                // https://tc39.es/ecma262/#sec-regexp.prototype-@@match
+                Span<RegexMatchRange> ranges = stackalloc RegexMatchRange[32];
+                while (lastIndex <= s.Length)
+                {
+                    var found = FindRangesWithTimeout(rei, matcher, s, lastIndex, ranges, loopTimeout);
+                    if (found == 0)
+                    {
+                        break;
+                    }
+
+                    for (var i = 0; i < found; i++)
+                    {
+                        if (builder.Length > 0 && builder.Length % ConstraintCheckInterval == 0)
+                        {
+                            _engine.Constraints.Check();
+                        }
+
+                        var matchIndex = ranges[i].Index;
+                        var matchLength = ranges[i].Length;
+                        builder.Add(s.Substring(matchIndex, matchLength));
+                        lastMatchIndex = matchIndex;
+                        lastMatchLength = matchLength;
+                        lastIndex = matchLength == 0
+                            ? (int) AdvanceStringIndex(s, (ulong) matchIndex, fullUnicode)
+                            : matchIndex + matchLength;
+                    }
+                }
+            }
+            else
+            {
+                while (lastIndex <= s.Length)
+                {
+                    if (builder.Length > 0 && builder.Length % ConstraintCheckInterval == 0)
+                    {
+                        _engine.Constraints.Check();
+                    }
+
+                    if (!TryMatchRangeWithTimeout(rei, matcher, s, lastIndex, out var matchIndex, out var matchLength, loopTimeout))
+                    {
+                        break;
+                    }
+
+                    builder.Add(s.Substring(matchIndex, matchLength));
+                    lastMatchIndex = matchIndex;
+                    lastMatchLength = matchLength;
+                    lastIndex = matchLength == 0
+                        ? (int) AdvanceStringIndex(s, (ulong) matchIndex, fullUnicode)
+                        : matchIndex + matchLength;
+                }
+            }
+
+            if (builder.Length == 0)
+            {
+                return Null;
+            }
+
+            // The statics report the last match only.
+            RecordLegacyRange(rei, matcher, s, lastMatchIndex, lastMatchLength);
+            return _realm.Intrinsics.Array.ConstructFromBuilder(ref builder);
+        }
+        finally
+        {
+            builder.Dispose();
+        }
     }
 
     private JsValue MatchSlow(ObjectInstance rx, string s, bool fullUnicode)
