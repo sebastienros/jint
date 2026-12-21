@@ -29,6 +29,14 @@ namespace Jint.Browser.Dom;
 /// <c>DOMTokenList</c>, a <c>CSSStyleDeclaration</c> — which keeps one wrapper for exactly as long as
 /// native DOM keeps handing back one object.
 /// </para>
+/// <para>
+/// <b>The exception, where the table would cost too much.</b> A page reads <c>childNodes</c>, <c>children</c>,
+/// <c>attributes</c> and <c>classList</c> on most of the nodes it touches, and every table entry is a GC
+/// dependent handle. Those views live on their node (<see cref="DomNodeViews"/>), and when
+/// <see cref="CanUseNodeHostSlots"/> says this engine owns its nodes the wrapper lives on the view
+/// (<see cref="IDomWrapperSlot"/>), exactly as a node's own wrapper lives on the node. Identity is the same
+/// either way; only where the single answer is kept differs.
+/// </para>
 /// </remarks>
 internal sealed class DomRealm
 {
@@ -91,11 +99,25 @@ internal sealed class DomRealm
             {
                 document._browserWrapper = null;
             }
+            if (DomNodeViews.Existing(document) is { } views)
+            {
+                // The views hold no engine, but the wrappers a page runtime stored on them do.
+                ReleaseViewWrapper(views.ChildNodes);
+                ReleaseViewWrapper(views.Children);
+            }
             document._browserCssTraversal = null;
         }
         Document = null;
         Engine._browserDomRealm = null;
         Engine._browserPageRuntime = null;
+    }
+
+    private void ReleaseViewWrapper(IDomWrapperSlot? view)
+    {
+        if (view?.Wrapper is IDomWrapper wrapper && ReferenceEquals(wrapper.DomRealm._principal, _principal))
+        {
+            view.Wrapper = null;
+        }
     }
 
     /// <summary>The engine every object in this realm belongs to.</summary>
@@ -645,6 +667,11 @@ internal sealed class DomRealm
             return Cache(fastNode, CreationRealmOf(fastNode).Create(definition!, fastNode));
         }
 
+        if (_principal._canUseNodeHostSlots && value is IDomWrapperSlot view && TryGetViewWrapper(view, out var viewWrapper))
+        {
+            return viewWrapper;
+        }
+
         if (_principal._wrappers is { } wrappers && wrappers.TryGetValue(value, out var cached))
         {
             return cached;
@@ -862,6 +889,12 @@ internal sealed class DomRealm
             return JsValue.Null;
         }
 
+        // Cast through object: the generic argument is open here, and only the one sealed class can be a slot.
+        if (_principal._canUseNodeHostSlots && (object) collection is DomChildHtmlCollection children && TryGetViewWrapper(children, out var childrenWrapper))
+        {
+            return childrenWrapper;
+        }
+
         if (_principal._wrappers is { } wrappers && wrappers.TryGetValue(collection, out var cached))
         {
             return cached;
@@ -967,6 +1000,23 @@ internal sealed class DomRealm
         return null!;
     }
 
+    /// <summary>
+    /// The wrapper a view carries on itself, when it is this engine's. A wrapper another engine stored is never
+    /// returned, as for <c>Node._browserWrapper</c>: that engine owns the node, and this one falls back to its
+    /// own table.
+    /// </summary>
+    private bool TryGetViewWrapper(IDomWrapperSlot view, out ObjectInstance wrapper)
+    {
+        if (view.Wrapper is { } stored && stored is IDomWrapper dom && ReferenceEquals(dom.DomRealm._principal, _principal))
+        {
+            wrapper = stored;
+            return true;
+        }
+
+        wrapper = null!;
+        return false;
+    }
+
     private ObjectInstance Cache(object key, ObjectInstance wrapper)
     {
         ObjectInstance cached;
@@ -974,6 +1024,13 @@ internal sealed class DomRealm
         {
             node._browserWrapper = nodeWrapper;
             cached = nodeWrapper;
+        }
+        else if (_principal._canUseNodeHostSlots && key is IDomWrapperSlot view && view.Wrapper is null)
+        {
+            // A node's own view keeps its wrapper the same way a node does, and for the same reason: no table
+            // entry, and the wrapper dies with the node that owns the view.
+            view.Wrapper = wrapper;
+            cached = wrapper;
         }
         else
         {

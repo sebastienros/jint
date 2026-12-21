@@ -734,7 +734,9 @@ public Jint.HtmlParser.NativeXPathExpression
 public Jint.HtmlParser.Node
     _browserCreationRealm (field)
     _browserWrapper (field)
+    get_BrowserViews
     get_TreeShadowRoot
+    set_BrowserViews
 public Jint.HtmlParser.Text
     DataAt
     get_DataLength

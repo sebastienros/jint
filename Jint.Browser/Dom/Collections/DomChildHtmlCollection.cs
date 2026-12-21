@@ -1,13 +1,17 @@
-using System.Runtime.CompilerServices;
 using Jint.HtmlParser;
+using Jint.Native.Object;
 
 namespace Jint.Browser.Dom.Collections;
 
 /// <summary>DOM §4.2.6's live, SameObject collection of immediate element children.</summary>
-internal sealed class DomChildHtmlCollection(Node root) : DomHtmlCollection<Element>
+/// <remarks>Kept in the node's <see cref="DomNodeViews"/>, not in a table keyed on it.</remarks>
+internal sealed class DomChildHtmlCollection(Node root) : DomHtmlCollection<Element>, IDomWrapperSlot
 {
-    private static readonly ConditionalWeakTable<Node, DomChildHtmlCollection> Collections = new();
-    internal static DomChildHtmlCollection Of(Node root) => Collections.GetValue(root, static node => new(node));
+    private ObjectInstance? _wrapper;
+
+    ObjectInstance? IDomWrapperSlot.Wrapper { get => _wrapper; set => _wrapper = value; }
+
+    internal static DomChildHtmlCollection Of(Node root) => DomNodeViews.Of(root).Children ??= new(root);
 
     internal override bool TryGetCountWitness(out Document? document, out ulong stamp)
     {
