@@ -151,7 +151,7 @@ a DAP adapter, a host's own tooling) can build the same thing without `Internals
 `Jint.DevTools` consumes only public Jint API; that is deliberate, and it is what proves the seams are reachable.
 The package's one `InternalsVisibleTo` use is not a domain: its prepared-script cache derives a script that differs
 from a cached one inside one literal through an engine-internal path copy, an optimisation whose correctness rests
-on private AST conventions ([`Jint.DevTools/AGENTS.md`](../../Jint.DevTools/AGENTS.md#visibility-and-what-is-public)).
+on private AST conventions ([`Jint.DevTools/AGENTS.md`](https://github.com/sebastienros/jint/blob/main/Jint.DevTools/AGENTS.md#visibility-and-what-is-public)).
 
 Every seam the build wanted it now has; the three it was missing at design time are
 [#3630](https://github.com/sebastienros/jint/issues/3630),
