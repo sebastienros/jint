@@ -439,7 +439,7 @@ internal static class FlexRow
     }
 
     // Whether an item has anything for its content-based minimum to keep: an element, or text that is not blank.
-    private static bool HasContent(Element item)
+    internal static bool HasContent(Element item)
     {
         for (var node = item.FirstChild; node is not null; node = node.NextSibling)
         {

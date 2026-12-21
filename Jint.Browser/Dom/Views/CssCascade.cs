@@ -159,6 +159,20 @@ internal static class CssCascade
 
         internal NativeCssComputedStyle LayoutOf(Element element) => Of(element);
 
+        /// <summary>What <paramref name="element"/>'s layout state is made of (<see cref="NativeCssQuery.LayoutSourcesOf"/>).</summary>
+        internal NativeCssQuery.LayoutSource[] LayoutSourcesOf(Element element)
+        {
+            _matching.VerifyRead();
+            return query.LayoutSourcesOf(element, ref _matching);
+        }
+
+        /// <summary>Whether <paramref name="element"/>'s layout state is still made of <paramref name="expected"/>.</summary>
+        internal bool LayoutSourcesAre(Element element, NativeCssQuery.LayoutSource[] expected)
+        {
+            _matching.VerifyRead();
+            return query.LayoutSourcesAre(element, expected, ref _matching);
+        }
+
         internal bool MayHaveScrollOffset(Element element) => query.MayHaveScrollOffset(element);
     }
 }

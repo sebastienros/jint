@@ -1660,16 +1660,16 @@ internal sealed class FlatLayout
                 Step();
                 if (IsOutOfFlow(current, cascade))
                 {
-                    (couplings ??= []).Add(new(current, SizeMeasurements.CouplingKind.Content, null));
+                    (couplings ??= []).Add(new(current, SizeMeasurements.CouplingKind.Content));
                 }
 
                 switch (FlexRow.ArrangementOf(parent, cascade))
                 {
                     case FlexRow.Arrangement.Row or FlexRow.Arrangement.Wrap:
-                        (couplings ??= []).Add(new(parent, SizeMeasurements.CouplingKind.Items, RowItemsOf(parent)));
+                        (couplings ??= []).Add(new(parent, SizeMeasurements.CouplingKind.Items));
                         break;
                     case FlexRow.Arrangement.Grid:
-                        (couplings ??= []).Add(new(parent, SizeMeasurements.CouplingKind.Placement, null));
+                        (couplings ??= []).Add(new(parent, SizeMeasurements.CouplingKind.Placement));
                         break;
                 }
             }
@@ -1677,28 +1677,74 @@ internal sealed class FlatLayout
             return couplings is null ? [] : [.. couplings];
         }
 
-        // Notes a wrapping row's count as following from width and couplings, and what the lines of each flex row it is
-        // coupled to were laid out from, which this query has: its width went through them.
+        // Notes a wrapping row's count as following from width and couplings, and describes each container once per query.
         private void NoteWidthDependent(Element element, double width, SizeMeasurements.WidthCoupling[] couplings)
         {
             Measurements.NoteWidthDependent(element, width, couplings);
             foreach (var coupling in couplings)
             {
-                if (coupling.Kind == SizeMeasurements.CouplingKind.Items && _flexLines is not null
-                    && _flexLines.TryGetValue(coupling.Point, out var lines))
+                Describe(coupling);
+            }
+        }
+
+        // The containers this query has described, by kind: every row coupled through one shares its description.
+        private HashSet<SizeMeasurements.WidthCoupling>? _described;
+
+        /// <summary>
+        /// Records how container <paramref name="coupling"/> couples its rows, from this query's styles: for a flex row,
+        /// which items are rows themselves and what its lines were laid out from — inner width, items, sizes, and per item
+        /// what its layout state was made of and whether it had content — which a later change to one item is checked
+        /// against. A row's width went through its container's lines, so this query has them.
+        /// </summary>
+        private void Describe(SizeMeasurements.WidthCoupling coupling)
+        {
+            if (!(_described ??= []).Add(coupling))
+            {
+                return;
+            }
+
+            var kept = Measurements.CouplingAt(coupling.Point);
+            switch (coupling.Kind)
+            {
+                case SizeMeasurements.CouplingKind.Content:
+                    kept.Absolute = true;
+                    return;
+                case SizeMeasurements.CouplingKind.Placement:
+                    kept.Grid = true;
+                    return;
+            }
+
+            kept.FlexRow = true;
+            kept.RowItems = RowItemsOf(coupling.Point);
+            if (_flexLines is null || !_flexLines.TryGetValue(coupling.Point, out var lines))
+            {
+                return;
+            }
+
+            var sources = new Styling.NativeCssQuery.LayoutSource[]?[lines.Items.Length];
+            var contents = new bool[lines.Items.Length];
+            for (var i = 0; i < sources.Length; i++)
+            {
+                Step();
+                var item = lines.Items[i];
+                contents[i] = FlexRow.HasContent(item);
+                if (cascade is not null && (kept.RowItems is null || Array.IndexOf(kept.RowItems, item) < 0))
                 {
-                    Measurements.NotePointItems(coupling.Point, lines.Available, lines.Items, lines.Sizes);
+                    sources[i] = cascade.LayoutSourcesOf(item);
                 }
             }
+
+            (kept.Available, kept.Items, kept.Sizes, kept.Sources, kept.Contents) = (lines.Available, lines.Items, lines.Sizes, sources, contents);
         }
 
         /// <summary>
         /// Checks, before this query reads anything, the flex row items that changes since the last query reached
-        /// (<see cref="SizeMeasurements.PendingCouplings"/>): each one's size against the size the container's lines were
-        /// laid out from, at the same inner width. Only the items' own sizes can have moved — any other change reaching
-        /// the rows coupled through the container dropped them already — so equal sizes leave every line, and every count
-        /// coupled through the container, as it was: a class no rule reads on a shell's sidebar costs one item's style.
-        /// A moved size drops those counts, for the counts to come back or be recounted by their own widths.
+        /// (<see cref="SizeMeasurements.PendingCouplings"/>) against what the container's lines were laid out from. Only
+        /// the items' own sizes can have moved — any other change reaching the rows coupled through the container dropped
+        /// them already — so equal sizes leave every line, and every count coupled through the container, as it was. An
+        /// item whose layout state is made of the same rules and inline style and whose content is as it was cannot have
+        /// moved, which needs only the layout state its own layout reads build anyway; anything else has its size computed
+        /// again. A moved size drops those counts, for them to come back or be recounted by their own widths.
         /// </summary>
         internal void VerifyPendingCouplings()
         {
@@ -1707,10 +1753,10 @@ internal sealed class FlatLayout
                 return;
             }
 
-            foreach (var (point, available, item, size) in pending)
+            foreach (var (point, coupling, index) in pending)
             {
                 Step();
-                if (!ItemUnchanged(point, available, item, size))
+                if (!ItemUnchanged(point, coupling, index))
                 {
                     Measurements.DropCoupledTo(point, checkpoint ?? NoCheckpoint, token);
                 }
@@ -1724,25 +1770,23 @@ internal sealed class FlatLayout
         // The container itself needs no check: a change to its style or an ancestor's invalidates its subtree, which
         // discards what is queued for it, and one reaching its width from above reaches the coupled rows through their
         // own couplings, which drop or check them on their own. So its inner width is the one its lines were laid out at.
-        private bool ItemUnchanged(Element point, double available, Element item, FlexRow.Item size)
-            => ReferenceEquals(item.ParentNode, point) && HasBox(item) && !IsOutOfFlow(item, cascade)
-                && FlexRow.ItemOf(item, available, cascade, nested => ContentBasis(nested, available, 0), nested => MinContent(nested, available, 0)) == size;
-
-        // The couplings a kept count comes back with, as they were: the styles of the row's ancestors, which decide them,
-        // have not changed while it was kept. Only which of a flex row's items are rows themselves reads other elements'
-        // styles, the items', one of which may be the change that dropped the count, so those are read again, once per
-        // container per query. A kept count's array is its own, so it is updated in place.
-        private SizeMeasurements.WidthCoupling[] WithCurrentRowItems(SizeMeasurements.WidthCoupling[] couplings)
+        private bool ItemUnchanged(Element point, SizeMeasurements.Coupling coupling, int index)
         {
-            for (var i = 0; i < couplings.Length; i++)
+            var item = coupling.Items![index];
+            if (!ReferenceEquals(item.ParentNode, point))
             {
-                if (couplings[i].Kind == SizeMeasurements.CouplingKind.Items)
-                {
-                    couplings[i] = couplings[i] with { RowItems = RowItemsOf(couplings[i].Point) };
-                }
+                return false;
             }
 
-            return couplings;
+            if (coupling.Sources?[index] is { } sources && FlexRow.HasContent(item) == coupling.Contents![index]
+                && cascade?.LayoutSourcesAre(item, sources) == true)
+            {
+                return true;
+            }
+
+            var available = coupling.Available;
+            return HasBox(item) && !IsOutOfFlow(item, cascade)
+                && FlexRow.ItemOf(item, available, cascade, nested => ContentBasis(nested, available, 0), nested => MinContent(nested, available, 0)) == coupling.Sizes![index];
         }
 
         // The in-flow items of flex row container that are rows themselves, whose intrinsic widths count their own items:
@@ -2077,7 +2121,7 @@ internal sealed class FlatLayout
                             && WidthBasis(element) == checkedWidth)
                         {
                             _rows.Add(element, checkedRows);
-                            NoteWidthDependent(element, checkedWidth, WithCurrentRowItems(checkedCouplings));
+                            NoteWidthDependent(element, checkedWidth, checkedCouplings);
                             diagnostics?.WidthCheckedRowUsed();
                             continue;
                         }

@@ -509,6 +509,53 @@ internal sealed partial class NativeCssQuery
         return state;
     }
 
+    /// <summary>
+    /// One source of an element's layout state — a rule that declares a property geometry reads and matched it, or the
+    /// element's inline style — as its declaration block and that block's stamp.
+    /// </summary>
+    internal readonly record struct LayoutSource(CssDeclarationBlock Block, CssMutationStamp Stamp);
+
+    /// <summary>
+    /// What <paramref name="element"/>'s layout state is made of, in cascade order: the rules that declare a property
+    /// geometry reads and match it, and its inline style. Over one rule plan, an element whose sources are the same
+    /// blocks at the same stamps, with the same parent, has every such property at the same value — the plan's rules
+    /// and blocks outlive a query, and any change to a sheet or a rule changes the plan or a stamp. The state is the one
+    /// the element's own layout reads use, built here only if this query has not built it yet.
+    /// </summary>
+    internal LayoutSource[] LayoutSourcesOf(Element element, ref SelectorMatchWork matching)
+    {
+        var sources = StateOf(element, null, ref matching, layout: true).Sources;
+        var result = new LayoutSource[sources.Count];
+        for (var i = 0; i < result.Length; i++)
+        {
+            _work.Charge(1);
+            result[i] = new(sources[i].Block, sources[i].Block.Stamp);
+        }
+
+        return result;
+    }
+
+    /// <summary>Whether <paramref name="element"/>'s layout state is made of <paramref name="expected"/> (<see cref="LayoutSourcesOf"/>), without allocating.</summary>
+    internal bool LayoutSourcesAre(Element element, LayoutSource[] expected, ref SelectorMatchWork matching)
+    {
+        var sources = StateOf(element, null, ref matching, layout: true).Sources;
+        if (sources.Count != expected.Length)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < expected.Length; i++)
+        {
+            _work.Charge(1);
+            if (!ReferenceEquals(sources[i].Block, expected[i].Block) || sources[i].Block.Stamp != expected[i].Stamp)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private Candidate? Winner(State state, string name)
     {
         if (state.Sources.Count == 0) return null;
