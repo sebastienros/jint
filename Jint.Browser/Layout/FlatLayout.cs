@@ -472,10 +472,10 @@ internal sealed class FlatLayout
         // The items of each flex row that are rows themselves, for the couplings of the wrapping rows inside it.
         private Dictionary<Element, Element[]?>? _rowItems;
 
-        // A row container's max-content and min-content widths as a flex item, with the width its percentages took, by
+        // A row container's max-content and min-content widths as a flex item, which no container's width decides, by
         // the depth they were asked at: a value cut off by the depth limit is an answer for that depth only.
-        private Dictionary<(Element Element, int Depth), (double Available, double Size)>? _maxContent;
-        private Dictionary<(Element Element, int Depth), (double Available, double Size)>? _minContent;
+        private Dictionary<(Element Element, int Depth), double>? _maxContent;
+        private Dictionary<(Element Element, int Depth), double>? _minContent;
 
         private bool TryRows(Element element, out int rows)
         {
@@ -1312,7 +1312,7 @@ internal sealed class FlatLayout
 
             if (FlexRow.IsHorizontal(element, cascade))
             {
-                return ContentBasis(element, available, depth);
+                return ContentBasis(element, depth);
             }
 
             var widest = 0d;
@@ -1339,40 +1339,42 @@ internal sealed class FlatLayout
         /// wrapping row counts its items on one line, as its max-content width does. Anything else is one row.
         /// </summary>
         /// <remarks>
-        /// Nested rows are counted <see cref="IntrinsicDepth"/> levels down. The answer is cached per query by element
-        /// and depth, since a row cut off by the limit is sized differently when it is asked about closer to the top.
-        /// The guard allocates nothing: the delegates the nested items need are made on a cache miss only.
+        /// Nested rows are counted <see cref="IntrinsicDepth"/> levels down. While a row is sized from its items its
+        /// width is indefinite (<see cref="FlexRow.Indefinite"/>): an item's percentage flex-basis is its content and its
+        /// percentage lengths do not resolve, so the answer depends on no container's width. It is cached per query by
+        /// element and depth, since a row cut off by the limit is sized differently when it is asked about closer to the
+        /// top. The guard allocates nothing: the delegates the nested items need are made on a cache miss only.
         /// </remarks>
-        private double ContentBasis(Element element, double available, int depth)
+        private double ContentBasis(Element element, int depth)
         {
             if (depth >= IntrinsicDepth || !FlexRow.IsHorizontal(element, cascade))
             {
                 return RowHeight;
             }
 
-            return _maxContent is not null && _maxContent.TryGetValue((element, depth), out var known) && known.Available == available
-                ? known.Size
-                : ContentBasisCore(element, available, depth);
+            return _maxContent is not null && _maxContent.TryGetValue((element, depth), out var known)
+                ? known
+                : ContentBasisCore(element, depth);
         }
 
-        private double ContentBasisCore(Element element, double available, int depth)
+        private double ContentBasisCore(Element element, int depth)
         {
             var sum = 0d;
             var items = 0;
-            Func<Element, double> nestedBasis = nested => ContentBasis(nested, available, depth + 1);
-            Func<Element, double> nestedMinimum = nested => MinContent(nested, available, depth + 1);
+            Func<Element, double> nestedBasis = nested => ContentBasis(nested, depth + 1);
+            Func<Element, double> nestedMinimum = nested => MinContent(nested, depth + 1);
             foreach (var child in Children(element))
             {
                 Step();
                 if (HasBox(child) && !IsOutOfFlow(child, cascade))
                 {
-                    sum += FlexRow.ItemOf(child, available, cascade, nestedBasis, nestedMinimum).Hypothetical;
+                    sum += FlexRow.ItemOf(child, FlexRow.Indefinite, cascade, nestedBasis, nestedMinimum).Hypothetical;
                     items++;
                 }
             }
 
             var size = Math.Max(RowHeight, sum + IntrinsicGaps(element, items)) + IntrinsicInset(element);
-            (_maxContent ??= new())[(element, depth)] = (available, size);
+            (_maxContent ??= new())[(element, depth)] = size;
             return size;
         }
 
@@ -1387,7 +1389,7 @@ internal sealed class FlatLayout
         /// allocates nothing; the delegates the nested items need are made on a cache miss only. Cached by element and
         /// depth, as <see cref="ContentBasis"/> is.
         /// </remarks>
-        private double MinContent(Element element, double available, int depth)
+        private double MinContent(Element element, int depth)
         {
             var arrangement = depth >= IntrinsicDepth ? FlexRow.Arrangement.Flow : FlexRow.ArrangementOf(element, cascade);
             if (arrangement is not (FlexRow.Arrangement.Row or FlexRow.Arrangement.Wrap))
@@ -1395,24 +1397,24 @@ internal sealed class FlatLayout
                 return RowHeight;
             }
 
-            return _minContent is not null && _minContent.TryGetValue((element, depth), out var known) && known.Available == available
-                ? known.Size
-                : MinContentCore(element, arrangement, available, depth);
+            return _minContent is not null && _minContent.TryGetValue((element, depth), out var known)
+                ? known
+                : MinContentCore(element, arrangement, depth);
         }
 
-        private double MinContentCore(Element element, FlexRow.Arrangement arrangement, double available, int depth)
+        private double MinContentCore(Element element, FlexRow.Arrangement arrangement, int depth)
         {
             var total = 0d;
             var items = 0;
-            Func<Element, double> nestedBasis = nested => ContentBasis(nested, available, depth + 1);
-            Func<Element, double> nestedMinimum = nested => MinContent(nested, available, depth + 1);
+            Func<Element, double> nestedBasis = nested => ContentBasis(nested, depth + 1);
+            Func<Element, double> nestedMinimum = nested => MinContent(nested, depth + 1);
             foreach (var child in Children(element))
             {
                 Step();
                 if (HasBox(child) && !IsOutOfFlow(child, cascade))
                 {
-                    var item = FlexRow.ItemOf(child, available, cascade, nestedBasis, nestedMinimum);
-                    var contribution = FlexRow.MinContribution(child, item, available, cascade, nestedMinimum);
+                    var item = FlexRow.ItemOf(child, FlexRow.Indefinite, cascade, nestedBasis, nestedMinimum);
+                    var contribution = FlexRow.MinContribution(child, item, FlexRow.Indefinite, cascade, nestedMinimum);
                     total = arrangement == FlexRow.Arrangement.Wrap ? Math.Max(total, contribution) : total + contribution;
                     items++;
                 }
@@ -1420,7 +1422,7 @@ internal sealed class FlatLayout
 
             var gaps = arrangement == FlexRow.Arrangement.Wrap ? 0 : IntrinsicGaps(element, items);
             var size = Math.Max(RowHeight, total + gaps) + IntrinsicInset(element);
-            (_minContent ??= new())[(element, depth)] = (available, size);
+            (_minContent ??= new())[(element, depth)] = size;
             return size;
         }
 
@@ -1482,8 +1484,8 @@ internal sealed class FlatLayout
             }
 
             var sizes = new FlexRow.Item[items.Count];
-            Func<Element, double> basis = item => ContentBasis(item, available, 0);
-            Func<Element, double> minimum = item => MinContent(item, available, 0);
+            Func<Element, double> basis = item => ContentBasis(item, 0);
+            Func<Element, double> minimum = item => MinContent(item, 0);
             for (var i = 0; i < sizes.Length; i++)
             {
                 Step();
@@ -1800,7 +1802,7 @@ internal sealed class FlatLayout
 
             var available = coupling.Available;
             return HasBox(item) && !IsOutOfFlow(item, cascade)
-                && FlexRow.ItemOf(item, available, cascade, nested => ContentBasis(nested, available, 0), nested => MinContent(nested, available, 0)) == coupling.Sizes![index];
+                && FlexRow.ItemOf(item, available, cascade, nested => ContentBasis(nested, 0), nested => MinContent(nested, 0)) == coupling.Sizes![index];
         }
 
         // The in-flow items of flex row container that are rows themselves, whose intrinsic widths count their own items:
