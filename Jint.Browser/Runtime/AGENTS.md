@@ -256,7 +256,8 @@ zeros, no client rectangles, and `-32000` rather than a box of zeros over the pr
 reads zeros as a real box at the origin. **`PageLayout` owns Browser-local invalidation and may reuse measurements across unchanged reads.**
 Generated setters and operations other than classified reads enter a mutation scope; manual/native writes
 must enter the same scope through `DomRealm.MutateLayout()` or `PageLayout.BeginMutation()`. A scope retires
-queries on entry and exit and disables reuse inside callbacks, including exceptional exits. Typed native
+queries on entry and exit and disables reuse inside callbacks, including exceptional exits. It does not retire
+the shared computed-style traversal: [that has its own witnesses](../../docs/design/layout-invalidation.md#the-computed-style-traversal). Typed native
 dirty summaries may preserve unrelated rendered flags/rows/children, never old cascade/work/token ownership;
 unknown writes and unclassified callbacks discard them. Never
 add a native write without this bracket. Document replacement clears the cache; media and URL are also checked before reuse, and focus,
