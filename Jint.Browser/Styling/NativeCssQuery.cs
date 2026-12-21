@@ -61,9 +61,10 @@ internal sealed partial class NativeCssQuery
     // layout pass asks of an element: the same winners for those properties, from a fraction of the rules.
     private readonly Dictionary<Element, State> _layoutStates = new();
 
-    // States made of the rules that declare a custom property, for what a var() in a layout value substitutes: built only
-    // for the flex items a wrapping row is coupled through (LayoutSourcesOf), never for an ordinary read.
-    private readonly Dictionary<Element, State> _customStates = new();
+    // States made of the rules that declare a custom property, which answer custom property reads (StateFor) until an
+    // element has a full state, and the custom part of a coupled flex item's fingerprint (CustomSourcesOf). Allocated by
+    // the first one, so a query that reads no custom property pays nothing for it.
+    private Dictionary<Element, State>? _customStates;
     private readonly Dictionary<(Element Element, SelectorPseudoElement Pseudo), State> _pseudoStates = new();
     private readonly CssMediaEnvironment _media;
     private readonly SelectorEnvironment _selectors;
@@ -146,7 +147,7 @@ internal sealed partial class NativeCssQuery
             }
             return result;
         }
-        catch { _aborted = true; _states.Clear(); _layoutStates.Clear(); _customStates.Clear(); _pseudoStates.Clear(); _ancestorFilters?.Clear(); throw; }
+        catch { _aborted = true; _states.Clear(); _layoutStates.Clear(); _customStates?.Clear(); _pseudoStates.Clear(); _ancestorFilters?.Clear(); throw; }
     }
 
     internal bool HasPropertyInput(Element element, string name, ref SelectorMatchWork matching) =>
@@ -348,13 +349,16 @@ internal sealed partial class NativeCssQuery
     private State StateOf(Element element, ref SelectorMatchWork matching) => StateOf(element, null, ref matching);
 
     /// <summary>
-    /// The state a read of <paramref name="name"/> needs: the element's full state when it has one or the property
-    /// is not one geometry reads, else its layout state — the rules that declare one of those properties, which
-    /// answer every one of them exactly as the full state does, since only such a rule can be a winner for it.
+    /// The state a read of <paramref name="name"/> needs: the element's full state when it has one, else for a property
+    /// geometry reads its layout state — the rules that declare one of those properties — and for a custom property its
+    /// custom state — the rules that declare a custom property — each of which answers its properties exactly as the
+    /// full state does, since only a rule declaring a property can be a winner for it; else its full state. A var() in
+    /// a layout value then substitutes without matching every rule against the element and its ancestors.
     /// </summary>
     private State StateFor(Element element, string name, ref SelectorMatchWork matching, bool verifyEntry = true)
-        => LayoutProperties.Contains(name) && !_states.ContainsKey(element)
-            ? StateOf(element, null, ref matching, layout: true, verifyEntry: verifyEntry)
+        => _states.ContainsKey(element) ? StateOf(element, null, ref matching, verifyEntry: verifyEntry)
+            : LayoutProperties.Contains(name) ? StateOf(element, null, ref matching, layout: true, verifyEntry: verifyEntry)
+            : name.StartsWith("--", StringComparison.Ordinal) ? StateOf(element, null, ref matching, verifyEntry: verifyEntry, custom: true)
             : StateOf(element, null, ref matching, verifyEntry: verifyEntry);
 
     /// <summary>The longhands the flat layout and the visibility rules read, and what resolving their lengths reads.</summary>
@@ -401,7 +405,8 @@ internal sealed partial class NativeCssQuery
         if (verifyEntry) Verify();
         if (!ReferenceEquals(element.OwnerDocument, _document)) throw new ArgumentException("Element belongs to another document.");
         if (pseudo is { } kind ? _pseudoStates.TryGetValue((element, kind), out var cached)
-            : (custom ? _customStates : layout ? _layoutStates : _states).TryGetValue(element, out cached))
+            : custom ? _customStates is not null && _customStates.TryGetValue(element, out cached)
+            : (layout ? _layoutStates : _states).TryGetValue(element, out cached))
             return cached;
         if (!verifyEntry) Verify();
         matching.Observe(element);
@@ -419,24 +424,22 @@ internal sealed partial class NativeCssQuery
         _index!.Collect(element, candidates, _seenCandidates!, ref _candidateGeneration, _work);
         var ancestors = AncestorsOf(element);
 
-        // A full state after a layout state takes the rules that one matched as they are: each rule is matched once.
+        // A full state after a layout or custom state takes the rules those matched as they are: each rule is matched once.
         Dictionary<CssStyleRule, NativeCssSource>? matchedForLayout = null;
-        if (!layout && !custom && pseudo is null && _layoutStates.TryGetValue(element, out var partial))
+        var reuseLayout = false;
+        var reuseCustom = false;
+        if (!layout && !custom && pseudo is null)
         {
-            matchedForLayout = new(ReferenceEqualityComparer.Instance);
-            foreach (var source in partial.Sources)
+            if (_layoutStates.TryGetValue(element, out var partial))
             {
-                if (source.Rule is { } matchedRule) matchedForLayout[matchedRule] = source;
+                reuseLayout = true;
+                Reuse(partial, state, ref matchedForLayout);
             }
 
-            // The values it computed are the full state's too: the same rules decide them.
-            if (partial.Computed is { Count: > 0 } partialComputed)
+            if (_customStates is not null && _customStates.TryGetValue(element, out var customPartial))
             {
-                var targetComputed = state.EnsureComputed();
-                foreach (var computed in partialComputed)
-                {
-                    targetComputed[computed.Key] = computed.Value;
-                }
+                reuseCustom = true;
+                Reuse(customPartial, state, ref matchedForLayout);
             }
         }
 
@@ -445,7 +448,7 @@ internal sealed partial class NativeCssQuery
             _work.Charge(1);
             var (rule, origin, order, namespaceUri, layer) = _rules![position];
             if (layout && !_index.DeclaresLayout(position) || custom && !_index.DeclaresCustom(position)) continue;
-            if (matchedForLayout is not null && _index.DeclaresLayout(position))
+            if (matchedForLayout is not null && (reuseLayout && _index.DeclaresLayout(position) || reuseCustom && _index.DeclaresCustom(position)))
             {
                 if (matchedForLayout.TryGetValue(rule, out var reused))
                 {
@@ -504,7 +507,7 @@ internal sealed partial class NativeCssQuery
         Verify();
         if (custom)
         {
-            _customStates.Add(element, state);
+            (_customStates ??= []).Add(element, state);
             return state;
         }
 
@@ -612,6 +615,26 @@ internal sealed partial class NativeCssQuery
         }
 
         return true;
+    }
+
+    // Takes into a full state what a partial one of the same element matched, and the values it computed: the same rules
+    // decide them.
+    private static void Reuse(State partial, State state, ref Dictionary<CssStyleRule, NativeCssSource>? matched)
+    {
+        matched ??= new(ReferenceEqualityComparer.Instance);
+        foreach (var source in partial.Sources)
+        {
+            if (source.Rule is { } matchedRule) matched[matchedRule] = source;
+        }
+
+        if (partial.Computed is { Count: > 0 } partialComputed)
+        {
+            var targetComputed = state.EnsureComputed();
+            foreach (var computed in partialComputed)
+            {
+                targetComputed[computed.Key] = computed.Value;
+            }
+        }
     }
 
     private Candidate? Winner(State state, string name)
