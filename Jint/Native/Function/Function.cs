@@ -813,6 +813,8 @@ public abstract partial class Function : ObjectInstance, ICallable
         return descriptor.Value is JsString name ? name.ToString() : GetType().Name;
     }
 
+    internal static bool IsDefaultPrototypeObject(ObjectInstance obj) => obj is ObjectInstanceWithConstructor;
+
     /// <summary>
     /// A constructor's lazily created <c>prototype</c> object, which serves <c>constructor</c> from a field
     /// instead of the property bag. It goes through the internal constructor rather than the protected one so
