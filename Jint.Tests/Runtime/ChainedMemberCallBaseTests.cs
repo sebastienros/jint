@@ -149,4 +149,20 @@ public class ChainedMemberCallBaseTests
 
         result.AsString().Should().Be("1,true,true");
     }
+
+    // The callee is read once and then refused (https://tc39.es/ecma262/#sec-evaluatecall): reporting the
+    // TypeError must not read it again, which a getter would observe.
+    [Test]
+    public void ANonCallableCalleeGetterIsReadOnce()
+    {
+        var engine = new Engine();
+        var result = engine.Evaluate("""
+            var n = 0, o = { get m() { n++; return 1; } };
+            var error;
+            try { o.m(); } catch (e) { error = e.constructor.name; }
+            n + ':' + error;
+            """);
+
+        result.AsString().Should().Be("1:TypeError");
+    }
 }
