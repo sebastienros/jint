@@ -179,9 +179,6 @@ internal static class TemporalHelpers
     /// <summary>Longest string the time patterns can match: <c>12:34:56.123456789</c>.</summary>
     private const int MaxIsoTimeLength = 18;
 
-    /// <summary>Longest string <c>TimeWithOffsetPattern</c> can match: <c>12:34:56.123456789+12:34:56.123456789</c>.</summary>
-    private const int MaxIsoTimeWithOffsetLength = 37;
-
     /// <summary>
     /// Parses an offset string like "+01:00" or "-05:30" to nanoseconds.
     /// </summary>
@@ -548,7 +545,9 @@ internal static class TemporalHelpers
         {
             // What reads as a date, a year-month or a month-day is not a time: such a time needs its T
             date = ParseIsoDate(core);
-            if (date is not null || IsYearMonthOrMonthDay(core))
+            var yearMonth = date is null ? ParseIsoYearMonth(core) : null;
+            var monthDay = date is null && yearMonth is null ? ParseIsoMonthDay(core) : null;
+            if (date is not null || yearMonth is not null || monthDay is not null)
             {
                 // Without a day or a year there is no date to find in another calendar
                 if (date is null && calendar is not null && !string.Equals(calendar, "iso8601", StringComparison.OrdinalIgnoreCase))
@@ -556,7 +555,7 @@ internal static class TemporalHelpers
                     return "A year-month or a month-day must be in the iso8601 calendar";
                 }
 
-                parts = new IsoStringParts(date, Time: null, HasUtcDesignator: false, Offset: null, OffsetNanoseconds: null, timeZone, calendar);
+                parts = new IsoStringParts { Date = date, YearMonth = yearMonth, MonthDay = monthDay, TimeZone = timeZone, Calendar = calendar };
                 return null;
             }
         }
@@ -590,48 +589,86 @@ internal static class TemporalHelpers
             }
         }
 
-        parts = new IsoStringParts(date, time, hasUtcDesignator, offset, offsetNanoseconds, timeZone, calendar);
+        parts = new IsoStringParts
+        {
+            Date = date,
+            Time = time,
+            HasUtcDesignator = hasUtcDesignator,
+            Offset = offset,
+            OffsetNanoseconds = offsetNanoseconds,
+            TimeZone = timeZone,
+            Calendar = calendar,
+        };
         return null;
     }
 
-    private static bool IsYearMonthOrMonthDay(string input)
-    {
-        // A year-month has a first day, written with a hyphen when the month is
-        if (ParseIsoDate(input + (input.LastIndexOf('-') > 0 ? "-01" : "01")) is not null)
-        {
-            return true;
-        }
+    // The year-month as its first day, written with a hyphen when the month is
+    private static IsoDate? ParseIsoYearMonth(string input) => ParseIsoDate(input + (input.LastIndexOf('-') > 0 ? "-01" : "01"));
 
-        // A month-day may start with two hyphens, and February 29 needs a leap year
+    // The month-day in 1972, a leap year. It may start with two hyphens.
+    private static IsoDate? ParseIsoMonthDay(string input)
+    {
         var monthDay = input.StartsWith("--", StringComparison.Ordinal) ? input.Substring(2) : input;
         return monthDay.Length switch
         {
-            4 => ParseIsoDate("1972" + monthDay) is not null,
-            5 => ParseIsoDate("1972-" + monthDay) is not null,
-            _ => false,
+            4 => ParseIsoDate("1972" + monthDay),
+            5 => ParseIsoDate("1972-" + monthDay),
+            _ => null,
         };
     }
 
     /// <summary>
-    /// What <see cref="ParseIsoString"/> found. A year-month or a month-day has neither a date nor a time. The time zone and
-    /// the calendar are the content of their annotations, and only a caller that uses one asks whether it exists.
+    /// What <see cref="ParseIsoString"/> found. Of the date, the year-month and the month-day there is at most one. A year-month
+    /// is given as its first day, and a month-day as its day in 1972, the reference year of the iso8601 calendar. The time zone
+    /// and the calendar are the content of their annotations, and only a caller that uses one asks whether it exists.
     /// </summary>
     [StructLayout(LayoutKind.Auto)]
-    internal readonly record struct IsoStringParts(
-        IsoDate? Date,
-        IsoTime? Time,
-        bool HasUtcDesignator,
-        string? Offset,
-        long? OffsetNanoseconds,
-        string? TimeZone,
-        string? Calendar);
+    internal readonly record struct IsoStringParts
+    {
+        public IsoDate? Date { get; init; }
+        public IsoDate? YearMonth { get; init; }
+        public IsoDate? MonthDay { get; init; }
+        public IsoTime? Time { get; init; }
+        public bool HasUtcDesignator { get; init; }
+        public string? Offset { get; init; }
+        public long? OffsetNanoseconds { get; init; }
+        public string? TimeZone { get; init; }
+        public string? Calendar { get; init; }
+    }
+
+    /// <summary>
+    /// What ToTemporalDate, ToTemporalDateTime, ToTemporalYearMonth and ToTemporalMonthDay ask of a string alike: it has no Z,
+    /// and its calendar exists. https://tc39.es/proposal-temporal/#sec-temporal-totemporaldate
+    /// </summary>
+    internal static IsoStringParts ParsePlainString(Engine engine, Realm realm, string input, out string calendar)
+    {
+        var error = ParseIsoString(input, out var parts);
+        if (error is not null)
+        {
+            Throw.RangeError(realm, error);
+        }
+
+        if (parts.HasUtcDesignator)
+        {
+            Throw.RangeError(realm, "UTC designator Z is only allowed in the string of an exact time");
+        }
+
+        var canonical = CanonicalizeAnnotatedCalendar(engine, parts.Calendar);
+        if (canonical is null)
+        {
+            Throw.RangeError(realm, $"Invalid calendar: {parts.Calendar}");
+        }
+
+        calendar = canonical;
+        return parts;
+    }
 
     /// <summary>
     /// Splits an ISO string into what stands before its annotations, the content of its time zone annotation and the content
     /// of its first calendar annotation. Returns what is wrong with the annotations, or null.
     /// https://tc39.es/proposal-temporal/#sec-temporal-iso8601grammar
     /// </summary>
-    public static string? StripAnnotations(string input, out string coreString, out string? timeZone, out string? calendar)
+    private static string? StripAnnotations(string input, out string coreString, out string? timeZone, out string? calendar)
     {
         timeZone = null;
         calendar = null;
@@ -927,83 +964,6 @@ internal static class TemporalHelpers
 
         var time = new IsoTime(hour, minute, second, millisecond, microsecond, nanosecond);
         return time.IsValid() ? time : null;
-    }
-
-#pragma warning disable MA0023
-    // Pattern for validating time with optional offset (used for PlainDate date-time validation)
-    // Supports both extended (HH:MM:SS) and compact (HHMMSS) ISO 8601 time formats
-    // Extended: HH[:MM[:SS[.fff]]]  Compact: HH[MM[SS[.fff]]]
-    // Fractions are only allowed after seconds, not after hours or minutes
-    // Per spec TimeSpec grammar: Hour | Hour TimeSeparator MinuteSecond | ...
-    private static readonly Regex TimeWithOffsetPattern = new(
-        @"^([0-9]{2})(?:(?::([0-9]{2})(?::([0-9]{2})(?:[.,]([0-9]{1,9}))?)?)|(?:([0-9]{2})(?:([0-9]{2})(?:[.,]([0-9]{1,9}))?)?))??(?:([Zz])|([+-])([0-9]{2})(?::?([0-9]{2})(?::?([0-9]{2})(?:[.,]([0-9]{1,9}))?)?)?)?\z",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant,
-        Regex.InfiniteMatchTimeout);
-#pragma warning restore MA0023
-
-    /// <summary>
-    /// Validates that a string is a well-formed time component with optional offset.
-    /// Used to validate the time portion of date-time strings for PlainDate.
-    /// </summary>
-    public static bool IsValidTimeWithOffset(string timeString)
-    {
-        if (string.IsNullOrEmpty(timeString))
-            return false;
-
-        // Longer than the pattern could ever match, so the pattern is not asked.
-        if (timeString.Length > MaxIsoTimeWithOffsetLength)
-            return false;
-
-        var match = TimeWithOffsetPattern.Match(timeString);
-        if (!match.Success)
-            return false;
-
-        // Validate time component ranges
-        var hour = int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
-        if (hour > 23)
-            return false;
-
-        // Extended format groups: 2=minute, 3=second
-        // Compact format groups: 5=minute, 6=second
-        int minute = 0, second = 0;
-        if (match.Groups[2].Success)
-        {
-            minute = int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture);
-        }
-        else if (match.Groups[5].Success)
-        {
-            minute = int.Parse(match.Groups[5].Value, CultureInfo.InvariantCulture);
-        }
-
-        if (minute > 59)
-            return false;
-
-        if (match.Groups[3].Success)
-        {
-            second = int.Parse(match.Groups[3].Value, CultureInfo.InvariantCulture);
-        }
-        else if (match.Groups[6].Success)
-        {
-            second = int.Parse(match.Groups[6].Value, CultureInfo.InvariantCulture);
-        }
-
-        // Allow 60 for leap second
-        if (second > 60)
-            return false;
-
-        // Validate separator consistency within offset
-        // Groups: 9=sign, 10=offset hours, 11=offset minutes, 12=offset seconds
-        if (match.Groups[11].Success && match.Groups[12].Success)
-        {
-            var hasColonBeforeMinute = match.Groups[11].Index > match.Groups[10].Index + match.Groups[10].Length;
-            var hasColonBeforeSecond = match.Groups[12].Index > match.Groups[11].Index + match.Groups[11].Length;
-            if (hasColonBeforeMinute != hasColonBeforeSecond)
-            {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     /// <summary>
@@ -1780,7 +1740,7 @@ internal static class TemporalHelpers
     /// calendar day-1, so PYM operations must canonicalize through the calendar before computing differences
     /// or doing date arithmetic. Spec ref: ISODateToFields + setting [[Day]] to 1 + CalendarDateFromFields.
     /// </summary>
-    internal static IsoDate IsoDateForCalendarFirstOfMonth(string calendar, in IsoDate isoDate, Engine? engine = null)
+    internal static IsoDate IsoDateForCalendarFirstOfMonth(string calendar, in IsoDate isoDate, Engine? engine)
     {
         if (IsGregorianBasedCalendar(calendar))
         {
@@ -1803,6 +1763,53 @@ internal static class TemporalHelpers
         // this returns ISO day-1 of the same ISO month, which may not be calendar day-1 — but the
         // alternative (throwing) would surface during property reads that previously succeeded.
         return new IsoDate(isoDate.Year, isoDate.Month, 1);
+    }
+
+    /// <summary>
+    /// Returns the ISO date a PlainMonthDay stores for the calendar month and day of the given ISO date: the one in the
+    /// reference year. https://tc39.es/proposal-temporal/#sec-temporal-calendarmonthdayfromfields
+    /// </summary>
+    internal static IsoDate IsoDateForCalendarMonthDay(Engine engine, Realm realm, string calendar, in IsoDate isoDate)
+    {
+        // For non-ISO calendars, preserve the CALENDAR's monthCode+day rather than the
+        // underlying ISO month/day — those will diverge when the canonical 1972-anchored ISO
+        // date interprets to different calendar fields than the source date does.
+        if (!IsGregorianBasedCalendar(calendar))
+        {
+            var calFields = NonIsoCalendars.IsoToCalendarDate(calendar, in isoDate, engine);
+            var monthCode = calFields.MonthCode;
+            var day = calFields.Day;
+
+            // Apply the same leap-month → regular-month fallback the PMD constructor does, so
+            // a chinese/dangi date in a year whose M0NL is rare (e.g. dangi 1765 M02L D30)
+            // re-anchors to the regular month at the canonical 1972 reference, not to another
+            // out-of-window year that happens to have the leap month at that day.
+            if (monthCode is { Length: 4 } leapMc
+                && leapMc[3] == 'L'
+                && (calendar is "chinese" or "dangi"))
+            {
+                var leapMax = NonIsoCalendars.MaxDaysForChineseLeapMonth(calendar, leapMc);
+                if (leapMax < day)
+                {
+                    var regularMc = leapMc.Substring(0, 3);
+                    var regularMax = NonIsoCalendars.MaxDaysForChineseRegularMonth(calendar, regularMc);
+                    if (regularMax > leapMax)
+                    {
+                        monthCode = regularMc;
+                    }
+                }
+            }
+
+            var canonicalYear = FindCalendarReferenceYear(calendar, 1972, calFields.Month, day, monthCode, engine);
+            var anchored = CalendarDateToISO(engine, realm, calendar, canonicalYear, calFields.Month, day, "constrain", monthCode);
+            if (anchored is not null)
+            {
+                return anchored.Value;
+            }
+        }
+
+        // Use a reference year (1972 is a leap year, so it has Feb 29)
+        return new IsoDate(1972, isoDate.Month, isoDate.Day);
     }
 
     /// <summary>
@@ -2187,29 +2194,6 @@ internal static class TemporalHelpers
 
         Throw.RangeError(realm, $"Invalid era '{era}' for calendar '{calendar}'");
         return 0;
-    }
-
-    /// <summary>
-    /// Checks if a year string represents negative zero (-000000).
-    /// </summary>
-    public static bool IsNegativeZeroYear(string yearString)
-    {
-        if (string.IsNullOrEmpty(yearString))
-            return false;
-
-        // Check for -000000 pattern
-        if (yearString.Length >= 2 && yearString[0] == '-')
-        {
-            for (var i = 1; i < yearString.Length; i++)
-            {
-                if (yearString[i] != '0')
-                    return false;
-            }
-
-            return true; // All zeros after minus sign
-        }
-
-        return false;
     }
 
     /// <summary>

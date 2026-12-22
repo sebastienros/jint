@@ -10298,6 +10298,27 @@ Temporal.PlainTime.from("T10:60");                                             /
 Temporal.Instant.from("2025-0101T00:00Z");                                     // 4.x / earlier 5.0: accepted     5.x: RangeError
 ```
 
+The types that need no time read a string's time and offset with looser rules of their own, or not at all. They now ask of it what the
+other types do, and a year-month or a month-day stands alone, without a time. In a calendar other than `iso8601`,
+`Temporal.PlainYearMonth` keeps the first day of the calendar's month, and `Temporal.PlainMonthDay` finds the calendar's day:
+
+```js
+Temporal.PlainDate.from("2025-01-01T12:34+24:00");           // 4.x / earlier 5.0: 2025-01-01              5.x: RangeError
+Temporal.PlainDateTime.from("2025-01-01T12:34+01:60");       // 4.x / earlier 5.0: 2025-01-01T12:34:00     5.x: RangeError
+Temporal.PlainDateTime.from("2025-01-01T12-34");             // 4.x / earlier 5.0: 2025-01-01T12:00:00     5.x: RangeError
+Temporal.PlainYearMonth.from("2025-01T10:00");               // 4.x / earlier 5.0: 2025-01                 5.x: RangeError
+Temporal.PlainYearMonth.from("20250-01");                    // 4.x / earlier 5.0: +020250-01              5.x: RangeError
+Temporal.PlainYearMonth.from("+0020250101");                 // 4.x / earlier 5.0: +202501-01              5.x: 2025-01
+Temporal.PlainYearMonth.from("2023-01-15[u-ca=hebrew]");     // 4.x / earlier 5.0: 2023-01-15[u-ca=hebrew]   5.x: 2022-12-25[u-ca=hebrew]
+Temporal.PlainMonthDay.from("2025-01-01T10:00+24:00");       // 4.x / earlier 5.0: 01-01                   5.x: RangeError
+Temporal.PlainMonthDay.from("+999999-01-01T00:00");          // 4.x / earlier 5.0: RangeError              5.x: 01-01
+Temporal.PlainMonthDay.from("2025-01-15[u-ca=gregory]");     // 4.x / earlier 5.0: NotSupportedException   5.x: 1972-01-15[u-ca=gregory]
+Temporal.PlainMonthDay.from("2023-01-15T00:00[u-ca=hebrew]"); // 4.x / earlier 5.0: 1972-01-15[u-ca=hebrew]   5.x: 1972-12-27[u-ca=hebrew]
+```
+
+For a calendar that only the host's `ICalendarProvider` has, `Temporal.PlainDate.prototype.toPlainYearMonth` and the arithmetic of
+`Temporal.PlainYearMonth` took the first day of the ISO month. They now ask the provider for the first day of the calendar's month.
+
 The constructors take a name alone. `Temporal.ZonedDateTime` took an ISO string with a time zone annotation as its time zone, and
 `Temporal.PlainDate`, `Temporal.PlainYearMonth` and `Temporal.PlainMonthDay` took a `Temporal` object as their calendar:
 
@@ -10307,8 +10328,8 @@ new Temporal.PlainDate(2025, 1, 1, Temporal.PlainDate.from("2025-01-01[u-ca=greg
 ```
 
 On every type, the key and the value of an annotation follow the grammar (`[1foo=bar]` and `[foo=]` do not), and so do the digits.
-`Temporal.PlainDate.from("٢٠٢٥-01-01")` ended the run with a `FormatException`. Except on `Temporal.PlainYearMonth` and
-`Temporal.PlainMonthDay`, a string may no longer end with a newline.
+`Temporal.PlainDate.from("٢٠٢٥-01-01")` ended the run with a `FormatException`. A string may no longer end with a
+newline.
 
 Annotations with nothing before them, as in `Temporal.PlainDate.from("[UTC]")`, are a `RangeError` too. They ended the run with
 an `ArgumentOutOfRangeException`.

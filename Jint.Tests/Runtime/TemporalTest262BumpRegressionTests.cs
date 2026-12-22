@@ -499,4 +499,83 @@ public class TemporalTest262BumpRegressionTests
         Outcome("Temporal.ZonedDateTime.from('2025-01-01T10:60[UTC]')").Should().Be("RangeError");
         Outcome("Temporal.ZonedDateTime.from('2025-01-01T10:59:60[UTC]')").Should().Be("2025-01-01T10:59:59+00:00[UTC]");
     }
+
+    // A date, a date-time, a year-month and a month-day ignore the offset of a string, and all but a date-time its time, but the
+    // string has to be right (https://tc39.es/proposal-temporal/#sec-temporal-parseisodatetime). A Z is for an exact time alone.
+    [TestCase("2025-01-01T12:34+24:00")]
+    [TestCase("2025-01-01T12:34+01:60")]
+    [TestCase("2025-01-01T12:34+01:00:60")]
+    [TestCase("2025-01-01T12-34")]
+    [TestCase("2025-01-01T12:3456")]
+    [TestCase("2025-01-01T12:60")]
+    [TestCase("2025-01-01T12:34Z")]
+    [TestCase("2025-01-01T12:34z")]
+    [TestCase("2025-01-01+01:00")]
+    [TestCase("2025-01-01\n")]
+    [TestCase("2025-0101")]
+    [TestCase("2025-02-29")]
+    [TestCase("-000000-01-01")]
+    [TestCase("2025-01-01[u-ca=mayan]")]
+    [TestCase("T12:34")]
+    [TestCase("")]
+    public void APlainDateChecksWhatItIgnores(string input)
+    {
+        foreach (var type in new[] { "PlainDate", "PlainDateTime", "PlainYearMonth", "PlainMonthDay" })
+        {
+            Outcome($"Temporal.{type}.from({JsonString(input)})").Should().Be("RangeError", type);
+        }
+    }
+
+    [TestCase("PlainDate", "2025-01-01T12-14", "2025-01-01")]
+    [TestCase("PlainDate", "-271821-04-19", "-271821-04-19")]
+    [TestCase("PlainDate", "-271821-04-18", "RangeError")]
+    [TestCase("PlainDate", "+275760-09-14", "RangeError")]
+    [TestCase("PlainDate", "2025-01", "RangeError")]
+    [TestCase("PlainDateTime", "2025-01-01T12-14", "2025-01-01T12:00:00")]
+    [TestCase("PlainDateTime", "20250101t123460", "2025-01-01T12:34:59")]
+    [TestCase("PlainDateTime", "-271821-04-19", "RangeError")]
+    [TestCase("PlainDateTime", "-271821-04-19T00:00:00.000000001", "-271821-04-19T00:00:00.000000001")]
+    [TestCase("PlainDateTime", "+275760-09-14", "RangeError")]
+    [TestCase("PlainYearMonth", "2025-01", "2025-01")]
+    [TestCase("PlainYearMonth", "+00202501", "2025-01")]
+    [TestCase("PlainYearMonth", "+0020250101", "2025-01")]
+    [TestCase("PlainYearMonth", "2025-01-15T10:00+01:00[UTC]", "2025-01")]
+    [TestCase("PlainYearMonth", "-271821-04", "-271821-04")]
+    [TestCase("PlainYearMonth", "-271821-03", "RangeError")]
+    [TestCase("PlainYearMonth", "+275760-10", "RangeError")]
+    [TestCase("PlainYearMonth", "20250-01", "RangeError")]
+    [TestCase("PlainYearMonth", "2025-01T10:00", "RangeError")]
+    [TestCase("PlainYearMonth", "2025-01\n", "RangeError")]
+    [TestCase("PlainYearMonth", "01-01", "RangeError")]
+    [TestCase("PlainYearMonth", "2025-01[u-ca=gregory]", "RangeError")]
+    [TestCase("PlainMonthDay", "01-31", "01-31")]
+    [TestCase("PlainMonthDay", "--0229", "02-29")]
+    [TestCase("PlainMonthDay", "01-01\n", "RangeError")]
+    [TestCase("PlainMonthDay", "01-01T10:00", "RangeError")]
+    [TestCase("PlainMonthDay", "2025-01", "RangeError")]
+    [TestCase("PlainMonthDay", "01-01[u-ca=gregory]", "RangeError")]
+    [TestCase("PlainMonthDay", "+999999-01-01", "01-01")]
+    [TestCase("PlainMonthDay", "+999999-01-01T00:00", "01-01")]
+    [TestCase("PlainMonthDay", "+999999-01-01[u-ca=gregory]", "RangeError")]
+    public void APlainTypeReadsWhatItNeedsOfAString(string type, string input, string expected)
+        => Outcome($"Temporal.{type}.from({JsonString(input)})").Should().Be(expected);
+
+    // In a calendar other than iso8601 the two types keep a reference date: the first day of the calendar's month, and the
+    // calendar's day in or before 1972. A time in the string changes nothing.
+    // https://tc39.es/proposal-temporal/#sec-temporal-totemporalyearmonth
+    // https://tc39.es/proposal-temporal/#sec-temporal-totemporalmonthday
+    [TestCase("PlainYearMonth", "2025-01-15", "gregory", "2025-01-01[u-ca=gregory]")]
+    [TestCase("PlainYearMonth", "2023-01-15", "hebrew", "2022-12-25[u-ca=hebrew]")]
+    [TestCase("PlainMonthDay", "2025-01-15", "gregory", "1972-01-15[u-ca=gregory]")]
+    [TestCase("PlainMonthDay", "2023-01-15", "hebrew", "1972-12-27[u-ca=hebrew]")]
+    public void AStringInAnotherCalendarGivesTheReferenceDateOfThatCalendar(string type, string date, string calendar, string expected)
+    {
+        Outcome($"Temporal.{type}.from('{date}[u-ca={calendar}]')").Should().Be(expected);
+        Outcome($"Temporal.{type}.from('{date}T10:00[u-ca={calendar}]')").Should().Be(expected);
+
+        // The same as through a date
+        Outcome($"Temporal.PlainDate.from('{date}[u-ca={calendar}]').to{type}()").Should().Be(expected);
+    }
+
+    private static string JsonString(string value) => "'" + value.Replace("\n", "\\n") + "'";
 }

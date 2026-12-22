@@ -52,7 +52,7 @@ public class TemporalParsePatternBudgetTests
         var patterns = InternalPatterns().ToList();
 
         // Guard against the enumeration silently finding nothing and passing vacuously.
-        patterns.Should().HaveCountGreaterThanOrEqualTo(6);
+        patterns.Should().HaveCountGreaterThanOrEqualTo(5);
 
         foreach (var (owner, name, regex) in patterns)
         {
@@ -73,7 +73,6 @@ public class TemporalParsePatternBudgetTests
     [TestCase("DatePattern", "+123456-12-31", 13)]
     [TestCase("TimePatternColon", "12:34:56.123456789", 18)]
     [TestCase("TimePatternCompact", "123456.123456789", 16)]
-    [TestCase("TimeWithOffsetPattern", "12:34:56.123456789+12:34:56.123456789", 37)]
     public void AFixedWidthPatternMatchesNothingLongerThanItsCap(string field, string longest, int cap)
     {
         var regex = InternalPatterns().Single(p => p.Name == field).Value;

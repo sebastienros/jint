@@ -265,14 +265,18 @@ internal sealed partial class PlainDateConstructor : Constructor
 
         if (item.IsString())
         {
-            var str = item.ToString();
-            var parsed = ParseDateString(str);
-            if (parsed is null)
+            var date = TemporalHelpers.ParsePlainString(_engine, _realm, item.ToString(), out var calendar).Date;
+            if (date is null)
             {
                 Throw.RangeError(_realm, "Invalid date string");
             }
 
-            return Construct(parsed.Value.Date, parsed.Value.Calendar ?? "iso8601");
+            if (!TemporalHelpers.IsValidIsoDateTime(date.Value.Year, date.Value.Month, date.Value.Day))
+            {
+                Throw.RangeError(_realm, "Date is outside valid range");
+            }
+
+            return Construct(date.Value, calendar);
         }
 
         if (item.IsObject())
@@ -412,138 +416,4 @@ internal sealed partial class PlainDateConstructor : Constructor
 
         return Construct(date.Value, calendar);
     }
-
-    private ParsedDateResult? ParseDateString(string input)
-    {
-        // Empty strings are invalid
-        if (string.IsNullOrEmpty(input))
-        {
-            return null;
-        }
-
-        // Strip annotations and extract calendar if present
-        var error = TemporalHelpers.StripAnnotations(input, out var coreString, out _, out var calendar);
-        if (error is not null)
-        {
-            // Annotation parsing error - return null to let caller throw the error
-            // (or we could return an error in ParsedDateResult, but null is simpler)
-            return null;
-        }
-
-        calendar = TemporalHelpers.CanonicalizeAnnotatedCalendar(_engine, calendar);
-        if (calendar is null)
-        {
-            return null;
-        }
-
-        // Check for negative zero year
-        var firstDash = coreString.IndexOf('-', 1);
-        if (firstDash > 0)
-        {
-            var yearStr = coreString.Substring(0, firstDash);
-            if (TemporalHelpers.IsNegativeZeroYear(yearStr))
-            {
-                return null;
-            }
-        }
-
-        // Check if there's a UTC offset or Z without a time component
-        // UTC offsets are only valid when there's a time component (T, t, or space)
-        // Per spec: date-only strings like "2022-09-15Z" or "2022-09-15+00:00" are invalid
-        // But "2000-05-02T00Z" or "2000-05-02T00+00:00" are valid (time present, offset allowed)
-        var hasTimeSeparator = coreString.Contains('T') || coreString.Contains('t') || coreString.Contains(' ');
-        if (!hasTimeSeparator)
-        {
-            // For date-only strings (no time component), reject UTC designators and offsets
-            // Standard date: "YYYY-MM-DD" (2 dashes)
-            // Extended year: "±YYYYYY-MM-DD" (3 dashes: sign + 2 separators)
-            // Date with offset: "YYYY-MM-DD±HH:MM" (3+ dashes) - INVALID
-
-            var isExtendedYear = coreString.Length > 0 && (coreString[0] == '+' || coreString[0] == '-');
-            var expectedDashes = isExtendedYear ? 3 : 2;
-            var dashCount = 0;
-
-            for (var i = 0; i < coreString.Length; i++)
-            {
-                var c = coreString[i];
-
-                // Z is always invalid for date-only strings
-                if (c == 'Z' || c == 'z')
-                {
-                    return null;
-                }
-
-                // + at any position except 0 (extended year sign) is an offset sign
-                if (c == '+' && i > 0)
-                {
-                    return null;
-                }
-
-                // Count dashes
-                if (c == '-')
-                {
-                    dashCount++;
-                    // More dashes than expected for a valid date means there's an offset
-                    if (dashCount > expectedDashes)
-                    {
-                        return null;
-                    }
-                }
-            }
-        }
-
-        // Try parsing as simple date
-        var parsed = TemporalHelpers.ParseIsoDate(coreString);
-        if (parsed is not null)
-        {
-            // Validate date limits
-            if (!TemporalHelpers.IsValidIsoDateTime(parsed.Value.Year, parsed.Value.Month, parsed.Value.Day))
-            {
-                return null;
-            }
-
-            return new ParsedDateResult(parsed.Value, calendar);
-        }
-
-        // Try parsing date-time string and extract date part
-        var tIndex = coreString.IndexOf('T');
-        if (tIndex < 0)
-            tIndex = coreString.IndexOf('t');
-        if (tIndex < 0)
-            tIndex = coreString.IndexOf(' ');
-        if (tIndex > 0)
-        {
-            var dateString = coreString.Substring(0, tIndex);
-            parsed = TemporalHelpers.ParseIsoDate(dateString);
-            if (parsed is not null)
-            {
-                // Validate that the time component (after T) is well-formed
-                // Extract everything after the date: time, offset, etc.
-                var timeAndOffset = coreString.Substring(tIndex + 1);
-                if (!TemporalHelpers.IsValidTimeWithOffset(timeAndOffset))
-                {
-                    return null;
-                }
-
-                // PlainDate must not have Z designator (UTC indicator)
-                // Per spec, PlainDate represents a calendar date without time zone information
-                if (timeAndOffset.Contains('Z') || timeAndOffset.Contains('z'))
-                {
-                    return null;
-                }
-
-                // Validate date limits
-                if (!TemporalHelpers.IsValidIsoDateTime(parsed.Value.Year, parsed.Value.Month, parsed.Value.Day))
-                {
-                    return null;
-                }
-
-                return new ParsedDateResult(parsed.Value, calendar);
-            }
-        }
-
-        return null;
-    }
-
-    private readonly record struct ParsedDateResult(IsoDate Date, string? Calendar);
 }

@@ -95,6 +95,24 @@ public class TemporalCalendarProviderTests
         }
     }
 
+    // The year-month and the month-day of a date are stored as a day of the calendar, which only the provider can find
+    [TestCase("Temporal.PlainYearMonth.from('2024-03-05[u-ca={0}]')", "2024-02-11[u-ca={0}]")]
+    [TestCase("Temporal.PlainDate.from('2024-03-05[u-ca={0}]').toPlainYearMonth()", "2024-02-11[u-ca={0}]")]
+    [TestCase("Temporal.PlainYearMonth.from('2024-03-05[u-ca={0}]').add({{ months: 1 }})", "2024-03-11[u-ca={0}]")]
+    [TestCase("Temporal.PlainYearMonth.from('2024-03-05[u-ca={0}]').since('2024-01-20[u-ca={0}]').months", "1")]
+    [TestCase("Temporal.PlainMonthDay.from('2024-03-05[u-ca={0}]')", "1972-10-03[u-ca={0}]")]
+    [TestCase("Temporal.PlainDate.from('2024-03-05[u-ca={0}]').toPlainMonthDay()", "1972-10-03[u-ca={0}]")]
+    public void AHostCalendarHasItsOwnReferenceDates(string expression, string expected)
+    {
+        var engine = new Engine(options => options.Temporal.CalendarProvider = new WithObservationalIslamic());
+
+        // The host's calendar computes as islamic-civil does
+        foreach (var calendar in new[] { "islamic-civil", "islamic" })
+        {
+            engine.Evaluate($"String({string.Format(expression, calendar)})").AsString().Should().Be(string.Format(expected, calendar));
+        }
+    }
+
     private sealed class WithObservationalIslamic : DefaultCalendarProvider
     {
         public override IReadOnlyCollection<string> GetSupportedCalendars() => [.. base.GetSupportedCalendars(), "islamic"];
