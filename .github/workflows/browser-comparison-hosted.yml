@@ -28,10 +28,10 @@ jobs:
       PHASE: ${{ inputs.phase }}
       BROWSER_PINS: ${{ inputs.browser_pins }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/setup-dotnet@v6.1.0
         if: inputs.phase != 'idle-audit'
         with:
           global-json-file: global.json
@@ -108,7 +108,7 @@ jobs:
           fi
       - name: Preserve complete or refused evidence
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: browser-comparison-${{ inputs.phase }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/browser-comparison

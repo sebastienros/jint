@@ -6500,7 +6500,8 @@ record of the migration, including what it found in both engines, is
   relied on `^(a+)+$` to provoke a `RegexMatchTimeoutException` now finishes at once. `^(?:a|a)*b` against a long run
   of `a` followed by `!b` is exponential for any backtracking matcher. The timeout still applies to every match,
   through the same `Constraints.RegexTimeout` and parsing-options `RegexTimeout`; a `split` on a pattern without
-  groups takes its matches 32 at a time, and each batch shares one deadline. Compiling a pattern runs under the same
+  groups, a global `match` and a global `replace` with a plain replacement string take their matches 32 at a time,
+  and each batch shares one deadline. Compiling a pattern runs under the same
   budget (converted to compile work) and throws `RegexMatchTimeoutException` when it runs out.
 - **Exhausting the backtracking storage throws a `RangeError`, as V8 does.** A match whose backtracking needs more
   than 64 MiB of storage stops with `RangeError: Maximum regular expression backtracking depth exceeded`, a
@@ -10210,6 +10211,20 @@ V8 writes. Integer digits are unchanged.
 
 **What could break:** a recorded string of a fraction in another radix, and code that counts on the length of
 `Math.random().toString(36).slice(2)`, which was 25 characters on average and is now about 11, as in Node.
+
+### 4.291 `Date.parse` answers `NaN` for a date whose month does not exist, instead of swapping month and day
+
+A date in the ECMAScript format with a month outside 01 to 12 fell through to .NET's parser, which read it as year, day,
+month when that made a date:
+
+```js
+new Date("2020-13-01").toISOString(); // 4.x / earlier 5.0: "2020-01-13T00:00:00.000Z"   5.x: throws RangeError, an Invalid Date
+Date.parse("2020-13-01");             // 4.x / earlier 5.0: 1578873600000                 5.x: NaN
+```
+
+[Date.parse](https://tc39.es/ecma262/#sec-date.parse) asks for `NaN` when a format element value is out of bounds.
+
+**What could break:** a script that passes year-day-month strings and relied on the swap for days above 12.
 
 ## 5. New in v5
 

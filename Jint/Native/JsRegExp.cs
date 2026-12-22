@@ -1,4 +1,5 @@
-﻿using System.Text.RegularExpressions;
+﻿using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using Jint.Native.Object;
 using System.Text;
 using Jint.Native.RegExp;
@@ -15,7 +16,13 @@ public sealed class JsRegExp : ObjectInstance
 
     private string _flags = null!;
 
-    private PropertyDescriptor _prototypeDescriptor = null!;
+    // The own lastIndex property, kept in a field because every regexp has exactly one and no other own key needs a
+    // descriptor of its own: GetOwnProperty and SetOwnProperty route the name here, and GetOwnPropertyKeys lists it.
+    // RegExpInitialize creates it { writable: true, enumerable: false, configurable: false }, so it can never be
+    // deleted or become an accessor - only its value and its writability change. Null only on an instance a host built
+    // with the public constructor, which allocates without initializing and so has no lastIndex until something
+    // creates it.
+    private PropertyDescriptor? _lastIndexDescriptor;
 
     public JsRegExp(Engine engine)
         : this(engine, engine.Realm.Intrinsics.RegExp, RegExpParseCache.GetOrCompile(engine.Realm, "", "", System.Threading.Timeout.InfiniteTimeSpan))
@@ -176,7 +183,7 @@ public sealed class JsRegExp : ObjectInstance
     {
         if (PropertyLastIndex.Equals(property))
         {
-            return _prototypeDescriptor ?? PropertyDescriptor.Undefined;
+            return _lastIndexDescriptor ?? PropertyDescriptor.Undefined;
         }
 
         return base.GetOwnProperty(property);
@@ -186,12 +193,59 @@ public sealed class JsRegExp : ObjectInstance
     {
         if (PropertyLastIndex.Equals(property))
         {
-            _prototypeDescriptor = desc;
+            _lastIndexDescriptor = desc;
             return;
         }
 
         base.SetOwnProperty(property, desc);
     }
+
+    /// <summary>
+    /// <c>Get(R, "lastIndex")</c> for a regexp a built-in already holds as a <see cref="JsRegExp"/>, answered from the
+    /// own-property slot instead of through the generic <c>[[Get]]</c> - a virtual <see cref="GetOwnProperty"/> probe
+    /// and a string comparison in front of the same field. The property is own and non-configurable, so the generic
+    /// read could never reach the prototype chain or a getter; it is the slot's value, unwrapped as any own read
+    /// unwraps a descriptor. The value is handed over as stored, never coerced: the lane that wants a number calls
+    /// <c>ToLength</c> on it, at the point the specification does, because that is where user code may run.
+    /// https://tc39.es/ecma262/#sec-ordinaryget
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal JsValue GetLastIndex()
+    {
+        var descriptor = _lastIndexDescriptor;
+        return descriptor is not null ? UnwrapJsValue(descriptor, this) : GetLastIndexWithoutSlot();
+    }
+
+    /// <summary>
+    /// <c>Set(R, "lastIndex", value, true)</c> for a regexp a built-in already holds as a <see cref="JsRegExp"/>. A
+    /// writable slot takes the value in place, which is where <c>OrdinarySetWithOwnDescriptor</c> ends up for it
+    /// (https://tc39.es/ecma262/#sec-ordinarysetwithowndescriptor, steps 2.d.iii and 2.d.iv: the existing descriptor is redefined
+    /// with only <c>[[Value]]</c>); anything else - a slot that is not writable, which is the <c>TypeError</c> of
+    /// <c>Set</c> with <c>throw</c> true, or a regexp that has no slot yet - is the generic <c>Set</c> itself, so the
+    /// message, the realm of the error and every other case stay what they were.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void SetLastIndex(JsValue value)
+    {
+        var descriptor = _lastIndexDescriptor;
+
+        // Writable and a plain data descriptor: an accessor never has the Writable bit (and carries NonData), and a
+        // custom-valued one keeps its value behind CustomValue, which only the generic path writes through.
+        if (descriptor is not null
+            && (descriptor._flags & (PropertyFlag.Writable | PropertyFlag.NonData | PropertyFlag.CustomJsValue)) == PropertyFlag.Writable)
+        {
+            descriptor._value = value;
+            return;
+        }
+
+        SetLastIndexGeneric(value);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private JsValue GetLastIndexWithoutSlot() => Get(PropertyLastIndex);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void SetLastIndexGeneric(JsValue value) => Set(PropertyLastIndex, value, true);
 
     public override List<JsValue> GetOwnPropertyKeys(Types types = Types.String | Types.Symbol)
     {
@@ -199,7 +253,7 @@ public sealed class JsRegExp : ObjectInstance
 
         // https://tc39.es/ecma262/#sec-ordinaryownpropertykeys: RegExpAlloc creates lastIndex before any key a script adds, so
         // it comes after the integer indices and before the other string keys, and it is a string key like any other
-        if (_prototypeDescriptor != null && (types & Types.String) != Types.Empty)
+        if (_lastIndexDescriptor != null && (types & Types.String) != Types.Empty)
         {
             keys.Insert(CountLeadingArrayIndexKeys(keys), PropertyLastIndex);
         }
