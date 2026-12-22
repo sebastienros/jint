@@ -49,6 +49,32 @@ public class MaySuspendVisitorTests
         JintNewExpression.Build(expression).Should().BeOfType(suspendable ? typeof(JintSuspendableNewExpression) : typeof(JintNewExpression));
     }
 
+    /// <summary>
+    /// Either operand decides: a suspension in the options needs the specifier kept, and one in the specifier
+    /// needs the call stopped before it loads anything.
+    /// </summary>
+    [Theory]
+    [InlineData("async function m() { import(f(), await o); }", true)]
+    [InlineData("async function m() { import(await s); }", true)]
+    [InlineData("async function m() { import(s, { with: { type: await t } }); }", true)]
+    [InlineData("function* g() { import(s, yield 0); }", true)]
+    [InlineData("async function* g() { import((yield s), o); }", true)]
+    [InlineData("async function m() { import.defer(await s); }", true)]
+    [InlineData("async function m() { import.source(await s); }", true)]
+    [InlineData("async function m() { import(s, class { [await k]() {} }); }", true)]
+    [InlineData("async function m() { import(f(), { with: { type: 'json' } }); }", false)]
+    [InlineData("async function m() { import(s, async () => await o); }", false)]
+    [InlineData("function* g() { import(s, function* () { yield 0; }); }", false)]
+    [InlineData("async function m() { (await import(s)).x; }", false)]
+    [InlineData("async function m() { import.defer(s); }", false)]
+    public void BuildsTheSuspendableImportHandlerOnlyForOperandsThatCanSuspend(string code, bool suspendable)
+    {
+        // The engine's own parser options, which enable the import.defer and import.source phases.
+        var expression = Find<ImportExpression>(new Parser(Engine.BaseParserOptions).ParseScript(code));
+
+        JintImportExpression.Build(expression).Should().BeOfType(suspendable ? typeof(JintSuspendableImportExpression) : typeof(JintImportExpression));
+    }
+
     [Theory]
     [InlineData("async function m() { let a = await f(); }", true)]
     [InlineData("function* g() { let a = yield 1; }", true)]
