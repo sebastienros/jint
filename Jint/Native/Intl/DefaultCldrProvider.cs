@@ -75,32 +75,8 @@ public class DefaultCldrProvider : ICldrProvider
     /// <inheritdoc />
     public virtual ListPatterns? GetListPatterns(string locale, string type, string style)
     {
-        // Try embedded CLDR data first
-        var localePatterns = ListPatternsData.GetPatternsForLocale(locale);
-        if (localePatterns != null)
-        {
-            var key = $"{type}_{style}";
-            if (localePatterns.TryGetValue(key, out var patterns))
-            {
-                return patterns;
-            }
-        }
-
-        // Fallback to English if not already English
-        if (!IsEnglish(locale))
-        {
-            var enPatterns = ListPatternsData.GetPatternsForLocale("en");
-            if (enPatterns != null)
-            {
-                var key = $"{type}_{style}";
-                if (enPatterns.TryGetValue(key, out var patterns))
-                {
-                    return patterns;
-                }
-            }
-        }
-
-        return null;
+        // CLDR's patterns of the locale that serves the tag, in every locale cldr-json has.
+        return ListPatternData.Shared.GetLocale(locale).GetPatterns(type, style);
     }
 
     // === Relative Time Patterns ===
@@ -108,113 +84,15 @@ public class DefaultCldrProvider : ICldrProvider
     /// <inheritdoc />
     public virtual RelativeTimePatterns? GetRelativeTimePatterns(string locale, string unit, string style)
     {
-        // Try embedded CLDR data first
-        var localeData = RelativeTimePatternsData.GetDataForLocale(locale);
-
-        // Fallback to English if not found
-        if (localeData == null && !IsEnglish(locale))
-        {
-            localeData = RelativeTimePatternsData.GetDataForLocale("en");
-        }
-
-        if (localeData == null)
-        {
-            return null;
-        }
-
-        var key = $"{unit}_{style}";
-        if (!localeData.Patterns.TryGetValue(key, out var unitPatterns))
-        {
-            return null;
-        }
-
-        // Build RelativeTimePatterns with plural form support
-        var futurePatterns = new Dictionary<string, string>(StringComparer.Ordinal);
-        var pastPatterns = new Dictionary<string, string>(StringComparer.Ordinal);
-
-        foreach (var kvp in unitPatterns.Patterns)
-        {
-            var patternKey = kvp.Key;
-            var pattern = kvp.Value;
-
-            if (patternKey.StartsWith("future_", StringComparison.Ordinal))
-            {
-                futurePatterns[patternKey.Substring(7)] = pattern; // "future_one" → "one"
-            }
-            else if (patternKey.StartsWith("past_", StringComparison.Ordinal))
-            {
-                pastPatterns[patternKey.Substring(5)] = pattern; // "past_one" → "one"
-            }
-        }
-
-        // Legacy properties for backwards compatibility
-        var futureOne = futurePatterns.TryGetValue("one", out var f1) ? f1 : "";
-        var futureOther = futurePatterns.TryGetValue("other", out var f2) ? f2 : "";
-        var pastOne = pastPatterns.TryGetValue("one", out var p1) ? p1 : "";
-        var pastOther = pastPatterns.TryGetValue("other", out var p2) ? p2 : "";
-
-        return new RelativeTimePatterns
-        {
-            Future = futureOne,
-            FuturePlural = futureOther,
-            Past = pastOne,
-            PastPlural = pastOther,
-            FuturePatterns = futurePatterns.Count > 0 ? futurePatterns : null,
-            PastPatterns = pastPatterns.Count > 0 ? pastPatterns : null
-        };
+        // CLDR's patterns of the locale that serves the tag, in every locale cldr-json has.
+        return RelativeTimePatternData.Shared.GetLocale(locale).GetPatterns(unit, style);
     }
 
     /// <inheritdoc />
     public virtual string? GetRelativeTimeSpecialPhrase(string locale, string unit, int value, bool past, string style)
     {
-        // Only provide English phrases
-        if (!IsEnglish(locale))
-        {
-            return null;
-        }
-
-        if (value == 0)
-        {
-            return unit switch
-            {
-                "second" => "now",
-                "minute" => "this minute",
-                "hour" => "this hour",
-                "day" => "today",
-                "week" => "this week",
-                "month" => "this month",
-                "quarter" => "this quarter",
-                "year" => "this year",
-                _ => null
-            };
-        }
-
-        if (value == 1)
-        {
-            if (past)
-            {
-                return unit switch
-                {
-                    "day" => "yesterday",
-                    "week" => "last week",
-                    "month" => "last month",
-                    "quarter" => "last quarter",
-                    "year" => "last year",
-                    _ => null
-                };
-            }
-            return unit switch
-            {
-                "day" => "tomorrow",
-                "week" => "next week",
-                "month" => "next month",
-                "quarter" => "next quarter",
-                "year" => "next year",
-                _ => null
-            };
-        }
-
-        return null;
+        // CLDR's relative-type-<n> phrase, which exists for -2 to 2 in some locales ("vorgestern") and for none in others.
+        return RelativeTimePatternData.Shared.GetLocale(locale).GetPhrase(unit, style, past ? -value : value);
     }
 
     // === Number Formatting ===
@@ -228,8 +106,8 @@ public class DefaultCldrProvider : ICldrProvider
     /// <inheritdoc />
     public virtual string? GetDefaultNumberingSystem(string locale)
     {
-        // Default provider has no per-locale CLDR data; caller falls back to "latn".
-        return null;
+        // CLDR's defaultNumberingSystem for the locale that serves the tag; null where it is Latin.
+        return Data.DefaultNumberingSystemData.Of(locale);
     }
 
     /// <inheritdoc />
@@ -744,8 +622,7 @@ public class DefaultCldrProvider : ICldrProvider
     /// <inheritdoc />
     public virtual IReadOnlyCollection<string> GetSupportedTimeZones()
     {
-        // Return only canonical (primary) timezone identifiers for supportedValuesOf
-        return TimeZoneData.GetCanonicalTimeZones();
+        return TimeZoneData.GetPrimaryTimeZones();
     }
 
     /// <inheritdoc />

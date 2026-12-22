@@ -77,6 +77,12 @@ internal sealed class XhrOperation : IDisposable
     private readonly Engine _engine;
     private readonly Realm _realm;
     private readonly WebApiEngineState _state;
+
+    /// <summary>
+    /// The "client" referrer, resolved when <c>send()</c> builds this operation: the request snapshot may be
+    /// built off the engine thread, and a browser host answers from the document.
+    /// </summary>
+    private readonly UrlRecord? _referrer;
     private readonly EventLoopRegistration _registration;
 
     private readonly string _method;
@@ -135,6 +141,7 @@ internal sealed class XhrOperation : IDisposable
         _engine = engine;
         _realm = realm;
         _state = state;
+        _referrer = state.ClientReferrer(realm);
         _method = method;
         _url = url;
         _body = body;
@@ -653,7 +660,7 @@ internal sealed class XhrOperation : IDisposable
             // https://xhr.spec.whatwg.org/#the-send()-method step 11: "use-CORS-preflight flag is set if this's
             // upload listener flag is set". Read only when the transport enforces CORS.
             UseCorsPreflight = _xhr.UploadListenerFlag,
-            Referrer = network.Referrer,
+            Referrer = _referrer,
             ReferrerPolicy = network.ReferrerPolicy,
             ResourceTiming = _resourceTiming,
         };

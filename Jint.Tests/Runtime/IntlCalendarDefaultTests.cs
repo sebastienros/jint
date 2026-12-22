@@ -233,13 +233,17 @@ public class IntlCalendarDefaultTests
             .AsString().Should().Contain("2569");
     }
 
-    /// <summary>2026-08-27 is 14 Rabi' I 1448, 5 Shahrivar 1405 and 27 August 2569 BE.</summary>
+    /// <summary>
+    /// 2026-08-27 is 14 Rabi' I 1448, 5 Shahrivar 1405 and 27 August 2569 BE, written in Latin digits whatever the locale's
+    /// own numbering system (<c>ar-SA</c>'s is Arabic-Indic, <c>fa-IR</c>'s Extended Arabic-Indic), so a year is compared as
+    /// the calendar's and not as the digits'.
+    /// </summary>
     private (string Calendar, string Value, string Parts) Format(string locale, string options)
     {
         var script = $$"""
             (function () {
                 var d = new Date(Date.UTC(2026, 7, 27));
-                var f = new Intl.DateTimeFormat('{{locale}}', {{options}});
+                var f = new Intl.DateTimeFormat('{{locale}}', Object.assign({ numberingSystem: 'latn' }, {{options}}));
                 var parts = f.formatToParts(d).map(function (p) { return p.value; }).join('');
                 return [f.resolvedOptions().calendar, f.format(d), parts].join('~');
             })()
@@ -255,7 +259,7 @@ public class IntlCalendarDefaultTests
         var script = $$"""
             (function () {
                 var d = new Date(Date.UTC(2026, 7, 27));
-                var f = new Intl.DateTimeFormat('{{locale}}', {{options}});
+                var f = new Intl.DateTimeFormat('{{locale}}', Object.assign({ numberingSystem: 'latn' }, {{options}}));
                 var seen = {};
                 f.formatToParts(d).forEach(function (p) { seen[p.type] = p.value; });
                 return [seen.year, seen.month, seen.day].join('-');

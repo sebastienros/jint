@@ -130,6 +130,16 @@ internal sealed class JintStackProbeExpression : JintExpression
         return _operator.GetBooleanValue(context);
     }
 
+    internal override JsValue? EvaluateNumberOrValue(EvaluationContext context, out double number)
+    {
+        if (MustMoveToFreshStack(context))
+        {
+            return base.EvaluateNumberOrValue(context, out number);
+        }
+
+        return _operator.EvaluateNumberOrValue(context, out number);
+    }
+
     internal override bool HasDiscardFastPath => _operator.HasDiscardFastPath;
 
     internal override void EvaluateAndDiscard(EvaluationContext context)

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 using Jint.Browser;
 using Jint.Runtime;
@@ -121,21 +122,78 @@ public sealed class PageStackTests
     }
 
     [Test]
-    public async Task SequentialPagesReleaseTheirThreads()
+    [NonParallelizable]
+    public async Task SequentialPagesReuseBoundedPooledThreads()
     {
         await using var browser = new Browser();
+        var observedThreadIds = new HashSet<int>();
         for (var iteration = 0; iteration < 32; iteration++)
         {
             var page = await browser.NewPageAsync();
-            var thread = await page.RunOnLoopAsync(_ => Thread.CurrentThread);
+            var threadId = await page.RunOnLoopAsync(_ => Environment.CurrentManagedThreadId);
+            observedThreadIds.Add(threadId);
             (await page.EvaluateAsync<int>("1 + 1")).Should().Be(2);
 
             await page.CloseAsync();
-
-            // Close signals from the thread's finally; join also waits for the native thread to exit.
-            thread.Join(TimeSpan.FromSeconds(10)).Should().BeTrue();
-            thread.IsAlive.Should().BeFalse();
             browser.Contexts.SelectMany(context => context.Pages).Should().BeEmpty();
+        }
+
+        // Sequential pages reuse pooled 8 MiB workers rather than spawning a fresh OS thread per page.
+        observedThreadIds.Count.Should().BeLessThan(32);
+    }
+
+    [Test]
+    [NonParallelizable]
+    public async Task PooledPageThreadsIsolateCultureAndAsyncLocalState()
+    {
+        var ambient = new AsyncLocal<string?>();
+        var originalCallerCulture = CultureInfo.CurrentCulture;
+        var originalCallerUICulture = CultureInfo.CurrentUICulture;
+
+        try
+        {
+            ambient.Value = "caller-ambient";
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fr-FR");
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("fr-FR");
+
+            await using var browser = new Browser();
+
+            // Every page must start clean and leaves its thread's ambient state changed, until one runs on a worker an
+            // earlier page left. Which worker that is cannot be told: CloseAsync completes before the page's worker is
+            // parked, so the next page can take another, and the idle stack then keeps handing out that one.
+            var used = new HashSet<int>();
+            var reused = false;
+            string? leakedCulture = null;
+            string? leakedUICulture = null;
+            for (var attempt = 0; attempt < 100 && !reused; attempt++)
+            {
+                var page = await browser.NewPageAsync();
+                var (threadId, ambientBefore, culture, uiCulture) = await page.RunOnLoopAsync(_ =>
+                {
+                    var thread = Thread.CurrentThread;
+                    var before = (Id: Environment.CurrentManagedThreadId, Ambient: ambient.Value, Culture: thread.CurrentCulture.Name, UICulture: thread.CurrentUICulture.Name);
+                    leakedCulture ??= before.Culture == "de-DE" ? "es-ES" : "de-DE";
+                    leakedUICulture ??= before.UICulture == "ja-JP" ? "ko-KR" : "ja-JP";
+                    ambient.Value = "leaked by an earlier page";
+                    thread.CurrentCulture = CultureInfo.GetCultureInfo(leakedCulture);
+                    thread.CurrentUICulture = CultureInfo.GetCultureInfo(leakedUICulture);
+                    return before;
+                });
+                await page.CloseAsync();
+
+                ambientBefore.Should().BeNull();
+                culture.Should().NotBe(leakedCulture);
+                uiCulture.Should().NotBe(leakedUICulture);
+                reused = !used.Add(threadId);
+            }
+
+            reused.Should().BeTrue("sequential pages should reuse parked pooled workers");
+        }
+        finally
+        {
+            ambient.Value = null;
+            CultureInfo.CurrentCulture = originalCallerCulture;
+            CultureInfo.CurrentUICulture = originalCallerUICulture;
         }
     }
 

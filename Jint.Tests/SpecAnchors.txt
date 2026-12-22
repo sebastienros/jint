@@ -15,7 +15,7 @@
 # resolving here until somebody re-runs that.
 #
 verified: 2026-12-03
-anchors: 1391
+anchors: 1402
 absent: 2
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
@@ -279,6 +279,7 @@ ecma262 sec-definefield
 ecma262 sec-definemethodproperty
 ecma262 sec-deletepropertyorthrow
 ecma262 sec-detacharraybuffer
+ecma262 sec-directive-prologues-and-the-use-strict-directive
 ecma262 sec-disposablestack.prototype.dispose
 ecma262 sec-disposablestack.prototype.move
 ecma262 sec-disposeresources
@@ -470,6 +471,7 @@ ecma262 sec-lengthofarraylike
 ecma262 sec-let-and-const-declarations-runtime-semantics-evaluation
 ecma262 sec-line-terminators
 ecma262 sec-literals-numeric-literals
+ecma262 sec-literals-string-literals
 ecma262 sec-localtime
 ecma262 sec-loopcontinues
 ecma262 sec-makedataviewwithbufferwitnessrecord
@@ -550,6 +552,7 @@ ecma262 sec-object-environment-records-initializebinding-n-v
 ecma262 sec-object-environment-records-setmutablebinding-n-v-s
 ecma262 sec-object-initializer
 ecma262 sec-object-initializer-runtime-semantics-propertydefinitionevaluation
+ecma262 sec-object-initializer-static-semantics-early-errors
 ecma262 sec-object-value
 ecma262 sec-object.assign
 ecma262 sec-object.create
@@ -832,6 +835,7 @@ ecma262 sec-symbol.prototype.description
 ecma262 sec-symbol.prototype.tostring
 ecma262 sec-symbol.prototype.valueof
 ecma262 sec-symboldescriptivestring
+ecma262 sec-systemtimezoneidentifier
 ecma262 sec-testintegritylevel
 ecma262 sec-thenfinallyfunctions
 ecma262 sec-thisnumbervalue
@@ -952,6 +956,7 @@ ecma402 sec-Intl.RelativeTimeFormat.supportedLocalesOf
 ecma402 sec-PartitionRelativeTimePattern
 ecma402 sec-availablecalendars
 ecma402 sec-availablecanonicalcollations
+ecma402 sec-availableprimarytimezoneidentifiers
 ecma402 sec-basicformatmatcher
 ecma402 sec-bestavailablelocale
 ecma402 sec-bestfitformatmatcher
@@ -968,6 +973,7 @@ ecma402 sec-collationsoflocale
 ecma402 sec-computeexponent
 ecma402 sec-computeexponentformagnitude
 ecma402 sec-createdatetimeformat
+ecma402 sec-createpartsfromlist
 ecma402 sec-createsegmentdataobject
 ecma402 sec-createsegmentiterator
 ecma402 sec-createsegmentsobject
@@ -982,6 +988,8 @@ ecma402 sec-formatdatetimepattern
 ecma402 sec-formatdatetimerange
 ecma402 sec-formatdatetimerangetoparts
 ecma402 sec-formatdatetimetoparts
+ecma402 sec-formatlist
+ecma402 sec-formatlisttoparts
 ecma402 sec-formatnumber
 ecma402 sec-formatnumberstring
 ecma402 sec-formatnumbertoparts
@@ -1068,8 +1076,10 @@ ecma402 sec-setnumberformatdigitoptions
 ecma402 sec-textdirectionoflocale
 ecma402 sec-the-intl-collator-constructor
 ecma402 sec-tointlmathematicalvalue
+ecma402 sec-tolocaltime
 ecma402 sec-torawfixed
 ecma402 sec-torawprecision
+ecma402 sec-use-of-iana-time-zone-database
 ecma402 sec-weekdaytouvalue
 ecma402 sec-weekdayuvaluetonumber
 ecma402 sec-weekinfooflocale
@@ -1234,6 +1244,7 @@ proposal-temporal sec-temporal-disambiguatepossibleepochnanoseconds
 proposal-temporal sec-temporal-duration-objects
 proposal-temporal sec-temporal-getdifferencesettings
 proposal-temporal sec-temporal-getepochnanosecondsfor
+proposal-temporal sec-temporal-getnamedtimezonenexttransition
 proposal-temporal sec-temporal-getpossibleepochnanoseconds
 proposal-temporal sec-temporal-getroundingincrementoption
 proposal-temporal sec-temporal-getroundingmodeoption

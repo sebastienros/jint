@@ -41,6 +41,18 @@ internal sealed class RemoteObjectMapper
 {
     private static readonly RemoteObject UndefinedObject = new() { Type = RemoteObjectTypeValues.Undefined };
 
+    private static readonly RemoteObject TrueObject = new()
+    {
+        Type = RemoteObjectTypeValues.Boolean,
+        Value = Json("true"),
+    };
+
+    private static readonly RemoteObject FalseObject = new()
+    {
+        Type = RemoteObjectTypeValues.Boolean,
+        Value = Json("false"),
+    };
+
     private static readonly RemoteObject NullObject = new()
     {
         Type = RemoteObjectTypeValues.Object,
@@ -96,11 +108,7 @@ internal sealed class RemoteObjectMapper
 
         if (value.IsBoolean())
         {
-            return new RemoteObject
-            {
-                Type = RemoteObjectTypeValues.Boolean,
-                Value = Json(value.AsBoolean() ? "true" : "false"),
-            };
+            return value.AsBoolean() ? TrueObject : FalseObject;
         }
 
         if (value.IsString())
@@ -108,7 +116,7 @@ internal sealed class RemoteObjectMapper
             return new RemoteObject
             {
                 Type = RemoteObjectTypeValues.String,
-                Value = Json(JsonString(value.AsString())),
+                Value = JsonStringElement(value.AsString()),
             };
         }
 
@@ -685,7 +693,7 @@ internal sealed class RemoteObjectMapper
     }
 #pragma warning restore JINT0002
 
-    private static string JsonString(string text)
+    private static JsonElement JsonStringElement(string text)
     {
         var buffer = new ArrayBufferWriter<byte>(text.Length + 16);
         using (var writer = new Utf8JsonWriter(buffer))
@@ -693,7 +701,8 @@ internal sealed class RemoteObjectMapper
             writer.WriteStringValue(text);
         }
 
-        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+        using var document = JsonDocument.Parse(buffer.WrittenMemory);
+        return document.RootElement.Clone();
     }
 
     private static JsonElement Json(string text)

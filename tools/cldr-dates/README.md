@@ -1,4 +1,4 @@
-# CLDR date and time patterns
+# CLDR date and time patterns and time zone names
 
 `Jint.CldrDates.Generator` writes [`Jint/Native/Intl/Data/DateTimePatterns.bin`](../../Jint/Native/Intl/Data/DateTimePatterns.bin),
 an embedded resource with CLDR's Gregorian date and time patterns and names for every locale cldr-json carries, and
@@ -14,7 +14,39 @@ a component bag is resolved against it by the format matcher,
 [`DateTimePatternGenerator`](../../Jint/Native/Intl/DateTimePatternGenerator.cs), which resolves a `dateStyle` and
 `timeStyle` too, and the ranges of both are written with their interval patterns by
 [`DateTimeIntervalFormat`](../../Jint/Native/Intl/DateTimeIntervalFormat.cs); their reference models and golden tables
-are under [`reference/`](#the-format-matchers-reference-model).
+are under [`reference/`](#the-format-matchers-reference-model). It also writes every locale's time zone names into
+[`TimeZoneNames.bin`](../../Jint/Native/Intl/Data/TimeZoneNames.bin) and its header
+[`TimeZoneNameData.Data.cs`](../../Jint/Native/Intl/Data/TimeZoneNameData.Data.cs), which
+[`TimeZoneNameData`](../../Jint/Native/Intl/Data/TimeZoneNameData.cs) reads, and CLDR's account of each zone in no
+language, [`MetaZoneData.Data.cs`](../../Jint/Native/Intl/Data/MetaZoneData.Data.cs), with which
+[`MetaZoneData`](../../Jint/Native/Intl/Data/MetaZoneData.cs) chooses a zone's name ([time zone names](#time-zone-names)).
+It writes every locale's relative-time patterns into
+[`RelativeTimePatterns.bin`](../../Jint/Native/Intl/Data/RelativeTimePatterns.bin) and its header
+[`RelativeTimePatternData.Data.cs`](../../Jint/Native/Intl/Data/RelativeTimePatternData.Data.cs), which
+[`RelativeTimePatternData`](../../Jint/Native/Intl/Data/RelativeTimePatternData.cs) reads for `Intl.RelativeTimeFormat`
+([relative-time patterns](#relative-time-patterns)), and every locale's list patterns into
+[`ListPatterns.bin`](../../Jint/Native/Intl/Data/ListPatterns.bin) and its header
+[`ListPatternData.Data.cs`](../../Jint/Native/Intl/Data/ListPatternData.Data.cs), which
+[`ListPatternData`](../../Jint/Native/Intl/Data/ListPatternData.cs) reads for `Intl.ListFormat`
+([list patterns](#list-patterns)). It writes each locale's default numbering system too,
+CLDR's `defaultNumberingSystem`, into [`DefaultNumberingSystemData.Data.cs`](../../Jint/Native/Intl/Data/DefaultNumberingSystemData.Data.cs):
+the 84 locales whose default is not `latn`, which [`DefaultCldrProvider`](../../Jint/Native/Intl/DefaultCldrProvider.cs)
+answers for every formatter with a `[[NumberingSystem]]`, through
+[`DefaultNumberingSystemData`](../../Jint/Native/Intl/Data/DefaultNumberingSystemData.cs). It compiles CLDR's plural
+rules, cardinal and ordinal for every locale, and its plural ranges into
+[`PluralRulesData.Data.cs`](../../Jint/Native/Intl/Data/PluralRulesData.Data.cs): each distinct rule set a method over the
+plural operands, which [`PluralRulesData`](../../Jint/Native/Intl/Data/PluralRulesData.cs) selects by for
+`Intl.PluralRules` and `Intl.RelativeTimeFormat`. And it writes the symbols a number is written with, each locale's
+decimal, group, percent, plus, minus and monetary separators in each numbering system, into
+[`NumberSymbolData.Data.cs`](../../Jint/Native/Intl/Data/NumberSymbolData.Data.cs), which
+[`NumberSymbolData`](../../Jint/Native/Intl/Data/NumberSymbolData.cs) looks up for `Intl.NumberFormat` and
+`Intl.DurationFormat` ([number symbols](#number-symbols)). It writes CLDR's alias rules into
+[`LocaleAliasData.Data.cs`](../../Jint/Native/Intl/Data/LocaleAliasData.Data.cs), which
+[`LocaleAliasData`](../../Jint/Native/Intl/Data/LocaleAliasData.cs) canonicalizes a tag with ([aliases](#aliases)).
+Last, it writes CLDR's default-content locales into
+[`AvailableLocaleData.Data.cs`](../../Jint/Native/Intl/Data/AvailableLocaleData.Data.cs), with which
+[`AvailableLocaleData`](../../Jint/Native/Intl/Data/AvailableLocaleData.cs) gives `Intl` the locales it negotiates a
+tag against ([available locales](#available-locales)).
 
 **The build never runs the generator.** Its outputs are committed, and regenerating them is a manual step taken
 when the pinned release changes.
@@ -25,11 +57,14 @@ when the pinned release changes.
 
 | Input | What it gives | Pinned by |
 | --- | --- | --- |
-| [`cldr-dates-full-48.2.0.tgz`](https://www.npmjs.com/package/cldr-dates-full/v/48.2.0) | `main/<locale>/ca-gregorian.json` and `dateFields.json` for 766 locales, each already resolved through CLDR's inheritance | npm integrity `sha512-zMrKvjMO414HDftLr6vKH1fNQHakFNe+F1h4S0eg+zmL4WRi9pI41fxB3UrTJDY42MEM87jCuAw/qlqCgYKcAQ==` |
-| [`cldr-core-48.2.0.tgz`](https://www.npmjs.com/package/cldr-core/v/48.2.0) | `availableLocales.json` (the locale list, cross-checked), `defaultContent.json`, `supplemental/likelySubtags.json`, `supplemental/parentLocales.json` (cross-checked) and `supplemental/dayPeriods.json` | npm integrity `sha512-zfmLothncSwfv2jlevoSrgI2VGgH8SDGHXst6jUEotHA8nq9Igeg9jzdJDFtBso9pgJuG89DK16TzrmZDdo2Bg==` |
+| [`cldr-dates-full-48.2.0.tgz`](https://www.npmjs.com/package/cldr-dates-full/v/48.2.0) | `main/<locale>/ca-gregorian.json`, `dateFields.json` and `timeZoneNames.json` for 766 locales, each already resolved through CLDR's inheritance | npm integrity `sha512-zMrKvjMO414HDftLr6vKH1fNQHakFNe+F1h4S0eg+zmL4WRi9pI41fxB3UrTJDY42MEM87jCuAw/qlqCgYKcAQ==` |
+| [`cldr-core-48.2.0.tgz`](https://www.npmjs.com/package/cldr-core/v/48.2.0) | `availableLocales.json` (the locale list, cross-checked), `defaultContent.json`, `supplemental/likelySubtags.json`, `supplemental/parentLocales.json` (cross-checked), `supplemental/dayPeriods.json`, `supplemental/plurals.json`, `ordinals.json` and `pluralRanges.json`, and `supplemental/aliases.json` | npm integrity `sha512-zfmLothncSwfv2jlevoSrgI2VGgH8SDGHXst6jUEotHA8nq9Igeg9jzdJDFtBso9pgJuG89DK16TzrmZDdo2Bg==` |
 | [`common/supplemental/supplementalData.xml`](https://github.com/unicode-org/cldr/blob/release-48-2/common/supplemental/supplementalData.xml) at `release-48-2` | `<parentLocales>`, the parent table, as the other CLDR tables under `Jint/Native/Intl/Data` are read from it | SHA-256 `cd2af39aef82fdbfba4d591c87548203350538ad2318486d104b3b38b8d62f1a` |
+| [`cldr-localenames-full-48.2.0.tgz`](https://www.npmjs.com/package/cldr-localenames-full/v/48.2.0) | `main/<locale>/territories.json`, the countries a time zone's generic location names, resolved as `cldr-dates-full` is | npm integrity `sha512-4o0paYDz0UXhfhChAVFkmVl2CP0YTSEqE6WrC0fNafaSC5u5DAXphxH3SZ1Ujczarikr8DToKZfiok6EqWLdNQ==` |
+| [`cldr-numbers-full-48.2.0.tgz`](https://www.npmjs.com/package/cldr-numbers-full/v/48.2.0) | `main/<locale>/numbers.json`'s `defaultNumberingSystem`, resolved through CLDR's inheritance; cldr-core's `supplemental/numberingSystems.json` checks each is a numeric system. Its `symbols-numberSystem-<nu>` check the [number symbols](#number-symbols) | npm integrity `sha512-0EQ+UkVDsyXOlxnWnL1RIENVZFqCnb04D1Yrku0obnOyttbuZz8tHmUd5c5AEvhGS/Gg2zI4fTaCm51LSGITog==` |
+| [`cldr-misc-full-48.2.0.tgz`](https://www.npmjs.com/package/cldr-misc-full/v/48.2.0) | `main/<locale>/listPatterns.json`, the [list patterns](#list-patterns), resolved as `cldr-dates-full` is | npm integrity `sha512-dSc2Tr53dQcUGwsTinamEeoP2YXOhQrIZ+SyeuUrv4MzJOSjT/Q0qkSmX11ZwfcTbYSkIqbrgALQLhAm1yf5fA==` |
 | `cldr-cal-{buddhist,coptic,ethiopic,hebrew,indian,islamic,japanese,persian,roc}-full-48.2.0.tgz` | `main/<locale>/ca-<calendar>.json` for the other calendars, resolved as `cldr-dates-full` is | each package's npm integrity, in `pin.json` |
-| [`cldr-common-48.2.zip`](https://unicode.org/Public/cldr/48.2/cldr-common-48.2.zip), 36 MB | `common/main/*.xml`, CLDR's unresolved locale files: which calendar values a locale defines itself, which ICU's data is built from and resolved JSON cannot show ([the other calendars](#the-other-calendars)) | SHA-256 `d2844f9dbf6124d11a7b047f5381a467902d82a673be3d658f4c0791ffa0b83b` |
+| [`cldr-common-48.2.zip`](https://unicode.org/Public/cldr/48.2/cldr-common-48.2.zip), 36 MB | `common/main/*.xml`, CLDR's unresolved locale files: which calendar values a locale defines itself, which ICU's data is built from and resolved JSON cannot show ([the other calendars](#the-other-calendars)); and `common/bcp47/timezone.xml`, `common/supplemental/metaZones.xml` and `windowsZones.xml`, what a time zone is ([time zone names](#time-zone-names)); and the `<symbols>` each locale defines for each numbering system ([number symbols](#number-symbols)) | SHA-256 `d2844f9dbf6124d11a7b047f5381a467902d82a673be3d658f4c0791ffa0b83b` |
 
 Each file is downloaded into a cache directory (by default `jint-cldr-dates` under the temporary directory; `--cache`
 changes it) and checked against its pin before anything reads it. A cached copy that does not match is fetched again,
@@ -119,6 +154,99 @@ The validation lists are their own: `CalendarExtraction.KnownNumberingOverrides`
 calendar's week-numbering `Y` in six locales, `fa`'s `Z` and `ko`'s `e`) and `KnownUnsplittableIntervals` (`fa`'s), each
 keyed by locale, calendar (none for every calendar) and path, each failing the run when it no longer occurs.
 
+## Time zone names
+
+[`TimeZones.cs`](Jint.CldrDates.Generator/TimeZones.cs) reads two things, the way ICU's `TimeZoneNames` and
+`TimeZoneGenericNames` read them for `Intl.DateTimeFormat`'s `timeZoneName`:
+
+- **What a zone is, in no language**, into `MetaZoneData.Data.cs`. Every zone `timezone.xml` has (but `Etc/Unknown`) is
+  keyed by its IANA name, its `iana` attribute where CLDR's identifier is an older one, with every alias CLDR lists. Each
+  zone has its metazone history from `metaZones.xml`: the metazone that names an instant is the one in use then, so
+  America/Chihuahua before 30 October 2022 is Mexican Pacific Time. Each zone also has its country: its territory in
+  `windowsZones.xml`, else the first two letters of its BCP 47 identifier (Antarctica/Troll's `aq`). The country names
+  the zone's generic location when the zone is its only one or its primary one (`<primaryZones>`), and the zone's
+  exemplar city names it otherwise. Each Windows zone identifier maps to the zone its territory 001 row names.
+- **Every locale's names**, into `TimeZoneNames.bin`. Each locale has the `hourFormat`, `gmtFormat` and `regionFormat`
+  of its `timeZoneNames.json`, and each metazone's and each named zone's long and short, standard, daylight and generic
+  names. An English locale also has the exemplar city of each zone its city names, defaulting to the last part of CLDR's
+  identifier as ICU's does (`America/Los_Angeles` is "Los Angeles" where CLDR says nothing), and the name of each country
+  a location names, from `territories.json`. These are 1,399 slots. A name a locale's parent has and the locale does
+  not is kept as a removal: `en-001`, which `en-GB` inherits from, drops North America's abbreviations.
+
+The resource is 367,436 bytes. The countries and cities are English's alone: every locale's would cost 467,331 bytes
+more (834,767 in all), and they serve only a generic name's last resort, the location ICU writes where no generic or
+standard name applies - mostly `shortGeneric` outside English. Another locale writes the offset there; English's cost
+5,677 bytes and keep its generic names ICU's ("France Time").
+
+## Relative-time patterns
+
+[`RelativeTimes.cs`](Jint.CldrDates.Generator/RelativeTimes.cs) reads each locale's `dateFields.json` into
+`RelativeTimePatterns.bin`: for each unit `Intl.RelativeTimeFormat` formats (`year` to `second`) in each style (the field
+itself, `-short` and `-narrow`), the future and the past pattern of each plural category, and the `relative-type-<n>`
+phrases `numeric: "auto"` writes for -2 to 2 ("yesterday", "vorgestern"). These are 408 slots, and the resource is
+79,877 bytes. A pattern or a phrase a locale does not have is empty; the formatter picks a pattern by the category
+[`PluralRulesData`](../../Jint/Native/Intl/Data/PluralRulesData.cs) selects for the number as it is written.
+
+## List patterns
+
+[`ListPatterns.cs`](Jint.CldrDates.Generator/ListPatterns.cs) reads each locale's `listPatterns.json` into
+`ListPatterns.bin`: for each type `Intl.ListFormat` formats, as CLDR names them (`standard` for `conjunction`, `or`
+for `disjunction`, and `unit`), in each style (the type itself, `-short` and `-narrow`), the `start`, `middle`,
+`end` and two-element (`2`) patterns ECMA-402's CreatePartsFromList composes. These are 36 slots, and the resource is
+9,838 bytes. The run fails unless every pattern is present and places `{0}` before `{1}`, each once. Nineteen of
+CLDR 48.2's patterns write text after `{1}` (Maori's and Mongolian's "or", Tigrinya's "and"), and one locale's start
+pattern is not its middle one (`ff-Adlm`'s `unit`).
+
+The patterns ICU writes instead before some elements are not data: `JsListFormat` writes Spanish "e" for "y" and "u"
+for "o", and Hebrew "ו-" for "ו", where the pattern is exactly CLDR's, as icu4c's `ListFormatter` does.
+
+## Number symbols
+
+[`NumberSymbols.cs`](Jint.CldrDates.Generator/NumberSymbols.cs) resolves the symbols ICU's `DecimalFormatSymbols`
+reads for each locale and each of the 78 numeric systems: `decimal`, `group`, `percentSign`, `plusSign`,
+`minusSign`, `currencyDecimal` and `currencyGroup`. It reads them from `common/main/*.xml` as ICU's data build does
+(no alias, no `alt`, no inheritance marker, nothing `unconfirmed` or `provisional`) and resolves each symbol as ICU
+does: in the numbering system's own `<symbols>` through the locale's parents, else in the `latn` ones, and a monetary
+separator nobody defines is the ordinary one. The root defines `latn`, `arab` and `arabext` and aliases every other
+system to the locale's `latn` symbols, so `en-u-nu-arab` writes the root's Arabic separators and `de-u-nu-thai`
+German's Latin ones.
+
+cldr-json carries a locale's own systems only, so it cannot say what `fr-u-nu-arab` writes; French's XML defines Arabic
+symbols of its own, and ICU uses them. Every `symbols-numberSystem-<nu>` that cldr-json does carry must equal what the
+XML resolves, or the run fails.
+
+`NumberSymbolData.Data.cs` keeps a symbol set only where it differs from what the locale's parent gives: 289 entries
+over 49 distinct sets stand for all 766 × 78 pairs, and the generator checks that the runtime's lookup reproduces every
+one of them. A key is the locale for `latn` and the locale with a `-u-nu-` extension for any other system. The table
+adds about 13 KB to `Jint.dll`.
+
+The symbols of the default currency of a locale's region are not here: ICU writes a currency amount in `en-150` and its
+regions with `.` and `,` and one in `pt-CV` with `$`, from currency data rather than number symbols.
+
+## Aliases
+
+[`LocaleAliases.cs`](Jint.CldrDates.Generator/LocaleAliases.cs) reads cldr-core's `supplemental/aliases.json`: the
+language aliases (`iw` to `he`, `sh` to `sr-Latn`), the rules of several fields that legacy and grandfathered tags are
+(`art-lojban`, `sgn-BR`, `und-aaland`), and the territory, script and variant aliases. It keeps only what a tag ECMA-402
+accepts can match: no `i-klingon`, extlang (`zh-cmn-Hans`) or three-letter region (`AFG`). The rules of several fields
+are written most fields first, the order UTS #35 Annex C tries them in. `LocaleAliasData` applies them as that annex
+does, for `Intl.getCanonicalLocales`, every constructor and `Intl.Locale`. A territory that split into several becomes
+the one the tag's language and script are likeliest in, if it is among them, and the first otherwise (`hy-SU` to
+`hy-AM`, `und-Arab-SU` to `und-Arab-RU`).
+
+## Available locales
+
+[`DefaultContentLocales.cs`](Jint.CldrDates.Generator/DefaultContentLocales.cs) reads cldr-core's `defaultContent.json`:
+the 355 locales cldr-json leaves out because their data is their parent's (`en-US`, `de-DE`, `zh-Hant-TW`). The run fails
+if cldr-json carries one of them, or if one's parent is neither carried nor default content. `AvailableLocaleData` adds
+them to the locales `DateTimePatterns.bin` carries, less the root, and adds each language-script-region name's form
+without its script (`zh-TW`, `sr-RS`, `pa-PK`), as V8 does to ICU's locales. Every service whose data is CLDR's negotiates
+against that set; `Intl.PluralRules` negotiates against the locales its rules are for, and `Intl.Collator` against .NET's
+cultures, since it compares with .NET.
+
+The set is wider than ICU's: ICU does not build some of the locales cldr-json carries (`aa`, `an`, `bal`, `mn-Mong`,
+`nr`), and Node resolves them to its default locale, where Jint writes their CLDR data, most of which is the root's.
+
 ## Regenerating
 
 From the repository root:
@@ -128,14 +256,18 @@ dotnet run --project tools/cldr-dates/Jint.CldrDates.Generator -c Release
 ```
 
 It prints each resource's size, in total and for the largest blocks, and leaves a resource whose content is the
-committed one as it is. `--check` regenerates in memory and compares the content with the committed headers instead of
-writing anything.
+committed one as it is. `--check` regenerates in memory and compares the content of the five resources
+(`DateTimePatterns.bin`, `DateTimeCalendarPatterns.bin`, `TimeZoneNames.bin`, `RelativeTimePatterns.bin` and
+`ListPatterns.bin`) with their committed headers instead of writing anything, and the files that are code alone,
+`MetaZoneData.Data.cs`, `DefaultNumberingSystemData.Data.cs`, `PluralRulesData.Data.cs`, `NumberSymbolData.Data.cs`,
+`AvailableLocaleData.Data.cs` and `LocaleAliasData.Data.cs`, as text.
 
 The deflated bytes depend on the runtime's zlib, so a different .NET can write a different `.bin` from the same
 inputs. The header therefore records two hashes: the file's, and the **payload's** — the inflated index followed by
 every inflated block, which does not depend on the encoder. `--check` compares the payload, and
-`IntlDateTimePatternDataTests` recomputes it from the embedded resource, so a `.bin` and a header from different runs
-fail the test.
+`IntlDateTimePatternDataTests`, `IntlDateTimeCalendarPatternDataTests`, `IntlTimeZoneNameDataTests`,
+`IntlRelativeTimePatternDataTests` and `IntlListPatternDataTests` recompute it from
+the embedded resources, so a `.bin` and a header from different runs fail the test.
 
 ## The resource
 
@@ -194,6 +326,29 @@ and width, and its eras by width; the index names them. Holding a locale's recor
 what lets deflate find what the calendars share, which are all the generic calendar's patterns under other eras and
 months: 175 KB deflated for the ten, where one block per calendar and language costs 860 KB. A process inflates a block
 the first time a calendar is asked for in its language, and reads only that calendar's records out of it.
+
+`TimeZoneNames.bin`, `RelativeTimePatterns.bin` and `ListPatterns.bin` follow `DateTimePatterns.bin`'s language blocks,
+locales and parents the same way, in one format of slots per locale that
+[`SlotFile.cs`](Jint.CldrDates.Generator/SlotFile.cs) writes and
+[`LocaleSlotData`](../../Jint/Native/Intl/Data/LocaleSlotData.cs) reads, each with its own signature:
+
+```text
+file:   "JTZN" | "JRTP" | "JLPT"  version=1  varint indexLength  varint indexDeflatedLength  index (raw deflate)  blocks
+index:  string cldrVersion
+        varint slotCount, slotCount x string slotName
+        varint blockCount, blockCount x { string language, varint offset, varint deflatedLength, varint length,
+                                          varint localeCount }
+block:  one record per locale, in DateTimePatterns.bin's order
+record: varint n, n x { varint gap, string value }        the slots that differ from the parent's; the root's parent's are empty
+```
+
+`TimeZoneNames.bin`'s slots are named `hourFormat`, `gmtFormat`, `regionFormat`, then
+`metazone/<id>/<long|short>/<standard|daylight|generic>` and `zone/<IANA name>/…` in that order,
+`zone/<IANA name>/exemplarCity` and `territory/<code>`. `RelativeTimePatterns.bin`'s are, for each unit and style,
+`<unit><style>/future/<category>` and `<unit><style>/past/<category>` for the six plural categories, then
+`<unit><style>/relative/<n>` for -2 to 2. `ListPatterns.bin`'s are `<type><style>/<pattern>`, CLDR's names for each
+(`standard/start` to `unit-narrow/2`). An empty value is one the locale does not have, which is how a removal is
+written. Each loader checks the names against the layout it reads.
 
 ## The format matcher's reference model
 
@@ -324,7 +479,9 @@ locales ICU resolves to themselves the model agreed with Node on 33,951 of 33,97
 2. Run the generator. A validation failure is upstream data to read, not a list to widen: decide for each new entry
    whether it belongs in `KnownLetterExceptions` or `KnownNumberingOverrides`, with a comment saying what it is.
 3. Update the expectations in `Jint.Tests/Runtime/IntlDateTimePatternDataTests.cs`: CLDR's values for a handful of
-   locales, the locale count and the list of known letter exceptions.
+   locales, the locale count and the list of known letter exceptions. Check `IntlTimeZoneNameDataTests`' and the
+   time zone name tests' values, `IntlRelativeTimePatternDataTests`' and `IntlRelativeTimeFormatTests`', and
+   `IntlListPatternDataTests`' and `IntlListFormatTests`', against Node on an ICU built from the new release.
 4. Regenerate [`reference/golden.tsv`](#the-format-matchers-reference-model),
    [`reference/golden-styles.tsv`](#datestyle-and-timestyle),
    [`reference/range-golden.tsv`](#the-interval-formats-reference-model) and

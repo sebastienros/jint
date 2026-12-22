@@ -454,6 +454,37 @@ public class EventSourceTests
         request.Header("accept").Should().Be("text/event-stream");
         request.Header("cache-control").Should().Be("no-cache");
         request.Header("last-event-id").Should().BeNull();
+        request.Header("referer").Should().BeNull("an engine that names no referrer has none to send");
+    }
+
+    /// <summary>
+    /// The constructor sets no referrer, so its request keeps the default "client": the configured referrer
+    /// under the configured policy, on the first connection and on every reconnect, as fetch and
+    /// XMLHttpRequest send it. Without it a server that checks a stream's Referer refused every one.
+    /// </summary>
+    [TestCase(ReferrerPolicy.StrictOriginWhenCrossOrigin, "https://example.org/pages/one.html?q=1")]
+    [TestCase(ReferrerPolicy.Origin, "https://example.org/")]
+    [TestCase(ReferrerPolicy.NoReferrer, null)]
+    public void EveryConnectionCarriesTheConfiguredReferrerUnderTheConfiguredPolicy(ReferrerPolicy policy, string? expected)
+    {
+        var handler = new StubHandler
+        {
+            Responder = attempt => attempt == 0 ? Answer("data: one\n\n") : Answer("data: two\n\n"),
+        };
+
+        var (engine, clock) = SseEngine(handler, net =>
+        {
+            net.Referrer = new Uri("https://user:secret@example.org/pages/one.html?q=1#section");
+            net.ReferrerPolicy = policy;
+        });
+
+        engine.Execute($"var es = watch(new EventSource('{StreamUrl}'));");
+        PumpUntilLogHas(engine, 3, "the open, message and error events");
+        clock.Advance(5000);
+        Pump(engine, () => handler.Requests.Count == 2, "the reconnect");
+        engine.Execute("es.close();");
+
+        handler.Requests.Select(request => request.Header("referer")).Should().Equal(expected, expected);
     }
 
     [Test]

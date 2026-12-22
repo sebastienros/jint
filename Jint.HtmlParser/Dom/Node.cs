@@ -19,6 +19,18 @@ public abstract partial class Node
 {
     private Document? _ownerDocument;
     private protected NodeRareData? _rare;
+    internal object? _browserWrapper;
+    internal object? _browserCreationRealm;
+    internal bool _subtreeMayContainMeta;
+
+    internal void MarkSubtreeMayContainMeta()
+    {
+        for (Node? current = this; current is not null && !current._subtreeMayContainMeta;
+            current = current.ParentNode ?? (current as ShadowRoot)?.Host)
+        {
+            current._subtreeMayContainMeta = true;
+        }
+    }
 
     private protected virtual NodeRareData CreateRareData() => new();
     private protected NodeRareData Rare => _rare ??= CreateRareData();
@@ -79,6 +91,20 @@ public abstract partial class Node
     {
         get => _rare?.IteratorRootSweepCursor ?? 0;
         set { if (value != 0 || _rare is not null) Rare.IteratorRootSweepCursor = value; }
+    }
+
+    /// <summary>The cursor behind this node's live child list, or null when nothing asked for one.</summary>
+    internal ChildNodeCursor? ExistingChildCursor => _rare?.ChildCursor;
+
+    /// <summary>This node's live child-list cursor, created on first use.</summary>
+    internal ChildNodeCursor ChildCursor => Rare.ChildCursor ??= new ChildNodeCursor();
+
+    /// <summary>The host's per-node view bundle (Browser's <c>childNodes</c>, <c>children</c>, <c>attributes</c>, <c>classList</c>).</summary>
+    /// <remarks>Opaque to native code, which never reads it. The host decides what it holds and clears whatever references an engine when that engine is disposed.</remarks>
+    internal object? BrowserViews
+    {
+        get => _rare?.BrowserViews;
+        set { if (value is not null || _rare is not null) Rare.BrowserViews = value; }
     }
 
     internal Node(Document? ownerDocument) => _ownerDocument = ownerDocument;
@@ -628,7 +654,10 @@ public abstract partial class Node
         node.PreviousSibling = null;
         node.NextSibling = null;
         removalCapture?.CommittedRemoval(node);
-        (parent as Document ?? parent._ownerDocument!).MarkMutation(parent, NativeMutationKind.ChildList, changedChild: node);
+        var owner = parent as Document ?? parent._ownerDocument!;
+        // HTML's removing steps hide a showing popover in the removed subtree; a document with none pays a null check.
+        if (owner.PopoverTopLayer is { Count: > 0 }) HtmlPopoverState.Removing(owner, node);
+        owner.MarkMutation(parent, NativeMutationKind.ChildList, changedChild: node);
         SlotAssignment.AfterRemoval(parent, node);
         HtmlFormAssociation.Removed(node, formRemoval);
         HtmlSelectMutations.Removed(node, parent);
@@ -661,6 +690,11 @@ public abstract partial class Node
         else
         {
             LastChild = node;
+        }
+
+        if (node._subtreeMayContainMeta)
+        {
+            MarkSubtreeMayContainMeta();
         }
 
         (this as Document ?? _ownerDocument!).MarkTreeMutation(node);

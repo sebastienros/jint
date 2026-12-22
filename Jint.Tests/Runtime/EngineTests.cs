@@ -802,7 +802,7 @@ public partial class EngineTests : IDisposable
                 assert(15.0.toString(16) === 'f');
                 assert(15.0.toString(17) === 'f');
                 assert(15.0.toString(36) === 'f');
-                assert(15.1.toString(36) === 'f.3llllllllkau6snqkpygsc3di');
+                assert(15.1.toString(36) === 'f.3llllllllk');
             ");
     }
 
@@ -833,7 +833,7 @@ public partial class EngineTests : IDisposable
                 assert((-255).toString(16) === '-ff');
                 assert((0).toString(2) === '0');
                 assert((1).toString(2) === '1');
-                assert((15.1).toString(36) === 'f.3llllllllkau6snqkpygsc3di');
+                assert((15.1).toString(36) === 'f.3llllllllk');
 
                 // Around the long.MaxValue boundary (2^63 = 9223372036854775808 as double).
                 assert((9223372036854775000).toString(16) === '7ffffffffffffc00');
@@ -863,7 +863,19 @@ public partial class EngineTests : IDisposable
     public void ShouldComputeFractionInBase()
     {
         NumberPrototype.ToFractionBase(0.375, 2).Should().Be("011");
-        NumberPrototype.ToFractionBase(0.375, 5).Should().Be("14141414141414141414141414141414141414141414141414");
+        NumberPrototype.ToFractionBase(0.375, 5).Should().Be("14141414141414141414142");
+    }
+
+    [TestCase("(0.1).toString(3)", "0.0022002200220022002200220022002201")]
+    [TestCase("(-0.1).toString(36)", "-0.3lllllllllm")]
+    [TestCase("(0.1 + 0.2).toString(16)", "0.4cccccccccccd")]
+    [TestCase("(1 / 3).toString(3)", "0.1")]
+    [TestCase("(0.9999999999999999).toString(3)", "0.222222222222222222222222222222222")]
+    [TestCase("(1e-60).toString(16)", "0.000000000000000000000000000000000000000000000000019b604aaaca626")]
+    [TestCase("Number.MIN_VALUE.toString(2).lastIndexOf('1')", "1075")]
+    public void ShouldWriteFractionsUsingBasesWithTheDigitsThatIdentifyTheNumber(string source, string expected)
+    {
+        new Engine().Evaluate(source).ToString().Should().Be(expected);
     }
 
     [Test]

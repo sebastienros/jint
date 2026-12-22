@@ -16,6 +16,7 @@ internal sealed class JsDurationFormat : ObjectInstance
         string locale,
         string style,
         in Data.ResolvedNumberingSystem numberingSystem,
+        Data.NumberSymbols symbols,
         CultureInfo cultureInfo,
         string yearsStyle,
         string monthsStyle,
@@ -43,6 +44,7 @@ internal sealed class JsDurationFormat : ObjectInstance
         Locale = locale;
         Style = style;
         _numberingSystem = numberingSystem;
+        _numberSymbols = symbols;
         CultureInfo = cultureInfo;
 
         YearsStyle = yearsStyle;
@@ -93,6 +95,42 @@ internal sealed class JsDurationFormat : ObjectInstance
     internal string NumberingSystem => _numberingSystem.Name;
 
     /// <summary>
+    /// The decimal separator, group separator and minus sign the NumberFormat of
+    /// https://tc39.es/ecma402/#sec-partitiondurationformatpattern would write for this locale and numbering system.
+    /// </summary>
+    private readonly Data.NumberSymbols _numberSymbols;
+
+    /// <summary>
+    /// <paramref name="value"/>'s digits, grouped as the locale groups them, with its group separator.
+    /// </summary>
+    private string Grouped(long value)
+    {
+        var digits = value.ToString(CultureInfo.InvariantCulture);
+        var boundaries = JsNumberFormat.GroupBoundariesOf(digits.Length, CultureInfo.NumberFormat.NumberGroupSizes);
+        if (boundaries.Count == 0)
+        {
+            return digits;
+        }
+
+        var builder = new StringBuilder(digits.Length + boundaries.Count * _numberSymbols.Group.Length);
+        var start = 0;
+        foreach (var boundary in boundaries)
+        {
+            builder.Append(digits, start, boundary - start).Append(_numberSymbols.Group);
+            start = boundary;
+        }
+
+        return builder.Append(digits, start, digits.Length - start).ToString();
+    }
+
+    /// <summary>
+    /// A number <see cref="double.ToString(string, IFormatProvider)"/> wrote with the invariant culture, with the locale's
+    /// decimal separator in place of the full stop.
+    /// </summary>
+    private string WithDecimalSeparator(string invariant)
+        => string.Equals(_numberSymbols.Decimal, ".", StringComparison.Ordinal) ? invariant : invariant.Replace(".", _numberSymbols.Decimal);
+
+    /// <summary>
     /// The .NET CultureInfo for locale-specific formatting.
     /// </summary>
     internal CultureInfo CultureInfo { get; }
@@ -138,9 +176,11 @@ internal sealed class JsDurationFormat : ObjectInstance
     /// mean one thing: every digit a duration writes is that system's.
     /// </para>
     /// <para>
-    /// Jint assembles the string first and transliterates it once, which reaches all four: the CLDR unit
+    /// Jint assembles the string first and transliterates its digits once, which reaches all four: the CLDR unit
     /// names for the ten duration units carry no ASCII digit in any locale, so there is nothing else in the
-    /// string for this to touch. That this agrees with the parts lane, which transliterates by part type, is
+    /// string for this to touch. The separators and the minus sign are written from <see cref="_numberSymbols"/>,
+    /// which are already the numbering system's, so a full stop in a unit name (<c>"Tg."</c>) is never taken for a
+    /// decimal one. That this agrees with the parts lane, which transliterates by part type, is
     /// what https://tc39.es/ecma402/#sec-Intl.DurationFormat.prototype.format steps 4-7 require — format() is
     /// the concatenation of the same partition formatToParts() returns — and it is pinned by
     /// IntlTests.DurationFormatPartsConcatenateToFormat rather than assumed.
@@ -152,7 +192,7 @@ internal sealed class JsDurationFormat : ObjectInstance
 
         var formatted = isDigital ? FormatDigital(duration) : FormatNonDigital(duration);
 
-        return _numberingSystem.RewritesDigits ? _numberingSystem.Transliterate(formatted) : formatted;
+        return _numberingSystem.RewritesDigits ? _numberingSystem.TransliterateDigitsOnly(formatted) : formatted;
     }
 
     private string FormatDigital(DurationRecord duration)
@@ -177,7 +217,7 @@ internal sealed class JsDurationFormat : ObjectInstance
             }
 
             var absValue = System.Math.Abs(value);
-            var prefix = displayNegativeSign ? "-" : "";
+            var prefix = displayNegativeSign ? _numberSymbols.MinusSign : "";
             displayNegativeSign = false;
 
             // Get unit patterns from CLDR provider for proper pluralization
@@ -190,15 +230,15 @@ internal sealed class JsDurationFormat : ObjectInstance
                 var isPlural = absValue != 1;
                 var pattern = isPlural ? unitPatterns.Other : (unitPatterns.One ?? unitPatterns.Other);
 
-                // Format the number with grouping using locale's culture
-                var numberWithGrouping = ((long) absValue).ToString("N0", CultureInfo);
+                // Format the number with the locale's grouping
+                var numberWithGrouping = Grouped((long) absValue);
                 formatted = pattern.Replace("{0}", $"{prefix}{numberWithGrouping}");
             }
             else
             {
                 // Fallback: use simple formatting with grouping
                 var label = GetUnitLabel(absValue, unitName, "short");
-                var numberWithGrouping = ((long) absValue).ToString("N0", CultureInfo);
+                var numberWithGrouping = Grouped((long) absValue);
                 formatted = $"{prefix}{numberWithGrouping} {label}";
             }
 
@@ -231,7 +271,7 @@ internal sealed class JsDurationFormat : ObjectInstance
         // Add negative sign if this is the first displayed element
         if (displayNegativeSign)
         {
-            sb.Append('-');
+            sb.Append(_numberSymbols.MinusSign);
             displayNegativeSign = false;
         }
 
@@ -269,8 +309,8 @@ internal sealed class JsDurationFormat : ObjectInstance
                     // Format fractional part with specified number of digits
                     var formatStr = "F" + digits;
                     var fractionalStr = fractionalPart.ToString(formatStr, CultureInfo.InvariantCulture);
-                    // Remove leading "0" to get just ".xxx"
-                    sb.Append(fractionalStr.AsSpan(1));
+                    // Skip the leading "0." and write the locale's separator before the digits
+                    sb.Append(_numberSymbols.Decimal).Append(fractionalStr.AsSpan(2));
                 }
             }
             else if (fractionalPart > 0)
@@ -278,16 +318,16 @@ internal sealed class JsDurationFormat : ObjectInstance
                 // Format fractional part, trimming trailing zeros
                 // Convert to string with enough precision, then trim
                 var fractionalStr = fractionalPart.ToString("F9", CultureInfo.InvariantCulture);
-                // Remove leading "0" and trailing zeros (e.g., "0.567000000" -> ".567")
-                var startIndex = 1; // Skip the leading "0"
+                // Remove leading "0." and trailing zeros (e.g., "0.567000000" -> "567")
+                var startIndex = 2; // Skip the leading "0."
                 var endIndex = fractionalStr.Length;
                 while (endIndex > startIndex && fractionalStr[endIndex - 1] == '0')
                 {
                     endIndex--;
                 }
-                if (endIndex > startIndex + 1) // More than just "."
+                if (endIndex > startIndex)
                 {
-                    sb.Append(fractionalStr.AsSpan(startIndex, endIndex - startIndex));
+                    sb.Append(_numberSymbols.Decimal).Append(fractionalStr.AsSpan(startIndex, endIndex - startIndex));
                 }
             }
         }
@@ -330,7 +370,7 @@ internal sealed class JsDurationFormat : ObjectInstance
             if (displayNegativeSign)
             {
                 displayNegativeSign = false;
-                var prefix = value == 0 ? "-" : (value < 0 ? "-" : "");
+                var prefix = value <= 0 ? _numberSymbols.MinusSign : "";
                 formatted = FormatUnitWithCldr(absValue, unitName, unitStyle, prefix);
             }
             else
@@ -375,7 +415,7 @@ internal sealed class JsDurationFormat : ObjectInstance
             if (displayNegativeSign)
             {
                 displayNegativeSign = false;
-                var prefix = value == 0 ? "-" : (value < 0 ? "-" : "");
+                var prefix = value <= 0 ? _numberSymbols.MinusSign : "";
                 formatted = FormatUnitWithCldr(absValue, unitName, unitStyle, prefix);
             }
             else
@@ -427,9 +467,11 @@ internal sealed class JsDurationFormat : ObjectInstance
             var sb = new StringBuilder();
 
             // Add negative sign if needed (only if hours wasn't already shown)
+            var signLength = 0;
             if (displayNegativeSign && hoursIsNumeric)
             {
-                sb.Append('-');
+                sb.Append(_numberSymbols.MinusSign);
+                signLength = sb.Length;
                 displayNegativeSign = false;
             }
 
@@ -478,7 +520,8 @@ internal sealed class JsDurationFormat : ObjectInstance
                 // Add negative sign before minutes if this is the first numeric unit
                 if (displayNegativeSign && !showHours)
                 {
-                    sb.Append('-');
+                    sb.Append(_numberSymbols.MinusSign);
+                    signLength = sb.Length;
                     displayNegativeSign = false;
                 }
 
@@ -523,24 +566,24 @@ internal sealed class JsDurationFormat : ObjectInstance
                             {
                                 var formatStr = "F" + digits;
                                 var fractionalStr = totalSubSeconds.ToString(formatStr, CultureInfo.InvariantCulture);
-                                // Remove leading "0" to get just ".xxx"
-                                sb.Append(fractionalStr.AsSpan(1));
+                                // Skip the leading "0." and write the locale's separator before the digits
+                                sb.Append(_numberSymbols.Decimal).Append(fractionalStr.AsSpan(2));
                             }
                         }
                         else if (totalSubSeconds > 0)
                         {
                             // Format fractional part, trimming trailing zeros
                             var fractionalStr = totalSubSeconds.ToString("F9", CultureInfo.InvariantCulture);
-                            // Remove leading "0" and trailing zeros
-                            var startIndex = 1; // Skip the leading "0"
+                            // Remove leading "0." and trailing zeros
+                            var startIndex = 2; // Skip the leading "0."
                             var endIndex = fractionalStr.Length;
                             while (endIndex > startIndex && fractionalStr[endIndex - 1] == '0')
                             {
                                 endIndex--;
                             }
-                            if (endIndex > startIndex + 1) // More than just "."
+                            if (endIndex > startIndex)
                             {
-                                sb.Append(fractionalStr.AsSpan(startIndex, endIndex - startIndex));
+                                sb.Append(_numberSymbols.Decimal).Append(fractionalStr.AsSpan(startIndex, endIndex - startIndex));
                             }
                         }
                         subSecondsConsumed = true;
@@ -548,7 +591,8 @@ internal sealed class JsDurationFormat : ObjectInstance
                 }
             }
 
-            if (sb.Length > 0 && (sb.Length > 1 || sb[0] != '-'))
+            // a minus sign with nothing after it is not a number
+            if (sb.Length > signLength)
             {
                 parts.Add(sb.ToString());
             }
@@ -574,7 +618,7 @@ internal sealed class JsDurationFormat : ObjectInstance
 
                 if (ShouldShowUnit(totalSeconds, SecondsDisplay) || totalSubSeconds > 0)
                 {
-                    var prefix = displayNegativeSign ? "-" : "";
+                    var prefix = displayNegativeSign ? _numberSymbols.MinusSign : "";
                     if (displayNegativeSign)
                     {
                         displayNegativeSign = false;
@@ -590,7 +634,7 @@ internal sealed class JsDurationFormat : ObjectInstance
                         var truncated = System.Math.Truncate(totalSeconds * multiplier) / multiplier;
                         if (digits > 0)
                         {
-                            formatted = truncated.ToString($"F{digits}", CultureInfo.InvariantCulture);
+                            formatted = WithDecimalSeparator(truncated.ToString($"F{digits}", CultureInfo.InvariantCulture));
                         }
                         else
                         {
@@ -600,7 +644,7 @@ internal sealed class JsDurationFormat : ObjectInstance
                     else
                     {
                         // No fractional digits specified - use default formatting with trailing zeros trimmed
-                        formatted = totalSeconds.ToString("0.#########", CultureInfo.InvariantCulture);
+                        formatted = WithDecimalSeparator(totalSeconds.ToString("0.#########", CultureInfo.InvariantCulture));
                     }
 
                     parts.Add($"{prefix}{formatted}");
@@ -649,14 +693,14 @@ internal sealed class JsDurationFormat : ObjectInstance
                     if (fractionalValue > 0)
                     {
                         // Format with up to 9 decimal places, trimming trailing zeros
-                        numStr = totalValue.ToString("0.#########", CultureInfo.InvariantCulture);
+                        numStr = WithDecimalSeparator(totalValue.ToString("0.#########", CultureInfo.InvariantCulture));
                     }
                     else
                     {
                         numStr = ((long) absValue).ToString(CultureInfo.InvariantCulture);
                     }
 
-                    var prefix = displayNegativeSign ? "-" : "";
+                    var prefix = displayNegativeSign ? _numberSymbols.MinusSign : "";
                     if (displayNegativeSign)
                     {
                         displayNegativeSign = false;
@@ -672,14 +716,14 @@ internal sealed class JsDurationFormat : ObjectInstance
                     string numStr;
                     if (fractionalValue > 0)
                     {
-                        numStr = totalValue.ToString("0.#########", CultureInfo.InvariantCulture);
+                        numStr = WithDecimalSeparator(totalValue.ToString("0.#########", CultureInfo.InvariantCulture));
                     }
                     else
                     {
                         numStr = ((long) absValue).ToString(CultureInfo.InvariantCulture);
                     }
 
-                    var prefix = displayNegativeSign ? "-" : "";
+                    var prefix = displayNegativeSign ? _numberSymbols.MinusSign : "";
                     if (displayNegativeSign)
                     {
                         displayNegativeSign = false;
@@ -802,9 +846,10 @@ internal sealed class JsDurationFormat : ObjectInstance
             return value;
         }
 
+        // the separators were written from _numberSymbols, which are already the numbering system's
         return type switch
         {
-            "integer" or "fraction" or "decimal" or "group" => _numberingSystem.Transliterate(value),
+            "integer" or "fraction" => _numberingSystem.TransliterateDigitsOnly(value),
             _ => value
         };
     }
@@ -866,6 +911,22 @@ internal sealed class JsDurationFormat : ObjectInstance
             result.SetIndexValue(index++, part, updateLength: true);
         }
 
+        void AddMinusSignParts(string unit) => AddSignParts(_numberSymbols.MinusSign, unit, AddPart);
+
+        void AddGroupedIntegerParts(long value, string unit)
+        {
+            var digits = value.ToString(CultureInfo.InvariantCulture);
+            var start = 0;
+            foreach (var boundary in JsNumberFormat.GroupBoundariesOf(digits.Length, CultureInfo.NumberFormat.NumberGroupSizes))
+            {
+                AddPart("integer", digits.Substring(start, boundary - start), unit);
+                AddPart("group", _numberSymbols.Group, unit);
+                start = boundary;
+            }
+
+            AddPart("integer", digits.Substring(start), unit);
+        }
+
         // Helper to add date unit parts (for years, months, weeks, days in digital style)
         void AddDateUnitParts(double value, string display, string unitName)
         {
@@ -884,11 +945,11 @@ internal sealed class JsDurationFormat : ObjectInstance
             if (displayNegativeSign)
             {
                 displayNegativeSign = false;
-                AddPart("minusSign", "-", unitName);
+                AddMinusSignParts(unitName);
             }
 
             // Add integer value with grouping
-            AddPart("integer", ((long) value).ToString("N0", CultureInfo), unitName);
+            AddGroupedIntegerParts((long) value, unitName);
 
             // Add space separator
             AddPart("literal", " ", unitName);
@@ -928,7 +989,7 @@ internal sealed class JsDurationFormat : ObjectInstance
         if (displayNegativeSign)
         {
             displayNegativeSign = false;
-            AddPart("minusSign", "-", "hour");
+            AddMinusSignParts("hour");
         }
 
         // Hours
@@ -987,7 +1048,7 @@ internal sealed class JsDurationFormat : ObjectInstance
 
             if (fractionStr is { Length: > 0 })
             {
-                AddPart("decimal", ".", "second");
+                AddPart("decimal", _numberSymbols.Decimal, "second");
                 AddPart("fraction", fractionStr, "second");
             }
         }
@@ -1019,6 +1080,8 @@ internal sealed class JsDurationFormat : ObjectInstance
             result.SetIndexValue(index++, part, updateLength: true);
         }
 
+        void AddMinusSignParts(string unit) => AddSignParts(_numberSymbols.MinusSign, unit, AddPart);
+
         void AddUnitParts(double unitValue, string unitName, string display, string unitStyle)
         {
             if (!ShouldShowUnit(unitValue, display))
@@ -1041,7 +1104,7 @@ internal sealed class JsDurationFormat : ObjectInstance
             if (displayNegativeSign)
             {
                 displayNegativeSign = false;
-                AddPart("minusSign", "-", unitName);
+                AddMinusSignParts(unitName);
             }
 
             // Add integer part
@@ -1093,6 +1156,26 @@ internal sealed class JsDurationFormat : ObjectInstance
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// A sign as ICU's formatted value reports it: its bidi controls as literal parts around it, all carrying the unit
+    /// whose number the sign belongs to.
+    /// </summary>
+    private static void AddSignParts(string sign, string unit, Action<string, string, string?> addPart)
+    {
+        Data.NumberSymbols.SplitBidiControls(sign, out var leading, out var core, out var trailing);
+        if (leading.Length > 0)
+        {
+            addPart("literal", leading, unit);
+        }
+
+        addPart("minusSign", core, unit);
+
+        if (trailing.Length > 0)
+        {
+            addPart("literal", trailing, unit);
+        }
     }
 
     private string GetUnitLabel(double value, string unitName, string style)

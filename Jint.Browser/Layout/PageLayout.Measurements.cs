@@ -132,6 +132,7 @@ internal sealed partial class PageLayout
             context.Verify();
             var retained = _measurements is not null;
             var sizes = context.MeasureSizes(_measurements ?? new(), Diagnostics);
+            sizes.VerifyPendingCouplings();
             _measurements = sizes.Measurements;
             _measurementPlan = plan;
             _unknownMeasurementWrite = false;

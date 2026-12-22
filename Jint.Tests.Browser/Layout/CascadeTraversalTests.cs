@@ -301,6 +301,68 @@ public sealed class CascadeTraversalTests
         diagnostics.Queries[1].Should().NotBeSameAs(diagnostics.Queries[0]);
     }
 
+    /// <summary>
+    /// A var() inherited through ancestors that have no state yet gives each of them a custom state — the rules that
+    /// declare a custom property — and a full state built for one later reuses it. Either way an element publishes one
+    /// state, the first it has, as it does on a page without custom properties.
+    /// </summary>
+    [Test]
+    public void AnElementPublishesItsFirstStateWhenACustomPropertyIsReadThroughIt()
+    {
+        using var fixture = Create(
+            "<style>:root { --fg: red; --gap: 4px } span { color: var(--fg); padding-left: var(--gap) } .mid { --gap: 8px }</style>"
+            + "<main><section class=\"mid\"><div><span id=\"leaf\">text</span></div></section></main>");
+        var document = fixture.Document;
+        var diagnostics = new NativeCssQueryDiagnostics(captureDetails: true);
+        var traversal = CssCascade.Traversal.For(document, diagnostics: diagnostics)!;
+        var leaf = ContentDom.ElementById(document, "leaf")!;
+
+        // The leaf's var() substitutes through div, section, main, body and html, which have no state yet.
+        traversal.Of(leaf).GetPropertyValue("color").Should().Be("red");
+        traversal.Of(leaf).GetPropertyValue("padding-left").Should().Be("8px");
+        var elements = ContentDom.Descendants(document).ToArray();
+        foreach (var element in elements)
+        {
+            traversal.Of(element).GetPropertyValue("color").Should().NotBeEmpty();
+            traversal.Of(element).GetPropertyValue("display").Should().NotBeEmpty();
+        }
+
+        var record = diagnostics.Queries.Single();
+        record.StatePublications.Should().Be(elements.Length);
+        record.Elements!.Values.Should().OnlyContain(detail => detail.StatePublications == 1);
+    }
+
+    /// <summary>
+    /// What a flex item's fingerprint reads (<c>NativeCssQuery.LayoutSourcesOf</c>, <c>CustomSourcesOf</c>) is the same
+    /// whether the item has its own layout and custom states or a full state built first, whose sources it filters by
+    /// what each rule declares rather than matching the rules again.
+    /// </summary>
+    [Test]
+    public void LayoutAndCustomSourcesFromAFullStateAreTheOnesTheirOwnStatesGive()
+    {
+        using var fixture = Create(
+            "<style>.item { width: 40px } .item.wide { width: 80px; --w: 1 } #item { --gap: 4px } .item { color: red } "
+            + ".plain { flex-basis: 10px }</style>"
+            + "<div><span id=\"item\" class=\"item wide plain\" style=\"min-width: 2px; --inline: 3\">x</span></div>");
+        var document = fixture.Document;
+        var item = ContentDom.ElementById(document, "item")!;
+        var own = CssCascade.Traversal.For(document)!;
+        var layout = own.LayoutSourcesOf(item);
+        var custom = own.CustomSourcesOf(item);
+        layout.Should().HaveCount(4, "the width, wide, flex-basis rules and the inline style");
+        custom.Should().HaveCount(3, "the wide and #item rules and the inline style");
+
+        var diagnostics = new NativeCssQueryDiagnostics();
+        var full = CssCascade.Traversal.For(document, diagnostics: diagnostics)!;
+        full.Of(item).GetPropertyValue("color").Should().Be("red");
+        var attempts = diagnostics.Queries.Single().RuleAttempts;
+        full.LayoutSourcesOf(item).Should().Equal(layout);
+        full.CustomSourcesOf(item).Should().Equal(custom);
+        full.LayoutSourcesAre(item, layout).Should().BeTrue();
+        full.CustomSourcesAre(item, custom).Should().BeTrue();
+        diagnostics.Queries.Single().RuleAttempts.Should().Be(attempts, "a full state's sources are filtered, not matched again");
+    }
+
     [TestCase(8)]
     [TestCase(32)]
     public void SelectorsAreMatchedOncePerElementRatherThanOncePerAncestorPerElement(int depth)

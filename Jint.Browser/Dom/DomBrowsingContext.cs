@@ -12,7 +12,6 @@ namespace Jint.Browser.Dom;
 /// </remarks>
 internal sealed class DomBrowsingContext : IDisposable
 {
-    private static readonly ConditionalWeakTable<Document, DomBrowsingContext> Documents = new();
     private static readonly ConditionalWeakTable<Element, DomBrowsingContext> Frames = new();
 
     internal DomBrowsingContext(Document document, DomBrowsingContext? parent = null, Element? frameElement = null)
@@ -35,17 +34,17 @@ internal sealed class DomBrowsingContext : IDisposable
     internal void Activate(Document document)
     {
         ArgumentNullException.ThrowIfNull(document);
-        if (Documents.TryGetValue(document, out var existing) && !ReferenceEquals(existing, this))
+        if (document._browserBrowsingContext is DomBrowsingContext existing && !ReferenceEquals(existing, this))
         {
             throw new ArgumentException("The document is associated with another browsing context.", nameof(document));
         }
-        Documents.GetValue(document, _ => this);
+        document._browserBrowsingContext = this;
         Active = document;
     }
 
     /// <summary>The context whose active document is the supplied document, or null for an inert document.</summary>
     internal static DomBrowsingContext? Of(Document? document)
-        => document is not null && Documents.TryGetValue(document, out var context) && ReferenceEquals(context.Active, document)
+        => document is not null && document._browserBrowsingContext is DomBrowsingContext context && ReferenceEquals(context.Active, document)
             ? context
             : null;
 

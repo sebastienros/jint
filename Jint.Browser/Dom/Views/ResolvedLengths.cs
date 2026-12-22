@@ -9,7 +9,8 @@ namespace Jint.Browser.Dom.Views;
 /// <summary>
 /// Absolutizes the lengths of a computed value without a layout: CSS Values 4 §6 font- and viewport-relative
 /// units and the absolute units become <c>px</c>, and a math function whose arguments are then all of one
-/// type is reduced (§10.13). A percentage stays a percentage: what it resolves against needs a box.
+/// type is reduced (§10.13). A percentage stays a percentage: what it resolves against needs a box, and layout,
+/// which has it, finishes with <see cref="Pixels"/>.
 /// </summary>
 /// <remarks>
 /// The inputs are the element's and root's computed <c>font-size</c>, and the page's viewport. Fonts are not
@@ -25,23 +26,35 @@ internal static class ResolvedLengths
     // Bounds a math expression's nesting, as the textual var() substitution is bounded.
     private const int MaxDepth = 32;
 
+    // The longest length layout uses, Chromium's largest layout unit: one that overflows is that long, not infinite.
+    private const double MaxPixels = 1 << 25;
+
     // The lengths one computed value resolves against, computed only when a unit needs them. A percentage
-    // resolves only where it is relative to a font size (font-size's own, line-height's); otherwise it stays.
-    private sealed class Basis(NativeCssComputedStyle style, Viewport viewport, double? em = null,
-        PercentOf percentOf = PercentOf.None, bool nonNegative = false)
+    // resolves only where it is relative to a font size (font-size's own, line-height's) or once layout knows the
+    // size it is of (Pixels); otherwise it stays.
+    private sealed class Basis(NativeCssComputedStyle? style, Viewport viewport, double? em = null,
+        PercentOf percentOf = PercentOf.None, bool nonNegative = false, double size = 0)
     {
         private double? _em = em;
 
         internal Viewport Viewport { get; } = viewport;
         // CSS Values 4 §10.12: a top-level math result outside the property's allowed range clamps to it.
         internal bool NonNegative { get; } = nonNegative;
-        internal NativeCssComputedStyle Style { get; } = style;
-        internal double Em => _em ??= FontSizeOf(Style, Viewport);
-        internal double Rem => RootFontSizeOf(Style, Viewport);
-        internal double? Percent => percentOf == PercentOf.None ? null : Em;
+        internal double Em => _em ??= FontSizeOf(style!, Viewport);
+        internal double Rem => RootFontSizeOf(style!, Viewport);
+        internal double? Percent => percentOf switch
+        {
+            PercentOf.Em => Em,
+            PercentOf.Size => size,
+            _ => null
+        };
+        // Without a style only px and percentages have a size: the text is Resolve's, which converted every other
+        // unit it could and charged for the length of what is read again here.
+        internal bool PixelsOnly => style is null;
+        internal void Charge(int units) => style?.Work.Charge(units);
     }
 
-    private enum PercentOf { None, Em }
+    private enum PercentOf { None, Em, Size }
 
     /// <summary>
     /// The resolved value of a longhand or of a shorthand recomposed from its longhands; the property's text
@@ -92,7 +105,8 @@ internal static class ResolvedLengths
         name is "row-gap" or "column-gap" or "width" or "height" or "min-width" or "min-height" or "max-width" or
             "max-height" or "block-size" or "inline-size" or "min-block-size" or "min-inline-size" or "max-block-size" or
             "max-inline-size" or "flex-basis" or "flex-grow" or "flex-shrink" or "line-height" or "outline-width" or
-            "column-rule-width" or "column-width" or "perspective" or "tab-size" ||
+            "column-rule-width" or "column-width" or "perspective" or "tab-size" or "grid-template-columns" or
+            "grid-template-rows" ||
         name.StartsWith("padding-", StringComparison.Ordinal) || name.StartsWith("scroll-padding-", StringComparison.Ordinal) ||
         name.StartsWith("border-", StringComparison.Ordinal) && (name.EndsWith("-width", StringComparison.Ordinal) ||
             name.EndsWith("-radius", StringComparison.Ordinal));
@@ -161,6 +175,50 @@ internal static class ResolvedLengths
         return TryPixels(Absolutize(text, basis, rem), out var px) ? Math.Max(0, px) : parent;
     }
 
+    /// <summary>
+    /// The pixels of a length-percentage that <see cref="Resolve"/> answered, with its percentages of
+    /// <paramref name="percentOf"/>: <c>100px</c>, <c>50%</c>, <c>0</c>, or a math function that mixes the two —
+    /// <c>calc(100% - 200px)</c>, <c>min(100%, 40rem)</c> — which stays text until the size its percentage is of is
+    /// known (CSS Values 4 §10.11). A length past what a browser lays out is that long. <see langword="null"/> for a
+    /// keyword, for a length that needs layout, and for a percentage, in math or not, of an indefinite size
+    /// (<see cref="double.NaN"/>).
+    /// </summary>
+    internal static double? Pixels(string? text, double percentOf)
+    {
+        if (text is null) return null;
+        if (TryPixels(text, out var pixels)) return Bounded(pixels);
+        if (double.IsNaN(percentOf)) return null;
+        if (text.EndsWith('%'))
+        {
+            return double.TryParse(text.AsSpan(0, text.Length - 1), NumberStyles.Float, CultureInfo.InvariantCulture, out var percent) &&
+                double.IsFinite(percent) ? Bounded(percent * percentOf / 100) : null;
+        }
+        return text.EndsWith(')') ? MathPixels(text, percentOf) : null;
+    }
+
+    private static double? Bounded(double pixels) => double.IsNaN(pixels) ? null : Math.Clamp(pixels, -MaxPixels, MaxPixels);
+
+    private static double? MathPixels(string text, double percentOf)
+    {
+        var open = text.IndexOf('(', StringComparison.Ordinal);
+        var parser = new Parser(text, open + 1, text.Length - 1,
+            new Basis(null, Viewport.Default, percentOf: PercentOf.Size, size: percentOf), null);
+        return open > 0 && parser.TryFunction(text.Substring(0, open).ToLowerInvariant(), out var value) && value.Kind == Kind.Length
+            ? Bounded(value.Amount)
+            : null;
+    }
+
+    /// <summary>
+    /// <see cref="Pixels"/> for a property that refuses negatives, as every size, padding and gap does: math that comes
+    /// out below zero is zero (CSS Values 4 §10.12), and a negative length or percentage is not a value it has, whatever
+    /// the percentage is of.
+    /// </summary>
+    internal static double? NonNegativePixels(string? text, double percentOf)
+        => text is null || text.StartsWith('-') && text.EndsWith('%') && Pixels(text, 1) < 0 ||
+            Pixels(text, percentOf) is not { } pixels ? null
+            : pixels >= 0 ? pixels
+            : text.EndsWith(')') ? 0 : null;
+
     /// <summary>A signed <c>px</c> length, or a bare zero.</summary>
     internal static bool TryPixels(string text, out double pixels)
     {
@@ -175,7 +233,7 @@ internal static class ResolvedLengths
     private static string Absolutize(string text, Basis basis, double? rem = null, int depth = 0)
     {
         if (depth > MaxDepth || !HasDigit(text)) return text;
-        basis.Style.Work.Charge(text.Length);
+        basis.Charge(text.Length);
         StringBuilder? builder = null;
         var copied = 0;
         var i = 0;
@@ -297,6 +355,11 @@ internal static class ResolvedLengths
     // CSS Values 4 §6.1-§6.2 and §7.1: px per unit, or false when the unit needs a measurement this model lacks.
     private static bool TryFactor(string unit, Basis basis, double? rem, out double factor)
     {
+        if (basis.PixelsOnly)
+        {
+            factor = 1;
+            return unit.Equals("px", StringComparison.OrdinalIgnoreCase);
+        }
         var viewport = basis.Viewport;
         factor = unit.ToLowerInvariant() switch
         {
@@ -388,7 +451,7 @@ internal static class ResolvedLengths
     }
 
     // The index of the parenthesis that closes the one at `open`, or -1.
-    private static int Close(string text, int open)
+    internal static int Close(string text, int open)
     {
         var depth = 0;
         for (var i = open; i < text.Length; i++)
@@ -418,7 +481,7 @@ internal static class ResolvedLengths
         {
             value = default;
             if (++_depth > MaxDepth) return false;
-            basis.Style.Work.Charge(1);
+            basis.Charge(1);
             var ok = function switch
             {
                 "calc" or "-webkit-calc" => TrySum(out value),
