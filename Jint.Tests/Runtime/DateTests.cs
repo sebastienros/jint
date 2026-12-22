@@ -612,6 +612,16 @@ public class DateTests
     }
 
     /// <summary>
+    /// The number after the year is the day when a month name follows it, so it is not a month out of bounds.
+    /// </summary>
+    [TestCase("2020-13-Jan GMT", 1578873600000)]
+    [TestCase("2020-31-Dec 10:00 GMT", 1609408800000)]
+    public void ParseReadsADayBeforeAMonthName(string input, long expected)
+    {
+        _engine.Evaluate($"Date.parse('{input}')").AsNumber().Should().Be(expected);
+    }
+
+    /// <summary>
     /// The round trip year 0 could not make, and its neighbour one millisecond below year 1.
     /// </summary>
     [Test]
