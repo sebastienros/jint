@@ -1492,7 +1492,7 @@ public class IntlTests
 
     /// <summary>
     /// <see href="https://tc39.es/ecma402/#sec-resolveoptions">ResolveOptions</see> step 3 reads the
-    /// <c>localeMatcher</c> option through <c>GetOption</c>, which admits only <c>"lookup"</c> and
+    /// <c>localeMatcher</c> option through <c>GetStringOption</c>, which admits only <c>"lookup"</c> and
     /// <c>"best fit"</c> and raises a <c>RangeError</c> for anything else. <c>Intl.PluralRules</c> left the
     /// read to <c>ResolveLocale</c>, which takes the raw string and never validates it, so a bad value was
     /// accepted in silence — the one assertion in

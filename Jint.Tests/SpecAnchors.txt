@@ -14,8 +14,8 @@
 # The 'verified' date is the only thing bounding anchor rot: a clause renamed upstream keeps
 # resolving here until somebody re-runs that.
 #
-verified: 2026-12-03
-anchors: 1413
+verified: 2026-12-22
+anchors: 1415
 absent: 2
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
@@ -366,6 +366,7 @@ ecma262 sec-get-sharedarraybuffer.prototype.growable
 ecma262 sec-get-sharedarraybuffer.prototype.maxbytelength
 ecma262 sec-getactivescriptormodule
 ecma262 sec-getarraybuffermaxbytelengthoption
+ecma262 sec-getbooleanoption
 ecma262 sec-getdisposemethod
 ecma262 sec-getexportednames
 ecma262 sec-getfunctionrealm
@@ -381,6 +382,7 @@ ecma262 sec-getoptionsobject
 ecma262 sec-getownpropertykeys
 ecma262 sec-getpromiseresolve
 ecma262 sec-getprototypefromconstructor
+ecma262 sec-getstringoption
 ecma262 sec-getsubstitution
 ecma262 sec-getsuperconstructor
 ecma262 sec-gettemplateobject
@@ -1009,7 +1011,6 @@ ecma402 sec-getdurationunitoptions
 ecma402 sec-getlocaleregion
 ecma402 sec-getlocalescript
 ecma402 sec-getnumberformatpattern
-ecma402 sec-getoption
 ecma402 sec-getunsignedroundingmode
 ecma402 sec-hourcyclesoflocale
 ecma402 sec-initializecollator
@@ -1108,8 +1109,9 @@ proposal-array-grouping sec-object.groupby
 proposal-arraybuffer-transfer sec-arraybuffer.prototype.transfer
 proposal-arraybuffer-transfer sec-arraybuffer.prototype.transfertofixedlength
 proposal-async-context async-context-mapping
+proposal-async-context sec-AsyncContextMappingUpdate
 proposal-async-context sec-agents
-proposal-async-context sec-asynccontext-mapping-record-specification-type
+proposal-async-context sec-asynccontext-mapping-specification-type
 proposal-async-context sec-asynccontext-object
 proposal-async-context sec-asynccontext-snapshot
 proposal-async-context sec-asynccontext-snapshot.prototype.run

@@ -79,7 +79,7 @@ internal sealed partial class DisplayNamesConstructor : Constructor
         var style = GetStringOption(optionsObj, "style", in StyleValues, "long");
 
         // Step 13: type (required)
-        // GetOption reads the property once: reading it for the undefined check and again to validate it ran a
+        // GetStringOption reads the property once: reading it for the undefined check and again to validate it ran a
         // getter twice.
         var typeValue = optionsObj.Get("type");
         if (typeValue.IsUndefined())
