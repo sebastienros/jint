@@ -30,17 +30,19 @@ jobs:
     steps:
 
     - name: Checkout source code
-      uses: actions/checkout@v7
+      uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
 
     - name: Setup NET
-      uses: actions/setup-dotnet@v6
+      uses: actions/setup-dotnet@v6.1.0
       with:
         global-json-file: global.json
         # The SDK comes from global.json; .NET 10 is installed beside it because the test projects run on net10.0.
         dotnet-version: 10.0
 
     - name: Cache Test262 generated suite
-      uses: actions/cache@v6
+      uses: actions/cache@v6.1.0
       with:
         path: Jint.Tests.Test262/Generated
         key: test262-generated-${{ hashFiles('Jint.Tests.Test262/Test262Harness.settings.json') }}
@@ -70,7 +72,7 @@ jobs:
     # Kept next to the push: the minted key is short-lived, so it must not be requested
     # before the (slow) test and pack steps.
     - name: NuGet login
-      uses: NuGet/login@v1
+      uses: NuGet/login@v1.2.0
       id: login
       with:
         user: sebastienros
