@@ -1590,6 +1590,7 @@ internal sealed class JintMemberExpression : JintExpression
             || _memberExpression.Optional
             || _objectExpressionCanShortCircuit
             || _objectExpression is JintSuperExpression
+            || _objectReadKeepsRawEnvironmentWalk
             || engine._resolverWatchesValueBase)
         {
             result = JsValue.Undefined;
@@ -1674,7 +1675,8 @@ internal sealed class JintMemberExpression : JintExpression
 
                 if (descriptor is not null && (descriptor._flags & WritablePlainDataMask) == PropertyFlag.Writable)
                 {
-                    var oldVal = descriptor._value!;
+                    // A host-constructed data descriptor may hold null, which every read turns into undefined.
+                    var oldVal = descriptor._value ?? JsValue.Undefined;
                     var versionBefore = baseObject._propertiesVersion;
                     var rval = assignment.RightExpression.GetValue(context);
                     var newVal = assignment.ComputeCompoundValue(context, oldVal, rval);
