@@ -95,6 +95,18 @@ public class WptBrowserTestRunner
     [TestCaseSource(nameof(CustomElementsUpgradingCases))]
     public Task RunsTheCustomElementsUpgradingSuite(string path) => RunCaseAsync(path);
 
+    [TestCaseSource(nameof(ConsoleCases))]
+    public Task RunsTheConsoleSuite(string path) => RunCaseAsync(path);
+
+    [TestCaseSource(nameof(DomXPathCases))]
+    public Task RunsTheDomXPathSuite(string path) => RunCaseAsync(path);
+
+    [TestCaseSource(nameof(DomParsingCases))]
+    public Task RunsTheDomParsingSuite(string path) => RunCaseAsync(path);
+
+    [TestCaseSource(nameof(CssGeometryCases))]
+    public Task RunsTheCssGeometrySuite(string path) => RunCaseAsync(path);
+
     public static IEnumerable<object[]> DomEventsCases() => Cases("dom/events");
 
     public static IEnumerable<object[]> DomNodesCases() => Cases("dom/nodes");
@@ -128,6 +140,14 @@ public class WptBrowserTestRunner
     public static IEnumerable<object[]> CustomElementsReactionsCases() => Cases("custom-elements/reactions");
 
     public static IEnumerable<object[]> CustomElementsUpgradingCases() => Cases("custom-elements/upgrading");
+
+    public static IEnumerable<object[]> ConsoleCases() => Cases("console");
+
+    public static IEnumerable<object[]> DomXPathCases() => Cases("domxpath");
+
+    public static IEnumerable<object[]> DomParsingCases() => Cases("domparsing");
+
+    public static IEnumerable<object[]> CssGeometryCases() => Cases("css/geometry");
 
     private static IEnumerable<object[]> Cases(string suite)
     {

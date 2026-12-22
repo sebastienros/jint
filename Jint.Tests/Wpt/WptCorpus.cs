@@ -101,6 +101,10 @@ internal static class WptCorpus
         "custom-elements/parser",
         "custom-elements/reactions",
         "custom-elements/upgrading",
+        "console",
+        "domxpath",
+        "domparsing",
+        "css/geometry",
     ];
 
     /// <summary>
