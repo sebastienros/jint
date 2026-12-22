@@ -78,7 +78,8 @@ internal static class CssCascade
             var context = DomBrowsingContext.Of(document);
             var displayedContext = DomBrowsingContext.Of(displayedDocument);
             var media = runtime?.Media;
-            var layoutRevision = runtime?.Layout.Version;
+            var layout = runtime?.Layout;
+            var styleRevision = layout?.CaptureStyleRevision() ?? 0;
             var events = runtime is null ? null : BrowserEventRealm.Of(runtime.Engine);
             var focus = events?.FocusedElement;
             var focusIndicated = events?.FocusIndicated ?? false;
@@ -98,7 +99,7 @@ internal static class CssCascade
                 (displayedContext is not null
                     ? ReferenceEquals(runtime.Document, displayedDocument) && ReferenceEquals(displayedContext.Active, displayedDocument)
                     : DomBrowsingContext.Of(runtime.Document) is null) &&
-                runtime.Media == media && runtime.Layout.Version == layoutRevision &&
+                runtime.Media == media && layout!.IsStyleRevisionCurrent(styleRevision) &&
                 InteractionsAreCurrent(input.Query, events!, focus, focusIndicated, press, hover) &&
                 documentState.Url == url && ReferenceEquals(documentState.TargetElement, target);
             Action? readWitness = witnessIsCurrent is null ? null : () =>

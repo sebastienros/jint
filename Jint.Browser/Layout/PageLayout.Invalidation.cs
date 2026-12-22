@@ -40,6 +40,35 @@ internal sealed partial class PageLayout
     /// <summary>An opaque Browser-owned revision; saturation permanently declines reuse.</summary>
     internal ulong Version { get; private set; }
 
+    private ulong _styleRevision;
+    private bool _styleCapturedInScope;
+
+    /// <summary>
+    /// The revision the shared computed-style traversal (<c>CssCascade.Traversal</c>) is witnessed against. Unlike
+    /// <see cref="Version"/> it does not move for an ordinary mutation scope: every generated mutator opens one, so
+    /// <c>document.createElement</c> and its siblings would retire every computed style of the document although they
+    /// leave everything a style can observe as it was. What a style observes is witnessed by the traversal itself, by
+    /// the query's own inputs (native mutation stamp, sheets, inline blocks, resources, control-fact revision) or by
+    /// the page state the traversal captures; this advances only for what no witness can see, namely
+    /// <see cref="Invalidate"/>, <see cref="DisableReuse"/>, an unknown scope (<c>BeginMutation(unknown: true)</c>, which
+    /// may run any native writer) and the close of a scope that a traversal was built inside.
+    /// </summary>
+    internal ulong StyleRevision => _styleRevision;
+
+    /// <summary>
+    /// Reads <see cref="StyleRevision"/> for a traversal that is being built. A traversal built while a scope is open
+    /// may have read what the scope was still writing, so it is retired when that scope closes, as every traversal
+    /// once was.
+    /// </summary>
+    internal ulong CaptureStyleRevision()
+    {
+        if (_mutationDepth != 0) _styleCapturedInScope = true;
+        return _styleRevision;
+    }
+
+    /// <summary>Whether a traversal built at <paramref name="captured"/> is still current; saturation declines it for good.</summary>
+    internal bool IsStyleRevisionCurrent(ulong captured) => captured == _styleRevision && captured != ulong.MaxValue;
+
     /// <summary>
     /// A collection count may be retained only while Browser owns every writer and no mutation or
     /// parser callback is in progress. Collection membership does not depend on the CSS cascade.
@@ -58,7 +87,11 @@ internal sealed partial class PageLayout
     /// </summary>
     internal MutationScope BeginMutation(bool unknown = false)
     {
-        if (unknown) ResetMeasurements("unknown-scope");
+        if (unknown)
+        {
+            ResetMeasurements("unknown-scope");
+            RetireStyles();
+        }
         if (_mutationDepth++ == 0)
         {
             RetireQueries();
@@ -70,6 +103,7 @@ internal sealed partial class PageLayout
     {
         ResetMeasurements();
         RetireQueries();
+        RetireStyles();
         _cachedDocument = null;
         _cachedFocus = null;
         _cachedFocusIndicated = false;
@@ -94,6 +128,11 @@ internal sealed partial class PageLayout
         {
             _cachedMeasurementInteractions = measurement;
         }
+    }
+
+    private void RetireStyles()
+    {
+        if (_styleRevision != ulong.MaxValue) _styleRevision++;
     }
 
     private void RetireQueries()
@@ -351,10 +390,19 @@ internal sealed partial class PageLayout
         public void Dispose()
         {
             if (_layout is not { } owner) return;
-            if (_unknown) owner.ResetMeasurements();
+            if (_unknown)
+            {
+                owner.ResetMeasurements();
+                owner.RetireStyles();
+            }
             if (--owner._mutationDepth == 0)
             {
                 owner.RetireQueries();
+                if (owner._styleCapturedInScope)
+                {
+                    owner._styleCapturedInScope = false;
+                    owner.RetireStyles();
+                }
             }
         }
     }

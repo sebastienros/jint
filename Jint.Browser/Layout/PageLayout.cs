@@ -275,7 +275,7 @@ internal sealed partial class PageLayout
         }
 
         var text = ResolvedLengths.Resolve(name, style.GetNormalizedProperty(name), style, _runtime.Viewport);
-        return FlexRow.Length(text, basis) ?? 0;
+        return ResolvedLengths.NonNegativePixels(text, basis) ?? 0;
     }
 
     private void ScheduleScrollEvent()
