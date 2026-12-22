@@ -17,6 +17,7 @@ public sealed class LengthPercentageMathTests
     [TestCase("max-width: calc(100% - 100px)", 300)]
     [TestCase("width: 10px; min-width: calc(50% + 10px)", 210)]
     [TestCase("width: calc(100% - 100px); padding: 0 calc(1% + 1px)", 310)]
+    [TestCase("width: -0%", 0)]
     public async Task ABlocksWidth(string style, double width)
         => (await BoxesAsync($"<div style='width:400px'><div id=x style='{style}'><i></i></div></div>", "x")).Should().Be($"x:0,{width}");
 
@@ -56,6 +57,7 @@ public sealed class LengthPercentageMathTests
     [TestCase("calc(-50%) 1fr", "a:0,0 b:0,400")]
     [TestCase("calc(10px - 20px) 1fr", "a:0,0 b:0,400")]
     [TestCase("minmax(calc(10px - 20px), 1fr) 1fr", "a:0,200 b:200,200")]
+    [TestCase("-0% 1fr", "a:0,0 b:0,400")]
     [TestCase("var(--negative) 1fr", "a:0,400 b:0,400")]
     public async Task AGridsColumnTracks(string tracks, string expected)
         => (await BoxesAsync($"<div style='display:grid;width:400px;--negative:-5%;grid-template-columns:{tracks}'><div id=a></div><div id=b></div></div>", "a", "b"))

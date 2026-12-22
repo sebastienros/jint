@@ -179,8 +179,9 @@ internal static class ResolvedLengths
     /// The pixels of a length-percentage that <see cref="Resolve"/> answered, with its percentages of
     /// <paramref name="percentOf"/>: <c>100px</c>, <c>50%</c>, <c>0</c>, or a math function that mixes the two —
     /// <c>calc(100% - 200px)</c>, <c>min(100%, 40rem)</c> — which stays text until the size its percentage is of is
-    /// known (CSS Values 4 §10.11). A length past what a browser lays out is that long. <see langword="null"/> for a keyword, for a length that needs layout, and for a
-    /// percentage, in math or not, of an indefinite size (<see cref="double.NaN"/>).
+    /// known (CSS Values 4 §10.11). A length past what a browser lays out is that long. <see langword="null"/> for a
+    /// keyword, for a length that needs layout, and for a percentage, in math or not, of an indefinite size
+    /// (<see cref="double.NaN"/>).
     /// </summary>
     internal static double? Pixels(string? text, double percentOf)
     {
@@ -213,7 +214,8 @@ internal static class ResolvedLengths
     /// the percentage is of.
     /// </summary>
     internal static double? NonNegativePixels(string? text, double percentOf)
-        => text is null || text.StartsWith('-') && text.EndsWith('%') || Pixels(text, percentOf) is not { } pixels ? null
+        => text is null || text.StartsWith('-') && text.EndsWith('%') && Pixels(text, 1) < 0 ||
+            Pixels(text, percentOf) is not { } pixels ? null
             : pixels >= 0 ? pixels
             : text.EndsWith(')') ? 0 : null;
 
