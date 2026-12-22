@@ -536,6 +536,160 @@ public class ScopeTests
     }
 
     [Fact]
+    public void OrdinaryFunctionListsArgumentsItNeverNames()
+    {
+        string script = @"
+            function f(p)
+            {
+                debugger;
+            }
+            let a = 'a', b = 'b';
+            f(a, b);";
+
+        TestHelpers.TestAtBreak(script, info =>
+        {
+            var arguments = AssertOnlyScopeContains(info.CurrentScopeChain, "arguments", DebugScopeType.Local).AsObject();
+            arguments.Get("length").AsInteger().Should().Be(2);
+            arguments.Get("1").AsString().Should().Be("b");
+        });
+    }
+
+    [Fact]
+    public void ArrowHasNoArgumentsOfItsOwnButSeesTheOuterOnes()
+    {
+        string script = @"
+            function outer()
+            {
+                const inner = (p) =>
+                {
+                    debugger;
+                };
+                inner('c');
+            }
+            outer('a', 'b');";
+
+        TestHelpers.TestAtBreak(script, (engine, info) =>
+        {
+            info.CurrentScopeChain.Should().SatisfyRespectively(
+                scope => AssertScope(scope, DebugScopeType.Local, "p"),
+                // the debugger keeps a function's top-level lexical declarations in a scope of their own
+                scope => AssertScope(scope, DebugScopeType.Block, "inner"),
+                scope => AssertScope(scope, DebugScopeType.Closure, "arguments"),
+                scope => AssertScope(scope, DebugScopeType.Global, "outer"));
+
+            engine.Debugger.Evaluate("arguments.length + ':' + arguments[0] + arguments[1]").AsString().Should().Be("2:ab");
+        });
+    }
+
+    [Fact]
+    public void TopLevelArrowHasNoArguments()
+    {
+        string script = @"
+            const inner = () =>
+            {
+                debugger;
+            };
+            inner();";
+
+        TestHelpers.TestAtBreak(script, (engine, info) =>
+        {
+            info.CurrentScopeChain.Should().NotContain(scope => scope.ScopeType == DebugScopeType.Local);
+            engine.Debugger.Evaluate("typeof arguments").AsString().Should().Be("undefined");
+        });
+    }
+
+    /// <summary>
+    /// The outer function's arguments object is pooled and reads the caller's argument array; both are handed
+    /// back when the call ends, so a debugger reading them later must find a snapshot. A function that never
+    /// names <c>arguments</c> and one whose source names it but never reads it both have to.
+    /// </summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("({ arguments: 1 });")]
+    public void ArrowSeesTheOuterArgumentsAfterTheOuterReturned(string outerBody)
+    {
+        string script = @"
+            function noise(x, y, z)
+            {
+                return arguments.length + arguments[0];
+            }
+            function outer()
+            {
+                " + outerBody + @"
+                return (p) =>
+                {
+                    debugger;
+                };
+            }
+            // variables, not literals: a site with literal arguments keeps one array instead of renting it
+            let a = 'a', b = 'b', n = 'n';
+            const inner = outer(a, b);
+            for (let i = 0; i < 20; i++)
+            {
+                noise(n, n, n);
+            }
+            inner('c');";
+
+        TestHelpers.TestAtBreak(script, (engine, info) =>
+        {
+            engine.Debugger.Evaluate("arguments.length + ':' + arguments[0] + arguments[1]").AsString().Should().Be("2:ab");
+
+            var closure = info.CurrentScopeChain.Should().ContainSingle(s => s.ScopeType == DebugScopeType.Closure).Which;
+            var arguments = closure.GetBindingValue("arguments")!.AsObject();
+            arguments.Get("length").AsInteger().Should().Be(2);
+            arguments.Get("0").AsString().Should().Be("a");
+            arguments.Get("1").AsString().Should().Be("b");
+        });
+    }
+
+    [Fact]
+    public void SuspendedGeneratorKeepsItsArgumentsForTheDebugger()
+    {
+        // the generator never names `arguments`, so the array behind the object was not copied for it
+        string script = @"
+            function noise(x, y)
+            {
+                return x + y;
+            }
+            function* g()
+            {
+                debugger;
+            }
+            let a = 'a', b = 'b', n = 'n';
+            const it = g(a, b);
+            noise(n, n);
+            it.next();";
+
+        TestHelpers.TestAtBreak(script, (engine, info) =>
+        {
+            engine.Debugger.Evaluate("arguments.length + ':' + arguments[0] + arguments[1]").AsString().Should().Be("2:ab");
+        });
+    }
+
+    [Fact]
+    public void ResumedAsyncFunctionKeepsItsArgumentsForTheDebugger()
+    {
+        string script = @"
+            function noise(x, y)
+            {
+                return x + y;
+            }
+            async function f()
+            {
+                await 0;
+                debugger;
+            }
+            let a = 'a', b = 'b', n = 'n';
+            f(a, b);
+            noise(n, n);";
+
+        TestHelpers.TestAtBreak(script, (engine, info) =>
+        {
+            engine.Debugger.Evaluate("arguments.length + ':' + arguments[0] + arguments[1]").AsString().Should().Be("2:ab");
+        });
+    }
+
+    [Fact]
     public void InspectsModuleScopedBindings()
     {
         string main = @"const x = 1; debugger;";
