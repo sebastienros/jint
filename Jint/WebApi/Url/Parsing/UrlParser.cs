@@ -80,6 +80,8 @@ internal ref struct UrlParser : IDisposable
     /// only ever begins after an opaque path has ended.
     /// </summary>
     private ValueStringBuilder _tail;
+    private ValueStringBuilder _username;
+    private ValueStringBuilder _password;
 
     private TailTarget _tailTarget;
     private UrlParserState _state;
@@ -118,6 +120,8 @@ internal ref struct UrlParser : IDisposable
         // is gone by the time the state machine runs.
         _buffer = new ValueStringBuilder(64);
         _tail = default;
+        _username = default;
+        _password = default;
         _tailTarget = TailTarget.None;
         _pointer = 0;
         _atSignSeen = false;
@@ -180,11 +184,13 @@ internal ref struct UrlParser : IDisposable
         }
     }
 
-    /// <summary>Returns both pooled buffers.</summary>
+    /// <summary>Returns all pooled buffers.</summary>
     public void Dispose()
     {
         _buffer.Dispose();
         _tail.Dispose();
+        _username.Dispose();
+        _password.Dispose();
     }
 
     private bool Execute()
@@ -534,42 +540,49 @@ internal ref struct UrlParser : IDisposable
     {
         if (c == '@')
         {
-            if (_atSignSeen)
-            {
-                _buffer.Insert(0, "%40");
-            }
-
-            _atSignSeen = true;
-
-            // The spec walks the buffer code point by code point, splitting at the first U+003A (:) that is
-            // not already inside the password. Splitting once and encoding each half is the same thing: the
-            // userinfo percent-encode set contains U+003A, so every later colon still encodes as "%3A".
+            // The spec prepends "%40" to buffer when an earlier '@' was seen and walks buffer code point by
+            // code point, splitting at the first U+003A (:) that is not already inside the password.
+            // Appending "%40" directly to the target builder and percent-encoding into pooled builders avoids
+            // shifting buffer and avoids O(N^2) string concatenation when authority contains many '@' signs.
             var span = _buffer.AsSpan();
             if (!_passwordTokenSeen)
             {
+                if (_atSignSeen)
+                {
+                    _username.Append("%40");
+                }
+
                 var colon = span.IndexOf(':');
                 if (colon >= 0)
                 {
-                    _url.Username += PercentEncoding.Encode(span.Slice(0, colon), PercentEncodeSet.Userinfo);
-                    _url.Password += PercentEncoding.Encode(span.Slice(colon + 1), PercentEncodeSet.Userinfo);
+                    PercentEncoding.Append(ref _username, span.Slice(0, colon), PercentEncodeSet.Userinfo);
+                    PercentEncoding.Append(ref _password, span.Slice(colon + 1), PercentEncodeSet.Userinfo);
                     _passwordTokenSeen = true;
                 }
                 else
                 {
-                    _url.Username += PercentEncoding.Encode(span, PercentEncodeSet.Userinfo);
+                    PercentEncoding.Append(ref _username, span, PercentEncodeSet.Userinfo);
                 }
             }
             else
             {
-                _url.Password += PercentEncoding.Encode(span, PercentEncodeSet.Userinfo);
+                if (_atSignSeen)
+                {
+                    _password.Append("%40");
+                }
+
+                PercentEncoding.Append(ref _password, span, PercentEncodeSet.Userinfo);
             }
 
+            _atSignSeen = true;
             _buffer.Length = 0;
             return StepResult.Continue;
         }
 
         if (c is Eof or '/' or '?' or '#' || (_url.IsSpecial && c == '\\'))
         {
+            FlushUserinfo();
+
             if (_atSignSeen && _buffer.Length == 0)
             {
                 return StepResult.Failure;
@@ -583,6 +596,25 @@ internal ref struct UrlParser : IDisposable
 
         _buffer.Append((char) c);
         return StepResult.Continue;
+    }
+
+    private void FlushUserinfo()
+    {
+        if (_username.Length != 0)
+        {
+            _url.Username = _url.Username.Length == 0
+                ? _username.AsSpan().ToString()
+                : string.Concat(_url.Username, _username.AsSpan());
+            _username.Length = 0;
+        }
+
+        if (_password.Length != 0)
+        {
+            _url.Password = _url.Password.Length == 0
+                ? _password.AsSpan().ToString()
+                : string.Concat(_url.Password, _password.AsSpan());
+            _password.Length = 0;
+        }
     }
 
     /// <summary>https://url.spec.whatwg.org/#host-state and https://url.spec.whatwg.org/#hostname-state</summary>
