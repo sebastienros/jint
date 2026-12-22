@@ -479,6 +479,64 @@ public sealed class PageTests
         (await page.EvaluateAsync<int>("window.length")).Should().Be(1);
     }
 
+    [Test]
+    public async Task LazyAboutBlankDefersEngineUntilNeededAndSupportsDirectNavigateSetContentCloseAndHistory()
+    {
+        await using var browser = new Browser();
+
+        // Closing immediately never materializes an initial about:blank engine.
+        var closedEarly = await browser.NewPageAsync();
+        closedEarly.Url.Should().Be("about:blank");
+        closedEarly.Loop.HasEngine.Should().BeFalse();
+        await closedEarly.CloseAsync();
+        closedEarly.Loop.HasEngine.Should().BeFalse();
+        var afterClose = async () => await closedEarly.EvaluateAsync("1");
+        await afterClose.Should().ThrowAsync<ObjectDisposedException>();
+
+        // Direct NavigateAsync replaces the unmaterialized initial page cleanly.
+        var directNav = await browser.NewPageAsync();
+        directNav.Loop.HasEngine.Should().BeFalse();
+        await directNav.NavigateAsync("data:text/html,<title>Direct</title><p id='p'>ok</p>");
+        directNav.Loop.HasEngine.Should().BeTrue();
+        (await directNav.TitleAsync()).Should().Be("Direct");
+        (await directNav.EvaluateAsync<string>("document.getElementById('p').textContent")).Should().Be("ok");
+
+        // Direct SetContentAsync replaces the unmaterialized initial page cleanly.
+        var directContent = await browser.NewPageAsync();
+        directContent.Loop.HasEngine.Should().BeFalse();
+        await directContent.SetContentAsync("<title>Content</title><div id='d'>hi</div>");
+        (await directContent.TitleAsync()).Should().Be("Content");
+        (await directContent.EvaluateAsync<string>("document.getElementById('d').textContent")).Should().Be("hi");
+
+        // Evaluating on a fresh lazy page materializes about:blank with its initial history entry intact.
+        // Per HTML, the first navigation away from initial about:blank replaces it; a second pushes entry 2.
+        var materialized = await browser.NewPageAsync();
+        materialized.Loop.HasEngine.Should().BeFalse();
+        (await materialized.EvaluateAsync<string>("location.href + '|' + history.length")).Should().Be("about:blank|1");
+        materialized.Loop.HasEngine.Should().BeTrue();
+        await materialized.NavigateAsync("data:text/html,<title>First</title>");
+        (await materialized.EvaluateAsync<int>("history.length")).Should().Be(1);
+        await materialized.NavigateAsync("data:text/html,<title>Second</title>");
+        (await materialized.EvaluateAsync<int>("history.length")).Should().Be(2);
+        await materialized.GoBackAsync(TimeSpan.FromSeconds(10));
+        (await materialized.TitleAsync()).Should().Be("First");
+    }
+
+    [Test]
+    public async Task WaitForNavigationOnLazyPageResolvesOnlyForTheRealNavigation()
+    {
+        await using var browser = new Browser();
+        var page = await browser.NewPageAsync();
+        page.Loop.HasEngine.Should().BeFalse();
+
+        var navigated = page.WaitForNavigationAsync(TimeSpan.FromSeconds(10));
+        await page.NavigateAsync("data:text/html,<title>Arrived</title><p id='target'>loaded</p>");
+
+        await navigated;
+        (await page.TitleAsync()).Should().Be("Arrived");
+        (await page.EvaluateAsync<string>("document.getElementById('target').textContent")).Should().Be("loaded");
+    }
+
     /// <summary>
     /// The id of the thread the page runs its script on, read from inside a dialog handler — which the
     /// specification requires to run synchronously inside the calling script.

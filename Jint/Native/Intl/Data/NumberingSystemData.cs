@@ -32,32 +32,18 @@ internal readonly record struct ResolvedNumberingSystem(string Name, string? Dig
         return new ResolvedNumberingSystem(name, digits, NumberingSystemData.GetDecimalSeparator(name));
     }
 
-    /// <summary>True when <see cref="Transliterate(string)"/> can change anything; false for Latin.</summary>
+    /// <summary>True when <see cref="TransliterateDigitsOnly(string)"/> can change anything; false for Latin.</summary>
     public bool RewritesDigits => Digits is not null;
-
-    /// <summary>True when this system writes a decimal separator of its own, rather than a full stop.</summary>
-    public bool RewritesDecimalSeparator => DecimalSeparator != '.';
-
-    /// <summary>
-    /// Rewrites the ASCII digits and the decimal point of an already-formatted string in this system.
-    /// </summary>
-    public string Transliterate(string input) => NumberingSystemData.TransliterateDigits(input, Digits, '.', DecimalSeparator);
-
-    /// <summary>
-    /// Rewrites the ASCII digits of an already-formatted string, and the one character its writer used as a
-    /// decimal separator — leaving every other separator and every character of pattern text alone.
-    /// </summary>
-    /// <remarks>
-    /// Assuming that character is a full stop is what turns the abbreviation of a locale whose separator is a
-    /// comma — German's <c>"1,2 Mio."</c> — into <c>"1,2 Mio٫"</c>.
-    /// </remarks>
-    public string Transliterate(string input, char sourceDecimalSeparator)
-        => NumberingSystemData.TransliterateDigits(input, Digits, sourceDecimalSeparator, DecimalSeparator);
 
     /// <summary>
     /// Rewrites the ASCII digits of an already-formatted string and nothing else, leaving every separator
     /// and every character of pattern text as the pattern wrote it.
     /// </summary>
+    /// <remarks>
+    /// A number formatter writes its separators from <see cref="NumberSymbols"/>, which are already this system's, so
+    /// nothing is left for a transliteration to rewrite but digits: rewriting a full stop as well is what once turned
+    /// German's <c>"1,2 Mio."</c> into <c>"1,2 Mio٫"</c>.
+    /// </remarks>
     public string TransliterateDigitsOnly(string input) => NumberingSystemData.TransliterateDigits(input, Digits, '.', '.');
 }
 

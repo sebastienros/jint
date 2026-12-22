@@ -1,56 +1,11 @@
-﻿{
-  Diagnostics: [
-    {
-      Location: : (14,27)-(14,40),
-      Message: Method 'UnguardedCast' requests Leaf = true but the generator cannot honor it: 'this' is cast to 'Jint.Native.Object.ObjectInstance', which no FastCallGuard can prove, so the cast's TypeError stays reachable,
-      Severity: Error,
-      Descriptor: {
-        Id: JINT023,
-        Title: [JsFunction] cannot be invoked through the requested fast-call lane,
-        MessageFormat: Method '{0}' requests {1} = true but the generator cannot honor it: {2},
-        Category: Jint.SourceGenerators,
-        DefaultSeverity: Error,
-        IsEnabledByDefault: true
-      }
-    },
-    {
-      Location: : (17,27)-(17,34),
-      Message: Method 'Coerced' requests Leaf = true but the generator cannot honor it: parameter 0 uses a coercion no FastCallGuard can make a no-op,
-      Severity: Error,
-      Descriptor: {
-        Id: JINT023,
-        Title: [JsFunction] cannot be invoked through the requested fast-call lane,
-        MessageFormat: Method '{0}' requests {1} = true but the generator cannot honor it: {2},
-        Category: Jint.SourceGenerators,
-        DefaultSeverity: Error,
-        IsEnabledByDefault: true
-      }
-    },
-    {
-      Location: : (21,27)-(21,41),
-      Message: Method 'NeedsCoercible' requests Leaf = true but the generator cannot honor it: it is [RequireObjectCoercible] with an unguarded 'this', so its TypeError stays reachable,
-      Severity: Error,
-      Descriptor: {
-        Id: JINT023,
-        Title: [JsFunction] cannot be invoked through the requested fast-call lane,
-        MessageFormat: Method '{0}' requests {1} = true but the generator cannot honor it: {2},
-        Category: Jint.SourceGenerators,
-        DefaultSeverity: Error,
-        IsEnabledByDefault: true
-      }
-    },
-    {
-      Location: : (24,27)-(24,37),
-      Message: Method 'Undeclared' requests Leaf = true but the generator cannot honor it: parameter 0 is a plain JsValue, so nothing stops the body coercing it through a user valueOf/toString inside the frameless window — declare the conversion ([ToNumber], [ToInteger], …), or the values the body is leaf-safe for (LeafArg0 = FastCallGuard.…), so the lane can guard it,
-      Severity: Error,
-      Descriptor: {
-        Id: JINT023,
-        Title: [JsFunction] cannot be invoked through the requested fast-call lane,
-        MessageFormat: Method '{0}' requests {1} = true but the generator cannot honor it: {2},
-        Category: Jint.SourceGenerators,
-        DefaultSeverity: Error,
-        IsEnabledByDefault: true
-      }
-    }
-  ]
-}
+﻿(15,28)-(15,41): error JINT023: Method 'UnguardedCast' requests Leaf = true but the generator cannot honor it: 'this' is cast to 'Jint.Native.Object.ObjectInstance', which no FastCallGuard can prove, so the cast's TypeError stays reachable
+    (no syntax tree)
+
+(18,28)-(18,35): error JINT023: Method 'Coerced' requests Leaf = true but the generator cannot honor it: parameter 0 uses a coercion no FastCallGuard can make a no-op
+    (no syntax tree)
+
+(22,28)-(22,42): error JINT023: Method 'NeedsCoercible' requests Leaf = true but the generator cannot honor it: it is [RequireObjectCoercible] with an unguarded 'this', so its TypeError stays reachable
+    (no syntax tree)
+
+(25,28)-(25,38): error JINT023: Method 'Undeclared' requests Leaf = true but the generator cannot honor it: parameter 0 is a plain JsValue, so nothing stops the body coercing it through a user valueOf/toString inside the frameless window — declare the conversion ([ToNumber], [ToInteger], …), or the values the body is leaf-safe for (LeafArg0 = FastCallGuard.…), so the lane can guard it
+    (no syntax tree)

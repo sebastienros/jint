@@ -28,9 +28,15 @@ wait for frames: `Page.ClickAsync` checks the element's box once and dispatches.
 
 `BrowserOptions.ShareParsedScripts`, on by default, parses a classic script of 1 KiB or more once per process
 and reuses the parse in every page of every browser. A test suite loads the same framework bundle into every
-page it opens. The same cache serves `Jint.DevTools`: an automation client's injected script (Playwright sends
-329 KB to every new page through `Runtime.evaluate`) and the helper declarations it calls through
-`Runtime.callFunctionOn`.
+page it opens. The same cache serves `Jint.DevTools`: an automation client's injected script and the helper
+declarations it calls through `Runtime.callFunctionOn`.
+
+Playwright sends its injected script (317 KB in 1.62) through `Runtime.evaluate` to every new document, once
+for the page's own world and once for its utility world, and ends it with options that number the document:
+two navigations send texts one digit apart. The cache treats such a text as a variant of the one it holds. When
+a text of the same length differs only inside one number or plain string literal, it copies the path from the
+root to that literal and shares the rest of the parsed tree instead of parsing again. The result is the tree a
+parse would have built, positions and function source text included.
 
 The cache holds about 30 MB of parsed scripts and evicts the least recently used. A page engine that sets
 parsing limits or a regular-expression timeout parses for itself. Turning the option off parses every script
@@ -62,3 +68,24 @@ Measured on one four-core Linux machine, for a form test of ten actions run in a
 
 The same 50 tests through Playwright and Chromium took about 0.5 s to start and 0.33 s per test, around 17 s.
 `tools/browser-perf` in the repository is the harness these figures came from.
+
+### Garbage collection
+
+The collector is the other runtime cost a page puts on its test process. A Blazor Server page's loop allocates
+render batches, DOM nodes and parsed scripts at about 100 MB/s. Under the default workstation collector, one
+such suite spent about 15% of its wall time with every thread stopped for a collection.
+
+`<ServerGarbageCollection>true</ServerGarbageCollection>` in the test project collects in parallel, so those
+pauses are shorter. The price is more CPU time and a larger heap. Server GC gives each process a heap and a
+collector thread per core, so it suits a test run that has the machine to itself.
+
+Measured on one 16-core Windows machine: a Blazor Server application's 37 Playwright scenarios over CDP, run in
+one test process. Each configuration ran twice, in alternating order:
+
+| Configuration | Suite | Test-process CPU |
+| --- | --- | --- |
+| Defaults | 42.5 s | 51 s |
+| `TieredPGO` off | 39.1 s | 41 s |
+| Server GC | 37.2 s | 56 s |
+
+Chromium ran the same scenarios in 23.4 s.

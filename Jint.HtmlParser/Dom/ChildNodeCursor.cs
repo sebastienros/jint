@@ -1,12 +1,11 @@
-using System.Runtime.CompilerServices;
-
 namespace Jint.HtmlParser;
 
 // DOM §4.2.10: a lazy live child-list cursor, repaired at the native link boundaries.
-// No field on Node, no snapshot of membership, and no retained removed child.
+// No field on Node, no snapshot of membership, and no retained removed child. The cursor lives in the
+// parent's NodeRareData, so a parent nothing ever listed costs nothing and one that was costs no table
+// entry (a ConditionalWeakTable entry is a GC dependent handle, which every collection has to scan).
 internal sealed class ChildNodeCursor
 {
-    private static readonly ConditionalWeakTable<Node, ChildNodeCursor> Cursors = new();
     private static volatile bool _active;
     private Node? _node;
     private uint _index;
@@ -14,7 +13,7 @@ internal sealed class ChildNodeCursor
     internal static ChildNodeCursor Of(Node parent)
     {
         _active = true;
-        return Cursors.GetValue(parent, static _ => new());
+        return parent.ChildCursor;
     }
 
     internal Node? ReadItem(Node parent, uint index, Action<int>? checkpoint, CancellationToken token)
@@ -58,7 +57,7 @@ internal sealed class ChildNodeCursor
 
     internal static void Removing(Node parent, Node node)
     {
-        if (!_active || !Cursors.TryGetValue(parent, out var cursor) || cursor._node is null) return;
+        if (!_active || parent.ExistingChildCursor is not { _node: not null } cursor) return;
         if (cursor.IndexOf(parent, node) is not { } index) { cursor._node = null; return; }
         if (ReferenceEquals(node, cursor._node))
         {
@@ -72,7 +71,7 @@ internal sealed class ChildNodeCursor
 
     internal static void Inserting(Node parent, Node? reference)
     {
-        if (!_active || !Cursors.TryGetValue(parent, out var cursor) || cursor._node is null || reference is null) return;
+        if (!_active || reference is null || parent.ExistingChildCursor is not { _node: not null } cursor) return;
         if (cursor.IndexOf(parent, reference) is not { } index) { cursor._node = null; return; }
         if (index <= cursor._index) cursor._index++;
     }

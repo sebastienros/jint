@@ -1,5 +1,6 @@
 using System.Linq;
 using Jint.Native.Object;
+using Jint.Native.Temporal;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
 
@@ -25,6 +26,11 @@ namespace Jint.Native.Intl;
 internal sealed partial class IntlInstance : ObjectInstance
 {
     private readonly Realm _realm;
+    private string[]? _supportedTimeZones;
+
+    // The default providers' time zones, the same for every engine in the process. Building the list resolves every zone,
+    // a system lookup each that would also churn DefaultTimeZoneProvider.Instance's bounded cache once per engine.
+    private static string[]? _defaultSupportedTimeZones;
 
     [JsSymbol("ToStringTag", Flags = PropertyFlag.Configurable)] private static readonly JsString IntlToStringTag = new("Intl");
 
@@ -149,17 +155,39 @@ internal sealed partial class IntlInstance : ObjectInstance
         return result;
     }
 
+    /// <summary>
+    /// https://tc39.es/ecma402/#sec-availableprimarytimezoneidentifiers: the CLDR provider's zones that the engine's time
+    /// zone provider resolves and names by themselves, its primary identifier for them. So <c>Intl.DateTimeFormat</c> and
+    /// <c>Temporal</c> accept every zone listed (on .NET Framework the default provider resolves a fraction of them), and
+    /// no two listed zones are equal: a provider that follows tzdata's merges names <c>Africa/Accra</c> by
+    /// <c>Africa/Abidjan</c>, so it lists only the latter. Built once per process for the default providers and once per
+    /// realm for a host's.
+    /// </summary>
     private string[] GetSupportedTimeZones()
     {
-        // Use CLDR provider for supported time zones
-        var zones = CldrProvider.GetSupportedTimeZones();
-        var result = new string[zones.Count];
-        var i = 0;
-        foreach (var zone in zones)
+        var timeZoneProvider = _engine.Options.Temporal.TimeZoneProvider;
+        var cldrProvider = CldrProvider;
+        var zones = ReferenceEquals(timeZoneProvider, DefaultTimeZoneProvider.Instance) && ReferenceEquals(cldrProvider, DefaultCldrProvider.Instance)
+            ? _defaultSupportedTimeZones ??= BuildSupportedTimeZones(cldrProvider, timeZoneProvider)
+            : _supportedTimeZones ??= BuildSupportedTimeZones(cldrProvider, timeZoneProvider);
+
+        // A copy: SupportedValuesOf sorts what it is given.
+        return (string[]) zones.Clone();
+    }
+
+    private static string[] BuildSupportedTimeZones(ICldrProvider cldrProvider, ITimeZoneProvider timeZoneProvider)
+    {
+        var zones = new List<string>();
+        foreach (var zone in cldrProvider.GetSupportedTimeZones())
         {
-            result[i++] = zone;
+            if (string.Equals(timeZoneProvider.GetPrimaryTimeZoneIdentifier(zone), zone, StringComparison.Ordinal)
+                && timeZoneProvider.IsValidTimeZone(zone))
+            {
+                zones.Add(zone);
+            }
         }
-        return result;
+
+        return zones.ToArray();
     }
 
     private string[] GetSupportedUnits()

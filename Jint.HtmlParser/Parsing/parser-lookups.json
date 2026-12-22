@@ -309,6 +309,7 @@
       "placeholder-shown": "PredicateKind.PlaceholderShown",
       "open": "PredicateKind.Open",
       "closed": "PredicateKind.Closed",
+      "popover-open": "PredicateKind.PopoverOpen",
       "hover": "PredicateKind.Hover",
       "active": "PredicateKind.Active",
       "focus": "PredicateKind.Focus",

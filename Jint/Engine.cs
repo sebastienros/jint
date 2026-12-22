@@ -50,6 +50,8 @@ public sealed partial class Engine : IDisposable
     internal ParsingConstraints? _parsingConstraintsOverride;
     internal ParserOptions? _parserOptionsOverride;
     private ParserOptions? _defaultModuleParserOptions; // cache default ParserOptions for ModuleBuilder instances
+    internal object? _browserPageRuntime;
+    internal object? _browserDomRealm;
 
     private readonly ExecutionContextStack _executionContexts;
 

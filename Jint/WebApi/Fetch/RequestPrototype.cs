@@ -85,7 +85,7 @@ internal sealed partial class RequestPrototype : Prototype
 
     /// <summary>
     /// https://fetch.spec.whatwg.org/#dom-request-referrer — the empty string for "no referrer",
-    /// <c>about:client</c> for a request that takes <c>Options.WebApi.Fetch.Referrer</c>, and otherwise the
+    /// <c>about:client</c> for a request that takes the environment's referrer, and otherwise the
     /// URL the <c>referrer</c> member named.
     /// </summary>
     [JsAccessor("referrer", Flags = PropertyFlag.Configurable | PropertyFlag.Enumerable)]

@@ -31,6 +31,9 @@ internal sealed partial class ParserDriver
         internal bool Active = true;
         internal bool Posted;
         internal bool Deferred;
+        // The queued drain, built once per watch: posting a fresh closure for every mutation turn allocated a
+        // closure and a delegate each time. It holds the driver weakly, as the subscription's callbacks do.
+        internal Action? DrainTask;
     }
 
     private sealed class ResourceSource
@@ -77,6 +80,10 @@ internal sealed partial class ParserDriver
         });
         var watch = new ResourceWatch(root, document, subscription);
         var weak = new WeakReference<ParserDriver>(this);
+        watch.DrainTask = () =>
+        {
+            if (weak.TryGetTarget(out var driver)) driver.RunQueuedResourceDrain(watch);
+        };
         if (!imageSource)
         {
             subscription.CaptureHtmlMetaInsertions = true;
@@ -204,14 +211,16 @@ internal sealed partial class ParserDriver
     {
         if (watch.Posted) return;
         watch.Posted = true;
-        _runtime.Engine.Tasks.Post(() =>
-        {
-            watch.Posted = false;
-            if (_disposed || !watch.Active) return;
-            if (_nativeParses.ContainsKey(watch.Document)) { watch.Deferred = true; return; }
-            DrainResourceRecords();
-            InstallInlineStyles(watch.Document);
-        });
+        _runtime.Engine.Tasks.Post(watch.DrainTask!);
+    }
+
+    private void RunQueuedResourceDrain(ResourceWatch watch)
+    {
+        watch.Posted = false;
+        if (_disposed || !watch.Active) return;
+        if (_nativeParses.ContainsKey(watch.Document)) { watch.Deferred = true; return; }
+        DrainResourceRecords();
+        InstallInlineStyles(watch.Document);
     }
 
     internal void CompleteNativeMutation(Node node)

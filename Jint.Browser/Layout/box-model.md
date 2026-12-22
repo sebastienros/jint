@@ -47,20 +47,25 @@ fall out of the row rule and every one of them is load-bearing:
   rows and is never hit either: a press passes through a canvas grid drawn over its toolbox to the toolbox.
 
 **An absolutely or fixed positioned box is as wide as CSS 2 §10.3.7 makes it, and covers its own pixel height.**
-Its `width`, else, when its `left` or `right` is `auto`, its shrink-to-fit width: the preferred width of its
-in-flow content without text measurement (an authored width, a flex row's items side by side, the widest
-child, one row for text), bounded by the available width and clamped by `min-width`/`max-width`. A
-CodeMirror gutter is then as wide as its line numbers, not the editor. An `absolute` box with a pixel `height`
-covers it, up to its parent's bottom — Monaco's lines are as tall as the editor, so a press below the last
-line is on them — or less than its row when no box is inside it. It is out of flow, so its rows are its
-content's and nothing else moves: growing its parent would feed back into an editor that sizes its layers
-from its container. Horizontally it is placed in its containing block, the nearest positioned ancestor or
-else the viewport: `left` from that block's left edge, or, with `left: auto`, `right` from its right edge,
-then moved by a transform made of one translation (`translate()`, `translateX()`, `translate3d()`, or a
-`matrix()` that only translates), and its content moves with it. With both insets `auto` it stays where the
-flow puts it. A menu Popper aligns to the end of a toggle at the viewport's edge opens back into the
-viewport, as in a browser. Vertically it keeps its row. A document with a positioned box takes the rectangle
-hit test.
+Its `width`, else, with both `left` and `right` set, what they leave of its containing block, else its
+shrink-to-fit width: the preferred width of its in-flow content without text measurement (an authored width, a
+flex row's items side by side, the widest child, one row for text, each with its padding and border), bounded by
+the containing block's. A `fit-content`, `min-content` or `max-content` width shrinks to fit whatever the insets
+are, as a popover's does. It is clamped by `min-width`/`max-width`, and never less than its own padding and
+border. The containing block is the nearest positioned ancestor's padding box, or the viewport for a `fixed` box
+or without one, so a narrower or padded parent in between has no say, percentages included. A CodeMirror gutter
+is then as wide as its line numbers, not the editor, and an overlay inset from its container's edge leaves what
+is beside it to a press. A canvas or a table with both insets set is stretched too, where a browser gives it its
+natural width. An `absolute` box with a pixel `height` covers it, up to its parent's bottom — Monaco's lines are
+as tall as the editor, so a press below the last line is on them — or less than its row when no box is inside
+it. It is out of flow, so its rows are its content's and nothing else moves: growing its parent would feed back
+into an editor that sizes its layers from its container. Horizontally it is placed in the same block: `left`
+from its left edge, or, with `left: auto`, `right` from its right edge — its border box's edges, since
+`clientLeft` answers zero — then moved by a transform made of one translation (`translate()`, `translateX()`,
+`translate3d()`, or a `matrix()` that only translates), and its content moves with it. With both insets `auto`
+it stays where the flow puts it. A menu Popper aligns to the end of a toggle at the viewport's edge opens back
+into the viewport, as in a browser. Vertically it keeps its row. A document with a positioned box takes the
+rectangle hit test.
 
 **A column flex container with a pixel height shares it with its growing items.** Its own `height` (resolved
 as `getComputedStyle` does, so `calc(100vh - 5rem)` is pixels) is at least that many rows, and the height its
@@ -70,35 +75,108 @@ its content keeps its rows, since an editor that sizes its layers from its conta
 An absolute box with both `top` and `bottom` set and an `auto` height covers its parent's box.
 
 **A block-level or inline-block box takes its own width.** Its `width`, else its containing block's, clamped by
-`min-width` and `max-width` (CSS 2 §10.3.3), resolved as `getComputedStyle` resolves them; its margins are not
-applied, so it stays at its parent's left edge. An inline box keeps its parent's width: `width` does not apply
+`min-width` and `max-width` (CSS 2 §10.3.3), resolved as `getComputedStyle` resolves them, with a percentage of the
+containing block's content width. Math that mixes the two — `calc(100% - 200px)`, `min(100%, 40rem)` — is text in a
+computed value, and `ResolvedLengths.Pixels`, which every length layout reads goes through, finishes it, no longer
+than a browser lays out (2²⁵px). The box's margins are not applied, so it stays at its parent's left edge. An inline box keeps its parent's width: `width` does not apply
 to it, and there is no inline flow to place it in.
 
-**A wrapping flex row whose items fit on one line is that line.** Its items' percentage bases share the
-container, their other bases and gaps the viewport, and an automatic basis is one row; when they fit, the
-container is laid out as a single-line row, and when they do not, its items stack as in a block.
+**A wrapping flex row is collected into lines.** [CSS Flexbox §9.3](https://drafts.csswg.org/css-flexbox/#algo-line-break)
+puts items on a line while their hypothetical widths — each one's basis clamped by its min and max widths — and the
+`column-gap`s between them fit the row's inner width, so three 32px groups in an 84px line are two on the first line
+and one on the second, each at its full width. Each line resolves its lengths on its own, is as tall as its tallest
+item, and starts below the one before (above it under `wrap-reverse`, which also puts each line's cross-start edge at
+its bottom); a stretched item is as tall as its line and `center` or `flex-end` aligns inside it. `row-gap` and
+`align-content` are not modelled: lines touch. **Where the lines break depends on the row's width**, which a change
+outside its subtree — a sibling's basis, an ancestor's sibling hidden — can move without invalidating it, so a
+wrapping row of two or more items is noted when its rows are counted (`SizeMeasurements.NoteWidthDependent`) with its
+couplings (`SizeQuery.WidthCouplings`), every place above it through which content outside its subtree reaches its
+width: each flex row that is the parent of an inclusive ancestor, whose items share its width by their hypothetical
+widths — which follow from an item's own style, and from its items when it is a row itself — each grid that is such
+a parent, which places its children by their own styles, and each absolutely positioned inclusive ancestor, which can
+shrink to fit everything inside it. Everything else above the row holds its width from its own style and its parent's
+or its containing block's width, which only an invalidation of its subtree changes. An invalidation drops the row's count, and the counts up to
+the coupling, only when it reaches a coupling: a change to the container's child list, to the own style of its child on
+the way down, inside that child when the child is a row in a flex row, or anywhere inside an absolutely positioned
+box. Kept rows are indexed by the containers they are coupled through, and an invalidation looks up only the changed
+element and its ancestors, deciding at each container once for all its rows: a change that reaches none touches no
+row. A change that reaches a flex row through one of its items drops nothing yet: the next query checks that item
+once (`SizeQuery.VerifyPendingCouplings`) against what the container's lines were laid out from — first its layout
+state, the matched rules that declare a property layout reads and its inline style, each by block, stamp, and the
+specificity, scope proximity and encapsulation depth it matched with (`NativeCssQuery.LayoutSourcesOf`), together with
+the matched rules that declare a custom property when its layout values substitute a `var()` (`CustomSourcesOf`;
+inherited ones come from the container or above) and whether it has content, which unchanged leave its size where it
+was; else its size, computed again — and drops the counts coupled through the container only if it moved. A class no rule reads on a
+shell's sidebar costs the sidebar's layout state, which its own layout builds anyway. A dropped count is kept with the width its lines followed from — its parent's content width when it sits in a block or
+a column, which needs none of its own styles, else its own, an absolutely positioned row's included — for the next count to take back while that width has not
+moved; an invalidation of its subtree or of an ancestor discards it as it would any count. Every other invalidation
+leaves it alone: a class toggled outside a Bootstrap `.row` in a block container, or inside the sidebar of a flex app
+shell around it, moves none of the page's rows. A document without one notes nothing.
 
-**A grid item is as wide as the column tracks it spans.** The container's `grid-template-columns`, when every
-track is a length or `fr`, gives each track its used width, and an item spans `grid-column`'s tracks and the
-gaps between them from the first column. Items are not placed side by side: each keeps its row.
+**Grid items are placed in the column tracks auto-placement gives them.** A grid container whose
+`grid-template-columns` resolves to used widths (lengths, percentages, math of the two, `fr`, `minmax(<length-percentage>, <flex>)`,
+an integer `repeat()`) places its in-flow items as [CSS Grid 2 §8](https://drafts.csswg.org/css-grid-2/#placement)
+does (`Layout/GridPlacement`): definite lines and spans from `grid-row`, `grid-column`, `grid-area` and the longhands,
+negative lines counted from the end of the explicit grid, then [§8.5](https://drafts.csswg.org/css-grid-2/#auto-placement-algo)'s
+sparse row auto-placement. The cascade keeps those shorthands as authored rather than expanding them, so for each
+line the winning declarations of the longhand and the shorthands covering it are compared in cascade order
+(`NativeCssQuery.CompareWinners`), as the expanded longhands would compete; a winning `initial`, `unset` or `inherit`
+competes too. An item is offset by the tracks and `column-gap`s before its area and is as wide as the tracks it
+spans and the gaps between them, so a main column auto-placed beside a sidebar spanning `1 / -1` is in the second
+track. A grid row shares vertical space as a flex row does: its items start at one y, it is as tall as its tallest
+single-row item, an item spanning rows that are together shorter grows the last of them, and the next row starts
+below. A stretching item (`stretch`, or `normal` on an item without a preferred aspect ratio; with one,
+[css-align-3](https://drafts.csswg.org/css-align-3/#valdef-align-self-normal) makes `normal` behave as `start`) is
+as tall as its area; `center` and `end` move it down inside it. An absolutely positioned child keeps rows of its own
+below the grid's, at the content box's left edge, until its insets move it. Not modelled: named lines and
+`grid-template-areas` (a named position is `auto`), implicit column tracks (a line or span past the explicit grid
+is clamped into it), dense packing (placed as sparse), `order`, `justify-*` (an item fills its area's width), row
+track sizes and `row-gap`, and text directly inside the container, which is no anonymous grid item: only element
+children take cells, so a span after a label's text is in the first column. A grid whose tracks need content to
+size (`auto`, `auto-fill`, line names), or whose `grid-auto-flow` is a column, is laid out as a block: its items
+stack at its full width.
+Placement is style-only and query-owned; the container's row count is retained like any other and dropped with
+any change to it or a child. A document with a grid takes the rectangle hit test, and every question about a
+container's children reads its `display` once (`FlexRow.ArrangementOf`), so a document without one costs what it did.
 
-**Single-line horizontal flex rows partition their containing width.** `Layout/FlexRow` reads the shared native cascade's
-computed display, direction, basis, growth, shrinkage and cross-axis alignment. The synthetic intrinsic
-size is still a row, not measured text; multi-line wrapping, gaps, margins, main-axis justification, ordering and
-positioned offsets remain unmodeled. A row shares vertical space instead of stacking full-width controls, so a trailing
-button no longer owns its parent's centre. DOM rectangles, hit testing, offsets and resize measurements
+**Horizontal flex rows partition their containing width.** `Layout/FlexRow` reads the shared native cascade's
+computed display, direction, wrapping, basis, min and max widths, growth, shrinkage, `column-gap` and cross-axis
+alignment, and resolves each line's lengths as [§9.7](https://drafts.csswg.org/css-flexbox/#resolve-flexible-lengths)
+does, freezing the items that hit a min or max width until none is left. A `column-gap` (`gap`) separates adjacent
+items and is taken from the space before it is shared ([CSS Box Alignment §8](https://drafts.csswg.org/css-align-3/#gaps)).
+A content-sized row — an item with an automatic basis — is as wide as its in-flow items' hypothetical widths side by
+side, its gaps and its own padding and border, so a toolbar group whose buttons have a `min-width` and no `width` is as
+wide as those minima, and its automatic minimum keeps its items' min-content contributions side by side (the largest
+of them when it wraps): a group is never shrunk below its buttons. While a row is sized from its items its width is
+indefinite ([§7.2.3](https://drafts.csswg.org/css-flexbox/#flex-basis-property)): an item whose `flex-basis` is a
+percentage or `content` counts its `width` there, else its content, as Edge's does; its percentage `width` does not
+resolve, and the percentage in its `min-width` or padding is zero, which leaves `calc(50% + 10px)` its 10px
+([CSS Sizing 3 §5.2.1](https://drafts.csswg.org/css-sizing-3/#cyclic-percentage-contribution)),
+and each resolves against the width the row then gets, where a `content` basis is the item's content whatever its
+`width`. An item's `flex-basis`, `width`, `min-width` and `max-width` size its content box under the initial `content-box`, so its
+box adds its horizontal padding and border to them ([CSS Box Sizing 3](https://drafts.csswg.org/css-box-sizing-3/#box-sizing)).
+Only a scroll container — either axis `hidden`, `scroll` or `auto` — loses its automatic minimum; `overflow: clip` keeps
+it. An absolutely positioned child is not a flex item
+([§4.1](https://drafts.csswg.org/css-flexbox/#abspos-items)): it takes no share and no gap, starts at the content
+box's main-start edge until its insets move it, and does not widen a content-sized row. The synthetic intrinsic size
+of anything else is still a row, not measured text, and a leaf's own padding is not added to it; margins, main-axis
+justification and ordering remain unmodeled. A row shares vertical space instead of stacking full-width controls, so
+a trailing button no longer owns its parent's centre. DOM rectangles, hit testing, offsets and resize measurements
 use the same boxes. Documents without these rows keep the existing ordinal hit-test path.
 
 Mouse input uses `PageLayout.ReadPoint` over the same `SizeQuery.Place` rectangles instead of
 constructing every document box. It visits intersecting vertical branches in reverse tree order;
-horizontal bounds never prune a subtree because nonshrinking flex children can overflow.
+horizontal bounds never prune a subtree because nonshrinking flex children can overflow. A branch not yet measured is
+pruned when counting its rows proves it ends above the point, except a box taller than its rows: an absolutely
+positioned one, one sized by its parent, one with an aspect ratio, and a grid item stretched to its area.
 The query clamps scroll by the same document extent and is read before the first listener only.
 Each mouse phase and the native click's initial target guard start a current read, so focus, press,
 CSSOM and handler mutations keep their normal invalidation. Full layout remains the reference for
 DOM/protocol box enumeration. This changes neither the rendered set nor pointer/event dispatch.
 
 The native cascade indexes candidate rules by required subject ID, class or type while retaining rule
-order. Unkeyed rules remain candidates for every element. The native selector matcher still checks
+order, and a rule with none of those by an attribute its subject requires, looked up for every attribute of the
+element whatever its case or namespace. Unkeyed rules remain candidates for every element. The native selector matcher still checks
 attributes, ancestors and pseudo-class state for each candidate; the index is only a filter.
 Native text-valued queries supply inheritance and custom-property resolution with the same work guards.
 
@@ -198,16 +276,19 @@ reads, and unrecognized programs always fall back. A style-only write cannot cha
 that never observes the style attribute, but still invalidates the target subtree's geometry. Native text-control edits invalidate their subtree, with global fallback
 for semantic selectors; moving a focused descendant also invalidates `:focus-within` dependencies.
 Focus, Browser-owned semantic revisions, CSSOM, media, sheet membership/order, URL and
-document changes retain independent global invalidation. Custom engine configuration and arbitrary
+document changes retain independent global invalidation. `:popover-open` has a witness of its own, the native
+`HtmlPopoverState.Revision` every show and hide advances (the removing steps' too): the UA sheet names it in every
+document, so folding it into the control revision would retire every page's boxes on any control-state change.
+Custom engine configuration and arbitrary
 native callbacks remain unretained.
 
 Native text editing brackets the atomic value/caret commit, not the completed `beforeinput`/`input`
 listener dispatch. Reentrant reads during a native write stay fresh; listeners after the commit can
 reuse proven-unaffected measurements. Event order, trust and cancellation are unchanged.
 
-Only child snapshots, rendered flags and exact row counts cross query boundaries. Widths, stretched
-heights, sizes and placement remain query-owned: flex siblings and following-sibling positions are
-recomputed. Every new query has a fresh cascade, verification callback and budget/token; the retained
+Only child snapshots, rendered flags and exact row counts cross query boundaries, a wrapping row's count among them
+until an invalidation reaches one of its couplings, and after one only while the width it followed from is unchanged. Widths, stretched heights, sizes, flex lines and placement remain query-owned: flex
+siblings and following-sibling positions are recomputed. Every new query has a fresh cascade, verification callback and budget/token; the retained
 data contains none of those. This is dependency-aware reuse of the flat model, not incremental CSS or
 pixel layout.
 
