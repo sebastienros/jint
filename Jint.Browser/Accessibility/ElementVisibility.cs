@@ -102,11 +102,20 @@ internal sealed class ElementVisibility
         return false;
     }
 
+    /// <summary>
+    /// Whether <paramref name="element"/> may inherit from an inline <c>style</c>, so the UA-only fast paths
+    /// must leave it to the cascade.
+    /// </summary>
+    /// <remarks>
+    /// A shadow host counts as styled: the cascade inherits through the assigned slot
+    /// (<c>NativeCssQuery.InheritanceParent</c>), whose ancestors are in the shadow tree and on no
+    /// <see cref="Node.ParentNode"/> chain from the slotted element.
+    /// </remarks>
     internal static bool HasAncestorStyleAttribute(Element element)
     {
         for (var node = element.ParentNode; node is not null; node = node.ParentNode ?? (node as ShadowRoot)?.Host)
         {
-            if (node is Element ancestor && HasStyleAttribute(ancestor))
+            if (node is Element ancestor && (ancestor.AttachedShadowRoot is not null || HasStyleAttribute(ancestor)))
             {
                 return true;
             }
@@ -117,8 +126,9 @@ internal sealed class ElementVisibility
 
     /// <summary>
     /// Zero-allocation visibility verdict for a document with only the UA stylesheet
-    /// (<see cref="NativeCssBrowserDefaults"/>) and no inline <c>style</c> on <paramref name="element"/> or
-    /// its ancestors. Mirrors every <c>display: none</c> rule in <see cref="NativeCssBrowserDefaults"/>.
+    /// (<see cref="NativeCssBrowserDefaults"/>), no inline <c>style</c> on <paramref name="element"/> or
+    /// its ancestors, and no shadow host among those ancestors. Mirrors every <c>display: none</c> rule in
+    /// <see cref="NativeCssBrowserDefaults"/>.
     /// </summary>
     internal AxIgnoredReason UserAgentReasonFor(Element element, bool ariaHiddenCounts)
     {
@@ -335,6 +345,8 @@ internal sealed class ElementVisibility
             "input" when element.AttributeCount > 0 && string.Equals(Attribute(element, "type"), "hidden", StringComparison.OrdinalIgnoreCase) => "none",
             "dialog" when (element.AttributeCount == 0 || !element.HasAttribute("open")) && !HtmlPopoverState.IsShowing(element) => "none",
             "button" or "input" or "select" or "textarea" => "inline-block",
+            // HtmlDisplay calls these blocks; the UA sheet declares neither, so the cascade says inline.
+            "option" or "optgroup" => "inline",
             "slot" => "contents",
             "ruby" => "ruby",
             "rt" => "ruby-text",

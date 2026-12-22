@@ -409,11 +409,11 @@ internal static class AccessibilityTree
         /// <param name="element">The element the walk reached.</param>
         /// <param name="inherited">The verdict its parent passed down.</param>
         /// <param name="keepHidden">Whether a subtree-hiding verdict is still entered.</param>
-        /// <param name="parentHasInlineStyle">Whether any ancestor carries a <c>style</c> attribute.</param>
+        /// <param name="parentHasInlineStyle">Whether any ancestor carries a <c>style</c> attribute or is a shadow host.</param>
         /// <param name="reason">The element's own verdict, which its children inherit.</param>
         /// <param name="role">The computed role: the author's, else HTML-AAM's.</param>
         /// <param name="explicitRole">Whether the role came from a <c>role</c> attribute.</param>
-        /// <param name="hasInlineStyle">Whether <paramref name="element"/> or any ancestor carries a <c>style</c> attribute.</param>
+        /// <param name="hasInlineStyle">Whether <paramref name="element"/> or any ancestor carries a <c>style</c> attribute or is a shadow host.</param>
         /// <returns>
         /// <see langword="false"/> for metadata content, a hidden subtree that is not kept, and an element
         /// HTML-AAM maps to no role at all (<c>&lt;br&gt;</c>, <c>&lt;wbr&gt;</c>, <c>&lt;input type=hidden&gt;</c>).
@@ -430,7 +430,9 @@ internal static class AccessibilityTree
                 return false;
             }
 
-            if (!hasInlineStyle && ElementVisibility.HasStyleAttribute(element))
+            // A shadow host counts as styled: its light children inherit through slots in the shadow tree,
+            // which this walk does not visit (ElementVisibility.HasAncestorStyleAttribute).
+            if (!hasInlineStyle && (element.AttachedShadowRoot is not null || ElementVisibility.HasStyleAttribute(element)))
             {
                 hasInlineStyle = true;
             }

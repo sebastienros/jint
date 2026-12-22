@@ -1,4 +1,5 @@
 using System.Text;
+using AwesomeAssertions.Execution;
 using Jint.Browser.Accessibility;
 using Jint.Browser.Dom;
 using Jint.HtmlParser;
@@ -267,6 +268,131 @@ public sealed class AccessibilityScalingTests
         var snap3 = await page.AccessibilitySnapshotAsync();
         snap3.Should().Contain("- button \"HiddenAttr\"");
         (await page.CountAsync("role=button")).Should().Be(5);
+    }
+
+    /// <summary>
+    /// https://drafts.csswg.org/css-scoping-1/#flat-tree — a slotted element inherits through its slot, so a
+    /// <c>visibility: hidden</c> written inside the shadow tree hides it although neither it nor an ancestor in
+    /// its own tree carries a style. The UA-only fast path must not answer for a shadow host's children.
+    /// </summary>
+    [TestCase("<div style=\"visibility:hidden\"><slot></slot></div>")]
+    [TestCase("<slot style=\"visibility:hidden\"></slot>")]
+    public async Task ContentSlottedUnderAHiddenShadowAncestorIsNeitherReportedNorHit(string shadow)
+    {
+        await using var browser = new Jint.Browser.Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<!doctype html><div id='host'><button id='go'>Go</button></div>");
+        await page.EvaluateAsync($"document.getElementById('host').attachShadow({{ mode: 'open' }}).innerHTML = '{shadow}'");
+
+        using var scope = new AssertionScope();
+        (await page.AccessibilitySnapshotAsync()).Should().NotContain("button");
+        (await page.CountAsync("role=button")).Should().Be(0);
+        (await page.CountAsync("#host >> role=button")).Should().Be(0);
+        (await page.EvaluateAsync<string>("""
+            (() => {
+                const box = document.getElementById('go').getBoundingClientRect();
+                return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.id ?? '';
+            })()
+            """)).Should().NotBe("go");
+    }
+
+    /// <summary>
+    /// https://drafts.csswg.org/css-display-4/#transformations — a slotted element whose slot is in a flex
+    /// container is a flex item and is blockified, so two of them name as two words. The style that makes it so
+    /// is inside the shadow tree, where no ancestor walk from the slotted element goes.
+    /// </summary>
+    [Test]
+    public async Task ContentSlottedIntoAFlexShadowWrapperNamesAsSeparateWords()
+    {
+        await using var browser = new Jint.Browser.Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<!doctype html><div id='host' role='button'><span>A</span><span>B</span></div>");
+        await page.EvaluateAsync("""
+            document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML =
+                '<div style="display:flex"><slot></slot></div>';
+            """);
+
+        (await page.AccessibilitySnapshotAsync()).Should().Contain("- button \"A B\"");
+        (await page.CountAsync("role=button[name=\"A B\"s]")).Should().Be(1);
+    }
+
+    /// <summary>
+    /// The UA-only fast path stands in for the cascade, so it must say what the cascade says for every element
+    /// it can be asked about. HTML's suggested rendering (<c>HtmlDisplay</c>) is not the same table: it calls
+    /// <c>option</c> and <c>optgroup</c> blocks, and the UA style sheet declares neither.
+    /// </summary>
+    [Test]
+    public void UserAgentDisplayFastPathAgreesWithTheCascade()
+    {
+        string[] names =
+        [
+            "a", "address", "area", "article", "aside", "base", "basefont", "blockquote", "body", "button",
+            "caption", "center", "col", "colgroup", "datalist", "dd", "details", "dialog", "dir", "div", "dl",
+            "dt", "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6",
+            "head", "header", "hgroup", "hr", "html", "img", "input", "label", "legend", "li", "link", "listing",
+            "main", "menu", "meta", "nav", "noframes", "noscript", "ol", "optgroup", "option", "p", "param",
+            "plaintext", "pre", "rp", "rt", "ruby", "script", "search", "section", "select", "slot", "source",
+            "span", "style", "summary", "table", "tbody", "td", "template", "textarea", "tfoot", "th", "thead",
+            "title", "tr", "track", "ul", "xmp",
+        ];
+        (string Name, string Attribute, string Value)[] variants =
+        [
+            ("dialog", "open", ""),
+            ("div", "hidden", ""),
+            ("div", "hidden", "until-found"),
+            ("div", "hidden", "UNTIL-FOUND"),
+            ("input", "type", "HIDDEN"),
+            ("option", "hidden", ""),
+        ];
+
+        var document = PageFixture.Parse("<!doctype html><body></body>");
+        var body = document.DocumentElement!.LastChild!;
+        var elements = new List<(string Label, Element Element)>();
+        foreach (var name in names)
+        {
+            var element = document.CreateElementNS(Namespaces.Html, name);
+            body.AppendChild(element);
+            elements.Add((name, element));
+        }
+
+        foreach (var (name, attribute, value) in variants)
+        {
+            var element = document.CreateElementNS(Namespaces.Html, name);
+            element.SetAttribute(attribute, value);
+            body.AppendChild(element);
+            elements.Add(($"{name}[{attribute}={value}]", element));
+        }
+
+        var visibility = new ElementVisibility(useComputedStyle: true);
+        var traversal = visibility.CreateTraversal(document)!;
+        traversal.CanUseUserAgentVisibilityFastPath(document).Should().BeTrue();
+
+        using var scope = new AssertionScope();
+        foreach (var (label, element) in elements)
+        {
+            var cascaded = Jint.Browser.Dom.Views.CssCascade.ValueOf(traversal.Of(element), "display");
+            visibility.DisplayOnly(element, traversal).Should().Be(cascaded, label);
+        }
+    }
+
+    /// <summary>
+    /// https://w3c.github.io/accname/#comp_labelledby — a referenced listbox with nothing selected names from
+    /// its content: the options' text, or an <c>optgroup</c>'s <c>label</c>. The cascade leaves both elements
+    /// inline, so those run together, and an author style sheet about something else must not change that.
+    /// </summary>
+    [TestCase("<option>A</option><option>B</option>", "AB")]
+    [TestCase("<optgroup label='one'><option>A</option></optgroup><optgroup label='two'><option>B</option></optgroup>", "onetwo")]
+    public async Task OptionsNamingAnotherElementReadTheSameWithAndWithoutAnAuthorStyleSheet(string options, string expected)
+    {
+        await using var browser = new Jint.Browser.Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync($"<!doctype html><select multiple id='l'>{options}</select><button aria-labelledby='l'></button>");
+
+        using var scope = new AssertionScope();
+        (await page.AccessibilitySnapshotAsync()).Should().Contain($"- button \"{expected}\"", "there is no author style sheet");
+
+        await page.EvaluateAsync("document.head.appendChild(document.createElement('style')).textContent = 'p { color: red }'");
+        (await page.AccessibilitySnapshotAsync()).Should().Contain($"- button \"{expected}\"", "the cascade answers");
     }
 
     private static void CollectByRole(AxNode node, string role, List<AxNode> output)

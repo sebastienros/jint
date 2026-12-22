@@ -1270,28 +1270,30 @@ internal static class WptBrowserExclusions
         new("domxpath/xpathevaluatorbase-creatensresolver.html", "createNSResolver() resultant object should not add support of 'xml' prefix. (XPathEvaluator)", WptDivergence.NeedsTriage),
     ];
 
-    // ---------------------------------------------------------------- domparsing: a frame that runs script
-    private static readonly WptExclusion[] _domParsingAFrameThatRunsScript =
+    // ---------------------------------------------------------------- domparsing: a frame's global has no DOMParser
+    private static readonly WptExclusion[] _domParsingAFrameGlobalHasNoDomParser =
     [
-        // Cross-frame DOMParser URL tests read `frames[0].DOMParser` / `child.DOMParser` across child
-        // browsing contexts; every same-frame `created normally` and `Parent window` assertion passes.
-        new("domparsing/DOMParser-parseFromString-url-base-pushstate.html", "*: created using *", WptDivergence.NeedsIframeScripting),
-        new("domparsing/DOMParser-parseFromString-url-base.html", "*: created using *", WptDivergence.NeedsIframeScripting),
-        new("domparsing/DOMParser-parseFromString-url-moretests.html", "Child window (*)", WptDivergence.NeedsIframeScripting),
-        new("domparsing/DOMParser-parseFromString-url-moretests.html", "Parent window with child method (*)", WptDivergence.NeedsIframeScripting),
-        new("domparsing/DOMParser-parseFromString-url-moretests.html", "Child window with parent method (*)", WptDivergence.NeedsIframeScripting),
-        new("domparsing/DOMParser-parseFromString-url-moretests.html", "DOMParser: Document's url", WptDivergence.NeedsIframeScripting),
-        new("domparsing/DOMParser-parseFromString-url-pushstate.html", "*: created using *", WptDivergence.NeedsIframeScripting),
-        new("domparsing/DOMParser-parseFromString-url.html", "*: created using *", WptDivergence.NeedsIframeScripting),
+        // Cross-frame DOMParser URL tests construct `frames[0].DOMParser` / `child.DOMParser`. The frame runs
+        // its script, but `ViewInstaller` defines `DOMParser` on the page's own global only, so the frame's
+        // has none; every same-frame `created normally` and `Parent window` assertion passes.
+        new("domparsing/DOMParser-parseFromString-url-base-pushstate.html", "*: created using *", WptDivergence.NeedsTriage),
+        new("domparsing/DOMParser-parseFromString-url-base.html", "*: created using *", WptDivergence.NeedsTriage),
+        new("domparsing/DOMParser-parseFromString-url-moretests.html", "Child window (*)", WptDivergence.NeedsTriage),
+        new("domparsing/DOMParser-parseFromString-url-moretests.html", "Parent window with child method (*)", WptDivergence.NeedsTriage),
+        new("domparsing/DOMParser-parseFromString-url-moretests.html", "Child window with parent method (*)", WptDivergence.NeedsTriage),
+        new("domparsing/DOMParser-parseFromString-url-moretests.html", "DOMParser: Document's url", WptDivergence.NeedsTriage),
+        new("domparsing/DOMParser-parseFromString-url-pushstate.html", "*: created using *", WptDivergence.NeedsTriage),
+        new("domparsing/DOMParser-parseFromString-url.html", "*: created using *", WptDivergence.NeedsTriage),
     ];
 
-    // ---------------------------------------------------------------- domparsing: Gecko parsererror namespace
-    private static readonly WptExclusion[] _domParsingGeckoParserErrorNamespace =
+    // ---------------------------------------------------------------- domparsing: parsererror is not the document element
+    private static readonly WptExclusion[] _domParsingParserErrorIsNotTheDocumentElement =
     [
-        // HTML §8.5.1 https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-domparser-parsefromstring
-        // leaves the XML error document's element structure and namespace implementation-defined; these
-        // four rows assert Gecko's `http://www.mozilla.org/newlayout/xml/parsererror.xml` namespace.
-        new("domparsing/DOMParser-parseFromString-xml.html", "Should return an error document for XML wellformedness errors in type *", WptDivergence.AssertsWhatNothingRequires),
+        // HTML https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-domparser-parsefromstring
+        // requires a `parsererror` element in `http://www.mozilla.org/newlayout/xml/parsererror.xml`, appended
+        // to the error document itself, which is what these four rows assert. `JsDomParser.ErrorDocument` has
+        // the namespace but nests the element under `html/body`, so `documentElement` is `html`.
+        new("domparsing/DOMParser-parseFromString-xml.html", "Should return an error document for XML wellformedness errors in type *", WptDivergence.NeedsTriage),
     ];
 
     // ---------------------------------------------------------------- domparsing: DOMParser, XMLSerializer and fragment parsing
@@ -1414,8 +1416,8 @@ internal static class WptBrowserExclusions
         new("console: WebDriver BiDi log subscription", _consoleWebDriverBiDiLogSubscription),
         new("console: the namespace property on the global object", _consoleNamespacePropertyOnTheGlobalObject),
         new("domxpath: HTML case-folding, id() and namespace resolution", _domXPathHtmlCaseFoldingIdAndNamespaceResolution),
-        new("domparsing: a frame that runs script", _domParsingAFrameThatRunsScript),
-        new("domparsing: Gecko parsererror namespace", _domParsingGeckoParserErrorNamespace),
+        new("domparsing: a frame's global has no DOMParser", _domParsingAFrameGlobalHasNoDomParser),
+        new("domparsing: parsererror is not the document element", _domParsingParserErrorIsNotTheDocumentElement),
         new("domparsing: DOMParser, XMLSerializer and fragment parsing", _domParsingDomParserXmlSerializerAndFragmentParsing),
         new("css/geometry: calc() transforms, DOMRectList and structured clone", _cssGeometryCalcTransformsDomRectListAndStructuredClone),
     ];
