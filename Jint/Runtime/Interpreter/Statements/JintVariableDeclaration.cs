@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Jint.Native;
 using Jint.Native.Function;
 using Jint.Runtime.Environments;
@@ -320,7 +319,8 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
                 }
                 else
                 {
-                    if (declaration.CanUseVarSlotLane)
+                    // A single declarator already tried the lane on the way in, and missed.
+                    if (declaration.CanUseVarSlotLane && _singleVarSlotDeclaration is null)
                     {
                         ref readonly var ec = ref engine.ExecutionContext;
                         if (ec.Suspendable is null
@@ -453,7 +453,6 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
     /// Re-checks mutability and initialization live after evaluating the initializer, mirroring
     /// <see cref="JintAssignmentExpression.SimpleAssignmentExpression.TryAssignSlot"/>.
     /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool TryExecuteVarSlot(
         EvaluationContext context,
         Engine engine,
