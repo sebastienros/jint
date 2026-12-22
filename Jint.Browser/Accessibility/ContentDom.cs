@@ -77,7 +77,11 @@ internal static partial class ContentDom
         => NodeTraversal.NextElementSibling(node, CancellationToken.None);
 
     internal static Element? ElementById(Node root, string id)
-        => id.Length == 0 ? null : Descendants(root).FirstOrDefault(element => element.GetAttributeNS(null, "id") == id);
+    {
+        if (id.Length == 0) return null;
+        var work = new Jint.HtmlParser.Css.Selectors.SelectorMatchWork(root, CancellationToken.None);
+        return NativeIdIndex.Find(root, id, ref work);
+    }
 
     internal static Element? First(Node root, string localName)
         => Descendants(root).FirstOrDefault(element => element.LocalName == localName);

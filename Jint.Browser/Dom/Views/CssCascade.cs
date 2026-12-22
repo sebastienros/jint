@@ -192,5 +192,8 @@ internal static class CssCascade
         }
 
         internal bool MayHaveScrollOffset(Element element) => query.MayHaveScrollOffset(element);
+
+        internal bool CanUseUserAgentVisibilityFastPath(Document? document) =>
+            document is not null && query.HasOnlyUserAgentSheet && !CssRuleUsage.IsTrackingDocument(document);
     }
 }

@@ -112,6 +112,7 @@ internal static class WptCensus
         ("Fetch", "fetch/api/"),
         ("XMLHttpRequest", "xhr/"),
         ("Web Locks", "web-locks/"),
+        ("Console", "console/"),
     ];
 
     private static readonly ConcurrentDictionary<string, Counts> _observed = new(StringComparer.Ordinal);

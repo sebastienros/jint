@@ -152,6 +152,10 @@ public sealed class Element : Node
             {
                 owner.RecordCreatedElementKinds(DocumentElementKinds.Base);
             }
+            else if (localName == "label")
+            {
+                owner.RecordCreatedElementKinds(DocumentElementKinds.Label);
+            }
         }
     }
 

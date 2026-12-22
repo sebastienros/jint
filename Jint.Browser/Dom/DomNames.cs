@@ -1,3 +1,4 @@
+using System.Buffers;
 using Jint.HtmlParser;
 using Jint.Native;
 using Jint.Runtime;
@@ -15,6 +16,10 @@ namespace Jint.Browser.Dom;
 /// </remarks>
 internal static class DomNames
 {
+    private static readonly SearchValues<char> s_forbiddenDoctype = SearchValues.Create("\t\n\f\r \0>");
+    private static readonly SearchValues<char> s_forbiddenPrefix = SearchValues.Create("\t\n\f\r \0/>");
+    private static readonly SearchValues<char> s_forbiddenAttribute = SearchValues.Create("\t\n\f\r \0/>=");
+
     /// <summary>https://infra.spec.whatwg.org/#xml-namespace.</summary>
     internal const string XmlNamespace = "http://www.w3.org/XML/1998/namespace";
 
@@ -81,17 +86,7 @@ internal static class DomNames
     /// on; <c>/</c> and <c>=</c> are allowed, because a doctype name is never serialized into a tag.
     /// </summary>
     internal static bool IsValidDoctypeName(string value)
-    {
-        foreach (var c in value)
-        {
-            if (c is '\t' or '\n' or '\f' or '\r' or ' ' or '\0' or '>')
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
+        => !value.AsSpan().ContainsAny(s_forbiddenDoctype);
 
     /// <summary>
     /// https://dom.spec.whatwg.org/#valid-namespace-prefix — at least one code point, and none of ASCII
@@ -105,6 +100,9 @@ internal static class DomNames
     /// attribute name may not carry because serializing it would produce a second attribute.
     /// </summary>
     internal static bool IsValidAttributeLocalName(string value)
+        => IsValidAttributeLocalName(value.AsSpan());
+
+    internal static bool IsValidAttributeLocalName(ReadOnlySpan<char> value)
         => value.Length > 0 && !ContainsAny(value, equals: true);
 
     /// <summary>
@@ -227,18 +225,8 @@ internal static class DomNames
     /// below U+0080: a surrogate pair can only form a code point above U+FFFF, which none of them is, and a
     /// lone surrogate is above U+0080 either way.
     /// </remarks>
-    private static bool ContainsAny(string value, bool equals)
-    {
-        foreach (var c in value)
-        {
-            if (c is '\t' or '\n' or '\f' or '\r' or ' ' or '\0' or '/' or '>' || (equals && c == '='))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    private static bool ContainsAny(ReadOnlySpan<char> value, bool equals)
+        => value.ContainsAny(equals ? s_forbiddenAttribute : s_forbiddenPrefix);
 
     /// <summary>The noun a refusal about <paramref name="context"/> names the name as.</summary>
     private static string NounOf(NameContext context) => context switch

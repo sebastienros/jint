@@ -288,145 +288,183 @@ internal sealed partial class NativeCssQuery
         // A compound followed by a child or descendant combinator matches an ancestor of what the rest of the branch
         // matches, so a change to one of its names restyles the changed element's subtree alone; one followed by a
         // sibling combinator matches a preceding sibling, and the change reaches its following siblings' subtrees.
-        private void IncludeNames(CompiledSelector program, Reach reach, MeasurementAnchor? anchor, CssValueWork work)
+        // Iterative and memoized on (CompiledSelector, Reach, MeasurementAnchor?): deeply nested functional
+        // pseudo-classes (:is(:is(...))) must not overflow the call stack, and CSS Nesting (§4) shares a parent
+        // CompiledSelector reference across multiple `&` occurrences, forming a DAG with exponentially many paths.
+        private void IncludeNames(CompiledSelector rootProgram, Reach rootReach, MeasurementAnchor? rootAnchor, CssValueWork work)
         {
-            work.Charge(1);
-            if (program.ContainsNesting) _unknown = true;
-            foreach (var branch in program.BranchArray)
+            Stack<(CompiledSelector Program, Reach Reach, MeasurementAnchor? Anchor)>? pending = null;
+            HashSet<(CompiledSelector Program, Reach Reach, MeasurementAnchor? Anchor)>? visited = null;
+
+            var program = rootProgram;
+            var reach = rootReach;
+            var anchor = rootAnchor;
+
+            while (true)
             {
                 work.Charge(1);
-                // These positive predicates can never match an element in the native matcher.
-                // Do not turn harmless ::selection/::before rules into global invalidators.
-                var impossible = false;
-                foreach (var compound in branch.CompoundArray)
-                {
-                    foreach (var predicate in compound.PredicateArray)
-                    {
-                        work.Charge(1);
-                        impossible |= predicate.Kind is PredicateKind.PseudoElement
-                            or PredicateKind.WebkitUnknownPseudoElement or PredicateKind.Picker
-                            or PredicateKind.Slotted or PredicateKind.Host;
-                    }
-                }
-                if (impossible) continue;
-                var branchReach = reach;
-                if (branch.LeadingCombinator is not null)
-                {
-                    _relational = true;
-                    branchReach = Reach.Global;
-                }
-
-                var compounds = branch.CompoundArray;
-                for (var c = compounds.Length - 1; c >= 0; c--)
+                if (program.ContainsNesting) _unknown = true;
+                foreach (var branch in program.BranchArray)
                 {
                     work.Charge(1);
-                    var compoundReach = branchReach;
-                    if (c < compounds.Length - 1)
+                    // These positive predicates can never match an element in the native matcher.
+                    // Do not turn harmless ::selection/::before rules into global invalidators.
+                    var impossible = false;
+                    foreach (var compound in branch.CompoundArray)
                     {
-                        var combinator = branch.CombinatorArray[c];
-                        if (combinator is not (Combinator.Child or Combinator.Descendant)) _relational = true;
-                        var own = combinator switch
+                        foreach (var predicate in compound.PredicateArray)
                         {
-                            Combinator.Child or Combinator.Descendant => Reach.Subtree,
-                            Combinator.NextSibling or Combinator.SubsequentSibling => Reach.Siblings,
-                            _ => Reach.Global,
-                        };
-                        if (own > compoundReach) compoundReach = own;
-                    }
-
-                    foreach (var predicate in compounds[c].PredicateArray)
-                    {
-                        work.Charge(1);
-                        if (predicate.IsNestingReference) _unknown = true;
-                        switch (predicate.Kind)
-                        {
-                            case PredicateKind.Id: Name("id", compoundReach, anchor); break;
-                            case PredicateKind.Class: Name("class", compoundReach, anchor); break;
-                            case PredicateKind.Attribute: Name(predicate.Name!, compoundReach, anchor); break;
-                            case PredicateKind.Is:
-                            case PredicateKind.Where:
-                            case PredicateKind.Not:
-                                if (predicate.Arguments is { } nested) IncludeNames(nested, compoundReach, anchor, work);
-                                else _unknown = true;
-                                break;
-                            case PredicateKind.Has:
-                                _relational = true;
-                                if (predicate.Arguments is not { } relative)
-                                {
-                                    _unknown = true;
-                                }
-                                else if (anchor is null && compoundReach != Reach.Global && IsDescendantRelative(relative)
-                                    && SelectorSubjectKeys.AncestorKeyOf(compounds[c]) is { } key)
-                                {
-                                    IncludeNames(relative, Reach.Subtree, new MeasurementAnchor(key, compoundReach == Reach.Siblings), work);
-                                }
-                                else
-                                {
-                                    IncludeNames(relative, Reach.Global, null, work);
-                                }
-
-                                break;
-                            case PredicateKind.Empty:
-                            case PredicateKind.NthChild:
-                            case PredicateKind.NthLastChild:
-                            case PredicateKind.NthOfType:
-                            case PredicateKind.NthLastOfType:
-                            case PredicateKind.FirstChild:
-                            case PredicateKind.LastChild:
-                            case PredicateKind.OnlyChild:
-                            case PredicateKind.FirstOfType:
-                            case PredicateKind.LastOfType:
-                            case PredicateKind.OnlyOfType:
-                                // A position depends on the siblings, which only a child-list change moves; an
-                                // `of S` argument depends on their names too.
-                                _relational = true;
-                                if (predicate.Arguments is { } positional) IncludeNames(positional, Reach.Global, anchor, work);
-                                break;
-                            case PredicateKind.Scope:
-                            case PredicateKind.Root:
-                            case PredicateKind.Focus:
-                            case PredicateKind.FocusVisible:
-                            case PredicateKind.Active:
-                            case PredicateKind.Hover:
-                            case PredicateKind.Target:
-                                break; // Page's independent interaction/URL witnesses invalidate globally.
-                            case PredicateKind.PopoverOpen:
-                                // HtmlPopoverState's revision witnesses every show and hide, the removing steps'
-                                // included (CssInteractionDependencies.Popover), so the UA sheet's :popover-open
-                                // rules add no structural fallback here.
-                                break;
-                            case PredicateKind.AnyLink:
-                            case PredicateKind.Link:
-                            case PredicateKind.Visited:
-                                Name("href", compoundReach, anchor);
-                                break;
-                            case PredicateKind.Lang:
-                            case PredicateKind.FocusWithin:
-                            case PredicateKind.Dir:
-                            case PredicateKind.Checked:
-                            case PredicateKind.Unchecked:
-                            case PredicateKind.Indeterminate:
-                            case PredicateKind.Default:
-                            case PredicateKind.Enabled:
-                            case PredicateKind.Disabled:
-                            case PredicateKind.Required:
-                            case PredicateKind.Optional:
-                            case PredicateKind.Valid:
-                            case PredicateKind.Invalid:
-                            case PredicateKind.InRange:
-                            case PredicateKind.OutOfRange:
-                            case PredicateKind.ReadOnly:
-                            case PredicateKind.ReadWrite:
-                            case PredicateKind.PlaceholderShown:
-                            case PredicateKind.Open:
-                            case PredicateKind.Closed:
-                                _semantic = true;
-                                break;
-                            default:
-                                _unknown = true;
-                                break;
+                            work.Charge(1);
+                            impossible |= predicate.Kind is PredicateKind.PseudoElement
+                                or PredicateKind.WebkitUnknownPseudoElement or PredicateKind.Picker
+                                or PredicateKind.Slotted or PredicateKind.Host;
                         }
                     }
+                    if (impossible) continue;
+                    var branchReach = reach;
+                    if (branch.LeadingCombinator is not null)
+                    {
+                        _relational = true;
+                        branchReach = Reach.Global;
+                    }
+
+                    var compounds = branch.CompoundArray;
+                    for (var c = compounds.Length - 1; c >= 0; c--)
+                    {
+                        work.Charge(1);
+                        var compoundReach = branchReach;
+                        if (c < compounds.Length - 1)
+                        {
+                            var combinator = branch.CombinatorArray[c];
+                            if (combinator is not (Combinator.Child or Combinator.Descendant)) _relational = true;
+                            var own = combinator switch
+                            {
+                                Combinator.Child or Combinator.Descendant => Reach.Subtree,
+                                Combinator.NextSibling or Combinator.SubsequentSibling => Reach.Siblings,
+                                _ => Reach.Global,
+                            };
+                            if (own > compoundReach) compoundReach = own;
+                        }
+
+                        foreach (var predicate in compounds[c].PredicateArray)
+                        {
+                            work.Charge(1);
+                            if (predicate.IsNestingReference) _unknown = true;
+                            switch (predicate.Kind)
+                            {
+                                case PredicateKind.Id: Name("id", compoundReach, anchor); break;
+                                case PredicateKind.Class: Name("class", compoundReach, anchor); break;
+                                case PredicateKind.Attribute: Name(predicate.Name!, compoundReach, anchor); break;
+                                case PredicateKind.Is:
+                                case PredicateKind.Where:
+                                case PredicateKind.Not:
+                                    if (predicate.Arguments is { } nested) Enqueue(nested, compoundReach, anchor);
+                                    else _unknown = true;
+                                    break;
+                                case PredicateKind.Has:
+                                    _relational = true;
+                                    if (predicate.Arguments is not { } relative)
+                                    {
+                                        _unknown = true;
+                                    }
+                                    else if (anchor is null && compoundReach != Reach.Global && IsDescendantRelative(relative)
+                                        && SelectorSubjectKeys.AncestorKeyOf(compounds[c]) is { } key)
+                                    {
+                                        Enqueue(relative, Reach.Subtree, new MeasurementAnchor(key, compoundReach == Reach.Siblings));
+                                    }
+                                    else
+                                    {
+                                        Enqueue(relative, Reach.Global, null);
+                                    }
+
+                                    break;
+                                case PredicateKind.Empty:
+                                case PredicateKind.NthChild:
+                                case PredicateKind.NthLastChild:
+                                case PredicateKind.NthOfType:
+                                case PredicateKind.NthLastOfType:
+                                case PredicateKind.FirstChild:
+                                case PredicateKind.LastChild:
+                                case PredicateKind.OnlyChild:
+                                case PredicateKind.FirstOfType:
+                                case PredicateKind.LastOfType:
+                                case PredicateKind.OnlyOfType:
+                                    // A position depends on the siblings, which only a child-list change moves; an
+                                    // `of S` argument depends on their names too.
+                                    _relational = true;
+                                    if (predicate.Arguments is { } positional) Enqueue(positional, Reach.Global, anchor);
+                                    break;
+                                case PredicateKind.Scope:
+                                case PredicateKind.Root:
+                                case PredicateKind.Focus:
+                                case PredicateKind.FocusVisible:
+                                case PredicateKind.Active:
+                                case PredicateKind.Hover:
+                                case PredicateKind.Target:
+                                    break; // Page's independent interaction/URL witnesses invalidate globally.
+                                case PredicateKind.PopoverOpen:
+                                    // HtmlPopoverState's revision witnesses every show and hide, the removing steps'
+                                    // included (CssInteractionDependencies.Popover), so the UA sheet's :popover-open
+                                    // rules add no structural fallback here.
+                                    break;
+                                case PredicateKind.AnyLink:
+                                case PredicateKind.Link:
+                                case PredicateKind.Visited:
+                                    Name("href", compoundReach, anchor);
+                                    break;
+                                case PredicateKind.Lang:
+                                case PredicateKind.FocusWithin:
+                                case PredicateKind.Dir:
+                                case PredicateKind.Checked:
+                                case PredicateKind.Unchecked:
+                                case PredicateKind.Indeterminate:
+                                case PredicateKind.Default:
+                                case PredicateKind.Enabled:
+                                case PredicateKind.Disabled:
+                                case PredicateKind.Required:
+                                case PredicateKind.Optional:
+                                case PredicateKind.Valid:
+                                case PredicateKind.Invalid:
+                                case PredicateKind.InRange:
+                                case PredicateKind.OutOfRange:
+                                case PredicateKind.ReadOnly:
+                                case PredicateKind.ReadWrite:
+                                case PredicateKind.PlaceholderShown:
+                                case PredicateKind.Open:
+                                case PredicateKind.Closed:
+                                    _semantic = true;
+                                    break;
+                                default:
+                                    _unknown = true;
+                                    break;
+                            }
+                        }
+                    }
+                }
+
+                if (pending is null || !pending.TryPop(out var next))
+                {
+                    break;
+                }
+
+                (program, reach, anchor) = next;
+            }
+
+            void Enqueue(CompiledSelector nextProgram, Reach nextReach, MeasurementAnchor? nextAnchor)
+            {
+                if (visited is null)
+                {
+                    visited = new HashSet<(CompiledSelector, Reach, MeasurementAnchor?)>
+                    {
+                        (rootProgram, rootReach, rootAnchor),
+                    };
+                    pending = new Stack<(CompiledSelector, Reach, MeasurementAnchor?)>();
+                }
+
+                var item = (nextProgram, nextReach, nextAnchor);
+                if (visited.Add(item))
+                {
+                    pending!.Push(item);
                 }
             }
         }
@@ -471,9 +509,10 @@ internal sealed partial class NativeCssQuery
         private static CssInteractionDependencies InteractionsOf(CompiledSelector selector, CssValueWork work)
         {
             var interactions = CssInteractionDependencies.None;
-            var pending = new Stack<CompiledSelector>();
-            pending.Push(selector);
-            while (pending.TryPop(out var program))
+            Stack<CompiledSelector>? pending = null;
+            HashSet<CompiledSelector>? visited = null;
+            var program = selector;
+            while (true)
             {
                 foreach (var branch in program.BranchArray)
                 {
@@ -498,9 +537,26 @@ internal sealed partial class NativeCssQuery
                                 PredicateKind.PopoverOpen => CssInteractionDependencies.Popover,
                                 _ => CssInteractionDependencies.None,
                             };
-                            if (predicate.Arguments is { } nested) pending.Push(nested);
+                            if (predicate.Arguments is { } nested)
+                            {
+                                if (visited is null)
+                                {
+                                    visited = new HashSet<CompiledSelector>(ReferenceEqualityComparer.Instance) { selector };
+                                    pending = new Stack<CompiledSelector>();
+                                }
+
+                                if (visited.Add(nested))
+                                {
+                                    pending!.Push(nested);
+                                }
+                            }
                         }
                     }
+                }
+
+                if (pending is null || !pending.TryPop(out program!))
+                {
+                    break;
                 }
             }
 

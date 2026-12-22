@@ -14,16 +14,17 @@ internal static class HtmlLabelAssociation
         work.Check();
         if (work.Attribute(label, "for") is { } id)
         {
-            if (id.Length == 0) return null;
-            var root = work.Root(label);
-            if (root is Element candidate && work.Equal(work.Attribute(candidate, "id"), id))
-                return IsLabelable(candidate, work) ? candidate : null;
-            foreach (var element in NodeTraversal.DescendantElements(root, work.Check, token))
+            if (id.Length == 0)
             {
-                if (work.Equal(work.Attribute(element, "id"), id))
-                    return IsLabelable(element, work) ? element : null;
+                work.Check();
+                return null;
             }
-            return null;
+
+            var root = work.Root(label);
+            var candidate = FirstElementWithId(root, id, checkpoint, work);
+            var result = candidate is not null && IsLabelable(candidate, work) ? candidate : null;
+            work.Check();
+            return result;
         }
         foreach (var element in NodeTraversal.DescendantElements(label, work.Check, token))
         {
@@ -61,14 +62,14 @@ internal static class HtmlLabelAssociation
         var work = new DomReadWork(checkpoint, token);
         work.Check();
         match = null;
-        if (!IsLabelable(control, work))
+        if (!IsLabelable(control, work) || control.OwnerDocument is { MayHaveLabelElement: false })
         {
             work.Check();
             return 0;
         }
         var root = work.Root(control);
         var id = work.Attribute(control, "id") ?? "";
-        var isFirstWithId = id.Length > 0 && ReferenceEquals(FirstElementWithId(root, id, work), control);
+        var isFirstWithId = id.Length > 0 && IsFirstElementWithId(root, id, control, work);
         var count = 0;
         foreach (var label in InclusiveElements(root, work))
         {
@@ -108,13 +109,28 @@ internal static class HtmlLabelAssociation
             _ => false,
         });
 
-    private static Element? FirstElementWithId(Node root, string id, DomReadWork work)
+    private static bool IsFirstElementWithId(Node root, string id, Element control, DomReadWork work)
     {
         foreach (var element in InclusiveElements(root, work))
         {
-            if (work.Equal(work.Attribute(element, "id"), id)) return element;
+            if (ReferenceEquals(element, control)) return true;
+            if (work.Equal(work.Attribute(element, "id"), id)) return false;
         }
-        return null;
+        return false;
+    }
+
+    private static Element? FirstElementWithId(Node root, string id, Action<int>? checkpoint, DomReadWork work)
+    {
+        if (root is Element candidate && work.Equal(work.Attribute(candidate, "id"), id))
+        {
+            return candidate;
+        }
+
+        var selectorWork = new Jint.HtmlParser.Css.Selectors.SelectorMatchWork(
+            root,
+            work.Token,
+            checkpoint is null ? null : () => { work.Account(256); work.Check(); });
+        return NativeIdIndex.Find(root, id, ref selectorWork);
     }
 
     private static Element? FirstLabelableDescendant(Node root, DomReadWork work)

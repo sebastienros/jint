@@ -69,28 +69,31 @@ internal static class AccessibilitySnapshot
             builder.Append(" \"").Append(Escape(name)).Append('"');
         }
 
-        foreach (var wanted in s_printed)
+        if (node.Properties.Count > 0)
         {
-            foreach (var property in node.Properties)
+            foreach (var wanted in s_printed)
             {
-                if (property.Name != wanted)
+                foreach (var property in node.Properties)
                 {
-                    continue;
-                }
+                    if (property.Name != wanted)
+                    {
+                        continue;
+                    }
 
-                var value = property.Value.ToDisplayString();
-                if (string.Equals(value, "false", StringComparison.Ordinal))
-                {
-                    continue;
-                }
+                    var value = property.Value.ToDisplayString();
+                    if (string.Equals(value, "false", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
 
-                builder.Append(" [").Append(property.ProtocolName);
-                if (!string.Equals(value, "true", StringComparison.Ordinal))
-                {
-                    builder.Append('=').Append(value);
-                }
+                    builder.Append(" [").Append(property.ProtocolName);
+                    if (!string.Equals(value, "true", StringComparison.Ordinal))
+                    {
+                        builder.Append('=').Append(value);
+                    }
 
-                builder.Append(']');
+                    builder.Append(']');
+                }
             }
         }
 
@@ -129,5 +132,6 @@ internal static class AccessibilitySnapshot
         builder.Append('\n');
     }
 
-    private static string Escape(string text) => text.Replace("\"", "\\\"", StringComparison.Ordinal);
+    private static string Escape(string text) =>
+        text.Contains('"', StringComparison.Ordinal) ? text.Replace("\"", "\\\"", StringComparison.Ordinal) : text;
 }

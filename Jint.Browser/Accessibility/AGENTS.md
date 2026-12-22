@@ -61,10 +61,12 @@ role (`html-abbr`, `html-audio`, `keyboard`, `variable` and their kind) the elem
 anything at all), and `Full` is what `Accessibility.getFullAXTree` answers with. A snapshot states each
 string once — text that is already a node's accessible name is not published again as a text node.
 
-**A snapshot owns one visibility cascade**, shared by its tree walk and accessible-name computations.
-The builder and cascade live only for that synchronous query; the next snapshot rebuilds them so same-turn
-CSSOM, class, attribute and media changes remain visible. A stand-alone name computation can still use
-an uncached visibility resolver.
+**A snapshot uses one visibility cascade**, shared by its tree walk and accessible-name computations.
+The builder lives only for that synchronous query, but the cascade is the document's
+`CssCascade.Traversal.Current`, shared with script's style reads and the next snapshot. It is reused only
+while `IsReusable` and the page witness hold, so a same-turn CSSOM, class, attribute or media change retires
+it and the next query builds another. A query carrying diagnostics or a work budget builds its own. A
+stand-alone name computation can still use an uncached visibility resolver.
 
 The four fixture pages under `Jint.Tests.Browser/Accessibility/Golden/` are rendered up to three ways each and the
 output is checked in. **`JINT_BROWSER_GOLDEN=update` rewrites them**, the same discipline `JINT_SPEC_ANCHORS`

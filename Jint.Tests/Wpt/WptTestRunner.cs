@@ -871,6 +871,13 @@ public class WptTestRunner
         ["web-locks/resource-names.https.any.js"] = 8,
         ["web-locks/signal.https.any.js"] = 13,
         ["web-locks/steal.https.any.js"] = 5,
+
+        ["console/console-is-a-namespace.any.js"] = 4,
+        ["console/console-label-conversion.any.js"] = 10,
+        ["console/console-log-large-array.any.js"] = 1,
+        ["console/console-log-symbol.any.js"] = 1,
+        ["console/console-namespace-object-class-string.any.js"] = 4,
+        ["console/console-tests-historical.any.js"] = 3,
     };
 
     /// <summary>
@@ -1367,6 +1374,12 @@ public class WptTestRunner
         new("web-locks/query.https.any.js", "query() reports different ids for held locks from different contexts", WptDivergence.NeedsASecondClient),
         new("web-locks/query.https.any.js", "query() can observe a deadlock", WptDivergence.NeedsASecondClient),
 
+        // ---------------------------------------------------------------- console
+        // WebIDL §3.8 https://webidl.spec.whatwg.org/#es-namespaces specifies { [[Writable]]: true,
+        // [[Enumerable]]: false, [[Configurable]]: true } for a namespace property on the global object;
+        // WebApiRegistration installs `console` with PropertyFlag.ConfigurableEnumerableWritable.
+        new("console/console-is-a-namespace.any.js", "console has the right property descriptors", WptDivergence.NeedsTriage),
+
         // The three defects this corpus filed — an Error's `cause` was not carried, Blob and File were not
         // serializable at all, and %Object.prototype% was refused — were fixed by
         // https://github.com/sebastienros/jint/issues/3212, and their thirty rows left with them. What
@@ -1580,6 +1593,8 @@ public class WptTestRunner
     /// </summary>
     public static IEnumerable<object[]> WebLocksSuiteFiles() => Cases("web-locks");
 
+    public static IEnumerable<object[]> ConsoleSuiteFiles() => Cases("console");
+
     [TestCaseSource(nameof(UrlSuiteFiles))]
     public void RunsTheUrlSuite(string file) => RunSuiteFile(file);
 
@@ -1714,6 +1729,9 @@ public class WptTestRunner
 
     [TestCaseSource(nameof(WebLocksSuiteFiles))]
     public void RunsTheWebLocksSuite(string file) => RunSuiteFile(file);
+
+    [TestCaseSource(nameof(ConsoleSuiteFiles))]
+    public void RunsTheConsoleSuite(string file) => RunSuiteFile(file);
 
     /// <summary>
     /// The inventory check: what is vendored, what is run, and what is deliberately absent must all agree.
