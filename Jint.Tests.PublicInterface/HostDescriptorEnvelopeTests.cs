@@ -93,7 +93,7 @@ public class HostDescriptorEnvelopeTests
             engine.Evaluate("host.body").Should().Be("event-" + i);
             // a computed key, which never reaches that lane and resolves through ObjectInstance.Get
             engine.Evaluate("host['bo' + 'dy']").Should().Be("event-" + i);
-            // the base of a member call, which takes its own lane again
+            // the base of a member call, read by a call site of its own through the same member-read lane
             engine.Evaluate("host.body.toUpperCase()").Should().Be(("event-" + i).ToUpperInvariant());
             // a host-side read, bypassing the interpreter entirely
             host.Get("body").Should().Be("event-" + i);
