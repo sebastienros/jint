@@ -68,6 +68,9 @@
     <PackageVersion Include="System.Reflection.MetadataLoadContext" Version="11.0.1" />
     <PackageVersion Include="System.Text.Json" Version="10.0.16" />
     <PackageVersion Include="Test262Harness" Version="1.5.0" />
+    <!-- Transitive, through Test262Harness, whose 1.5.0 asks for 18.1.0: GHSA-r5w3-c3gf-w53h is fixed in 18.1.2.
+         Remove once Test262Harness itself asks for that or later. -->
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
     <PackageVersion Include="YantraJS.Core" Version="1.2.515" />
     <PackageVersion Include="Zio" Version="0.25.0" />
   </ItemGroup>
