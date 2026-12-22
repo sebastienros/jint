@@ -10212,6 +10212,20 @@ V8 writes. Integer digits are unchanged.
 **What could break:** a recorded string of a fraction in another radix, and code that counts on the length of
 `Math.random().toString(36).slice(2)`, which was 25 characters on average and is now about 11, as in Node.
 
+### 4.291 `Date.parse` answers `NaN` for a date whose month does not exist, instead of swapping month and day
+
+A date in the ECMAScript format with a month outside 01 to 12 fell through to .NET's parser, which read it as year, day,
+month when that made a date:
+
+```js
+new Date("2020-13-01").toISOString(); // 4.x / earlier 5.0: "2020-01-13T00:00:00.000Z"   5.x: throws RangeError, an Invalid Date
+Date.parse("2020-13-01");             // 4.x / earlier 5.0: 1578873600000                 5.x: NaN
+```
+
+[Date.parse](https://tc39.es/ecma262/#sec-date.parse) asks for `NaN` when a format element value is out of bounds.
+
+**What could break:** a script that passes year-day-month strings and relied on the swap for days above 12.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so
