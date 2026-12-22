@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using Jint.Native.Function;
 using Jint.Native.Number;
 using Jint.Native.Object;
 using Jint.Native.String;
@@ -13,6 +14,7 @@ using Jint.Pooling;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
 using Jint.Runtime.Interop;
+using Jint.Runtime.Interpreter;
 using Jint.Runtime.RegExp;
 
 namespace Jint.Native.RegExp;
@@ -309,54 +311,7 @@ internal sealed partial class RegExpPrototype : Prototype
             string result;
             if (functionalReplace)
             {
-                string Evaluator(Match match)
-                {
-                    var actualGroupCount = GetActualRegexGroupCount(rei, match);
-
-                    ObjectInstance? groups = null;
-                    // Pre-initialize groups with unique names in order
-                    for (var i = 1; i < actualGroupCount; i++)
-                    {
-                        var groupName = GetRegexGroupName(rei, i);
-                        if (!string.IsNullOrWhiteSpace(groupName))
-                        {
-                            groups ??= OrdinaryObjectCreate(_engine, null);
-                            if (!groups.HasOwnProperty(groupName))
-                            {
-                                groups.CreateDataPropertyOrThrow(groupName, Undefined);
-                            }
-                        }
-                    }
-
-                    // matched + captures + position + string + optional groups object; the array is freshly
-                    // allocated and exactly JsValue[], so writes can skip the covariant store type check.
-                    var replacerArgs = new JsValue[actualGroupCount + 2 + (groups is not null ? 1 : 0)];
-                    var argIndex = 0;
-                    Arguments.WriteNoTypeCheck(replacerArgs, argIndex++, match.Value);
-
-                    for (var i = 1; i < actualGroupCount; i++)
-                    {
-                        var capture = match.Groups[i];
-                        Arguments.WriteNoTypeCheck(replacerArgs, argIndex++, capture.Success ? capture.Value : Undefined);
-
-                        var groupName = GetRegexGroupName(rei, i);
-                        if (!string.IsNullOrWhiteSpace(groupName) && capture.Success)
-                        {
-                            groups!.CreateDataPropertyOrThrow(groupName, (JsString) capture.Value);
-                        }
-                    }
-
-                    Arguments.WriteNoTypeCheck(replacerArgs, argIndex++, match.Index);
-                    Arguments.WriteNoTypeCheck(replacerArgs, argIndex++, s);
-                    if (groups is not null)
-                    {
-                        Arguments.WriteNoTypeCheck(replacerArgs, argIndex, groups);
-                    }
-
-                    return CallFunctionalReplace(replaceValue, replacerArgs);
-                }
-
-                result = rei.Value.Replace(s, Evaluator, count);
+                result = ReplaceFunctionalDotNet(rei, s, stringArg, replaceValue, global, count);
             }
             else
             {
@@ -500,6 +455,260 @@ internal sealed partial class RegExpPrototype : Prototype
     {
         var result = ((ICallable) replacer).Call(Undefined, replacerArgs);
         return TypeConverter.ToString(result);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static JsString CreateSubstringJsString(string s, int index, int length)
+    {
+        if (length == 0)
+        {
+            return JsString.Empty;
+        }
+
+        if (length == 1)
+        {
+            return JsString.Create(s[index]);
+        }
+
+        return JsString.Create(s.Substring(index, length));
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static string ResultToString(JsValue value)
+    {
+        return value.IsString() ? value.AsStringNoTypeCheck().ToString() : TypeConverter.ToString(value);
+    }
+
+    /// <summary>
+    /// Functional replacement fast lane for the .NET Regex engine: hoists invariant group metadata and
+    /// the wrapped input string out of the per-match callback, dispatches fixed-slot script callbacks
+    /// through <see cref="ScriptFunction.CallFromRegisters"/> (avoiding per-match <see cref="JsValue"/>[]
+    /// allocations and skipping unread <c>index</c>/<c>input</c> boxing), and on .NET 8+ scans zero-group
+    /// patterns via allocation-free <c>Regex.EnumerateMatches</c>.
+    /// </summary>
+    private string ReplaceFunctionalDotNet(JsRegExp rei, string s, JsValue stringArg, JsValue replaceValue, bool global, int count)
+    {
+        var sJs = stringArg as JsString ?? JsString.Create(s);
+        var groupCount = GetRegexGroupCount(rei);
+
+        var scriptFunc = replaceValue as ScriptFunction;
+        JintFunctionDefinition.State? regState = null;
+        if (scriptFunc is not null && !_engine._isDebugMode && !scriptFunc._isClassConstructor)
+        {
+            var candidate = scriptFunc.TryInitializeDefinition();
+            if (candidate is not null && (candidate.SupportsRegisterCall || candidate.SupportsLeafCall))
+            {
+                regState = candidate;
+            }
+        }
+
+#if NET8_0_OR_GREATER
+        // Zero-capture-group patterns (e.g. /\b\w+\b/g) only need each match's (Index, Length).
+        // Regex.EnumerateMatches avoids per-match Match/GroupCollection/MatchEvaluator allocations.
+        if (groupCount == 1 && !rei.Value.RightToLeft)
+        {
+            using var sb = new ValueStringBuilder(stackalloc char[256]);
+            var lastPos = 0;
+            var matchCount = 0;
+
+            if (regState is not null)
+            {
+                var sf = scriptFunc!;
+                if (regState.SupportsLeafCall)
+                {
+                    foreach (var m in rei.Value.EnumerateMatches(s))
+                    {
+                        if (matchCount > 0 && matchCount % ConstraintCheckInterval == 0)
+                        {
+                            _engine.Constraints.Check();
+                        }
+
+                        var replacement = ResultToString(sf.Call(Undefined, Arguments.Empty));
+                        var prefixLen = m.Index - lastPos;
+                        JsString.ThrowIfLengthExceeded(_realm, (long) sb.Length + prefixLen + replacement.Length);
+                        sb.Append(s.AsSpan(lastPos, prefixLen));
+                        sb.Append(replacement);
+                        lastPos = m.Index + m.Length;
+                        matchCount++;
+                        if (!global)
+                        {
+                            break;
+                        }
+                    }
+                }
+                else
+                {
+                    var paramCount = regState.ParameterSlotCount;
+                    foreach (var m in rei.Value.EnumerateMatches(s))
+                    {
+                        if (matchCount > 0 && matchCount % ConstraintCheckInterval == 0)
+                        {
+                            _engine.Constraints.Check();
+                        }
+
+                        var arg0 = paramCount >= 1 ? CreateSubstringJsString(s, m.Index, m.Length) : Undefined;
+                        var arg1 = paramCount >= 2 ? JsNumber.Create(m.Index) : Undefined;
+                        var arg2 = paramCount >= 3 ? sJs : Undefined;
+                        var res = sf.CallFromRegisters(Undefined, arg0, arg1, arg2, Undefined, 3, regState, ownsFrame: false);
+                        var replacement = ResultToString(res);
+                        var prefixLen = m.Index - lastPos;
+                        JsString.ThrowIfLengthExceeded(_realm, (long) sb.Length + prefixLen + replacement.Length);
+                        sb.Append(s.AsSpan(lastPos, prefixLen));
+                        sb.Append(replacement);
+                        lastPos = m.Index + m.Length;
+                        matchCount++;
+                        if (!global)
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
+            else
+            {
+                var callable = (ICallable) replaceValue;
+                foreach (var m in rei.Value.EnumerateMatches(s))
+                {
+                    if (matchCount > 0 && matchCount % ConstraintCheckInterval == 0)
+                    {
+                        _engine.Constraints.Check();
+                    }
+
+                    var replacerArgs = new JsValue[3];
+                    Arguments.WriteNoTypeCheck(replacerArgs, 0, CreateSubstringJsString(s, m.Index, m.Length));
+                    Arguments.WriteNoTypeCheck(replacerArgs, 1, m.Index);
+                    Arguments.WriteNoTypeCheck(replacerArgs, 2, sJs);
+                    var replacement = ResultToString(callable.Call(Undefined, replacerArgs));
+                    var prefixLen = m.Index - lastPos;
+                    JsString.ThrowIfLengthExceeded(_realm, (long) sb.Length + prefixLen + replacement.Length);
+                    sb.Append(s.AsSpan(lastPos, prefixLen));
+                    sb.Append(replacement);
+                    lastPos = m.Index + m.Length;
+                    matchCount++;
+                    if (!global)
+                    {
+                        break;
+                    }
+                }
+            }
+
+            if (matchCount == 0)
+            {
+                return s;
+            }
+
+            var tailLen = s.Length - lastPos;
+            JsString.ThrowIfLengthExceeded(_realm, (long) sb.Length + tailLen);
+            sb.Append(s.AsSpan(lastPos));
+            return sb.ToString();
+        }
+#endif
+
+        var hasNamedGroups = false;
+        for (var i = 1; i < groupCount; i++)
+        {
+            if (!string.IsNullOrWhiteSpace(GetRegexGroupName(rei, i)))
+            {
+                hasNamedGroups = true;
+                break;
+            }
+        }
+
+        if (!hasNamedGroups && regState is not null && groupCount <= 2)
+        {
+            var sf = scriptFunc!;
+            if (regState.SupportsLeafCall)
+            {
+                return rei.Value.Replace(s, _ => ResultToString(sf.Call(Undefined, Arguments.Empty)), count);
+            }
+
+            var paramCount = regState.ParameterSlotCount;
+            if (groupCount == 1)
+            {
+                return rei.Value.Replace(s, match =>
+                {
+                    var arg0 = paramCount >= 1 ? CreateSubstringJsString(s, match.Index, match.Length) : Undefined;
+                    var arg1 = paramCount >= 2 ? JsNumber.Create(match.Index) : Undefined;
+                    var arg2 = paramCount >= 3 ? sJs : Undefined;
+                    return ResultToString(sf.CallFromRegisters(Undefined, arg0, arg1, arg2, Undefined, 3, regState, ownsFrame: false));
+                }, count);
+            }
+
+            // groupCount == 2 (one capturing group, no named groups): (match, cap1, index, input)
+            return rei.Value.Replace(s, match =>
+            {
+                var arg0 = paramCount >= 1 ? CreateSubstringJsString(s, match.Index, match.Length) : Undefined;
+                JsValue arg1;
+                if (paramCount >= 2)
+                {
+                    var capture = match.Groups[1];
+                    arg1 = capture.Success ? CreateSubstringJsString(s, capture.Index, capture.Length) : Undefined;
+                }
+                else
+                {
+                    arg1 = Undefined;
+                }
+
+                var arg2 = paramCount >= 3 ? JsNumber.Create(match.Index) : Undefined;
+                var arg3 = paramCount >= 4 ? sJs : Undefined;
+                return ResultToString(sf.CallFromRegisters(Undefined, arg0, arg1, arg2, arg3, 4, regState, ownsFrame: false));
+            }, count);
+        }
+
+        string Evaluator(Match match)
+        {
+            var actualGroupCount = GetActualRegexGroupCount(rei, match);
+
+            ObjectInstance? groups = null;
+            if (hasNamedGroups)
+            {
+                // Pre-initialize groups with unique names in order
+                for (var i = 1; i < actualGroupCount; i++)
+                {
+                    var groupName = GetRegexGroupName(rei, i);
+                    if (!string.IsNullOrWhiteSpace(groupName))
+                    {
+                        groups ??= OrdinaryObjectCreate(_engine, null);
+                        if (!groups.HasOwnProperty(groupName))
+                        {
+                            groups.CreateDataPropertyOrThrow(groupName, Undefined);
+                        }
+                    }
+                }
+            }
+
+            // matched + captures + position + string + optional groups object; the array is freshly
+            // allocated and exactly JsValue[], so writes can skip the covariant store type check.
+            var replacerArgs = new JsValue[actualGroupCount + 2 + (groups is not null ? 1 : 0)];
+            var argIndex = 0;
+            Arguments.WriteNoTypeCheck(replacerArgs, argIndex++, CreateSubstringJsString(s, match.Index, match.Length));
+
+            for (var i = 1; i < actualGroupCount; i++)
+            {
+                var capture = match.Groups[i];
+                Arguments.WriteNoTypeCheck(replacerArgs, argIndex++, capture.Success ? CreateSubstringJsString(s, capture.Index, capture.Length) : Undefined);
+
+                if (hasNamedGroups)
+                {
+                    var groupName = GetRegexGroupName(rei, i);
+                    if (!string.IsNullOrWhiteSpace(groupName) && capture.Success)
+                    {
+                        groups!.CreateDataPropertyOrThrow(groupName, (JsString) capture.Value);
+                    }
+                }
+            }
+
+            Arguments.WriteNoTypeCheck(replacerArgs, argIndex++, match.Index);
+            Arguments.WriteNoTypeCheck(replacerArgs, argIndex++, sJs);
+            if (groups is not null)
+            {
+                Arguments.WriteNoTypeCheck(replacerArgs, argIndex, groups);
+            }
+
+            return CallFunctionalReplace(replaceValue, replacerArgs);
+        }
+
+        return rei.Value.Replace(s, Evaluator, count);
     }
 
     /// <summary>
