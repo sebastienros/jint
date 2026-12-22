@@ -1,4 +1,5 @@
 ﻿using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace Jint.Native.Temporal;
@@ -172,6 +173,42 @@ internal static class NonIsoCalendars
     }
 
     /// <summary>
+    /// How many steps a calendar walk takes between two constraint checks.
+    /// </summary>
+    /// <remarks>
+    /// Deliberately not <see cref="Engine.ConstraintCheckInterval"/>'s ten thousand, which is calibrated
+    /// for an array element — tens of nanoseconds apiece. One step here is a calendar <em>year</em>, and
+    /// a year outside the range of the backing <see cref="Calendar"/> costs an exception thrown and caught
+    /// in <see cref="GetMonthsInYear"/>, up to tens of microseconds, so ten thousand of them would be a
+    /// good part of a second of latency on a budget a host may have set to a hundred milliseconds. 256
+    /// steps is a fortieth of that, and a power of two so the cadence costs a mask rather than a division.
+    /// Nothing an ordinary date does reaches it: a year's worth of months is one step.
+    /// </remarks>
+    private const int CalendarWalkCheckInterval = 256;
+
+    /// <summary>
+    /// Counts one step of a calendar walk, and every <see cref="CalendarWalkCheckInterval"/>th one gives
+    /// the engine's execution constraints the chance to stop it.
+    /// </summary>
+    /// <remarks>
+    /// A walk of ordinal months is a CLR loop inside one interpreter step, so it crosses no statement
+    /// boundary and nothing in <see cref="Engine.RunPerStatementChecks"/> is ever reached from it: a
+    /// <c>TimeoutInterval</c> never got a check, a <c>MaxStatements</c> never counted and a
+    /// <c>CancellationToken</c> was never observed for as long as one <c>add</c> ran
+    /// (<see href="https://github.com/sebastienros/jint/issues/3511"/>). This is the same self-checking the
+    /// bulk array built-ins do with <see cref="Engine.ConstraintCheckInterval"/>, at the cadence one step
+    /// of <em>this</em> loop costs.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void CountWalkStep(ref int steps, Engine? engine)
+    {
+        if ((++steps & (CalendarWalkCheckInterval - 1)) == 0)
+        {
+            engine?.Constraints.Check();
+        }
+    }
+
+    /// <summary>
     /// Adds years and months to an ISO date using calendar-specific reckoning.
     /// Years are added preserving monthCode semantics (not ordinal month).
     /// Months are added as ordinal month steps.
@@ -183,7 +220,7 @@ internal static class NonIsoCalendars
     /// regardless of the registered provider. A custom provider that needs different
     /// add/until semantics will need this helper threaded through too.
     /// </remarks>
-    internal static IsoDate CalendarDateAdd(string calendar, in IsoDate isoDate, int years, int months, string overflow)
+    internal static IsoDate CalendarDateAdd(string calendar, in IsoDate isoDate, int years, int months, string overflow, Engine? engine = null)
     {
         // For calendars that use epoch-day arithmetic (coptic/ethiopic/ethioaa)
         // or Indian calendar, handle them directly
@@ -246,9 +283,11 @@ internal static class NonIsoCalendars
         if (months != 0)
         {
             newOrdinalMonth += months;
+            var steps = 0;
             var monthsInYear = GetMonthsInYear(calendar, cal, newYear);
             while (newOrdinalMonth > monthsInYear)
             {
+                CountWalkStep(ref steps, engine);
                 newOrdinalMonth -= monthsInYear;
                 newYear++;
                 monthsInYear = GetMonthsInYear(calendar, cal, newYear);
@@ -256,6 +295,7 @@ internal static class NonIsoCalendars
 
             while (newOrdinalMonth < 1)
             {
+                CountWalkStep(ref steps, engine);
                 newYear--;
                 newOrdinalMonth += GetMonthsInYear(calendar, cal, newYear);
             }
@@ -308,7 +348,7 @@ internal static class NonIsoCalendars
     ///     un-constrained (so a day forced down by AddCalendar still counts as "past target"),
     /// (4) measure remaining days as ISO epoch-day diff.
     /// </summary>
-    internal static DurationRecord CalendarDateUntil(string calendar, in IsoDate one, in IsoDate two, string largestUnit)
+    internal static DurationRecord CalendarDateUntil(string calendar, in IsoDate one, in IsoDate two, string largestUnit, Engine? engine = null)
     {
         var rawSign = TemporalHelpers.CompareIsoDates(one, two);
         if (rawSign == 0)
@@ -360,7 +400,7 @@ internal static class NonIsoCalendars
             // day-overflow within the same year boundary all flow through this check.
             if (years != 0)
             {
-                var check = CalendarDateAdd(calendar, in one, years, 0, "constrain");
+                var check = CalendarDateAdd(calendar, in one, years, 0, "constrain", engine);
                 var checkCal = IsoToCalendarDate(calendar, in check);
                 var notional = checkCal.Day != calOne.Day ? calOne.Day : checkCal.Day;
                 var ccd = CompareCalendarFields(calTwo.Year, calTwo.MonthCode, calTwo.Day, checkCal.Year, checkCal.MonthCode, notional);
@@ -385,14 +425,21 @@ internal static class NonIsoCalendars
         }
 
         var currentIso = years != 0 || months != 0
-            ? CalendarDateAdd(calendar, in one, years, months, "constrain")
+            ? CalendarDateAdd(calendar, in one, years, months, "constrain", engine)
             : one;
+
+        // Each step below runs a whole CalendarDateAdd, which counts its own year steps, but a walk of many
+        // short adds would otherwise reach no check at all — and a month difference is measured by walking,
+        // so the walk is where the cost is.
+        var walkSteps = 0;
 
         while (true)
         {
+            CountWalkStep(ref walkSteps, engine);
+
             var prevMonths = months;
             months += sign;
-            var nextIso = CalendarDateAdd(calendar, in one, years, months, "constrain");
+            var nextIso = CalendarDateAdd(calendar, in one, years, months, "constrain", engine);
 
             // The loop's only exit is "this step passed two", so a step that does not move the date
             // never takes it: one more month of a walk that stands still is still standing still,
