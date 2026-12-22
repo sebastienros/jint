@@ -198,6 +198,28 @@ public class LazyHostStringTests
     }
 
     /// <summary>
+    /// A string built with <c>+=</c> compares its characters with the other side's text without making its own
+    /// flat text first, and a host's length is its own claim: where the claim matches and the text does not, the
+    /// text decides. A longer one is not equal because it starts the same, and a shorter one is not read past
+    /// its end.
+    /// </summary>
+    [Theory]
+    [InlineData("abcd")]
+    [InlineData("ab")]
+    public void AnAppendedStringComparesWithTheHostTextWhateverLengthTheHostReports(string text)
+    {
+        var engine = new Engine();
+        engine.SetValue("host", new MisreportedLengthHostString(text, reportedLength: 3));
+
+        // a new string for each comparison, so that none of them has its flat text yet
+        engine.Execute("function built() { var s = 'a'; s += 'b'; s += 'c'; return s; }");
+
+        engine.Evaluate("built() === host").AsBoolean().Should().BeFalse();
+        engine.Evaluate("host === built()").AsBoolean().Should().BeFalse();
+        engine.Evaluate("built() === 'abc'").AsBoolean().Should().BeTrue();
+    }
+
+    /// <summary>
     /// A host string whose <see cref="Length"/> is not the length of its text — the shape a host takes when
     /// it answers the length from an encoded buffer whose size is not the character count.
     /// </summary>
