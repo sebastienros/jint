@@ -158,44 +158,36 @@ public sealed class PageStackTests
 
             await using var browser = new Browser();
 
-            // Page 1: must not inherit caller's AsyncLocal, and mutates thread-ambient state on its loop.
-            var first = await browser.NewPageAsync();
-            var (firstThreadId, firstAmbientBefore, mutatedCulture, mutatedUICulture) = await first.RunOnLoopAsync(_ =>
+            // Every page must start clean and leaves its thread's ambient state changed, until one runs on a worker an
+            // earlier page left. Which worker that is cannot be told: CloseAsync completes before the page's worker is
+            // parked, so the next page can take another, and the idle stack then keeps handing out that one.
+            var used = new HashSet<int>();
+            var reused = false;
+            string? leakedCulture = null;
+            string? leakedUICulture = null;
+            for (var attempt = 0; attempt < 100 && !reused; attempt++)
             {
-                var before = ambient.Value;
-                var targetCulture = Thread.CurrentThread.CurrentCulture.Name == "de-DE" ? "es-ES" : "de-DE";
-                var targetUICulture = Thread.CurrentThread.CurrentUICulture.Name == "ja-JP" ? "ko-KR" : "ja-JP";
-                ambient.Value = "page-1-leaked";
-                Thread.CurrentThread.CurrentCulture = CultureInfo.GetCultureInfo(targetCulture);
-                Thread.CurrentThread.CurrentUICulture = CultureInfo.GetCultureInfo(targetUICulture);
-                return (Environment.CurrentManagedThreadId, before, targetCulture, targetUICulture);
-            });
-            firstAmbientBefore.Should().BeNull();
-            await first.CloseAsync();
-
-            // Page 2: must observe clean ambient state even when reusing the exact same pooled thread.
-            var reusedSameThread = false;
-            for (var attempt = 0; attempt < 8; attempt++)
-            {
-                var next = await browser.NewPageAsync();
-                var (threadId, ambientAfter, cultureName, uiCultureName) = await next.RunOnLoopAsync(_ => (
-                    Environment.CurrentManagedThreadId,
-                    ambient.Value,
-                    Thread.CurrentThread.CurrentCulture.Name,
-                    Thread.CurrentThread.CurrentUICulture.Name));
-                await next.CloseAsync();
-
-                ambientAfter.Should().BeNull();
-                cultureName.Should().NotBe(mutatedCulture);
-                uiCultureName.Should().NotBe(mutatedUICulture);
-                if (threadId == firstThreadId)
+                var page = await browser.NewPageAsync();
+                var (threadId, ambientBefore, culture, uiCulture) = await page.RunOnLoopAsync(_ =>
                 {
-                    reusedSameThread = true;
-                    break;
-                }
+                    var thread = Thread.CurrentThread;
+                    var before = (Id: Environment.CurrentManagedThreadId, Ambient: ambient.Value, Culture: thread.CurrentCulture.Name, UICulture: thread.CurrentUICulture.Name);
+                    leakedCulture ??= before.Culture == "de-DE" ? "es-ES" : "de-DE";
+                    leakedUICulture ??= before.UICulture == "ja-JP" ? "ko-KR" : "ja-JP";
+                    ambient.Value = "leaked by an earlier page";
+                    thread.CurrentCulture = CultureInfo.GetCultureInfo(leakedCulture);
+                    thread.CurrentUICulture = CultureInfo.GetCultureInfo(leakedUICulture);
+                    return before;
+                });
+                await page.CloseAsync();
+
+                ambientBefore.Should().BeNull();
+                culture.Should().NotBe(leakedCulture);
+                uiCulture.Should().NotBe(leakedUICulture);
+                reused = !used.Add(threadId);
             }
 
-            reusedSameThread.Should().BeTrue("sequential pages should reuse the parked pooled worker");
+            reused.Should().BeTrue("sequential pages should reuse parked pooled workers");
         }
         finally
         {
