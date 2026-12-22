@@ -783,7 +783,7 @@ internal sealed class FlatLayout
         // An inset in pixels, negative ones included, resolved as getComputedStyle resolves it; a percentage is of the
         // containing block's width. Null for auto.
         private double? OffsetOf(Styling.NativeCssComputedStyle style, string name, double basis)
-            => SignedLength(ResolvedLengths.Resolve(name, style.GetNormalizedProperty(name), style, ViewportOf()), basis);
+            => ResolvedLengths.Pixels(ResolvedLengths.Resolve(name, style.GetNormalizedProperty(name), style, ViewportOf()), basis);
 
         // The horizontal distance a transform made of one translation moves the box: translate(), translateX(),
         // translate3d(), or a matrix() that only translates, as Popper and Bootstrap write them. A percentage is of the
@@ -810,23 +810,7 @@ internal sealed class FlatLayout
                 _ => null,
             };
 
-            return SignedLength(argument, WidthOf(element)) ?? 0;
-        }
-
-        private static double? SignedLength(string? value, double basis)
-        {
-            if (value is null)
-            {
-                return null;
-            }
-
-            static double? Number(string text)
-                => double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var number)
-                    && double.IsFinite(number) ? number : null;
-
-            if (value.EndsWith("px", StringComparison.Ordinal)) return Number(value[..^2]);
-            if (value.EndsWith('%')) return Number(value[..^1]) * basis / 100;
-            return value == "0" ? 0 : null;
+            return ResolvedLengths.Pixels(argument, WidthOf(element)) ?? 0;
         }
 
         /// <summary>
@@ -867,7 +851,7 @@ internal sealed class FlatLayout
             // A percentage height is left to the rows: an input laid over its label with height: 100% would cover the
             // label's icon below it, and the hit test does not paint a positioned box above the content after it.
             else if (ResolvedLengths.Resolve("height", style.GetNormalizedProperty("height"), style, ViewportOf()) is not { } resolved
-                || !resolved.EndsWith("px", StringComparison.Ordinal) || FlexRow.Length(resolved, 0) is not { } length)
+                || !resolved.EndsWith("px", StringComparison.Ordinal) || ResolvedLengths.NonNegativePixels(resolved, 0) is not { } length)
             {
                 return box;
             }
@@ -1064,11 +1048,11 @@ internal sealed class FlatLayout
 
         /// <summary>
         /// A length property in pixels, resolved as <c>getComputedStyle</c> resolves it — <c>15rem</c>, <c>2em</c>,
-        /// <c>50vw</c> or a <c>calc()</c> of them become px — with a percentage taken of <paramref name="basis"/>.
+        /// <c>50vw</c> or a <c>calc()</c> of them become px — with a percentage, in math too, taken of <paramref name="basis"/>.
         /// <see langword="null"/> for <c>auto</c>, <c>none</c>, or a length that needs layout to resolve.
         /// </summary>
         private double? LengthOf(Styling.NativeCssComputedStyle style, string name, double basis)
-            => FlexRow.Length(ResolvedLengths.Resolve(name, style.GetNormalizedProperty(name), style, ViewportOf()), basis);
+            => ResolvedLengths.NonNegativePixels(ResolvedLengths.Resolve(name, style.GetNormalizedProperty(name), style, ViewportOf()), basis);
 
         /// <summary>
         /// The width of a grid item (https://drafts.csswg.org/css-grid-2/#layout-algorithm, for column tracks
@@ -1942,7 +1926,7 @@ internal sealed class FlatLayout
             }
 
             var height = ResolvedLengths.Resolve("height", style.GetNormalizedProperty("height"), style, ViewportOf());
-            return height.EndsWith("px", StringComparison.Ordinal) && FlexRow.Length(height, 0) is { } pixels
+            return height.EndsWith("px", StringComparison.Ordinal) && ResolvedLengths.NonNegativePixels(height, 0) is { } pixels
                 ? (int) Math.Min(int.MaxValue / 2, Math.Ceiling(pixels / RowHeight))
                 : ratioRows;
         }

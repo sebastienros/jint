@@ -128,12 +128,9 @@ internal static class FlexRow
     /// or a percentage of an indefinite <paramref name="available"/> (<see cref="Indefinite"/>).
     /// </summary>
     private static double? Resolved(Styling.NativeCssComputedStyle? style, string name, double available, CssCascade.Traversal? cascade)
-        => Length(ResolvedText(style, name, cascade), available);
+        => ResolvedLengths.NonNegativePixels(ResolvedText(style, name, cascade), available);
 
-    /// <summary>
-    /// The text of a length property of a flex item as <c>getComputedStyle</c> resolves it, for the items whose
-    /// keyword or percentage <see cref="Length"/> alone cannot tell apart.
-    /// </summary>
+    // The text of a length property as getComputedStyle resolves it: flex-basis needs its content keyword told apart.
     private static string? ResolvedText(Styling.NativeCssComputedStyle? style, string name, CssCascade.Traversal? cascade)
     {
         if (style is null)
@@ -161,6 +158,9 @@ internal static class FlexRow
     /// </summary>
     internal const double Indefinite = double.NaN;
 
+    // What a cyclic percentage that resolves against zero is taken of: min-width's and padding's.
+    private static double CyclicBasis(double available) => double.IsNaN(available) ? 0 : available;
+
     /// <summary>
     /// <paramref name="child"/>'s sizes as a flex item of a row <paramref name="available"/> wide: its flex base size —
     /// its flex-basis, else its width, else <paramref name="autoBasis"/>'s content estimate or one row — its
@@ -181,15 +181,11 @@ internal static class FlexRow
         var style = cascade?.LayoutOf(child);
         var extra = double.NaN;
         var flexBasis = ResolvedText(style, "flex-basis", cascade);
-        var basis = Length(flexBasis, available) is { } length ? length + Extra()
+        var basis = ResolvedLengths.NonNegativePixels(flexBasis, available) is { } length ? length + Extra()
             : (flexBasis != "content" || double.IsNaN(available)) && Resolved(style, "width", available, cascade) is { } width ? width + Extra()
             : autoBasis?.Invoke(child) ?? FlatLayout.RowHeight;
         var maximum = Resolved(style, "max-width", available, cascade) is { } max ? max + Extra() : double.PositiveInfinity;
-        var minWidth = ResolvedText(style, "min-width", cascade);
-        // A percentage min-width of a row being sized from its items is zero (Indefinite), not the automatic minimum.
-        var minimum = Length(minWidth, available) is { } min ? min + Extra()
-            : double.IsNaN(available) && minWidth is not null && minWidth.EndsWith('%') ? Extra()
-            : AutomaticMinimum();
+        var minimum = Resolved(style, "min-width", CyclicBasis(available), cascade) is { } min ? min + Extra() : AutomaticMinimum();
         var grow = Number(style is null ? null : CssCascade.ValueOf(style, "flex-grow")) ?? 0;
         var shrink = Number(style is null ? null : CssCascade.ValueOf(style, "flex-shrink")) ?? 1;
         return new Item(basis, Math.Max(Math.Min(basis, maximum), minimum), minimum, maximum, grow, shrink);
@@ -239,7 +235,8 @@ internal static class FlexRow
             return 0;
         }
 
-        return (Resolved(style, "padding-left", available, cascade) ?? 0) + (Resolved(style, "padding-right", available, cascade) ?? 0)
+        var basis = CyclicBasis(available);
+        return (Resolved(style, "padding-left", basis, cascade) ?? 0) + (Resolved(style, "padding-right", basis, cascade) ?? 0)
             + Border(style, "border-left-style", "border-left-width", cascade) + Border(style, "border-right-style", "border-right-width", cascade);
 
         static double Border(Styling.NativeCssComputedStyle style, string drawn, string width, CssCascade.Traversal? cascade)
@@ -497,27 +494,6 @@ internal static class FlexRow
         }
 
         return false;
-    }
-
-    internal static double? Length(string? value, double available)
-    {
-        if (value is null)
-        {
-            return null;
-        }
-
-        if (value.EndsWith("px", StringComparison.Ordinal))
-        {
-            return Number(value[..^2]);
-        }
-
-        if (value.EndsWith('%'))
-        {
-            // A percentage of an indefinite size does not resolve (Indefinite).
-            return double.IsNaN(available) ? null : Number(value[..^1]) * available / 100;
-        }
-
-        return value == "0" ? 0 : null;
     }
 
     private static double? Number(string? value)
