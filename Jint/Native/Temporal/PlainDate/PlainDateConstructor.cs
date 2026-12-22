@@ -220,28 +220,7 @@ internal sealed partial class PlainDateConstructor : Constructor
         var day = TemporalHelpers.ToIntegerWithTruncationAsInt(_realm, arguments.At(2));
         var calendarArg = arguments.At(3);
 
-        string calendar;
-        if (calendarArg.IsUndefined())
-        {
-            calendar = "iso8601";
-        }
-        else
-        {
-            // Calendar argument must be a calendar ID, not an ISO string
-            // Check the original input before canonicalization
-            if (calendarArg.IsString())
-            {
-                var calendarStr = calendarArg.ToString();
-                if (TemporalHelpers.LooksLikeIsoDateString(calendarStr))
-                {
-                    Throw.RangeError(_realm, $"Unsupported calendar: {calendarStr}");
-                }
-            }
-
-            // Use ToTemporalCalendarIdentifier for spec-compliant conversion
-            // This handles Temporal objects (fast path) and string calendars
-            calendar = TemporalHelpers.ToTemporalCalendarIdentifier(_engine, _realm, calendarArg);
-        }
+        var calendar = TemporalHelpers.ToConstructorCalendar(_engine, _realm, calendarArg);
 
         var date = TemporalHelpers.RegulateIsoDate(year, month, day, "reject");
         if (date is null)
@@ -443,11 +422,17 @@ internal sealed partial class PlainDateConstructor : Constructor
         }
 
         // Strip annotations and extract calendar if present
-        var error = TemporalHelpers.StripAnnotations(_engine, input, out var coreString, out _, out var calendar);
+        var error = TemporalHelpers.StripAnnotations(input, out var coreString, out _, out var calendar);
         if (error is not null)
         {
             // Annotation parsing error - return null to let caller throw the error
             // (or we could return an error in ParsedDateResult, but null is simpler)
+            return null;
+        }
+
+        calendar = TemporalHelpers.CanonicalizeAnnotatedCalendar(_engine, calendar);
+        if (calendar is null)
+        {
             return null;
         }
 
@@ -517,7 +502,7 @@ internal sealed partial class PlainDateConstructor : Constructor
                 return null;
             }
 
-            return new ParsedDateResult(parsed.Value, calendar ?? "iso8601");
+            return new ParsedDateResult(parsed.Value, calendar);
         }
 
         // Try parsing date-time string and extract date part
@@ -553,7 +538,7 @@ internal sealed partial class PlainDateConstructor : Constructor
                     return null;
                 }
 
-                return new ParsedDateResult(parsed.Value, calendar ?? "iso8601");
+                return new ParsedDateResult(parsed.Value, calendar);
             }
         }
 

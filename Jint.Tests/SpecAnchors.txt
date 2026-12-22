@@ -15,7 +15,7 @@
 # resolving here until somebody re-runs that.
 #
 verified: 2026-12-22
-anchors: 1415
+anchors: 1417
 absent: 2
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
@@ -1254,6 +1254,7 @@ proposal-temporal sec-temporal-differencezoneddatetimewithrounding
 proposal-temporal sec-temporal-differencezoneddatetimewithtotal
 proposal-temporal sec-temporal-disambiguatepossibleepochnanoseconds
 proposal-temporal sec-temporal-duration-objects
+proposal-temporal sec-temporal-formatoffsettimezoneidentifier
 proposal-temporal sec-temporal-getdifferencesettings
 proposal-temporal sec-temporal-getepochnanosecondsfor
 proposal-temporal sec-temporal-getnamedtimezonenexttransition
@@ -1280,6 +1281,7 @@ proposal-temporal sec-temporal-nudgetocalendarunit
 proposal-temporal sec-temporal-nudgetodayortime
 proposal-temporal sec-temporal-nudgetozonedtime
 proposal-temporal sec-temporal-objects
+proposal-temporal sec-temporal-parseisodatetime
 proposal-temporal sec-temporal-parsetemporaltimezonestring
 proposal-temporal sec-temporal-plaindate-objects
 proposal-temporal sec-temporal-plaindatetime-objects

@@ -115,27 +115,7 @@ internal sealed partial class PlainYearMonthConstructor : Constructor
         var calendarArg = arguments.At(2);
         var referenceDay = arguments.At(3);
 
-        string calendar;
-        if (calendarArg.IsUndefined())
-        {
-            calendar = "iso8601";
-        }
-        else
-        {
-            // Calendar argument must be a calendar ID, not an ISO string
-            // Check the original input before canonicalization
-            if (calendarArg.IsString())
-            {
-                var calendarStr = calendarArg.ToString();
-                if (TemporalHelpers.LooksLikeIsoDateString(calendarStr))
-                {
-                    Throw.RangeError(_realm, $"Unsupported calendar: {calendarStr}");
-                }
-            }
-
-            // Use ToTemporalCalendarIdentifier for spec-compliant conversion
-            calendar = TemporalHelpers.ToTemporalCalendarIdentifier(_engine, _realm, calendarArg);
-        }
+        var calendar = TemporalHelpers.ToConstructorCalendar(_engine, _realm, calendarArg);
 
         var day = referenceDay.IsUndefined() ? 1 : TemporalHelpers.ToIntegerWithTruncationAsInt(_realm, referenceDay);
 
@@ -476,27 +456,24 @@ internal sealed partial class PlainYearMonthConstructor : Constructor
         }
 
         // Strip annotations and extract calendar if present
-        var error = TemporalHelpers.StripAnnotations(_engine, input, out var coreString, out _, out var calendar);
+        var error = TemporalHelpers.StripAnnotations(input, out var coreString, out _, out var calendar);
         if (error is not null)
         {
             // Annotation parsing error
             return null;
         }
 
-        // Canonicalize calendar annotation if present
-        if (calendar is not null)
+        var canonical = TemporalHelpers.CanonicalizeAnnotatedCalendar(_engine, calendar);
+        if (canonical is null)
         {
-            var canonical = TemporalHelpers.CanonicalizeCalendar(_engine, calendar);
-            if (canonical is null)
-            {
-                return null; // Invalid calendar
-            }
-            parsedCalendar = canonical;
+            return null; // Invalid calendar
         }
+
+        parsedCalendar = canonical;
 
         // Per spec: DateSpecYearMonth (YYYY-MM) with non-iso8601 calendar annotation is invalid.
         // Only full date formats (AnnotatedDateTime) support non-iso8601 calendars.
-        var hasNonIsoCalendar = calendar is not null && !string.Equals(parsedCalendar, "iso8601", StringComparison.Ordinal);
+        var hasNonIsoCalendar = !string.Equals(parsedCalendar, "iso8601", StringComparison.Ordinal);
 
         // Check for negative zero year
         var firstDash = coreString.IndexOf('-', 1);

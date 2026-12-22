@@ -92,27 +92,7 @@ internal sealed partial class PlainMonthDayConstructor : Constructor
         var calendarArg = arguments.At(2);
         var referenceYear = arguments.At(3);
 
-        string calendar;
-        if (calendarArg.IsUndefined())
-        {
-            calendar = "iso8601";
-        }
-        else
-        {
-            // Calendar argument must be a calendar ID, not an ISO string
-            // Check the original input before canonicalization
-            if (calendarArg.IsString())
-            {
-                var calendarStr = calendarArg.ToString();
-                if (TemporalHelpers.LooksLikeIsoDateString(calendarStr))
-                {
-                    Throw.RangeError(_realm, $"Unsupported calendar: {calendarStr}");
-                }
-            }
-
-            // Use ToTemporalCalendarIdentifier for spec-compliant conversion
-            calendar = TemporalHelpers.ToTemporalCalendarIdentifier(_engine, _realm, calendarArg);
-        }
+        var calendar = TemporalHelpers.ToConstructorCalendar(_engine, _realm, calendarArg);
 
         // Use a reference year - 1972 is a leap year so Feb 29 is valid
         var year = referenceYear.IsUndefined() ? 1972 : TemporalHelpers.ToIntegerWithTruncationAsInt(_realm, referenceYear);
@@ -423,24 +403,21 @@ internal sealed partial class PlainMonthDayConstructor : Constructor
         }
 
         // Strip annotations and extract calendar if present
-        var error = TemporalHelpers.StripAnnotations(engine, input, out var coreString, out _, out var calendar);
+        var error = TemporalHelpers.StripAnnotations(input, out var coreString, out _, out var calendar);
         if (error is not null)
         {
             // Annotation parsing error
             return null;
         }
-        // Canonicalize calendar annotation if present
-        var hasNonIsoCalendar = false;
-        if (calendar is not null)
+
+        var canonical = TemporalHelpers.CanonicalizeAnnotatedCalendar(engine, calendar);
+        if (canonical is null)
         {
-            var canonical = TemporalHelpers.CanonicalizeCalendar(engine, calendar);
-            if (canonical is null)
-            {
-                return null; // Invalid calendar
-            }
-            parsedCalendar = canonical;
-            hasNonIsoCalendar = !string.Equals(canonical, "iso8601", StringComparison.Ordinal);
+            return null; // Invalid calendar
         }
+
+        parsedCalendar = canonical;
+        var hasNonIsoCalendar = !string.Equals(canonical, "iso8601", StringComparison.Ordinal);
 
         // PlainMonthDay cannot have UTC designator
         if (coreString.Contains('Z'))

@@ -10246,7 +10246,7 @@ new Intl.PluralRules("en").select(1n);                    // 4.x / earlier 5.0: 
 **What could break:** a recorded string of such a value. A decimal string that rounds to an infinite Number is now
 infinity; pass a BigInt to format an integer of any size.
 
-### 4.294 `Temporal` checks every time zone annotation, and `islamic` is not one of its calendars
+### 4.294 `Temporal` checks its strings whole, and `islamic` is not one of its calendars
 
 `Temporal` types that ignore a string's time zone annotation did not look at it. They now parse it as
 [the grammar](https://tc39.es/proposal-temporal/#sec-temporal-iso8601grammar) says, and it has to be the first annotation.
@@ -10278,11 +10278,44 @@ Temporal.ZonedDateTime.from("2025-01-01T00:00Z[u-ca=iso8601][UTC]");      // 4.x
 Temporal.ZonedDateTime.from("2025-01-01[UTC][u-ca=gregory][u-ca=roc]");   // 4.x / earlier 5.0: the last calendar, roc    5.x: the first, gregory
 ```
 
+A string that stands for a time zone or a calendar was only searched for one. It is now checked whole, so what is no ISO string
+is a `RangeError`, and one that is may also be a time or have an offset. A Temporal type that reads a time or an instant checks
+what stands around it too:
+
+```js
+const zone = s => Temporal.Now.zonedDateTimeISO(s).timeZoneId;
+zone("2025-01-01[u-ca=iso8601][UTC]");                                         // 4.x / earlier 5.0: -01:00       5.x: RangeError
+zone("garbage[UTC]");                                                          // 4.x / earlier 5.0: UTC          5.x: RangeError
+zone("2025-01-01T00:00[!UTC]");                                                // 4.x / earlier 5.0: RangeError   5.x: UTC
+zone("T10:00+01:00");                                                          // 4.x / earlier 5.0: RangeError   5.x: +01:00
+zone("-00:00");                                                                // 4.x / earlier 5.0: -00:00       5.x: +00:00
+Temporal.PlainDate.from("2025-01-01").withCalendar("2025-99-99");              // 4.x / earlier 5.0: iso8601      5.x: RangeError
+Temporal.PlainDate.from("2025-01-01").withCalendar("2025-01[u-ca=gregory]");   // 4.x / earlier 5.0: gregory      5.x: RangeError
+Temporal.PlainTime.from("garbageT10:00");                                      // 4.x / earlier 5.0: 10:00:00     5.x: RangeError
+Temporal.PlainTime.from("12-34-56");                                           // 4.x / earlier 5.0: 12:34:56     5.x: RangeError
+Temporal.PlainTime.from("13-14");                                              // 4.x / earlier 5.0: 13:14:00     5.x: 13:00:00, at offset -14
+Temporal.PlainTime.from("T10:60");                                             // 4.x / earlier 5.0: 10:59:00     5.x: RangeError
+Temporal.Instant.from("2025-0101T00:00Z");                                     // 4.x / earlier 5.0: accepted     5.x: RangeError
+```
+
+The constructors take a name alone. `Temporal.ZonedDateTime` took an ISO string with a time zone annotation as its time zone, and
+`Temporal.PlainDate`, `Temporal.PlainYearMonth` and `Temporal.PlainMonthDay` took a `Temporal` object as their calendar:
+
+```js
+new Temporal.ZonedDateTime(0n, "2025-01-01T00:00Z[UTC]");             // 4.x / earlier 5.0: accepted   5.x: RangeError
+new Temporal.PlainDate(2025, 1, 1, Temporal.PlainDate.from("2025-01-01[u-ca=gregory]")); // 4.x / earlier 5.0: gregory   5.x: TypeError
+```
+
+On every type, the key and the value of an annotation follow the grammar (`[1foo=bar]` and `[foo=]` do not), and so do the digits.
+`Temporal.PlainDate.from("٢٠٢٥-01-01")` ended the run with a `FormatException`. Except on `Temporal.PlainYearMonth` and
+`Temporal.PlainMonthDay`, a string may no longer end with a newline.
+
 Annotations with nothing before them, as in `Temporal.PlainDate.from("[UTC]")`, are a `RangeError` too. They ended the run with
 an `ArgumentOutOfRangeException`.
 
-**What could break:** a script that uses `islamic`. Name `islamic-civil`, `islamic-tbla` or `islamic-umalqura` instead, or
-register an `ICalendarProvider` that claims `islamic`, which property bags now accept too.
+**What could break:** a script that passes such a string: name the time zone or the calendar itself, `zonedDateTime.timeZoneId`
+or `date.calendarId` where there is an object. And a script that uses `islamic`. Name `islamic-civil`, `islamic-tbla` or
+`islamic-umalqura` instead, or register an `ICalendarProvider` that claims `islamic`, which property bags now accept too.
 
 ### 4.295 An array that is not extensible gains no elements from `push`, `unshift`, `splice` or `shift`
 

@@ -107,35 +107,7 @@ internal sealed partial class PlainDateTimeConstructor : Constructor
         var nanosecond = TemporalHelpers.ToIntegerWithTruncationAsInt(_realm, arguments.At(8), 0);
         var calendarArg = arguments.At(9);
 
-        string calendar;
-        if (calendarArg.IsUndefined())
-        {
-            calendar = "iso8601";
-        }
-        else
-        {
-            // Calendar must be a string, not other types
-            if (!calendarArg.IsString())
-            {
-                Throw.TypeError(_realm, "calendar must be a string");
-            }
-
-            var calendarStr = TypeConverter.ToString(calendarArg);
-
-            // Calendar argument must be a calendar ID, not an ISO string
-            if (TemporalHelpers.LooksLikeIsoDateString(calendarStr))
-            {
-                Throw.RangeError(_realm, $"Unsupported calendar: {calendarStr}");
-            }
-
-            var canonical = TemporalHelpers.CanonicalizeCalendar(_engine, calendarStr);
-            if (canonical is null)
-            {
-                Throw.RangeError(_realm, $"Unsupported calendar: {calendarStr}");
-            }
-
-            calendar = canonical;
-        }
+        var calendar = TemporalHelpers.ToConstructorCalendar(_engine, _realm, calendarArg);
 
         // Validate ISO date limits
         if (!TemporalHelpers.IsValidIsoDateTime(year, month, day))
@@ -389,13 +361,19 @@ internal sealed partial class PlainDateTimeConstructor : Constructor
             return default;
         }
 
-        var error = TemporalHelpers.StripAnnotations(_engine, annotated, out var input, out _, out var annotatedCalendar);
+        var error = TemporalHelpers.StripAnnotations(annotated, out var input, out _, out var annotatedCalendar);
         if (error is not null)
         {
             return new ParsedDateTimeResult(null, error);
         }
 
-        calendar = annotatedCalendar ?? calendar;
+        var canonical = TemporalHelpers.CanonicalizeAnnotatedCalendar(_engine, annotatedCalendar);
+        if (canonical is null)
+        {
+            return new ParsedDateTimeResult(null, "Invalid calendar ID");
+        }
+
+        calendar = canonical;
 
         // Try to parse as ISO date-time
         // Accept both 'T' (uppercase), 't' (lowercase), and space as time separators

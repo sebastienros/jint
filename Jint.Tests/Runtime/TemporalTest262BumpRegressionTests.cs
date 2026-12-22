@@ -264,4 +264,239 @@ public class TemporalTest262BumpRegressionTests
 
         Outcome(string.Format(expression, "islamic-civil")).Should().Contain("islamic-civil");
     }
+
+    // A key starts with a lowercase letter or '_' and a value has no empty component
+    // (https://tc39.es/proposal-temporal/#sec-temporal-iso8601grammar).
+    [TestCase("[1foo=bar]")]
+    [TestCase("[-a=b]")]
+    [TestCase("[=b]")]
+    [TestCase("[Foo=bar]")]
+    [TestCase("[foo=]")]
+    [TestCase("[foo=a_b]")]
+    [TestCase("[foo=a--b]")]
+    [TestCase("[foo=-a]")]
+    [TestCase("[foo=a-]")]
+    [TestCase("[foo=a=b]")]
+    [TestCase("[u-ca=]")]
+    public void AMalformedAnnotationKeyOrValueIsRejected(string annotation)
+    {
+        foreach (var expression in AnnotatedStrings)
+        {
+            Outcome(string.Format(expression, annotation)).Should().Be("RangeError", expression);
+        }
+
+        foreach (var expression in ZonedStrings)
+        {
+            Outcome(string.Format(expression, "[UTC]" + annotation)).Should().Be("RangeError", expression);
+        }
+
+        Outcome(TimeZoneOf("2025-01-01T00:00Z" + annotation)).Should().Be("RangeError");
+        Outcome(CalendarOf("2025-01-01" + annotation)).Should().Be("RangeError");
+    }
+
+    [TestCase("[_=0]")]
+    [TestCase("[a_1-b=A-1-z]")]
+    public void AWellFormedUnknownAnnotationIsIgnored(string annotation)
+    {
+        foreach (var expression in AnnotatedStrings)
+        {
+            Outcome(string.Format(expression, annotation)).Should().Be(Outcome(string.Format(expression, "")), expression);
+        }
+
+        Outcome(TimeZoneOf("2025-01-01T00:00Z" + annotation)).Should().Be("UTC");
+        Outcome(CalendarOf("2025-01-01" + annotation)).Should().Be("iso8601");
+    }
+
+    private static string TimeZoneOf(string timeZone)
+        => $"Temporal.Instant.from('2025-01-01T00:00Z').toZonedDateTimeISO('{timeZone}').timeZoneId";
+
+    private static string CalendarOf(string calendar)
+        => $"Temporal.PlainDate.from('2025-01-01').withCalendar('{calendar}').calendarId";
+
+    // A time zone is an identifier, or an ISO string that has one in its annotation, a Z or an offset, in this order
+    // (https://tc39.es/proposal-temporal/#sec-temporal-parsetemporaltimezonestring). The whole string is checked.
+    [TestCase("2025-01-01T00:00[UTC]", "UTC")]
+    [TestCase("2025-01-01T00:00[!UTC]", "UTC")]
+    [TestCase("2025-01-01T00:00+01:00[UTC][u-ca=mayan]", "UTC")]
+    [TestCase("2025-01-01T00:00+01:00:00[UTC]", "UTC")]
+    [TestCase("2025-01-01T00:00Z[-05:30]", "-05:30")]
+    [TestCase("2025-01-01[UTC]", "UTC")]
+    [TestCase("2025-01[UTC]", "UTC")]
+    [TestCase("202501[UTC]", "UTC")]
+    [TestCase("+002025-01[UTC]", "UTC")]
+    [TestCase("01-01[UTC]", "UTC")]
+    [TestCase("--0229[UTC]", "UTC")]
+    [TestCase("T10[UTC]", "UTC")]
+    [TestCase("2025-01-01t00:00z", "UTC")]
+    [TestCase("2025-01-01 00:00-0530", "-05:30")]
+    [TestCase("T10:00+01:00", "+01:00")]
+    [TestCase("10:00-05", "-05:00")]
+    [TestCase("2021-13", "-13:00")]
+    [TestCase("utc", "UTC")]
+    [TestCase("+01", "+01:00")]
+    [TestCase("-00:00", "+00:00")]
+    [TestCase("-00", "+00:00")]
+    [TestCase("2025-01-01[u-ca=iso8601][UTC]", "RangeError")]
+    [TestCase("2025-01-01[UTC", "RangeError")]
+    [TestCase("2025-01-01T00:00[UTC][UTC]", "RangeError")]
+    [TestCase("2025-01-01T00:00[UTC][!foo=bar]", "RangeError")]
+    [TestCase("2025-01-01T00:00[UTC]x", "RangeError")]
+    [TestCase("2025-01[UTC][u-ca=gregory]", "RangeError")]
+    [TestCase("garbage[UTC]", "RangeError")]
+    [TestCase("2025-13-45T99:99[UTC]", "RangeError")]
+    [TestCase("2025-13-45T99:99Z", "RangeError")]
+    [TestCase("-000000-01-01T00:00Z", "RangeError")]
+    [TestCase("---01-01[UTC]", "RangeError")]
+    [TestCase("-01-01[UTC]", "RangeError")]
+    [TestCase("02-30[UTC]", "RangeError")]
+    [TestCase("T10:00Z", "RangeError")]
+    [TestCase("T10:00", "RangeError")]
+    [TestCase("2025-01-01", "RangeError")]
+    [TestCase("2025-01-01T00:00+01:00:00", "RangeError")]
+    [TestCase("+01:00:00", "RangeError")]
+    [TestCase("+ 1:00", "RangeError")]
+    [TestCase("+01:00\\n", "RangeError")]
+    [TestCase("", "RangeError")]
+    public void ATimeZoneStringIsCheckedWhole(string input, string expected)
+    {
+        Outcome(TimeZoneOf(input)).Should().Be(expected);
+    }
+
+    [Test]
+    public void ANegativeZeroOffsetIsTheSameTimeZoneAsAPositiveOne()
+    {
+        Outcome("Temporal.ZonedDateTime.from('2025-01-01[-00:00]').equals('2025-01-01[+00:00]')").Should().Be("true");
+        Outcome("new Temporal.ZonedDateTime(0n, '-00').timeZoneId").Should().Be("+00:00");
+    }
+
+    // The constructor takes an identifier alone (https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime).
+    [TestCase("UTC", "UTC")]
+    [TestCase("-0530", "-05:30")]
+    [TestCase("2025-01-01T00:00[UTC]", "RangeError")]
+    [TestCase("2025-01-01T00:00Z", "RangeError")]
+    [TestCase("2025-01-01[UTC", "RangeError")]
+    [TestCase("T10:00+01:00", "RangeError")]
+    [TestCase("", "RangeError")]
+    public void TheZonedDateTimeConstructorTakesNoIsoString(string timeZone, string expected)
+    {
+        Outcome($"new Temporal.ZonedDateTime(0n, '{timeZone}').timeZoneId").Should().Be(expected);
+    }
+
+    // https://tc39.es/proposal-temporal/#sec-temporal-totemporalcalendaridentifier
+    [TestCase("GREGORY", "gregory")]
+    [TestCase("2025-01-01T00:00Z[UTC][u-ca=GREGORY]", "gregory")]
+    [TestCase("2025-01-01[u-ca=gregory][u-ca=mayan]", "gregory")]
+    [TestCase("T10:00[u-ca=gregory]", "gregory")]
+    [TestCase("2025-01-01", "iso8601")]
+    [TestCase("2025-01[u-ca=ISO8601]", "iso8601")]
+    [TestCase("1214", "iso8601")]
+    [TestCase("--12-14", "iso8601")]
+    [TestCase("2025-01-01[foo=u-ca=gregory]", "RangeError")]
+    [TestCase("2025-01-01[u-ca=gregory]x", "RangeError")]
+    [TestCase("2025-01-01[u-ca=mayan]", "RangeError")]
+    [TestCase("2025-01[u-ca=gregory]", "RangeError")]
+    [TestCase("12-14[u-ca=gregory]", "RangeError")]
+    [TestCase("2025-99-99", "RangeError")]
+    [TestCase("99:99", "RangeError")]
+    [TestCase("", "RangeError")]
+    public void ACalendarStringIsCheckedWhole(string input, string expected)
+    {
+        Outcome(CalendarOf(input)).Should().Be(expected);
+    }
+
+    // The calendar of a constructor is a name: no ISO string, and no Temporal object either.
+    [TestCase("new Temporal.PlainDate(2025, 1, 1, {0})")]
+    [TestCase("new Temporal.PlainDateTime(2025, 1, 1, 0, 0, 0, 0, 0, 0, {0})")]
+    [TestCase("new Temporal.PlainYearMonth(2025, 1, {0})")]
+    [TestCase("new Temporal.PlainMonthDay(1, 1, {0})")]
+    [TestCase("new Temporal.ZonedDateTime(0n, 'UTC', {0})")]
+    public void AConstructorTakesTheNameOfACalendar(string expression)
+    {
+        Outcome(string.Format(expression, "'Gregory'")).Should().Contain("[u-ca=gregory]");
+        Outcome(string.Format(expression, "undefined")).Should().NotContain("u-ca");
+
+        foreach (var calendar in new[] { "'2025-01-01'", "'2025-01-01[u-ca=gregory]'", "'--01-01'", "'T10'", "''" })
+        {
+            Outcome(string.Format(expression, calendar)).Should().Be("RangeError", calendar);
+        }
+
+        foreach (var calendar in new[] { "Temporal.PlainDate.from('2025-01-01')", "null", "1" })
+        {
+            Outcome(string.Format(expression, calendar)).Should().Be("TypeError", calendar);
+        }
+    }
+
+    // A time may have an offset and stand after a date, and both are checked. '-' separates no parts of a time, so what
+    // follows it is an offset. https://tc39.es/proposal-temporal/#sec-temporal-totemporaltime
+    [TestCase("13-14", "13:00:00")]
+    [TestCase("T12-14", "12:00:00")]
+    [TestCase("2021-13", "20:21:00")]
+    [TestCase("T2021-12", "20:21:00")]
+    [TestCase("1060", "RangeError")]
+    [TestCase("152330.5", "15:23:30.5")]
+    [TestCase("10:59:60", "10:59:59")]
+    [TestCase("2025-01-01 10:00-05:00[UTC][u-ca=mayan]", "10:00:00")]
+    [TestCase("12-14", "RangeError")]
+    [TestCase("2021-12", "RangeError")]
+    [TestCase("0229", "RangeError")]
+    [TestCase("0230", "02:30:00")]
+    [TestCase("12-34-56", "RangeError")]
+    [TestCase("T10:60", "RangeError")]
+    [TestCase("10:00+ 1:00", "RangeError")]
+    [TestCase("10:00+01:60", "RangeError")]
+    [TestCase(" 10:00", "RangeError")]
+    [TestCase("2025-01-01", "RangeError")]
+    [TestCase("2025-01-01T10:00Z", "RangeError")]
+    [TestCase("2025-01T10:00", "RangeError")]
+    [TestCase("2025-13-45T10:00", "RangeError")]
+    [TestCase("garbageT10:00", "RangeError")]
+    public void PlainTimeChecksWhatStandsAroundTheTime(string input, string expected)
+    {
+        Outcome($"Temporal.PlainTime.from('{input}')").Should().Be(expected);
+    }
+
+    // The separators of a date, a time and an offset are all there or all left out, and no part may be out of range.
+    [TestCase("2025-01-01T00:00:60Z", "2025-01-01T00:00:59Z")]
+    [TestCase("20250101T000000.5+01", "2024-12-31T23:00:00.5Z")]
+    [TestCase("2025-01-01T00:00+01:00:30.5", "2024-12-31T22:59:29.5Z")]
+    [TestCase("2025-0101T00:00Z", "RangeError")]
+    [TestCase("2025-01-01T12:3456Z", "RangeError")]
+    [TestCase("2025-01-01T00:60Z", "RangeError")]
+    [TestCase("2025-01-01T00:00+01:60", "RangeError")]
+    [TestCase("2025-01-01T00:00+01:00:60", "RangeError")]
+    [TestCase("2025-01-01T00:00", "RangeError")]
+    [TestCase("2025-01-01Z", "RangeError")]
+    [TestCase("T00:00Z", "RangeError")]
+    [TestCase("+275760-09-13T00:00:00.000000001Z", "RangeError")]
+    [TestCase("+275760-09-13T00:00Z", "+275760-09-13T00:00:00Z")]
+    [TestCase("-271821-04-20T00:00Z", "-271821-04-20T00:00:00Z")]
+    [TestCase("-271821-04-20T00:00+00:01", "RangeError")]
+    public void AnInstantStringIsCheckedWhole(string input, string expected)
+    {
+        Outcome($"Temporal.Instant.from('{input}')").Should().Be(expected);
+    }
+
+    // \d takes any Unicode digit, and parsing one ended the run with a FormatException from the CLR. $ takes a newline.
+    [TestCase("Temporal.PlainDate.from('\\u0662\\u0660\\u0662\\u0665-01-01')")]
+    [TestCase("Temporal.PlainTime.from('\\u0661\\u0660:00')")]
+    [TestCase("Temporal.PlainDateTime.from('2025-01-01T\\u0661\\u0660:00')")]
+    [TestCase("Temporal.Instant.from('2025-01-01T00:00+\\u0660\\u0661:00')")]
+    [TestCase("Temporal.Duration.from('P\\u0661Y')")]
+    [TestCase("Temporal.PlainDate.from('2025-01-01\\n')")]
+    [TestCase("Temporal.PlainTime.from('10:00\\n')")]
+    [TestCase("Temporal.PlainDateTime.from('2025-01-01T10:00\\n')")]
+    [TestCase("Temporal.ZonedDateTime.from('2025-01-01\\n[UTC]')")]
+    [TestCase("Temporal.Instant.from('2025-01-01T00:00Z\\n')")]
+    [TestCase("Temporal.Duration.from('P1D\\n')")]
+    public void OnlyAsciiDigitsAndNoTrailingNewline(string expression)
+    {
+        Outcome(expression).Should().Be("RangeError");
+    }
+
+    [Test]
+    public void ZonedDateTimeRejectsAMinuteOfSixty()
+    {
+        Outcome("Temporal.ZonedDateTime.from('2025-01-01T10:60[UTC]')").Should().Be("RangeError");
+        Outcome("Temporal.ZonedDateTime.from('2025-01-01T10:59:60[UTC]')").Should().Be("2025-01-01T10:59:59+00:00[UTC]");
+    }
 }

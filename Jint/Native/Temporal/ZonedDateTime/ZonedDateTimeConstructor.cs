@@ -77,35 +77,15 @@ internal sealed partial class ZonedDateTimeConstructor : Constructor
             Throw.RangeError(_realm, "epochNanoseconds is outside the valid range");
         }
 
-        // Get time zone - per spec step 4, only IANA names are valid from ISO string bracket annotations
+        // Get time zone: an identifier, not an ISO string
         if (!timeZoneArg.IsString())
         {
             Throw.TypeError(_realm, "Time zone must be a string");
         }
 
-        var timeZone = ParseConstructorTimeZone(timeZoneArg.ToString());
+        var timeZone = TemporalHelpers.ValidateTimeZoneId(_engine, _realm, timeZoneArg.ToString());
 
-        // Get calendar - per spec step 7, use CanonicalizeCalendar directly (not ToTemporalCalendarIdentifier)
-        string calendar;
-        if (calendarArg.IsUndefined())
-        {
-            calendar = "iso8601";
-        }
-        else if (calendarArg.IsString())
-        {
-            var canonical = TemporalHelpers.CanonicalizeCalendar(_engine, calendarArg.ToString());
-            if (canonical is null)
-            {
-                Throw.RangeError(_realm, $"Invalid calendar: {calendarArg}");
-            }
-
-            calendar = canonical;
-        }
-        else
-        {
-            Throw.TypeError(_realm, "calendar must be a string");
-            calendar = null!;
-        }
+        var calendar = TemporalHelpers.ToConstructorCalendar(_engine, _realm, calendarArg);
 
         return Construct(epochNanoseconds, timeZone, calendar, newTarget);
     }
@@ -341,70 +321,39 @@ internal sealed partial class ZonedDateTimeConstructor : Constructor
     /// </summary>
     private ParsedZonedDateTime ParseZonedDateTimeString(string input)
     {
-        if (TemporalHelpers.HasNegativeZeroYear(input))
-        {
-            Throw.RangeError(_realm, "Negative zero year is not allowed");
-        }
-
-        var error = TemporalHelpers.StripAnnotations(_engine, input, out var core, out var timeZoneAnnotation, out var calendar);
+        var error = TemporalHelpers.ParseIsoString(input, out var parts);
         if (error is not null)
         {
             Throw.RangeError(_realm, error);
         }
 
+        if (parts.Date is null)
+        {
+            Throw.RangeError(_realm, "ZonedDateTime string must include a date");
+        }
+
         // An offset or a Z does not stand in for it
-        if (timeZoneAnnotation is null)
+        if (parts.TimeZone is null)
         {
             Throw.RangeError(_realm, "ZonedDateTime string must include a time zone annotation");
         }
 
-        var timeZone = TemporalHelpers.ParseTemporalTimeZoneString(_engine, _realm, timeZoneAnnotation);
-        calendar ??= "iso8601";
-
-        var separator = core.AsSpan().IndexOfAny('T', 't', ' ');
-        var date = TemporalHelpers.ParseIsoDate(separator < 0 ? core : core.Substring(0, separator));
-        if (date is null)
+        var timeZone = TemporalHelpers.ValidateTimeZoneId(_engine, _realm, parts.TimeZone);
+        var calendar = TemporalHelpers.CanonicalizeAnnotatedCalendar(_engine, parts.Calendar);
+        if (calendar is null)
         {
-            Throw.RangeError(_realm, "Invalid date");
-        }
-
-        if (separator < 0)
-        {
-            return new ParsedZonedDateTime(date.Value, Time: null, timeZone, calendar, HasUtcDesignator: false, OffsetNanoseconds: null, OffsetHasSubMinutePrecision: false);
-        }
-
-        var remainder = core.Substring(separator + 1);
-        var timeEnd = remainder.AsSpan().IndexOfAny("Zz+-".AsSpan());
-        var timeString = timeEnd < 0 ? remainder : remainder.Substring(0, timeEnd);
-
-        // Handle leap second
-        var time = TemporalHelpers.ParseIsoTime(timeString.Replace(":60", ":59"));
-        if (time is null)
-        {
-            Throw.RangeError(_realm, "Invalid time");
-        }
-
-        var hasUtcDesignator = false;
-        long? offsetNanoseconds = null;
-        var offsetHasSubMinutePrecision = false;
-        if (timeEnd >= 0)
-        {
-            var offset = remainder.Substring(timeEnd);
-            hasUtcDesignator = offset is "Z" or "z";
-            if (!hasUtcDesignator)
-            {
-                offsetNanoseconds = TemporalHelpers.ParseOffsetString(offset);
-                if (offsetNanoseconds is null)
-                {
-                    Throw.RangeError(_realm, "Invalid offset");
-                }
-
-                offsetHasSubMinutePrecision = HasOffsetSubMinutePrecision(offset);
-            }
+            Throw.RangeError(_realm, $"Invalid calendar: {parts.Calendar}");
         }
 
         // The limits are not checked here: with offset "use" only the resulting instant has to be within them
-        return new ParsedZonedDateTime(date.Value, time, timeZone, calendar, hasUtcDesignator, offsetNanoseconds, offsetHasSubMinutePrecision);
+        return new ParsedZonedDateTime(
+            parts.Date.Value,
+            parts.Time,
+            timeZone,
+            calendar,
+            parts.HasUtcDesignator,
+            parts.OffsetNanoseconds,
+            OffsetHasSubMinutePrecision: parts.Offset is not null && HasOffsetSubMinutePrecision(parts.Offset));
     }
 
     /// <summary>
@@ -605,78 +554,6 @@ internal sealed partial class ZonedDateTimeConstructor : Constructor
         ns *= TemporalHelpers.NanosecondsPerDay;
         ns += dateTime.Time.TotalNanoseconds();
         return ns;
-    }
-
-    /// <summary>
-    /// Constructor-specific timezone parsing per spec step 4.
-    /// Unlike ToTemporalTimeZoneIdentifier, this rejects ISO datetime strings where the
-    /// bracket annotation contains only a UTC offset (not an IANA name).
-    /// </summary>
-    private string ParseConstructorTimeZone(string input)
-    {
-        if (string.IsNullOrEmpty(input))
-        {
-            Throw.RangeError(_realm, "Invalid time zone string");
-            return null!;
-        }
-
-        // Step 4a: ParseTemporalTimeZoneString
-        // Step 1 of ParseTemporalTimeZoneString: try parsing as a plain TimeZoneIdentifier
-        // If the whole string is just a timezone identifier (IANA name or UTC offset), accept it
-        var bracketStart = input.IndexOf('[');
-        var hasDateTimeSeparator = false;
-        if (input.Length > 4 && char.IsDigit(input[0]))
-        {
-            for (var i = 4; i < input.Length; i++)
-            {
-                if (input[i] == 'T' || input[i] == 't')
-                {
-                    hasDateTimeSeparator = true;
-                    break;
-                }
-            }
-        }
-
-        if (!hasDateTimeSeparator && bracketStart < 0)
-        {
-            // Plain identifier (not an ISO string) — use normal path
-            return TemporalHelpers.ParseTemporalTimeZoneString(_engine, _realm, input);
-        }
-
-        // It's an ISO datetime string — extract bracket annotation
-        // Per spec: if the bracket annotation is a UTC offset, [[TimeZoneIANAName]] is empty → reject
-        if (bracketStart >= 0)
-        {
-            var bracketEnd = input.IndexOf(']', bracketStart);
-            if (bracketEnd > bracketStart)
-            {
-                var annotation = input.Substring(bracketStart + 1, bracketEnd - bracketStart - 1);
-                // Skip calendar annotations
-                if (!annotation.StartsWith("u-ca=", StringComparison.Ordinal))
-                {
-                    // Strip critical flag
-                    if (annotation.Length > 0 && annotation[0] == '!')
-                    {
-                        annotation = annotation.Substring(1);
-                    }
-
-                    // Per spec step 4c: if TimeZoneIANAName is empty, throw RangeError
-                    // UTC offsets start with +/-/−, IANA names don't
-                    if (TemporalHelpers.IsOffsetString(annotation))
-                    {
-                        Throw.RangeError(_realm, "UTC offset time zones from ISO strings are not valid for the ZonedDateTime constructor");
-                        return null!;
-                    }
-
-                    // It's an IANA name — validate and return
-                    return TemporalHelpers.ParseTemporalTimeZoneString(_engine, _realm, input);
-                }
-            }
-        }
-
-        // No valid timezone annotation found
-        Throw.RangeError(_realm, $"Invalid time zone: {input}");
-        return null!;
     }
 
     private string ToTemporalTimeZoneIdentifier(JsValue timeZoneLike)
