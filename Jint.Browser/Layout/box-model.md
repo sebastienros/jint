@@ -70,8 +70,10 @@ its content keeps its rows, since an editor that sizes its layers from its conta
 An absolute box with both `top` and `bottom` set and an `auto` height covers its parent's box.
 
 **A block-level or inline-block box takes its own width.** Its `width`, else its containing block's, clamped by
-`min-width` and `max-width` (CSS 2 §10.3.3), resolved as `getComputedStyle` resolves them; its margins are not
-applied, so it stays at its parent's left edge. An inline box keeps its parent's width: `width` does not apply
+`min-width` and `max-width` (CSS 2 §10.3.3), resolved as `getComputedStyle` resolves them, with a percentage of the
+containing block's content width. Math that mixes the two — `calc(100% - 200px)`, `min(100%, 40rem)` — is text in a
+computed value, and `ResolvedLengths.Pixels`, which every length layout reads goes through, finishes it, no longer
+than a browser lays out (2²⁵px). The box's margins are not applied, so it stays at its parent's left edge. An inline box keeps its parent's width: `width` does not apply
 to it, and there is no inline flow to place it in.
 
 **A wrapping flex row is collected into lines.** [CSS Flexbox §9.3](https://drafts.csswg.org/css-flexbox/#algo-line-break)
@@ -107,7 +109,7 @@ leaves it alone: a class toggled outside a Bootstrap `.row` in a block container
 shell around it, moves none of the page's rows. A document without one notes nothing.
 
 **Grid items are placed in the column tracks auto-placement gives them.** A grid container whose
-`grid-template-columns` resolves to used widths (lengths, percentages, `fr`, `minmax(<length-percentage>, <flex>)`,
+`grid-template-columns` resolves to used widths (lengths, percentages, math of the two, `fr`, `minmax(<length-percentage>, <flex>)`,
 an integer `repeat()`) places its in-flow items as [CSS Grid 2 §8](https://drafts.csswg.org/css-grid-2/#placement)
 does (`Layout/GridPlacement`): definite lines and spans from `grid-row`, `grid-column`, `grid-area` and the longhands,
 negative lines counted from the end of the explicit grid, then [§8.5](https://drafts.csswg.org/css-grid-2/#auto-placement-algo)'s
@@ -143,7 +145,8 @@ wide as those minima, and its automatic minimum keeps its items' min-content con
 of them when it wraps): a group is never shrunk below its buttons. While a row is sized from its items its width is
 indefinite ([§7.2.3](https://drafts.csswg.org/css-flexbox/#flex-basis-property)): an item whose `flex-basis` is a
 percentage or `content` counts its `width` there, else its content, as Edge's does; its percentage `width` does not
-resolve, its percentage `min-width` is zero ([CSS Sizing 3 §5.2.1](https://drafts.csswg.org/css-sizing-3/#cyclic-percentage-contribution)),
+resolve, and the percentage in its `min-width` or padding is zero, which leaves `calc(50% + 10px)` its 10px
+([CSS Sizing 3 §5.2.1](https://drafts.csswg.org/css-sizing-3/#cyclic-percentage-contribution)),
 and each resolves against the width the row then gets, where a `content` basis is the item's content whatever its
 `width`. An item's `flex-basis`, `width`, `min-width` and `max-width` size its content box under the initial `content-box`, so its
 box adds its horizontal padding and border to them ([CSS Box Sizing 3](https://drafts.csswg.org/css-box-sizing-3/#box-sizing)).

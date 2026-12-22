@@ -19,6 +19,9 @@ public sealed class FlexItemSizeTests
     /// </summary>
     [TestCase("flex-basis: 50%", TestName = "{m}(flex-basis)")]
     [TestCase("width: 50%", TestName = "{m}(width)")]
+    [TestCase("flex-basis: calc(50% + 10px)", TestName = "{m}(flex-basis math)")]
+    [TestCase("width: calc(50% + 10px)", TestName = "{m}(width math)")]
+    [TestCase("max-width: calc(50% + 2px)", TestName = "{m}(max-width math)")]
     public async Task APercentageInAContentSizedRowIsItsItemsContentWhileTheRowIsSized(string size)
     {
         await using var browser = NewBrowser();
@@ -51,6 +54,7 @@ public sealed class FlexItemSizeTests
     /// </summary>
     [TestCase("flex-basis: content; width: 100px", "g:0,116 a:0,16 b:16,16 sp:116,284", TestName = "{m}(content)")]
     [TestCase("flex-basis: 50%; width: 100px", "g:0,116 a:0,58 b:58,16 sp:116,284", TestName = "{m}(percentage)")]
+    [TestCase("flex-basis: calc(50% + 10px); width: 100px", "g:0,116 a:0,68 b:68,16 sp:116,284", TestName = "{m}(percentage math)")]
     public async Task AContentSizedRowCountsTheWidthOfAnItemWithoutALengthBasis(string size, string expected)
     {
         await using var browser = NewBrowser();
@@ -63,9 +67,17 @@ public sealed class FlexItemSizeTests
     /// https://drafts.csswg.org/css-sizing-3/#cyclic-percentage-contribution: while a content-sized row is sized from
     /// its items, an item's percentage min-width resolves against zero rather than giving way to its automatic
     /// minimum, so it widens the row no more than its basis does; laid out at the row's width, the percentage resolves.
+    /// Math keeps the length beside such a percentage, and so does padding.
     /// </summary>
     [TestCase("flex-basis: 0; min-width: 50%", "g:0,16 a:0,8 b:8,16 sp:16,384", TestName = "{m}(zero basis)")]
     [TestCase("min-width: 50%", "g:0,32 a:0,16 b:16,16 sp:32,368", TestName = "{m}(content basis)")]
+    [TestCase("flex-basis: 0; min-width: calc(50% + 10px)", "g:0,26 a:0,23 b:23,16 sp:26,374", TestName = "{m}(calc)")]
+    [TestCase("min-width: calc(50% + 10px)", "g:0,32 a:0,26 b:26,16 sp:32,368", TestName = "{m}(calc, content basis)")]
+    [TestCase("flex-basis: 0; min-width: calc(50% + 10px); padding: 0 5px", "g:0,36 a:0,38 b:38,16 sp:36,364", TestName = "{m}(calc, content-box)")]
+    [TestCase("flex-basis: 0; min-width: calc(50% - 10px)", "g:0,16 a:0,0 b:0,16 sp:16,384", TestName = "{m}(calc below zero)")]
+    [TestCase("flex-basis: 0; min-width: max(50%, 10px)", "g:0,26 a:0,13 b:13,16 sp:26,374", TestName = "{m}(max)")]
+    [TestCase("flex-basis: 0; min-width: min(50%, 10px)", "g:0,16 a:0,8 b:8,16 sp:16,384", TestName = "{m}(min)")]
+    [TestCase("flex-basis: 0; min-width: clamp(10px, 50%, 30px)", "g:0,26 a:0,13 b:13,16 sp:26,374", TestName = "{m}(clamp)")]
     public async Task APercentageMinWidthIsZeroWhileAContentSizedRowIsSized(string size, string expected)
     {
         await using var browser = NewBrowser();
