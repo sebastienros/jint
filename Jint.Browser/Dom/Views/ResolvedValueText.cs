@@ -76,7 +76,7 @@ internal static class ResolvedValueText
     }
 
     // Splits at `separator` outside parentheses and quotes; whitespace splitting treats any white space as one.
-    private static List<string> Split(string text, char separator)
+    internal static List<string> Split(string text, char separator)
     {
         var parts = new List<string>();
         var depth = 0;

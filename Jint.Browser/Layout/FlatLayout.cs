@@ -790,19 +790,14 @@ internal sealed class FlatLayout
         // box's own width. Anything else — a rotation, a scale, several functions — moves nothing here.
         private double TranslationX(Styling.NativeCssComputedStyle style, Element element)
         {
-            var text = CssCascade.ValueOf(style, "transform")?.Trim();
-            if (text is null or "" or "none" || !text.EndsWith(')'))
-            {
-                return 0;
-            }
-
+            var text = ResolvedLengths.Resolve("transform", style.GetNormalizedProperty("transform"), style, ViewportOf()).Trim();
             var open = text.IndexOf('(', StringComparison.Ordinal);
-            if (open <= 0 || text.IndexOf(')', StringComparison.Ordinal) != text.Length - 1)
+            if (open <= 0 || ResolvedLengths.Close(text, open) != text.Length - 1)
             {
                 return 0;
             }
 
-            var arguments = text[(open + 1)..^1].Split(',', StringSplitOptions.TrimEntries);
+            var arguments = ResolvedValueText.Split(text[(open + 1)..^1], ',');
             var argument = text[..open].Trim().ToLowerInvariant() switch
             {
                 "translate" or "translatex" or "translate3d" => arguments[0],

@@ -37,14 +37,43 @@ public sealed class LengthPercentageMathTests
     [TestCase("left: calc(50% - 10px)", "x:190,16")]
     [TestCase("left: calc(10% - 100px)", "x:-60,16")]
     [TestCase("right: calc(50% - 10px)", "x:194,16")]
+    [TestCase("left: 0; width: 40px; transform: translate(calc(50% - 10px))", "x:10,40")]
+    [TestCase("left: 0; width: 40px; transform: translate(calc(-50% + 1rem), 0)", "x:-4,40")]
+    [TestCase("left: 0; width: 40px; transform: translate(min(50%, 10px), calc(1px + 1%))", "x:10,40")]
+    [TestCase("left: 0; width: 40px; transform: translate3d(max(10%, 8px), 0, 0)", "x:8,40")]
+    [TestCase("left: 0; width: 40px; transform: translateX(1rem)", "x:16,40")]
     public async Task APositionedBoxsWidthAndInsets(string style, string expected)
         => (await BoxesAsync($"<div style='position:relative;width:400px;height:50px'><div id=x style='position:absolute;{style}'><i></i></div></div>", "x"))
             .Should().Be(expected);
 
+    /// <summary>
+    /// https://drafts.csswg.org/css-values-4/#calc-range: track math below zero is zero. A negative percentage that a
+    /// <c>var()</c> brings in makes the track list invalid instead, whatever the container's width, so the grid has no
+    /// columns.
+    /// </summary>
+    [TestCase("calc(100% - 300px) 300px", "a:0,100 b:100,300")]
+    [TestCase("calc(10% - 100px) 1fr", "a:0,0 b:0,400")]
+    [TestCase("calc(-50%) 1fr", "a:0,0 b:0,400")]
+    [TestCase("calc(10px - 20px) 1fr", "a:0,0 b:0,400")]
+    [TestCase("minmax(calc(10px - 20px), 1fr) 1fr", "a:0,200 b:200,200")]
+    [TestCase("var(--negative) 1fr", "a:0,400 b:0,400")]
+    public async Task AGridsColumnTracks(string tracks, string expected)
+        => (await BoxesAsync($"<div style='display:grid;width:400px;--negative:-5%;grid-template-columns:{tracks}'><div id=a></div><div id=b></div></div>", "a", "b"))
+            .Should().Be(expected);
+
+    /// <summary>A length that overflows is as long as a browser's longest, so a flex line still settles on widths.</summary>
+    [TestCase("flex: 0 1 1e308%", "x:0,400 sp:400,0")]
+    [TestCase("flex: 0 1 calc(1e308px + 1e308px + 1%)", "x:0,400 sp:400,0")]
+    [TestCase("flex: 0 10 1e308px", "x:0,400 sp:400,0")]
+    [TestCase("flex: 0 0 calc(1e308px + 1e308px + 1%)", "x:0,33554432 sp:33554432,0")]
+    public async Task AFlexItemsLengthThatOverflows(string style, string expected)
+        => (await BoxesAsync($"<div style='display:flex;width:400px'><span id=x style='{style}'><i></i></span><div id=sp style='flex:1'></div></div>", "x", "sp"))
+            .Should().Be(expected);
+
+    /// <summary>Flex factors that overflow leave an item its base size; Edge, which bounds them, shrinks it to 400.</summary>
     [Test]
-    public async Task AGridsColumnTracks()
-        => (await BoxesAsync("<div style='display:grid;width:400px;grid-template-columns:calc(100% - 300px) 300px'><div id=a></div><div id=b></div></div>", "a", "b"))
-            .Should().Be("a:0,100 b:100,300");
+    public async Task AFlexFactorThatOverflowsStillSettles()
+        => (await BoxesAsync("<div style='display:flex;width:400px'><span id=x style='flex:0 1e308 500px'><i></i></span></div>", "x")).Should().Be("x:0,500");
 
     /// <summary>
     /// https://drafts.csswg.org/css-align-3/#column-row-gap: a gap's percentage is of the row's inner width, and of zero

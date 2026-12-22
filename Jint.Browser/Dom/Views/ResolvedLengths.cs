@@ -26,6 +26,9 @@ internal static class ResolvedLengths
     // Bounds a math expression's nesting, as the textual var() substitution is bounded.
     private const int MaxDepth = 32;
 
+    // The longest length layout uses, Chromium's largest layout unit: one that overflows is that long, not infinite.
+    private const double MaxPixels = 1 << 25;
+
     // The lengths one computed value resolves against, computed only when a unit needs them. A percentage
     // resolves only where it is relative to a font size (font-size's own, line-height's) or once layout knows the
     // size it is of (Pixels); otherwise it stays.
@@ -102,7 +105,8 @@ internal static class ResolvedLengths
         name is "row-gap" or "column-gap" or "width" or "height" or "min-width" or "min-height" or "max-width" or
             "max-height" or "block-size" or "inline-size" or "min-block-size" or "min-inline-size" or "max-block-size" or
             "max-inline-size" or "flex-basis" or "flex-grow" or "flex-shrink" or "line-height" or "outline-width" or
-            "column-rule-width" or "column-width" or "perspective" or "tab-size" ||
+            "column-rule-width" or "column-width" or "perspective" or "tab-size" or "grid-template-columns" or
+            "grid-template-rows" ||
         name.StartsWith("padding-", StringComparison.Ordinal) || name.StartsWith("scroll-padding-", StringComparison.Ordinal) ||
         name.StartsWith("border-", StringComparison.Ordinal) && (name.EndsWith("-width", StringComparison.Ordinal) ||
             name.EndsWith("-radius", StringComparison.Ordinal));
@@ -175,21 +179,23 @@ internal static class ResolvedLengths
     /// The pixels of a length-percentage that <see cref="Resolve"/> answered, with its percentages of
     /// <paramref name="percentOf"/>: <c>100px</c>, <c>50%</c>, <c>0</c>, or a math function that mixes the two —
     /// <c>calc(100% - 200px)</c>, <c>min(100%, 40rem)</c> — which stays text until the size its percentage is of is
-    /// known (CSS Values 4 §10.11). <see langword="null"/> for a keyword, for a length that needs layout, and for a
+    /// known (CSS Values 4 §10.11). A length past what a browser lays out is that long. <see langword="null"/> for a keyword, for a length that needs layout, and for a
     /// percentage, in math or not, of an indefinite size (<see cref="double.NaN"/>).
     /// </summary>
     internal static double? Pixels(string? text, double percentOf)
     {
         if (text is null) return null;
-        if (TryPixels(text, out var pixels)) return pixels;
+        if (TryPixels(text, out var pixels)) return Bounded(pixels);
         if (double.IsNaN(percentOf)) return null;
         if (text.EndsWith('%'))
         {
             return double.TryParse(text.AsSpan(0, text.Length - 1), NumberStyles.Float, CultureInfo.InvariantCulture, out var percent) &&
-                double.IsFinite(percent) ? percent * percentOf / 100 : null;
+                double.IsFinite(percent) ? Bounded(percent * percentOf / 100) : null;
         }
         return text.EndsWith(')') ? MathPixels(text, percentOf) : null;
     }
+
+    private static double? Bounded(double pixels) => double.IsNaN(pixels) ? null : Math.Clamp(pixels, -MaxPixels, MaxPixels);
 
     private static double? MathPixels(string text, double percentOf)
     {
@@ -197,18 +203,19 @@ internal static class ResolvedLengths
         var parser = new Parser(text, open + 1, text.Length - 1,
             new Basis(null, Viewport.Default, percentOf: PercentOf.Size, size: percentOf), null);
         return open > 0 && parser.TryFunction(text.Substring(0, open).ToLowerInvariant(), out var value) && value.Kind == Kind.Length
-            ? value.Amount
+            ? Bounded(value.Amount)
             : null;
     }
 
     /// <summary>
     /// <see cref="Pixels"/> for a property that refuses negatives, as every size, padding and gap does: math that comes
-    /// out below zero is zero (CSS Values 4 §10.12), and a negative length is not a value it has.
+    /// out below zero is zero (CSS Values 4 §10.12), and a negative length or percentage is not a value it has, whatever
+    /// the percentage is of.
     /// </summary>
     internal static double? NonNegativePixels(string? text, double percentOf)
-        => Pixels(text, percentOf) is not { } pixels ? null
+        => text is null || text.StartsWith('-') && text.EndsWith('%') || Pixels(text, percentOf) is not { } pixels ? null
             : pixels >= 0 ? pixels
-            : text!.EndsWith(')') ? 0 : null;
+            : text.EndsWith(')') ? 0 : null;
 
     /// <summary>A signed <c>px</c> length, or a bare zero.</summary>
     internal static bool TryPixels(string text, out double pixels)
@@ -442,7 +449,7 @@ internal static class ResolvedLengths
     }
 
     // The index of the parenthesis that closes the one at `open`, or -1.
-    private static int Close(string text, int open)
+    internal static int Close(string text, int open)
     {
         var depth = 0;
         for (var i = open; i < text.Length; i++)

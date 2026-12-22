@@ -335,11 +335,17 @@ internal static class FlexRow
 
                 var item = items[i];
                 var target = item.Base;
-                if (remaining != 0 && double.IsFinite(remaining))
+                if (remaining != 0)
                 {
                     target += growing
                         ? remaining * item.Grow / factors
                         : scaledShrink > 0 ? remaining * item.Shrink * item.Base / scaledShrink : 0;
+
+                    // Factors large enough to overflow share nothing, rather than leaving a width no step can settle.
+                    if (!double.IsFinite(target))
+                    {
+                        target = item.Base;
+                    }
                 }
 
                 var clamped = Math.Max(Math.Max(Math.Min(target, item.Maximum), item.Minimum), 0);
