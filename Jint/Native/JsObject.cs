@@ -90,6 +90,13 @@ public sealed partial class JsObject : ObjectInstance
         WriteOverflowUnchecked(_overflow, overflowIndex, value);
     }
 
+    /// <summary>The hidden-class shape, or <see langword="null"/> when in dictionary mode.</summary>
+    internal Shape? ShapeOfOrNull
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _shape;
+    }
+
     // plain objects have no exotic own keys; shape/dictionary state answers exactly
     internal override bool HasNoEnumerableOwnStringKeys() => HasNoEnumerableOwnStringKeysCore();
 

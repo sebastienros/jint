@@ -755,6 +755,17 @@ internal abstract partial class IteratorInstance : ObjectInstance
         private uint _fastArrayBound;
         private uint _fastArrayIndex;
 
+        // Shape-mode fast path: a plain JsObject in ShapeMode has exclusively enumerable own string
+        // keys stored in its immutable Shape, so steps read straight out of _keys (a JsValue[] from
+        // Shape.TryGetOrderedKeyStrings) without per-key ProbeOwnPropertyChecked. When the keys run out
+        // and the prototype chain contributes nothing (no [[Prototype]], or an Object.prototype / plain
+        // object that ends the chain and has no enumerable string keys), the enumeration ends without
+        // walking it. The chain is examined then rather than at loop entry, so what the body did to the
+        // [[Prototype]] or to a prototype member is honoured, and a loop left by break never scans it. A
+        // shape change mid-enumeration, or a chain that may contribute, clears _fastShape and resumes
+        // the general loop at the exact (_current, _keys, _index) cursor.
+        private Shape? _fastShape;
+
         // Keys of the level currently being walked that probed Missing at their turn (deleted or
         // absent before they were reached). Usually null — populated only when a key vanishes
         // mid-enumeration. A shadow set, when it is later built, must treat these as never-present:
@@ -783,6 +794,19 @@ internal abstract partial class IteratorInstance : ObjectInstance
 
         private void InitializeEnumeration(ObjectInstance target)
         {
+            _fastShape = null;
+
+            if (target is JsObject shapeObj
+                && (shapeObj._type & InternalTypes.ShapeMode) != InternalTypes.Empty
+                && shapeObj.ShapeOf.TryGetOrderedKeyStrings(out var shapeKeys))
+            {
+                _fastArray = null;
+                _current = shapeObj;
+                _keys = shapeKeys;
+                _fastShape = shapeObj.ShapeOf;
+                return;
+            }
+
             if (target is JsArray array
                 && array.TryStartForInIndexMode(out var bound)
                 && PrototypeChainHasNoEnumerableStringKeys(array))
@@ -831,6 +855,39 @@ internal abstract partial class IteratorInstance : ObjectInstance
 
         internal override bool TryStepValue([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out JsValue? value)
         {
+            var fastShape = _fastShape;
+            if (fastShape is not null)
+            {
+                var shapeObj = Unsafe.As<JsObject>(_current!);
+                if (ReferenceEquals(shapeObj.ShapeOfOrNull, fastShape))
+                {
+                    var fastKeys = Unsafe.As<JsValue[]>(_keys);
+                    var fastIdx = _index;
+                    if ((uint) fastIdx < (uint) fastKeys.Length)
+                    {
+                        _index = fastIdx + 1;
+                        value = fastKeys[fastIdx];
+                        return true;
+                    }
+
+                    var proto = shapeObj._prototype;
+                    if (proto is null
+                        || (proto is ObjectPrototype or JsObject
+                            && proto._prototype is null
+                            && proto.HasNoEnumerableOwnStringKeys()))
+                    {
+                        _fastShape = null;
+                        _current = null;
+                        value = null;
+                        return false;
+                    }
+                }
+
+                // Shape mutated mid-enumeration or prototype chain needs to be walked:
+                // _current, _keys, and _index are already positioned for the general loop.
+                _fastShape = null;
+            }
+
             var fastArray = _fastArray;
             if (fastArray is not null)
             {
@@ -1020,6 +1077,7 @@ internal abstract partial class IteratorInstance : ObjectInstance
             _fastArray = null;
             _fastArrayBound = 0;
             _fastArrayIndex = 0;
+            _fastShape = null;
         }
     }
 

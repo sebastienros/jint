@@ -373,8 +373,11 @@ them `greedy-dotstar-test` −88.2% and `icase-literal-test` −44.2%. `string-v
   `main` on x64. The fixed cost predates gregsex#46.
 - **A many-match case-insensitive global replace**: `replace(/ZAB/gi)` with about 1,640 matches over 64 KiB read
   168 µs against 98 µs on `main` in an in-process x64 probe. No gate row covers it yet.
-- **Batches beyond split**: global `match` and plain-string replace still search once per match; the same
-  `FindRanges` batch would serve them.
+- **Batches beyond split** (done): global `match` and plain-string replace take their matches from the same
+  `FindRanges` batch as split, so a run of matches pays one executor entry, one search budget and one timeout
+  interval instead of one of each per match. A sticky regexp (its search is anchored at `lastIndex`) and a replace that
+  reads captures (a `$` template or a replacer function, which needs the group spans `FindRanges` does not write)
+  still search once per match.
 - **Acornima still validates every regex literal at parse time** (an early error is a parse-time error), so a
   literal is parsed twice. A parse-time validator on the GregsEx parser would remove one pass and one source of
   disagreement; error messages would then need their own text, since GregsEx diagnostics are codes.
