@@ -2955,7 +2955,7 @@ public sealed partial class Engine : IDisposable
         ScriptRecord scriptRecord,
         ParserOptions parserOptions,
         in ParsingConstraints parsingConstraints,
-        bool completionValueObservable = true)
+        bool completionValueObservable)
     {
         // Reading Debugger creates the handler (and claims the engine) on first use. Only a host that already
         // touched it can have subscribed to BeforeEvaluate; debug mode still creates it here, so its initial

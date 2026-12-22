@@ -87,4 +87,45 @@ public class CompletionValueTests
         _engine.Evaluate("eval('try { throw 1; } catch (e) { 4; }')").AsNumber().Should().Be(4d);
         _engine.Evaluate("eval('switch (2) { case 2: 8; }')").AsNumber().Should().Be(8d);
     }
+
+    [Test]
+    public void ExecuteThenEvaluateOfOnePreparedScript()
+    {
+        // Execute does not observe completion values, Evaluate of the same prepared script must still get one
+        var prepared = Engine.PrepareScript("var s = 0; for (var i = 0; i < 3; i++) { s += 1; }");
+
+        _engine.Execute(prepared);
+        _engine.Execute(prepared);
+
+        _engine.Evaluate(prepared).AsNumber().Should().Be(3d);
+        new Engine().Evaluate(prepared).AsNumber().Should().Be(3d);
+    }
+
+    [Test]
+    public void EvaluateInsideExecute()
+    {
+        _engine.SetValue("host", new Func<JsValue>(() => _engine.Evaluate("var n = 0; for (var i = 0; i < 3; i++) { n += 1; }")));
+
+        _engine.Execute("var r = host();");
+
+        _engine.GetValue("r").AsNumber().Should().Be(3d);
+    }
+
+    [Test]
+    public void ExecuteInsideEvaluate()
+    {
+        _engine.SetValue("host", new Action(() => _engine.Execute("var q = 0; q += 1;")));
+
+        _engine.Evaluate("var s = 0; for (var i = 0; i < 3; i++) { host(); s += 1; }").AsNumber().Should().Be(3d);
+    }
+
+    [Test]
+    public void EvalInsideExecute()
+    {
+        _engine.Execute("var direct = eval('var e = 0; for (var i = 0; i < 3; i++) { e += 1; }');");
+        _engine.Execute("var indirect = (0, eval)('var f = 0; for (var i = 0; i < 3; i++) { f += 1; }');");
+
+        _engine.GetValue("direct").AsNumber().Should().Be(3d);
+        _engine.GetValue("indirect").AsNumber().Should().Be(3d);
+    }
 }
