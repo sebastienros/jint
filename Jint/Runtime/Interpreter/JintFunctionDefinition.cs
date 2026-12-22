@@ -585,6 +585,14 @@ internal sealed class JintFunctionDefinition
         public bool ArgumentsObjectNeeded;
 
         /// <summary>
+        /// The specification's argumentsObjectNeeded
+        /// (https://tc39.es/ecma262/#sec-functiondeclarationinstantiation steps 15-18): whether the function has an
+        /// arguments object of its own at all. <see cref="ArgumentsObjectNeeded"/> is this narrowed to the functions
+        /// whose source can name it; a debugger can name it anywhere, so it asks this one.
+        /// </summary>
+        public bool ArgumentsObjectReachable;
+
+        /// <summary>
         /// True when something a synchronous call creates can resolve this function's <c>arguments</c> binding
         /// after the call has returned: an arrow naming it, or a direct eval, whose code can leave such an arrow
         /// behind (<see cref="ArgumentsCaptureAstVisitor"/>). A read that late cannot mark the object as escaping in
@@ -804,6 +812,7 @@ internal sealed class JintFunctionDefinition
         // Whether this function has an arguments object of its own for anything to reach: the steps
         // above are the spec's, and everything below is Jint declining to build one nothing can name.
         var argumentsObjectReachable = state.ArgumentsObjectNeeded;
+        state.ArgumentsObjectReachable = argumentsObjectReachable;
 
         if (state.ArgumentsObjectNeeded)
         {
