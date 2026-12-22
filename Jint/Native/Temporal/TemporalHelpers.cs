@@ -586,10 +586,9 @@ internal static class TemporalHelpers
         }
 
         // Parse annotations to extract calendar
-        // Track calendar and timezone annotations for validation
+        // Track calendar annotations for validation
         var calendarCount = 0;
         var hasCriticalCalendar = false;
-        var timeZoneCount = 0;
 
         var pos = bracketIndex;
         while (pos < input.Length && input[pos] == '[')
@@ -657,10 +656,11 @@ internal static class TemporalHelpers
                 }
                 // Other non-critical key-value annotations are ignored
             }
-            else
+            else if (pos != bracketIndex || !IsTimeZoneIdentifier(annotation.AsSpan()))
             {
-                // Time zone annotation (no '=')
-                timeZoneCount++;
+                // Time zone annotation (no '='): the first annotation or none
+                coreString = input;
+                return "Invalid time zone annotation";
             }
 
             pos = endBracket + 1;
@@ -680,14 +680,58 @@ internal static class TemporalHelpers
             return "Multiple calendar annotations with critical flag";
         }
 
-        // Validate: Multiple timezone annotations are invalid
-        if (timeZoneCount > 1)
+        return null;
+    }
+
+    /// <summary>
+    /// Whether the content of a time zone annotation, without its critical flag, is a <c>TimeZoneIdentifier</c>: an offset
+    /// to the minute or an IANA name. An operation that ignores the annotation still parses it, so a malformed one makes
+    /// the whole string invalid. https://tc39.es/proposal-temporal/#sec-temporal-iso8601grammar
+    /// </summary>
+    internal static bool IsTimeZoneIdentifier(ReadOnlySpan<char> identifier)
+    {
+        if (identifier.Length > 0 && identifier[0] is '+' or '-')
         {
-            coreString = input;
-            return "Multiple timezone annotations";
+            // UTCOffset[~SubMinutePrecision]: an hour, or an hour and a minute with or without a colon between them
+            return identifier.Length switch
+            {
+                3 => IsBelow(identifier.Slice(1), 24),
+                5 => IsBelow(identifier.Slice(1, 2), 24) && IsBelow(identifier.Slice(3), 60),
+                6 => IsBelow(identifier.Slice(1, 2), 24) && identifier[3] == ':' && IsBelow(identifier.Slice(4), 60),
+                _ => false,
+            };
         }
 
-        return null;
+        // TimeZoneIANAName: components separated by '/', each starting with a letter, '.' or '_'
+        var atComponentStart = true;
+        foreach (var c in identifier)
+        {
+            if (c == '/')
+            {
+                if (atComponentStart)
+                {
+                    return false;
+                }
+
+                atComponentStart = true;
+                continue;
+            }
+
+            if (!char.IsAsciiLetter(c) && c is not ('.' or '_')
+                && (atComponentStart || (!char.IsAsciiDigit(c) && c is not ('-' or '+'))))
+            {
+                return false;
+            }
+
+            atComponentStart = false;
+        }
+
+        return !atComponentStart;
+
+        static bool IsBelow(ReadOnlySpan<char> twoDigits, int limit)
+            => char.IsAsciiDigit(twoDigits[0])
+               && char.IsAsciiDigit(twoDigits[1])
+               && (twoDigits[0] - '0') * 10 + (twoDigits[1] - '0') < limit;
     }
 
     /// <summary>
@@ -1037,7 +1081,6 @@ internal static class TemporalHelpers
     {
         var calendarCount = 0;
         var hasCalendarCritical = false;
-        var timeZoneCount = 0;
 
         // Walks the annotation list rather than scanning it with a regex. The pattern this replaces —
         // \[(!?)([^\]]+)\] — is quadratic on an input holding no ']' at all: every one of the n start
@@ -1109,55 +1152,11 @@ internal static class TemporalHelpers
                     }
                 }
             }
-            else
+            else if (open != 0 || !IsTimeZoneIdentifier(content.AsSpan()))
             {
-                // Time zone annotation (no = sign)
-                timeZoneCount++;
-
-                // Reject sub-minute offsets in time zone annotations
-                // Check if it looks like an offset: +/-HH:MM:SS or similar
-                if (content.Length > 6 &&
-                    (content[0] == '+' || content[0] == '-') &&
-                    char.IsDigit(content[1]))
-                {
-                    // It's an offset-style time zone; check for sub-minute parts
-                    // Valid: +05:30, -07:00, +0530
-                    // Invalid: -07:00:01, -070001, -07:00:00.1
-                    var stripped = content.Substring(1); // Remove sign
-                    int colonCount = 0;
-                    foreach (var c in stripped)
-                    {
-                        if (c == ':') colonCount++;
-                    }
-
-                    // More than 1 colon means sub-minute offset
-                    if (colonCount > 1)
-                    {
-                        return false;
-                    }
-
-                    // Check for packed format with seconds (6+ digits)
-                    var digits = stripped.Replace(":", "");
-                    var dotIdx = digits.IndexOf('.');
-                    var digitPart = dotIdx >= 0 ? digits.Substring(0, dotIdx) : digits;
-                    if (digitPart.Length > 4)
-                    {
-                        return false;
-                    }
-                }
-
-                // Unknown critical time zone annotation
-                if (critical && timeZoneCount > 1)
-                {
-                    return false;
-                }
+                // Time zone annotation (no = sign): the first annotation or none
+                return false;
             }
-        }
-
-        // Multiple time zone annotations
-        if (timeZoneCount > 1)
-        {
-            return false;
         }
 
         // Multiple calendar annotations with any critical flag
@@ -1712,28 +1711,6 @@ internal static class TemporalHelpers
     }
 
     /// <summary>
-    /// Throws RangeError for observation-based calendars that cannot be used in Temporal.
-    /// "islamic" and "islamic-rgsa" are only valid for Intl.DateTimeFormat, not Temporal.
-    /// </summary>
-    internal static void RejectTemporalUnsupportedCalendar(Engine engine, Realm realm, string calendar)
-    {
-        if (calendar is not ("islamic" or "islamic-rgsa"))
-        {
-            return;
-        }
-
-        // A host that installs its own provider and claims one of these has the observation data
-        // Jint lacks, which is the only reason these two are refused.
-        var provider = engine.Options.Temporal.CalendarProvider;
-        if (!ReferenceEquals(provider, DefaultCalendarProvider.Instance) && provider.IsSupported(calendar))
-        {
-            return;
-        }
-
-        Throw.RangeError(realm, $"Calendar '{calendar}' is not supported for Temporal operations");
-    }
-
-    /// <summary>
     /// Validates a monthCode for calendars that don't support leap months (ISO, Gregorian-based).
     /// Also validates month/monthCode consistency when both are provided.
     /// Returns the parsed month number from the monthCode, or null if no monthCode.
@@ -1814,13 +1791,6 @@ internal static class TemporalHelpers
     /// </summary>
     public static IsoDate? CalendarDateToISO(Engine? engine, Realm realm, string calendar, int year, int month, int day, string overflow, string? monthCode = null)
     {
-        // Observation-based calendars cannot be used for Temporal arithmetic
-        if (calendar is "islamic" or "islamic-rgsa")
-        {
-            Throw.RangeError(realm, $"Calendar '{calendar}' is not supported for Temporal operations");
-            return null;
-        }
-
         if (calendar is "iso8601" or "gregory")
         {
             return RegulateIsoDate(year, month, day, overflow);
@@ -2628,24 +2598,6 @@ internal static class TemporalHelpers
         }
 
         return null; // No calendar annotation found
-    }
-
-    /// <summary>
-    /// Extracts and canonicalizes the calendar from a string, defaulting to "iso8601".
-    /// </summary>
-    internal static string ExtractCalendarIdentifierFromString(Engine? engine, string input)
-    {
-        var extracted = ExtractCalendarFromIsoString(input);
-        if (extracted is not null)
-        {
-            var canonical = CanonicalizeCalendar(engine, extracted);
-            if (canonical is not null)
-            {
-                return canonical;
-            }
-        }
-
-        return "iso8601";
     }
 
     /// <summary>

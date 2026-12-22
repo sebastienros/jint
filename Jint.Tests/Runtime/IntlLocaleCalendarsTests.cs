@@ -13,7 +13,7 @@ namespace Jint.Tests.Runtime;
 /// <remarks>
 /// Until issue #4159 the answer was <c>gregory</c> for every locale that did not ask for a calendar itself.
 /// Each list below is CLDR 48.2's ordering with <c>islamic</c> and <c>islamic-rgsa</c> left out, the two
-/// identifiers Jint accepts but has no calendar for.
+/// identifiers <c>Intl.DateTimeFormat</c> takes as a request but that are no calendars of their own.
 /// </remarks>
 public class IntlLocaleCalendarsTests
 {

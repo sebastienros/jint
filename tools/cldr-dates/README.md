@@ -28,11 +28,13 @@ It writes every locale's relative-time patterns into
 [`ListPatterns.bin`](../../Jint/Native/Intl/Data/ListPatterns.bin) and its header
 [`ListPatternData.Data.cs`](../../Jint/Native/Intl/Data/ListPatternData.Data.cs), which
 [`ListPatternData`](../../Jint/Native/Intl/Data/ListPatternData.cs) reads for `Intl.ListFormat`
-([list patterns](#list-patterns)). It writes each locale's default numbering system too,
-CLDR's `defaultNumberingSystem`, into [`DefaultNumberingSystemData.Data.cs`](../../Jint/Native/Intl/Data/DefaultNumberingSystemData.Data.cs):
-the 84 locales whose default is not `latn`, which [`DefaultCldrProvider`](../../Jint/Native/Intl/DefaultCldrProvider.cs)
-answers for every formatter with a `[[NumberingSystem]]`, through
-[`DefaultNumberingSystemData`](../../Jint/Native/Intl/Data/DefaultNumberingSystemData.cs). It compiles CLDR's plural
+([list patterns](#list-patterns)). It writes each locale's default and native numbering systems too, CLDR's
+`defaultNumberingSystem` and `otherNumberingSystems.native`, into
+[`DefaultNumberingSystemData.Data.cs`](../../Jint/Native/Intl/Data/DefaultNumberingSystemData.Data.cs), and
+[`DefaultNumberingSystemData`](../../Jint/Native/Intl/Data/DefaultNumberingSystemData.cs) reads them: the 84 locales whose
+default is not `latn`, which [`DefaultCldrProvider`](../../Jint/Native/Intl/DefaultCldrProvider.cs) answers for every
+formatter with a `[[NumberingSystem]]`, and the 131 whose native system is not, which
+`Intl.Locale.prototype.getNumberingSystems` lists after the default. It compiles CLDR's plural
 rules, cardinal and ordinal for every locale, and its plural ranges into
 [`PluralRulesData.Data.cs`](../../Jint/Native/Intl/Data/PluralRulesData.Data.cs): each distinct rule set a method over the
 plural operands, which [`PluralRulesData`](../../Jint/Native/Intl/Data/PluralRulesData.cs) selects by for
@@ -61,7 +63,7 @@ when the pinned release changes.
 | [`cldr-core-48.2.0.tgz`](https://www.npmjs.com/package/cldr-core/v/48.2.0) | `availableLocales.json` (the locale list, cross-checked), `defaultContent.json`, `supplemental/likelySubtags.json`, `supplemental/parentLocales.json` (cross-checked), `supplemental/dayPeriods.json`, `supplemental/plurals.json`, `ordinals.json` and `pluralRanges.json`, and `supplemental/aliases.json` | npm integrity `sha512-zfmLothncSwfv2jlevoSrgI2VGgH8SDGHXst6jUEotHA8nq9Igeg9jzdJDFtBso9pgJuG89DK16TzrmZDdo2Bg==` |
 | [`common/supplemental/supplementalData.xml`](https://github.com/unicode-org/cldr/blob/release-48-2/common/supplemental/supplementalData.xml) at `release-48-2` | `<parentLocales>`, the parent table, as the other CLDR tables under `Jint/Native/Intl/Data` are read from it | SHA-256 `cd2af39aef82fdbfba4d591c87548203350538ad2318486d104b3b38b8d62f1a` |
 | [`cldr-localenames-full-48.2.0.tgz`](https://www.npmjs.com/package/cldr-localenames-full/v/48.2.0) | `main/<locale>/territories.json`, the countries a time zone's generic location names, resolved as `cldr-dates-full` is | npm integrity `sha512-4o0paYDz0UXhfhChAVFkmVl2CP0YTSEqE6WrC0fNafaSC5u5DAXphxH3SZ1Ujczarikr8DToKZfiok6EqWLdNQ==` |
-| [`cldr-numbers-full-48.2.0.tgz`](https://www.npmjs.com/package/cldr-numbers-full/v/48.2.0) | `main/<locale>/numbers.json`'s `defaultNumberingSystem`, resolved through CLDR's inheritance; cldr-core's `supplemental/numberingSystems.json` checks each is a numeric system. Its `symbols-numberSystem-<nu>` check the [number symbols](#number-symbols) | npm integrity `sha512-0EQ+UkVDsyXOlxnWnL1RIENVZFqCnb04D1Yrku0obnOyttbuZz8tHmUd5c5AEvhGS/Gg2zI4fTaCm51LSGITog==` |
+| [`cldr-numbers-full-48.2.0.tgz`](https://www.npmjs.com/package/cldr-numbers-full/v/48.2.0) | `main/<locale>/numbers.json`'s `defaultNumberingSystem` and `otherNumberingSystems.native`, resolved through CLDR's inheritance; cldr-core's `supplemental/numberingSystems.json` checks each is a numeric system. Its `symbols-numberSystem-<nu>` check the [number symbols](#number-symbols) | npm integrity `sha512-0EQ+UkVDsyXOlxnWnL1RIENVZFqCnb04D1Yrku0obnOyttbuZz8tHmUd5c5AEvhGS/Gg2zI4fTaCm51LSGITog==` |
 | [`cldr-misc-full-48.2.0.tgz`](https://www.npmjs.com/package/cldr-misc-full/v/48.2.0) | `main/<locale>/listPatterns.json`, the [list patterns](#list-patterns), resolved as `cldr-dates-full` is | npm integrity `sha512-dSc2Tr53dQcUGwsTinamEeoP2YXOhQrIZ+SyeuUrv4MzJOSjT/Q0qkSmX11ZwfcTbYSkIqbrgALQLhAm1yf5fA==` |
 | `cldr-cal-{buddhist,coptic,ethiopic,hebrew,indian,islamic,japanese,persian,roc}-full-48.2.0.tgz` | `main/<locale>/ca-<calendar>.json` for the other calendars, resolved as `cldr-dates-full` is | each package's npm integrity, in `pin.json` |
 | [`cldr-common-48.2.zip`](https://unicode.org/Public/cldr/48.2/cldr-common-48.2.zip), 36 MB | `common/main/*.xml`, CLDR's unresolved locale files: which calendar values a locale defines itself, which ICU's data is built from and resolved JSON cannot show ([the other calendars](#the-other-calendars)); and `common/bcp47/timezone.xml`, `common/supplemental/metaZones.xml` and `windowsZones.xml`, what a time zone is ([time zone names](#time-zone-names)); and the `<symbols>` each locale defines for each numbering system ([number symbols](#number-symbols)) | SHA-256 `d2844f9dbf6124d11a7b047f5381a467902d82a673be3d658f4c0791ffa0b83b` |

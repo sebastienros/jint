@@ -1,5 +1,5 @@
 {
-  "SuiteGitSha": "b0d6185d13764bb1aef168218a1a034d646a70a3",
+  "SuiteGitSha": "3bdf15a6e251c469fea90cc613486b84272785a7",
   //"SuiteDirectory": "//mnt/c/work/test262",
   "TargetPath": "./Generated",
   "Namespace": "Jint.Tests.Test262",
@@ -141,24 +141,6 @@
     "staging/sm/Date/two-digit-years.js",
 
     // === STALE TEST ===
-
-    // tzdb 2026d restores CST6CDT, EST5EDT, MST7MDT and PST8PDT as separate Zones with
-    // POSIX-compatible histories, but this file still asserts they are Links to US cities.
-    // https://data.iana.org/time-zones/tzdb-2026d/NEWS
-    // Remove when the pinned upstream test supports tzdb 2026d. NodaTimeZoneProviderTests
-    // covers the distinct identifiers, historical offsets and genuine aliases in the meantime.
-    "intl402/Temporal/ZonedDateTime/links.js",
-
-    // Written in 2017 against an edition of FunctionDeclarationInstantiation this test quotes in its
-    // own info block - "22.f. Append \"arguments\" to parameterNames" - and superseded by the
-    // normative change that split paramBindings out of paramNames. Today the Annex B condition reads
-    // "paramNames does not contain funcName", so a block-level `function arguments(){}` IS eligible;
-    // only the creation of a NEW var binding is skipped for that name, while the assignment made when
-    // the declaration is evaluated still runs. V8 and SpiderMonkey both answer "function" where this
-    // test demands the arguments object, and staging/sm/lexical-environment/
-    // block-scoped-functions-annex-b-arguments.js in this very suite asserts the opposite of it.
-    // Reported as tc39/test262#5113; tc39/test262#5112 corrects the file. Removed when that lands.
-    "annexB/language/function-code/block-decl-func-skip-arguments.js",
 
     // Fails in every engine since tc39/test262#4551 reworked harness/propertyHelper.js: isConfigurable
     // deletes the global String to test it, then its new _isCanonicalNumericIndexString helper calls

@@ -84,4 +84,29 @@ public class RegExpLastIndexTests
         engine.Evaluate("JSON.stringify(/(?:)/d.exec('a').indices);")
             .Should().Be("[[0,0]]");
     }
+
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-regexpbuiltinexec since https://github.com/tc39/ecma262/pull/4111: under <c>u</c> and
+    /// <c>v</c> a <c>lastIndex</c> inside a surrogate pair starts the match at the pair, which is where a sticky match has
+    /// to begin. <c>test</c> has a lane of its own, which test262 does not reach.
+    /// </summary>
+    [TestCase("/./uy", "[true,2,0,2]")]
+    [TestCase("/./vy", "[true,2,0,2]")]
+    [TestCase("/./gu", "[true,2,0,2]")]
+    [TestCase("/./y", "[true,2,1,2]")]
+    [TestCase("/a/uy", "[false,0,-1,0]")]
+    public void ALastIndexInsideASurrogatePairStartsAtThePair(string regExp, string expected)
+    {
+        using var engine = new Engine();
+
+        engine.Evaluate($$"""
+            const r = {{regExp}};
+            r.lastIndex = 1;
+            const tested = r.test('\uD83D\uDE00');
+            const afterTest = r.lastIndex;
+            r.lastIndex = 1;
+            const match = r.exec('\uD83D\uDE00');
+            JSON.stringify([tested, afterTest, match ? match.index : -1, r.lastIndex]);
+            """).Should().Be(expected);
+    }
 }

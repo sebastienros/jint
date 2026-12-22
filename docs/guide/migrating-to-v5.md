@@ -2207,13 +2207,13 @@ new Intl.DateTimeFormat('en', { calendar: 'mayan', year: 'numeric', timeZone: 'U
 ```
 
 `islamic` and `islamic-rgsa` are the one place the two services still part, and they part because the two
-specifications ask for different things: [CreateDateTimeFormat](https://tc39.es/ecma402/#sec-createdatetimeformat)
-step 9 requires a formatter asking for one to resolve to another available calendar, and `Temporal` refuses
-them outright. That is now stated once, beside the list, instead of being an accident of two switches
-disagreeing.
+specifications ask for different things: `Temporal` refuses both unless a host's provider claims them, while
+[CreateDateTimeFormat](https://tc39.es/proposal-intl-era-monthcode/#sec-createdatetimeformat) resolves `islamic`
+to `islamic-tbla` and ignores `islamic-rgsa`, which leaves the locale's own calendar. In 4.x a formatter resolved
+both to `islamic-civil`, one day apart from `islamic-tbla`; ask for `islamic-civil` by name to keep it.
 
-Nothing an unconfigured engine does changes: the sixteen, the two deprecated identifiers and the aliases all
-behave exactly as the four tables made them behave.
+Nothing else an unconfigured engine does changes: the sixteen and the aliases behave exactly as the four tables
+made them behave.
 
 **What could break:** a host overriding `ICldrProvider.GetSupportedCalendars`. See [2. Removed API](#2-removed-api).
 ### 4.39 A host object's `Symbol.dispose`, `Symbol.asyncDispose` and `toJSON` belong to its own realm ([#3365](https://github.com/sebastienros/jint/issues/3365))
@@ -10225,6 +10225,90 @@ Date.parse("2020-13-01");             // 4.x / earlier 5.0: 1578873600000       
 [Date.parse](https://tc39.es/ecma262/#sec-date.parse) asks for `NaN` when a format element value is out of bounds.
 
 **What could break:** a script that passes year-day-month strings and relied on the swap for days above 12.
+
+### 4.293 `Intl` reads every numeric string exactly, and rounds it as the options say
+
+[ToIntlMathematicalValue](https://tc39.es/ecma402/#sec-tointlmathematicalvalue) keeps every digit of a string and of a
+BigInt. `Intl.NumberFormat` did so for some long decimal strings only, and rounded those and every BigInt half up whatever
+`roundingMode`, `roundingIncrement` and `roundingPriority` said. `Intl.PluralRules` converted to a Number first, so a
+BigInt was a `TypeError`:
+
+```js
+new Intl.NumberFormat("en").format("9007199254740993");   // 4.x / earlier 5.0: "9,007,199,254,740,992"   5.x: "9,007,199,254,740,993"
+new Intl.NumberFormat("en").format("1" + "0".repeat(400)); // 4.x / earlier 5.0: "10,000,…"                5.x: "∞"
+new Intl.NumberFormat("en", { roundingMode: "ceil", maximumFractionDigits: 0 })
+    .format("1.0000000000000001");                        // 4.x / earlier 5.0: "1"                       5.x: "2"
+new Intl.PluralRules("en").select(1n);                    // 4.x / earlier 5.0: TypeError                 5.x: "one"
+```
+
+`Intl.PluralRules` also takes up to 100 fraction digits, as `Intl.NumberFormat` does, where it stopped at 20.
+
+**What could break:** a recorded string of such a value. A decimal string that rounds to an infinite Number is now
+infinity; pass a BigInt to format an integer of any size.
+
+### 4.294 `Temporal` checks every time zone annotation, and `islamic` is not one of its calendars
+
+`Temporal` types that ignore a string's time zone annotation did not look at it. They now parse it as
+[the grammar](https://tc39.es/proposal-temporal/#sec-temporal-iso8601grammar) says, and it has to be the first annotation.
+`islamic` and `islamic-rgsa` are identifiers for `Intl.DateTimeFormat` alone
+([4.38](#4-38-one-list-of-calendars-and-icalendarprovider-owns-it-3404)), but only property bags refused them:
+
+```js
+Temporal.PlainDate.from("2025-01-01[Europe/]");              // 4.x / earlier 5.0: 2025-01-01   5.x: RangeError
+Temporal.PlainDate.from("2025-01-01[u-ca=iso8601][UTC]");    // 4.x / earlier 5.0: 2025-01-01   5.x: RangeError
+Temporal.PlainDate.from("2025-01-01[u-ca=islamic]");         // 4.x / earlier 5.0: accepted     5.x: RangeError
+new Temporal.PlainDate(2025, 1, 1, "islamic");               // 4.x / earlier 5.0: accepted     5.x: RangeError
+```
+
+`Temporal.PlainDateTime.from` had two faults of its own: it refused a date with an annotation and no time, and it read a
+calendar it did not know as `iso8601`:
+
+```js
+Temporal.PlainDateTime.from("2025-01-01[u-ca=gregory]");     // 4.x / earlier 5.0: RangeError            5.x: 2025-01-01T00:00:00[u-ca=gregory]
+Temporal.PlainDateTime.from("2025-01-01T10:00[u-ca=mayan]"); // 4.x / earlier 5.0: 2025-01-01T10:00:00   5.x: RangeError
+```
+
+**What could break:** a script that uses `islamic`. Name `islamic-civil`, `islamic-tbla` or `islamic-umalqura` instead, or
+register an `ICalendarProvider` that claims `islamic`, which property bags now accept too.
+
+### 4.295 An array that is not extensible gains no elements from `push`, `unshift`, `splice` or `shift`
+
+The dense paths of these four methods added the element. Each now throws the `TypeError` that
+[a refused `Set`](https://tc39.es/ecma262/#sec-ordinarysetwithowndescriptor) asks for, as V8 does, and leaves the array as it was:
+
+```js
+const array = Object.preventExtensions([1, 2, 3]);
+array.push(4);         // 4.x / earlier 5.0: 4, and the array grew   5.x: TypeError
+array.unshift(0);      // 4.x / earlier 5.0: 4, and the array grew   5.x: TypeError
+array.splice(1, 0, 9); // 4.x / earlier 5.0: [], and the array grew  5.x: TypeError
+```
+
+Moving an element into a hole creates a property as well, so `shift` and `splice` throw for that on an array with holes.
+
+**What could break:** a script that adds to an array after `Object.preventExtensions`.
+
+### 4.296 `Intl.Locale.prototype.getNumberingSystems` answers for the locale, not always `latn`
+
+It answered `["latn"]` for every locale that named no numbering system itself. It now lists the one a formatter defaults to in
+that locale, then CLDR's native one where that is another:
+
+```js
+new Intl.Locale("ar-SA").getNumberingSystems(); // 4.x / earlier 5.0: ["latn"]   5.x: ["arab"]
+new Intl.Locale("hi").getNumberingSystems();    // 4.x / earlier 5.0: ["latn"]   5.x: ["latn", "deva"]
+```
+
+**What could break:** code that reads the answer as one element. The first element is still the default.
+
+### 4.297 Smaller corrections from test262
+
+- **`Atomics`** validates an access again after it converts the value. When the conversion shrank or detached the buffer, the
+  access is a `RangeError` or a `TypeError` ([RevalidateAtomicAccess](https://tc39.es/ecma262/#sec-revalidateatomicaccess));
+  a shrunk buffer could raise a CLR `IndexOutOfRangeException` out of `Evaluate`.
+- **An iterator helper** suspended at a value is running while its `return` closes the underlying iterator, so calling the
+  helper from inside that close is a `TypeError`; it answered `{ done: true }`. A `flatMap` helper also closes the outer
+  iterator when closing the inner one throws.
+- **A sticky RegExp** with the `u` or `v` flag and a `lastIndex` inside a surrogate pair starts at the pair. It did not match.
+- **`Intl.Collator`** keeps `-u-kn-false` and `-u-kf-false` in `resolvedOptions().locale`. It dropped them.
 
 ## 5. New in v5
 

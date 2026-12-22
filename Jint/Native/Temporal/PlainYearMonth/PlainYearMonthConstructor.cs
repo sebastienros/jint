@@ -224,8 +224,6 @@ internal sealed partial class PlainYearMonthConstructor : Constructor
             calendar = TemporalHelpers.ToTemporalCalendarIdentifier(_engine, _realm, calendarValue);
         }
 
-        TemporalHelpers.RejectTemporalUnsupportedCalendar(_engine, _realm, calendar);
-
         // 2. era/eraYear - read for era-supporting calendars (alphabetically between calendar and month)
         var eraYear = TemporalHelpers.ReadEraFields(_realm, obj, calendar);
 

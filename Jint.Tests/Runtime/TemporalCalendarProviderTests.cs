@@ -1,3 +1,5 @@
+#nullable enable
+
 using Jint.Native.Temporal;
 
 namespace Jint.Tests.Runtime;
@@ -71,5 +73,38 @@ public class TemporalCalendarProviderTests
             engine.Evaluate($"(function () {{ try {{ Temporal.PlainDate.from({{ year: 2024, month: 3, day: 5, calendar: '{calendar}' }}); return 'no error'; }} catch (e) {{ return e.constructor.name; }} }})()")
                 .AsString().Should().Be("RangeError", calendar);
         }
+    }
+
+    /// <summary>
+    /// A host provider that claims <c>islamic</c> has the observation data the engine lacks, so the calendar is as
+    /// available to <c>Temporal</c> as any other. From fields it used to be refused all the same.
+    /// </summary>
+    [Test]
+    public void AHostProviderCanSupplyTheIslamicCalendar()
+    {
+        var engine = new Engine(options => options.Temporal.CalendarProvider = new WithObservationalIslamic());
+
+        foreach (var script in new[]
+        {
+            "Temporal.PlainDate.from('2024-03-05[u-ca=islamic]')",
+            "Temporal.PlainDate.from('2024-03-05').withCalendar('islamic')",
+            "Temporal.PlainDate.from({ year: 1445, month: 8, day: 24, calendar: 'islamic' })",
+        })
+        {
+            engine.Evaluate($"{script}.toString()").AsString().Should().Be("2024-03-05[u-ca=islamic]", script);
+        }
+    }
+
+    private sealed class WithObservationalIslamic : DefaultCalendarProvider
+    {
+        public override IReadOnlyCollection<string> GetSupportedCalendars() => [.. base.GetSupportedCalendars(), "islamic"];
+
+        public override CalendarFields IsoToCalendarFields(string calendar, int isoYear, int isoMonth, int isoDay)
+            => base.IsoToCalendarFields(Computed(calendar), isoYear, isoMonth, isoDay);
+
+        public override IsoDateFields? CalendarFieldsToIso(string calendar, int year, string? monthCode, int month, int day, string overflow)
+            => base.CalendarFieldsToIso(Computed(calendar), year, monthCode, month, day, overflow);
+
+        private static string Computed(string calendar) => calendar == "islamic" ? "islamic-civil" : calendar;
     }
 }

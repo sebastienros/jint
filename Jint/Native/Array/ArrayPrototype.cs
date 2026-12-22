@@ -1348,9 +1348,11 @@ public sealed partial class ArrayPrototype : ArrayInstance
         // Fast path: dense JsArray with default prototype, fits in uint, and the result array
         // is also a fresh dense JsArray we can fill via Array.Copy. Replaces three O(n) loops
         // (capture deleted, shift tail, write inserts) with up to three Array.Copy calls.
+        // Growing the array or moving an element into a hole creates a property, so a non-extensible
+        // array takes the loops, whose [[Set]] refuses it.
         if (len + (ulong) items.Length <= uint.MaxValue
             && actualStart <= uint.MaxValue && actualDeleteCount <= uint.MaxValue
-            && o.Target is JsArray jsArr && jsArr._dense is { } srcDense && jsArr.CanUseFastAccess
+            && o.Target is JsArray { Extensible: true } jsArr && jsArr._dense is { } srcDense && jsArr.CanUseFastAccess
             && a.Target is JsArray resultArr && resultArr._dense is not null)
         {
             var startU = (uint) actualStart;
@@ -1503,8 +1505,9 @@ public sealed partial class ArrayPrototype : ArrayInstance
         }
 
         // Fast path: dense JsArray with default prototype — bulk Array.Copy right by argCount
-        // then write the new front slots, instead of O(n) per-element Set/HasProperty.
-        if (argCount > 0 && len <= uint.MaxValue && o.Target is JsArray jsArr
+        // then write the new front slots, instead of O(n) per-element Set/HasProperty. Extensible,
+        // because every unshift creates a property.
+        if (argCount > 0 && len <= uint.MaxValue && o.Target is JsArray { Extensible: true } jsArr
             && jsArr._dense is not null && jsArr.CanUseFastAccess
             && len + argCount <= ArrayInstance.MaxDenseArrayLengthInternal)
         {
@@ -1821,8 +1824,9 @@ public sealed partial class ArrayPrototype : ArrayInstance
         }
 
         // Fast path: dense JsArray with default prototype — single Array.Copy left by 1
-        // replaces O(n) per-element Set/HasProperty calls.
-        if (o.Target is JsArray jsArr && jsArr._dense is { } dense && jsArr.CanUseFastAccess)
+        // replaces O(n) per-element Set/HasProperty calls. Extensible, because moving an element
+        // into a hole creates a property.
+        if (o.Target is JsArray { Extensible: true } jsArr && jsArr._dense is { } dense && jsArr.CanUseFastAccess)
         {
             // An array exotic object caps its own "length" at 2^32-1, so LengthOfArrayLike of one is
             // always an index. The narrowing is safe inside this guard and nowhere outside it.
@@ -2677,7 +2681,8 @@ public sealed partial class ArrayPrototype : ArrayInstance
     [JsFunction(Length = 1, FastCall = true)]
     private JsValue Push(JsValue thisObject, [Rest] ReadOnlySpan<JsValue> arguments)
     {
-        if (thisObject is JsArray { CanUseFastAccess: true } arrayInstance)
+        // Every push creates a property, so a non-extensible array takes the generic path, whose [[Set]] refuses it.
+        if (thisObject is JsArray { CanUseFastAccess: true, Extensible: true } arrayInstance)
         {
             return arrayInstance.Push(arguments);
         }

@@ -1173,11 +1173,11 @@ public class IteratorHelpersTests
     }
 
     [Test]
-    public void ReturnFromInsideTheUnderlyingCloseSeesACompletedHelper()
+    public void ReturnFromInsideTheCloseOfAnUnstartedHelperSeesACompletedHelper()
     {
-        // The state moves to completed *before* the close runs, so a "return" that re-enters the helper
-        // from inside the underlying iterator's own "return" is answered rather than rejected. This is what
-        // stops the executing check above from turning an ordinary close into a TypeError.
+        // A helper that never ran moves to completed *before* the close, so a "return" that re-enters it from
+        // inside the underlying iterator's own "return" is answered rather than rejected. One suspended at a yield
+        // is running during the close instead: AHelperIsRunningWhileItsReturnClosesTheUnderlyingIterator.
         var engine = new Engine();
         var result = engine.Evaluate("""
             const trace = [];
@@ -1193,12 +1193,11 @@ public class IteratorHelpersTests
                 }
             };
             h = src.map(x => x);
-            trace.push('next1=' + JSON.stringify(h.next()));
             trace.push('outer-return=' + JSON.stringify(h.return()));
             JSON.stringify(trace);
             """).AsString();
 
-        result.Should().Be("""["next","next1={\"value\":1,\"done\":false}","src-return","nested={\"done\":true}","outer-return={\"done\":true}"]""");
+        result.Should().Be("""["src-return","nested={\"done\":true}","outer-return={\"done\":true}"]""");
     }
 
     [Test]
@@ -1260,5 +1259,65 @@ public class IteratorHelpersTests
             """);
 
         result.AsBoolean().Should().BeTrue();
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-iterator.prototype.flatmap: a <c>return</c> closes the inner iterator and then the
+    /// outer one, and an inner close that throws still closes the outer one before its error leaves.
+    /// </summary>
+    [Test]
+    public void FlatMapReturnClosesTheOuterIteratorWhenClosingTheInnerOneThrows()
+    {
+        var engine = new Engine();
+        var result = engine.Evaluate("""
+            const log = [];
+            const outer = {
+                __proto__: Iterator.prototype,
+                next: () => ({ done: false, value: 1 }),
+                return() { log.push('outer'); throw new Error('from outer'); },
+            };
+            const inner = {
+                next: () => ({ done: false, value: 2 }),
+                return() { log.push('inner'); throw new Error('from inner'); },
+            };
+            const helper = outer.flatMap(() => inner);
+            helper.next();
+            try { helper.return(); } catch (e) { log.push(e.message); }
+            log.push(helper.next().done, helper.return().done);
+            log.join();
+            """).AsString();
+
+        result.Should().Be("inner,outer,from inner,true,true");
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-%iteratorhelperprototype%.return: the helper is running while a <c>return</c> closes
+    /// the iterator it was suspended on, so a call from inside that close is refused, and it is completed afterwards even
+    /// when the close throws. test262 covers this for the helpers ECMA-262 has; <c>chunks</c> and <c>windows</c> are a
+    /// proposal's.
+    /// </summary>
+    [TestCase("chunks(1)")]
+    [TestCase("windows(1)")]
+    [TestCase("map(x => x)")]
+    public void AHelperIsRunningWhileItsReturnClosesTheUnderlyingIterator(string call)
+    {
+        var engine = new Engine();
+        var result = engine.Evaluate($$"""
+            const log = [];
+            const attempt = f => { try { log.push(f().done); } catch (e) { log.push(e.constructor.name); } };
+            const source = {
+                __proto__: Iterator.prototype,
+                next: () => ({ done: false, value: 1 }),
+                return() { attempt(() => helper.next()); attempt(() => helper.return()); throw new RangeError(); },
+            };
+            const helper = source.{{call}};
+            helper.next();
+            attempt(() => helper.return());
+            attempt(() => helper.next());
+            attempt(() => helper.return());
+            log.join();
+            """).AsString();
+
+        result.Should().Be("TypeError,TypeError,RangeError,true,true");
     }
 }

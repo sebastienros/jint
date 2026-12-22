@@ -201,7 +201,7 @@ internal sealed partial class PlainDateTimeConstructor : Constructor
         if (item.IsString())
         {
             var str = item.ToString();
-            var parsed = ParseDateTimeString(str);
+            var parsed = ParseDateTimeString(str, out var calendar);
             if (parsed.Error is not null)
             {
                 Throw.RangeError(_realm, parsed.Error);
@@ -212,7 +212,7 @@ internal sealed partial class PlainDateTimeConstructor : Constructor
                 Throw.RangeError(_realm, "Invalid date-time string");
             }
 
-            return Construct(parsed.DateTime.Value, TemporalHelpers.ExtractCalendarIdentifierFromString(_engine, str));
+            return Construct(parsed.DateTime.Value, calendar);
         }
 
         if (item.IsObject())
@@ -241,8 +241,6 @@ internal sealed partial class PlainDateTimeConstructor : Constructor
             // This handles Temporal objects (fast path) and string calendars
             calendar = TemporalHelpers.ToTemporalCalendarIdentifier(_engine, _realm, calendarProp);
         }
-
-        TemporalHelpers.RejectTemporalUnsupportedCalendar(_engine, _realm, calendar);
 
         // 2. day - read and convert immediately
         var dayValue = obj.Get("day");
@@ -381,13 +379,23 @@ internal sealed partial class PlainDateTimeConstructor : Constructor
     /// Parses a PlainDateTime string according to the Temporal spec.
     /// Returns null for invalid strings, but may also throw for specific violations.
     /// </summary>
-    private static ParsedDateTimeResult ParseDateTimeString(string input)
+    private ParsedDateTimeResult ParseDateTimeString(string annotated, out string calendar)
     {
+        calendar = "iso8601";
+
         // Empty strings are invalid
-        if (string.IsNullOrEmpty(input))
+        if (string.IsNullOrEmpty(annotated))
         {
             return default;
         }
+
+        var error = TemporalHelpers.StripAnnotations(_engine, annotated, out var input, out var annotatedCalendar);
+        if (error is not null)
+        {
+            return new ParsedDateTimeResult(null, error);
+        }
+
+        calendar = annotatedCalendar ?? calendar;
 
         // Try to parse as ISO date-time
         // Accept both 'T' (uppercase), 't' (lowercase), and space as time separators
@@ -470,16 +478,10 @@ internal sealed partial class PlainDateTimeConstructor : Constructor
             return new ParsedDateTimeResult(null, "Negative zero year is not allowed");
         }
 
-        // Parse time and annotations
-        var timeZoneCount = 0;
-        var calendarCount = 0;
-        var hasCriticalCalendar = false;
         var hasUtcDesignator = false;
 
-        // Find where time ends and annotations begin
+        // Find where time ends and a Z or offset begins
         var timeEnd = remainder.Length;
-
-        // Check for Z or offset before brackets
         for (var i = 0; i < remainder.Length; i++)
         {
             var c = remainder[i];
@@ -498,12 +500,6 @@ internal sealed partial class PlainDateTimeConstructor : Constructor
                 timeEnd = System.Math.Min(timeEnd, i);
                 break;
             }
-
-            if (c == '[')
-            {
-                timeEnd = i;
-                break;
-            }
         }
 
         // PlainDateTime cannot have UTC designator
@@ -518,7 +514,6 @@ internal sealed partial class PlainDateTimeConstructor : Constructor
 
         timeString = remainder.Substring(0, timeEnd);
 
-        // Parse annotations in brackets
         var pos = timeEnd;
         // Validate and skip offset portion (+HH:MM or +HH:MM:SS or similar)
         if (pos < remainder.Length && (remainder[pos] == '+' || remainder[pos] == '-'))
@@ -539,78 +534,9 @@ internal sealed partial class PlainDateTimeConstructor : Constructor
             }
         }
 
-        while (pos < remainder.Length)
+        if (pos < remainder.Length)
         {
-            if (remainder[pos] == '[')
-            {
-                var endBracket = remainder.IndexOf(']', pos);
-                if (endBracket < 0)
-                {
-                    return new ParsedDateTimeResult(null, "Unclosed bracket annotation");
-                }
-
-                var annotation = remainder.Substring(pos + 1, endBracket - pos - 1);
-
-                // Check for critical flag (!) - strip it for checking annotation type
-                var isCritical = annotation.Length > 0 && annotation[0] == '!';
-                var annotationContent = isCritical ? annotation.Substring(1) : annotation;
-
-                // Check for key-value annotations (contains '=')
-                var equalsIdx = annotationContent.IndexOf('=');
-                if (equalsIdx >= 0)
-                {
-                    // Key-value annotation - validate that key is lowercase only
-                    var key = annotationContent.Substring(0, equalsIdx);
-                    if (!TemporalHelpers.IsLowercaseAnnotationKey(key))
-                    {
-                        return new ParsedDateTimeResult(null, "Annotation keys must be lowercase");
-                    }
-
-                    // Check if it's a calendar annotation (u-ca=...)
-                    if (StartsWithOrdinal(annotationContent, "u-ca="))
-                    {
-                        // Calendar annotation
-                        calendarCount++;
-                        if (isCritical)
-                        {
-                            hasCriticalCalendar = true;
-                        }
-                    }
-                    else
-                    {
-                        // Unknown key annotation - accepted unless critical
-                        if (isCritical)
-                        {
-                            return new ParsedDateTimeResult(null, "Critical unknown annotation");
-                        }
-                        // Non-critical unknown annotations are accepted (just ignored)
-                    }
-                }
-                else
-                {
-                    // Time zone annotation (no '=' sign) - critical flag is ignored
-                    timeZoneCount++;
-                }
-
-                pos = endBracket + 1;
-            }
-            else
-            {
-                // Trailing junk after annotations or offset
-                return new ParsedDateTimeResult(null, "Trailing characters after annotations");
-            }
-        }
-
-        // Check for multiple time zones
-        if (timeZoneCount > 1)
-        {
-            return new ParsedDateTimeResult(null, "Multiple time zone annotations");
-        }
-
-        // Validate: Multiple calendar annotations with any critical flag is invalid
-        if (calendarCount > 1 && hasCriticalCalendar)
-        {
-            return new ParsedDateTimeResult(null, "Multiple calendar annotations with critical flag");
+            return new ParsedDateTimeResult(null, "Trailing characters after offset");
         }
 
         var date = TemporalHelpers.ParseIsoDate(dateString);
@@ -642,19 +568,6 @@ internal sealed partial class PlainDateTimeConstructor : Constructor
         }
 
         return new ParsedDateTimeResult(new IsoDateTime(date.Value, resultTime), null);
-    }
-
-    private static bool StartsWithOrdinal(string str, string prefix)
-    {
-        if (str.Length < prefix.Length)
-            return false;
-        for (var i = 0; i < prefix.Length; i++)
-        {
-            if (str[i] != prefix[i])
-                return false;
-        }
-
-        return true;
     }
 
     private static string ExtractYearString(string dateString)

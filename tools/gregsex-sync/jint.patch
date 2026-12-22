@@ -144,7 +144,7 @@ index 56bb07670..353f58c98 100644
      // otherwise per-unit charges reproduce the exact failing offset and consumed work.
      [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
 diff --git a/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaAccelerator.cs b/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaAccelerator.cs
-index 8568f6dfc..3f9a5b97a 100644
+index 61fb3e12b..d19b99e24 100644
 --- a/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaAccelerator.cs
 +++ b/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaAccelerator.cs
 @@ -1,4 +1,10 @@
@@ -159,7 +159,7 @@ index 8568f6dfc..3f9a5b97a 100644
  using System.Buffers;
  using System.Numerics;
 diff --git a/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaExecutor.cs b/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaExecutor.cs
-index 565d3ac2c..8dbdca945 100644
+index f8b74b9af..a094804e7 100644
 --- a/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaExecutor.cs
 +++ b/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaExecutor.cs
 @@ -1,5 +1,4 @@
@@ -168,6 +168,78 @@ index 565d3ac2c..8dbdca945 100644
  using Jint.Runtime.RegExp.GregsEx.Contracts;
  using Jint.Runtime.RegExp.GregsEx.Contracts.EcmaScript;
  
+diff --git a/Jint/Runtime/RegExp/GregsEx/Flavors/EcmaScript/Parsing/EcmaCompiler.cs b/Jint/Runtime/RegExp/GregsEx/Flavors/EcmaScript/Parsing/EcmaCompiler.cs
+index 7c0ee7fb0..c31bda986 100644
+--- a/Jint/Runtime/RegExp/GregsEx/Flavors/EcmaScript/Parsing/EcmaCompiler.cs
++++ b/Jint/Runtime/RegExp/GregsEx/Flavors/EcmaScript/Parsing/EcmaCompiler.cs
+@@ -94,6 +94,7 @@ internal ref partial struct EcmaParser
+     private EcmaScriptFlags _flags;
+     private readonly bool Unicode => _profile.IsUnicodeAware;
+     private readonly bool Sets => (_profile.Flags & EcmaScriptFlags.UnicodeSets) != 0;
++    private readonly bool BufferBoundaries => Unicode && (_profile.Proposals & EcmaScriptProposals.BufferBoundaries) != 0;
+     private readonly bool IgnoreCase => (_flags & EcmaScriptFlags.IgnoreCase) != 0;
+     private readonly int Maximum => Unicode ? 0x10FFFF : 0xFFFF;
+     private readonly ReadOnlySpan<EcmaCaseMapping> Mappings => Unicode ? _unicode.CaseTables.UnicodeFold : _unicode.CaseTables.LegacyUppercase;
+@@ -209,10 +210,7 @@ internal ref partial struct EcmaParser
+                 set.AddRange(0, Maximum);
+                 if ((_flags & EcmaScriptFlags.DotAll) == 0)
+                 {
+-                    var lines = new ResolvedSet(_s);
+-                    lines.AddRange(10, 10);
+-                    lines.AddRange(13, 13);
+-                    lines.AddRange(0x2028, 0x2029);
++                    var lines = LineTerminators();
+                     var difference = set.Algebra(lines, true);
+                     set.Dispose();
+                     lines.Dispose();
+@@ -228,6 +226,8 @@ internal ref partial struct EcmaParser
+                 _position++;
+                 if (Peek() is 'b' or 'B')
+                 { ch = Peek(); _position++; atom = Node(ch == 'b' ? EcmaNodeKind.WordBoundary : EcmaNodeKind.NotWordBoundary, Range(start)); canRepeat = false; }
++                else if (BufferBoundaries && Peek() is 'A' or 'z' or 'Z')
++                { ch = Peek(); _position++; atom = BufferBoundary(ch, start); canRepeat = false; }
+                 else if (Peek() == 'k' && (Unicode || _hasNames))
+                 {
+                     _position++;
+@@ -257,6 +257,38 @@ internal ref partial struct EcmaParser
+         }
+     }
+     private readonly SourceRange Range(int start) => new(start, _position - start, RegexOffsetUnit.Utf16CodeUnits);
++    // https://github.com/tc39/proposal-regexp-buffer-boundaries defines these assertions through existing syntax:
++    // \A is (?-m:^), \z is (?-m:$) and \Z is (?=(?:\r\n|[\n\r\u2028\u2029])?(?-m:$)). None of them reads i, m or s.
++    private int BufferBoundary(char letter, int start)
++    {
++        var flags = _flags;
++        _flags = EcmaScriptFlags.None;
++        var source = Range(start);
++        int node;
++        if (letter == 'Z')
++        {
++            var crlf = Node(EcmaNodeKind.Sequence, source, Literal('\r', start), Literal('\n', start));
++            var terminator = Node(EcmaNodeKind.Alternative, source, crlf, SetNode(LineTerminators(), start));
++            var optional = Node(EcmaNodeKind.Repeat, source, terminator, max: 1);
++            var end = Node(EcmaNodeKind.End, source);
++            node = Node(EcmaNodeKind.Lookahead, source, Node(EcmaNodeKind.Sequence, source, optional, end));
++        }
++        else
++        {
++            node = Node(letter == 'A' ? EcmaNodeKind.Start : EcmaNodeKind.End, source);
++        }
++
++        _flags = flags;
++        return node;
++    }
++    private readonly ResolvedSet LineTerminators()
++    {
++        var lines = new ResolvedSet(_s);
++        lines.AddRange(10, 10);
++        lines.AddRange(13, 13);
++        lines.AddRange(0x2028, 0x2029);
++        return lines;
++    }
+     private readonly int Literal(int point, int start)
+     {
+         if (IgnoreCase)
 diff --git a/Jint/Runtime/RegExp/GregsEx/Flavors/EcmaScript/Unicode/EcmaUnicodeData.cs b/Jint/Runtime/RegExp/GregsEx/Flavors/EcmaScript/Unicode/EcmaUnicodeData.cs
 index e91b95c6e..b110ca830 100644
 --- a/Jint/Runtime/RegExp/GregsEx/Flavors/EcmaScript/Unicode/EcmaUnicodeData.cs
@@ -281,10 +353,43 @@ index 760a53297..6fe4ace17 100644
  
  using System.Buffers;
 diff --git a/Jint/Runtime/RegExp/GregsEx/Public/EcmaScript/EcmaScriptProfile.cs b/Jint/Runtime/RegExp/GregsEx/Public/EcmaScript/EcmaScriptProfile.cs
-index f1c666413..8e93c5697 100644
+index f1c666413..6b234d4b0 100644
 --- a/Jint/Runtime/RegExp/GregsEx/Public/EcmaScript/EcmaScriptProfile.cs
 +++ b/Jint/Runtime/RegExp/GregsEx/Public/EcmaScript/EcmaScriptProfile.cs
-@@ -43,11 +43,11 @@ internal sealed class EcmaScriptProfile : RegexProfile
+@@ -25,11 +25,22 @@ internal enum EcmaScriptFlags
+     Sticky = 128
+ }
+ 
++/// <summary>ECMAScript proposals that extend the edition 16 pattern grammar. None is admitted unless selected.</summary>
++[Flags]
++internal enum EcmaScriptProposals
++{
++    /// <summary>The edition 16 grammar only.</summary>
++    None = 0,
++    /// <summary>The assertions \A, \z and \Z under u or v (https://github.com/tc39/proposal-regexp-buffer-boundaries).</summary>
++    BufferBoundaries = 1
++}
++
+ /// <summary>Immutable edition/data descriptor. A descriptor does not implement parsing or matching.</summary>
+ internal sealed class EcmaScriptProfile : RegexProfile
+ {
+-    /// <summary>Pinned grammar and builtin matching identity.</summary>
+-    public override string Id => "EcmaScript2025";
++    /// <summary>Pinned grammar and builtin matching identity, naming the selected proposals.</summary>
++    public override string Id => (Proposals & EcmaScriptProposals.BufferBoundaries) == 0
++        ? "EcmaScript2025" : "EcmaScript2025+BufferBoundaries";
+     /// <summary>Pinned classification, case and string-property data identity.</summary>
+     public override string DataId => UnicodeVersion == UnicodeVersion.Unicode16_0
+         ? "Unicode-16.0.0+Emoji-16.0" : "Unicode-17.0.0+Emoji-17.0";
+@@ -37,17 +48,22 @@ internal sealed class EcmaScriptProfile : RegexProfile
+     public UnicodeVersion UnicodeVersion { get; }
+     /// <summary>Normalized validated flags.</summary>
+     public EcmaScriptFlags Flags { get; }
++    /// <summary>The selected proposals; <see cref="EcmaScriptProposals.None"/> unless given to the constructor.</summary>
++    public EcmaScriptProposals Proposals { get; }
+     /// <summary>Whether u or v selects code-point consumption, including lone surrogates.</summary>
+     public bool IsUnicodeAware => (Flags & (EcmaScriptFlags.Unicode | EcmaScriptFlags.UnicodeSets)) != 0;
+     /// <summary>Annex B pattern grammar is enabled exactly in legacy mode.</summary>
      public bool UsesAnnexB => !IsUnicodeAware;
  
      /// <summary>Creates a descriptor; unknown bits and combined u/v are argument errors.</summary>
@@ -294,11 +399,29 @@ index f1c666413..8e93c5697 100644
      /// <summary>Creates a descriptor with validated flags and an explicit, supported Unicode dataset.</summary>
      public EcmaScriptProfile(EcmaScriptFlags flags = EcmaScriptFlags.None,
 -        UnicodeVersion unicodeVersion = UnicodeVersion.Unicode16_0)
-+        UnicodeVersion unicodeVersion = UnicodeVersion.Unicode17_0)
++        UnicodeVersion unicodeVersion = UnicodeVersion.Unicode17_0) : this(flags, unicodeVersion, EcmaScriptProposals.None) { }
++
++    /// <summary>Creates a descriptor that also admits the selected proposals; undefined bits are argument errors.</summary>
++    public EcmaScriptProfile(EcmaScriptFlags flags, UnicodeVersion unicodeVersion, EcmaScriptProposals proposals)
      {
          UnicodeVersionPolicy.Validate(unicodeVersion);
          if ((flags & ~(EcmaScriptFlags)255) != 0 ||
-@@ -67,7 +67,7 @@ internal sealed class EcmaScriptProfile : RegexProfile
+@@ -56,9 +72,14 @@ internal sealed class EcmaScriptProfile : RegexProfile
+         {
+             throw new ArgumentOutOfRangeException(nameof(flags));
+         }
++        if ((proposals & ~EcmaScriptProposals.BufferBoundaries) != 0)
++        {
++            throw new ArgumentOutOfRangeException(nameof(proposals));
++        }
+ 
+         Flags = flags;
+         UnicodeVersion = unicodeVersion;
++        Proposals = proposals;
+     }
+ 
+     /// <summary>Only the complete UTF-16 string domain is admitted by this profile.</summary>
+@@ -67,7 +88,7 @@ internal sealed class EcmaScriptProfile : RegexProfile
      /// <summary>Validates the original flag string with flag-domain diagnostics.</summary>
      public static bool TryParseFlags(ReadOnlySpan<char> flags, out EcmaScriptProfile? profile,
          out EcmaScriptDiagnostic diagnostic)

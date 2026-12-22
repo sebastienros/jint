@@ -11,57 +11,6 @@ namespace Jint.Native.Intl;
 internal readonly record struct NumberFormatPart(string Type, string Value);
 
 /// <summary>
-/// A value https://tc39.es/ecma402/#sec-tointlmathematicalvalue read, which is a mathematical value and
-/// not a <see cref="double"/> — so a BigInt and a decimal string keep every digit they were written with.
-/// </summary>
-/// <remarks>
-/// Both lanes take one of these. https://tc39.es/ecma402/#sec-formatnumber and
-/// https://tc39.es/ecma402/#sec-formatnumbertoparts are the same
-/// https://tc39.es/ecma402/#sec-partitionnumberpattern over the same argument, so a value one of them reads
-/// exactly is a value the other reads exactly; <see cref="Number"/> is what both fall back to, together,
-/// for a formatter with no exact lane for it.
-/// </remarks>
-[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
-internal readonly record struct IntlMathematicalValue
-{
-    private IntlMathematicalValue(double number, BigInteger mantissa, int fractionDigits, bool isExact)
-    {
-        Number = number;
-        Mantissa = mantissa;
-        FractionDigits = fractionDigits;
-        IsExact = isExact;
-    }
-
-    /// <summary>A value that is only ever a double — everything ToNumber was enough for.</summary>
-    internal static IntlMathematicalValue Of(double number) => new(number, BigInteger.Zero, 0, isExact: false);
-
-    /// <summary>A value read exactly, as <paramref name="mantissa"/> × 10^-<paramref name="fractionDigits"/>.</summary>
-    internal static IntlMathematicalValue Exact(BigInteger mantissa, int fractionDigits)
-        => new(ToDouble(mantissa, fractionDigits), mantissa, fractionDigits, isExact: true);
-
-    internal bool IsExact { get; }
-
-    /// <summary>The double this value rounds to, which is what a lane with no exact route for it writes.</summary>
-    internal double Number { get; }
-
-    internal BigInteger Mantissa { get; }
-
-    internal int FractionDigits { get; }
-
-    private static double ToDouble(BigInteger mantissa, int fractionDigits)
-    {
-        if (fractionDigits <= 0)
-        {
-            return (double) mantissa;
-        }
-
-        // Math.Pow(10, n) keeps any compounded rounding to a single division step, instead of
-        // accumulating it across `fractionDigits` separate divides.
-        return (double) mantissa / System.Math.Pow(10, fractionDigits);
-    }
-}
-
-/// <summary>
 /// https://tc39.es/ecma402/#numberformat-objects
 /// Represents an Intl.NumberFormat instance with locale-aware number formatting.
 /// </summary>
@@ -414,7 +363,7 @@ internal sealed class JsNumberFormat : ObjectInstance
             return FormatToParts(value.Number);
         }
 
-        return FinishParts(PartitionExact(value.Mantissa, value.FractionDigits));
+        return FinishParts(PartitionExact(in value));
     }
 
     /// <summary>
@@ -445,8 +394,7 @@ internal sealed class JsNumberFormat : ObjectInstance
     }
 
     /// <summary>
-    /// https://tc39.es/ecma402/#sec-partitionnumberpattern over an exact
-    /// mantissa × 10^-<paramref name="fractionDigits"/>.
+    /// https://tc39.es/ecma402/#sec-partitionnumberpattern over a value read exactly.
     /// </summary>
     /// <remarks>
     /// The value's digits are the only thing this lane owns. Everything written around them — the currency
@@ -455,23 +403,13 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// <see cref="double"/> takes, so a value read exactly cannot be dressed differently from the value a
     /// Number of the same size is dressed in.
     /// </remarks>
-    private List<NumberFormatPart> PartitionExact(BigInteger mantissa, int fractionDigits)
+    private List<NumberFormatPart> PartitionExact(in IntlMathematicalValue value)
     {
-        var isNegative = mantissa.Sign < 0;
-        var abs = isNegative ? -mantissa : mantissa;
-
-        if (string.Equals(Style, "percent", StringComparison.Ordinal))
-        {
-            // percent scales by 100, which the exact carrier does by moving the mantissa, not the point
-            abs *= 100;
-        }
-
-        // https://tc39.es/ecma402/#sec-formatnumberstring, over digits rather than over a double: which
-        // of the two roundings applies is the formatter's, not the carrier's.
-        var body = MinimumSignificantDigits.HasValue || MaximumSignificantDigits.HasValue
-            ? ExactPrecisionBody(abs, fractionDigits)
-            : ExactBody(abs, fractionDigits);
-        var sign = SignFor(isNegative, body.IsZero);
+        // percent scales by 100, and CanPartitionExactly hands it whole numbers only
+        var body = FormatNumericToString(string.Equals(Style, "percent", StringComparison.Ordinal)
+            ? IntlMathematicalValue.Exact(value.Mantissa * 100)
+            : value);
+        var sign = SignFor(value.Mantissa.Sign < 0, body.IsZero);
 
         var parts = new List<NumberFormatPart>();
         switch (Style)
@@ -483,7 +421,7 @@ internal sealed class JsNumberFormat : ObjectInstance
                 AppendPercentParts(parts, in body, sign.ShowNegative, sign.ShowPositive);
                 break;
             case "unit":
-                AppendUnitParts(parts, in body, sign.ShowNegative, sign.ShowPositive, (double) mantissa);
+                AppendUnitParts(parts, in body, sign.ShowNegative, sign.ShowPositive, value.Number);
                 break;
             default:
                 AppendSignPart(parts, sign.ShowNegative, sign.ShowPositive);
@@ -495,11 +433,15 @@ internal sealed class JsNumberFormat : ObjectInstance
     }
 
     /// <summary>
-    /// The digits https://tc39.es/ecma402/#sec-torawfixed writes for a non-negative exact
-    /// <paramref name="absMantissa"/> × 10^-<paramref name="fractionDigits"/>: rounded at
-    /// <see cref="MaximumFractionDigits"/> with halfExpand, then trimmed of up to
+    /// The digits https://tc39.es/ecma402/#sec-torawfixed writes for a non-negative
+    /// <paramref name="absMantissa"/> × 10^-<paramref name="fractionDigits"/> already rounded at
+    /// <see cref="MaximumFractionDigits"/>, trimmed of up to
     /// <c>maximumFractionDigits - minimumFractionDigits</c> trailing zeros.
     /// </summary>
+    /// <remarks>
+    /// A double rounded there can still have digits past it, the noise of the division that scaled it back;
+    /// they are rounded off to the nearest.
+    /// </remarks>
     private NumberBody ExactBody(BigInteger absMantissa, int fractionDigits)
     {
         if (fractionDigits > MaximumFractionDigits)
@@ -551,7 +493,7 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// <summary>
     /// Formats a BigInteger according to the formatter's locale and options.
     /// </summary>
-    internal string Format(BigInteger value) => Format(IntlMathematicalValue.Exact(value, 0));
+    internal string Format(BigInteger value) => Format(IntlMathematicalValue.Exact(value));
 
     /// <summary>
     /// Determines if the current locale uses parentheses for accounting format.
@@ -884,61 +826,119 @@ internal sealed class JsNumberFormat : ObjectInstance
     }
 
     /// <summary>
+    /// The ASCII integer and fraction digits https://tc39.es/ecma402/#sec-formatnumberstring writes for a finite value, before
+    /// a separator, sign or pattern goes around them: what a plural rule's operands are read from.
+    /// </summary>
+    internal (string IntegerDigits, string FractionDigits) FormatDigits(in IntlMathematicalValue value)
+    {
+        var body = FormatNumericToString(in value);
+        return (body.IntegerDigits, body.FractionDigits);
+    }
+
+    private NumberBody FormatNumericToString(double value) => FormatNumericToString(IntlMathematicalValue.Of(value));
+
+    /// <summary>
     /// https://tc39.es/ecma402/#sec-formatnumberstring over a finite value: the digits, before any pattern
     /// is written around them.
     /// </summary>
     /// <remarks>
-    /// The specification computes these once, for every style — the style decides only what is written
-    /// around them. Jint had four copies over a <see cref="double"/> and three of them had no
-    /// significant-digit route at all, so <c>maximumSignificantDigits</c> was read under the decimal style
-    /// and silently ignored under a currency, a percent and a unit. The value keeps its sign here even
-    /// though only its digits come back, because <c>GetUnsignedRoundingMode</c> reads it: <c>ceil</c>
-    /// rounds a positive value's magnitude up and a negative one's down.
+    /// The specification computes these once, for every style and every carrier — the style decides only what
+    /// is written around them. The value keeps its sign here even though only its digits come back, because
+    /// <c>GetUnsignedRoundingMode</c> reads it: <c>ceil</c> rounds a positive value's magnitude up and a
+    /// negative one's down.
     /// </remarks>
-    /// <summary>
-    /// The ASCII integer and fraction digits https://tc39.es/ecma402/#sec-formatnumberstring writes for a finite value, before
-    /// a separator, sign or pattern goes around them: what a plural rule's operands are read from.
-    /// </summary>
-    internal (string IntegerDigits, string FractionDigits) FormatDigits(double value)
-    {
-        var body = FormatNumericToString(value);
-        return (body.IntegerDigits, body.FractionDigits);
-    }
-
-    private NumberBody FormatNumericToString(double value)
+    private NumberBody FormatNumericToString(in IntlMathematicalValue value)
     {
         if (string.Equals(RoundingPriority, "auto", StringComparison.Ordinal))
         {
             return MinimumSignificantDigits.HasValue || MaximumSignificantDigits.HasValue
-                ? RawPrecisionBody(value, out _)
-                : RawFixedBody(value);
+                ? RawPrecisionBody(in value, out _)
+                : RawFixedBody(in value);
         }
 
         // more-precision and less-precision compute both and keep one, chosen by which rounded further:
         // ToRawFixed's magnitude is -maximumFractionDigits and ToRawPrecision's is e - p + 1.
-        var significant = RawPrecisionBody(value, out var significantMagnitude);
+        var significant = RawPrecisionBody(in value, out var significantMagnitude);
         var fixedIsMorePrecise = -MaximumFractionDigits < significantMagnitude;
         var takeFixed = string.Equals(RoundingPriority, "morePrecision", StringComparison.Ordinal)
             ? fixedIsMorePrecise
             : !fixedIsMorePrecise;
 
-        return takeFixed ? RawFixedBody(value) : significant;
+        return takeFixed ? RawFixedBody(in value) : significant;
     }
 
     /// <summary>
     /// https://tc39.es/ecma402/#sec-torawfixed over a finite value.
     /// </summary>
-    private NumberBody RawFixedBody(double value)
-        => FiniteBody(System.Math.Abs(ApplyRounding(value, MaximumFractionDigits)));
+    private NumberBody RawFixedBody(in IntlMathematicalValue value)
+    {
+        if (!value.IsExact)
+        {
+            return FiniteBody(System.Math.Abs(ApplyRounding(value.Number, MaximumFractionDigits)));
+        }
+
+        var fractionDigits = value.FractionDigits;
+        var absMantissa = BigInteger.Abs(value.Mantissa);
+        if (fractionDigits <= MaximumFractionDigits && RoundingIncrement == 1)
+        {
+            return ExactBody(absMantissa, fractionDigits);
+        }
+
+        if (fractionDigits < MaximumFractionDigits)
+        {
+            absMantissa *= BigInteger.Pow(10, MaximumFractionDigits - fractionDigits);
+            fractionDigits = MaximumFractionDigits;
+        }
+
+        var unit = BigInteger.Pow(10, fractionDigits - MaximumFractionDigits) * RoundingIncrement;
+        return ExactBody(DivideRounded(absMantissa, unit, value.Mantissa.Sign < 0) * RoundingIncrement, MaximumFractionDigits);
+    }
+
+    /// <summary>
+    /// <paramref name="absValue"/> / <paramref name="unit"/> to a whole number, by
+    /// https://tc39.es/ecma402/#sec-applyunsignedroundingmode of the mode
+    /// https://tc39.es/ecma402/#sec-getunsignedroundingmode gives <see cref="RoundingMode"/> and the value's sign.
+    /// </summary>
+    private BigInteger DivideRounded(BigInteger absValue, BigInteger unit, bool isNegative)
+    {
+        var quotient = BigInteger.DivRem(absValue, unit, out var remainder);
+        if (remainder.IsZero)
+        {
+            return quotient;
+        }
+
+        var toHalf = (remainder * 2).CompareTo(unit);
+        var roundsUp = RoundingMode switch
+        {
+            "ceil" => !isNegative,
+            "floor" => isNegative,
+            "expand" => true,
+            "trunc" => false,
+            _ when toHalf != 0 => toHalf > 0,
+            "halfCeil" => !isNegative,
+            "halfFloor" => isNegative,
+            "halfTrunc" => false,
+            "halfEven" => !quotient.IsEven,
+            _ => true // halfExpand
+        };
+
+        return roundsUp ? quotient + BigInteger.One : quotient;
+    }
 
     /// <summary>
     /// https://tc39.es/ecma402/#sec-torawprecision over a finite value, reporting the
     /// <c>[[RoundingMagnitude]]</c> the priority comparison reads.
     /// </summary>
-    private NumberBody RawPrecisionBody(double value, out int roundingMagnitude)
+    private NumberBody RawPrecisionBody(in IntlMathematicalValue exactOrNumber, out int roundingMagnitude)
     {
         var minSig = MinimumSignificantDigits ?? 1;
         var maxSig = MaximumSignificantDigits ?? 21;
+        if (exactOrNumber.IsExact)
+        {
+            return ExactPrecisionBody(in exactOrNumber, minSig, maxSig, out roundingMagnitude);
+        }
+
+        var value = exactOrNumber.Number;
         var absValue = System.Math.Abs(value);
 
         if (absValue != 0)
@@ -972,27 +972,30 @@ internal sealed class JsNumberFormat : ObjectInstance
     }
 
     /// <summary>
-    /// https://tc39.es/ecma402/#sec-torawprecision over an exact
-    /// <paramref name="absMantissa"/> × 10^-<paramref name="fractionDigits"/>.
+    /// https://tc39.es/ecma402/#sec-torawprecision over a value read exactly.
     /// </summary>
-    private NumberBody ExactPrecisionBody(BigInteger absMantissa, int fractionDigits)
+    private NumberBody ExactPrecisionBody(in IntlMathematicalValue value, int minSig, int maxSig, out int roundingMagnitude)
     {
-        var minSig = MinimumSignificantDigits ?? 1;
-        var maxSig = MaximumSignificantDigits ?? 21;
-
-        if (absMantissa.IsZero)
+        if (value.Mantissa.IsZero)
         {
+            roundingMagnitude = 1 - maxSig;
             return RawPrecision("0", 0, minSig, maxSig);
         }
 
-        var digits = absMantissa.ToString("R", CultureInfo.InvariantCulture);
-        var end = digits.Length;
-        while (end > 1 && digits[end - 1] == '0')
+        var fractionDigits = value.FractionDigits;
+        var digits = BigInteger.Abs(value.Mantissa).ToString("R", CultureInfo.InvariantCulture);
+        if (digits.Length > maxSig)
         {
-            end--;
+            var excess = digits.Length - maxSig;
+            digits = DivideRounded(BigInteger.Abs(value.Mantissa), BigInteger.Pow(10, excess), value.Mantissa.Sign < 0)
+                .ToString("R", CultureInfo.InvariantCulture);
+            fractionDigits -= excess;
         }
 
-        return RawPrecision(digits.Substring(0, end), digits.Length - 1 - fractionDigits, minSig, maxSig);
+        // A round up can carry into one digit more, a power of ten; RawPrecision takes the digits without the zeros.
+        var exponent = digits.Length - 1 - fractionDigits;
+        roundingMagnitude = exponent - maxSig + 1;
+        return RawPrecision(digits.TrimEnd('0'), exponent, minSig, maxSig);
     }
 
     /// <summary>

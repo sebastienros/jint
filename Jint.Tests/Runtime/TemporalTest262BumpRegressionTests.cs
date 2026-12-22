@@ -3,9 +3,9 @@
 namespace Jint.Tests.Runtime;
 
 /// <summary>
-/// Pins the two Temporal defects the test262 bump to 2e58f87d exposed, on the entry points test262 itself
-/// does not reach: <c>PlainMonthDay.prototype.with</c> reads its year through the same lane as
-/// <c>PlainMonthDay.from</c>, and every Temporal method taking a duration string shares one parser.
+/// Pins the Temporal defects the test262 bumps exposed, on the entry points test262 itself does not reach:
+/// <c>PlainMonthDay.prototype.with</c> reads its year through the same lane as <c>PlainMonthDay.from</c>, every
+/// Temporal method taking a duration string shares one parser, and an annotation is checked whatever type parses it.
 /// </summary>
 public class TemporalTest262BumpRegressionTests
 {
@@ -72,5 +72,102 @@ public class TemporalTest262BumpRegressionTests
     {
         var engine = new Engine();
         engine.Evaluate($"Temporal.Duration.from('{input}').toString()").AsString().Should().Be(expected);
+    }
+
+    private static string Outcome(string expression)
+        => new Engine().Evaluate($"try {{ String({expression}); }} catch (e) {{ e.constructor.name; }}").AsString();
+
+    private static readonly string[] AnnotatedStrings =
+    [
+        "Temporal.Instant.from('2025-01-01T00:00Z{0}')",
+        "Temporal.PlainDate.from('2025-01-01{0}')",
+        "Temporal.PlainDateTime.from('2025-01-01{0}')",
+        "Temporal.PlainDateTime.from('2025-01-01T00:00{0}')",
+        "Temporal.PlainTime.from('T00:00{0}')",
+        "Temporal.PlainTime.from('2025-01-01T00:00+01:00{0}')",
+        "Temporal.PlainYearMonth.from('2025-01{0}')",
+        "Temporal.PlainMonthDay.from('01-01{0}')",
+    ];
+
+    // A time zone annotation these types ignore is still parsed: TimeZoneAnnotation takes a TimeZoneIdentifier and
+    // comes before every other annotation (https://tc39.es/proposal-temporal/#sec-temporal-iso8601grammar).
+    [TestCase("[]")]
+    [TestCase("[!]")]
+    [TestCase("[?]")]
+    [TestCase("[Europe/]")]
+    [TestCase("[/Paris]")]
+    [TestCase("[Europe//Paris]")]
+    [TestCase("[Bad/00]")]
+    [TestCase("[Central Europe]")]
+    [TestCase("[+1]")]
+    [TestCase("[+24:00]")]
+    [TestCase("[+01:60]")]
+    [TestCase("[+01-00]")]
+    [TestCase("[+01:00:00]")]
+    [TestCase("[UTC][UTC]")]
+    [TestCase("[u-ca=iso8601][UTC]")]
+    [TestCase("[foo=bar][UTC]")]
+    public void AMalformedTimeZoneAnnotationIsRejected(string annotation)
+    {
+        foreach (var expression in AnnotatedStrings)
+        {
+            Outcome(string.Format(expression, annotation)).Should().Be("RangeError", expression);
+        }
+    }
+
+    [TestCase("[UTC]")]
+    [TestCase("[!UTC]")]
+    [TestCase("[America/Argentina/Buenos_Aires]")]
+    [TestCase("[Etc/GMT+1]")]
+    [TestCase("[Not/A.Zone_-1]")]
+    [TestCase("[-23]")]
+    [TestCase("[+0530]")]
+    [TestCase("[-05:30]")]
+    [TestCase("[UTC][foo=bar]")]
+    [TestCase("[UTC][!u-ca=iso8601]")]
+    public void AWellFormedTimeZoneAnnotationIsIgnored(string annotation)
+    {
+        foreach (var expression in AnnotatedStrings)
+        {
+            Outcome(string.Format(expression, annotation)).Should().Be(Outcome(string.Format(expression, "")), expression);
+        }
+    }
+
+    // PlainDateTime takes a date alone, annotated or not, and the calendar the annotation names. It used to read the
+    // annotation as part of the date, and to fall back to iso8601 for a calendar it did not know.
+    [TestCase("2025-01-01[u-ca=gregory]", "2025-01-01T00:00:00[u-ca=gregory]")]
+    [TestCase("2025-01-01[UTC][u-ca=gregory]", "2025-01-01T00:00:00[u-ca=gregory]")]
+    [TestCase("+002025-01-01[u-ca=iso8601]", "2025-01-01T00:00:00")]
+    [TestCase("2025-01-01T10:00+01:00[Europe/Paris][u-ca=gregory]", "2025-01-01T10:00:00[u-ca=gregory]")]
+    [TestCase("2025-01-01T10:00[u-ca=mayan]", "RangeError")]
+    [TestCase("2025-01-01[u-ca=mayan]", "RangeError")]
+    [TestCase("2025-01-01T10:00[UTC", "RangeError")]
+    [TestCase("2025-01-01T10:00[UTC]junk", "RangeError")]
+    public void PlainDateTimeReadsTheAnnotationsOfADate(string input, string expected)
+    {
+        Outcome($"Temporal.PlainDateTime.from('{input}')").Should().Be(expected);
+    }
+
+    // islamic and islamic-rgsa are for Intl.DateTimeFormat alone, so they are no calendars here, wherever one is named
+    // (https://tc39.es/proposal-temporal/#sec-temporal-canonicalizecalendar).
+    [TestCase("new Temporal.PlainDate(2025, 1, 1, '{0}')")]
+    [TestCase("new Temporal.PlainDateTime(2025, 1, 1, 0, 0, 0, 0, 0, 0, '{0}')")]
+    [TestCase("new Temporal.PlainYearMonth(2025, 1, '{0}')")]
+    [TestCase("new Temporal.PlainMonthDay(1, 1, '{0}')")]
+    [TestCase("new Temporal.ZonedDateTime(0n, 'UTC', '{0}')")]
+    [TestCase("Temporal.PlainDate.from('2025-01-01').withCalendar('{0}')")]
+    [TestCase("Temporal.PlainDate.from('2025-01-01').withCalendar('2025-01-01[u-ca={0}]')")]
+    [TestCase("Temporal.PlainDateTime.from('2025-01-01T00:00').withCalendar('{0}')")]
+    [TestCase("Temporal.ZonedDateTime.from('2025-01-01T00:00[UTC]').withCalendar('{0}')")]
+    [TestCase("Temporal.PlainDate.from({{ year: 2025, month: 1, day: 1, calendar: '{0}' }})")]
+    [TestCase("Temporal.PlainDate.from('2025-01-01[u-ca={0}]')")]
+    public void TheObservationalIslamicCalendarsAreNotAvailable(string expression)
+    {
+        foreach (var calendar in new[] { "islamic", "islamic-rgsa", "ISLAMIC" })
+        {
+            Outcome(string.Format(expression, calendar)).Should().Be("RangeError", calendar);
+        }
+
+        Outcome(string.Format(expression, "islamic-civil")).Should().Contain("islamic-civil");
     }
 }

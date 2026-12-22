@@ -91,8 +91,6 @@ internal sealed partial class PlainDateConstructor : Constructor
             calendar = TemporalHelpers.ToTemporalCalendarIdentifier(_engine, _realm, calendarValue);
         }
 
-        TemporalHelpers.RejectTemporalUnsupportedCalendar(_engine, _realm, calendar);
-
         // 2. day - read and convert immediately
         var dayValue = obj.Get("day");
         if (dayValue.IsUndefined())

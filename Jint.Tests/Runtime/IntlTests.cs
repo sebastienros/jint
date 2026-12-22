@@ -745,10 +745,8 @@ public class IntlTests
             _engine.Evaluate("new Intl.DateTimeFormat('en-US', { weekday: 'invalid' })")).Should().ThrowExactly<Jint.Runtime.JavaScriptException>();
     }
 
-    // Boundary tests for the precision-aware string-input paths in NumberFormatPrototype.
-    // These cover the 16/17 digit thresholds that route to FormatExactDecimal / Format(BigInteger),
-    // so a regression in TryParseLargeInteger / TryParseHighPrecisionDecimal is caught even when
-    // test262 isn't running.
+    // A numeric string is read exactly, https://tc39.es/ecma402/#sec-tointlmathematicalvalue: every digit it was
+    // written with is formatted, and rounded.
 
     [Test]
     public void NumberFormat_LargeIntegerString_PreservesAllDigits()
@@ -765,13 +763,10 @@ public class IntlTests
     }
 
     [Test]
-    public void NumberFormat_LargeIntegerString_BelowThreshold_StaysOnDoublePath()
+    public void NumberFormat_SixteenDigitIntegerStringPast2To53_PreservesAllDigits()
     {
-        // 16 digits — under the 17-digit boundary; goes through TypeConverter.ToNumber and
-        // the existing double pipeline. The chosen value is exactly representable as a
-        // double (≤ 2^53) so this also asserts no regression in the small-integer path.
-        var result = _engine.Evaluate("new Intl.NumberFormat('en-US').format('1000000000000000')");
-        result.AsString().Should().Be("1,000,000,000,000,000");
+        var result = _engine.Evaluate("new Intl.NumberFormat('en-US').format('9007199254740993')");
+        result.AsString().Should().Be("9,007,199,254,740,993");
     }
 
     [Test]
@@ -782,10 +777,8 @@ public class IntlTests
     }
 
     [Test]
-    public void NumberFormat_HighPrecisionDecimal_BelowThreshold_StaysOnDoublePath()
+    public void NumberFormat_ShortDecimalString_IsWrittenAsItsNumber()
     {
-        // 15 total digits — under the 16-digit precision boundary; format result still matches
-        // because the double can represent 1.23 exactly enough for a 2-fraction-digit display.
         var result = _engine.Evaluate("new Intl.NumberFormat('en-US').format('1.23')");
         result.AsString().Should().Be("1.23");
     }
@@ -793,8 +786,8 @@ public class IntlTests
     [Test]
     public void NumberFormat_NegativeTinyDecimalRoundsToZero_KeepsMinus()
     {
-        // -1.23e-30 with maxFracDigits:3 rounds to -0.000 (displayed minimumFractionDigits=3).
-        // The originally-negative tracking in FormatExactDecimal must keep the leading '-'.
+        // -1.23e-30 with maxFracDigits:3 rounds to -0.000 (displayed minimumFractionDigits=3),
+        // and keeps the sign it had before.
         var result = _engine.Evaluate(
             "new Intl.NumberFormat('en-US', {minimumFractionDigits: 3, maximumFractionDigits: 3})" +
             ".format('-0.00000000000000000000000000000123')");
@@ -808,6 +801,68 @@ public class IntlTests
             "new Intl.NumberFormat('en-US', {useGrouping: false, maximumSignificantDigits: 5})" +
             ".format('12344501000000000000000000000000000')");
         result.AsString().Should().Be("12345000000000000000000000000000000");
+    }
+
+    /// <summary>
+    /// A value read exactly is rounded by the formatter's own <c>roundingMode</c>, <c>roundingIncrement</c> and
+    /// <c>roundingPriority</c>, as a Number is.
+    /// </summary>
+    [TestCase("{ roundingMode: 'ceil', maximumFractionDigits: 0 }", "'1.0000000000000001'", "2")]
+    [TestCase("{ roundingMode: 'ceil', maximumFractionDigits: 0 }", "'-1.0000000000000001'", "-1")]
+    [TestCase("{ roundingMode: 'floor', maximumFractionDigits: 0 }", "'-1.0000000000000001'", "-2")]
+    [TestCase("{ roundingMode: 'expand', maximumFractionDigits: 0 }", "'-1.0000000000000001'", "-2")]
+    [TestCase("{ roundingMode: 'trunc', maximumFractionDigits: 0 }", "'1.9999999999999999'", "1")]
+    [TestCase("{ roundingMode: 'halfExpand', maximumFractionDigits: 0 }", "'2.4999999999999999'", "2")]
+    [TestCase("{ roundingMode: 'halfEven', maximumFractionDigits: 0 }", "'2.5'", "2")]
+    [TestCase("{ roundingMode: 'halfEven', maximumFractionDigits: 0 }", "'2.5000000000000001'", "3")]
+    [TestCase("{ roundingMode: 'halfTrunc', maximumFractionDigits: 0 }", "'2.5'", "2")]
+    [TestCase("{ roundingMode: 'halfCeil', maximumFractionDigits: 0 }", "'-2.5'", "-2")]
+    [TestCase("{ roundingMode: 'halfFloor', maximumFractionDigits: 0 }", "'-2.5'", "-3")]
+    [TestCase("{ roundingIncrement: 5, minimumFractionDigits: 0, maximumFractionDigits: 0 }", "12n", "10")]
+    [TestCase("{ roundingIncrement: 5, minimumFractionDigits: 2, maximumFractionDigits: 2 }", "'1.0299999999999999999'", "1.05")]
+    [TestCase("{ roundingMode: 'trunc', maximumSignificantDigits: 3 }", "987654321987654321n", "987,000,000,000,000,000")]
+    [TestCase("{ maximumSignificantDigits: 2 }", "'999999999999999999'", "1,000,000,000,000,000,000")]
+    [TestCase("{ roundingPriority: 'morePrecision', maximumSignificantDigits: 2, maximumFractionDigits: 3 }", "987654321987654321n", "987,654,321,987,654,321")]
+    [TestCase("{ roundingPriority: 'lessPrecision', maximumSignificantDigits: 2, maximumFractionDigits: 3 }", "987654321987654321n", "990,000,000,000,000,000")]
+    public void NumberFormat_ExactValue_IsRoundedByTheFormattersOptions(string options, string value, string expected)
+    {
+        _engine.Evaluate($"new Intl.NumberFormat('en-US', {options}).format({value})").AsString().Should().Be(expected);
+    }
+
+    /// <summary>
+    /// Any https://tc39.es/ecma262/#prod-StringNumericLiteral is read exactly, and one that ToNumber rounds to an infinity
+    /// or to a zero is that; a BigInt has no such bound.
+    /// </summary>
+    [TestCase("' 1.0000000000000001\\n'", "1.0000000000000001")]
+    [TestCase("'+.10000000000000001e1'", "1.0000000000000001")]
+    [TestCase("'10000000000000001e-16'", "1.0000000000000001")]
+    [TestCase("'9007199254740993e2'", "900,719,925,474,099,300")]
+    [TestCase("'0x20000000000001'", "9,007,199,254,740,993")]
+    [TestCase("'0o400000000000000001'", "9,007,199,254,740,993")]
+    [TestCase("'0B100000000000000000000000000000000000000000000000000001'", "9,007,199,254,740,993")]
+    [TestCase("{ valueOf: function () { return '9007199254740993'; } }", "9,007,199,254,740,993")]
+    [TestCase("'1e400'", "∞")]
+    [TestCase("'-1e400'", "-∞")]
+    [TestCase("'1e-400'", "0")]
+    [TestCase("'-1e-400'", "-0")]
+    [TestCase("String(2n ** 1024n - 2n ** 970n)", "∞")]
+    [TestCase("'1_000'", "NaN")]
+    public void NumberFormat_StringLiteral_IsReadExactly(string value, string expected)
+    {
+        _engine.Evaluate($"new Intl.NumberFormat('en-US', {{ maximumFractionDigits: 20 }}).format({value})").AsString().Should().Be(expected);
+    }
+
+    [Test]
+    public void NumberFormat_OnlyAStringIsBoundedByTheLargestNumber()
+    {
+        _engine.Evaluate(
+            """
+            (function () {
+                var bound = 2n ** 1024n - 2n ** 970n;
+                var nf = new Intl.NumberFormat('en-US', { useGrouping: false });
+                return nf.format(bound) === String(bound) && nf.format(String(bound - 1n)) === String(bound - 1n);
+            })()
+            """).AsBoolean().Should().BeTrue();
     }
 
     [Test]
@@ -1788,18 +1843,28 @@ public class IntlTests
     /// The three sites now read one list and one alias table, so they answer the same question the same way.
     /// The two deprecated identifiers are the one place they part, and they part because the two
     /// specifications ask for different things:
-    /// https://tc39.es/ecma402/#sec-createdatetimeformat step 9 makes a formatter asking for one resolve to
-    /// another available calendar, and <c>Temporal</c> refuses them outright.
+    /// https://tc39.es/proposal-intl-era-monthcode/#sec-createdatetimeformat makes a formatter asking for
+    /// <c>islamic</c> resolve to <c>islamic-tbla</c> and one asking for <c>islamic-rgsa</c> ignore it, and
+    /// <c>Temporal</c> refuses both outright.
     /// </summary>
     [TestCase("islamicc", "islamic-civil")]
     [TestCase("ethiopic-amete-alem", "ethioaa")]
     [TestCase("ISO8601", "iso8601")]
     [TestCase("Gregory", "gregory")]
-    [TestCase("islamic", "islamic-civil")]
-    [TestCase("islamic-rgsa", "islamic-civil")]
+    [TestCase("islamic", "islamic-tbla")]
+    [TestCase("islamic-rgsa", "gregory")]
     public void TheCalendarOptionResolvesThroughTheOneAliasTable(string requested, string resolved)
     {
         _engine.Evaluate($"new Intl.DateTimeFormat('en', {{ calendar: '{requested}' }}).resolvedOptions().calendar")
+            .AsString().Should().Be(resolved);
+    }
+
+    [TestCase("'en-u-ca-islamic'", "en-u-ca-islamic islamic-tbla")]
+    [TestCase("'en-u-ca-islamic-rgsa'", "en gregory")]
+    [TestCase("'en-u-ca-hebrew', { calendar: 'islamic-rgsa' }", "en-u-ca-hebrew hebrew")]
+    public void ADeprecatedCalendarExtensionResolvesAsTheOptionDoes(string arguments, string resolved)
+    {
+        _engine.Evaluate($"(function (o) {{ return o.locale + ' ' + o.calendar; }})(new Intl.DateTimeFormat({arguments}).resolvedOptions())")
             .AsString().Should().Be(resolved);
     }
 

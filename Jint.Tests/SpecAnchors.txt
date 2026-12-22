@@ -15,7 +15,7 @@
 # resolving here until somebody re-runs that.
 #
 verified: 2026-12-03
-anchors: 1406
+anchors: 1413
 absent: 2
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
@@ -27,6 +27,7 @@ ecma262 graphloadingstate-record
 ecma262 importentry-record
 ecma262 prod-ModuleExportName
 ecma262 prod-ModuleItem
+ecma262 prod-StringNumericLiteral
 ecma262 sec-%arrayiteratorprototype%-object
 ecma262 sec-%arrayiteratorprototype%.next
 ecma262 sec-%asyncfromsynciteratorprototype%-object
@@ -710,6 +711,7 @@ ecma262 sec-resolvebinding
 ecma262 sec-resolveexport
 ecma262 sec-resolvethisbinding
 ecma262 sec-return-statement-runtime-semantics-evaluation
+ecma262 sec-revalidateatomicaccess
 ecma262 sec-runtime-semantics-argumentlistevaluation
 ecma262 sec-runtime-semantics-arrayaccumulation
 ecma262 sec-runtime-semantics-bindingclassdeclarationevaluation
@@ -945,7 +947,6 @@ ecma402 sec-Intl.Locale.prototype.firstDayOfWeek
 ecma402 sec-Intl.Locale.prototype.getCalendars
 ecma402 sec-Intl.Locale.prototype.getCollations
 ecma402 sec-Intl.Locale.prototype.getHourCycles
-ecma402 sec-Intl.Locale.prototype.getNumberingSystems
 ecma402 sec-Intl.Locale.prototype.getTextInfo
 ecma402 sec-Intl.Locale.prototype.getTimeZones
 ecma402 sec-Intl.Locale.prototype.getWeekInfo
@@ -958,6 +959,7 @@ ecma402 sec-Intl.RelativeTimeFormat.prototype.format
 ecma402 sec-Intl.RelativeTimeFormat.prototype.formatToParts
 ecma402 sec-Intl.RelativeTimeFormat.supportedLocalesOf
 ecma402 sec-PartitionRelativeTimePattern
+ecma402 sec-applyunsignedroundingmode
 ecma402 sec-availablecalendars
 ecma402 sec-availablecanonicalcollations
 ecma402 sec-availableprimarytimezoneidentifiers
@@ -1008,6 +1010,7 @@ ecma402 sec-getlocaleregion
 ecma402 sec-getlocalescript
 ecma402 sec-getnumberformatpattern
 ecma402 sec-getoption
+ecma402 sec-getunsignedroundingmode
 ecma402 sec-hourcyclesoflocale
 ecma402 sec-initializecollator
 ecma402 sec-initializedatetimeformat
@@ -1056,6 +1059,7 @@ ecma402 sec-intl.supportedvaluesof
 ecma402 sec-isstructurallyvalidlanguagetag
 ecma402 sec-lookupmatcher
 ecma402 sec-makelocalerecord
+ecma402 sec-numberingsystemsoflocale
 ecma402 sec-partitiondatetimerangepattern
 ecma402 sec-partitiondurationformatpattern
 ecma402 sec-partitionnotationsubpattern
@@ -1074,6 +1078,7 @@ ecma402 sec-properties-of-the-intl-collator-prototype-object
 ecma402 sec-regionpreference
 ecma402 sec-resolvelocale
 ecma402 sec-resolveoptions
+ecma402 sec-runtime-semantics-stringintlmv
 ecma402 sec-segment-iterator-objects
 ecma402 sec-segments-objects
 ecma402 sec-setnumberformatdigitoptions
@@ -1175,6 +1180,7 @@ proposal-import-attributes sec-ModuleRequestsEqual
 proposal-import-bytes sec-create-bytes-module
 proposal-import-text sec-create-text-module
 proposal-intl-duration-format sec-Intl.DurationFormat-internal-slots
+proposal-intl-era-monthcode sec-createdatetimeformat
 proposal-iterator-chunking sec-iterator.prototype.chunks
 proposal-iterator-chunking sec-iterator.prototype.windows
 proposal-iterator-includes sec-iterator.prototype.includes
@@ -1260,6 +1266,7 @@ proposal-temporal sec-temporal-internal-duration-records
 proposal-temporal sec-temporal-interpretisodatetimeoffset
 proposal-temporal sec-temporal-iso-date-records
 proposal-temporal sec-temporal-iso-date-time-records
+proposal-temporal sec-temporal-iso8601grammar
 proposal-temporal sec-temporal-isodatetimewithinlimits
 proposal-temporal sec-temporal-isoyearmonthwithinlimits
 proposal-temporal sec-temporal-isvalidisodate

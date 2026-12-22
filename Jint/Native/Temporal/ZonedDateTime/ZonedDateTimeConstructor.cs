@@ -183,8 +183,6 @@ internal sealed partial class ZonedDateTimeConstructor : Constructor
             calendar = TemporalHelpers.ToTemporalCalendarIdentifier(_engine, _realm, calendarProp);
         }
 
-        TemporalHelpers.RejectTemporalUnsupportedCalendar(_engine, _realm, calendar);
-
         // 2. day - read and convert immediately
         var dayValue = obj.Get("day");
         if (dayValue.IsUndefined())

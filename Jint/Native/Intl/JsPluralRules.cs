@@ -130,22 +130,23 @@ internal sealed class JsPluralRules : ObjectInstance
     /// The plural category of <paramref name="n"/> in this locale's CLDR rules: "zero", "one", "two", "few", "many" or
     /// "other", read from the number as the digit options write it (1 is "other" in English with two fraction digits).
     /// </summary>
-    internal string Select(double n)
-        => double.IsFinite(n) ? Data.PluralRulesData.Select(Locale, IsOrdinal, Operands(n)) : "other";
+    internal string Select(in IntlMathematicalValue n)
+        => n.IsExact || double.IsFinite(n.Number) ? Data.PluralRulesData.Select(Locale, IsOrdinal, Operands(in n)) : "other";
 
     /// <summary>
     /// The plural category of the range from <paramref name="x"/> to <paramref name="y"/>, by CLDR's plural ranges over the
     /// two ends' categories: https://tc39.es/ecma402/#sec-intl.pluralrules.prototype.selectrange.
     /// </summary>
-    internal string SelectRange(double x, double y) => Data.PluralRulesData.SelectRange(Locale, Select(x), Select(y));
+    internal string SelectRange(in IntlMathematicalValue x, in IntlMathematicalValue y)
+        => Data.PluralRulesData.SelectRange(Locale, Select(in x), Select(in y));
 
     /// <summary>The categories this locale's rules have, in CLDR's order.</summary>
     internal string[] GetPluralCategories() => Data.PluralRulesData.CategoriesOf(Locale, IsOrdinal);
 
-    private Data.PluralOperands Operands(double n)
+    private Data.PluralOperands Operands(in IntlMathematicalValue n)
     {
-        var (integerDigits, fractionDigits) = _digits.FormatDigits(n);
-        return Data.PluralOperands.Of(integerDigits, fractionDigits, CompactExponent(n));
+        var (integerDigits, fractionDigits) = _digits.FormatDigits(in n);
+        return Data.PluralOperands.Of(integerDigits, fractionDigits, CompactExponent(n.Number));
     }
 
     /// <summary>
@@ -160,6 +161,6 @@ internal sealed class JsPluralRules : ObjectInstance
             return 0;
         }
 
-        return System.Math.Min((int) System.Math.Floor(System.Math.Log10(magnitude)) / 3 * 3, 12);
+        return double.IsInfinity(magnitude) ? 12 : System.Math.Min((int) System.Math.Floor(System.Math.Log10(magnitude)) / 3 * 3, 12);
     }
 }

@@ -309,7 +309,6 @@ internal sealed partial class PlainTimeConstructor : Constructor
         var pos = searchEnd;
         var calendarCount = 0;
         var hasCalendarCritical = false;
-        var timeZoneCount = 0;
 
         // Skip offset portion (+HH:MM or similar)
         if (pos < str.Length && (str[pos] == '+' || str[pos] == '-'))
@@ -363,10 +362,10 @@ internal sealed partial class PlainTimeConstructor : Constructor
                         return new ParsedTimeResult(null, "Critical unknown annotation");
                     }
                 }
-                else
+                else if (pos != searchEnd || !TemporalHelpers.IsTimeZoneIdentifier(annotationContent.AsSpan()))
                 {
-                    // Time zone annotation (no '=')
-                    timeZoneCount++;
+                    // Time zone annotation (no '='): the first annotation or none
+                    return new ParsedTimeResult(null, "Invalid time zone annotation");
                 }
 
                 pos = endBracket + 1;
@@ -382,12 +381,6 @@ internal sealed partial class PlainTimeConstructor : Constructor
         if (calendarCount > 1 && hasCalendarCritical)
         {
             return new ParsedTimeResult(null, "Multiple calendar annotations with critical flag");
-        }
-
-        // Check for multiple time zone annotations
-        if (timeZoneCount > 1)
-        {
-            return new ParsedTimeResult(null, "Multiple time zone annotations");
         }
 
         // Try to parse the time string - attempt with offsets if needed
@@ -536,7 +529,6 @@ internal sealed partial class PlainTimeConstructor : Constructor
         var pos = timeEnd;
         var calendarCount = 0;
         var hasCalendarCritical = false;
-        var timeZoneCount = 0;
         while (pos < remainder.Length)
         {
             // Validate and skip offset
@@ -599,10 +591,10 @@ internal sealed partial class PlainTimeConstructor : Constructor
                         return new ParsedTimeResult(null, "Critical unknown annotation");
                     }
                 }
-                else
+                else if (pos != remainder.IndexOf('[') || !TemporalHelpers.IsTimeZoneIdentifier(annotationContent.AsSpan()))
                 {
-                    // Time zone annotation (no '=' sign)
-                    timeZoneCount++;
+                    // Time zone annotation (no '=' sign): the first annotation or none
+                    return new ParsedTimeResult(null, "Invalid time zone annotation");
                 }
 
                 pos = endBracket + 1;
@@ -617,12 +609,6 @@ internal sealed partial class PlainTimeConstructor : Constructor
         if (calendarCount > 1 && hasCalendarCritical)
         {
             return new ParsedTimeResult(null, "Multiple calendar annotations with critical flag");
-        }
-
-        // Check for multiple time zone annotations
-        if (timeZoneCount > 1)
-        {
-            return new ParsedTimeResult(null, "Multiple time zone annotations");
         }
 
         // Handle leap second - normalize :60 to :59
