@@ -1640,6 +1640,11 @@ internal sealed class JintMemberExpression : JintExpression
         }
 
         var proto0 = shapeObj._prototype;
+        if (proto0?._prototype?._prototype is not null)
+        {
+            return false; // chain too long to cache; don't probe
+        }
+
         ObjectInstance? proto1 = null;
         uint proto0Version = 0;
         uint proto1Version = 0;
