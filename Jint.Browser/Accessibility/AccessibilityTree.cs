@@ -48,7 +48,13 @@ internal static class AccessibilityTree
         var children = new List<AxNode>();
         if (document.DocumentElement is not null)
         {
-            builder.Visit(document.DocumentElement, AxIgnoredReason.None, children, suppressText: false);
+            builder.Visit(
+                document.DocumentElement,
+                AxIgnoredReason.None,
+                children,
+                suppressText: false,
+                parentInert: false,
+                parentEditable: false);
         }
 
         // https://w3c.github.io/html-aam/#el-html — the document is focusable: it is what holds the focus
@@ -95,7 +101,11 @@ internal static class AccessibilityTree
         var builder = new Builder(document, options, diagnostics);
 
         var nodes = new List<AxNode>();
-        builder.Visit(element, InheritedReasonFor(element, builder), nodes, suppressText: false);
+        var parentElement = element.ParentNode as Element;
+        var parentInert = parentElement is not null ? Builder.IsInert(parentElement)
+            : element.ParentNode is ShadowRoot shadow && Builder.IsInert(shadow.Host);
+        var parentEditable = Builder.IsEditable(parentElement);
+        builder.Visit(element, InheritedReasonFor(element, builder), nodes, suppressText: false, parentInert, parentEditable);
 
         return nodes.Count switch
         {
@@ -307,6 +317,7 @@ internal static class AccessibilityTree
         private readonly AccessibilityOptions _options;
         private readonly AccessibleName _names;
         private readonly CssCascade.Traversal? _cascade;
+        private readonly Element? _focusedElement;
 
         internal Builder(Document document, AccessibilityOptions options, NativeCssQueryDiagnostics? diagnostics)
         {
@@ -315,13 +326,16 @@ internal static class AccessibilityTree
             Visibility = new ElementVisibility(options.UseComputedStyle, diagnostics: diagnostics);
             _cascade = Visibility.CreateTraversal(document);
             _names = new AccessibleName(Visibility, _cascade);
+            var focused = Events.BrowserEventRealm.FocusedElementOf(document);
+            _focusedElement = focused is not null && ReferenceEquals(DomNodeMembers.Root(focused), document) ? focused : null;
         }
 
         internal ElementVisibility Visibility { get; }
 
         internal AxIgnoredReason ReasonFor(Element element) => Visibility.ReasonFor(element, _cascade);
 
-        internal void Visit(Node node, AxIgnoredReason inherited, List<AxNode> output, bool suppressText)
+        internal void Visit(Node node, AxIgnoredReason inherited, List<AxNode> output, bool suppressText,
+            bool parentInert, bool parentEditable)
         {
             switch (node)
             {
@@ -334,7 +348,7 @@ internal static class AccessibilityTree
                     return;
 
                 case Element element:
-                    VisitElement(element, inherited, output, suppressText);
+                    VisitElement(element, inherited, output, suppressText, parentInert, parentEditable);
                     return;
 
                 default:
@@ -454,21 +468,26 @@ internal static class AccessibilityTree
             });
         }
 
-        private void VisitElement(Element element, AxIgnoredReason inherited, List<AxNode> output, bool suppressText)
+        private void VisitElement(Element element, AxIgnoredReason inherited, List<AxNode> output, bool suppressText,
+            bool parentInert, bool parentEditable)
         {
             if (!TryEnter(element, inherited, _options.IncludeIgnored, out var reason, out var role, out var explicitRole))
             {
                 return;
             }
 
+            var inert = parentInert || element.HasAttribute("inert");
+            var editable = ComputeEditable(element, parentEditable);
+            var namesAnAncestor = NamesAnAncestor(element);
+
             // Text this element's own name already carries is not repeated as a node of its own: a
             // button's label, a <label>'s text, a <legend>, a <caption>, a <figcaption>.
-            var suppressBelow = suppressText || AriaRoles.NameFromContent.Contains(role) || NamesAnAncestor(element);
+            var suppressBelow = suppressText || AriaRoles.NameFromContent.Contains(role) || namesAnAncestor;
 
             var children = new List<AxNode>();
             foreach (var child in element.ChildNodes)
             {
-                Visit(child, reason, children, suppressBelow);
+                Visit(child, reason, children, suppressBelow, inert, editable);
             }
 
             if (reason == AxIgnoredReason.None && !explicitRole && IsEmptyAlt(element))
@@ -483,7 +502,7 @@ internal static class AccessibilityTree
 
             var name = _names.Compute(element, role);
             var disabled = IsDisabled(element);
-            var focusable = reason == AxIgnoredReason.None && IsFocusable(element, disabled);
+            var focusable = reason == AxIgnoredReason.None && IsFocusable(element, disabled, inert, editable);
 
             if (reason != AxIgnoredReason.None)
             {
@@ -494,7 +513,7 @@ internal static class AccessibilityTree
                     return;
                 }
             }
-            else if (!_options.IncludeGeneric && children.Count == 0 && name.Length == 0 && NamesAnAncestor(element))
+            else if (!_options.IncludeGeneric && children.Count == 0 && name.Length == 0 && namesAnAncestor)
             {
                 // Everything this element had was its ancestor's accessible name, and it has nothing of its
                 // own: an empty <caption> under a named <figure> states nothing twice over.
@@ -585,8 +604,7 @@ internal static class AccessibilityTree
                 properties.Add(new AxProperty(AxPropertyName.Focusable, AxValue.Boolean(true)));
             }
 
-            if (ReferenceEquals(Events.BrowserEventRealm.FocusedElementOf(_document), element)
-                && ReferenceEquals(DomNodeMembers.Root(element), _document))
+            if (ReferenceEquals(_focusedElement, element))
             {
                 properties.Add(new AxProperty(AxPropertyName.Focused, AxValue.Boolean(true)));
             }
@@ -830,7 +848,7 @@ internal static class AccessibilityTree
         /// https://html.spec.whatwg.org/multipage/interaction.html#the-inert-attribute — an inert subtree has
         /// no focusable area, which is the answer <c>Events/FocusController</c> gives the same element.
         /// </summary>
-        private static bool IsInert(Element element)
+        internal static bool IsInert(Element element)
         {
             for (Node? node = element; node is not null; node = node.ParentNode ?? (node as ShadowRoot)?.Host)
             {
@@ -843,6 +861,75 @@ internal static class AccessibilityTree
             return false;
         }
 
+        internal static bool IsEditable(Element? element)
+        {
+            for (var candidate = element; candidate is not null; candidate = (candidate.ParentNode as Element))
+            {
+                if (!BrowserHtmlSemantics.IsEditableEligible(candidate))
+                {
+                    return false;
+                }
+
+                if (candidate.NamespaceUri != Namespaces.Html)
+                {
+                    continue;
+                }
+
+                if (candidate.ParentNode is Document document && DomDocumentState.IsDesignModeEnabled(document))
+                {
+                    return true;
+                }
+
+                if (candidate.GetAttributeNS(null, "contenteditable") is not { } raw)
+                {
+                    continue;
+                }
+
+                var state = BrowserHtmlSemantics.ContentEditableState(raw, work: null);
+                if (state is BrowserContentEditableState.True or BrowserContentEditableState.PlaintextOnly)
+                {
+                    return true;
+                }
+
+                if (state == BrowserContentEditableState.False)
+                {
+                    return false;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool ComputeEditable(Element element, bool parentEditable)
+        {
+            if (!BrowserHtmlSemantics.IsEditableEligible(element))
+            {
+                return false;
+            }
+
+            if (element.NamespaceUri != Namespaces.Html)
+            {
+                return parentEditable;
+            }
+
+            if (element.ParentNode is Document document && DomDocumentState.IsDesignModeEnabled(document))
+            {
+                return true;
+            }
+
+            if (element.GetAttributeNS(null, "contenteditable") is not { } raw)
+            {
+                return parentEditable;
+            }
+
+            return BrowserHtmlSemantics.ContentEditableState(raw, work: null) switch
+            {
+                BrowserContentEditableState.True or BrowserContentEditableState.PlaintextOnly => true,
+                BrowserContentEditableState.False => false,
+                _ => parentEditable,
+            };
+        }
+
         private static bool IsRequired(Element element) =>
             string.Equals(element.GetAttribute("aria-required"), "true", StringComparison.OrdinalIgnoreCase)
             || element.HasAttribute("required");
@@ -851,9 +938,9 @@ internal static class AccessibilityTree
             string.Equals(element.GetAttribute("aria-readonly"), "true", StringComparison.OrdinalIgnoreCase)
             || element.HasAttribute("readonly");
 
-        private static bool IsFocusable(Element element, bool disabled)
+        private static bool IsFocusable(Element element, bool disabled, bool inert, bool editable)
         {
-            if (disabled || IsInert(element))
+            if (disabled || inert)
             {
                 return false;
             }
@@ -884,7 +971,7 @@ internal static class AccessibilityTree
                 case "video":
                     return element.HasAttribute("controls");
                 default:
-                    return element.NamespaceUri == Namespaces.Html && Events.ContentEditing.HostOf(element) is not null;
+                    return element.NamespaceUri == Namespaces.Html && editable;
             }
         }
 
@@ -983,7 +1070,7 @@ internal static class AccessibilityTree
         /// state the same string twice.
         /// </summary>
         /// <remarks>These are exactly HTML-AAM's native-label sources that take their value from content.</remarks>
-        private static bool NamesAnAncestor(Element element)
+        private bool NamesAnAncestor(Element element)
         {
             var parent = (element.ParentNode as Element);
             if (parent is null)
@@ -1001,10 +1088,7 @@ internal static class AccessibilityTree
             };
         }
 
-        private static bool LabelsAControl(Element label)
-        {
-            return HtmlLabelAssociation.ControlFor(label) is not null;
-        }
+        private bool LabelsAControl(Element label) => _names.LabelsAControl(label);
 
         private static bool IsEmptyAlt(Element element) =>
             string.Equals(element.LocalName, "img", StringComparison.Ordinal)

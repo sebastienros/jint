@@ -23,6 +23,10 @@ internal sealed class AccessibleName
 
     private readonly CssCascade.Traversal? _cascade;
 
+    private Node? _labelRoot;
+    private ulong _labelStamp;
+    private LabelIndex? _labelIndex;
+
     internal AccessibleName(ElementVisibility visibility, CssCascade.Traversal? cascade = null)
     {
         _visibility = visibility;
@@ -349,19 +353,102 @@ internal sealed class AccessibleName
 
     private string LabelElements(Element element, Context context)
     {
-        var builder = new StringBuilder();
         if (element.NamespaceUri != Namespaces.Html)
         {
             return string.Empty;
         }
 
-        foreach (var label in HtmlLabelAssociation.LabelsFor(element))
+        var labels = GetLabelsFor(element);
+        if (labels is null || labels.Count == 0)
         {
-            Append(builder, FromElement(label, AriaRoles.Generic, context, referenced: true, descendant: true));
+            return string.Empty;
+        }
+
+        var builder = new StringBuilder();
+        for (var i = 0; i < labels.Count; i++)
+        {
+            Append(builder, FromElement(labels[i], AriaRoles.Generic, context, referenced: true, descendant: true));
         }
 
         return Flatten(builder.ToString());
     }
+
+    internal bool LabelsAControl(Element label)
+    {
+        if (label.OwnerDocument is { MayHaveLabelElement: false })
+        {
+            return false;
+        }
+
+        return GetLabelIndex(label).ActiveLabels.Contains(label);
+    }
+
+    private List<Element>? GetLabelsFor(Element control)
+    {
+        if (control.OwnerDocument is { MayHaveLabelElement: false } || !HtmlLabelAssociation.IsLabelable(control))
+        {
+            return null;
+        }
+
+        return GetLabelIndex(control).ByControl.TryGetValue(control, out var labels) ? labels : null;
+    }
+
+    private LabelIndex GetLabelIndex(Element element)
+    {
+        Node root = element;
+        while (root.ParentNode is { } parent)
+        {
+            root = parent;
+        }
+
+        var document = root as Document ?? element.OwnerDocument;
+        var stamp = document?.MutationStamp ?? ulong.MaxValue;
+        if (_labelIndex is not null && ReferenceEquals(_labelRoot, root) && stamp != ulong.MaxValue && _labelStamp == stamp)
+        {
+            return _labelIndex;
+        }
+
+        var byControl = new Dictionary<Element, List<Element>>(ReferenceEqualityComparer.Instance);
+        var activeLabels = new HashSet<Element>(ReferenceEqualityComparer.Instance);
+        if (root is Element rootElement && rootElement is { NamespaceUri: Namespaces.Html, LocalName: "label" })
+        {
+            IndexLabel(rootElement, byControl, activeLabels);
+        }
+
+        foreach (var candidate in ContentDom.Descendants(root))
+        {
+            if (candidate is { NamespaceUri: Namespaces.Html, LocalName: "label" })
+            {
+                IndexLabel(candidate, byControl, activeLabels);
+            }
+        }
+
+        var built = new LabelIndex(byControl, activeLabels);
+        _labelRoot = root;
+        _labelStamp = stamp;
+        _labelIndex = built;
+        return built;
+
+        static void IndexLabel(Element label, Dictionary<Element, List<Element>> byControl, HashSet<Element> activeLabels)
+        {
+            if (HtmlLabelAssociation.ControlFor(label) is not { } control)
+            {
+                return;
+            }
+
+            activeLabels.Add(label);
+            if (!byControl.TryGetValue(control, out var list))
+            {
+                byControl[control] = list = [];
+            }
+
+            list.Add(label);
+        }
+    }
+
+    private sealed record LabelIndex(
+        Dictionary<Element, List<Element>> ByControl,
+        HashSet<Element> ActiveLabels);
 
     private string FromFirstChild(Element element, string localName, Context context)
     {

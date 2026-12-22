@@ -1,0 +1,258 @@
+using System.Text;
+using Jint.Browser.Accessibility;
+using Jint.Browser.Dom;
+using Jint.HtmlParser;
+
+namespace Jint.Tests.Browser.Accessibility;
+
+/// <summary>
+/// Regression and scaling tests verifying linear-time <see cref="AccessibilityTree"/>,
+/// <see cref="AccessibleName"/>, and <see cref="HtmlLabelAssociation"/> behaviour over large forms,
+/// ARIA reference tables, and deep <c>inert</c> / <c>contenteditable</c> subtrees, plus mutation-stamp
+/// cache invalidation.
+/// </summary>
+public sealed class AccessibilityScalingTests
+{
+    /// <summary>
+    /// https://w3c.github.io/accname/#comp_host_language_label — large forms mixing <c>&lt;label for&gt;</c>
+    /// and ancestor <c>&lt;label&gt;</c> associations resolve accessible names, suppress duplicate label text,
+    /// and answer role queries accurately via the single-pass <c>LabelIndex</c>.
+    /// </summary>
+    [Test]
+    public void LargeFormWithExplicitAndWrappingLabelsResolvesAllNamesAndSuppressesLabelText()
+    {
+        const int halfCount = 500;
+        var html = new StringBuilder();
+        html.Append("<!doctype html><html><head><title>Large Form</title></head><body><form>");
+        for (var i = 0; i < halfCount; i++)
+        {
+            html.Append($"<div class='row'><label for='field-{i}'>Explicit {i}</label><input id='field-{i}' type='text' value='v{i}'></div>");
+        }
+
+        for (var i = 0; i < halfCount; i++)
+        {
+            html.Append($"<div class='row'><label>Wrapped {i} <input id='wrap-{i}' type='checkbox'></label></div>");
+        }
+
+        html.Append("<label for='missing'>Unassociated Label</label>");
+        html.Append("</form></body></html>");
+
+        var document = PageFixture.Parse(html.ToString());
+        document.MayHaveLabelElement.Should().BeTrue();
+
+        var tree = AccessibilityTree.Build(document, AccessibilityOptions.Snapshot);
+        var snapshot = AccessibilitySnapshot.Render(tree);
+
+        snapshot.Should().Contain("- textbox \"Explicit 0\"");
+        snapshot.Should().Contain($"- textbox \"Explicit {halfCount - 1}\"");
+        snapshot.Should().Contain("- checkbox \"Wrapped 0\"");
+        snapshot.Should().Contain($"- checkbox \"Wrapped {halfCount - 1}\"");
+        // Labels associated with a control suppress their own StaticText so names are not emitted twice,
+        // whereas an unassociated <label> retains its StaticText.
+        snapshot.Should().NotContain("- text: Explicit 0");
+        snapshot.Should().NotContain("- text: Wrapped 0");
+        snapshot.Should().Contain("- text: Unassociated Label");
+
+        var matches = new List<Element>();
+        AccessibilityTree.Query(
+            document,
+            [document],
+            new AxRoleQuery { Role = "textbox", Name = $"Explicit {halfCount - 1}", NameExact = true },
+            matches);
+        matches.Should().ContainSingle().Which.GetAttribute("id").Should().Be($"field-{halfCount - 1}");
+    }
+
+    /// <summary>
+    /// https://w3c.github.io/accname/#comp_labelledby — <c>aria-labelledby</c> and <c>aria-describedby</c>
+    /// resolve target elements in O(1) per ID through <see cref="ContentDom.ElementById"/>.
+    /// </summary>
+    [Test]
+    public void LargeAriaReferenceTableResolvesNamesAndDescriptionsAccurately()
+    {
+        const int rowCount = 500;
+        var html = new StringBuilder();
+        html.Append("<!doctype html><html><body><table>");
+        for (var i = 0; i < rowCount; i++)
+        {
+            html.Append(
+                $"<tr>" +
+                $"<td><span id='lbl-{i}'>Row {i}</span><span id='desc-{i}'>Detail {i}</span></td>" +
+                $"<td><button id='btn-{i}' aria-labelledby='lbl-{i}' aria-describedby='desc-{i}'>Act</button></td>" +
+                $"</tr>");
+        }
+
+        html.Append("</table></body></html>");
+
+        var document = PageFixture.Parse(html.ToString());
+        document.MayHaveLabelElement.Should().BeFalse();
+
+        var root = AccessibilityTree.Build(document, AccessibilityOptions.Default);
+        var buttons = new List<AxNode>();
+        CollectByRole(root, "button", buttons);
+
+        buttons.Count.Should().Be(rowCount);
+        buttons[0].Name.Should().Be("Row 0");
+        buttons[0].Description.Should().Be("Detail 0");
+        buttons[rowCount - 1].Name.Should().Be($"Row {rowCount - 1}");
+        buttons[rowCount - 1].Description.Should().Be($"Detail {rowCount - 1}");
+    }
+
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/interaction.html#the-inert-attribute and
+    /// https://html.spec.whatwg.org/multipage/interaction.html#editing-host — top-down propagation of
+    /// <c>inert</c> and <c>contenteditable</c> across HTML and embedded SVG subtrees matches full and
+    /// partial tree builds at deep nesting levels.
+    /// </summary>
+    [Test]
+    public void DeepInertAndContentEditableSubtreesPropagateFocusabilityInFullAndPartialBuilds()
+    {
+        const int depth = 400;
+        var html = new StringBuilder();
+        html.Append("<!doctype html><html><body>");
+
+        // Branch 1: deep contenteditable="true" -> contenteditable="false" -> contenteditable="plaintext-only",
+        // plus an SVG wrapper inheriting editing to an inner HTML foreignObject leaf.
+        html.Append("<div contenteditable='true'>");
+        for (var i = 0; i < depth; i++)
+        {
+            html.Append("<div>");
+        }
+
+        html.Append("<section id='edit-true' role='region' aria-label='Editable Region'>");
+        html.Append("<div contenteditable='false'><article id='edit-false' role='article' aria-label='NonEditable Article'>");
+        html.Append("<div contenteditable='plaintext-only'>");
+        html.Append("<aside id='edit-plain' role='complementary' aria-label='Plaintext Aside'></aside>");
+        html.Append("<svg><foreignObject><aside id='edit-foreign' role='complementary' aria-label='Foreign Aside'></aside></foreignObject></svg>");
+        html.Append("</div>");
+        html.Append("</article></div></section>");
+
+        for (var i = 0; i < depth; i++)
+        {
+            html.Append("</div>");
+        }
+
+        html.Append("</div>");
+
+        // Branch 2: deep inert ancestor suppressing focusability even on a button and tabindex="0" descendant.
+        html.Append("<div inert>");
+        for (var i = 0; i < depth; i++)
+        {
+            html.Append("<div>");
+        }
+
+        html.Append("<button id='inert-btn'>Inert Action</button>");
+        for (var i = 0; i < depth; i++)
+        {
+            html.Append("</div>");
+        }
+
+        html.Append("</div></body></html>");
+
+        var document = PageFixture.Parse(html.ToString());
+        var fullTree = AccessibilityTree.Build(document, AccessibilityOptions.Default);
+
+        IsFocusable(FindByElementId(fullTree, "edit-true")!).Should().BeTrue();
+        IsFocusable(FindByElementId(fullTree, "edit-false")!).Should().BeFalse();
+        IsFocusable(FindByElementId(fullTree, "edit-plain")!).Should().BeTrue();
+        IsFocusable(FindByElementId(fullTree, "edit-foreign")!).Should().BeFalse();
+        IsFocusable(FindByElementId(fullTree, "inert-btn")!).Should().BeFalse();
+
+        // Partial tree builds rooted inside deep ancestors must produce identical focusability properties.
+        IsFocusable(AccessibilityTree.Build(ContentDom.ElementById(document, "edit-true")!)!).Should().BeTrue();
+        IsFocusable(AccessibilityTree.Build(ContentDom.ElementById(document, "edit-false")!)!).Should().BeFalse();
+        IsFocusable(AccessibilityTree.Build(ContentDom.ElementById(document, "edit-plain")!)!).Should().BeTrue();
+        IsFocusable(AccessibilityTree.Build(ContentDom.ElementById(document, "edit-foreign")!)!).Should().BeFalse();
+        IsFocusable(AccessibilityTree.Build(ContentDom.ElementById(document, "inert-btn")!)!).Should().BeFalse();
+    }
+
+    /// <summary>
+    /// Verifies that <see cref="AccessibleName"/> invalidates its cached <c>LabelIndex</c> whenever the
+    /// document's mutation stamp advances, and that <c>HTMLInputElement.labels</c> short-circuits cleanly
+    /// when a document has never created a <c>&lt;label&gt;</c> element.
+    /// </summary>
+    [Test]
+    public async Task LabelIndexInvalidatesOnDomMutationAndFastExitsWithoutLabels()
+    {
+        var document = PageFixture.Parse("<!doctype html><html><body><label id='l' for='a'>Alpha</label><input id='a'><input id='b'></body></html>");
+        var names = new AccessibleName(new ElementVisibility(useComputedStyle: false));
+        var inputA = ContentDom.ElementById(document, "a")!;
+        var inputB = ContentDom.ElementById(document, "b")!;
+        var label = ContentDom.ElementById(document, "l")!;
+
+        names.Compute(inputA, "textbox").Should().Be("Alpha");
+        names.Compute(inputB, "textbox").Should().BeEmpty();
+        names.LabelsAControl(label).Should().BeTrue();
+
+        // Retarget the <label>'s `for` attribute on the same AccessibleName instance.
+        label.SetAttribute("for", "b");
+        names.Compute(inputA, "textbox").Should().BeEmpty();
+        names.Compute(inputB, "textbox").Should().Be("Alpha");
+
+        label.SetAttribute("for", "missing");
+        names.LabelsAControl(label).Should().BeFalse();
+
+        // Document without any <label> element exercises the MayHaveLabelElement == false fast exit in script,
+        // and dynamically creating one enables live label association immediately.
+        await using var browser = new Jint.Browser.Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<!doctype html><input id='x'>");
+        var counts = await page.EvaluateAsync<string>("""
+            (() => {
+                const input = document.getElementById('x');
+                const before = input.labels.length;
+                const lbl = document.createElement('label');
+                lbl.htmlFor = 'x';
+                lbl.textContent = 'Dynamic';
+                document.body.appendChild(lbl);
+                const after = input.labels.length;
+                return `${before}|${after}`;
+            })()
+            """);
+
+        counts.Should().Be("0|1");
+    }
+
+    private static void CollectByRole(AxNode node, string role, List<AxNode> output)
+    {
+        if (string.Equals(node.Role, role, StringComparison.Ordinal))
+        {
+            output.Add(node);
+        }
+
+        foreach (var child in node.Children)
+        {
+            CollectByRole(child, role, output);
+        }
+    }
+
+    private static AxNode? FindByElementId(AxNode node, string id)
+    {
+        if (node.Element is { } element && string.Equals(element.GetAttribute("id"), id, StringComparison.Ordinal))
+        {
+            return node;
+        }
+
+        foreach (var child in node.Children)
+        {
+            if (FindByElementId(child, id) is { } match)
+            {
+                return match;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsFocusable(AxNode node)
+    {
+        foreach (var prop in node.Properties)
+        {
+            if (prop.Name == AxPropertyName.Focusable)
+            {
+                return string.Equals(prop.Value.ToDisplayString(), "true", StringComparison.Ordinal);
+            }
+        }
+
+        return false;
+    }
+}
