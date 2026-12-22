@@ -134,7 +134,7 @@ internal static class ActivationBehaviors
                     FollowHyperlink(realm, element, Accessibility.ContentDom.Url(element, "href"), element.GetAttributeNS(null, "target"));
                     return;
                 case "button":
-                    RunButton(wrapper, element);
+                    RunButton(wrapper, element, ev);
                     return;
                 case "input":
                     RunInput(realm, wrapper, element, ev);
@@ -174,22 +174,37 @@ internal static class ActivationBehaviors
     }
 
     /// <summary>https://html.spec.whatwg.org/multipage/form-elements.html#the-button-element.</summary>
-    private static void RunButton(DomNodeObject wrapper, Element button)
+    /// <remarks>
+    /// A button with a form owner submits or resets it and is done, and so is one in the Auto state; every other
+    /// button runs the popover target attribute activation behaviour
+    /// (https://html.spec.whatwg.org/multipage/popover.html#popover-target-attribute-activation-behavior). A
+    /// <c>commandfor</c> invoker runs no command (see <see cref="JsCommandEvent"/>), so it reaches that step too,
+    /// which finds no popover target for a button whose <c>popovertarget</c> is absent.
+    /// </remarks>
+    private static void RunButton(DomNodeObject wrapper, Element button, JsEvent ev)
     {
         if (EventDom.Disabled(wrapper.DomRealm, button))
         {
             return;
         }
 
+        var owner = HtmlFormOwner.Of(button);
         switch (EventDom.ButtonType(button))
         {
             case "submit" when FormSubmission.IsSubmitButton(button):
-                FormSubmission.Submit(wrapper.DomRealm, HtmlFormOwner.Of(button), button);
+                FormSubmission.Submit(wrapper.DomRealm, owner, button);
                 break;
             case "reset":
-                FormSubmission.Reset(wrapper.DomRealm, HtmlFormOwner.Of(button));
+                FormSubmission.Reset(wrapper.DomRealm, owner);
                 break;
         }
+
+        if (owner is not null && EventDom.ButtonType(button) != "button")
+        {
+            return;
+        }
+
+        BrowserPopovers.RunTargetActivation(wrapper.DomRealm, button, (ev.Target as DomNodeObject)?.Node);
     }
 
     /// <summary>https://html.spec.whatwg.org/multipage/input.html#input-activation-behavior.</summary>
@@ -204,14 +219,14 @@ internal static class ActivationBehaviors
         {
             case "submit":
                 FormSubmission.Submit(wrapper.DomRealm, HtmlFormOwner.Of(input), input);
-                return;
+                break;
 
             case "image":
                 // The image activation algorithm returns before selecting a coordinate if its document is
                 // no longer fully active (a click listener can adopt the input into another document).
                 if (HtmlFormOwner.Of(input) is not { } owner)
                 {
-                    return;
+                    break;
                 }
 
                 var page = Runtime.PageRuntime.Find(wrapper.Engine);
@@ -226,7 +241,10 @@ internal static class ActivationBehaviors
 
             case "reset":
                 FormSubmission.Reset(wrapper.DomRealm, HtmlFormOwner.Of(input));
-                return;
+                break;
+
+            case "button":
+                break;
 
             case "checkbox":
             case "radio":
@@ -257,6 +275,16 @@ internal static class ActivationBehaviors
             default:
                 return;
         }
+
+        // https://html.spec.whatwg.org/multipage/input.html#the-input-element:activation-behaviour — "if element has
+        // a form owner and element's type attribute is not in the Button state, then return"; otherwise the popover
+        // target attribute activation behaviour runs, which only a button-like input can have a target for.
+        if (HtmlFormOwner.Of(input) is not null && EventDom.InputType(input) != "button")
+        {
+            return;
+        }
+
+        BrowserPopovers.RunTargetActivation(wrapper.DomRealm, input, (ev.Target as DomNodeObject)?.Node);
     }
 
     /// <summary>

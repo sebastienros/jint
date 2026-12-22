@@ -1,12 +1,11 @@
-using System.Runtime.CompilerServices;
 using Jint.HtmlParser;
 using Jint.HtmlParser.Css.Model;
 using Jint.HtmlParser.Css.Values;
 
 namespace Jint.Browser.Styling;
 
-// HTML Rendering §15.3.1: the supported display rules from the HTML user-agent sheet, and §15.3.5's
-// bidirectional text rules.
+// HTML Rendering §15.3.1: the supported display rules from the HTML user-agent sheet, §15.3.3's popover rules
+// (https://html.spec.whatwg.org/multipage/rendering.html#flow-content-3), and §15.3.5's bidirectional text rules.
 // https://html.spec.whatwg.org/multipage/rendering.html#the-css-user-agent-style-sheet-and-presentational-hints
 internal static class NativeCssBrowserDefaults
 {
@@ -29,6 +28,10 @@ internal static class NativeCssBrowserDefaults
         td, th { display: table-cell; }
         button, input, select, textarea { display: inline-block; }
         input[type="hidden" i], dialog:not([open]), [hidden]:not([hidden="until-found" i]) { display: none; }
+        [popover]:not(:popover-open):not(dialog[open]) { display: none; }
+        dialog:popover-open { display: block; }
+        [popover] { position: fixed; inset: 0; width: fit-content; height: fit-content; margin: auto; border: solid;
+            padding: 0.25em; overflow: auto; }
         ruby { display: ruby; }
         rt { display: ruby-text; }
         rp { display: none; }
@@ -45,10 +48,22 @@ internal static class NativeCssBrowserDefaults
         bdo, bdo[dir] { unicode-bidi: isolate-override; }
         textarea[dir="auto" i], pre[dir="auto" i] { unicode-bidi: plaintext; }
         """;
-    private static readonly ConditionalWeakTable<Document, CssStyleSheet> Sheets = new();
+    // The UA stylesheet is read-only, unowned, never exposed to script, and identical for every document.
+    // Materialize its rules once per process so new pages skip parsing and copying all UA declarations.
+    private static readonly NativeCssSheet Shared = CreateShared();
 
-    internal static NativeCssSheet Sheet(Document document, CssValueWork work) =>
-        new(Sheets.GetValue(document, _ => NativeCssParsing.CreateSheet(Source, work)),
-            NativeCssOrigin.UserAgent, Namespaces.Html);
+    private static NativeCssSheet CreateShared()
+    {
+        var work = new CssValueWork(default);
+        var sheet = NativeCssParsing.CreateSheet(Source, work);
+        NativeCssParsing.ReadRules(sheet.Rules, work);
+        return new(sheet, NativeCssOrigin.UserAgent, Namespaces.Html);
+    }
+
+    internal static NativeCssSheet Sheet(Document document, CssValueWork work)
+    {
+        work.Charge(1);
+        return Shared;
+    }
 
 }

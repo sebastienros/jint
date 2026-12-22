@@ -43,6 +43,10 @@ internal sealed partial class CustomElementRegistry : ObjectInstance
         runtime.Engine.Disposed += (_, _) => ReleaseNativeSubscriptions();
         InterfaceObject = interfaceObject;
         _checkpoint = RunCheckpoint;
+        _constraintCheckpoint = _ => _runtime.Engine.Constraints.Check();
+        _connectedVisit = Connected;
+        _disconnectedVisit = Disconnected;
+        _tryUpgradeVisit = TryUpgrade;
         Prototype = prototype;
     }
 

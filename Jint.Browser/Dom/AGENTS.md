@@ -137,6 +137,16 @@ A node retained by the tree keeps its wrapper and expandos alive; a node dropped
 can collect with its wrapper. `DomRealm` is reached through a weak table on the engine rather than through
 `Engine.HostDefined`, which belongs to the embedder.
 
+**A node's own views live on the node, not in a table.** `childNodes`, `children`, `attributes` and `classList`
+keep their view in the node's `DomNodeViews`, held in native rare data (`Node.BrowserViews`, with the child-list
+cursor beside it), because every table entry is a GC dependent handle and a page that reads them on most nodes it
+touches creates and drops them by the thousand. A view holds no engine, so it lives on the node even for standalone
+bindings. Its **wrapper** holds the engine, so it sits on the view (`IDomWrapperSlot`) only where
+`DomRealm.CanUseNodeHostSlots` says the engine owns its nodes, as `Node._browserWrapper` does; a standalone
+`DomBindings` keeps it in the table, and a wrapper another engine stored is never returned. `Release()` clears the
+document's. Add a view to the bundle only when a page reads it on most nodes it touches; `dataset`, `labels`, every
+token list but `classList`, and state like popovers stay in tables, where a rare per-node cost is the right price.
+
 **Constructor and prototype state is per Realm; wrapper identity is shared per engine.** Read
 `DomRealm.OwningRealm`, never the realm that happens to be executing. `RealmScope` binds shaped prototype
 construction to that realm as well. Do not manufacture a second wrapper when a node is adopted.

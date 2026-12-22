@@ -41,7 +41,7 @@ internal sealed class RemoteObjectTable
     private const string NoGroup = "";
 
     private readonly string _prefix;
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
 
     private int _next;

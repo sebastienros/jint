@@ -301,6 +301,7 @@ internal static class ParserLookupCases
                 ["placeholder-shown"] = (PredicateKind?) (PredicateKind.PlaceholderShown),
                 ["open"] = (PredicateKind?) (PredicateKind.Open),
                 ["closed"] = (PredicateKind?) (PredicateKind.Closed),
+                ["popover-open"] = (PredicateKind?) (PredicateKind.PopoverOpen),
                 ["hover"] = (PredicateKind?) (PredicateKind.Hover),
                 ["active"] = (PredicateKind?) (PredicateKind.Active),
                 ["focus"] = (PredicateKind?) (PredicateKind.Focus),

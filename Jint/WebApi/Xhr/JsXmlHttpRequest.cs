@@ -198,9 +198,10 @@ internal sealed class JsXmlHttpRequest : JsXmlHttpRequestEventTarget
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <b>A relative URL needs <c>Options.WebApi.Fetch.BaseUrl</c>.</b> The specification parses against "the
-    /// entry settings object's API base URL", which is a document's URL; an engine has one only when the host
-    /// gave it one, and without it a relative URL is the specification's parse failure — a <c>SyntaxError</c>.
+    /// <b>A relative URL needs an API base URL.</b> The specification parses against "this's relevant settings
+    /// object", which is a document's base URL; an engine has one only when the host gave it one (a browser
+    /// host's answer for the realm, or <c>Options.WebApi.Fetch.BaseUrl</c>), and without it a relative URL is
+    /// the specification's parse failure — a <c>SyntaxError</c>.
     /// </para>
     /// <para>
     /// <b>The <c>username</c> and <c>password</c> arguments are read and dropped.</b> They set the request

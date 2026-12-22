@@ -373,7 +373,8 @@ the public document API. The grant is a reviewed contract, not a convenience:
 
 - It covers native DOM hooks (`INodeAdoptionObserver`, mutation subscriptions,
   character data, shadow trees and slot assignment, live ranges), the form-control
-  state the selector matcher also reads (`Html*State`, `HtmlFormState`), the
+  state the selector matcher also reads (`Html*State`, `HtmlFormState`, and the popover
+  visibility state and top layer in `HtmlPopoverState`, whose removing steps run natively), the
   parser session and host requests Browser pumps on its page loop
   (`HtmlParserSession`, `HtmlHostRequest`), and the CSSOM, selector and cascade
   inputs (`Css.Model`, `SelectorMatcher`, `SelectorEnvironment`, `CssValueWork`,

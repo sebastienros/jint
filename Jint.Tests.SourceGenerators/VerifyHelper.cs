@@ -10,21 +10,21 @@ internal static class VerifyHelper
 {
     private static readonly ImmutableArray<MetadataReference> _references = BuildReferences();
 
-    public static Task VerifyGenerator(string source, [System.Runtime.CompilerServices.CallerFilePath] string sourceFile = "")
-        => Run(new ObjectGenerator(), [source], sourceFile);
+    public static void VerifyGenerator(string source)
+        => Run(new ObjectGenerator(), [source]);
 
     /// <summary>
     /// Runs the <c>[JsAccessible]</c> generator. No <c>RootNamespace</c> is supplied, so the registration
     /// entry point lands in the compilation's assembly name — which is what a project without an explicit
     /// root namespace gets too.
     /// </summary>
-    public static Task VerifyJsAccessibleGenerator(string source, [System.Runtime.CompilerServices.CallerFilePath] string sourceFile = "")
-        => Run(new Jint.SourceGenerators.Interop.JsAccessibleGenerator(), [source], sourceFile);
+    public static void VerifyJsAccessibleGenerator(string source)
+        => Run(new Jint.SourceGenerators.Interop.JsAccessibleGenerator(), [source]);
 
-    /// <inheritdoc cref="VerifyJsAccessibleGenerator(string, string)" />
+    /// <inheritdoc cref="VerifyJsAccessibleGenerator(string)" />
     /// <remarks>Several sources, for the cases where two declarations in one compilation are the point.</remarks>
-    public static Task VerifyJsAccessibleGenerator(string[] sources, [System.Runtime.CompilerServices.CallerFilePath] string sourceFile = "")
-        => Run(new Jint.SourceGenerators.Interop.JsAccessibleGenerator(), sources, sourceFile);
+    public static void VerifyJsAccessibleGenerator(string[] sources)
+        => Run(new Jint.SourceGenerators.Interop.JsAccessibleGenerator(), sources);
 
     /// <summary>
     /// The <c>[JsAccessible]</c> generator's diagnostics for one source, beside the compilation they were
@@ -62,12 +62,8 @@ internal static class VerifyHelper
         return [.. output.GetDiagnostics().Where(static d => d.Severity == DiagnosticSeverity.Error)];
     }
 
-    private static Task Run(IIncrementalGenerator generator, string[] sources, string sourceFile)
-        => Verifier
-            .Verify(
-                CSharpGeneratorDriver.Create(generator).RunGenerators(Compile(sources, LanguageVersion.Latest)),
-                sourceFile: sourceFile)
-            .UseDirectory("Snapshots");
+    private static void Run(IIncrementalGenerator generator, string[] sources)
+        => GeneratorSnapshot.Verify(CSharpGeneratorDriver.Create(generator).RunGenerators(Compile(sources, LanguageVersion.Latest)));
 
     private static CSharpCompilation Compile(string[] sources, LanguageVersion languageVersion)
     {

@@ -286,6 +286,12 @@ internal static partial class InputDispatcher
         {
             Mouse(target, "mousemove", options, cancelable: true);
 
+            // No pointer event is fired for a touch, but a finger is a pointer to popover light dismiss
+            // (https://html.spec.whatwg.org/multipage/popover.html#light-dismiss-open-popovers), and a tap presses
+            // and releases at the one point.
+            Dom.BrowserPopovers.LightDismiss(dom, hit, pointerDown: true);
+            Dom.BrowserPopovers.LightDismiss(dom, hit, pointerDown: false);
+
             if (Mouse(target, "mousedown", options with { Buttons = 1 }, cancelable: true)
                 && NearestFocusable(dom, hit) is { } focusTarget)
             {

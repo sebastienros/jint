@@ -203,6 +203,10 @@ internal static class DomReflected
     internal static readonly ReflectedAttribute HTMLButtonElementName =
         ReflectedAttribute.Text("HTMLButtonElement.name", "name");
 
+    /// <summary><c>HTMLButtonElement.popoverTargetAction</c> reflects <c>popovertargetaction</c> as an enum.</summary>
+    internal static readonly ReflectedAttribute HTMLButtonElementPopoverTargetAction =
+        ReflectedAttribute.Enumerated("HTMLButtonElement.popoverTargetAction", "popovertargetaction", ["toggle", "show", "hide"], missing: "toggle", invalid: "toggle");
+
     /// <summary><c>HTMLButtonElement.type</c> reflects <c>type</c> as an enum.</summary>
     internal static readonly ReflectedAttribute HTMLButtonElementType =
         ReflectedAttribute.Enumerated("HTMLButtonElement.type", "type", ["submit", "reset", "button"], missing: "submit", invalid: null);
@@ -266,6 +270,10 @@ internal static class DomReflected
     /// <summary><c>HTMLElement.nonce</c> reflects <c>nonce</c> as a nonce.</summary>
     internal static readonly ReflectedAttribute HTMLElementNonce =
         ReflectedAttribute.Nonce("HTMLElement.nonce", "nonce");
+
+    /// <summary><c>HTMLElement.popover</c> reflects <c>popover</c> as an enum.</summary>
+    internal static readonly ReflectedAttribute HTMLElementPopover =
+        ReflectedAttribute.Enumerated("HTMLElement.popover", "popover", ["auto", "manual", "hint"], missing: null, invalid: "manual", empty: "auto");
 
     /// <summary><c>HTMLElement.tabIndex</c> reflects <c>tabindex</c> as a long.</summary>
     internal static readonly ReflectedAttribute HTMLElementTabIndex =
@@ -598,6 +606,10 @@ internal static class DomReflected
     /// <summary><c>HTMLInputElement.placeholder</c> reflects <c>placeholder</c> as a string.</summary>
     internal static readonly ReflectedAttribute HTMLInputElementPlaceholder =
         ReflectedAttribute.Text("HTMLInputElement.placeholder", "placeholder");
+
+    /// <summary><c>HTMLInputElement.popoverTargetAction</c> reflects <c>popovertargetaction</c> as an enum.</summary>
+    internal static readonly ReflectedAttribute HTMLInputElementPopoverTargetAction =
+        ReflectedAttribute.Enumerated("HTMLInputElement.popoverTargetAction", "popovertargetaction", ["toggle", "show", "hide"], missing: "toggle", invalid: "toggle");
 
     /// <summary><c>HTMLInputElement.readOnly</c> reflects <c>readonly</c> as a boolean.</summary>
     internal static readonly ReflectedAttribute HTMLInputElementReadOnly =

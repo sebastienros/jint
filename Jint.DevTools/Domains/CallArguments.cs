@@ -1,8 +1,8 @@
 using System.Globalization;
 using System.Numerics;
+using System.Text.Json;
 using Jint.DevTools.Protocol.Runtime;
 using Jint.Native;
-using JsonParser = Jint.Native.Json.JsonParser;
 
 namespace Jint.DevTools.Domains;
 
@@ -17,8 +17,9 @@ namespace Jint.DevTools.Domains;
 /// of the same shape is a second set of edge cases.
 /// </para>
 /// <para>
-/// <b>Nothing a client sends here executes on the way in.</b> A literal is read with the engine's own JSON
-/// reader, which builds native arrays and objects and has no reviver, so the conversion runs no script.
+/// <b>Nothing a client sends here executes on the way in.</b> A literal is materialized directly from the
+/// parsed <see cref="JsonElement"/> into native arrays and objects with own data properties, so the conversion
+/// runs no script and avoids re-serializing and re-parsing JSON text.
 /// </para>
 /// </remarks>
 internal static class CallArguments
@@ -60,7 +61,59 @@ internal static class CallArguments
             return JsValue.Undefined;
         }
 
-        return new JsonParser(target.Runtime.Engine).Parse(value.GetRawText());
+        return FromJsonElement(target.Runtime.Engine, value);
+    }
+
+    private static JsValue FromJsonElement(Engine engine, JsonElement element)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.String:
+                return JsString.Create(element.GetString()!);
+
+            case JsonValueKind.Number:
+                return JsNumber.Create(element.GetDouble());
+
+            case JsonValueKind.True:
+                return JsBoolean.True;
+
+            case JsonValueKind.False:
+                return JsBoolean.False;
+
+            case JsonValueKind.Null:
+                return JsValue.Null;
+
+            case JsonValueKind.Array:
+                {
+                    var length = element.GetArrayLength();
+                    if (length == 0)
+                    {
+                        return new JsArray(engine);
+                    }
+
+                    var items = new JsValue[length];
+                    var index = 0;
+                    foreach (var item in element.EnumerateArray())
+                    {
+                        items[index++] = FromJsonElement(engine, item);
+                    }
+                    return new JsArray(engine, items);
+                }
+
+            case JsonValueKind.Object:
+                {
+                    var obj = new JsObject(engine);
+                    foreach (var prop in element.EnumerateObject())
+                    {
+                        // CreateDataProperty matches JSON.parse semantics (e.g. "__proto__" becomes an own property).
+                        obj.CreateDataProperty(prop.Name, FromJsonElement(engine, prop.Value));
+                    }
+                    return obj;
+                }
+
+            default:
+                return JsValue.Undefined;
+        }
     }
 
     private static JsValue Unserializable(string text) => text switch

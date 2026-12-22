@@ -75,8 +75,8 @@ internal sealed partial class XmlHttpRequestPrototype : Prototype
     /// </summary>
     /// <remarks>
     /// <c>username</c> and <c>password</c> are converted and dropped; <see cref="JsXmlHttpRequest.Open"/> says
-    /// why. The URL is parsed against <c>Options.WebApi.Fetch.BaseUrl</c>, which is what a document's URL is
-    /// to a browser and which an engine has only when the host gave it one.
+    /// why. The URL is parsed against the realm's API base URL — a browser host's document base URL, else
+    /// <c>Options.WebApi.Fetch.BaseUrl</c> — which an engine has only when the host gave it one.
     /// </remarks>
     [JsFunction(Name = "open", Length = 2, Flags = PropertyFlag.ConfigurableEnumerableWritable)]
     private JsValue Open(JsValue thisObject, JsCallArguments arguments)
@@ -106,7 +106,7 @@ internal sealed partial class XmlHttpRequestPrototype : Prototype
 
         // Step 5: "Let parsedURL be the result of encoding-parsing a URL given url, relative to this's
         // relevant settings object." Step 6: "If parsedURL is failure, then throw a SyntaxError DOMException."
-        var url = UrlParser.Parse(href, _engine._webApi?.FetchNetwork.BaseUrl);
+        var url = UrlParser.Parse(href, _engine._webApi?.ApiBaseUrl(_realm));
         if (url is null)
         {
             ThrowDomException(DomExceptionNames.Syntax, $"Failed to execute 'open' on 'XMLHttpRequest': Invalid URL '{href}'.");

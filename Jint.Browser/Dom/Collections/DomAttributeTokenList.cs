@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Runtime.CompilerServices;
 using Jint.HtmlParser;
+using Jint.Native.Object;
 
 namespace Jint.Browser.Dom.Collections;
 
@@ -21,19 +22,25 @@ namespace Jint.Browser.Dom.Collections;
 /// script mutation and adoption; no serialized token set becomes another authoritative store.
 /// </para>
 /// </remarks>
-internal sealed class DomAttributeTokenList : IEnumerable<string>
+internal sealed class DomAttributeTokenList : IEnumerable<string>, IDomWrapperSlot
 {
     /// <summary>
-    /// The <c>rel</c> list of each element that has been asked for one, so that WebIDL's
+    /// The list of every attribute but <c>class</c> on each element that has been asked for one (<c>rel</c>,
+    /// <c>sandbox</c>, <c>htmlFor</c> and the like), so that WebIDL's
     /// <a href="https://webidl.spec.whatwg.org/#SameObject"><c>[SameObject]</c></a> holds:
     /// <c>svgA.relList === svgA.relList</c>. The wrapper cache keys on the CLR object, so one instance per
     /// element is all the identity needs. A <see cref="ConditionalWeakTable{TKey,TValue}"/> rather than a
-    /// parser field, so ordinary raw elements allocate no Browser token-list state.
+    /// parser field, so ordinary raw elements allocate no Browser token-list state. <c>classList</c> is the
+    /// one a page reads on most of the elements it touches, so it alone is kept in the element's
+    /// <see cref="DomNodeViews"/> instead of paying an entry and a dictionary per element.
     /// </summary>
     private static readonly ConditionalWeakTable<Element, Dictionary<string, DomAttributeTokenList>> _lists = new();
 
+    private const string ClassAttribute = "class";
+
     private readonly Element _element;
     private readonly string _attribute;
+    private ObjectInstance? _wrapper;
     private string? _indexedSource;
     private TokenSlice[]? _indexedTokens;
     private string?[]? _indexedStrings;
@@ -47,8 +54,15 @@ internal sealed class DomAttributeTokenList : IEnumerable<string>
     /// <summary>The <c>rel</c> token set of <paramref name="element"/>, the same instance on every read.</summary>
     internal static DomAttributeTokenList Rel(Element element) => Of(element, "rel");
 
+    ObjectInstance? IDomWrapperSlot.Wrapper { get => _wrapper; set => _wrapper = value; }
+
     internal static DomAttributeTokenList Of(Element element, string attribute)
     {
+        if (string.Equals(attribute, ClassAttribute, StringComparison.Ordinal))
+        {
+            return DomNodeViews.Of(element).ClassList ??= new DomAttributeTokenList(element, ClassAttribute);
+        }
+
         var lists = _lists.GetValue(element, static _ => new(StringComparer.Ordinal));
         if (!lists.TryGetValue(attribute, out var list))
         {
