@@ -174,14 +174,16 @@ $script:NonParameterColumns = [System.Collections.Generic.HashSet[string]]::new(
 
 # A CSV column carries a [Params] value only if it is none of the above and does not match one of
 # the shapes BDN generates for derived columns: anything baseline-relative ("Ratio", "RatioSD",
-# "Alloc Ratio", "<metric> Ratio"), the legacy "Gen 0" spelling, and the per-operation columns the
-# hardware-counter diagnosers add ("BranchInstructions/Op", "Op/s", ...).
+# "Alloc Ratio", "<metric> Ratio"), the legacy "Gen 0" spelling, the percentile statistics
+# (P0, P25, P50, P67, P80, P85, P90, P95, P100), which a run can gain on one side only, and the
+# per-operation columns the hardware-counter diagnosers add ("BranchInstructions/Op", "Op/s", ...).
 function Test-IsParameterColumn([string] $name) {
     if ([string]::IsNullOrWhiteSpace($name)) { return $false }
     if ($script:NonParameterColumns.Contains($name)) { return $false }
     if ($name -match '(?i)ratio')      { return $false }
     if ($name -match '(?i)/\s*(op|s)$'){ return $false }
     if ($name -match '(?i)^gen\s*\d+$'){ return $false }
+    if ($name -match '(?i)^p\d{1,3}$') { return $false }
     return $true
 }
 
@@ -653,6 +655,19 @@ function Invoke-SelfTest {
             [Text.UTF8Encoding]::new($false))
         $r2 = Read-Means $dir2
         Assert-True ($r2.Rows.ContainsKey('AsyncAwaitBenchmark.SyncCallLoop')) 'a second run with a different InvocationCount and Ratio produces the same key'
+
+        # A run whose report gains a percentile column (one side of a round showed P95, the other did
+        # not, and nothing paired) must produce the same keys as one without it.
+        $dir3 = Join-Path $dir 'round3'
+        $results3 = Join-Path $dir3 'results'
+        New-Item -ItemType Directory -Force -Path $results3 | Out-Null
+        $headerWithP95 = $headerWithRatio -replace ',Median,', ',Median,P95,'
+        $rowWithP95 = (New-RatioRow 'SyncCallLoop' "151.0 $($mu)s" '1.00') -replace ",151.0 $($mu)s,2.000,", ",151.0 $($mu)s,158.2 $($mu)s,2.000,"
+        Assert-Equal ($headerWithP95 -split ',').Count ($rowWithP95 -split ',').Count 'P95 fixture row width'
+        [IO.File]::WriteAllText((Join-Path $results3 'Jint.Benchmark.AsyncAwaitBenchmark-report.csv'),
+            (@($headerWithP95, $rowWithP95) -join "`r`n") + "`r`n", [Text.UTF8Encoding]::new($false))
+        $r3 = Read-Means $dir3
+        Assert-True ($r3.Rows.ContainsKey('AsyncAwaitBenchmark.SyncCallLoop')) 'a run that gains a P95 column produces the same key'
 
         Write-Host ''
         Write-Host 'Read-Means: loud failures'

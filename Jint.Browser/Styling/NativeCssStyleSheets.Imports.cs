@@ -35,7 +35,7 @@ internal static partial class NativeCssStyleSheets
     // association: the caller identifies the exact owner and filters stale watched roots.
     internal static void InvalidateImportSourceAtArrival(Document document, Element owner)
     {
-        if (!ReferenceEquals(owner.OwnerDocument, document) || !Documents.TryGetValue(document, out var resources) ||
+        if (!ReferenceEquals(owner.OwnerDocument, document) || document._browserCssResources is not Resources resources ||
             !resources.Owners.TryGetValue(owner, out var resource) || !resource.Loaded || !resource.Associated) return;
         var generation = new object();
         resource.SourceGeneration = generation;
@@ -70,14 +70,14 @@ internal static partial class NativeCssStyleSheets
     internal static CssImportSource? CaptureImportSource(Document document, Element owner, CssValueWork work)
     {
         work.CheckCancellation();
-        if (!ReferenceEquals(owner.OwnerDocument, document) || !Documents.TryGetValue(document, out var resources) ||
+        if (!ReferenceEquals(owner.OwnerDocument, document) || document._browserCssResources is not Resources resources ||
             !resources.Owners.TryGetValue(owner, out var resource) || !resource.Loaded || !resource.Associated) return null;
         return new(document, owner, resource);
     }
 
     internal static bool IsCurrent(CssImportSource source) =>
         ReferenceEquals(source.Owner.OwnerDocument, source.Document) &&
-        Documents.TryGetValue(source.Document, out var resources) &&
+        source.Document._browserCssResources is Resources resources &&
         resources.Owners.TryGetValue(source.Owner, out var resource) && ReferenceEquals(resource, source.Resource) &&
         ReferenceEquals(resource.SourceGeneration, source.SourceGeneration) && resource.Loaded && resource.Associated &&
         (source.Sheet is null || ReferenceEquals(source.Sheet, resource.Sheet));

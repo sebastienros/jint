@@ -97,8 +97,8 @@ internal sealed class FetchRequestSnapshot
     internal string Credentials { get; init; } = JsRequest.CredentialsSameOrigin;
 
     /// <summary>
-    /// The referrer this request starts from, already resolved through "client" to
-    /// <c>Options.WebApi.Fetch.Referrer</c>, or <see langword="null"/> for no referrer at all.
+    /// The referrer this request starts from, already resolved through "client" to the environment's
+    /// referrer on the engine thread, or <see langword="null"/> for no referrer at all.
     /// </summary>
     internal UrlRecord? Referrer { get; init; }
 

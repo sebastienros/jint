@@ -145,6 +145,27 @@ internal sealed class EvaluationContext
     public bool OperatorOverloadingAllowed => Engine is { _operatorOverloadingAllowed: true };
 
     /// <summary>
+    /// Whether an expression may take its unboxed lane, <see cref="Expressions.JintExpression.EvaluateNumberOrValue"/>:
+    /// no CLR operator can sit behind an operand, and the frame is neither a generator nor an async function, whose
+    /// suspension bookkeeping the lane does not carry.
+    /// <para>
+    /// The null test is for the engine-less context that constant folding builds at preparation time, where the lane
+    /// would dereference an engine that is not there and the fold, swallowing the exception, would silently stop
+    /// folding. That context answers <see langword="false"/>, so the fold keeps taking the operator's original path.
+    /// </para>
+    /// </summary>
+    internal bool CanEvaluateUnboxed
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get
+        {
+            // Suspendable is read through the ref-returning ExecutionContext, as the call sites this replaced did
+            var engine = Engine;
+            return engine is not null && !engine._operatorOverloadingAllowed && engine.ExecutionContext.Suspendable is null;
+        }
+    }
+
+    /// <summary>
     /// Whether Normal-completion values of statements are observable in the current frame.
     /// True at script/module/eval top level (the value feeds Engine.Evaluate / eval results);
     /// false inside function bodies, where the spec only surfaces Return/Throw completions -

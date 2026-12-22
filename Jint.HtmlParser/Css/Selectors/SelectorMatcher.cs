@@ -147,6 +147,7 @@ internal static partial class SelectorMatcher
         PredicateKind.Picker or
         PredicateKind.Scope or PredicateKind.Root or PredicateKind.Empty or PredicateKind.Lang or
         PredicateKind.Checked or PredicateKind.Indeterminate or PredicateKind.Open or PredicateKind.Closed or
+        PredicateKind.PopoverOpen or
         PredicateKind.Link or PredicateKind.AnyLink or PredicateKind.Visited or
         PredicateKind.Enabled or PredicateKind.Disabled or PredicateKind.Required or PredicateKind.Optional or
         PredicateKind.Focus or PredicateKind.FocusWithin or PredicateKind.Active or PredicateKind.Target or
@@ -257,6 +258,7 @@ internal static partial class SelectorMatcher
                 return MatchFormState(predicate.Kind, element, ref work);
             case PredicateKind.Open:
             case PredicateKind.Closed:
+            case PredicateKind.PopoverOpen:
             case PredicateKind.Link:
             case PredicateKind.AnyLink:
             case PredicateKind.Visited:

@@ -67,11 +67,13 @@ public sealed class PageInputTests
     {
         await using var browser = new Browser();
         var page = await browser.NewPageAsync();
+        // min-width:0 lets the 64px item shrink below its button, which then overflows it over the target, as in a
+        // browser; without it the item's automatic minimum keeps the button's 1280px and nothing covers the target.
         await page.SetContentAsync("""
             <!doctype html>
             <div style="display:flex;direction:rtl">
                 <div id=target style="flex:1"><span>A</span><span>B</span><span>C</span></div>
-                <div style="flex:0 0 64px;display:flex;direction:ltr"><button id=cover style="flex:0 0 1280px"><span>cover</span></button></div>
+                <div style="flex:0 0 64px;min-width:0;display:flex;direction:ltr"><button id=cover style="flex:0 0 1280px"><span>cover</span></button></div>
             </div>
             <script>
             window.inputEvents=[];
