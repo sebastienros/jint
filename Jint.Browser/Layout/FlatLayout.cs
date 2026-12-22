@@ -699,8 +699,7 @@ internal sealed class FlatLayout
                 return staticX;
             }
 
-            // CSS 2 §10.1: the nearest positioned ancestor's box, or the viewport's for a fixed box or when there is none.
-            var block = position == "absolute" ? PositionedAncestor(child) : null;
+            var block = ContainingBlock(child, position);
             var blockX = block is not null && _positions.TryGetValue(block, out var placed) ? placed.X : 0;
             var blockWidth = block is not null ? WidthOf(block) : ViewportOf().Width;
             var x = staticX;
@@ -757,6 +756,10 @@ internal sealed class FlatLayout
                 : staticY;
         }
 
+        // CSS 2 §10.1: an absolutely positioned box's nearest positioned ancestor, or null for the viewport, which holds a
+        // fixed box and one without such an ancestor.
+        private Element? ContainingBlock(Element element, string position) => position == "absolute" ? PositionedAncestor(element) : null;
+
         /// <summary>
         /// https://drafts.csswg.org/cssom-view/#dom-htmlelement-offsetparent: the nearest ancestor that is positioned —
         /// whose <c>position</c> is not <c>static</c> — below the body, or <see langword="null"/>. It is both the
@@ -783,26 +786,21 @@ internal sealed class FlatLayout
         // An inset in pixels, negative ones included, resolved as getComputedStyle resolves it; a percentage is of the
         // containing block's width. Null for auto.
         private double? OffsetOf(Styling.NativeCssComputedStyle style, string name, double basis)
-            => SignedLength(ResolvedLengths.Resolve(name, style.GetNormalizedProperty(name), style, ViewportOf()), basis);
+            => ResolvedLengths.Pixels(ResolvedLengths.Resolve(name, style.GetNormalizedProperty(name), style, ViewportOf()), basis);
 
         // The horizontal distance a transform made of one translation moves the box: translate(), translateX(),
         // translate3d(), or a matrix() that only translates, as Popper and Bootstrap write them. A percentage is of the
         // box's own width. Anything else — a rotation, a scale, several functions — moves nothing here.
         private double TranslationX(Styling.NativeCssComputedStyle style, Element element)
         {
-            var text = CssCascade.ValueOf(style, "transform")?.Trim();
-            if (text is null or "" or "none" || !text.EndsWith(')'))
-            {
-                return 0;
-            }
-
+            var text = ResolvedLengths.Resolve("transform", style.GetNormalizedProperty("transform"), style, ViewportOf()).Trim();
             var open = text.IndexOf('(', StringComparison.Ordinal);
-            if (open <= 0 || text.IndexOf(')', StringComparison.Ordinal) != text.Length - 1)
+            if (open <= 0 || ResolvedLengths.Close(text, open) != text.Length - 1)
             {
                 return 0;
             }
 
-            var arguments = text[(open + 1)..^1].Split(',', StringSplitOptions.TrimEntries);
+            var arguments = ResolvedValueText.Split(text[(open + 1)..^1], ',');
             var argument = text[..open].Trim().ToLowerInvariant() switch
             {
                 "translate" or "translatex" or "translate3d" => arguments[0],
@@ -810,23 +808,7 @@ internal sealed class FlatLayout
                 _ => null,
             };
 
-            return SignedLength(argument, WidthOf(element)) ?? 0;
-        }
-
-        private static double? SignedLength(string? value, double basis)
-        {
-            if (value is null)
-            {
-                return null;
-            }
-
-            static double? Number(string text)
-                => double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var number)
-                    && double.IsFinite(number) ? number : null;
-
-            if (value.EndsWith("px", StringComparison.Ordinal)) return Number(value[..^2]);
-            if (value.EndsWith('%')) return Number(value[..^1]) * basis / 100;
-            return value == "0" ? 0 : null;
+            return ResolvedLengths.Pixels(argument, WidthOf(element)) ?? 0;
         }
 
         /// <summary>
@@ -867,7 +849,7 @@ internal sealed class FlatLayout
             // A percentage height is left to the rows: an input laid over its label with height: 100% would cover the
             // label's icon below it, and the hit test does not paint a positioned box above the content after it.
             else if (ResolvedLengths.Resolve("height", style.GetNormalizedProperty("height"), style, ViewportOf()) is not { } resolved
-                || !resolved.EndsWith("px", StringComparison.Ordinal) || FlexRow.Length(resolved, 0) is not { } length)
+                || !resolved.EndsWith("px", StringComparison.Ordinal) || ResolvedLengths.NonNegativePixels(resolved, 0) is not { } length)
             {
                 return box;
             }
@@ -1014,8 +996,8 @@ internal sealed class FlatLayout
                     if (arrangement is not (FlexRow.Arrangement.Row or FlexRow.Arrangement.Wrap) || !IsItemOf(parent, element))
                     {
                         // Only a flex row, a grid or an absolutely positioned box sizes a child from content outside it;
-                        // WidthCouplings assumes so, and changes with any shrink-to-fit this gains (float, fit-content).
-                        _widths.Add(element, PositionedWidth(element, width)
+                        // WidthCouplings assumes so, and changes with any shrink-to-fit this gains (float, fit-content in flow).
+                        _widths.Add(element, PositionedWidth(element)
                             ?? (arrangement == FlexRow.Arrangement.Grid ? GridItemWidth(element, parent, width) : null)
                             ?? BlockWidth(element, width) ?? width);
                     }
@@ -1030,45 +1012,53 @@ internal sealed class FlatLayout
         }
 
         /// <summary>
-        /// The width of an absolutely positioned box, which does not fill its containing block
-        /// (https://www.w3.org/TR/CSS2/visudet.html#abs-non-replaced-width): its own width, or, when that is
-        /// <c>auto</c> and its left or right offset is too, the shrink-to-fit width — its content's preferred
-        /// width bounded by the available width. <see langword="null"/> for any other box, which is as wide as
-        /// its parent. A positioned box's offsets are not applied: it stays at its parent's left edge.
+        /// The width of an absolutely positioned box (https://www.w3.org/TR/CSS2/visudet.html#abs-non-replaced-width): its
+        /// own width; or, when that is <c>auto</c> and neither its left nor its right offset is, what they leave of its
+        /// containing block; or else the shrink-to-fit width — its preferred width bounded by the containing block's. It is
+        /// clamped by its max-width and min-width, and never less than its own padding and border. Percentages are of the
+        /// containing block too, which is its positioned ancestor's padding box or the viewport, and not always its parent.
+        /// <see langword="null"/> for a box in flow. Its margins are not applied, as no box's are.
         /// </summary>
-        private double? PositionedWidth(Element element, double available)
+        private double? PositionedWidth(Element element)
         {
-            if (!IsOutOfFlow(element, cascade) || cascade!.LayoutOf(element) is not { } style)
+            if (cascade?.LayoutOf(element) is not { } style
+                || CssCascade.ValueOf(style, "position") is not ({ } position and ("absolute" or "fixed")))
             {
                 return null;
             }
 
-            var extra = ContentBoxExtra(element, style, available);
-            var authored = LengthOf(style, "width", available) is { } own ? own + extra : (double?) null;
-            if (authored is null)
+            // An ancestor's width is known here: WidthOf goes from the root down.
+            var available = ContainingBlock(element, position) is { } block ? PaddingWidth(block) : ViewportOf().Width;
+            var (leftEdge, rightEdge) = Inset(style, available);
+            var edges = leftEdge + rightEdge;
+            var extra = CssCascade.ValueOf(style, "box-sizing") is "border-box" ? 0 : edges;
+            double width;
+            if (LengthOf(style, "width", available) is { } own)
             {
-                if (CssCascade.ValueOf(style, "left") is not (null or "" or "auto")
-                    && CssCascade.ValueOf(style, "right") is not (null or "" or "auto"))
-                {
-                    return null;
-                }
-
-                authored = Math.Min(available, PreferredWidth(element, available, 0));
+                width = own + extra;
+            }
+            else if (CssCascade.ValueOf(style, "width") is not ("fit-content" or "min-content" or "max-content")
+                && OffsetOf(style, "left", available) is { } left && OffsetOf(style, "right", available) is { } right)
+            {
+                width = available - left - right;
+            }
+            else
+            {
+                width = Math.Min(available, PreferredContentWidth(element, 0) + edges);
             }
 
-            var width = authored.Value;
             if (LengthOf(style, "max-width", available) is { } maximum) width = Math.Min(width, maximum + extra);
             if (LengthOf(style, "min-width", available) is { } minimum) width = Math.Max(width, minimum + extra);
-            return width;
+            return Math.Max(width, edges);
         }
 
         /// <summary>
         /// A length property in pixels, resolved as <c>getComputedStyle</c> resolves it — <c>15rem</c>, <c>2em</c>,
-        /// <c>50vw</c> or a <c>calc()</c> of them become px — with a percentage taken of <paramref name="basis"/>.
+        /// <c>50vw</c> or a <c>calc()</c> of them become px — with a percentage, in math too, taken of <paramref name="basis"/>.
         /// <see langword="null"/> for <c>auto</c>, <c>none</c>, or a length that needs layout to resolve.
         /// </summary>
         private double? LengthOf(Styling.NativeCssComputedStyle style, string name, double basis)
-            => FlexRow.Length(ResolvedLengths.Resolve(name, style.GetNormalizedProperty(name), style, ViewportOf()), basis);
+            => ResolvedLengths.NonNegativePixels(ResolvedLengths.Resolve(name, style.GetNormalizedProperty(name), style, ViewportOf()), basis);
 
         /// <summary>
         /// The width of a grid item (https://drafts.csswg.org/css-grid-2/#layout-algorithm, for column tracks
@@ -1282,29 +1272,31 @@ internal sealed class FlatLayout
 
         private (double Left, double Right) Inset(Styling.NativeCssComputedStyle style, double basis)
         {
-            var leftPadding = LengthOf(style, "padding-left", basis) ?? 0;
-            var leftBorder = CssCascade.ValueOf(style, "border-left-style") is null or "" or "none" or "hidden"
-                ? 0
-                : LengthOf(style, "border-left-width", 0) ?? 0;
-            var rightPadding = LengthOf(style, "padding-right", basis) ?? 0;
-            var rightBorder = CssCascade.ValueOf(style, "border-right-style") is null or "" or "none" or "hidden"
-                ? 0
-                : LengthOf(style, "border-right-width", 0) ?? 0;
-            return (leftPadding + leftBorder, rightPadding + rightBorder);
+            var (left, right) = Borders(style);
+            return ((LengthOf(style, "padding-left", basis) ?? 0) + left, (LengthOf(style, "padding-right", basis) ?? 0) + right);
+        }
+
+        private (double Left, double Right) Borders(Styling.NativeCssComputedStyle style)
+        {
+            return (Border("border-left-style", "border-left-width"), Border("border-right-style", "border-right-width"));
+
+            double Border(string line, string width)
+                => CssCascade.ValueOf(style, line) is null or "" or "none" or "hidden" ? 0 : LengthOf(style, width, 0) ?? 0;
+        }
+
+        // The width of element's padding box, which holds the absolutely positioned boxes it contains (CSS 2 §10.1).
+        private double PaddingWidth(Element element)
+        {
+            var (left, right) = cascade?.LayoutOf(element) is { } style ? Borders(style) : (0, 0);
+            return Math.Max(0, WidthOf(element) - left - right);
         }
 
         /// <summary>
-        /// The preferred (max-content) width of a box's content without text measurement: its own authored
-        /// width, a horizontal flex row's items side by side, else its widest in-flow child; one row for text.
+        /// The preferred (max-content) width of a box's content without text measurement: a horizontal flex row's items
+        /// side by side, else its widest in-flow child; one row for text.
         /// </summary>
-        private double PreferredWidth(Element element, double available, int depth)
+        private double PreferredContentWidth(Element element, int depth)
         {
-            var style = cascade?.LayoutOf(element);
-            if (style is not null && LengthOf(style, "width", available) is { } authored)
-            {
-                return authored;
-            }
-
             if (depth >= IntrinsicDepth)
             {
                 return RowHeight;
@@ -1312,7 +1304,7 @@ internal sealed class FlatLayout
 
             if (FlexRow.IsHorizontal(element, cascade))
             {
-                return ContentBasis(element, depth);
+                return ContentBasis(element, depth) - IntrinsicInset(element);
             }
 
             var widest = 0d;
@@ -1323,11 +1315,31 @@ internal sealed class FlatLayout
                 // An absolutely positioned child is out of flow, and does not widen its parent.
                 if (HasBox(child) && !IsOutOfFlow(child, cascade))
                 {
-                    widest = Math.Max(widest, PreferredWidth(child, available, depth + 1));
+                    widest = Math.Max(widest, PreferredWidth(child, depth + 1));
                 }
             }
 
             return widest > 0 ? widest : RowHeight;
+        }
+
+        /// <summary>
+        /// What an in-flow box adds to its parent's preferred width: its own authored width, else its content's, with its
+        /// padding and border, clamped by its min-width and max-width. A percentage here is of the width being worked out,
+        /// and does not count (https://drafts.csswg.org/css-sizing-3/#cyclic-percentage-contribution).
+        /// </summary>
+        private double PreferredWidth(Element element, int depth)
+        {
+            if (cascade?.LayoutOf(element) is not { } style)
+            {
+                return PreferredContentWidth(element, depth);
+            }
+
+            var edges = IntrinsicInset(element);
+            var extra = CssCascade.ValueOf(style, "box-sizing") is "border-box" ? 0 : edges;
+            var width = LengthOf(style, "width", FlexRow.Indefinite) is { } authored ? authored + extra : PreferredContentWidth(element, depth) + edges;
+            if (LengthOf(style, "max-width", FlexRow.Indefinite) is { } maximum) width = Math.Min(width, maximum + extra);
+            if (LengthOf(style, "min-width", 0) is { } minimum) width = Math.Max(width, minimum + extra);
+            return Math.Max(width, edges);
         }
 
         /// <summary>
@@ -1636,10 +1648,13 @@ internal sealed class FlatLayout
         /// (<see cref="SizeMeasurements.TryTakeWidthChecked"/>). A row in a block or a column is as wide as its own style
         /// makes it in its parent's content box, and its style has not changed while its count is kept, so that width
         /// is its parent's, which every row in the same parent shares and which needs none of their styles. A row whose
-        /// width also depends on its siblings — a flex or grid item — answers its own content width.
+        /// width also depends on its siblings — a flex or grid item — or follows from a containing block that need not be
+        /// its parent — an absolutely positioned one, which <paramref name="couplings"/> then starts with — answers its
+        /// own content width.
         /// </summary>
-        private double WidthBasis(Element element)
+        private double WidthBasis(Element element, SizeMeasurements.WidthCoupling[] couplings)
             => element.ParentNode is Element parent && !ReferenceEquals(element, document?.DocumentElement)
+                && !(couplings.Length > 0 && ReferenceEquals(couplings[0].Point, element))
                 && FlexRow.ArrangementOf(parent, cascade) is FlexRow.Arrangement.Flow or FlexRow.Arrangement.Column
                     ? ContentWidth(parent)
                     : ContentWidth(element);
@@ -1647,9 +1662,10 @@ internal sealed class FlatLayout
         /// <summary>
         /// Where above <paramref name="element"/> a change outside its own subtree can move its width
         /// (<see cref="SizeMeasurements.NoteWidthDependent"/>). A width follows from the element's own style and its
-        /// parent's width, all the way up, and a change to any of those styles invalidates the element's subtree. Content
-        /// outside it counts in three places only: the items of a flex row share its width by their hypothetical widths,
-        /// which follow from each item's own style and, for an item that is itself a row, from its items
+        /// parent's width — an absolutely positioned box's, from its containing block's, an ancestor as well — all the way
+        /// up, and a change to any of those styles invalidates the element's subtree. Content outside it counts in three
+        /// places only: the items of a flex row share its width by their hypothetical widths, which follow from each
+        /// item's own style and, for an item that is itself a row, from its items
         /// (<see cref="ContentBasis"/>, <see cref="MinContent"/>); a grid places its children by their own styles; and an
         /// absolutely positioned box can shrink to fit everything inside it. An item's own style includes, for its
         /// automatic minimum, whether it has any child element or text that is not blank (<c>FlexRow.HasContent</c>): a
@@ -1942,7 +1958,7 @@ internal sealed class FlatLayout
             }
 
             var height = ResolvedLengths.Resolve("height", style.GetNormalizedProperty("height"), style, ViewportOf());
-            return height.EndsWith("px", StringComparison.Ordinal) && FlexRow.Length(height, 0) is { } pixels
+            return height.EndsWith("px", StringComparison.Ordinal) && ResolvedLengths.NonNegativePixels(height, 0) is { } pixels
                 ? (int) Math.Min(int.MaxValue / 2, Math.Ceiling(pixels / RowHeight))
                 : ratioRows;
         }
@@ -2134,7 +2150,7 @@ internal sealed class FlatLayout
                         // inline first, so a page with nothing kept, one without wrapping rows included, makes no call.
                         if (Measurements.WidthChecked is { Count: > 0 }
                             && Measurements.TryTakeWidthChecked(element, out var checkedRows, out var checkedWidth, out var checkedCouplings)
-                            && WidthBasis(element) == checkedWidth)
+                            && WidthBasis(element, checkedCouplings) == checkedWidth)
                         {
                             _rows.Add(element, checkedRows);
                             NoteWidthDependent(element, checkedWidth, checkedCouplings);
@@ -2175,7 +2191,8 @@ internal sealed class FlatLayout
                         _rows.Add(element, Math.Max(rows + 1, DefiniteRows(element)));
                         if (widthDependent)
                         {
-                            NoteWidthDependent(element, WidthBasis(element), WidthCouplings(element));
+                            var couplings = WidthCouplings(element);
+                            NoteWidthDependent(element, WidthBasis(element, couplings), couplings);
                         }
                     }
                 }

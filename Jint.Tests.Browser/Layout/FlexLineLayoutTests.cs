@@ -343,8 +343,10 @@ public sealed class FlexLineLayoutTests
     /// (<c>FlatLayout.SizeQuery.WidthCouplings</c>). A grid places its children by one another's styles, so a sibling
     /// taking the second column auto-places the row in the 100px track below, where it wraps. An absolutely positioned
     /// box shrinks to fit everything inside it, so an element nested inside it, not one of its children, growing past
-    /// the row's max-content widens the box, and the padded block holding the row with it, until the row fits on one
-    /// line. Every coupling counts, not the nearest: in a flex app shell whose main column is itself a flex row, the
+    /// the row's max-content widens the box, and the block holding the row with it, whose percentage padding the box did
+    /// not count, until the row fits on one line. One with both its insets set is as wide as its containing block leaves
+    /// it, so a change beside that block or to which ancestor it is reaches the row, itself the box or inside it, while
+    /// the box's parent keeps its width. Every coupling counts, not the nearest: in a flex app shell whose main column is itself a flex row, the
     /// sidebar's basis moves the row's width through the shell, two levels up. A change deep inside a flex item
     /// reaches the row when the item is a row itself, whose width counts its items: a toolbar's button growing narrows
     /// the column beside it. And an item's automatic minimum reads whether it has content, which a change to its own
@@ -359,9 +361,30 @@ public sealed class FlexLineLayoutTests
     [TestCase("""
         <div style="position: absolute; left: 0; top: 0">
           <div><div id="sibling" style="width: 50px">first</div></div>
-          <div style="padding: 0 20px"><div id="wrap">{groups}</div></div>
+          <div style="padding: 0 10%"><div id="wrap">{groups}</div></div>
         </div>
         """, "document.getElementById('sibling').style.width = '200px'", 80, 48)]
+    [TestCase("""
+        <div style="display: flex; width: 400px">
+          <div id="sibling" style="flex: 0 0 100px">side</div>
+          <div style="flex: 1; min-width: 0; position: relative">
+            <div style="width: 150px"><div id="wrap" style="position: absolute; left: 10px; right: 10px">{groups}</div></div>
+          </div>
+        </div>
+        """, "document.getElementById('sibling').style.flexBasis = '300px'", 48, 80)]
+    [TestCase("""
+        <div style="display: flex; width: 400px">
+          <div id="sibling" style="flex: 0 0 100px">side</div>
+          <div style="flex: 1; min-width: 0; position: relative">
+            <div style="width: 150px"><div style="position: absolute; left: 10px; right: 10px"><div id="wrap">{groups}</div></div></div>
+          </div>
+        </div>
+        """, "document.getElementById('sibling').style.flexBasis = '300px'", 48, 80)]
+    [TestCase("""
+        <div style="position: relative; width: 400px">
+          <div id="sibling" style="width: 100px"><div id="wrap" style="position: absolute; left: 10px; right: 10px">{groups}</div></div>
+        </div>
+        """, "document.getElementById('sibling').style.position = 'relative'", 48, 80)]
     [TestCase("""
         <div style="display: flex; width: 400px">
           <div id="sibling" style="flex: 0 0 100px">side</div>
