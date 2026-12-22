@@ -6500,7 +6500,8 @@ record of the migration, including what it found in both engines, is
   relied on `^(a+)+$` to provoke a `RegexMatchTimeoutException` now finishes at once. `^(?:a|a)*b` against a long run
   of `a` followed by `!b` is exponential for any backtracking matcher. The timeout still applies to every match,
   through the same `Constraints.RegexTimeout` and parsing-options `RegexTimeout`; a `split` on a pattern without
-  groups takes its matches 32 at a time, and each batch shares one deadline. Compiling a pattern runs under the same
+  groups, a global `match` and a global `replace` with a plain replacement string take their matches 32 at a time,
+  and each batch shares one deadline. Compiling a pattern runs under the same
   budget (converted to compile work) and throws `RegexMatchTimeoutException` when it runs out.
 - **Exhausting the backtracking storage throws a `RangeError`, as V8 does.** A match whose backtracking needs more
   than 64 MiB of storage stops with `RangeError: Maximum regular expression backtracking depth exceeded`, a
