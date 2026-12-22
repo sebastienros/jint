@@ -4,7 +4,6 @@ using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using System.Text;
-using VerifyNUnit;
 
 namespace Jint.Tests.Browser;
 
@@ -24,7 +23,7 @@ namespace Jint.Tests.Browser;
 public class HtmlParserInternalSurfaceTest
 {
     [Test]
-    public async Task BrowserReachesOnlyTheReviewedParserInternals()
+    public void BrowserReachesOnlyTheReviewedParserInternals()
     {
         var parser = typeof(global::Jint.HtmlParser.Document).Assembly;
         var browser = typeof(global::Jint.Browser.Browser).Assembly;
@@ -64,10 +63,7 @@ public class HtmlParserInternalSurfaceTest
             foreach (var member in members) text.Append("    ").Append(member).Append('\n');
         }
 
-        await Verifier.Verify(text.ToString(), extension: "txt")
-            .UseDirectory("Verify")
-            .UseFileName("HtmlParserInternalSurfaceTest")
-            .DisableRequireUniquePrefix();
+        Snapshot.Verify("Verify/HtmlParserInternalSurfaceTest.txt", text.ToString());
     }
 
     private static SortedSet<string> Entry(SortedDictionary<string, SortedSet<string>> surface, Type type)

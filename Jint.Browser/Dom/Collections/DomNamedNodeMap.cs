@@ -1,13 +1,17 @@
-using System.Runtime.CompilerServices;
 using Jint.HtmlParser;
+using Jint.Native.Object;
 
 namespace Jint.Browser.Dom.Collections;
 
 /// <summary>DOM §4.9.1's live view of one native element's attribute list.</summary>
-internal sealed class DomNamedNodeMap(Element owner)
+/// <remarks>Kept in the element's <see cref="DomNodeViews"/>, not in a table keyed on it.</remarks>
+internal sealed class DomNamedNodeMap(Element owner) : IDomWrapperSlot
 {
-    private static readonly ConditionalWeakTable<Element, DomNamedNodeMap> Maps = new();
-    internal static DomNamedNodeMap Of(Element owner) => Maps.GetValue(owner, static element => new(element));
+    private ObjectInstance? _wrapper;
+
+    ObjectInstance? IDomWrapperSlot.Wrapper { get => _wrapper; set => _wrapper = value; }
+
+    internal static DomNamedNodeMap Of(Element owner) => DomNodeViews.Of(owner).Attributes ??= new(owner);
     internal Element Owner => owner;
     internal int Length => owner.AttributeCount;
     internal Attr? Item(uint index) => owner.GetAttributeAt(index);

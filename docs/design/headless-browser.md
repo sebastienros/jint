@@ -229,11 +229,12 @@ not remove a box, and a `visibility: hidden|collapse` box keeps its rows but is 
 box answers zeros in script and `-32000` over the protocol, because a client reads zeros as a real box at the
 origin.
 
-**Single-line horizontal flex rows refine that model.** Computed flex bases, growth and shrinkage partition
-the containing width; direct children share vertical space, with stretch/start/center/end cross-axis
-alignment. Their synthetic intrinsic sizes still come from rows, not fonts. DOM and protocol rectangles,
-offsets, hit testing and resize observations share those boxes. Wrapping, gaps, margins, min/max sizing, main-axis justification,
-ordering and positioned layout remain outside this model. The original ordinal fast path remains for
+**Horizontal flex rows refine that model.** Computed flex bases, min and max widths, growth, shrinkage and
+`column-gap` partition the containing width, and a wrapping row is collected into lines that stack one below the
+other; direct children share vertical space, with stretch/start/center/end cross-axis alignment inside their
+line. Their synthetic intrinsic sizes still come from rows, not fonts. DOM and protocol rectangles,
+offsets, hit testing and resize observations share those boxes. Margins, `row-gap`, `align-content`, main-axis
+justification, ordering and positioned layout remain outside this model. The original ordinal fast path remains for
 documents without horizontal flex rows.
 
 **Scrolling is virtual and is the only state the model keeps.** A page holds a `scrollY` clamped to its

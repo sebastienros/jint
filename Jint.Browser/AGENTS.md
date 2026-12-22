@@ -76,9 +76,9 @@ Do not restore typed grammar engines or eagerly parse CSS during HTML constructi
 
 | Surface | Current implementation and boundary |
 | --- | --- |
-| Defaults and cascade | `NativeCssBrowserDefaults` supplies supported HTML UA rules. `NativeCssQuery` lazily selects text by origin/importance/layer/specificity/scope-proximity/order and inline precedence, with inherited values and a small catalog default table. `NativeCssQuery.Index` buckets rules by their subject's id, class or type (LightPanda's StyleManager); the key filter must stay a superset of matcher case rules. |
+| Defaults and cascade | `NativeCssBrowserDefaults` supplies supported HTML UA rules. `NativeCssQuery` lazily selects text by origin/importance/layer/specificity/scope-proximity/order and inline precedence, with inherited values and a small catalog default table. `NativeCssQuery.Index` buckets rules by their subject's id, class or type (LightPanda's StyleManager), and failing those by an attribute the subject requires, so `[hidden]` or `[popover]` is tried only on elements carrying it; the key filter must stay a superset of matcher case rules. |
 | Resolved values | `Dom/Views/ResolvedStyle` returns synthetic width/height for elements with boxes, sRGB colors and `transform` matrices; `ResolvedLengths` absolutizes font/viewport units and reduces math from the `font-size` chain and viewport, `ResolvedOrigin` resolves transform/perspective origins over the synthetic box, and `ResolvedValueText` resolves gradient color stops and a grid container's definite column tracks. Percentages stay; no border or URL computation. `::before`/`::after` reads use `NativeCssQuery`'s pseudo-element states, whose inheritance parent is the originating element. |
-| Computed declaration | `ReadOnlyStyleDeclaration` is a read-only Browser view, not a mutable detached stylesheet declaration. `CssCascade.Traversal.Current` shares one traversal per document across script reads while `NativeCssQuery.IsReusable` and the page witness hold; an input a query captures must retire it. |
+| Computed declaration | `ReadOnlyStyleDeclaration` is a read-only Browser view, not a mutable detached stylesheet declaration. `CssCascade.Traversal.Current` shares one traversal per document across script reads while `NativeCssQuery.IsReusable` and the page witness hold; an input a query captures must retire it. **A mutation scope is not that witness**: `createElement` and its siblings open one and change nothing a style observes, so the witness reads `PageLayout.StyleRevision`, not `Version`. State a selector reads must advance the document's mutation stamp, `BrowserSelectorSemanticRevision`, a CSS mutation stamp or a page-state witness the traversal captures ([the table](../docs/design/layout-invalidation.md#the-computed-style-traversal)). |
 
 Custom properties inherit declared text; ordinary values optionally use depth-limited textual `var()`.
 Layout-used shorthands expand by whitespace splitting, background/border/mask/animation/transition by component classification. Other than style/media/supports/layer/scope/
@@ -244,6 +244,14 @@ detached ones. `PendingRecord` queues subscriptions and schedules work; it runs 
 mutators drain reactions before returning to script. Each drain takes the current element queue and leaves
 a fresh one for nested callbacks. Do not restore the old inline-notification drain or an attribute-service
 side channel.
+
+**The registry watches nothing until its first `define`.** With no definition every reaction is a no-op
+(a callback needs a custom element, an upgrade needs a definition), and `define` walks the document for the
+elements already there. So `EnsureWatchingNode`, which every generated mutator reaches through
+`DomFailures.PrepareMutation`, returns before it allocates, walks or subscribes: a page that only reads
+`customElements` must not pay a `MutationRecord` and a drain job per mutation. A definition is never removed,
+so the gate only opens, and a shadow root holding a custom element is watched from that element's record.
+`CustomElementMutationWatchTests` holds both halves.
 
 **Parser-created custom elements are upgraded, not synchronously constructed before attributes exist.**
 The native session can yield `CustomElementReactions` after a potential custom-element insertion; the driver

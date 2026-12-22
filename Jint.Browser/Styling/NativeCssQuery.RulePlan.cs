@@ -10,7 +10,6 @@ namespace Jint.Browser.Styling;
 
 internal sealed partial class NativeCssQuery
 {
-    private static readonly ConditionalWeakTable<Document, RulePlan> Plans = new();
     private RulePlan? _plan;
 
     internal object MeasurementPlan { get { PrepareRules(); return _plan!; } }
@@ -74,6 +73,13 @@ internal sealed partial class NativeCssQuery
                     return string.Equals(element.LocalName, Key.Name, StringComparison.OrdinalIgnoreCase);
                 case SelectorSubjectKeyKind.Id:
                     return string.Equals(element.GetAttribute("id"), Key.Name, StringComparison.OrdinalIgnoreCase);
+                case SelectorSubjectKeyKind.Attribute:
+                    for (uint i = 0; i < (uint) element.AttributeCount; i++)
+                    {
+                        if (string.Equals(element.GetAttributeAt(i)!.LocalName, Key.Name, StringComparison.OrdinalIgnoreCase)) return true;
+                    }
+
+                    return false;
                 default:
                     if (element.GetAttribute("class") is not { } classes) return false;
                     foreach (var token in classes.Split([' ', '\t', '\n', '\f', '\r'], StringSplitOptions.RemoveEmptyEntries))
@@ -96,7 +102,7 @@ internal sealed partial class NativeCssQuery
     private void PrepareRules()
     {
         if (_rules is not null) return;
-        if (Plans.TryGetValue(_document, out var cached) && PlanIsCurrent(cached))
+        if (_document._browserRulePlan is RulePlan cached && PlanIsCurrent(cached))
         {
             Verify();
             _rules = cached.Rules;
@@ -117,7 +123,7 @@ internal sealed partial class NativeCssQuery
             Verify();
             var (index, dependencies) = SharedPlans.GetOrBuild(rules, _scopeChains is not null, _work);
             _plan = new(_sheets, _sheetRevisions, _media, scopes, rules, index, dependencies, _scopeChains);
-            Plans.AddOrUpdate(_document, _plan);
+            _document._browserRulePlan = _plan;
             _rules = rules;
             _index = index;
             _diagnostics?.RulePlanBuilt();
@@ -132,7 +138,7 @@ internal sealed partial class NativeCssQuery
     /// </summary>
     /// <remarks>
     /// Both are read-only once built, and depend on each rule's selector and on what its declarations name alone
-    /// (<see cref="RuleIndex.FlagsOf"/>), never on the document, the rule objects or their order beyond positions.
+    /// (<see cref="RuleIndex.InspectRule"/>), never on the document, the rule objects or their order beyond positions.
     /// A list matches when every rule has the very same selector and the same flags at the same position: a rule a
     /// script edited, a nested rule (whose selector is compiled anew) or another sheet makes another list.
     /// </remarks>
@@ -142,7 +148,7 @@ internal sealed partial class NativeCssQuery
         private static readonly object Gate = new();
         private static readonly LinkedList<Shape> Recent = new();
 
-        private sealed record Shape(int Hash, bool Scoped, CompiledSelector[] Selectors, RuleFlags[] Flags,
+        private sealed record Shape(int Hash, bool Scoped, CompiledSelector[] Selectors, RuleFlags[] Flags, ulong[] PropertyMasks,
             RuleIndex Index, MeasurementDependencies Dependencies);
 
         internal static (RuleIndex Index, MeasurementDependencies Dependencies) GetOrBuild(
@@ -150,14 +156,16 @@ internal sealed partial class NativeCssQuery
             bool scoped, CssValueWork work)
         {
             var flags = new RuleFlags[rules.Count];
+            var propertyMasks = new ulong[rules.Count];
             var hash = new HashCode();
             hash.Add(scoped);
             for (var i = 0; i < rules.Count; i++)
             {
                 work.Charge(1);
-                flags[i] = RuleIndex.FlagsOf(rules[i].Rule);
+                flags[i] = RuleIndex.InspectRule(rules[i].Rule, out propertyMasks[i]);
                 hash.Add(RuntimeHelpers.GetHashCode(rules[i].Rule.Selector));
                 hash.Add(flags[i]);
+                hash.Add(propertyMasks[i]);
             }
 
             var code = hash.ToHashCode();
@@ -166,14 +174,14 @@ internal sealed partial class NativeCssQuery
                 for (var node = Recent.First; node is not null; node = node.Next)
                 {
                     var shape = node.Value;
-                    if (shape.Hash != code || shape.Scoped != scoped || !Matches(shape, rules, flags)) continue;
+                    if (shape.Hash != code || shape.Scoped != scoped || !Matches(shape, rules, flags, propertyMasks)) continue;
                     Recent.Remove(node);
                     Recent.AddFirst(node);
                     return (shape.Index, shape.Dependencies);
                 }
             }
 
-            var index = new RuleIndex(rules, work);
+            var index = new RuleIndex(rules, flags, propertyMasks, work);
             var dependencies = new MeasurementDependencies();
             for (var i = 0; i < rules.Count; i++)
                 dependencies.Include(rules[i].Rule.Selector, index.AffectsMeasurements(i), work);
@@ -184,7 +192,7 @@ internal sealed partial class NativeCssQuery
             for (var i = 0; i < selectors.Length; i++) selectors[i] = rules[i].Rule.Selector;
             lock (Gate)
             {
-                Recent.AddFirst(new Shape(code, scoped, selectors, flags, index, dependencies));
+                Recent.AddFirst(new Shape(code, scoped, selectors, flags, propertyMasks, index, dependencies));
                 while (Recent.Count > MaxPlans) Recent.RemoveLast();
             }
 
@@ -193,12 +201,18 @@ internal sealed partial class NativeCssQuery
 
         private static bool Matches(Shape shape,
             List<(CssStyleRule Rule, NativeCssOrigin Origin, long Order, string? NamespaceUri, NativeCssLayer Layer)> rules,
-            RuleFlags[] flags)
+            RuleFlags[] flags,
+            ulong[] propertyMasks)
         {
             if (shape.Selectors.Length != rules.Count) return false;
             for (var i = 0; i < rules.Count; i++)
             {
-                if (!ReferenceEquals(shape.Selectors[i], rules[i].Rule.Selector) || shape.Flags[i] != flags[i]) return false;
+                if (!ReferenceEquals(shape.Selectors[i], rules[i].Rule.Selector)
+                    || shape.Flags[i] != flags[i]
+                    || shape.PropertyMasks[i] != propertyMasks[i])
+                {
+                    return false;
+                }
             }
 
             return true;
@@ -376,6 +390,11 @@ internal sealed partial class NativeCssQuery
                             case PredicateKind.Hover:
                             case PredicateKind.Target:
                                 break; // Page's independent interaction/URL witnesses invalidate globally.
+                            case PredicateKind.PopoverOpen:
+                                // HtmlPopoverState's revision witnesses every show and hide, the removing steps'
+                                // included (CssInteractionDependencies.Popover), so the UA sheet's :popover-open
+                                // rules add no structural fallback here.
+                                break;
                             case PredicateKind.AnyLink:
                             case PredicateKind.Link:
                             case PredicateKind.Visited:
@@ -468,6 +487,15 @@ internal sealed partial class NativeCssQuery
                                 PredicateKind.Hover => CssInteractionDependencies.Hover,
                                 PredicateKind.Active => CssInteractionDependencies.Active,
                                 PredicateKind.Focus or PredicateKind.FocusVisible or PredicateKind.FocusWithin => CssInteractionDependencies.Focus,
+                                PredicateKind.Checked or PredicateKind.Unchecked or PredicateKind.Indeterminate
+                                    or PredicateKind.Default or PredicateKind.Enabled or PredicateKind.Disabled
+                                    or PredicateKind.Required or PredicateKind.Optional
+                                    or PredicateKind.Valid or PredicateKind.Invalid
+                                    or PredicateKind.InRange or PredicateKind.OutOfRange
+                                    or PredicateKind.ReadOnly or PredicateKind.ReadWrite
+                                    or PredicateKind.PlaceholderShown or PredicateKind.Open or PredicateKind.Closed
+                                    => CssInteractionDependencies.ControlState,
+                                PredicateKind.PopoverOpen => CssInteractionDependencies.Popover,
                                 _ => CssInteractionDependencies.None,
                             };
                             if (predicate.Arguments is { } nested) pending.Push(nested);
@@ -492,6 +520,12 @@ internal enum RuleFlags : byte
 
     /// <summary>It can change a measurement: a layout property, or a custom property a layout property's var() can substitute.</summary>
     AffectsMeasurements = 2,
+
+    /// <summary>It declares a scroll-padding or scroll-margin vertical offset.</summary>
+    DeclaresScrollOffset = 4,
+
+    /// <summary>It declares a custom property, which a <c>var()</c> in any property can substitute.</summary>
+    DeclaresCustom = 8,
 }
 
 /// <summary>The page interaction state a document's style rules can observe.</summary>
@@ -502,5 +536,12 @@ internal enum CssInteractionDependencies
     Hover = 1,
     Active = 2,
     Focus = 4,
-    All = Hover | Active | Focus,
+    ControlState = 8,
+
+    /// <summary>
+    /// <c>:popover-open</c>, witnessed by <c>HtmlPopoverState.Revision</c> rather than the control revision: the UA
+    /// sheet names it in every document, and a control-state change must not retire every page's boxes for it.
+    /// </summary>
+    Popover = 16,
+    All = Hover | Active | Focus | ControlState | Popover,
 }

@@ -76,7 +76,7 @@ internal static class ResolvedValueText
     }
 
     // Splits at `separator` outside parentheses and quotes; whitespace splitting treats any white space as one.
-    private static List<string> Split(string text, char separator)
+    internal static List<string> Split(string text, char separator)
     {
         var parts = new List<string>();
         var depth = 0;
@@ -105,7 +105,7 @@ internal static class ResolvedValueText
     }
 
     // CSS Grid 2 §7.2.6 (resolved value): a grid container reports used track sizes. Without a layout engine
-    // only an explicit list of <length>px, <percentage> and <flex> tracks (optionally in an integer repeat())
+    // only an explicit list of <length-percentage> and <flex> tracks (optionally in an integer repeat())
     // over an empty or text-free container is resolvable: fixed tracks keep their size and §12.7.1 shares the
     // leftover space by flex factor, minmax(<length-percentage>, <flex>) with its floor. Any other track list
     // (other minmax forms, auto, names, auto-fill) keeps its text.
@@ -267,14 +267,9 @@ internal static class ResolvedValueText
     {
         length = 0;
         if (normalIsZero && (text.Length == 0 || text.Equals("normal", StringComparison.OrdinalIgnoreCase))) return true;
-        if (text == "0") return true;
-        if (text.EndsWith("px", StringComparison.OrdinalIgnoreCase)) return TryNumber(text.AsSpan(0, text.Length - 2), out length);
-        if (text.EndsWith('%') && TryNumber(text.AsSpan(0, text.Length - 1), out var percent))
-        {
-            length = basis * percent / 100;
-            return true;
-        }
-        return false;
+        if (ResolvedLengths.NonNegativePixels(text, basis) is not { } pixels) return false;
+        length = pixels;
+        return true;
     }
 
     private static bool TryNumber(ReadOnlySpan<char> text, out double number) =>

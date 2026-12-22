@@ -487,9 +487,13 @@ internal sealed partial class ParserDriver
     private string TextOf(Element element)
         => DomDescendantText.Read(element, _runtime.Dom.NativeReadCheckpoint, _cancellationToken);
 
+    // The engine's exact constraints as a work checkpoint, built once: the closure form allocates a delegate
+    // at every attribute read, which a resource drain makes for each element it classifies.
+    private Action<int>? _constraintCheckpoint;
+
     private string? Attribute(Element element, string name)
     {
-        var work = new DomReadWork(_ => _runtime.Engine.Constraints.Check(), _cancellationToken);
+        var work = new DomReadWork(_constraintCheckpoint ??= _ => _runtime.Engine.Constraints.Check(), _cancellationToken);
         work.Check();
         var value = work.Attribute(element, name);
         work.Check();

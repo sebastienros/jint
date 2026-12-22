@@ -80,7 +80,7 @@ internal sealed partial class CustomElementRegistry
             return;
         }
 
-        Walk(root, TryUpgrade);
+        Walk(root, _tryUpgradeVisit);
     }
 
     /// <summary>
@@ -99,7 +99,7 @@ internal sealed partial class CustomElementRegistry
         }
 
         EnsureWatching(document);
-        Walk(document, TryUpgrade);
+        Walk(document, _tryUpgradeVisit);
         Drain();
     }
 

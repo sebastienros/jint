@@ -4,6 +4,7 @@ using Jint.Browser.Dom;
 using Jint.Native;
 using Jint.Native.Object;
 using Jint.Runtime;
+using Jint.WebApi.Url.Parsing;
 
 namespace Jint.Browser.Runtime;
 
@@ -24,10 +25,8 @@ namespace Jint.Browser.Runtime;
 /// "per document" coincide. Everything here is touched on the page loop thread only.
 /// </para>
 /// </remarks>
-internal sealed class PageRuntime
+internal sealed class PageRuntime : Jint.WebApi.IEnvironmentSettingsProvider
 {
-    private static readonly ConditionalWeakTable<Engine, PageRuntime> _runtimes = new();
-
     private Document? _document;
     private Observers.ObserverRealm? _observers;
     private Observers.ResizeObserverLane? _resizeObservers;
@@ -60,6 +59,7 @@ internal sealed class PageRuntime
         Emulation = emulation;
         Media = emulation.MediaEnvironment;
         Dom = DomRealm.Of(engine);
+        Dom.CanUseNodeHostSlots = true;
         Budget = PageBudget.For(engine, options);
         AnimationFrames = new AnimationFrameLane(this);
         DocumentUrl = documentUrl;
@@ -317,6 +317,7 @@ internal sealed class PageRuntime
 
     /// <summary><c>MediaQueryList.prototype</c>, shared by everything <c>matchMedia</c> answers.</summary>
     internal ObjectInstance? MediaQueryListPrototype { get; set; }
+    internal ObjectInstance? MediaQueryListInterface { get; set; }
 
     /// <summary><c>window.name</c>, mirrored on the handle for cross-page target selection.</summary>
     internal string WindowName { get => Page.WindowHandle.Name; set => Page.WindowHandle.Name = value; }
@@ -366,6 +367,50 @@ internal sealed class PageRuntime
     /// <c>&lt;base href&gt;</c> moves.
     /// </summary>
     internal string BaseUri => Document is { } document ? DomDocumentState.BaseUri(document) : DocumentUrl;
+
+    /// <summary>The document a window realm of this engine shows — the page's or a child frame's — or null.</summary>
+    /// <remarks>
+    /// The engine asks this page, as its <see cref="Jint.WebApi.IEnvironmentSettingsProvider"/>, about every
+    /// request a script makes, so a <c>&lt;base href&gt;</c> parsed after the engine was built, a
+    /// <c>pushState</c> and a child frame's own document all count.
+    /// </remarks>
+    private Document? DocumentOf(Realm realm)
+        => ReferenceEquals(realm, Engine._mainRealm) ? Document : Dom.Find(realm)?.Document;
+
+    /// <summary>https://html.spec.whatwg.org/multipage/webappapis.html#api-base-url of a window: its document's base URL.</summary>
+    UrlRecord? Jint.WebApi.IEnvironmentSettingsProvider.ApiBaseUrl(Realm realm)
+        => DocumentOf(realm) is { } document
+            ? UrlParser.Parse(DomDocumentState.BaseUri(document, Engine.Constraints.Check, Dom.CancellationToken))
+            : null;
+
+    /// <summary>
+    /// https://w3c.github.io/webappsec-referrer-policy/#determine-requests-referrer, "client", for a window: no
+    /// referrer from a document with an opaque origin, its container's URL from a <c>srcdoc</c> document, and
+    /// otherwise the document's own current URL — never <c>document.referrer</c>, which is where it came from.
+    /// </summary>
+    bool Jint.WebApi.IEnvironmentSettingsProvider.TryGetClientReferrer(Realm realm, out UrlRecord? referrer)
+    {
+        referrer = null;
+        if (DocumentOf(realm) is not { } document)
+        {
+            return false;
+        }
+
+        var state = DomDocumentState.Of(document);
+        if (state.Origin.IsOpaque)
+        {
+            return true;
+        }
+
+        while (DomDocumentOrigin.MatchesAboutSrcdoc(state.Url) && DomBrowsingContext.Of(document)?.Parent?.Active is { } container)
+        {
+            document = container;
+            state = DomDocumentState.Of(document);
+        }
+
+        referrer = UrlParser.Parse(state.Url);
+        return true;
+    }
 
     /// <summary><c>history.scrollRestoration</c>, which nothing scrolls and nothing restores.</summary>
     /// <remarks>
@@ -483,7 +528,7 @@ internal sealed class PageRuntime
         string referrer)
     {
         var runtime = new PageRuntime(engine, page, options, recorder, network, requests, emulation, documentUrl, referrer);
-        _runtimes.Add(engine, runtime);
+        engine._browserPageRuntime = runtime;
         engine.Tasks.ConfigureTaskStart(() => runtime.Parser?.RecoverNativeMutationNotifications());
         return runtime;
     }
@@ -496,7 +541,7 @@ internal sealed class PageRuntime
     /// </remarks>
     internal static PageRuntime Of(JsValue thisObject, string member)
     {
-        if (thisObject is ObjectInstance instance && _runtimes.TryGetValue(instance.Engine, out var runtime))
+        if (thisObject is ObjectInstance instance && instance.Engine._browserPageRuntime is PageRuntime runtime)
         {
             return runtime;
         }
@@ -512,7 +557,7 @@ internal sealed class PageRuntime
 
     /// <summary>The runtime attached to <paramref name="engine"/>, or <see langword="null"/> when it has none.</summary>
     internal static PageRuntime? Find(Engine engine)
-        => _runtimes.TryGetValue(engine, out var runtime) ? runtime : null;
+        => engine._browserPageRuntime as PageRuntime;
 
     /// <summary>
     /// The runtime attached to <paramref name="engine"/> when <paramref name="document"/> is the document
