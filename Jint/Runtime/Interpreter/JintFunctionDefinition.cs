@@ -582,6 +582,12 @@ internal sealed class JintFunctionDefinition
         public Key[] ParameterNames = null!;
         public bool HasDuplicates;
         public bool IsSimpleParameterList;
+
+        /// <summary>
+        /// The specification's hasParameterExpressions
+        /// (https://tc39.es/ecma262/#sec-functiondeclarationinstantiation), false also where no script could tell
+        /// (<see cref="ParameterScopeAstVisitor"/>): then the parameters and the body's vars share one environment.
+        /// </summary>
         public bool HasParameterExpressions;
         public bool ArgumentsObjectNeeded;
 
@@ -757,7 +763,7 @@ internal sealed class JintFunctionDefinition
     {
         var state = new State();
 
-        ProcessParameters(function, state, out var hasArguments);
+        ProcessParameters(function, state, out var containsExpression, out var hasArguments);
 
         var strict = function.IsStrict();
         var hoistingScope = HoistingScope.GetFunctionLevelDeclarations(strict, function);
@@ -791,6 +797,19 @@ internal sealed class JintFunctionDefinition
 
         state.FunctionsToInitialize = functionsToInitialize;
 
+        // What a sloppy direct eval declares lands in this function's scope, so the walk below runs before the
+        // parameters are decided. A strict one declares nothing here and is only looked for further down.
+        var evalUsage = strict ? EvalContextAstVisitor.Usage.None : EvalContextAstVisitor.Scan(function);
+
+        // The specification's hasParameterExpressions is containsExpression. Only a list that can tell the body's
+        // declarations from none gets the second environment: by what its expressions do or name, or because a
+        // sloppy direct eval can redeclare a parameter in the body's scope.
+        if (containsExpression)
+        {
+            state.HasParameterExpressions = (evalUsage & EvalContextAstVisitor.Usage.ArgumentsReachingEval) != EvalContextAstVisitor.Usage.None
+                || ParameterScopeAstVisitor.MayObserveBodyScope(function, hoistingScope, state.FunctionNames);
+        }
+
         state.ArgumentsObjectNeeded = true;
         var thisMode = strict ? FunctionThisMode.Strict : FunctionThisMode.Global;
         if (function.Type == NodeType.ArrowFunctionExpression)
@@ -821,14 +840,12 @@ internal sealed class JintFunctionDefinition
             state.ArgumentsObjectNeeded = ArgumentsUsageAstVisitor.HasArgumentsReference(function);
         }
 
-        // One walk answers both of the remaining questions, and runs only while one of them is open.
-        // A sloppy function may need the eval context; and a function whose source holds no
-        // `arguments` token can still name the arguments object through a direct eval, which the
-        // scan above cannot see into. `eval("arguments")` resolves lexically, so it reaches this
-        // function's arguments object in strict mode as much as in sloppy mode — the strict eval
-        // gets a variable environment of its own, not a fresh `arguments`.
-        var evalUsage = EvalContextAstVisitor.Usage.None;
-        if (!strict || (argumentsObjectReachable && !state.ArgumentsObjectNeeded))
+        // A sloppy function was scanned above. A function whose source holds no `arguments` token can
+        // still name the arguments object through a direct eval, which the scan above cannot see into.
+        // `eval("arguments")` resolves lexically, so it reaches this function's arguments object in
+        // strict mode as much as in sloppy mode — the strict eval gets a variable environment of its
+        // own, not a fresh `arguments` — and a strict function is walked here for that alone.
+        if (strict && argumentsObjectReachable && !state.ArgumentsObjectNeeded)
         {
             evalUsage = EvalContextAstVisitor.Scan(function);
         }
@@ -1455,7 +1472,7 @@ internal sealed class JintFunctionDefinition
     private static void GetBoundNames(
         Node parameter,
         List<Key> target,
-        ref bool hasParameterExpressions,
+        ref bool containsExpression,
         ref bool hasDuplicates,
         ref bool hasArguments)
     {
@@ -1495,7 +1512,7 @@ Start:
                     GetBoundNames(
                         element,
                         target,
-                        ref hasParameterExpressions,
+                        ref containsExpression,
                         ref hasDuplicates,
                         ref hasArguments);
                 }
@@ -1510,10 +1527,13 @@ Start:
                         goto Start;
                     }
 
+                    var assignmentProperty = (AssignmentProperty) property;
+                    containsExpression |= assignmentProperty.Computed;
+
                     GetBoundNames(
-                        ((AssignmentProperty) property).Value,
+                        assignmentProperty.Value,
                         target,
-                        ref hasParameterExpressions,
+                        ref containsExpression,
                         ref hasDuplicates,
                         ref hasArguments);
                 }
@@ -1521,7 +1541,7 @@ Start:
             else if (parameter.Type == NodeType.AssignmentPattern)
             {
                 var assignmentPattern = (AssignmentPattern) parameter;
-                hasParameterExpressions |= ExpressionAstVisitor.HasExpression(assignmentPattern.ChildNodes);
+                containsExpression = true;
                 parameter = assignmentPattern.Left;
 
                 // need to goto Start so Identifier case is handled
@@ -1535,8 +1555,10 @@ Start:
     private static void ProcessParameters(
         IFunction function,
         State state,
+        out bool containsExpression,
         out bool hasArguments)
     {
+        containsExpression = false;
         hasArguments = false;
         state.IsSimpleParameterList = true;
 
@@ -1562,7 +1584,7 @@ Start:
                 GetBoundNames(
                     parameter,
                     parameterNames,
-                    ref state.HasParameterExpressions,
+                    ref containsExpression,
                     ref state.HasDuplicates,
                     ref hasArguments);
             }
@@ -1745,7 +1767,8 @@ Start:
 
             /// <summary>
             /// A direct eval that resolves <c>arguments</c> in <em>this</em> function's scope, so the
-            /// arguments object has to exist even though the token appears nowhere in the source.
+            /// arguments object has to exist even though the token appears nowhere in the source. In
+            /// sloppy code it is also the eval whose vars can land in this function's scope.
             /// </summary>
             ArgumentsReachingEval = 2,
 
@@ -1827,38 +1850,138 @@ Start:
         }
     }
 
-    private static class ExpressionAstVisitor
+    /// <summary>
+    /// Narrows the specification's hasParameterExpressions, true for any initializer or computed key
+    /// (https://tc39.es/ecma262/#sec-static-semantics-containsexpression), to the parameter lists that can tell.
+    /// </summary>
+    /// <remarks>
+    /// True costs two environments a call: one for the parameters and one for the body. Sharing one differs only in
+    /// what the parameter list, and anything it leaves behind, finds there: the body's var and function names, bound
+    /// before the initializers run, and its other declarations, added to it afterwards. So an expression is harmless
+    /// when it cannot keep hold of the scope (no function, arrow or class), runs no direct eval and names nothing the
+    /// body declares. A getter, conversion or constructor it runs is other code, with a scope of its own. Calls and
+    /// assignments count without a closer look. A sloppy direct eval in the body is the caller's to test.
+    /// </remarks>
+    private static class ParameterScopeAstVisitor
     {
-        internal static bool HasExpression(ChildNodes nodes)
+        internal static bool MayObserveBodyScope(IFunction function, HoistingScope hoistingScope, HashSet<Key> functionNames)
         {
-            using var nesting = SyntaxNesting.Enter();
+            var bodyNames = new HashSet<Key>(functionNames);
 
-            foreach (var childNode in nodes)
+            if (hoistingScope._varNames is { } varNames)
             {
-                switch (childNode.Type)
-                {
-                    case NodeType.ArrowFunctionExpression:
-                    case NodeType.FunctionExpression:
-                    case NodeType.CallExpression:
-                    case NodeType.AssignmentExpression:
-                        return true;
-                    case NodeType.Identifier:
-                    case NodeType.Literal:
-                        continue;
-                    default:
-                        if (!childNode.ChildNodes.IsEmpty())
-                        {
-                            if (HasExpression(childNode.ChildNodes))
-                            {
-                                return true;
-                            }
-                        }
+                bodyNames.UnionWith(varNames);
+            }
 
-                        break;
+            if (hoistingScope._lexicalNames is { } lexicalNames)
+            {
+                bodyNames.UnionWith(lexicalNames);
+            }
+
+            if (hoistingScope._annexBFunctionDeclarations is { } blockFunctions)
+            {
+                foreach (var blockFunction in blockFunctions)
+                {
+                    bodyNames.Add(blockFunction.Id!.Name);
+                }
+            }
+
+            foreach (var parameter in function.Params.AsSpan())
+            {
+                if (PatternObserves(parameter, bodyNames))
+                {
+                    return true;
                 }
             }
 
             return false;
+        }
+
+        private static bool PatternObserves(Node pattern, HashSet<Key> bodyNames)
+        {
+            using var nesting = SyntaxNesting.Enter();
+
+            switch (pattern.Type)
+            {
+                case NodeType.Identifier:
+                    // a binding being made, not a reference
+                    return false;
+                case NodeType.RestElement:
+                    return PatternObserves(((RestElement) pattern).Argument, bodyNames);
+                case NodeType.AssignmentPattern:
+                    var assignmentPattern = (AssignmentPattern) pattern;
+                    return PatternObserves(assignmentPattern.Left, bodyNames)
+                        || ExpressionObserves(assignmentPattern.Right, bodyNames);
+                case NodeType.ArrayPattern:
+                    foreach (var element in ((ArrayPattern) pattern).Elements.AsSpan())
+                    {
+                        if (element is not null && PatternObserves(element, bodyNames))
+                        {
+                            return true;
+                        }
+                    }
+
+                    return false;
+                case NodeType.ObjectPattern:
+                    foreach (var property in ((ObjectPattern) pattern).Properties.AsSpan())
+                    {
+                        if (property is AssignmentProperty assignmentProperty)
+                        {
+                            if ((assignmentProperty.Computed && ExpressionObserves(assignmentProperty.Key, bodyNames))
+                                || PatternObserves(assignmentProperty.Value, bodyNames))
+                            {
+                                return true;
+                            }
+                        }
+                        else if (PatternObserves(property, bodyNames))
+                        {
+                            return true;
+                        }
+                    }
+
+                    return false;
+                default:
+                    return true;
+            }
+        }
+
+        private static bool ExpressionObserves(Node node, HashSet<Key> bodyNames)
+        {
+            using var nesting = SyntaxNesting.Enter();
+
+            switch (node.Type)
+            {
+                case NodeType.Identifier:
+                    return bodyNames.Contains(((Identifier) node).Name);
+                case NodeType.FunctionExpression:
+                case NodeType.ArrowFunctionExpression:
+                case NodeType.ClassExpression:
+                case NodeType.CallExpression:
+                case NodeType.AssignmentExpression:
+                    return true;
+                case NodeType.MetaProperty:
+                    // `new.target` and `import.meta` are spelled with identifiers that name no binding
+                    return false;
+                case NodeType.MemberExpression:
+                    var member = (MemberExpression) node;
+                    return ExpressionObserves(member.Object, bodyNames)
+                        || (member.Computed && ExpressionObserves(member.Property, bodyNames));
+                case NodeType.Property:
+                    // a key that is not computed is a name, not a reference
+                    var objectProperty = (Property) node;
+                    return (objectProperty.Computed && ExpressionObserves(objectProperty.Key, bodyNames))
+                        || ExpressionObserves(objectProperty.Value, bodyNames);
+                default:
+                    foreach (var childNode in node.ChildNodes)
+                    {
+                        if (ExpressionObserves(childNode, bodyNames))
+                        {
+                            return true;
+                        }
+                    }
+
+                    return false;
+            }
         }
     }
 
@@ -1905,7 +2028,7 @@ Start:
             // Parameter default/pattern expressions can contain closures (and direct eval) too:
             // `function f(a, get = function () { return a; }) { return get; }` — the escaped closure
             // resolves `a` through the call's environment chain, so the environment must not be reused.
-            // (MayEscapeWithReferences doesn't need this: fixed slots require !HasParameterExpressions,
+            // (MayEscapeWithReferences doesn't need this: fixed slots require IsSimpleParameterList,
             // so its parameters are always plain identifiers.)
             foreach (var parameter in function.Params)
             {
