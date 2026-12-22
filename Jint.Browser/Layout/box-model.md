@@ -47,20 +47,25 @@ fall out of the row rule and every one of them is load-bearing:
   rows and is never hit either: a press passes through a canvas grid drawn over its toolbox to the toolbox.
 
 **An absolutely or fixed positioned box is as wide as CSS 2 §10.3.7 makes it, and covers its own pixel height.**
-Its `width`, else, when its `left` or `right` is `auto`, its shrink-to-fit width: the preferred width of its
-in-flow content without text measurement (an authored width, a flex row's items side by side, the widest
-child, one row for text), bounded by the available width and clamped by `min-width`/`max-width`. A
-CodeMirror gutter is then as wide as its line numbers, not the editor. An `absolute` box with a pixel `height`
-covers it, up to its parent's bottom — Monaco's lines are as tall as the editor, so a press below the last
-line is on them — or less than its row when no box is inside it. It is out of flow, so its rows are its
-content's and nothing else moves: growing its parent would feed back into an editor that sizes its layers
-from its container. Horizontally it is placed in its containing block, the nearest positioned ancestor or
-else the viewport: `left` from that block's left edge, or, with `left: auto`, `right` from its right edge,
-then moved by a transform made of one translation (`translate()`, `translateX()`, `translate3d()`, or a
-`matrix()` that only translates), and its content moves with it. With both insets `auto` it stays where the
-flow puts it. A menu Popper aligns to the end of a toggle at the viewport's edge opens back into the
-viewport, as in a browser. Vertically it keeps its row. A document with a positioned box takes the rectangle
-hit test.
+Its `width`, else, with both `left` and `right` set, what they leave of its containing block, else its
+shrink-to-fit width: the preferred width of its in-flow content without text measurement (an authored width, a
+flex row's items side by side, the widest child, one row for text, each with its padding and border), bounded by
+the containing block's. A `fit-content`, `min-content` or `max-content` width shrinks to fit whatever the insets
+are, as a popover's does. It is clamped by `min-width`/`max-width`, and never less than its own padding and
+border. The containing block is the nearest positioned ancestor's padding box, or the viewport for a `fixed` box
+or without one, so a narrower or padded parent in between has no say, percentages included. A CodeMirror gutter
+is then as wide as its line numbers, not the editor, and an overlay inset from its container's edge leaves what
+is beside it to a press. A canvas or a table with both insets set is stretched too, where a browser gives it its
+natural width. An `absolute` box with a pixel `height` covers it, up to its parent's bottom — Monaco's lines are
+as tall as the editor, so a press below the last line is on them — or less than its row when no box is inside
+it. It is out of flow, so its rows are its content's and nothing else moves: growing its parent would feed back
+into an editor that sizes its layers from its container. Horizontally it is placed in the same block: `left`
+from its left edge, or, with `left: auto`, `right` from its right edge — its border box's edges, since
+`clientLeft` answers zero — then moved by a transform made of one translation (`translate()`, `translateX()`,
+`translate3d()`, or a `matrix()` that only translates), and its content moves with it. With both insets `auto`
+it stays where the flow puts it. A menu Popper aligns to the end of a toggle at the viewport's edge opens back
+into the viewport, as in a browser. Vertically it keeps its row. A document with a positioned box takes the
+rectangle hit test.
 
 **A column flex container with a pixel height shares it with its growing items.** Its own `height` (resolved
 as `getComputedStyle` does, so `calc(100vh - 5rem)` is pixels) is at least that many rows, and the height its
@@ -90,7 +95,7 @@ width: each flex row that is the parent of an inclusive ancestor, whose items sh
 widths — which follow from an item's own style, and from its items when it is a row itself — each grid that is such
 a parent, which places its children by their own styles, and each absolutely positioned inclusive ancestor, which can
 shrink to fit everything inside it. Everything else above the row holds its width from its own style and its parent's
-width, which only an invalidation of its subtree changes. An invalidation drops the row's count, and the counts up to
+or its containing block's width, which only an invalidation of its subtree changes. An invalidation drops the row's count, and the counts up to
 the coupling, only when it reaches a coupling: a change to the container's child list, to the own style of its child on
 the way down, inside that child when the child is a row in a flex row, or anywhere inside an absolutely positioned
 box. Kept rows are indexed by the containers they are coupled through, and an invalidation looks up only the changed
@@ -103,7 +108,7 @@ the matched rules that declare a custom property when its layout values substitu
 inherited ones come from the container or above) and whether it has content, which unchanged leave its size where it
 was; else its size, computed again — and drops the counts coupled through the container only if it moved. A class no rule reads on a
 shell's sidebar costs the sidebar's layout state, which its own layout builds anyway. A dropped count is kept with the width its lines followed from — its parent's content width when it sits in a block or
-a column, which needs none of its own styles, else its own — for the next count to take back while that width has not
+a column, which needs none of its own styles, else its own, an absolutely positioned row's included — for the next count to take back while that width has not
 moved; an invalidation of its subtree or of an ancestor discards it as it would any count. Every other invalidation
 leaves it alone: a class toggled outside a Bootstrap `.row` in a block container, or inside the sidebar of a flex app
 shell around it, moves none of the page's rows. A document without one notes nothing.
