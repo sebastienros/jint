@@ -2421,8 +2421,10 @@ public sealed partial class Engine : IDisposable
         var arguments = canInitializeParametersOnDeclaration ? argumentsList : null;
         env.InitializeParameters(parameterNames, hasDuplicates, arguments);
 
+        // The debugger can name an arguments object that the source does not, so it gets one built too - but only
+        // where the function has one at all, or an arrow would hide the outer function's behind its own.
         JsArguments? ao = null;
-        if (configuration.ArgumentsObjectNeeded || _isDebugMode)
+        if (configuration.ArgumentsObjectNeeded || (_isDebugMode && configuration.ArgumentsObjectReachable))
         {
             if (strict || !simpleParameterList)
             {
@@ -2436,11 +2438,12 @@ public sealed partial class Engine : IDisposable
                 ao = CreateMappedArgumentsObject(function, parameterNames, argumentsList, env);
             }
 
-            if (configuration.ArgumentsMayOutliveCall)
+            if (configuration.ArgumentsMayOutliveCall || _isDebugMode)
             {
                 // An arrow (or what a direct eval leaves behind) can read this binding after the call returns,
                 // which is too late for that read to keep the caller's argument array or the pooled object, so
-                // copy the values now and keep the object out of the pool.
+                // copy the values now and keep the object out of the pool. A debugger can read it that late
+                // whatever the source says: from a closure's scope, or from a resumed generator or async body.
                 ao.Materialize();
             }
 
