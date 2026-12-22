@@ -9,6 +9,9 @@ on:
   # little more CI on the rare cross-branch PR and makes a stack reviewable.
   pull_request:
 
+permissions:
+  contents: read
+
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: 1
@@ -55,17 +58,19 @@ jobs:
     steps:
 
     - name: Checkout source code
-      uses: actions/checkout@v7
+      uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
 
     - name: Setup NET
-      uses: actions/setup-dotnet@v6
+      uses: actions/setup-dotnet@v6.1.0
       with:
         global-json-file: global.json
         # Also install .NET 10 for runtime coverage.
         dotnet-version: 10.0
 
     - name: Cache Test262 generated suite
-      uses: actions/cache@v6
+      uses: actions/cache@v6.1.0
       with:
         path: Jint.Tests.Test262/Generated
         key: test262-generated-${{ hashFiles('Jint.Tests.Test262/Test262Harness.settings.json', 'Jint.Tests.Test262/.config/dotnet-tools.json') }}
@@ -75,7 +80,7 @@ jobs:
         enableCrossOsArchive: true
 
     - name: Cache W3C XML conformance corpus
-      uses: actions/cache@v6
+      uses: actions/cache@v6.1.0
       with:
         path: Jint.Tests.HtmlParser/Xml/Conformance/Cache/xmlts20130923.tar.gz
         key: xml-conformance-${{ hashFiles('Jint.Tests.HtmlParser/Xml/Conformance/corpus.lock.json') }}
@@ -131,10 +136,12 @@ jobs:
     steps:
 
     - name: Checkout source code
-      uses: actions/checkout@v7
+      uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
 
     - name: Setup NET
-      uses: actions/setup-dotnet@v6
+      uses: actions/setup-dotnet@v6.1.0
       with:
         global-json-file: global.json
         # Also install .NET 10 for runtime coverage.
@@ -161,12 +168,14 @@ jobs:
     steps:
 
     - name: Setup NET
-      uses: actions/setup-dotnet@v6
+      uses: actions/setup-dotnet@v6.1.0
       with:
         dotnet-version: 10.0
 
     - name: Checkout source code
-      uses: actions/checkout@v7
+      uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
 
     - name: Publish with the switch off, fully trimmed, linker warnings as errors
       run: dotnet publish Jint.TrimmedExample/Jint.TrimmedExample.csproj --configuration Release --runtime linux-x64 --output "$RUNNER_TEMP/trimmed"
@@ -225,10 +234,12 @@ jobs:
     steps:
 
     - name: Checkout source code
-      uses: actions/checkout@v7
+      uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
 
     - name: Setup NET
-      uses: actions/setup-dotnet@v6
+      uses: actions/setup-dotnet@v6.1.0
       with:
         global-json-file: global.json
         dotnet-version: 10.0
@@ -265,10 +276,12 @@ jobs:
     steps:
 
     - name: Checkout source code
-      uses: actions/checkout@v7
+      uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
 
     - name: Setup NET
-      uses: actions/setup-dotnet@v6
+      uses: actions/setup-dotnet@v6.1.0
       with:
         global-json-file: global.json
         dotnet-version: 10.0

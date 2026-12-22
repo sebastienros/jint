@@ -36,7 +36,7 @@ namespace Jint.Native.Object;
 public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
 {
     private protected bool _initialized;
-    private bool _extensible;
+    private protected bool _extensible;
     private readonly ObjectClass _class;
 
     internal PropertyDictionary? _properties;

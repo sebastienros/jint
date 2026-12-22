@@ -22,14 +22,16 @@ jobs:
         version: [5.0.0-consumer-smoke, 5.0.0]
     steps:
     - name: Checkout source code
-      uses: actions/checkout@v7
+      uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
     - name: Setup NET
-      uses: actions/setup-dotnet@v6
+      uses: actions/setup-dotnet@v6.1.0
       with:
         global-json-file: global.json
         dotnet-version: 10.0
     - name: Setup Python
-      uses: actions/setup-python@v7
+      uses: actions/setup-python@v7.1.0
       with:
         python-version: '3.12'
     - name: Pack a fresh feed
