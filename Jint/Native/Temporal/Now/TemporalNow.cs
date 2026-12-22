@@ -36,11 +36,7 @@ internal sealed partial class TemporalNow : BuiltinShapeObject
     /// https://tc39.es/proposal-temporal/#sec-temporal.now.timezoneid
     /// </summary>
     [JsFunction]
-    private JsString TimeZoneId(JsValue thisObject)
-    {
-        var provider = _engine.Options.Temporal.TimeZoneProvider;
-        return new JsString(provider.GetDefaultTimeZone());
-    }
+    private JsString TimeZoneId(JsValue thisObject) => new(TemporalHelpers.SystemTimeZoneIdentifier(_engine));
 
     /// <summary>
     /// https://tc39.es/proposal-temporal/#sec-temporal.now.instant
@@ -137,7 +133,7 @@ internal sealed partial class TemporalNow : BuiltinShapeObject
     {
         if (timeZoneLike.IsUndefined())
         {
-            return _engine.Options.Temporal.TimeZoneProvider.GetDefaultTimeZone();
+            return TemporalHelpers.SystemTimeZoneIdentifier(_engine);
         }
 
         return TemporalHelpers.ToTemporalTimeZoneIdentifier(_engine, _realm, timeZoneLike);

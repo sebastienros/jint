@@ -10,6 +10,263 @@ internal sealed class SizeMeasurements
     internal readonly Dictionary<Element, bool> Rendered = new(ReferenceEqualityComparer.Instance);
     internal readonly Dictionary<Element, int> Rows = new(ReferenceEqualityComparer.Instance);
 
+    // The wrapping rows whose retained count took a width and that are coupled somewhere above them, each with the width
+    // its lines followed from and its couplings (SizeQuery.WidthCouplings). A row with no coupling is not kept here: no
+    // change outside its subtree can move it. Allocated by the first one: a document without one pays nothing for it.
+    private Dictionary<Element, (double Width, WidthCoupling[] Couplings)>? _widthDependent;
+
+    // Each container a kept row is coupled through, with the rows coupled through it. An invalidation looks up only the
+    // changed element and its ancestors here, so what it costs is the depth of the change, not the number of rows kept:
+    // a class toggled outside every container costs a lookup per ancestor and touches no row.
+    private Dictionary<Element, Coupling>? _couplings;
+
+    // Scratch for dropping the rows coupled through a container, which forgetting them changes.
+    private List<Element>? _dropping;
+
+    /// <summary>
+    /// The counts an invalidation took from coupled rows without touching their own subtree, kept with the width their
+    /// lines followed from and their couplings: a query takes one back when the width has not moved, rather than
+    /// recounting the row's lines. A subtree invalidation discards them as it discards any count, since their items or
+    /// the row itself may have changed. Internal so that a count can test it inline and a page with nothing kept pays
+    /// no call.
+    /// </summary>
+    internal Dictionary<Element, (int Rows, double Width, WidthCoupling[] Couplings)>? WidthChecked;
+
+    /// <summary>
+    /// The flex row items changes reached since the last query, each with its container: the next query checks each
+    /// once (<c>SizeQuery.VerifyPendingCouplings</c>) against what the container's lines were laid out from, and drops
+    /// the counts coupled through the container only when one moved. One list, kept and cleared, so queuing allocates
+    /// nothing once it has grown.
+    /// </summary>
+    internal List<(Element Point, Coupling Coupling, int Index)>? PendingCouplings;
+
+    /// <summary>How a container above a wrapping row can move its width from outside the row's subtree.</summary>
+    internal enum CouplingKind : byte
+    {
+        /// <summary>A flex row, whose items' hypothetical widths share its width: a change to an item's own style, or
+        /// inside an item that is itself a row, whose intrinsic widths count its items.</summary>
+        Items,
+
+        /// <summary>A grid, which places its children by their own styles: a change to a child's own style.</summary>
+        Placement,
+
+        /// <summary>An absolutely positioned box, which can shrink to fit its content: any change inside it.</summary>
+        Content,
+    }
+
+    /// <summary>One place above a wrapping row through which a change outside the row's subtree can move its width.</summary>
+    internal readonly record struct WidthCoupling(Element Point, CouplingKind Kind);
+
+    /// <summary>
+    /// A container kept rows are coupled through: how (it can be a flex row and absolutely positioned at once, for
+    /// different rows), the rows, and for a flex row what its lines were laid out from, as of the last query that
+    /// described it (<c>SizeQuery.Describe</c>). Only a change that reaches it changes any of that: its own style
+    /// invalidates its subtree, which forgets it.
+    /// </summary>
+    internal sealed class Coupling
+    {
+        internal readonly HashSet<Element> Rows = new(ReferenceEqualityComparer.Instance);
+        internal bool FlexRow;
+        internal bool Grid;
+        internal bool Absolute;
+
+        /// <summary>The flex row's items that are rows themselves, whose intrinsic widths count their own items.</summary>
+        internal Element[]? RowItems;
+
+        /// <summary>The flex row's inner width, items and their sizes, which its lines were laid out from.</summary>
+        internal double Available;
+        internal Element[]? Items;
+        internal FlexRow.Item[]? Sizes;
+
+        /// <summary>
+        /// Per item, what its layout state was made of (<c>NativeCssQuery.LayoutSourcesOf</c>) and whether it had content:
+        /// unchanged, its size cannot have moved, so a check need not compute it. Null for an item that is a row itself.
+        /// </summary>
+        internal Styling.NativeCssQuery.LayoutSource[]?[]? Sources;
+        internal bool[]? Contents;
+
+        /// <summary>
+        /// Per item whose layout values substitute a <c>var()</c>, the rules declaring a custom property that matched it
+        /// (<c>NativeCssQuery.CustomSourcesOf</c>): a design token changed by a class on the item moves its size without
+        /// changing its layout state. Null for an item that substitutes none.
+        /// </summary>
+        internal Styling.NativeCssQuery.LayoutSource[]?[]? CustomSources;
+    }
+
+    /// <summary>The coupling kept for container <paramref name="point"/>, created when there is none yet.</summary>
+    internal Coupling CouplingAt(Element point)
+    {
+        var couplings = _couplings ??= new(ReferenceEqualityComparer.Instance);
+        if (!couplings.TryGetValue(point, out var coupling))
+        {
+            coupling = new Coupling();
+            couplings.Add(point, coupling);
+        }
+
+        return coupling;
+    }
+
+    /// <summary>
+    /// Notes that <paramref name="element"/>'s row count depends on <paramref name="width"/>, the width its lines
+    /// followed from, which a change outside its subtree can move only through <paramref name="couplings"/>: an
+    /// invalidation that reaches one drops it and the counts up to the container, which include it, and keeps it for
+    /// <see cref="TryTakeWidthChecked"/>. Any other invalidation leaves it as it is.
+    /// </summary>
+    internal void NoteWidthDependent(Element element, double width, WidthCoupling[] couplings)
+    {
+        Forget(element);
+        if (couplings.Length == 0)
+        {
+            return;
+        }
+
+        (_widthDependent ??= new(ReferenceEqualityComparer.Instance))[element] = (width, couplings);
+        foreach (var coupling in couplings)
+        {
+            CouplingAt(coupling.Point).Rows.Add(element);
+        }
+    }
+
+    // Stops keeping element as a coupled row, and each container it was coupled through that keeps no other.
+    private void Forget(Element element)
+    {
+        if (_widthDependent is null || !_widthDependent.Remove(element, out var entry))
+        {
+            return;
+        }
+
+        foreach (var coupling in entry.Couplings)
+        {
+            if (_couplings!.TryGetValue(coupling.Point, out var kept) && kept.Rows.Remove(element) && kept.Rows.Count == 0)
+            {
+                _couplings.Remove(coupling.Point);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Takes back the count an invalidation dropped from wrapping row <paramref name="element"/> without touching its
+    /// subtree, with the width it was taken at and its couplings; the caller keeps it only if that width has not moved.
+    /// </summary>
+    internal bool TryTakeWidthChecked(Element element, out int rows, out double width, out WidthCoupling[] couplings)
+    {
+        if (WidthChecked is not null && WidthChecked.Remove(element, out var known))
+        {
+            (rows, width, couplings) = known;
+            return true;
+        }
+
+        (rows, width, couplings) = (0, 0, []);
+        return false;
+    }
+
+    /// <summary>
+    /// Drops the counts of the rows coupled through flex row <paramref name="point"/>, whose item a pending check found
+    /// moved, and every count between each of them and the container, keeping each for <see cref="TryTakeWidthChecked"/>.
+    /// The container and what is above it were dropped by the change itself.
+    /// </summary>
+    internal void DropCoupledTo(Element point, Action checkpoint, CancellationToken token)
+    {
+        if (_couplings is not null && _couplings.TryGetValue(point, out var coupling))
+        {
+            var work = 0;
+            Drop(point, coupling, checkpoint, token, ref work);
+        }
+    }
+
+    private void Drop(Element point, Coupling coupling, Action checkpoint, CancellationToken token, ref int work)
+    {
+        var rows = _dropping ??= [];
+        rows.AddRange(coupling.Rows);
+
+        // Keep every count before dropping any: a wrapping row inside another is the outer one's descendant.
+        foreach (var row in rows)
+        {
+            if ((++work & 255) == 0) { token.ThrowIfCancellationRequested(); checkpoint(); }
+            if (Rows.TryGetValue(row, out var count) && _widthDependent!.TryGetValue(row, out var entry))
+            {
+                (WidthChecked ??= new(ReferenceEqualityComparer.Instance))[row] = (count, entry.Width, entry.Couplings);
+            }
+        }
+
+        foreach (var row in rows)
+        {
+            Forget(row);
+            for (Element? ancestor = row; ancestor is not null; ancestor = ancestor.ParentNode as Element)
+            {
+                if ((++work & 255) == 0) { token.ThrowIfCancellationRequested(); checkpoint(); }
+                Rows.Remove(ancestor);
+                if (ReferenceEquals(ancestor, point)) break;
+            }
+        }
+
+        rows.Clear();
+    }
+
+    // Drops the counts of the rows whose width a change at changed can have moved without invalidating their own
+    // subtree. Only changed and its ancestors can be containers it reaches; at each, the child on the way down decides
+    // for every row coupled through it at once.
+    private void InvalidateWidthDependent(Element changed, Action checkpoint, CancellationToken token, ref int work)
+    {
+        if (_couplings is not { Count: > 0 } couplings)
+        {
+            return;
+        }
+
+        Element? item = null;
+        for (Element? point = changed; point is not null; item = point, point = point.ParentNode as Element)
+        {
+            if ((++work & 255) == 0) { token.ThrowIfCancellationRequested(); checkpoint(); }
+            if (couplings.TryGetValue(point, out var coupling) && Reaches(point, coupling, item, changed))
+            {
+                Drop(point, coupling, checkpoint, token, ref work);
+            }
+        }
+    }
+
+    // Whether a change at changed, whose way down from point passes through item (null when changed is point: its child
+    // list), can move the widths of the rows coupled through point. A change to a flex row's item whose old size is known
+    // is queued for the next query to check instead.
+    private bool Reaches(Element point, Coupling coupling, Element? item, Element changed)
+    {
+        if (coupling.Absolute || item is null)
+        {
+            return true;
+        }
+
+        var own = ReferenceEquals(item, changed);
+        if (coupling.Grid && own)
+        {
+            return true;
+        }
+
+        if (coupling.FlexRow && (own || coupling.RowItems is { } rows && Array.IndexOf(rows, item) >= 0))
+        {
+            return !Defer(point, coupling, item);
+        }
+
+        return false;
+    }
+
+    // Queues item of flex row point for the next query to check, once however many changes reach it; false when what
+    // the container's lines were laid out from does not include it.
+    private bool Defer(Element point, Coupling coupling, Element item)
+    {
+        if (coupling.Items is not { } items || Array.IndexOf(items, item) is not (>= 0 and var index))
+        {
+            return false;
+        }
+
+        var pending = PendingCouplings ??= [];
+        foreach (var queued in pending)
+        {
+            if (ReferenceEquals(queued.Point, point) && queued.Index == index) return true;
+        }
+
+        pending.Add((point, coupling, index));
+        return true;
+    }
+
     internal void InvalidateChildren(Element parent, Action checkpoint, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -18,10 +275,12 @@ internal sealed class SizeMeasurements
         // existing siblings' rendering. Flex sizes and positions are never retained.
         Children.Remove(parent);
         var work = 0;
+        InvalidateWidthDependent(parent, checkpoint, token, ref work);
         for (Element? ancestor = parent; ancestor is not null; ancestor = ancestor.ParentNode as Element)
         {
             if ((++work & 255) == 0) { token.ThrowIfCancellationRequested(); checkpoint(); }
             Rows.Remove(ancestor);
+            WidthChecked?.Remove(ancestor);
         }
         token.ThrowIfCancellationRequested();
     }
@@ -34,6 +293,7 @@ internal sealed class SizeMeasurements
         var visited = new HashSet<Element>(ReferenceEqualityComparer.Instance);
         pending.Push(root);
         var work = 0;
+        InvalidateWidthDependent(root, checkpoint, token, ref work);
         while (pending.TryPop(out var element))
         {
             if ((++work & 255) == 0) { token.ThrowIfCancellationRequested(); checkpoint(); }
@@ -49,11 +309,23 @@ internal sealed class SizeMeasurements
             }
             Rendered.Remove(element);
             Rows.Remove(element);
+            WidthChecked?.Remove(element);
+            Forget(element);
+            _couplings?.Remove(element);
+            if (PendingCouplings is { Count: > 0 } checks)
+            {
+                // A container whose own subtree changed has its rows' counts evicted already: nothing to check.
+                for (var i = checks.Count - 1; i >= 0; i--)
+                {
+                    if (ReferenceEquals(checks[i].Point, element)) checks.RemoveAt(i);
+                }
+            }
         }
         for (var ancestor = root.ParentNode as Element; ancestor is not null; ancestor = ancestor.ParentNode as Element)
         {
             if ((++work & 255) == 0) { token.ThrowIfCancellationRequested(); checkpoint(); }
             Rows.Remove(ancestor);
+            WidthChecked?.Remove(ancestor);
         }
         token.ThrowIfCancellationRequested();
     }

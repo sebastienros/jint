@@ -31,7 +31,10 @@ internal sealed class FetchNetworkContext
     /// <summary>https://html.spec.whatwg.org/multipage/webappapis.html#api-base-url, or null for none.</summary>
     internal UrlRecord? BaseUrl { get; private init; }
 
-    /// <summary>The environment's referrer — what a request whose referrer is "client" resolves to.</summary>
+    /// <summary>
+    /// The configured environment referrer — what a request whose referrer is "client" resolves to unless the
+    /// host's <c>WebApiEngineState.EnvironmentSettings</c> answers for its realm.
+    /// </summary>
     internal UrlRecord? Referrer { get; private init; }
 
     /// <summary>The URL <c>Options.WebApi.Fetch.Origin</c> named, kept for its origin alone.</summary>

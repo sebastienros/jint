@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Jint.HtmlParser;
+using Jint.Native.Object;
 
 namespace Jint.Browser.Dom.Collections;
 
@@ -14,11 +15,17 @@ internal abstract class DomNodeList
 }
 
 /// <summary>DOM §4.2.10's live child-node collection, associated with its actual node identity.</summary>
-internal sealed class DomChildNodeList : DomNodeList
+/// <remarks>
+/// A node's list lives in that node's <see cref="DomNodeViews"/> and its cursor in the node's native rare data,
+/// so neither is a table entry. Only an <see cref="Attr"/>, which is not a native node and has no rare data to
+/// hang it on, keeps the table; its list is empty and read once in a blue moon.
+/// </remarks>
+internal sealed class DomChildNodeList : DomNodeList, IDomWrapperSlot
 {
     private static readonly ConditionalWeakTable<object, DomChildNodeList> Lists = new();
     private readonly Node? _parent;
     private readonly ChildNodeCursor? _cursor;
+    private ObjectInstance? _wrapper;
 
     private DomChildNodeList(object owner)
     {
@@ -26,7 +33,12 @@ internal sealed class DomChildNodeList : DomNodeList
         if (_parent is not null) _cursor = ChildNodeCursor.Of(_parent);
     }
 
-    internal static DomChildNodeList Of(object owner) => Lists.GetValue(owner, static value => new DomChildNodeList(value));
+    ObjectInstance? IDomWrapperSlot.Wrapper { get => _wrapper; set => _wrapper = value; }
+
+    internal static DomChildNodeList Of(object owner)
+        => owner is Node node
+            ? DomNodeViews.Of(node).ChildNodes ??= new DomChildNodeList(node)
+            : Lists.GetValue(owner, static value => new DomChildNodeList(value));
 
     internal override int Length => _parent?.ChildCount ?? 0;
 

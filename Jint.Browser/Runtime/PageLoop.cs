@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Threading.Channels;
 using Jint.Runtime;
 
@@ -52,11 +53,14 @@ internal sealed class PageLoop : IDisposable
     private CancellationTokenSource _documentClosing = new();
     private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly ManualResetEventSlim _noEngineWake = new(false);
     private readonly Func<Engine> _engineFactory;
+    private readonly Action<Engine>? _onInitialEngine;
+    private readonly bool _lazyInitialEngine;
     private readonly Action<Exception> _onPumpError;
     private readonly Action<Engine>? _onTurnEnd;
     private readonly TimeSpan _idle;
-    private readonly Thread _thread;
+    private volatile Thread? _thread;
 
     private volatile Engine? _engine;
     private volatile Engine.TaskOperations? _tasks;
@@ -80,20 +84,29 @@ internal sealed class PageLoop : IDisposable
     /// that request; anything it throws goes to <paramref name="onPumpError"/> like everything else the loop
     /// runs, because a page survives what watches it as well as what it runs.
     /// </param>
+    /// <param name="lazyInitialEngine">Whether to defer building the initial engine until a request requires one.</param>
+    /// <param name="onInitialEngine">Initialization run once right after the lazy initial engine is created.</param>
     internal PageLoop(
         string name,
         TimeSpan idle,
         Func<Engine> engineFactory,
         Action<Exception> onPumpError,
-        Action<Engine>? onTurnEnd = null)
+        Action<Engine>? onTurnEnd = null,
+        bool lazyInitialEngine = false,
+        Action<Engine>? onInitialEngine = null)
     {
+        _ = name;
         _idle = idle;
         _engineFactory = engineFactory;
         _onPumpError = onPumpError;
         _onTurnEnd = onTurnEnd;
-        _thread = new Thread(Run, maxStackSize: StackSize) { IsBackground = true, Name = name };
+        _lazyInitialEngine = lazyInitialEngine;
+        _onInitialEngine = onInitialEngine;
         _closingToken = _closing.Token;
     }
+
+    /// <summary>Whether an engine has been materialized on this loop yet.</summary>
+    internal bool HasEngine => _engine is not null;
 
     /// <summary>The page's cancellation token, cancelled when the page closes.</summary>
     /// <remarks>
@@ -112,7 +125,7 @@ internal sealed class PageLoop : IDisposable
     internal CancellationToken DocumentClosing => _documentClosing.Token;
 
     /// <summary>The thread this loop runs on, which is the only thread allowed to touch the engine.</summary>
-    internal Thread Thread => _thread;
+    internal Thread Thread => _thread!;
 
     /// <summary>How many turns this loop has taken since it started.</summary>
     /// <remarks>
@@ -156,11 +169,11 @@ internal sealed class PageLoop : IDisposable
     /// </remarks>
     internal Engine? CurrentEngine => _engine;
 
-    /// <summary>Starts the thread and completes once the engine exists, or faults if building it threw.</summary>
+    /// <summary>Starts the thread and completes once the engine exists (or immediately when lazy), or faults if building it threw.</summary>
     internal Task StartAsync()
     {
-        _thread.Start();
-        return _started.Task;
+        _thread = PageLoopThreadPool.Acquire(Run);
+        return _lazyInitialEngine ? Task.CompletedTask : _started.Task;
     }
 
     /// <summary>Runs <paramref name="work"/> on the loop thread and completes when it returns.</summary>
@@ -204,15 +217,34 @@ internal sealed class PageLoop : IDisposable
             }
         });
 
-        try
-        {
-            _tasks?.Post(EventLoop.WakeJob);
-        }
-        catch (ObjectDisposedException)
-        {
-        }
+        WakeLoop();
 
         return completion.Task;
+    }
+
+    private void WakeLoop()
+    {
+        var tasks = _tasks;
+        if (tasks is not null)
+        {
+            try
+            {
+                tasks.Post(EventLoop.WakeJob);
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+        else
+        {
+            try
+            {
+                _noEngineWake.Set();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
     }
 
     /// <summary>Runs the reads <see cref="PostReentrantAsync{T}"/> queued; on the loop thread only.</summary>
@@ -265,31 +297,56 @@ internal sealed class PageLoop : IDisposable
             }
         }
 
-        if (_closed || !_mailbox.Writer.TryWrite(new LoopRequest(Request, bracketed)))
+        if (_closed || !_mailbox.Writer.TryWrite(new LoopRequest(Request, bracketed, NeedsEngine: true)))
         {
             return Task.FromException<T>(Disposed());
         }
 
-        // The engine's own cross-thread entry, used here for nothing but its documented side effect: it ends
-        // a park. Without it a request would wait out the idle interval before the loop looked at the
-        // mailbox again, and a page that had nothing else to do would answer every call late.
-        //
-        // EventLoop.WakeJob rather than an empty lambda of this file's own, because a checkpoint identifies a
-        // wake by reference: this job sits on the queue for as long as the request takes, and any other
-        // Action there would cost a listener returning to an empty stack the microtask checkpoint it is owed.
-        try
+        WakeLoop();
+        return completion.Task;
+    }
+
+    /// <summary>
+    /// Posts work that accepts a null engine when the loop has not materialized its lazy initial engine yet
+    /// (for example, the first navigation replacing about:blank directly).
+    /// </summary>
+    internal Task<T> PostWithoutEngineAsync<T>(Func<Engine?, T> work, bool bracketed = true)
+    {
+        var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        void Request(Engine? engine)
         {
-            _tasks?.Post(EventLoop.WakeJob);
-        }
-        catch (ObjectDisposedException)
-        {
-            // The loop disposed its engine between the mailbox write above and this line — it is stopping, or
-            // a navigation is swapping the engine under us — and Engine.Tasks.Post refuses a disposed engine.
-            // This call is only ever a wake: the request is already in the mailbox, where the loop's teardown
-            // fails it or the next turn reads it. PostAsync's failure channel is the Task it returns, so this
-            // must never leave synchronously.
+            if (_closed)
+            {
+                completion.TrySetException(Disposed());
+                return;
+            }
+
+            try
+            {
+                if (engine is not null && PageRuntime.Find(engine) is { Parser: { HasPendingNativeRecovery: true } parser } runtime)
+                {
+                    if (bracketed) parser.RecoverNativeMutationNotifications();
+                    else
+                    {
+                        using var recovery = runtime.Budget.BeginTurn();
+                        parser.RecoverNativeMutationNotifications();
+                    }
+                }
+                completion.TrySetResult(work(engine));
+            }
+            catch (Exception exception)
+            {
+                completion.TrySetException(exception);
+            }
         }
 
+        if (_closed || !_mailbox.Writer.TryWrite(new LoopRequest(Request, bracketed, NeedsEngine: false)))
+        {
+            return Task.FromException<T>(Disposed());
+        }
+
+        WakeLoop();
         return completion.Task;
     }
 
@@ -333,6 +390,7 @@ internal sealed class PageLoop : IDisposable
     /// <summary>Releases the cancellation source, after <see cref="CloseAsync"/> has completed.</summary>
     public void Dispose()
     {
+        _noEngineWake.Dispose();
         _documentClosing.Dispose();
         _closing.Dispose();
     }
@@ -395,17 +453,30 @@ internal sealed class PageLoop : IDisposable
         return replacement;
     }
 
+    private Engine EnsureEngine()
+    {
+        if (_engine is { } existing)
+        {
+            return existing;
+        }
+
+        var engine = _engineFactory();
+        _tasks = engine.Tasks;
+        _budget = PageRuntime.Find(engine)?.Budget;
+        _engine = engine;
+        _onInitialEngine?.Invoke(engine);
+        return engine;
+    }
+
     private void Run()
     {
         try
         {
-            var engine = _engineFactory();
+            if (!_lazyInitialEngine)
+            {
+                EnsureEngine();
+            }
 
-            // Cached before the engine is visible to any other thread, because Engine.Tasks materializes on
-            // first read and that read is not thread-safe. Everything after this point uses the one instance.
-            _tasks = engine.Tasks;
-            _budget = PageRuntime.Find(engine)?.Budget;
-            _engine = engine;
             _started.TrySetResult();
         }
         catch (Exception exception)
@@ -459,10 +530,11 @@ internal sealed class PageLoop : IDisposable
             // A read the loop itself serves is a turn of its own, with the fresh budget a mailbox request gets.
             while (!_closing.IsCancellationRequested && _reentrant.TryDequeue(out var read))
             {
+                var engine = EnsureEngine();
                 BeginLoopTurn(bracketed: true);
                 try
                 {
-                    read(_engine);
+                    read(engine);
                 }
                 finally
                 {
@@ -472,6 +544,25 @@ internal sealed class PageLoop : IDisposable
 
             while (!_closing.IsCancellationRequested && reader.TryRead(out var request))
             {
+                Engine? engine;
+                if (request.NeedsEngine)
+                {
+                    try
+                    {
+                        engine = EnsureEngine();
+                    }
+                    catch (Exception exception)
+                    {
+                        _onPumpError(exception);
+                        request.Work(null);
+                        continue;
+                    }
+                }
+                else
+                {
+                    engine = _engine;
+                }
+
                 // The bracket is outside the request rather than inside it, and that is what makes a budget
                 // failure the caller's: PostAsync's own try/catch is inside this one, so a TimeoutException
                 // from the turn's deadline faults that request's Task and nothing reaches the pump.
@@ -479,7 +570,7 @@ internal sealed class PageLoop : IDisposable
 
                 try
                 {
-                    request.Work(_engine);
+                    request.Work(engine);
                 }
                 finally
                 {
@@ -487,11 +578,30 @@ internal sealed class PageLoop : IDisposable
                 }
             }
 
-            var tasks = _tasks!;
-
             if (_closing.IsCancellationRequested)
             {
                 return;
+            }
+
+            var tasks = _tasks;
+            if (tasks is null)
+            {
+                if (!reader.TryPeek(out _) && _reentrant.IsEmpty)
+                {
+                    _noEngineWake.Reset();
+                    if (!_closing.IsCancellationRequested && !reader.TryPeek(out _) && _reentrant.IsEmpty)
+                    {
+                        try
+                        {
+                            _noEngineWake.Wait(_idle, _closingToken);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            return;
+                        }
+                    }
+                }
+                continue;
             }
 
             // An empty drain cannot resize anything. Leave work that arrives after this check queued for
@@ -656,7 +766,147 @@ internal sealed class PageLoop : IDisposable
         }
     }
 
-    /// <summary>One item of the mailbox: what to run, and whether the loop brackets it as a turn.</summary>
+    /// <summary>One item of the mailbox: what to run, whether the loop brackets it as a turn, and whether it requires an initialized engine.</summary>
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
-    private readonly record struct LoopRequest(Action<Engine?> Work, bool Bracketed);
+    private readonly record struct LoopRequest(Action<Engine?> Work, bool Bracketed, bool NeedsEngine);
+
+    /// <summary>
+    /// Reuses 8 MiB stack OS threads across short-lived pages so opening and closing pages avoids repeated
+    /// kernel thread creation and stack allocation while preserving one dedicated thread per active page.
+    /// </summary>
+    private static class PageLoopThreadPool
+    {
+        private const int MaxIdleWorkers = 16;
+        private const int IdleTimeoutMs = 30_000;
+        private static readonly System.Collections.Concurrent.ConcurrentStack<PooledWorker> Idle = new();
+        private static int _idleCount;
+
+        internal static Thread Acquire(Action work)
+        {
+            while (Idle.TryPop(out var worker))
+            {
+                Interlocked.Decrement(ref _idleCount);
+                if (worker.TryAssign(work))
+                {
+                    return worker.Thread;
+                }
+            }
+
+            var created = new PooledWorker(work);
+            using (ExecutionContext.SuppressFlow())
+            {
+                created.Thread.Start();
+            }
+            return created.Thread;
+        }
+
+        private sealed class PooledWorker : IDisposable
+        {
+            private const int StateBusy = 0;
+            private const int StateIdle = 1;
+            private const int StateExiting = 2;
+
+            private readonly ManualResetEventSlim _wake = new(false);
+            private Action? _work;
+            private int _state = StateBusy;
+
+            internal Thread Thread { get; }
+
+            internal PooledWorker(Action initialWork)
+            {
+                _work = initialWork;
+                Thread = new Thread(RunLoop, maxStackSize: StackSize)
+                {
+                    IsBackground = true,
+                    Name = "Jint.Browser page loop",
+                };
+            }
+
+            public void Dispose() => _wake.Dispose();
+
+            internal bool TryAssign(Action work)
+            {
+                if (Interlocked.CompareExchange(ref _state, StateBusy, StateIdle) != StateIdle)
+                {
+                    return false;
+                }
+
+                Volatile.Write(ref _work, work);
+                _wake.Set();
+                return true;
+            }
+
+            private void RunLoop()
+            {
+                // Started under ExecutionContext.SuppressFlow(), so the initial context carries no
+                // caller AsyncLocal values. Running each page inside this clean snapshot (and resetting
+                // cultures explicitly in finally) ensures no page can leak ExecutionContext or culture
+                // state into the next page that reuses this worker.
+                var cleanContext = ExecutionContext.Capture();
+                var initialCulture = Thread.CurrentThread.CurrentCulture;
+                var initialUICulture = Thread.CurrentThread.CurrentUICulture;
+                try
+                {
+                    while (true)
+                    {
+                        var work = Volatile.Read(ref _work);
+                        Volatile.Write(ref _work, null);
+                        if (work is not null)
+                        {
+                            try
+                            {
+                                if (cleanContext is not null)
+                                {
+                                    ExecutionContext.Run(cleanContext, static state => ((Action) state!).Invoke(), work);
+                                }
+                                else
+                                {
+                                    work();
+                                }
+                            }
+                            finally
+                            {
+                                var targetCulture = CultureInfo.DefaultThreadCurrentCulture ?? initialCulture;
+                                if (!ReferenceEquals(Thread.CurrentThread.CurrentCulture, targetCulture))
+                                {
+                                    Thread.CurrentThread.CurrentCulture = targetCulture;
+                                }
+
+                                var targetUICulture = CultureInfo.DefaultThreadCurrentUICulture ?? initialUICulture;
+                                if (!ReferenceEquals(Thread.CurrentThread.CurrentUICulture, targetUICulture))
+                                {
+                                    Thread.CurrentThread.CurrentUICulture = targetUICulture;
+                                }
+                            }
+                        }
+
+                        if (Interlocked.Increment(ref _idleCount) > MaxIdleWorkers)
+                        {
+                            Interlocked.Decrement(ref _idleCount);
+                            return;
+                        }
+
+                        _wake.Reset();
+                        Volatile.Write(ref _state, StateIdle);
+                        Idle.Push(this);
+
+                        if (!_wake.Wait(IdleTimeoutMs))
+                        {
+                            if (Interlocked.CompareExchange(ref _state, StateExiting, StateIdle) == StateIdle)
+                            {
+                                return;
+                            }
+
+                            // Another thread won the CAS and is about to write _work and set _wake.
+                            _wake.Wait();
+                        }
+                    }
+                }
+                finally
+                {
+                    _wake.Dispose();
+                }
+            }
+        }
+    }
 }

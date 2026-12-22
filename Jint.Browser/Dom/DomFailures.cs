@@ -53,6 +53,7 @@ internal static class DomFailures
             var parser = Runtime.PageRuntime.FindBrowsingContext(realm.Engine, document)?.Parser
                 ?? Runtime.PageRuntime.Find(realm.Engine)?.Parser;
             parser?.CompleteNativeMutation(node);
+            BrowserPopovers.AfterMutation(realm, document);
         }
         CustomElements.CustomElementRegistry.Of(realm.Engine)?.Drain();
         Files.FileTransferRealm.IfCreated(realm.Engine)?.FlushChanges();
@@ -63,6 +64,7 @@ internal static class DomFailures
         Runtime.PageRuntime.Find(realm.Engine)?.Parser?.RecoverNativeMutationNotifications();
         if (node is not null)
         {
+            // A no-op until the registry has a definition: nothing it could watch for exists before then.
             CustomElements.CustomElementRegistry.Of(realm.Engine)?.EnsureWatchingNode(node);
             if ((node as Document ?? node.OwnerDocument) is { } document)
                 Runtime.PageRuntime.FindBrowsingContext(realm.Engine, document)?.Parser?.EnsureWatchingNode(node);

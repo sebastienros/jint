@@ -46,7 +46,7 @@ internal enum FetchReferrerSource
     /// <summary>The empty string: the request carries no referrer at all.</summary>
     NoReferrer,
 
-    /// <summary>"client": whatever the environment's referrer is, i.e. <c>Options.WebApi.Fetch.Referrer</c>.</summary>
+    /// <summary>"client": whatever the environment's referrer is — <c>WebApiEngineState.ClientReferrer</c>.</summary>
     Client,
 
     /// <summary>An explicit URL the <c>referrer</c> init member named.</summary>

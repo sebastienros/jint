@@ -7825,6 +7825,14 @@
           "Origin": "IHtmlElement.IsHidden"
         },
         {
+          "DomName": "hidePopover",
+          "Kind": 0,
+          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLElement.hidePopover\");\nglobal::Jint.Browser.Dom.BrowserPopovers.HidePopover(self.Realm, self.Target); return global::Jint.Native.JsValue.Undefined;",
+          "SetterBody": null,
+          "Length": 0,
+          "Origin": "HTML §6.12 hidePopover()"
+        },
+        {
           "DomName": "inputMode",
           "Kind": 1,
           "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLElement.inputMode\");\nreturn global::Jint.Browser.Dom.DomReflected.HTMLElementInputMode.Get(self.Realm, self.Target);",
@@ -7897,6 +7905,22 @@
           "Origin": "overrides.json"
         },
         {
+          "DomName": "popover",
+          "Kind": 1,
+          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLElement.popover\");\nreturn global::Jint.Browser.Dom.DomReflected.HTMLElementPopover.Get(self.Realm, self.Target);",
+          "SetterBody": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLElement.popover\");\nreturn global::Jint.Browser.Dom.DomReflected.HTMLElementPopover.Set(self.Realm, self.Target, args);",
+          "Length": 0,
+          "Origin": "HTML §6.12 popover (reflected, limited to only known values)"
+        },
+        {
+          "DomName": "showPopover",
+          "Kind": 0,
+          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLElement.showPopover\");\nglobal::Jint.Browser.Dom.BrowserPopovers.ShowPopover(self.Realm, self.Target, args); return global::Jint.Native.JsValue.Undefined;",
+          "SetterBody": null,
+          "Length": 0,
+          "Origin": "HTML §6.12 showPopover(options)"
+        },
+        {
           "DomName": "spellcheck",
           "Kind": 1,
           "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLElement.spellcheck\");\nreturn global::Jint.Browser.Dom.DomConvert.Bool(global::Jint.Browser.Dom.BrowserHtmlSemantics.GetSpellcheck(self.Realm, self.Target));",
@@ -7919,6 +7943,14 @@
           "SetterBody": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLElement.title\");\nreturn global::Jint.Browser.Dom.DomReflected.HTMLElementTitle.Set(self.Realm, self.Target, args);",
           "Length": 0,
           "Origin": "native HTML reflected attribute"
+        },
+        {
+          "DomName": "togglePopover",
+          "Kind": 0,
+          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLElement.togglePopover\");\nreturn global::Jint.Browser.Dom.BrowserPopovers.TogglePopover(self.Realm, self.Target, args);",
+          "SetterBody": null,
+          "Length": 0,
+          "Origin": "HTML §6.12 togglePopover(options)"
         },
         {
           "DomName": "translate",
@@ -8972,6 +9004,22 @@
           "SetterBody": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLButtonElement.name\");\nreturn global::Jint.Browser.Dom.DomReflected.HTMLButtonElementName.Set(self.Realm, self.Target, args);",
           "Length": 0,
           "Origin": "native HTML reflected attribute"
+        },
+        {
+          "DomName": "popoverTargetAction",
+          "Kind": 1,
+          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLButtonElement.popoverTargetAction\");\nreturn global::Jint.Browser.Dom.DomReflected.HTMLButtonElementPopoverTargetAction.Get(self.Realm, self.Target);",
+          "SetterBody": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLButtonElement.popoverTargetAction\");\nreturn global::Jint.Browser.Dom.DomReflected.HTMLButtonElementPopoverTargetAction.Set(self.Realm, self.Target, args);",
+          "Length": 0,
+          "Origin": "HTML §6.12.1 PopoverTargetAttributes (reflected, limited to only known values)"
+        },
+        {
+          "DomName": "popoverTargetElement",
+          "Kind": 1,
+          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLButtonElement.popoverTargetElement\");\nreturn global::Jint.Browser.Dom.BrowserPopovers.GetTargetElement(self.Realm, self.Target);",
+          "SetterBody": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLButtonElement.popoverTargetElement\");\nreturn global::Jint.Browser.Dom.BrowserPopovers.SetTargetElement(self.Realm, self.Target, args, \"HTMLButtonElement.popoverTargetElement\");",
+          "Length": 0,
+          "Origin": "HTML §6.12.1 PopoverTargetAttributes (element reflection)"
         },
         {
           "DomName": "setCustomValidity",
@@ -10510,6 +10558,22 @@
           "SetterBody": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLInputElement.placeholder\");\nreturn global::Jint.Browser.Dom.DomReflected.HTMLInputElementPlaceholder.Set(self.Realm, self.Target, args);",
           "Length": 0,
           "Origin": "native HTML reflected attribute"
+        },
+        {
+          "DomName": "popoverTargetAction",
+          "Kind": 1,
+          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLInputElement.popoverTargetAction\");\nreturn global::Jint.Browser.Dom.DomReflected.HTMLInputElementPopoverTargetAction.Get(self.Realm, self.Target);",
+          "SetterBody": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLInputElement.popoverTargetAction\");\nreturn global::Jint.Browser.Dom.DomReflected.HTMLInputElementPopoverTargetAction.Set(self.Realm, self.Target, args);",
+          "Length": 0,
+          "Origin": "HTML §6.12.1 PopoverTargetAttributes (reflected, limited to only known values)"
+        },
+        {
+          "DomName": "popoverTargetElement",
+          "Kind": 1,
+          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLInputElement.popoverTargetElement\");\nreturn global::Jint.Browser.Dom.BrowserPopovers.GetTargetElement(self.Realm, self.Target);",
+          "SetterBody": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLInputElement.popoverTargetElement\");\nreturn global::Jint.Browser.Dom.BrowserPopovers.SetTargetElement(self.Realm, self.Target, args, \"HTMLInputElement.popoverTargetElement\");",
+          "Length": 0,
+          "Origin": "HTML §6.12.1 PopoverTargetAttributes (element reflection)"
         },
         {
           "DomName": "readOnly",
@@ -20543,6 +20607,33 @@
       "Attribute": "accesskey",
       "Type": "string",
       "Factory": "ReflectedAttribute.Text(\"HTMLElement.accessKey\", \"accesskey\")",
+      "Replaced": true,
+      "SetterOnly": false
+    },
+    {
+      "Field": "HTMLElementPopover",
+      "Qualified": "HTMLElement.popover",
+      "Attribute": "popover",
+      "Type": "enum",
+      "Factory": "ReflectedAttribute.Enumerated(\"HTMLElement.popover\", \"popover\", [\"auto\", \"manual\", \"hint\"], missing: null, invalid: \"manual\", empty: \"auto\")",
+      "Replaced": true,
+      "SetterOnly": false
+    },
+    {
+      "Field": "HTMLButtonElementPopoverTargetAction",
+      "Qualified": "HTMLButtonElement.popoverTargetAction",
+      "Attribute": "popovertargetaction",
+      "Type": "enum",
+      "Factory": "ReflectedAttribute.Enumerated(\"HTMLButtonElement.popoverTargetAction\", \"popovertargetaction\", [\"toggle\", \"show\", \"hide\"], missing: \"toggle\", invalid: \"toggle\")",
+      "Replaced": true,
+      "SetterOnly": false
+    },
+    {
+      "Field": "HTMLInputElementPopoverTargetAction",
+      "Qualified": "HTMLInputElement.popoverTargetAction",
+      "Attribute": "popovertargetaction",
+      "Type": "enum",
+      "Factory": "ReflectedAttribute.Enumerated(\"HTMLInputElement.popoverTargetAction\", \"popovertargetaction\", [\"toggle\", \"show\", \"hide\"], missing: \"toggle\", invalid: \"toggle\")",
       "Replaced": true,
       "SetterOnly": false
     },
