@@ -443,7 +443,7 @@ internal sealed partial class PlainDateConstructor : Constructor
         }
 
         // Strip annotations and extract calendar if present
-        var error = TemporalHelpers.StripAnnotations(_engine, input, out var coreString, out var calendar);
+        var error = TemporalHelpers.StripAnnotations(_engine, input, out var coreString, out _, out var calendar);
         if (error is not null)
         {
             // Annotation parsing error - return null to let caller throw the error

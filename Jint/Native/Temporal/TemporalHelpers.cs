@@ -522,21 +522,22 @@ internal static class TemporalHelpers
     }
 
     /// <summary>
-    /// Strips annotations (calendar, timezone, etc.) from an ISO string and returns the core string and calendar.
-    /// Handles: [u-ca=calendar], [timezone], [!u-ca=calendar], etc.
+    /// Splits an ISO string into what stands before its annotations, the content of its time zone annotation and the
+    /// calendar it names in canonical form. Handles: [timezone], [u-ca=calendar], [!u-ca=calendar], etc.
     /// Returns error message if annotations are invalid, null if valid.
     /// </summary>
-    public static string? StripAnnotations(Engine? engine, string input, out string coreString, out string? calendar)
+    public static string? StripAnnotations(Engine? engine, string input, out string coreString, out string? timeZone, out string? calendar)
     {
+        timeZone = null;
+        calendar = null;
+
         // Reject non-ASCII minus sign (U+2212)
         if (ContainsInvalidMinusSign(input))
         {
             coreString = input;
-            calendar = null;
             return "Invalid minus sign";
         }
 
-        calendar = null;
         var bracketIndex = input.IndexOf('[');
 
         if (bracketIndex < 0)
@@ -546,46 +547,14 @@ internal static class TemporalHelpers
             return null;
         }
 
-        // Core string is everything before the first bracket
-        coreString = input.Substring(0, bracketIndex);
-
-        // But we might have Z or offset between time and brackets
-        // e.g., "2000-05-02T15:23Z[u-ca=iso8601]" or "2000-05-02T15:23+01:00[u-ca=iso8601]"
-        // So scan backwards from bracket to include Z or offset
-        // Only do this if there's a time separator (T or space) in the string
-        var hasTimeSeparator = input.Contains('T') || input.Contains('t') ||
-                               (input.Contains(' ') && input.IndexOf(' ') < bracketIndex);
-
-        if (hasTimeSeparator)
+        if (bracketIndex == 0)
         {
-            var scanPos = bracketIndex - 1;
-            while (scanPos >= 0)
-            {
-                var c = input[scanPos];
-                if (c == 'Z' || c == 'z')
-                {
-                    coreString = input.Substring(0, scanPos + 1);
-                    break;
-                }
-
-                if (c == '+' || c == '-')
-                {
-                    // Found offset, include it and everything after until bracket
-                    coreString = input.Substring(0, bracketIndex);
-                    break;
-                }
-
-                if (!char.IsDigit(c) && c != ':' && c != '.')
-                {
-                    // Not part of offset
-                    break;
-                }
-
-                scanPos--;
-            }
+            coreString = input;
+            return "Annotations must follow a date or a time";
         }
 
-        // Parse annotations to extract calendar
+        coreString = input.Substring(0, bracketIndex);
+
         // Track calendar annotations for validation
         var calendarCount = 0;
         var hasCriticalCalendar = false;
@@ -661,6 +630,10 @@ internal static class TemporalHelpers
                 // Time zone annotation (no '='): the first annotation or none
                 coreString = input;
                 return "Invalid time zone annotation";
+            }
+            else
+            {
+                timeZone = annotation;
             }
 
             pos = endBracket + 1;
@@ -4404,50 +4377,20 @@ internal static class TemporalHelpers
         {
             var str = relativeToValue.ToString();
 
-            // Per spec: Check if string has a timezone annotation (like [UTC] or [-07:00])
-            // Only strings with timezone annotations should be parsed as ZonedDateTime
-            // Strings with Z or offsets but no timezone annotation are PlainDate/PlainDateTime
-            bool hasTimezoneAnnotation = false;
-            if (str.Contains('['))
+            var error = StripAnnotations(engine, str, out _, out var timeZone, out _);
+            if (error is not null)
             {
-                // Check for timezone annotation (bracket without "=" or with non-calendar key)
-                var bracketStart = str.IndexOf('[');
-                while ((uint) bracketStart < (uint) str.Length)
-                {
-                    var bracketEnd = str.IndexOf(']', bracketStart);
-                    if (bracketEnd < 0) break;
-
-                    var annotation = str.Substring(bracketStart + 1, bracketEnd - bracketStart - 1);
-                    // Strip critical flag if present
-                    if (annotation.Length > 0 && annotation[0] == '!')
-                    {
-                        annotation = annotation.Substring(1);
-                    }
-
-                    // Timezone annotation is one without '=' or with key other than 'u-ca'
-                    if (!annotation.Contains('=') || !annotation.StartsWith("u-ca=", StringComparison.Ordinal))
-                    {
-                        if (!annotation.Contains('='))
-                        {
-                            // No '=' means it's a timezone identifier like [UTC] or [-07:00]
-                            hasTimezoneAnnotation = true;
-                            break;
-                        }
-                    }
-
-                    bracketStart = str.IndexOf('[', bracketEnd + 1);
-                }
+                Throw.RangeError(realm, error);
             }
 
-            if (hasTimezoneAnnotation)
+            // Only a time zone annotation makes it a ZonedDateTime, not a Z or an offset
+            if (timeZone is not null)
             {
-                // Has timezone annotation - parse as ZonedDateTime
                 var zdt = zonedDateTimeConstructor.ToTemporalZonedDateTime(relativeToValue, JsValue.Undefined);
                 return new RelativeToResult(null, zdt);
             }
             else
             {
-                // No timezone annotation - parse as PlainDate/PlainDateTime
                 var plainDateCtor = realm.Intrinsics.TemporalPlainDate;
                 var pd = plainDateCtor.ToTemporalDate(relativeToValue, "constrain");
                 return new RelativeToResult(pd, null);

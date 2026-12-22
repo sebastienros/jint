@@ -10268,6 +10268,19 @@ Temporal.PlainDateTime.from("2025-01-01[u-ca=gregory]");     // 4.x / earlier 5.
 Temporal.PlainDateTime.from("2025-01-01T10:00[u-ca=mayan]"); // 4.x / earlier 5.0: 2025-01-01T10:00:00   5.x: RangeError
 ```
 
+`Temporal.ZonedDateTime` and a `relativeTo` string looked only for the time zone and the calendar when the string had no time.
+They now check every annotation, with a time or without one, and read the time zone and the calendar before the options:
+
+```js
+Temporal.ZonedDateTime.from("2025-01-01[UTC][!foo=bar]");                 // 4.x / earlier 5.0: accepted                  5.x: RangeError
+Temporal.ZonedDateTime.from("2025-01-01[UTC][Asia/Tokyo]");               // 4.x / earlier 5.0: midnight in Tokyo         5.x: RangeError
+Temporal.ZonedDateTime.from("2025-01-01T00:00Z[u-ca=iso8601][UTC]");      // 4.x / earlier 5.0: accepted                  5.x: RangeError
+Temporal.ZonedDateTime.from("2025-01-01[UTC][u-ca=gregory][u-ca=roc]");   // 4.x / earlier 5.0: the last calendar, roc    5.x: the first, gregory
+```
+
+Annotations with nothing before them, as in `Temporal.PlainDate.from("[UTC]")`, are a `RangeError` too. They ended the run with
+an `ArgumentOutOfRangeException`.
+
 **What could break:** a script that uses `islamic`. Name `islamic-civil`, `islamic-tbla` or `islamic-umalqura` instead, or
 register an `ICalendarProvider` that claims `islamic`, which property bags now accept too.
 

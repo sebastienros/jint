@@ -89,6 +89,18 @@ public class TemporalTest262BumpRegressionTests
         "Temporal.PlainMonthDay.from('01-01{0}')",
     ];
 
+    // A string that needs its time zone annotation, or that is a ZonedDateTime because of it.
+    private static readonly string[] ZonedStrings =
+    [
+        "Temporal.ZonedDateTime.from('2025-01-01{0}')",
+        "Temporal.ZonedDateTime.from('2025-01-01T00:00{0}')",
+        "Temporal.ZonedDateTime.from('2025-01-01T00:00Z{0}')",
+        "Temporal.ZonedDateTime.compare('2025-01-01T00:00+00:00{0}', '2025-01-01[UTC]')",
+        "Temporal.Duration.from('P1M').total({{ unit: 'days', relativeTo: '2025-01-01{0}' }})",
+        "Temporal.Duration.from('P1M').total({{ unit: 'days', relativeTo: '2025-01-01T00:00+00:00{0}' }})",
+        "Temporal.Duration.compare('P1M', 'P30D', {{ relativeTo: '2025-01-01T00:00{0}' }})",
+    ];
+
     // A time zone annotation these types ignore is still parsed: TimeZoneAnnotation takes a TimeZoneIdentifier and
     // comes before every other annotation (https://tc39.es/proposal-temporal/#sec-temporal-iso8601grammar).
     [TestCase("[]")]
@@ -109,7 +121,7 @@ public class TemporalTest262BumpRegressionTests
     [TestCase("[foo=bar][UTC]")]
     public void AMalformedTimeZoneAnnotationIsRejected(string annotation)
     {
-        foreach (var expression in AnnotatedStrings)
+        foreach (var expression in AnnotatedStrings.Concat(ZonedStrings))
         {
             Outcome(string.Format(expression, annotation)).Should().Be("RangeError", expression);
         }
@@ -131,6 +143,88 @@ public class TemporalTest262BumpRegressionTests
         {
             Outcome(string.Format(expression, annotation)).Should().Be(Outcome(string.Format(expression, "")), expression);
         }
+    }
+
+    // ZonedDateTime checks the annotations after the time zone as the other types do, with a time or without one.
+    [TestCase("[UTC][!foo=bar]")]
+    [TestCase("[UTC][Foo=bar]")]
+    [TestCase("[UTC][u-ca=mayan]")]
+    [TestCase("[UTC][u-ca=iso8601][!u-ca=gregory]")]
+    [TestCase("[UTC][!u-ca=iso8601][u-ca=gregory]")]
+    [TestCase("[UTC]junk")]
+    [TestCase("[UTC][u-ca=iso8601")]
+    [TestCase("[UTC")]
+    public void AMalformedAnnotationAfterTheTimeZoneIsRejected(string annotations)
+    {
+        foreach (var expression in ZonedStrings)
+        {
+            Outcome(string.Format(expression, annotations)).Should().Be("RangeError", expression);
+        }
+    }
+
+    [TestCase("[UTC][foo=bar]", "2025-01-01T00:00:00+00:00[UTC]")]
+    [TestCase("[!UTC][!u-ca=gregory]", "2025-01-01T00:00:00+00:00[UTC][u-ca=gregory]")]
+    [TestCase("[UTC][u-ca=gregory][u-ca=mayan]", "2025-01-01T00:00:00+00:00[UTC][u-ca=gregory]")]
+    [TestCase("[UTC][foo=bar][u-ca=GREGORY]", "2025-01-01T00:00:00+00:00[UTC][u-ca=gregory]")]
+    [TestCase("[+00:00]", "2025-01-01T00:00:00+00:00[+00:00]")]
+    public void ZonedDateTimeReadsTheTimeZoneAndTheFirstCalendar(string annotations, string expected)
+    {
+        Outcome($"Temporal.ZonedDateTime.from('2025-01-01{annotations}')").Should().Be(expected);
+        Outcome($"Temporal.ZonedDateTime.from('2025-01-01T00:00{annotations}')").Should().Be(expected);
+        Outcome($"Temporal.ZonedDateTime.from('2025-01-01t00:00z{annotations}')").Should().Be(expected);
+        Outcome($"Temporal.ZonedDateTime.from('2025-01-01 00:00+00{annotations}')").Should().Be(expected);
+        Outcome($"Temporal.Duration.from('P1M').total({{ unit: 'days', relativeTo: '2025-01-01{annotations}' }})").Should().Be("31");
+    }
+
+    // Without a time zone annotation relativeTo is a PlainDate, and a ZonedDateTime is nothing at all.
+    [TestCase("2025-01-01", "31")]
+    [TestCase("2025-01-01[u-ca=gregory]", "31")]
+    [TestCase("2025-01-01T00:00+01:00[foo=bar]", "31")]
+    [TestCase("2025-01-01T00:00Z", "RangeError")]
+    [TestCase("2025-01-01[!foo=bar]", "RangeError")]
+    public void AStringWithoutATimeZoneAnnotationIsNoZonedDateTime(string input, string relativeTo)
+    {
+        Outcome($"Temporal.ZonedDateTime.from('{input}')").Should().Be("RangeError");
+        Outcome($"Temporal.Duration.from('P1M').total({{ unit: 'days', relativeTo: '{input}' }})").Should().Be(relativeTo);
+    }
+
+    [TestCase("2025-01-01T00:00Z05[UTC]")]
+    [TestCase("2025-01-01T00:00ZZ[UTC]")]
+    [TestCase("2025-01-01T00:00Z+01:00[UTC]")]
+    [TestCase("2025-01-01T[UTC]")]
+    [TestCase("2025-01-01Z[UTC]")]
+    [TestCase("2025-01-01+00:00[UTC]")]
+    public void WhatStandsBeforeTheAnnotationsIsADateAndMaybeATime(string input)
+    {
+        Outcome($"Temporal.ZonedDateTime.from('{input}')").Should().Be("RangeError");
+        Outcome($"Temporal.PlainDate.from('{input}')").Should().Be("RangeError");
+        Outcome($"Temporal.PlainDateTime.from('{input}')").Should().Be("RangeError");
+    }
+
+    // Annotations alone used to end the run with an ArgumentOutOfRangeException from the CLR.
+    [TestCase("[UTC]")]
+    [TestCase("[u-ca=iso8601]")]
+    [TestCase("[UTC][u-ca=iso8601]")]
+    public void AnnotationsAloneAreNoString(string input)
+    {
+        foreach (var type in new[] { "Instant", "PlainDate", "PlainDateTime", "PlainMonthDay", "PlainTime", "PlainYearMonth", "ZonedDateTime" })
+        {
+            Outcome($"Temporal.{type}.from('{input}')").Should().Be("RangeError", type);
+        }
+
+        Outcome($"Temporal.Duration.from('P1M').total({{ unit: 'days', relativeTo: '{input}' }})").Should().Be("RangeError");
+        Outcome($"Temporal.PlainDate.from('2025-01-01').withCalendar('{input}')").Should().Be("RangeError");
+    }
+
+    // The string, its time zone and its calendar are read before the options
+    // (https://tc39.es/proposal-temporal/#sec-temporal-totemporalzoneddatetime).
+    [TestCase("2025-01-01[Not/AZone]")]
+    [TestCase("2025-01-01T00:00[UTC][u-ca=mayan]")]
+    [TestCase("2025-01-01")]
+    public void AZonedDateTimeStringIsReadBeforeTheOptions(string input)
+    {
+        Outcome($"Temporal.ZonedDateTime.from('{input}', {{ get disambiguation() {{ throw new TypeError(); }} }})")
+            .Should().Be("RangeError");
     }
 
     // PlainDateTime takes a date alone, annotated or not, and the calendar the annotation names. It used to read the

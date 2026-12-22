@@ -389,7 +389,7 @@ internal sealed partial class PlainDateTimeConstructor : Constructor
             return default;
         }
 
-        var error = TemporalHelpers.StripAnnotations(_engine, annotated, out var input, out var annotatedCalendar);
+        var error = TemporalHelpers.StripAnnotations(_engine, annotated, out var input, out _, out var annotatedCalendar);
         if (error is not null)
         {
             return new ParsedDateTimeResult(null, error);
