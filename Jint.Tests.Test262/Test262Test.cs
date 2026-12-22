@@ -176,12 +176,13 @@ public abstract partial class Test262Test
         }
         catch (Exception ex) when (IsRetryableTimingFlake(file, ex))
         {
-            // The Atomics wait/waitAsync tests are the one family whose PASS depends on cross-thread
+            // The Atomics wait, waitAsync and notify tests are the ones whose PASS depends on cross-thread
             // timing: a worker agent must reach its wait before a wall-clock budget the test grants it
-            // (typically 1000ms), and a loaded runner misses that window a few times per thousand runs —
+            // (typically 1000ms), or before the test notifies it, which is one short sleep after the agent
+            // said it was running. A loaded runner misses that window a few times per thousand runs —
             // observed on main as well as on every PR the suite gates. One retry on a fresh engine and a
             // fresh agent manager absorbs exactly that; a genuine Atomics regression is deterministic and
-            // fails the retry too. Negative tests are excluded above, so an expected throw is never eaten.
+            // fails the retry too. Negative tests are excluded below, so an expected throw is never eaten.
             TestContext.Out.WriteLine($"Retrying {file.FileName} once after a timing-dependent failure: {ex.Message}");
             var retryExecutor = BuildTestExecutor(file);
             ExecuteTestCore(retryExecutor, file);
@@ -191,8 +192,14 @@ public abstract partial class Test262Test
     private static bool IsRetryableTimingFlake(Test262File file, Exception ex)
     {
         _ = ex;
-        return file.NegativeTestCase is null
-               && file.FileName.StartsWith("built-ins/Atomics/wait", StringComparison.Ordinal);
+        if (file.NegativeTestCase is not null)
+        {
+            return false;
+        }
+
+        // Most notify tests start no agent and wait for nothing: those are deterministic and get no retry.
+        return file.FileName.StartsWith("built-ins/Atomics/wait", StringComparison.Ordinal)
+               || (file.FileName.StartsWith("built-ins/Atomics/notify/", StringComparison.Ordinal) && NeedsAgentSupport(file));
     }
 
     private static void ExecuteTestCore(Engine engine, Test262File file)
