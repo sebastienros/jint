@@ -26,6 +26,7 @@ internal sealed class AccessibleName
     private Node? _labelRoot;
     private ulong _labelStamp;
     private LabelIndex? _labelIndex;
+    private readonly HashSet<Node> _visited = new(ReferenceEqualityComparer.Instance);
 
     internal AccessibleName(ElementVisibility visibility, CssCascade.Traversal? cascade = null)
     {
@@ -43,7 +44,8 @@ internal sealed class AccessibleName
     /// </param>
     internal string Compute(Element element, string role, bool hiddenRoot = false)
     {
-        var context = new Context(new HashSet<Node>());
+        _visited.Clear();
+        var context = new Context(_visited);
         var name = Flatten(FromElement(element, role, context, referenced: hiddenRoot, descendant: false));
 
         // Step 2I: a title is the last resort, and only for the element the computation started on.
@@ -67,7 +69,8 @@ internal sealed class AccessibleName
         var describedBy = References(element, "aria-describedby");
         if (describedBy.Count > 0)
         {
-            var context = new Context(new HashSet<Node>());
+            _visited.Clear();
+            var context = new Context(_visited);
             var builder = new StringBuilder();
             foreach (var target in describedBy)
             {
@@ -198,7 +201,7 @@ internal sealed class AccessibleName
                 // rendering asks for, and what Playwright and the browsers do — so even an empty one, a
                 // `display: flex` icon holder, has accumulated text and its title is not reached either.
                 if (descendant && accumulated.Length == 0
-                    && !HtmlDisplay.IsInlineLevel(HtmlDisplay.Resolve(element, _visibility.Style(element, _cascade).Display)))
+                    && !HtmlDisplay.IsInlineLevel(HtmlDisplay.Resolve(element, _visibility.DisplayOnly(element, _cascade))))
                 {
                     accumulated = " ";
                 }
@@ -232,8 +235,27 @@ internal sealed class AccessibleName
     /// <summary>Step 2F's accumulated text, whitespace and all, before it is flattened.</summary>
     private string AccumulatedContent(Element element, Context context)
     {
+        var first = element.FirstChild;
+        if (first is null)
+        {
+            return string.Empty;
+        }
+
+        if (first.NextSibling is null)
+        {
+            if (first is Text singleText)
+            {
+                return singleText.Data;
+            }
+
+            if (first is CDataSection singleCdata)
+            {
+                return singleCdata.Data;
+            }
+        }
+
         var builder = new StringBuilder();
-        foreach (var child in element.ChildNodes)
+        for (var child = first; child is not null; child = child.NextSibling)
         {
             if (child is Element childElement)
             {
@@ -247,7 +269,7 @@ internal sealed class AccessibleName
 
                 // Without a used display there is nothing to measure, so HTML's suggested rendering decides
                 // whether two children run together: "<b>a</b><b>b</b>" is "ab", "<p>a</p><p>b</p>" is "a b".
-                if (!HtmlDisplay.IsInlineLevel(HtmlDisplay.Resolve(childElement, _visibility.Style(childElement, _cascade).Display)))
+                if (!HtmlDisplay.IsInlineLevel(HtmlDisplay.Resolve(childElement, _visibility.DisplayOnly(childElement, _cascade))))
                 {
                     Append(builder, contribution);
                 }
@@ -476,29 +498,47 @@ internal sealed class AccessibleName
     /// the same standing <c>Dom/Views/CssCascade</c> has, so this file's "neither touches an engine" holds.
     /// The idref path below is untouched, and a relationship written as ids still resolves through it.
     /// </remarks>
-    internal static List<Node> References(Element element, string attribute)
+    internal static IReadOnlyList<Node> References(Element element, string attribute)
     {
         if (Dom.AriaElementReferences.Explicit(element, attribute) is { } associated)
         {
-            var explicitly = new List<Node>(associated.Length);
-            foreach (var target in associated)
-            {
-                explicitly.Add(target);
-            }
+            return associated;
+        }
 
-            return explicitly;
+        if (element.AttributeCount == 0)
+        {
+            return Array.Empty<Node>();
         }
 
         var value = element.GetAttribute(attribute);
         if (string.IsNullOrWhiteSpace(value))
         {
-            return [];
+            return Array.Empty<Node>();
         }
 
         var document = element.OwnerDocument;
         if (document is null)
         {
-            return [];
+            return Array.Empty<Node>();
+        }
+
+        var span = value.AsSpan().Trim();
+        var hasWhitespace = false;
+        foreach (var ch in span)
+        {
+            if (char.IsWhiteSpace(ch))
+            {
+                hasWhitespace = true;
+                break;
+            }
+        }
+
+        if (!hasWhitespace)
+        {
+            var singleId = span.Length == value.Length ? value : span.ToString();
+            return ContentDom.ElementById(document, singleId) is { } singleTarget
+                ? [singleTarget]
+                : Array.Empty<Node>();
         }
 
         var targets = new List<Node>();
@@ -539,6 +579,41 @@ internal sealed class AccessibleName
         if (text.Length == 0)
         {
             return string.Empty;
+        }
+
+        // Fast scan: return `text` directly without allocating when already trimmed with only single ASCII spaces.
+        if (!char.IsWhiteSpace(text[0]) && !char.IsWhiteSpace(text[^1]))
+        {
+            var needsFlatten = false;
+            var prevSpace = false;
+            for (var i = 0; i < text.Length; i++)
+            {
+                var c = text[i];
+                if (c == ' ')
+                {
+                    if (prevSpace)
+                    {
+                        needsFlatten = true;
+                        break;
+                    }
+
+                    prevSpace = true;
+                }
+                else if (char.IsWhiteSpace(c))
+                {
+                    needsFlatten = true;
+                    break;
+                }
+                else
+                {
+                    prevSpace = false;
+                }
+            }
+
+            if (!needsFlatten)
+            {
+                return text;
+            }
         }
 
         var builder = new StringBuilder(text.Length);

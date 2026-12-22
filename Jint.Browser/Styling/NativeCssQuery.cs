@@ -116,6 +116,9 @@ internal sealed partial class NativeCssQuery
 
     internal CssValueWork Work => _work;
 
+    internal bool HasOnlyUserAgentSheet =>
+        _sheets.Length == 1 && _sheets[0].Origin == NativeCssOrigin.UserAgent && _diagnostics is null;
+
     internal void AttachReadWitness(Action witness)
     {
         if (_readWitness is not null || _states.Count != 0)
@@ -189,8 +192,22 @@ internal sealed partial class NativeCssQuery
         }
         if (name == "display")
         {
-            if (pseudo is null) WarmParents(element, ref matching);
-            else GetNormalizedProperty(element, null, name, ref matching);
+            if (pseudo is null)
+            {
+                if (((_states.TryGetValue(element, out var cachedState) || _layoutStates.TryGetValue(element, out cachedState))
+                    && cachedState.Computed is not null
+                    && cachedState.Computed.TryGetValue(name, out var cachedDisplay)))
+                {
+                    _diagnostics?.CacheHit(element, name);
+                    return cachedDisplay;
+                }
+
+                WarmParents(element, ref matching);
+            }
+            else
+            {
+                GetNormalizedProperty(element, null, name, ref matching);
+            }
         }
         var pending = _pending;
         var start = pending.Count;

@@ -212,6 +212,63 @@ public sealed class AccessibilityScalingTests
         counts.Should().Be("0|1");
     }
 
+    /// <summary>
+    /// Verifies that the UA-only visibility fast path and cached <see cref="Jint.Browser.Dom.Views.CssCascade.Traversal"/>
+    /// reuse match full CSS cascade semantics across inline <c>visibility: hidden</c> / <c>visibility: visible</c>,
+    /// dynamic author <c>&lt;style&gt;</c> overrides of <c>[hidden]</c>, closed/open <c>&lt;dialog&gt;</c>, and popovers.
+    /// </summary>
+    [Test]
+    public async Task VisibilityFastPathRespectsInlineStylesAuthorRulesDialogsAndPopovers()
+    {
+        await using var browser = new Jint.Browser.Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("""
+            <!doctype html>
+            <html>
+              <body>
+                <button id="plain" type="button">Plain</button>
+                <button id="hidden-attr" type="button" hidden>HiddenAttr</button>
+                <dialog id="dlg"><button type="button">DialogBtn</button></dialog>
+                <div id="pop" popover><button type="button">PopoverBtn</button></div>
+                <div style="visibility: hidden">
+                  <button id="vis-hidden" type="button">HiddenVis</button>
+                  <button id="vis-shown" type="button" style="visibility: visible">VisibleChild</button>
+                </div>
+              </body>
+            </html>
+            """);
+
+        // Initial UA-only + inline-style subtree snapshot and role query.
+        var snap1 = await page.AccessibilitySnapshotAsync();
+        snap1.Should().Contain("- button \"Plain\"");
+        snap1.Should().Contain("- button \"VisibleChild\"");
+        snap1.Should().NotContain("HiddenAttr");
+        snap1.Should().NotContain("DialogBtn");
+        snap1.Should().NotContain("PopoverBtn");
+        snap1.Should().NotContain("HiddenVis");
+        (await page.CountAsync("role=button")).Should().Be(2);
+
+        // Open dialog and popover dynamically — cached traversal must invalidate and expose both buttons.
+        await page.EvaluateAsync("""
+            document.getElementById('dlg').setAttribute('open', '');
+            document.getElementById('pop').showPopover();
+            """);
+        var snap2 = await page.AccessibilitySnapshotAsync();
+        snap2.Should().Contain("- button \"DialogBtn\"");
+        snap2.Should().Contain("- button \"PopoverBtn\"");
+        (await page.CountAsync("role=button")).Should().Be(4);
+
+        // Inject an author stylesheet overriding [hidden] — must exit the UA-only fast path and show HiddenAttr.
+        await page.EvaluateAsync("""
+            const style = document.createElement('style');
+            style.textContent = '[hidden] { display: inline-block; }';
+            document.head.appendChild(style);
+            """);
+        var snap3 = await page.AccessibilitySnapshotAsync();
+        snap3.Should().Contain("- button \"HiddenAttr\"");
+        (await page.CountAsync("role=button")).Should().Be(5);
+    }
+
     private static void CollectByRole(AxNode node, string role, List<AxNode> output)
     {
         if (string.Equals(node.Role, role, StringComparison.Ordinal))
