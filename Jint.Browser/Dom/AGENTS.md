@@ -50,11 +50,11 @@ The manual surface is an explicit implementation choice, not a limitation of ext
   The SVG anchor inherits `SVGGraphicsElement`, like the generated graphics elements.
   `Svg/` owns the live value objects; its per-realm weak element table caches raw attribute strings
   and reparses only on access. Never add SVG parse state to native elements or tree construction.
-- **`XMLDocument` and `StaticRange` are manual brands.** `DocumentKind.Xml` selects the former, except that
+- **`XMLDocument`, `StaticRange`, `RadioNodeList` and `CDATASection` are manual brands.** `DocumentKind.Xml` selects the first, except that
   `new Document()` explicitly wraps its native XML document as `Document`.
 - **Constructibility is decided by `DomConstructors` and `DomInterfaceObject`.** The table includes
   `Document`, `DocumentFragment`, `Comment`, `Text`, `ProcessingInstruction`, `Range` and `StaticRange`,
-  plus the separate legacy `Image` factory. Ordinary element interface objects remain illegal constructors
+  plus the separate legacy `Image` and `Option` factories. Ordinary element interface objects remain illegal constructors
   except through a registered custom-element subclass. The associated document comes from the owning
   `DomRealm`, with an inert XML document used when none is associated.
 

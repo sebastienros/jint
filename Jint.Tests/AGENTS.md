@@ -152,7 +152,7 @@ entry.
 The repository-root [`AGENTS.md`](../AGENTS.md#build--test) states the trap — the project a change needs is
 often not the one it edits. This is the roster it points at.
 
-- **`Jint.Tests`** — Main unit tests (NUnit, AwesomeAssertions), with `Wpt/` the web-platform-tests area. Use a 30-second timeout when invoking the runner.
+- **`Jint.Tests`** — Main unit tests (NUnit, AwesomeAssertions), with `Wpt/` the web-platform-tests area.
 - **`Jint.Tests.Test262`** — Official TC39 conformance suite (NUnit); `Test262Harness.settings.json` holds its exclusions and which of test262's `test/` sub-directories are generated at all, and [`Jint.Tests.Test262/AGENTS.md`](../Jint.Tests.Test262/AGENTS.md) says where the suite's own sources are and how to reproduce a failure. **Never "fix" these tests.** No runner timeout needed; the engine defaults to 30 seconds.
 - **`Jint.Tests.CommonScripts`** — Real-world scripts (crypto, 3D rendering, …) run as correctness and performance validation (NUnit).
 - **`Jint.Tests.PublicInterface`** — API contract tests (NUnit). See [the third-party integration surface](../AGENTS.md#third-party-integration-surface).

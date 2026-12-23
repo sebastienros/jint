@@ -3,7 +3,4 @@ paths:
   - "/Jint.Benchmark/**"
 ---
 
-You are editing benchmarks. `Jint.Benchmark/AGENTS.md` carries the measurement environment and its three modes, the paired comparison, the one-engine-per-row rule, and the ban on quoting a `--job short` number.
-
-**Read [`Jint.Benchmark/AGENTS.md`](../../Jint.Benchmark/AGENTS.md) before you edit.** It is not repeated here or in the repository-root
-`AGENTS.md`; that file's index says what each co-located instruction file covers.
+[`Jint.Benchmark/AGENTS.md`](../../Jint.Benchmark/AGENTS.md) governs these files. It loads when you open one of them, so read it yourself only when it is not in your context yet.

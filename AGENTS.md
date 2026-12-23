@@ -8,7 +8,8 @@ This is the canonical instruction file for every agent working on this repositor
 
 This file is the entry point and is kept small: it holds what every agent needs before its first edit,
 whatever that edit turns out to be. Everything else lives in an `AGENTS.md` beside the code it governs.
-**Read the file on the row matching what you are about to do, before you touch that code.**
+**Read the file on the row matching what you are about to do, before you touch that code**, unless your tool has
+already loaded it: some do when they open a file beside it.
 
 | If you are about to… | Read first | What is in it, and what a violation costs |
 | --- | --- | --- |
@@ -23,11 +24,11 @@ whatever that edit turns out to be. Everything else lives in an `AGENTS.md` besi
 | write a call site needing an API `net472` / `netstandard2.0` / `netstandard2.1` lacks | [`Jint/Extensions/AGENTS.md`](Jint/Extensions/AGENTS.md) | The polyfill-downwards discipline and the ways a polyfill stops being one. Cost: `#if` scattered through spec algorithms, or a downlevel `OrderBy` that spins forever on a comparer JavaScript may legally supply. |
 | touch anything under `Jint/WebApi/` or `Options.WebApi` | [`Jint/WebApi/AGENTS.md`](Jint/WebApi/AGENTS.md) | The four subtree conventions, the whole-file `net8.0` gate, WebIDL's property attributes (enumerable — the opposite of ECMAScript's rule), timer ordering, the diagnostics sink. Cost: a member shipped with the wrong attributes, or a build that breaks only on `net472`. |
 | touch `fetch`, a cookie jar, a redirect hop, or `FetchObserver` | [`Jint/WebApi/Fetch/AGENTS.md`](Jint/WebApi/Fetch/AGENTS.md) | The five settings that make `fetch` a browsing position, per-hop recomputation, the engine-free observer. Cost: a `JsValue` on the transport thread. |
-| write or change a test in the main suite, or read a failure from one of the tests that police this repository | [`Jint.Tests/AGENTS.md`](Jint.Tests/AGENTS.md) | The two assembly attributes six test assemblies share, the rule that a wall-clock number is either the assertion or a wedge ceiling and never both, the helpers that replace xUnit's vocabulary, and the guardian tests no edit to what they check will satisfy. Cost: fixtures that silently share one engine, or a regression hidden by widening a timeout. |
+| write or change a test in the main suite, or read a failure from one of the tests that police this repository | [`Jint.Tests/AGENTS.md`](Jint.Tests/AGENTS.md) | The two assembly attributes seven test assemblies share, the rule that a wall-clock number is either the assertion or a wedge ceiling and never both, the helpers that replace xUnit's vocabulary, and the guardian tests no edit to what they check will satisfy. Cost: fixtures that silently share one engine, or a regression hidden by widening a timeout. |
 | touch the vendored web-platform-tests corpus, its shim or its driver | [`Jint.Tests/Wpt/AGENTS.md`](Jint.Tests/Wpt/AGENTS.md) | The exclusion table is the artefact — an entry must match a failing test and no passing one — and a non-zero `NeedsTriage` count means the corpus found a defect somebody still owes the engine a fix for. Cost: five thousand green cases that mean nothing. |
-| run a wpt suite in a real page — the browser lane, its overlay, its wrappers | [`Jint.Tests.Browser/Wpt/AGENTS.md`](Jint.Tests.Browser/Wpt/AGENTS.md) | One corpus and one pin shared with the lane above, upstream's real harness, the results overlay, the five browser-only categories, the census ceiling. Cost: a document that reports nothing counted as a document that passed. |
-| bump the pinned test262 SHA or triage a conformance failure | [`Jint.Tests.Test262/AGENTS.md`](Jint.Tests.Test262/AGENTS.md) | A bump is a code change, not a pin change; and the three exclusion banners, one of which is deliberately not debt. Cost: an upstream normative change landing unread. |
-| write a test proving a third party can reach an API, or read a run that died rather than failed | [`Jint.Tests.PublicInterface/AGENTS.md`](Jint.Tests.PublicInterface/AGENTS.md) | It is the only test project without `InternalsVisibleTo`, which is the whole reason a test there means anything; the table of what counts as a frozen public contract; and what a `TestPipelineException` naming no test actually means. |
+| run a wpt suite in a real page — the browser lane, its overlay, its wrappers | [`Jint.Tests.Browser/Wpt/AGENTS.md`](Jint.Tests.Browser/Wpt/AGENTS.md) | One corpus and one pin shared with the lane above, upstream's real harness, the results overlay, the browser-only categories, the census ceiling. Cost: a document that reports nothing counted as a document that passed. |
+| bump the pinned test262 SHA or triage a conformance failure | [`Jint.Tests.Test262/AGENTS.md`](Jint.Tests.Test262/AGENTS.md) | A bump is a code change, not a pin change; and the exclusion banners, one of which is deliberately not debt. Cost: an upstream normative change landing unread. |
+| write a test proving a third party can reach an API, or read a run that died rather than failed | [`Jint.Tests.PublicInterface/AGENTS.md`](Jint.Tests.PublicInterface/AGENTS.md) | It has no `InternalsVisibleTo` grant, which is the whole reason a test there means anything; the table of what counts as a frozen public contract; and what a `TestPipelineException` naming no test actually means. |
 | touch `Jint.DevTools/` — the server, the transport, the protocol pin, the manifest | [`Jint.DevTools/AGENTS.md`](Jint.DevTools/AGENTS.md) | Which thread may touch the engine, the protocol pin and regeneration, the manifest rule. Cost: a command run on the socket thread. |
 | touch a session, a target, the mailbox, or the pause-time message loop | [`Jint.DevTools/Session/AGENTS.md`](Jint.DevTools/Session/AGENTS.md) | How a command crosses to the engine, why a target outlives its engine, what a swap tells each domain, the pause loop. Cost: a domain answering about a document that was replaced. |
 | implement or change a `Jint.DevTools` domain — a command, an event, a handle | [`Jint.DevTools/Domains/AGENTS.md`](Jint.DevTools/Domains/AGENTS.md) | What a client is promised about a value it cannot see, and what may never run script. Cost: a preview that runs a getter. |
@@ -42,8 +43,6 @@ whatever that edit turns out to be. Everything else lives in an `AGENTS.md` besi
 | touch the `jint-browser` command line, or its tests | [`Jint.Browser.Tool/AGENTS.md`](Jint.Browser.Tool/AGENTS.md) | Why it may never take an `InternalsVisibleTo` grant, the seams that pressure promoted, the exit-code contract, how a tool package is packed. Cost: a seam reached around instead of published. |
 | touch the Model Context Protocol server — a tool, its description, a result | [`Jint.Browser.Mcp/AGENTS.md`](Jint.Browser.Mcp/AGENTS.md) | Why a description is the product, why every tool answers rather than throws, and why stdio is the only transport. Cost: a failure an agent is told nothing about. |
 | write, run, or quote a benchmark number | [`Jint.Benchmark/AGENTS.md`](Jint.Benchmark/AGENTS.md) | The measurement environment and its three modes, the paired comparison, one engine per row. Cost: a `--job short` number in a PR, or a row that depends on its siblings. |
-
-Before adding to any of them, read [the size budget](#the-size-budget-and-which-agents-load-what) at the end of this file: keep this one under 24 KiB and each of those under 32 KiB, which `dotnet test` fails on rather than merely states.
 
 ## Build & Test
 
@@ -73,14 +72,32 @@ Use `--project` for a project path and pass runner options directly, without VST
 `--` separator. Local runner, filtering and parallelism details are in
 [`Jint.Tests/AGENTS.md`](Jint.Tests/AGENTS.md#local-microsoft-testing-platform-runs).
 
-A separate leg runs `Jint.Tests` and `Jint.Tests.PublicInterface` with the host-contract verifiers on
-(`JINT_HOST_CONTRACT_VERIFICATION=1`), the configuration an embedder is told to use. For a quick manual run
-before a test exists there is `Jint.Repl`, and **always pass `-t`** so a runaway script cannot hang the
-session; anything worth keeping becomes a test — in one of eight projects, and the one a change needs is
-often not the one it edits: a conformance failure is never "fixed" in `Jint.Tests.Test262`, and a test only
-proves a third party can reach an API in `Jint.Tests.PublicInterface`. What each project holds, the runner
-timeout each needs, why that verification leg is not the default and the `Jint.Repl` invocations are all in
+For a quick manual run before a test exists there is `Jint.Repl`, and **always pass `-t`** so a runaway script
+cannot hang the session; anything worth keeping becomes a test — in one of eight projects, and the one a
+change needs is often not the one it edits: a conformance failure is never "fixed" in `Jint.Tests.Test262`,
+and a test only proves a third party can reach an API in `Jint.Tests.PublicInterface`. What each project holds
+and the `Jint.Repl` invocations are in
 [`Jint.Tests/AGENTS.md`](Jint.Tests/AGENTS.md#the-eight-test-projects-and-which-one-a-test-belongs-in).
+
+### What to run for a change
+
+While you work, run the fixtures of what you change. When the change is finished, run what its rows name, once.
+The pull request then runs every test project on Linux, Windows and macOS, so a suite no row names is left to CI,
+and a run that passed needs no repeat.
+
+| The change touches | Run before the pull request |
+| --- | --- |
+| anything under `Jint/` | `Jint.Tests` and `Jint.Tests.PublicInterface` |
+| what the language defines: a built-in, a coercion, a statement or expression handler, the parser package | `Jint.Tests.Test262` as well |
+| `ObjectInstance`, or a hook a host overrides | the first row a second time with `JINT_HOST_CONTRACT_VERIFICATION=1`, the configuration an embedder is told to use |
+| `Jint.Browser` (its tool and MCP server included), `Jint.DevTools`, `Jint.HtmlParser` or a source generator | that package's own test project, and `Jint.Tests.Browser` for a parser or protocol change the browser uses |
+| a reflection lane, or a trimming or AOT annotation | the native leg in [`Jint.AotExample/AGENTS.md`](Jint.AotExample/AGENTS.md), which no pull request runs |
+| code that sits behind a target-framework condition | a build of the whole solution |
+| a path most scripts run, or anything claimed to be faster | the paired comparison in [`Jint.Benchmark/AGENTS.md`](Jint.Benchmark/AGENTS.md); no other change needs a benchmark |
+| only instruction files or documentation | `AgentInstructionFileTests`, `MigrationGuideTests` for the migration guide, and the checks in [`docs/README.md`](docs/README.md#validate-documentation-changes) for a page of the site |
+
+Go further, and repeat runs, where one green run proves little: a race, state shared between engines or threads,
+an execution constraint, suspension and resume, a failure that comes and goes.
 
 ## Third-party integration surface
 
@@ -101,6 +118,12 @@ The rest are in the files indexed above. **Do not add a new gotcha here.** Add i
 
 ## Conventions
 
+Keep the diff to what was asked. Other work worth doing, a defect you noticed on the way included, goes in a
+list at the end of your report or pull request.
+
+A review comment, from a person or from an agent, is a claim to check against the code, the specification or a
+test. Fix what holds, and answer what does not with the reason.
+
 Global usings for Acornima and `Acornima.Ast` are defined in `Directory.Build.props`. Nullable reference types are enabled across the codebase, unsafe code is allowed for performance-critical paths, and the latest analyzers run with `EnforceCodeStyleInBuild`.
 
 ### Performance is critical, and the conventions live beside the engine
@@ -115,22 +138,9 @@ narrowest visibility that compiles.
 
 ## The size budget, and which agents load what
 
-Keep this file under **24 KiB** and every co-located file under **32 KiB**. Both numbers come from what the
-tools actually do; the per-tool table of which file each agent loads, and the Codex and Devin caps the
-numbers are taken from, are in [`docs/agent-instruction-files.md`](docs/agent-instruction-files.md).
-
-**When this file is the one that has to shrink, the cut is a trap/remedy split, not a trim.** A gotcha
-states what an agent breaks before it knows which file to open; the recipe for what to do instead is only
-actionable once that file is open, so it belongs there with a pointer back. That is how the constraints
-gotcha above was split, and it is the first thing to try before anything is shortened or the caps are
-touched — raising a cap makes Codex's truncation worse, not better.
-
-Most agent ecosystems never reach a co-located file on their own and arrive only because the index names it
-(which of them descend is the last column of that page's table) — which is why the index has a trigger column
-rather than being a list of links, and why anything an agent must obey *before* it knows which area it is in
-has to stay in this file.
-
-**`Jint.Tests/AgentInstructionFileTests.cs` is what makes those two numbers fail rather than merely be
-stated**, since the truncation is silent and nobody was measuring by hand. What it counts, what else it
-holds together and what its failure hands you are in
-[`docs/agent-instruction-files.md`](docs/agent-instruction-files.md#what-makes-the-budget-fail-rather-than-merely-be-stated).
+Keep this file under **24 KiB** and every co-located file under **32 KiB**: above that, some agents silently
+receive only the start of a file, so `AgentInstructionFileTests` fails. Anything an agent must obey *before* it
+knows which area it is in has to stay in this file, because most tools reach a co-located file only through the
+index above. Before you change an instruction file, read
+[`docs/agent-instruction-files.md`](docs/agent-instruction-files.md): which agent loads which file, where the
+caps come from, and what to cut when a file has to shrink.

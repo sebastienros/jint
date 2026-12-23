@@ -34,11 +34,13 @@ second bus:
 | a key edits a text control | `keydown`, `keypress`, `beforeinput` (cancelable), `input`, `keyup` | `Events/InputDispatcher`, `Events/TextEditing`, `Events/ContentEditing` ([below](#the-keyboard-and-the-editor-under-it)) |
 | a popover shows or hides | `beforetoggle` (cancelable when showing), then a queued, coalesced `toggle`, both carrying the invoker as `source` | `Dom/BrowserPopovers`: `showPopover`/`hidePopover`/`togglePopover`, a `popovertarget` button's activation behaviour, light dismiss from a trusted press and release in `InputDispatcher`, and <kbd>Escape</kbd> as the close request |
 | the selection moves | `selectionchange`, queued and coalesced | `Events/SelectionChange`, from `Events/TextEditing` for a text control and from `Dom/Views/JsSelection` for the document |
+| the mouse drags a draggable element | `dragstart`, `drag`, `dragenter`, `dragover`, `dragleave`, `drop`, `dragend` | `Events/InputDispatcher.Drag` |
+| a dialog opens or closes | `beforetoggle` (cancelable when opening), then a queued, coalesced `toggle`; a queued `close` when it closes | `Dom/BrowserDialogState` |
 | a client drives a touch | `touchstart`, `touchmove`, `touchend`, `touchcancel`, and the four compatibility mouse events a tap leaves | `Events/InputDispatcher.Touch` ([below](#touch-a-gesture-outlives-the-command)) |
 
 Every listener on that table returns to a microtask checkpoint, because the point that fires it is a turn of the loop rather than a script — see [`Jint/WebApi/AGENTS.md`](../../Jint/WebApi/AGENTS.md#web-apis). `AnimationFrameLane` owes the same cleanup by hand, since one frame is one job over many callbacks.
 
-`toggle` and `selectionchange` are the two that are **queued** rather than fired in place, on the engine's
+`toggle`, `selectionchange`, a dialog's `close` and a text control's `select` are **queued** rather than fired in place, on the engine's
 own task queue (a dialog's and a popover's `toggle` through one `Events/ToggleTaskTracker`), because their specifications say so — a test that clicks a `<summary>` or moves the caret has
 to pump before it sees the event. `selectionchange` is also **coalesced**: the Selection API gives each
 document and each text control a *has scheduled selectionchange event* flag, so a script that moves the
@@ -80,14 +82,14 @@ it to the **window** and `load` never touches the body: `EventHandlerContentAttr
 builds that wrapper once when the parse ends.
 
 **An interface a page can construct is not the same thing as an event the runtime fires, and the second is
-not a reason to skip the first.** `BrowserEventInterfaces` builds `DragEvent`, `StorageEvent` and the two
-device events, and the table above raises none of them: there is no drag, no second document sharing a
-storage area and no sensor. What a page does with them is construct one from its
-dictionary and dispatch it itself, which is what every synthetic-drag library, every storage-sync shim and
+not a reason to skip the first.** `BrowserEventInterfaces` builds `StorageEvent` and the two
+device events, and nothing here raises them: a write to a storage area another page of the context shares
+notifies nobody, and there is no sensor. What a page does with them is construct one from its
+dictionary and dispatch it itself, which is what every synthetic-drag library (`DragEvent`), every storage-sync shim and
 `document.createEvent`'s alias table need — so where a member's value would come from state this browser has
 none of, the standard's construction-from-dictionary semantics are implemented in full and the class says
 which state is missing. Two of them own more than an `Event`: `DragEvent` carries the real `DataTransfer`
-`Dom/Files/` already builds, and `TouchEvent` — which *is* fired, by the row the table gained — carries
+`Dom/Files/` already builds, and `TouchEvent` carries
 `Touch` and `TouchList`, which are
 hand-written in `Events/TouchInterfaces`, not generated native DOM wrappers.
 **Detection stays a client's decision**: the four
