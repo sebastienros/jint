@@ -350,8 +350,8 @@ public class JsonSerializerTests
     }
 
     /// <summary>
-    /// The length is read once, for the first visit. Host-contract verification reads it a second time by itself,
-    /// through <c>GetOwnProperty</c>, to check the first answer.
+    /// The length is read once, for the first visit. It comes from <c>Length</c> itself, which no verifier checks, so the
+    /// count is the same with host-contract verification on.
     /// </summary>
     [Fact]
     public void CycleThroughAHostArrayLikeIsFoundBeforeItsLengthIsRead()
@@ -362,7 +362,7 @@ public class JsonSerializerTests
         list.Item = list;
         Invoking(() => new JsonSerializer(engine).Serialize(list)).Should().ThrowExactly<JavaScriptException>()
             .WithMessage("Cyclic reference detected.");
-        list.LengthReads.Should().Be(HostContractVerificationSwitch.Enabled ? 2 : 1);
+        list.LengthReads.Should().Be(1);
     }
 
     /// <summary>
@@ -538,6 +538,50 @@ public class JsonSerializerTests
                 .map(function (s) { return JSON.stringify([1], null, s); }).join('|')
             """).AsString().Should().Be("[\n  1\n]|[\n--1\n]|[1]|[1]|[1]|[1]");
     }
+
+    // LengthOfArrayLike (https://tc39.es/ecma262/#sec-lengthofarraylike): a negative length is an empty array, and a fraction is
+    // cut off. A real array has no such length, but a Proxy of one can answer anything.
+    [Theory]
+    [InlineData("-1", "[]")]
+    [InlineData("-4294967290", "[]")]
+    [InlineData("-Infinity", "[]")]
+    [InlineData("-0.5", "[]")]
+    [InlineData("NaN", "[]")]
+    [InlineData("undefined", "[]")]
+    [InlineData("1.9", "[\"a\"]")]
+    [InlineData("'2'", "[\"a\",\"b\"]")]
+    [InlineData("{ valueOf() { return 4; } }", "[\"a\",\"b\",\"c\",null]")]
+    public void LengthOfAnArrayIsReadAsLengthOfArrayLike(string length, string expected)
+    {
+        using var engine = new Engine();
+
+        engine.Evaluate(ArrayOfLength(length) + "JSON.stringify(array)").AsString().Should().Be(expected);
+    }
+
+    // Such a length does not wrap to a small one. The text cannot be that long, so it is refused before an element is read.
+    [Theory]
+    [InlineData("2 ** 32")]
+    [InlineData("2 ** 32 + 2")]
+    [InlineData("Infinity")]
+    public void LengthOfAnArrayAbove32BitsIsNotWrapped(string length)
+    {
+        using var engine = new Engine();
+        engine.Execute(ArrayOfLength(length));
+
+        engine.Evaluate("try { JSON.stringify(array) } catch (e) { e.name + ': ' + e.message + ', read: ' + elementReads }")
+            .AsString().Should().Be("RangeError: Invalid string length, read: 0");
+    }
+
+    private static string ArrayOfLength(string length) => $$"""
+        var elementReads = 0;
+        var array = new Proxy(['a', 'b', 'c'], {
+            get(target, key) {
+                if (key === 'length') return {{length}};
+                if (key !== 'toJSON') elementReads++;
+                return target[key];
+            }
+        });
+        """;
 
     private sealed class CountingList : ArrayLikeObject
     {
