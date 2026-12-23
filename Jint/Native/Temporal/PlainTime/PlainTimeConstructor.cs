@@ -238,14 +238,6 @@ internal sealed partial class PlainTimeConstructor : Constructor
             return defaultValue;
 
         hasAny = true;
-
-        var number = TypeConverter.ToNumber(value);
-        if (!double.IsFinite(number))
-        {
-            Throw.RangeError(_realm, $"Time {name} must be a finite number");
-        }
-
-        // Truncate to integer per spec (ToIntegerWithTruncation behavior)
-        return (int) System.Math.Truncate(number);
+        return TemporalHelpers.ToIntegerWithTruncationAsInt(_realm, value);
     }
 }

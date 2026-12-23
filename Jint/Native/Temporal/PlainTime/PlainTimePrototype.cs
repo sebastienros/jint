@@ -109,15 +109,6 @@ internal sealed partial class PlainTimePrototype : Prototype
             Throw.TypeError(_realm, "Temporal time-like object must have at least one temporal property");
         }
 
-        // Check for fundamentally invalid values (negative, would never be valid)
-        // This ensures RangeError is thrown before TypeError for resolvedOptions
-        if (hour < 0 || minute < 0 || second < 0 ||
-            millisecond < 0 || microsecond < 0 || nanosecond < 0)
-        {
-            Throw.RangeError(_realm, "Invalid time");
-        }
-
-        // Get resolvedOptions via GetOptionsObject (after validating partial values)
         var resolvedOptions = GetOptionsObject(options);
         var overflow = TemporalHelpers.GetOverflowOption(_realm, (JsValue?) resolvedOptions ?? Undefined);
 

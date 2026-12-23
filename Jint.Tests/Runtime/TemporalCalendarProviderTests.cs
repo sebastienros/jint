@@ -22,6 +22,23 @@ public class TemporalCalendarProviderTests
         engine.Evaluate($"String({expression})").AsString().Should().Be(expected);
     }
 
+    // From fields as well: the month code, the month beside it and the date are the provider's to place
+    [Theory]
+    [InlineData("PlainDate.from({ calendar: 'hebrew', year: 1445, monthCode: 'M08', day: 24 })", "2024-03-05")]
+    [InlineData("PlainDate.from({ calendar: 'hebrew', year: 1445, month: 8, monthCode: 'M08', day: 24 })", "2024-03-05")]
+    [InlineData("PlainDate.from({ calendar: 'hebrew', year: 1445, month: 7, monthCode: 'M08', day: 24 })", "RangeError")]
+    [InlineData("PlainDate.from('2024-03-05[u-ca=hebrew]').with({ day: 1 })", "2024-02-11")]
+    [InlineData("PlainYearMonth.from({ calendar: 'hebrew', year: 1445, month: 8 })", "2024-02-11")]
+    [InlineData("PlainDate.from({ calendar: 'hebrew', year: 999999, monthCode: 'M01', day: 1 })", "RangeError")]
+    [InlineData("PlainMonthDay.from({ calendar: 'hebrew', year: 999999, month: 1, monthCode: 'M01', day: 1 })", "RangeError")]
+    public void AHostCalendarIsAskedForTheDateOfFields(string expression, string expected)
+    {
+        var engine = new Engine(options => options.Temporal.CalendarProvider = new HebrewAsIslamicCivil());
+
+        engine.Evaluate($"(function () {{ try {{ return Temporal.{expression}.toString({{ calendarName: 'never' }}); }} catch (e) {{ return e.constructor.name; }} }})()")
+            .AsString().Should().Be(expected);
+    }
+
     /// <summary>
     /// A string's date is checked against the limits before its calendar is asked about it, as
     /// https://tc39.es/proposal-temporal/#sec-temporal-totemporalyearmonth orders them, so a host's calendar never

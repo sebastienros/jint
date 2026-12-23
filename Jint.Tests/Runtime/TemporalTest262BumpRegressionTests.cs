@@ -281,6 +281,24 @@ public class TemporalTest262BumpRegressionTests
         }
     }
 
+    [Theory]
+    [InlineData("Temporal.PlainDate.from('2025-03-05[u-ca={0}]').with({{ day: 1 }})", "2025-03-01[u-ca={0}]")]
+    [InlineData("Temporal.PlainDate.from('2025-03-05[u-ca={0}]').with({{ month: 4, monthCode: 'M04' }})", "2025-04-05[u-ca={0}]")]
+    [InlineData("Temporal.PlainDate.from('2025-03-05[u-ca={0}]').with({{ year: 2024 }})", "2024-03-05[u-ca={0}]")]
+    [InlineData("Temporal.PlainDateTime.from('2025-03-05T01:00[u-ca={0}]').with({{ hour: 2 }})", "2025-03-05T02:00:00[u-ca={0}]")]
+    [InlineData("Temporal.ZonedDateTime.from('2025-03-05T01:00[UTC][u-ca={0}]').with({{ hour: 2 }})", "2025-03-05T02:00:00+00:00[UTC][u-ca={0}]")]
+    [InlineData("Temporal.PlainYearMonth.from('2025-03-05[u-ca={0}]').with({{ monthCode: 'M04' }})", "2025-04-01[u-ca={0}]")]
+    [InlineData("Temporal.PlainMonthDay.from('2025-03-05[u-ca={0}]').with({{ day: 6 }})", "1972-03-06[u-ca={0}]")]
+    [InlineData("Temporal.PlainYearMonth.from('2025-03-05[u-ca={0}]').toPlainDate({{ day: 6 }})", "2025-03-06[u-ca={0}]")]
+    [InlineData("Temporal.PlainMonthDay.from('2025-03-05[u-ca={0}]').toPlainDate({{ year: 2024 }})", "2024-03-05[u-ca={0}]")]
+    public void ADateInAnObservationalIslamicCalendarTakesOtherFields(string expression, string expected)
+    {
+        foreach (var calendar in new[] { "islamic", "islamic-rgsa" })
+        {
+            Outcome(string.Format(expression, calendar)).Should().Be(string.Format(expected, calendar));
+        }
+    }
+
     // A key starts with a lowercase letter or '_' and a value has no empty component
     // (https://tc39.es/proposal-temporal/#sec-temporal-iso8601grammar).
     [Theory]
