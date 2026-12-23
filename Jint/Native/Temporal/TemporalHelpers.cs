@@ -2766,7 +2766,7 @@ internal static class TemporalHelpers
             try
             {
                 // Add years and months using calendar-specific reckoning
-                var result = NonIsoCalendars.CalendarDateAdd(calendar, in isoDate, (int) duration.Years, (int) duration.Months, overflow);
+                var result = NonIsoCalendars.CalendarDateAdd(calendar, in isoDate, (int) duration.Years, (int) duration.Months, overflow, realm?.GlobalObject.Engine);
 
                 // Add weeks and days using ISO arithmetic
                 var days = duration.Days + 7 * duration.Weeks;
@@ -6887,7 +6887,7 @@ internal static class TemporalHelpers
             {
                 try
                 {
-                    return NonIsoCalendars.CalendarDateUntil(calendar, in one, in two, largestUnit);
+                    return NonIsoCalendars.CalendarDateUntil(calendar, in one, in two, largestUnit, realm?.GlobalObject.Engine);
                 }
                 catch (CalendarRangeException ex)
                 {
