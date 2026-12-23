@@ -110,9 +110,9 @@ internal sealed class HostDefinedReactionHandlers : IPromiseContinuation
 
             _capability?.Resolve(result);
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
-            _capability?.Reject(e.Error);
+            _capability?.Reject(ThrowCompletion.ValueOf(e, ThrowCompletion.RealmOf(engine, handler)));
         }
     }
 }

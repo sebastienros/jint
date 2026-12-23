@@ -151,9 +151,9 @@ internal static class StatementDisposal
             {
                 promise = (JsPromise) engine.Realm.Intrinsics.Promise.PromiseResolve(pending);
             }
-            catch (JavaScriptException e)
+            catch (Exception e) when (ThrowCompletion.Is(e))
             {
-                error = e.Error;
+                error = ThrowCompletion.ValueOf(e, engine.Realm);
                 return false;
             }
         }

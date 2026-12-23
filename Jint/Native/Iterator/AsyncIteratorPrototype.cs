@@ -227,9 +227,9 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
             var result = iterated.CallNextMethod();
             return (JsPromise) _engine.Realm.Intrinsics.Promise.PromiseResolve(result);
         }
-        catch (JavaScriptException ex)
+        catch (Exception ex) when (ThrowCompletion.Is(ex))
         {
-            promiseCapability.Reject(ex.Error);
+            promiseCapability.Reject(ThrowCompletion.ValueOf(ex, _realm));
             return null;
         }
     }
@@ -276,9 +276,9 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
                 onValue(value, capturedCounter, promiseCapability);
                 return Undefined;
             }
-            catch (JavaScriptException ex)
+            catch (Exception ex) when (ThrowCompletion.Is(ex))
             {
-                promiseCapability.Reject(ex.Error);
+                promiseCapability.Reject(ThrowCompletion.ValueOf(ex, _realm));
                 return Undefined;
             }
         }, 1, PropertyFlag.Configurable);
@@ -342,9 +342,9 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
         {
             returnMethod = o.IsObject() ? o.AsObject().GetMethod(CommonProperties.Return) : null;
         }
-        catch (JavaScriptException ex)
+        catch (Exception ex) when (ThrowCompletion.Is(ex))
         {
-            promiseCapability.Reject(ex.Error);
+            promiseCapability.Reject(ThrowCompletion.ValueOf(ex, _realm));
             return promiseCapability.PromiseInstance;
         }
 
@@ -360,9 +360,9 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
                 // step 6.a: Call(return, O, « ») — the spec forwards no arguments to return.
                 result = returnMethod.Call(o, Arguments.Empty);
             }
-            catch (JavaScriptException ex)
+            catch (Exception ex) when (ThrowCompletion.Is(ex))
             {
-                promiseCapability.Reject(ex.Error);
+                promiseCapability.Reject(ThrowCompletion.ValueOf(ex, _realm));
                 return promiseCapability.PromiseInstance;
             }
 
@@ -371,9 +371,9 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
             {
                 resultWrapper = (JsPromise) _engine.Realm.Intrinsics.Promise.PromiseResolve(result);
             }
-            catch (JavaScriptException ex)
+            catch (Exception ex) when (ThrowCompletion.Is(ex))
             {
-                promiseCapability.Reject(ex.Error);
+                promiseCapability.Reject(ThrowCompletion.ValueOf(ex, _realm));
                 return promiseCapability.PromiseInstance;
             }
 
@@ -472,10 +472,10 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
                 {
                     newAccumulator = reducer.Call(Undefined, new[] { capturedAccumulator, value, (JsValue) idx });
                 }
-                catch (JavaScriptException ex)
+                catch (Exception ex) when (ThrowCompletion.Is(ex))
                 {
                     try { iterated.Close(CompletionType.Throw); } catch (Exception closeError) when (!Throw.MustPropagateHostException(closeError)) { /* ignore */ }
-                    cap.Reject(ex.Error);
+                    cap.Reject(ThrowCompletion.ValueOf(ex, _realm));
                     return;
                 }
 
@@ -640,10 +640,10 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
                 {
                     callResult = callback.Call(Undefined, new[] { value, (JsValue) idx });
                 }
-                catch (JavaScriptException ex)
+                catch (Exception ex) when (ThrowCompletion.Is(ex))
                 {
                     try { iterated.Close(CompletionType.Throw); } catch (Exception closeError) when (!Throw.MustPropagateHostException(closeError)) { /* ignore */ }
-                    cap.Reject(ex.Error);
+                    cap.Reject(ThrowCompletion.ValueOf(ex, _realm));
                     return;
                 }
 

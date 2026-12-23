@@ -252,7 +252,7 @@ public sealed class ShadowRealm : ObjectInstance
         {
             CopyNameAndLength(wrapped, target);
         }
-        catch (JavaScriptException ex)
+        catch (Exception ex) when (ThrowCompletion.Is(ex))
         {
             // Recorded, then thrown once the handler has returned: see WrappedFunction.Call for why a throw
             // from inside this catch is a native stack overflow waiting for a deep enough recursion.
@@ -597,7 +597,7 @@ public sealed class ShadowRealm : ObjectInstance
             {
                 result = target.Call(wrappedThisArgument, wrappedArgs);
             }
-            catch (JavaScriptException ex)
+            catch (Exception ex) when (ThrowCompletion.Is(ex))
             {
                 // The copy is thrown after the handler has returned, never from inside it. A throw from a
                 // catch block is dispatched on top of the one being handled, whose frames — everything from

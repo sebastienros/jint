@@ -119,9 +119,9 @@ internal sealed class JsPromise : ObjectInstance
         {
             thenProp = resultObj.Get("then");
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
-            return RejectPromise(e.Error);
+            return RejectPromise(ThrowCompletion.ValueOf(e, _engine.Realm));
         }
 
         if (thenProp is not ICallable thenMethod)

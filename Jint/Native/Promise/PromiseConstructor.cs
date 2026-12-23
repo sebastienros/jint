@@ -73,9 +73,9 @@ internal sealed partial class PromiseConstructor : Constructor
         {
             executor.Call(Undefined, resolve, reject);
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
-            reject.Call(JsValue.Undefined, [e.Error]);
+            reject.Call(JsValue.Undefined, [ThrowCompletion.ValueOf(e, _realm)]);
         }
 
         return promise;
@@ -187,10 +187,10 @@ internal sealed partial class PromiseConstructor : Constructor
             // the Completion, so it has to become a rejection rather than escape to the caller.
             status = GetCallable(callbackfn).Call(Undefined, arguments.Skip(1));
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
             var promiseCapability = NewPromiseCapability(_engine, thisObject);
-            promiseCapability.Reject(e.Error);
+            promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
             return promiseCapability.PromiseInstance;
         }
 
@@ -213,9 +213,9 @@ internal sealed partial class PromiseConstructor : Constructor
         {
             promiseResolve = GetPromiseResolve(thisObject);
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
-            capability.Reject(e.Error);
+            capability.Reject(ThrowCompletion.ValueOf(e, _realm));
             return capability.PromiseInstance;
         }
 
@@ -229,9 +229,9 @@ internal sealed partial class PromiseConstructor : Constructor
 
             PerformPromiseAllKeyed(allSettled: false, (ObjectInstance) promises, thisObject, capability, promiseResolve);
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
-            capability.Reject(e.Error);
+            capability.Reject(ThrowCompletion.ValueOf(e, _realm));
         }
 
         return capability.PromiseInstance;
@@ -253,9 +253,9 @@ internal sealed partial class PromiseConstructor : Constructor
         {
             promiseResolve = GetPromiseResolve(thisObject);
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
-            capability.Reject(e.Error);
+            capability.Reject(ThrowCompletion.ValueOf(e, _realm));
             return capability.PromiseInstance;
         }
 
@@ -269,9 +269,9 @@ internal sealed partial class PromiseConstructor : Constructor
 
             PerformPromiseAllKeyed(allSettled: true, (ObjectInstance) promises, thisObject, capability, promiseResolve);
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
-            capability.Reject(e.Error);
+            capability.Reject(ThrowCompletion.ValueOf(e, _realm));
         }
 
         return capability.PromiseInstance;
@@ -435,9 +435,9 @@ internal sealed partial class PromiseConstructor : Constructor
         {
             promiseResolve = GetPromiseResolve(thisObject);
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
-            capability.Reject(e.Error);
+            capability.Reject(ThrowCompletion.ValueOf(e, _realm));
             promiseResolve = null!;
             iterator = null!;
             return false;
@@ -458,9 +458,9 @@ internal sealed partial class PromiseConstructor : Constructor
 
             iterator = iterable.GetIterator(_realm);
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
-            capability.Reject(e.Error);
+            capability.Reject(ThrowCompletion.ValueOf(e, _realm));
             iterator = null!;
             return false;
         }
@@ -513,9 +513,9 @@ internal sealed partial class PromiseConstructor : Constructor
 
                     value = nextItem.Get(CommonProperties.Value);
                 }
-                catch (JavaScriptException e)
+                catch (Exception e) when (ThrowCompletion.Is(e))
                 {
-                    capability.Reject(e.Error);
+                    capability.Reject(ThrowCompletion.ValueOf(e, _realm));
                     return capability.PromiseInstance;
                 }
 
@@ -553,7 +553,7 @@ internal sealed partial class PromiseConstructor : Constructor
                 index += 1;
             } while (true);
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
             try
             {
@@ -563,7 +563,7 @@ internal sealed partial class PromiseConstructor : Constructor
             {
                 // ignore any errors from closing the iterator
             }
-            capability.Reject(e.Error);
+            capability.Reject(ThrowCompletion.ValueOf(e, _realm));
             return capability.PromiseInstance;
         }
 
@@ -615,9 +615,9 @@ internal sealed partial class PromiseConstructor : Constructor
 
                     value = nextItem.Get(CommonProperties.Value);
                 }
-                catch (JavaScriptException e)
+                catch (Exception e) when (ThrowCompletion.Is(e))
                 {
-                    capability.Reject(e.Error);
+                    capability.Reject(ThrowCompletion.ValueOf(e, _realm));
                     return capability.PromiseInstance;
                 }
 
@@ -677,7 +677,7 @@ internal sealed partial class PromiseConstructor : Constructor
                 index += 1;
             } while (true);
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
             try
             {
@@ -687,7 +687,7 @@ internal sealed partial class PromiseConstructor : Constructor
             {
                 // ignore any errors from closing the iterator
             }
-            capability.Reject(e.Error);
+            capability.Reject(ThrowCompletion.ValueOf(e, _realm));
             return capability.PromiseInstance;
         }
 
@@ -741,7 +741,7 @@ internal sealed partial class PromiseConstructor : Constructor
 
                     value = nextItem.Get(CommonProperties.Value);
                 }
-                catch (JavaScriptException)
+                catch (Exception e) when (ThrowCompletion.Is(e))
                 {
                     // Per spec steps 8.b-c and 8.f-g: set iteratorRecord.[[Done]] to true
                     // then propagate the error. This prevents IteratorClose in the outer catch.
@@ -784,7 +784,7 @@ internal sealed partial class PromiseConstructor : Constructor
                 index += 1;
             } while (true);
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
             // Per spec step 6: only close if iteratorRecord.[[Done]] is false
             if (!doneIterating)
@@ -798,7 +798,7 @@ internal sealed partial class PromiseConstructor : Constructor
                     // ignore any errors from closing the iterator
                 }
             }
-            capability.Reject(e.Error);
+            capability.Reject(ThrowCompletion.ValueOf(e, _realm));
             return capability.PromiseInstance;
         }
 
@@ -828,9 +828,9 @@ internal sealed partial class PromiseConstructor : Constructor
 
                     nextValue = nextItem.Get(CommonProperties.Value);
                 }
-                catch (JavaScriptException e)
+                catch (Exception e) when (ThrowCompletion.Is(e))
                 {
-                    capability.Reject(e.Error);
+                    capability.Reject(ThrowCompletion.ValueOf(e, _realm));
                     return capability.PromiseInstance;
                 }
 
@@ -850,7 +850,7 @@ internal sealed partial class PromiseConstructor : Constructor
                 thenFunc.Call(nextPromise, capability.ResolveObj, capability.RejectObj);
             } while (true);
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
             try
             {
@@ -860,7 +860,7 @@ internal sealed partial class PromiseConstructor : Constructor
             {
                 // ignore any errors from closing the iterator
             }
-            capability.Reject(e.Error);
+            capability.Reject(ThrowCompletion.ValueOf(e, _realm));
             return capability.PromiseInstance;
         }
 

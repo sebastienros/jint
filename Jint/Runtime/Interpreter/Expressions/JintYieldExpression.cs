@@ -716,9 +716,9 @@ internal sealed class JintYieldExpression : JintExpression
                 done = IteratorComplete(resultObj);
                 value = IteratorValue(resultObj);
             }
-            catch (JavaScriptException e)
+            catch (Exception e) when (ThrowCompletion.Is(e))
             {
-                asyncGenerator.ThrowAfterDelegation(e.Error, promiseCapability);
+                asyncGenerator.ThrowAfterDelegation(ThrowCompletion.ValueOf(e, engine.Realm), promiseCapability);
                 return JsValue.Undefined;
             }
             catch
@@ -810,7 +810,7 @@ internal sealed class JintYieldExpression : JintExpression
 
             innerReturnResult = returnMethod.Call(iterator.Instance, new[] { receivedValue });
         }
-        catch (JavaScriptException)
+        catch
         {
             // The throw ends the delegation here and now, so nothing may resume into it later.
             asyncGenerator.ClearDelegationIterator();
