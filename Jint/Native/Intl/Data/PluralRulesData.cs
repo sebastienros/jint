@@ -20,10 +20,11 @@ internal readonly record struct PluralOperands(decimal N, decimal I, decimal V, 
     internal static PluralOperands Of(string integerDigits, string fractionDigits, int exponent)
     {
         var trimmed = fractionDigits.TrimEnd('0');
-        var n = fractionDigits.Length == 0
-            ? Parse(integerDigits)
-            : decimal.Parse(integerDigits + "." + fractionDigits, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture);
-        return new PluralOperands(n, Parse(integerDigits), fractionDigits.Length, trimmed.Length, Parse(fractionDigits), Parse(trimmed), exponent);
+        var i = Parse(integerDigits);
+
+        // A rule compares n with integers alone, so any fraction stands for the number's own, which a decimal may not hold.
+        var n = trimmed.Length == 0 ? i : i + 0.5m;
+        return new PluralOperands(n, i, fractionDigits.Length, trimmed.Length, Parse(fractionDigits), Parse(trimmed), exponent);
     }
 
     /// <summary>A relation's <c>a..b</c>: the value is an integer from <paramref name="low"/> to <paramref name="high"/>.</summary>

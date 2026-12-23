@@ -182,6 +182,36 @@ public class IntlDurationFormatTests
         FormatBothWays(locale, $"{{ style: '{style}' }}", "{ years: 1, months: 2, days: 3 }").Should().Be($"{expected}|{expected}");
     }
 
+    /// <summary>The units have the locale's names, each agreeing with its number.</summary>
+    [TestCase("de", "{ style: 'long' }", "{ years: 1, months: 2, days: 3 }", "1 Jahr, 2 Monate und 3 Tage")]
+    [TestCase("en", "{ style: 'short' }", "{ months: 2, weeks: 3 }", "2 mths, 3 wks")]
+    [TestCase("en", "{ milliseconds: 'numeric', style: 'long', fractionalDigits: 1 }", "{ seconds: 1 }", "1.0 seconds")]
+    [TestCase("pl", "{ style: 'long' }", "{ hours: 5, minutes: 2, seconds: 1 }", "5 godzin, 2 minuty i 1 sekunda")]
+    public void TheUnitsHaveTheLocalesNames(string locale, string options, string duration, string expected)
+    {
+        FormatBothWays(locale, options, duration).Should().Be($"{expected}|{expected}");
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma402/#sec-formatnumericunits writes the locale's separators between the numeric units: CLDR's
+    /// <c>timeSeparator</c> for the numbering system, as ICU looks it up. The values are Node 26's.
+    /// </summary>
+    [TestCase("da", "1.02.03")]
+    [TestCase("fi", "1.02.03")]
+    [TestCase("en-FI", "1.02.03")]
+    [TestCase("sv-FI", "1.02.03")]
+    [TestCase("sv", "1:02:03")]
+    [TestCase("de", "1:02:03")]
+    [TestCase("da-u-nu-beng", "\u09e7.\u09e6\u09e8.\u09e6\u09e9")]
+    [TestCase("en-u-nu-arabext", "\u06f1\u066b\u06f0\u06f2\u066b\u06f0\u06f3")]
+    [TestCase("fr-u-nu-arabext", "\u06f1\u066b\u06f0\u06f2\u066b\u06f0\u06f3")]
+    [TestCase("ur-IN", "\u06f1:\u06f0\u06f2:\u06f0\u06f3")]
+    [TestCase("fa", "\u06f1:\u06f0\u06f2:\u06f0\u06f3")]
+    public void ADigitalDurationHasTheLocalesSeparator(string locale, string expected)
+    {
+        FormatBothWays(locale, "{ style: 'digital' }", "{ hours: 1, minutes: 2, seconds: 3 }").Should().Be($"{expected}|{expected}");
+    }
+
     [Test]
     public void ADurationThatDisplaysNothingIsEmpty()
     {

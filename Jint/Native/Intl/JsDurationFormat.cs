@@ -143,7 +143,7 @@ internal sealed class JsDurationFormat : ObjectInstance
 
     /// <summary>
     /// https://tc39.es/ecma402/#sec-formatnumericunits: the hours, minutes and seconds from
-    /// <paramref name="firstNumericUnit"/> on, with a colon between them.
+    /// <paramref name="firstNumericUnit"/> on, with the locale's time separator between them.
     /// </summary>
     private List<DurationPart> FormatNumericUnits(in DurationRecord duration, int firstNumericUnit, ref bool signDisplayed)
     {
@@ -152,6 +152,8 @@ internal sealed class JsDurationFormat : ObjectInstance
         var minutesFormatted = firstNumericUnit <= Minutes
             && ((hoursFormatted && secondsFormatted) || IsDisplayed(in duration, Minutes));
 
+        // CLDR has one separator where the specification has [[HourMinuteSeparator]] and [[MinuteSecondSeparator]]
+        var separator = new DurationPart("literal", NumberFormatOf(firstNumericUnit).TimeSeparator, Unit: null);
         var parts = new List<DurationPart>();
         if (hoursFormatted)
         {
@@ -162,7 +164,7 @@ internal sealed class JsDurationFormat : ObjectInstance
         {
             if (hoursFormatted)
             {
-                parts.Add(new DurationPart("literal", ":", Unit: null));
+                parts.Add(separator);
             }
 
             AppendNumber(parts, in duration, Minutes, ref signDisplayed);
@@ -172,7 +174,7 @@ internal sealed class JsDurationFormat : ObjectInstance
         {
             if (minutesFormatted)
             {
-                parts.Add(new DurationPart("literal", ":", Unit: null));
+                parts.Add(separator);
             }
 
             AppendNumber(parts, in duration, Seconds, ref signDisplayed);

@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 using Jint.CldrDates.Generator;
 
 // Regenerates Jint/Native/Intl/Data/DateTimePatterns.bin, DateTimeCalendarPatterns.bin, TimeZoneNames.bin,
-// RelativeTimePatterns.bin and ListPatterns.bin, their headers, and MetaZoneData.Data.cs,
+// RelativeTimePatterns.bin, ListPatterns.bin and UnitPatterns.bin, their headers, and MetaZoneData.Data.cs,
 // DefaultNumberingSystemData.Data.cs, PluralRulesData.Data.cs, NumberSymbolData.Data.cs, AvailableLocaleData.Data.cs and
 // LocaleAliasData.Data.cs from the CLDR release pinned in tools/cldr-dates/pin.json. See tools/cldr-dates/README.md.
 // The build never runs this.
@@ -45,6 +45,8 @@ var relativeTimeBinPath = Path.Combine(dataDirectory, "RelativeTimePatterns.bin"
 var relativeTimeCodePath = Path.Combine(dataDirectory, "RelativeTimePatternData.Data.cs");
 var listBinPath = Path.Combine(dataDirectory, "ListPatterns.bin");
 var listCodePath = Path.Combine(dataDirectory, "ListPatternData.Data.cs");
+var unitBinPath = Path.Combine(dataDirectory, "UnitPatterns.bin");
+var unitCodePath = Path.Combine(dataDirectory, "UnitPatternData.Data.cs");
 var metaZoneCodePath = Path.Combine(dataDirectory, "MetaZoneData.Data.cs");
 var numberingCodePath = Path.Combine(dataDirectory, "DefaultNumberingSystemData.Data.cs");
 var pluralCodePath = Path.Combine(dataDirectory, "PluralRulesData.Data.cs");
@@ -131,6 +133,21 @@ var listCode = EmitSlotHeaderCode(
     locales.Count,
     lists,
     listResult);
+
+var units = UnitPatternSlots.ExtractAll(inputs, ids);
+var unitResult = SlotFile.Write("JUPT", pin.CldrVersion, units, parents);
+SlotFile.VerifyRoundTrip(unitResult.Bytes, "JUPT", units, parents);
+Console.WriteLine($"  unit patterns: {units.SlotNames.Length} slots; round trip: every locale decodes to what was written");
+PrintSlotStatistics("UnitPatterns.bin", unitResult);
+var unitCode = EmitSlotHeaderCode(
+    pin,
+    "UnitPatternData",
+    "UnitPatterns.bin",
+    [$"{pin.Package("cldr-units-full").FileName} (units.json), npm integrity {pin.Package("cldr-units-full").Integrity}"],
+    "for each style, each sanctioned unit's pattern of each plural category and its pattern for a number per unit, and the pattern of any other compound of two units.",
+    locales.Count,
+    units,
+    unitResult);
 var metaZoneCode = zoneTable.EmitCode(pin);
 
 var nonLatinDefaults = DefaultNumberingSystems.NonLatin(inputs, ids);
@@ -142,9 +159,9 @@ var numberSymbols = NumberSymbols.Build(inputs, ids, parents);
 Console.WriteLine($"  number symbols: {numberSymbols.Entries.Count} entries over {numberSymbols.Sets.Count} distinct sets give all {ids.Count} locales in all {numberSymbols.NumericSystems.Length} numeric systems");
 var minimumGroupingDigits = MinimumGroupingDigits.Entries(inputs, ids, parents);
 Console.WriteLine($"  minimum grouping digits: {minimumGroupingDigits.Count} locales differ from their parent");
-var groupSizes = PatternGroupSizes.Entries(inputs, ids, parents, numberSymbols.NumericSystems);
-Console.WriteLine($"  group sizes: {groupSizes.Count} entries give every pattern of all {ids.Count} locales in all {numberSymbols.NumericSystems.Length} numeric systems");
-var symbolsCode = NumberSymbols.EmitCode(pin, ids.Count, numberSymbols, minimumGroupingDigits, groupSizes);
+var numberPatterns = NumberPatterns.Entries(inputs, ids, parents, numberSymbols.NumericSystems);
+Console.WriteLine($"  number patterns: {numberPatterns.Count} entries give every pattern of all {ids.Count} locales in all {numberSymbols.NumericSystems.Length} numeric systems");
+var symbolsCode = NumberSymbols.EmitCode(pin, ids.Count, numberSymbols, minimumGroupingDigits, numberPatterns);
 
 var defaultContent = DefaultContentLocales.Read(inputs, ids);
 Console.WriteLine($"  default content: {defaultContent.Count} locales cldr-json leaves out, each under a locale it carries");
@@ -162,6 +179,7 @@ foreach (var (name, path, bytesPath, payload, bytes, text) in new[]
              ("TimeZoneNames.bin", zoneNameCodePath, zoneNameBinPath, zoneNameResult.PayloadSha256, zoneNameResult.Bytes, zoneNameCode),
              ("RelativeTimePatterns.bin", relativeTimeCodePath, relativeTimeBinPath, relativeTimeResult.PayloadSha256, relativeTimeResult.Bytes, relativeTimeCode),
              ("ListPatterns.bin", listCodePath, listBinPath, listResult.PayloadSha256, listResult.Bytes, listCode),
+             ("UnitPatterns.bin", unitCodePath, unitBinPath, unitResult.PayloadSha256, unitResult.Bytes, unitCode),
          })
 {
     var committed = File.Exists(path) ? File.ReadAllText(path) : "";

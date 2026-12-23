@@ -122,7 +122,8 @@ internal sealed class JsNumberFormat : ObjectInstance
             "min2" => System.Math.Max(2, localeData.MinimumGroupingDigits),
             _ => 1,
         };
-        _groupSizes = GroupSizesOf(localeData.GroupSizes);
+        _groupSizes = GroupSizesOf(localeData.Patterns);
+        _percentPattern = localeData.Patterns.PercentPattern;
         MinimumIntegerDigits = minimumIntegerDigits;
         MinimumFractionDigits = minimumFractionDigits;
         MaximumFractionDigits = maximumFractionDigits;
@@ -154,12 +155,21 @@ internal sealed class JsNumberFormat : ObjectInstance
 
     /// <summary>
     /// The digits between two group separators, CLDR's for the pattern this formatter writes with
-    /// (<see cref="Data.LocaleNumberData.GroupSizes"/>).
+    /// (<see cref="Data.LocaleNumberData.Patterns"/>).
     /// </summary>
     private readonly Data.GroupSizes _groupSizes;
 
+    /// <summary>CLDR's text around a percentage (<see cref="Data.NumberPatterns.PercentPattern"/>).</summary>
+    private readonly string _percentPattern;
+
+    /// <summary>The patterns of <c>[[Unit]]</c> in <c>[[UnitDisplay]]</c>, resolved when the first number is written.</summary>
+    private UnitAffixes? _unitAffixes;
+
     internal string Locale { get; }
     internal string NumberingSystem => _numberingSystem.Name;
+
+    /// <summary>What <c>Intl.DurationFormat</c> writes between numbers of this locale and numbering system (<see cref="Data.NumberSymbols.TimeSeparator"/>).</summary>
+    internal string TimeSeparator => _numberSymbols.TimeSeparator;
 
     internal string Style { get; }
     internal string? Currency { get; }
@@ -590,105 +600,6 @@ internal sealed class JsNumberFormat : ObjectInstance
         };
     }
 
-    private static string GetUnitSuffix(string unit, string display, bool isPlural)
-    {
-        // This is a simplified version - full implementation would use CLDR data
-        var isLong = string.Equals(display, "long", StringComparison.Ordinal);
-        var isNarrow = string.Equals(display, "narrow", StringComparison.Ordinal);
-
-        // Handle compound units like "kilometer-per-hour"
-        var perIndex = unit.IndexOf("-per-", StringComparison.Ordinal);
-        if (perIndex > 0)
-        {
-            var numerator = unit.Substring(0, perIndex);
-            var denominator = unit.Substring(perIndex + 5);
-
-            var numSuffix = GetUnitSuffix(numerator, display, isPlural);
-            var denomSuffix = GetUnitSuffix(denominator, display, isPlural: false);
-
-            if (isLong)
-            {
-                return $"{numSuffix} per {denomSuffix}";
-            }
-            else
-            {
-                return $"{numSuffix}/{denomSuffix}";
-            }
-        }
-
-        if (isLong)
-        {
-            return unit switch
-            {
-                "meter" => isPlural ? "meters" : "meter",
-                "kilometer" => isPlural ? "kilometers" : "kilometer",
-                "centimeter" => isPlural ? "centimeters" : "centimeter",
-                "millimeter" => isPlural ? "millimeters" : "millimeter",
-                "mile" => isPlural ? "miles" : "mile",
-                "foot" => isPlural ? "feet" : "foot",
-                "inch" => isPlural ? "inches" : "inch",
-                "yard" => isPlural ? "yards" : "yard",
-                "second" => isPlural ? "seconds" : "second",
-                "minute" => isPlural ? "minutes" : "minute",
-                "hour" => isPlural ? "hours" : "hour",
-                "day" => isPlural ? "days" : "day",
-                "week" => isPlural ? "weeks" : "week",
-                "month" => isPlural ? "months" : "month",
-                "year" => isPlural ? "years" : "year",
-                "gram" => isPlural ? "grams" : "gram",
-                "kilogram" => isPlural ? "kilograms" : "kilogram",
-                "pound" => isPlural ? "pounds" : "pound",
-                "ounce" => isPlural ? "ounces" : "ounce",
-                "liter" => isPlural ? "liters" : "liter",
-                "milliliter" => isPlural ? "milliliters" : "milliliter",
-                "gallon" => isPlural ? "gallons" : "gallon",
-                "byte" => isPlural ? "bytes" : "byte",
-                "kilobyte" => isPlural ? "kilobytes" : "kilobyte",
-                "megabyte" => isPlural ? "megabytes" : "megabyte",
-                "gigabyte" => isPlural ? "gigabytes" : "gigabyte",
-                "celsius" => "degrees Celsius",
-                "fahrenheit" => "degrees Fahrenheit",
-                "percent" => "percent",
-                _ => unit
-            };
-        }
-
-        // Short/narrow display
-        return unit switch
-        {
-            "meter" => "m",
-            "kilometer" => "km",
-            "centimeter" => "cm",
-            "millimeter" => "mm",
-            "mile" => "mi",
-            "foot" => "ft",
-            "inch" => "in",
-            "yard" => "yd",
-            "second" => "s",
-            "minute" => "min",
-            "hour" => "h",
-            "day" => isNarrow ? "d" : "day",
-            "week" => isNarrow ? "w" : "wk",
-            "month" => isNarrow ? "M" : "mo",
-            "year" => isNarrow ? "y" : "yr",
-            "gram" => "g",
-            "kilogram" => "kg",
-            "pound" => "lb",
-            "ounce" => "oz",
-            "liter" => isNarrow ? "l" : "L",
-            "milliliter" => "mL",
-            "gallon" => "gal",
-            "byte" => "B",
-            "kilobyte" => "kB",
-            "megabyte" => "MB",
-            "gigabyte" => "GB",
-            "celsius" => "°C",
-            "fahrenheit" => "°F",
-            "percent" => "%",
-            _ => unit
-        };
-    }
-
     /// <summary>
     /// Formats a number and returns an array of parts.
     /// https://tc39.es/ecma402/#sec-partitionnumberpattern
@@ -716,7 +627,7 @@ internal sealed class JsNumberFormat : ObjectInstance
     }
 
     /// <summary>
-    /// Reports the bidi controls a sign or the percent sign carries as literal parts around it, as ICU does: its
+    /// Reports the bidi controls a sign, the percent sign or a unit carries as literal parts around it, as ICU does: its
     /// formatted value trims U+200E, U+200F and U+061C off the ends of a field, so Arabic's minus <c>"\u061C-"</c> is a
     /// <c>literal</c> followed by a <c>minusSign</c> of <c>"-"</c>. A control lands in the literal next to it, if any.
     /// </summary>
@@ -727,7 +638,7 @@ internal sealed class JsNumberFormat : ObjectInstance
         var lastIsSplitLiteral = false;
         foreach (var part in parts)
         {
-            if (part.Type is not ("minusSign" or "plusSign" or "percentSign" or "exponentMinusSign"))
+            if (part.Type is not ("minusSign" or "plusSign" or "percentSign" or "exponentMinusSign" or "unit"))
             {
                 if (lastIsSplitLiteral && string.Equals(part.Type, "literal", StringComparison.Ordinal))
                 {
@@ -840,9 +751,6 @@ internal sealed class JsNumberFormat : ObjectInstance
 
         /// <summary>Whether every digit written is a zero, which is what <c>signDisplay</c> reads.</summary>
         internal bool IsZero => IsAllZeros(IntegerDigits) && IsAllZeros(FractionDigits);
-
-        /// <summary>Whether the number written is one, which is what a unit's name agrees with.</summary>
-        internal bool IsOne => IntegerDigits is "1" && IsAllZeros(FractionDigits);
 
         private static bool IsAllZeros(string digits)
         {
@@ -1528,12 +1436,12 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// name and a percent unit written out stand in the decimal pattern. Under "always" a pattern without separators groups
     /// by threes, as in ICU's <c>Grouper</c>.
     /// </summary>
-    private Data.GroupSizes GroupSizesOf(Data.PatternGroupSizes patterns)
+    private Data.GroupSizes GroupSizesOf(Data.NumberPatterns patterns)
     {
         var sizes = Style switch
         {
             "percent" => patterns.Percent,
-            "unit" when string.Equals(Unit, "percent", StringComparison.Ordinal) && !string.Equals(UnitDisplay, "long", StringComparison.Ordinal) => patterns.Percent,
+            "unit" when IsPercentUnitSign => patterns.Percent,
             "currency" when !string.Equals(CurrencyDisplay, "name", StringComparison.Ordinal)
                 => string.Equals(CurrencySign, "accounting", StringComparison.Ordinal) ? patterns.Accounting : patterns.Currency,
             _ => patterns.Decimal,
@@ -1814,44 +1722,28 @@ internal sealed class JsNumberFormat : ObjectInstance
     }
 
     /// <summary>
-    /// Walks the percent pattern around whatever number stands in it, so the percent sign is written for a
-    /// non-finite value as it is for a finite one.
+    /// Walks CLDR's percent pattern around whatever number stands in it, so the percent sign is written for a non-finite value
+    /// as it is for a finite one, and the sign stands where the locale puts it.
     /// </summary>
-    private void AppendPercentParts(List<NumberFormatPart> parts, in NumberBody body, bool showNegativeSign, bool showPositiveSign)
+    private void AppendPercentParts(List<NumberFormatPart> parts, in NumberBody body, bool showNegativeSign, bool showPositiveSign, string percentSignType = "percentSign")
     {
-        // Get the percent pattern to determine symbol position and spacing
-        var pattern = NumberFormatInfo.PercentPositivePattern;
-
-        // Determine if symbol comes before or after, and if there's spacing
-        // Positive patterns: 0="n %", 1="n%", 2="%n", 3="% n"
-        var symbolAfter = pattern == 0 || pattern == 1;
-        // CLDR's de percent pattern is "#,##0 %" with U+00A0, which is the character
-        // intl402/BigInt/prototype/toLocaleString/de-DE.js asserts; .NET writes a plain space for the
-        // same locale, so the pattern says where the space goes and CLDR says which space it is.
-        const string Nbsp = "\u00A0";
-        var hasSpace = pattern == 0 || pattern == 3;
-
-        if (!symbolAfter)
+        foreach (var c in _percentPattern)
         {
-            // Symbol before number
-            parts.Add(new NumberFormatPart("percentSign", _numberSymbols.PercentSign));
-            if (hasSpace)
+            switch (c)
             {
-                parts.Add(new NumberFormatPart("literal", Nbsp));
+                case '-':
+                    AppendSignPart(parts, showNegativeSign, showPositiveSign);
+                    break;
+                case '0':
+                    AddNumberParts(parts, in body);
+                    break;
+                case '%':
+                    parts.Add(new NumberFormatPart(percentSignType, _numberSymbols.PercentSign));
+                    break;
+                default:
+                    AppendLiteral(parts, c.ToString());
+                    break;
             }
-        }
-
-        AppendSignPart(parts, showNegativeSign, showPositiveSign);
-        AddNumberParts(parts, in body);
-
-        if (symbolAfter)
-        {
-            // Symbol after number
-            if (hasSpace)
-            {
-                parts.Add(new NumberFormatPart("literal", Nbsp));
-            }
-            parts.Add(new NumberFormatPart("percentSign", _numberSymbols.PercentSign));
         }
     }
 
@@ -1869,13 +1761,20 @@ internal sealed class JsNumberFormat : ObjectInstance
     }
 
     /// <summary>
-    /// Walks the CLDR unit pattern around whatever number stands in it, both of its sides included.
+    /// Whether <c>[[Unit]]</c> is the percent sign rather than the word: ICU writes it with the percent style's pattern then,
+    /// so the locale's percent sign stands where that style puts it.
+    /// </summary>
+    private bool IsPercentUnitSign
+        => string.Equals(Unit, "percent", StringComparison.Ordinal) && !string.Equals(UnitDisplay, "long", StringComparison.Ordinal);
+
+    /// <summary>
+    /// Walks the unit pattern of the number's plural category around it, both of the pattern's sides included.
     /// </summary>
     /// <remarks>
     /// A pattern can put text on either side — <c>ja-JP</c>'s long kilometre-per-hour is
     /// <c>"時速 {0} キロメートル"</c> — and https://tc39.es/ecma402/#sec-partitionnumberpattern appends a
-    /// <c>unit</c> part for each, the leading one before the sign. Reporting only the trailing side left
-    /// <c>formatToParts</c> describing a string <c>format</c> never wrote.
+    /// <c>unit</c> part for each, the leading one before the sign. A pattern can also stand for the number: Arabic's long
+    /// year is <c>سنة</c> for one and <c>سنتان</c> for two, and then neither the digits nor the sign is written, as in ICU.
     /// </remarks>
     private void AppendUnitParts(
         List<NumberFormatPart> parts,
@@ -1883,79 +1782,141 @@ internal sealed class JsNumberFormat : ObjectInstance
         bool showNegativeSign,
         bool showPositiveSign)
     {
-        GetUnitAffixes(body.IsOne, out var beforeNumber, out var afterNumber);
+        var unitAffixes = _unitAffixes ??= ResolveUnitAffixes();
+        if (unitAffixes.IsPercentSign)
+        {
+            AppendPercentParts(parts, in body, showNegativeSign, showPositiveSign, percentSignType: "unit");
+            return;
+        }
 
-        AddUnitAffixParts(parts, beforeNumber, leading: true);
-        AppendSignPart(parts, showNegativeSign, showPositiveSign);
-        AddNumberParts(parts, in body);
-        AddUnitAffixParts(parts, afterNumber, leading: false);
+        var affixes = unitAffixes.Of(Locale, in body);
+        parts.AddRange(affixes.BeforeNumber);
+        if (affixes.HasNumber)
+        {
+            AppendSignPart(parts, showNegativeSign, showPositiveSign);
+            AddNumberParts(parts, in body);
+            parts.AddRange(affixes.AfterNumber);
+        }
     }
 
-    /// <summary>
-    /// The two sides of the CLDR unit pattern this formatter writes around one of the unit, or around any other number.
-    /// </summary>
-    private void GetUnitAffixes(bool isSingular, out string beforeNumber, out string afterNumber)
+    /// <summary>The provider's patterns, or CLDR's where it has none.</summary>
+    private UnitAffixes ResolveUnitAffixes()
     {
+        var unit = Unit ?? "";
         var unitDisplay = UnitDisplay ?? "short";
-        var unitStr = Unit ?? "";
-
-        // Try to get unit patterns from CLDR provider
-        var unitPatterns = CldrProvider.GetUnitPatterns(Locale, unitStr, unitDisplay);
-        if (unitPatterns != null)
+        var patterns = CldrProvider.GetUnitPatterns(Locale, unit, unitDisplay);
+        if (patterns is not null && !IsPercentUnitSign)
         {
-            // Extract the two sides of the pattern by removing the {0} placeholder
-            var pattern = isSingular ? (unitPatterns.One ?? unitPatterns.Other) : unitPatterns.Other;
-            var placeholderIndex = pattern.IndexOf("{0}", StringComparison.Ordinal);
-
-            beforeNumber = placeholderIndex >= 0 ? pattern.Substring(0, placeholderIndex) : "";
-            afterNumber = placeholderIndex >= 0 ? pattern.Substring(placeholderIndex + 3) : "";
-            return;
+            return new UnitAffixes(patterns, isPercentSign: false);
         }
 
-        // Fallback to legacy behavior, which only ever writes a suffix
-        beforeNumber = "";
-
-        // Narrow display never has space; percent/degree units don't have space
-        var needsSpace = !string.Equals(unitDisplay, "narrow", StringComparison.Ordinal) &&
-                        !string.Equals(unitStr, "percent", StringComparison.Ordinal) &&
-                        !string.Equals(unitStr, "celsius", StringComparison.Ordinal) &&
-                        !string.Equals(unitStr, "fahrenheit", StringComparison.Ordinal);
-
-        afterNumber = (needsSpace ? " " : "") + GetUnitSuffix(unitStr, unitDisplay, isPlural: !isSingular);
+        var cldrPatterns = Data.UnitPatternData.Shared.GetLocale(Locale).GetPatterns(unit, unitDisplay)!;
+        patterns ??= cldrPatterns;
+        return new UnitAffixes(patterns, isPercentSign: IsPercentUnitSign && string.Equals(patterns.Other, cldrPatterns.Other, StringComparison.Ordinal));
     }
 
-    /// <summary>
-    /// Splits one side of a unit pattern into the parts it is made of: the unit name, and the literal
-    /// separating it from the number, which is a no-break space in some locales.
-    /// </summary>
-    private static void AddUnitAffixParts(List<NumberFormatPart> parts, string affix, bool leading)
+    /// <summary>A unit pattern as the parts it is written with, before its number and after it.</summary>
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
+    private readonly record struct UnitAffix(NumberFormatPart[] BeforeNumber, NumberFormatPart[] AfterNumber, bool HasNumber)
     {
-        if (affix.Length == 0)
+        internal static UnitAffix Of(string pattern)
         {
-            return;
+            var number = pattern.IndexOf("{0}", StringComparison.Ordinal);
+            return number < 0
+                ? new UnitAffix(PartsOf(pattern), [], HasNumber: false)
+                : new UnitAffix(PartsOf(pattern.Substring(0, number)), PartsOf(pattern.Substring(number + 3)), HasNumber: true);
         }
 
-        // the separator sits between the two, so it trails a prefix and leads a suffix
-        var separatorIndex = leading ? affix.Length - 1 : 0;
-        var hasSeparator = char.IsWhiteSpace(affix[separatorIndex]);
-        var unit = hasSeparator
-            ? (leading ? affix.Substring(0, separatorIndex) : affix.Substring(1))
-            : affix;
-
-        if (leading && unit.Length > 0)
+        /// <summary>
+        /// The unit's name and, as the literals ICU reports them as, the spaces and bidi controls at its ends: a no-break space
+        /// between the number and the name in some locales.
+        /// </summary>
+        private static NumberFormatPart[] PartsOf(string text)
         {
-            parts.Add(new NumberFormatPart("unit", unit));
+            var start = 0;
+            while (start < text.Length && IsSeparator(text[start]))
+            {
+                start++;
+            }
+
+            var end = text.Length;
+            while (end > start && IsSeparator(text[end - 1]))
+            {
+                end--;
+            }
+
+            var parts = new List<NumberFormatPart>(3);
+            Add("literal", 0, start);
+            Add("unit", start, end);
+            Add("literal", end, text.Length);
+            return parts.ToArray();
+
+            void Add(string type, int from, int to)
+            {
+                if (from < to)
+                {
+                    parts.Add(new NumberFormatPart(type, text.Substring(from, to - from)));
+                }
+            }
         }
 
-        if (hasSeparator)
-        {
-            parts.Add(new NumberFormatPart("literal", affix.Substring(separatorIndex, 1)));
-        }
-
-        if (!leading && unit.Length > 0)
-        {
-            parts.Add(new NumberFormatPart("unit", unit));
-        }
+        private static bool IsSeparator(char c) => char.IsWhiteSpace(c) || Data.NumberSymbols.IsBidiControl(c);
     }
 
+    /// <summary>The patterns of a unit by the plural category of the number they are written around.</summary>
+    private sealed class UnitAffixes
+    {
+        private readonly UnitAffix _zero;
+        private readonly UnitAffix _one;
+        private readonly UnitAffix _two;
+        private readonly UnitAffix _few;
+        private readonly UnitAffix _many;
+        private readonly UnitAffix _other;
+
+        /// <summary>Whether every number has the same pattern, as <c>{0} km</c> is in most languages.</summary>
+        private readonly bool _isInvariant;
+
+        internal UnitAffixes(UnitPatterns patterns, bool isPercentSign)
+        {
+            IsPercentSign = isPercentSign;
+            string?[] categories = [patterns.Zero, patterns.One, patterns.Two, patterns.Few, patterns.Many];
+            _isInvariant = System.Array.TrueForAll(categories, IsOther);
+            _other = UnitAffix.Of(patterns.Other);
+            _zero = Of(patterns.Zero);
+            _one = Of(patterns.One);
+            _two = Of(patterns.Two);
+            _few = Of(patterns.Few);
+            _many = Of(patterns.Many);
+
+            // a category without a pattern has the other one
+            bool IsOther(string? pattern) => pattern is null || string.Equals(pattern, patterns.Other, StringComparison.Ordinal);
+
+            UnitAffix Of(string? pattern) => IsOther(pattern) ? _other : UnitAffix.Of(pattern!);
+        }
+
+        /// <summary>
+        /// Whether the percent style's pattern is written instead (<see cref="IsPercentUnitSign"/>), which a provider with a
+        /// pattern of its own for the unit displaces.
+        /// </summary>
+        internal bool IsPercentSign { get; }
+
+        /// <summary>The pattern of the number as it is written: English has 1 second and 1.0 seconds.</summary>
+        internal UnitAffix Of(string locale, in NumberBody body)
+        {
+            if (_isInvariant || body.NonFinite is not null)
+            {
+                return _other;
+            }
+
+            return Data.PluralRulesData.Select(locale, ordinal: false, Data.PluralOperands.Of(body.IntegerDigits, body.FractionDigits, 0)) switch
+            {
+                "zero" => _zero,
+                "one" => _one,
+                "two" => _two,
+                "few" => _few,
+                "many" => _many,
+                _ => _other,
+            };
+        }
+    }
 }

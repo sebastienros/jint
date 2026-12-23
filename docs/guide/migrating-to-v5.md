@@ -10076,8 +10076,8 @@ new Intl.DurationFormat("de", { style: "digital" })
 The values on the left are modern .NET's; .NET Framework's differed from them in other locales. The same symbols reach
 `Number.prototype.toLocaleString`, `BigInt.prototype.toLocaleString`, `Intl.RelativeTimeFormat`'s number and
 `Intl.DurationFormat`'s decimal separator, group separator and minus sign. A currency amount takes CLDR's monetary
-separators where a locale has its own (`fr-CH` writes francs with `.`, `de-AT` groups euros with `.`). The percent and
-currency patterns and the text of `NaN` and `Infinity` are still .NET's.
+separators where a locale has its own (`fr-CH` writes francs with `.`, `de-AT` groups euros with `.`). The currency
+patterns and the text of `NaN` and `Infinity` are still .NET's.
 
 `formatToParts` reports a sign's bidi controls the way ICU does, as `literal` parts around it: `ar-EG`'s `-1` was a
 `minusSign` of U+061C ARABIC LETTER MARK and `-`, and is now a `literal` U+061C followed by a `minusSign` of `-`. The
@@ -10282,13 +10282,12 @@ partition the specification defines, whose numbers come from `Intl.NumberFormat`
 | `{ seconds: "numeric" }` | 2 min 3 s | `2 min, 3 seconds` | `2 min, 3` |
 | `{ style: "digital", secondsDisplay: "auto" }` | 1 h | `1:00:00` | `1:00` |
 | `{ style: "long" }` | 1e20 ns | `9,223,372,036,854,775,807 nanoseconds` | `100,000,000,000,000,000,000 nanoseconds` |
-| `{ style: "long" }` in `de` | 1 year 2 months 3 days | `1 year, 2 month, 3 day` | `1 year, 2 months und 3 days` |
+| `{ style: "long" }` in `de` | 1 year 2 months 3 days | `1 year, 2 month, 3 day` | `1 Jahr, 2 Monate und 3 Tage` |
 
 - `fractionalDigits` applies to a named unit too, and truncates in every style.
 - `formatToParts` of a duration that displays nothing is empty, as `format` was, instead of `0 sec`.
 - `resolvedOptions()` reports `"2-digit"` for minutes and seconds after a numeric unit.
-- The unit names are still English unless the CLDR provider has the locale's own, so a separator such as `und` can stand
-  between English names. Override `DefaultCldrProvider.GetUnitPatterns` to supply them.
+- The unit names and the separator of a digital duration are the locale's ([4.302](#4-302-a-unit-is-written-in-the-locale-s-language)).
 
 `Intl.NumberFormat` changed with it. A decimal string with more digits than a double holds now follows `roundingMode`
 and `roundingIncrement` and keeps its fraction beside a unit, and such a string and a `BigInt` follow
@@ -10297,7 +10296,7 @@ and `roundingIncrement` and keeps its fraction beside a unit, and such a string 
 
 **What could break:** recorded or parsed durations with a numeric unit, or in a language other than English.
 
-### 4.300 A number's groups are as wide as CLDR's pattern says
+### 4.301 A number's groups are as wide as CLDR's pattern says
 
 How many digits `Intl.NumberFormat` puts between two separators came from .NET's `NumberGroupSizes`: one answer per
 culture, and three digits for a locale .NET has no data for. It now comes from the CLDR pattern the number is written
@@ -10321,6 +10320,40 @@ new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", currencySig
 `toLocaleString`, `Intl.RelativeTimeFormat` and `Intl.DurationFormat` write their numbers the same way.
 
 **What could break:** recorded, compared or parsed numbers of these locales, from six digits on (three in Toki Pona).
+
+### 4.302 A unit is written in the locale's language
+
+`Intl.NumberFormat` named a unit in English in every locale, `kilometer-per-hour` in four languages aside, and
+`Intl.DurationFormat` with it. Both now write CLDR 48's pattern for the locale, the unit and the plural category of the
+number, which `tools/cldr-dates` embeds as `UnitPatterns.bin` (134 KB):
+
+```js
+const long = { style: "unit", unitDisplay: "long" };
+new Intl.NumberFormat("es", { ...long, unit: "year" }).format(5);         // 4.x / earlier 5.0: "5 years"     5.x: "5 años"
+new Intl.NumberFormat("ru", { ...long, unit: "day" }).format(3);          // 4.x / earlier 5.0: "3 days"      5.x: "3 дня"
+new Intl.NumberFormat("ar", { ...long, unit: "year" }).format(1);         // 4.x / earlier 5.0: "1 year"      5.x: "سنة"
+new Intl.NumberFormat("en", { style: "unit", unit: "month" }).format(2);  // 4.x / earlier 5.0: "2 mo"        5.x: "2 mths"
+new Intl.NumberFormat("en", { ...long, unit: "second", minimumFractionDigits: 1 })
+    .format(1);                                                           // 4.x / earlier 5.0: "1.0 second"  5.x: "1.0 seconds"
+new Intl.DurationFormat("da", { style: "digital" })
+    .format({ hours: 1, minutes: 2, seconds: 3 });                        // 4.x / earlier 5.0: "1:02:03"     5.x: "1.02.03"
+```
+
+- English changed too. More than one `month`, `week` or `year` is `mths`, `wks` or `yrs` in short form. Fifteen units that
+  were written as their identifier have a name (`2 fluid ounces`, `2 ha`, `2 TB`). The narrow month, foot, inch and pound are
+  `2m`, `2′`, `2″` and `2#`.
+- A digital duration has the locale's separator: a full stop in Danish, Finnish and Indonesian.
+- The percent sign stands where CLDR's pattern puts it on every runtime, in `style: "percent"` and beside
+  `unit: "percent"`: `-%5` in Turkish, `5%` in Latin American Spanish.
+- `DefaultCldrProvider.GetUnitPatterns` answers from the same data: for every locale, and `null` for a unit ECMA-402 does
+  not sanction, which it used to name in English.
+- A provider's own patterns are used for every plural category they have, where only `One` and `Other` were read.
+  Where a provider answers `null`, CLDR's pattern is written instead of an English one.
+
+`Intl.PluralRules` no longer throws for a number of thirty digits or more that is written with a fraction.
+
+**What could break:** recorded, compared or parsed units and durations, in English as well, and a provider that relied on
+only `One` and `Other` being read.
 
 ## 5. New in v5
 

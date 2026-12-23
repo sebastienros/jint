@@ -63,6 +63,8 @@ public class IntlPluralRulesTests
     [TestCase("ru", "{ minimumFractionDigits: 1 }", 1, "other")]
     [TestCase("fr", "{ notation: 'compact' }", 1200000, "many")]
     [TestCase("fr", "{ notation: 'compact' }", 1200, "other")]
+    [TestCase("en", "{ minimumFractionDigits: 1 }", 1e30, "other")]
+    [TestCase("pl", "{ minimumFractionDigits: 1 }", 1e30, "other")]
     public void ReadsTheOperandsFromTheNumberAsTheDigitOptionsWriteIt(string locale, string options, double value, string expected)
     {
         new Engine().Evaluate($"new Intl.PluralRules('{locale}', {options}).select({value.ToString(System.Globalization.CultureInfo.InvariantCulture)})")

@@ -15,7 +15,7 @@
 # resolving here until somebody re-runs that.
 #
 verified: 2026-12-03
-anchors: 1415
+anchors: 1417
 absent: 2
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
@@ -1059,6 +1059,7 @@ ecma402 sec-intl.segmenter.prototype.resolvedoptions
 ecma402 sec-intl.segmenter.prototype.segment
 ecma402 sec-intl.segmenter.supportedlocalesof
 ecma402 sec-intl.supportedvaluesof
+ecma402 sec-issanctionedsingleunitidentifier
 ecma402 sec-isstructurallyvalidlanguagetag
 ecma402 sec-listformatparts
 ecma402 sec-lookupmatcher
@@ -1107,6 +1108,7 @@ ecma402 sup-string.prototype.tolocalelowercase
 ecma402 sup-string.prototype.tolocaleuppercase
 ecma402 table-datetimeformat-components
 ecma402 table-numbering-system-digits
+ecma402 table-sanctioned-single-unit-identifiers
 proposal-array-grouping sec-map.groupby
 proposal-array-grouping sec-object.groupby
 proposal-arraybuffer-transfer sec-arraybuffer.prototype.transfer

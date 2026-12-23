@@ -73,6 +73,26 @@ public class IntlNumberSymbolTests
     }
 
     /// <summary>
+    /// The percent sign stands where CLDR's pattern puts it, on the side, at the distance and beyond the number's sign as the
+    /// locale has it. The values are Node 26's.
+    /// </summary>
+    [TestCase("en", -5, "minusSign:-|integer:5|percentSign:%")]
+    [TestCase("de", -5, "minusSign:-|integer:5|literal:\u00a0|percentSign:%")]
+    [TestCase("fr", -5, "minusSign:-|integer:5|literal:\u00a0|percentSign:%")]
+    [TestCase("es", 5, "integer:5|literal:\u00a0|percentSign:%")]
+    [TestCase("es-419", 5, "integer:5|percentSign:%")]
+    [TestCase("tr", -5, "minusSign:-|percentSign:%|integer:5")]
+    [TestCase("eu", -5, "minusSign:\u2212|percentSign:%|literal:\u00a0|integer:5")]
+    [TestCase("blo", -5, "percentSign:%|literal:\u00a0|minusSign:-|integer:5")]
+    [TestCase("blo", 5, "percentSign:%|literal:\u00a0|integer:5")]
+    public void ThePercentSignStandsWhereTheLocalePutsIt(string locale, int percent, string expected)
+    {
+        new Engine().Evaluate(
+                $"new Intl.NumberFormat('{locale}', {{ style: 'percent' }}).formatToParts({percent} / 100).map(function (p) {{ return p.type + ':' + p.value; }}).join('|')")
+            .AsString().Should().Be(expected);
+    }
+
+    /// <summary>
     /// CLDR's <c>currencyDecimal</c> and <c>currencyGroup</c>: Swiss French writes a franc amount with a full stop, Austrian
     /// German groups a euro amount with one. ICU looks a monetary separator up in the numbering system's symbols and
     /// then in the Latin ones, so the Latin one reaches an Arabic-Indic amount too.
@@ -315,11 +335,11 @@ public class IntlNumberSymbolTests
     {
         var threes = new GroupSizes(3, 3);
         var twos = new GroupSizes(3, 2);
-        NumberSymbolData.Of("kok-IN", "latn").GroupSizes.Decimal.Should().Be(twos, "kok-IN is served by kok");
-        NumberSymbolData.Of("en-IN", "latn").GroupSizes.Decimal.Should().Be(twos, "en-IN's own");
-        NumberSymbolData.Of("en-GB", "latn").GroupSizes.Decimal.Should().Be(threes, "nothing between en-GB and the root says otherwise");
-        NumberSymbolData.Of("bn-IN", "beng").GroupSizes.Percent.Should().Be(threes, "bn's Bengali percent pattern");
-        NumberSymbolData.Of("bn-IN", "thai").GroupSizes.Percent.Should().Be(twos, "bn has no Thai patterns, so its Latin one");
-        NumberSymbolData.Of("xx-unknown", "latn").GroupSizes.Decimal.Should().Be(threes, "an unknown language is served by the root");
+        NumberSymbolData.Of("kok-IN", "latn").Patterns.Decimal.Should().Be(twos, "kok-IN is served by kok");
+        NumberSymbolData.Of("en-IN", "latn").Patterns.Decimal.Should().Be(twos, "en-IN's own");
+        NumberSymbolData.Of("en-GB", "latn").Patterns.Decimal.Should().Be(threes, "nothing between en-GB and the root says otherwise");
+        NumberSymbolData.Of("bn-IN", "beng").Patterns.Percent.Should().Be(threes, "bn's Bengali percent pattern");
+        NumberSymbolData.Of("bn-IN", "thai").Patterns.Percent.Should().Be(twos, "bn has no Thai patterns, so its Latin one");
+        NumberSymbolData.Of("xx-unknown", "latn").Patterns.Decimal.Should().Be(threes, "an unknown language is served by the root");
     }
 }
