@@ -88,19 +88,16 @@ public class TemporalPlainMonthDayTests
     [InlineData("roc", "year: 112, monthCode: 'M02', day: 29", "1972-02-28")]
     [InlineData("roc", "year: 113, monthCode: 'M02', day: 29", "1972-02-29")]
     // The year does not have the leap month, so it is the regular one
-    [Theory]
     [InlineData("hebrew", "year: 5783, monthCode: 'M05L', day: 1", "1972-02-16")]
     [InlineData("hebrew", "year: 5784, monthCode: 'M05L', day: 1", "1970-02-07")]
     [InlineData("chinese", "year: 2021, monthCode: 'M05L', day: 6", "1972-06-16")]
     [InlineData("chinese", "year: 2009, monthCode: 'M05L', day: 6", "1971-06-28")]
     // and the ordinal beside it is that of the regular month
-    [Theory]
     [InlineData("hebrew", "year: 5783, month: 6, monthCode: 'M05L', day: 1", "1972-02-16")]
     [InlineData("hebrew", "year: 5784, month: 6, monthCode: 'M05L', day: 1", "1970-02-07")]
     [InlineData("chinese", "year: 2021, month: 5, monthCode: 'M05L', day: 1", "1972-06-11")]
     [InlineData("chinese", "year: 2020, month: 7, monthCode: 'M06L', day: 1", "1972-07-11")]
     // The limits are those of ISO dates, whatever number the calendar gives the year
-    [Theory]
     [InlineData("buddhist", "year: 276303, monthCode: 'M02', day: 29", "1972-02-29")]
     [InlineData("roc", "year: -273732, monthCode: 'M02', day: 29", "1972-02-28")]
     [InlineData("hebrew", "year: 279000, monthCode: 'M01', day: 1", "1972-09-09")]
@@ -141,7 +138,6 @@ public class TemporalPlainMonthDayTests
     [InlineData("gregory", "era: 'ce', eraYear: 2021, year: 2020, monthCode: 'M02', day: 1", "RangeError")]
     [InlineData("coptic", "year: 1739, month: 3, monthCode: 'M02', day: 1", "RangeError")]
     // The ordinal is that of neither the leap month, which the year does not have, nor the regular one
-    [Theory]
     [InlineData("hebrew", "year: 5783, month: 5, monthCode: 'M05L', day: 1", "RangeError")]
     [InlineData("chinese", "year: 2021, month: 6, monthCode: 'M05L', day: 1", "RangeError")]
     [InlineData("roc", "year: 275760, monthCode: 'M02', day: 29", "RangeError")]
