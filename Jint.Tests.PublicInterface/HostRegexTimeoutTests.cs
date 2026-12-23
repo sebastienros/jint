@@ -132,30 +132,28 @@ public class HostRegexTimeoutTests
     }
 
     /// <summary>
-    /// The regex timeout bounds the work a compile may do, not which matchers an engine may be handed: a
-    /// compile that outran one engine's budget is not cached and leaves nothing for a roomier engine to
-    /// trip over, and once a roomier engine has compiled (and, on its second compile, cached) the pattern,
-    /// the tight engine is served the shared matcher at no compile cost. Its matches still run under its own
-    /// budget, which the two tests above pin.
+    /// The regex timeout bounds the work a compile may do as well, and a refusal is the refusing engine's alone:
+    /// it leaves nothing behind for a roomier engine to trip over, which compiles the pattern under its own budget.
     /// </summary>
+    /// <remarks>
+    /// That the tight engine is served the matcher once roomier ones have cached it is pinned by
+    /// <c>RegExpParseCacheTests</c> in <c>Jint.Tests</c>, which runs beside no other fixture. It cannot be asked
+    /// here: the process-wide cache admits a pattern on its second compile only while no other pattern has taken
+    /// its slot in between, and the fixtures running beside this one compile patterns of their own.
+    /// </remarks>
     [Test]
-    public void ACompileRefusedUnderATightBudgetIsNeitherCachedNorRefusedOnceAnotherEngineHasCompiledIt()
+    public void ACompileRefusedUnderATightBudgetIsNotRefusedUnderARoomierOne()
     {
         // Enough i-flag class-set-operation classes to charge more compile work than a 1 ms timeout allows, with a
         // unique tail so no other test can have compiled this pattern before.
         var heavy = $"'[\\\\p{{L}}--\\\\p{{Lu}}]'.repeat(1500) + '{Guid.NewGuid():N}'";
-        var construct = $"new RegExp({heavy}, 'iv').source.length";
+        var construct = $"new RegExp({heavy}, 'iv')";
         var tight = new Engine(o => o.Constraints.RegexTimeout = TimeSpan.FromMilliseconds(1));
 
         Invoking(() => tight.Evaluate(construct)).Should().ThrowExactly<RegexMatchTimeoutException>();
 
-        var roomy = new Engine();
-        var length = roomy.Evaluate(construct).AsNumber();
-        roomy.Evaluate(construct).AsNumber().Should().Be(length);
-
-        tight.Evaluate(construct).AsNumber().Should().Be(
-            length,
-            "a matcher another engine already paid to compile costs this engine no compile work, so its compile budget has nothing to refuse");
+        new Engine().Evaluate($"{construct}.test('')").AsBoolean().Should().BeFalse(
+            "the refusal belongs to the engine whose budget ran out, so another engine gets a working matcher for the same pattern");
     }
 
     /// <summary>
