@@ -442,27 +442,7 @@ internal sealed class JsNumberFormat : ObjectInstance
         }
 
         var body = FormatExactToString(abs, fractionDigits, isNegative);
-        var sign = SignFor(isNegative, body.IsZero);
-
-        var parts = new List<NumberFormatPart>();
-        switch (Style)
-        {
-            case "currency":
-                AppendCurrencyParts(parts, in body, sign.ShowNegative, sign.ShowPositive);
-                break;
-            case "percent":
-                AppendPercentParts(parts, in body, sign.ShowNegative, sign.ShowPositive);
-                break;
-            case "unit":
-                AppendUnitParts(parts, in body, sign.ShowNegative, sign.ShowPositive);
-                break;
-            default:
-                AppendSignPart(parts, sign.ShowNegative, sign.ShowPositive);
-                AddNumberParts(parts, in body);
-                break;
-        }
-
-        return parts;
+        return WritePattern(in body, SignFor(isNegative, body.IsZero));
     }
 
     /// <summary>
@@ -740,7 +720,8 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// decimal string — as well as one read as a <see cref="double"/>, and an exact value's digits are
     /// not a <c>long</c>. <see cref="FractionDigits"/> is empty when ToRawFixed's last two steps removed
     /// every one of them, which is what decides whether a decimal separator is written at all: neither
-    /// lane writes a separator with nothing after it.
+    /// lane writes a separator with nothing after it. Under a notation the digits are the scaled number's, and
+    /// <see cref="Exponent"/> and <see cref="CompactSuffix"/> say what was scaled away.
     /// </remarks>
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
     private readonly record struct NumberBody(string IntegerDigits, string FractionDigits, NumberFormatPart? NonFinite)
@@ -748,6 +729,12 @@ internal sealed class JsNumberFormat : ObjectInstance
         internal static NumberBody Finite(string integerDigits, string fractionDigits) => new(integerDigits, fractionDigits, null);
 
         internal static NumberBody Of(NumberFormatPart nonFinite) => new("", "", nonFinite);
+
+        /// <summary>The power of ten the digits are scaled down by, https://tc39.es/ecma402/#sec-computeexponent's.</summary>
+        internal int Exponent { get; init; }
+
+        /// <summary>The abbreviation compact notation writes for <see cref="Exponent"/>, or empty.</summary>
+        internal string CompactSuffix { get; init; } = "";
 
         /// <summary>Whether every digit written is a zero, which is what <c>signDisplay</c> reads.</summary>
         internal bool IsZero => IsAllZeros(IntegerDigits) && IsAllZeros(FractionDigits);
@@ -1060,20 +1047,38 @@ internal sealed class JsNumberFormat : ObjectInstance
             return FormatNonFiniteToParts(value);
         }
 
-        // Handle notation first
-        if (!string.Equals(Notation, "standard", StringComparison.Ordinal))
+        // negative zero takes the negative pattern too, per https://tc39.es/ecma402/#sec-getnumberformatpattern
+        var isNegative = value < 0 || IsNegativeZero(value);
+        var isScaled = string.Equals(Style, "percent", StringComparison.Ordinal) || !string.Equals(Notation, "standard", StringComparison.Ordinal);
+        var body = isScaled ? FormatScaledToString(value) : FormatNumericToString(value);
+        return WritePattern(in body, SignFor(isNegative, body.IsZero));
+    }
+
+    /// <summary>
+    /// Walks the pattern https://tc39.es/ecma402/#sec-getnumberformatpattern selects for this style around
+    /// <paramref name="body"/>, whatever number that is: an ordinary one, one under a notation, NaN or an infinity.
+    /// </summary>
+    private List<NumberFormatPart> WritePattern(in NumberBody body, SignDecision sign)
+    {
+        var parts = new List<NumberFormatPart>();
+        switch (Style)
         {
-            return FormatNotationToParts(value);
+            case "currency":
+                AppendCurrencyParts(parts, in body, sign.ShowNegative, sign.ShowPositive);
+                break;
+            case "percent":
+                AppendPercentParts(parts, in body, sign.ShowNegative, sign.ShowPositive);
+                break;
+            case "unit":
+                AppendUnitParts(parts, in body, sign.ShowNegative, sign.ShowPositive);
+                break;
+            default:
+                AppendSignPart(parts, sign.ShowNegative, sign.ShowPositive);
+                AddNumberParts(parts, in body);
+                break;
         }
 
-        // Handle different styles
-        return Style switch
-        {
-            "currency" => FormatCurrencyToParts(value),
-            "percent" => FormatPercentToParts(value),
-            "unit" => FormatUnitToParts(value),
-            _ => FormatDecimalToParts(value)
-        };
+        return parts;
     }
 
     /// <summary>
@@ -1090,8 +1095,6 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// </remarks>
     private List<NumberFormatPart> FormatNonFiniteToParts(double value)
     {
-        var parts = new List<NumberFormatPart>();
-
         var isNaN = double.IsNaN(value);
         var body = NumberBody.Of(isNaN
             ? new NumberFormatPart("nan", NumberFormatInfo.NaNSymbol)
@@ -1107,27 +1110,10 @@ internal sealed class JsNumberFormat : ObjectInstance
             _ => false
         };
 
-        switch (Style)
-        {
-            case "currency":
-                AppendCurrencyParts(parts, in body, showNegativeSign, showPositiveSign);
-                break;
-            case "percent":
-                AppendPercentParts(parts, in body, showNegativeSign, showPositiveSign);
-                break;
-            case "unit":
-                AppendUnitParts(parts, in body, showNegativeSign, showPositiveSign);
-                break;
-            default:
-                AppendSignPart(parts, showNegativeSign, showPositiveSign);
-                AddNumberParts(parts, in body);
-                break;
-        }
-
-        return parts;
+        return WritePattern(in body, new SignDecision(showNegativeSign, showPositiveSign));
     }
 
-    /// <summary>Which of the two signs a pattern writes around a finite value.</summary>
+    /// <summary>Which of the two signs a pattern writes.</summary>
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
     private readonly record struct SignDecision(bool ShowNegative, bool ShowPositive);
 
@@ -1169,27 +1155,20 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// Writes the number a pattern wraps, with the decimal and group separators of the locale and numbering system.
     /// </summary>
     private void AddNumberParts(List<NumberFormatPart> parts, in NumberBody body)
-    {
-        if (body.NonFinite is { } nonFinite)
-        {
-            parts.Add(nonFinite);
-            return;
-        }
-
-        FormatIntegerToParts(parts, body.IntegerDigits, _numberSymbols.Group);
-
-        if (body.FractionDigits.Length > 0)
-        {
-            parts.Add(new NumberFormatPart("decimal", _numberSymbols.Decimal));
-            parts.Add(new NumberFormatPart("fraction", body.FractionDigits));
-        }
-    }
+        => AddNumberParts(parts, in body, _numberSymbols.Group, _numberSymbols.Decimal);
 
     /// <summary>
     /// Writes the number a currency pattern wraps, with CLDR's monetary separators: <c>currencyDecimal</c> and
     /// <c>currencyGroup</c>, which are the ordinary ones except where a locale says otherwise (<c>fr-CH</c>, <c>de-AT</c>).
     /// </summary>
     private void AddCurrencyNumberParts(List<NumberFormatPart> parts, in NumberBody body)
+        => AddNumberParts(parts, in body, _numberSymbols.CurrencyGroup, _numberSymbols.CurrencyDecimal);
+
+    /// <summary>
+    /// https://tc39.es/ecma402/#sec-partitionnotationsubpattern: the number and, under a notation, its abbreviation or
+    /// exponent, which stand together wherever the style's pattern has its number.
+    /// </summary>
+    private void AddNumberParts(List<NumberFormatPart> parts, in NumberBody body, string groupSeparator, string decimalSeparator)
     {
         if (body.NonFinite is { } nonFinite)
         {
@@ -1197,103 +1176,77 @@ internal sealed class JsNumberFormat : ObjectInstance
             return;
         }
 
-        FormatIntegerToParts(parts, body.IntegerDigits, _numberSymbols.CurrencyGroup);
+        FormatIntegerToParts(parts, body.IntegerDigits, groupSeparator);
 
         if (body.FractionDigits.Length > 0)
         {
-            parts.Add(new NumberFormatPart("decimal", _numberSymbols.CurrencyDecimal));
+            parts.Add(new NumberFormatPart("decimal", decimalSeparator));
             parts.Add(new NumberFormatPart("fraction", body.FractionDigits));
         }
+
+        switch (Notation)
+        {
+            case "compact":
+                AppendCompactSuffix(parts, body.CompactSuffix);
+                break;
+            case "scientific" or "engineering":
+                parts.Add(new NumberFormatPart("exponentSeparator", "E"));
+                if (body.Exponent < 0)
+                {
+                    parts.Add(new NumberFormatPart("exponentMinusSign", _numberSymbols.MinusSign));
+                }
+
+                parts.Add(new NumberFormatPart("exponentInteger", System.Math.Abs(body.Exponent).ToString(CultureInfo.InvariantCulture)));
+                break;
+        }
     }
 
     /// <summary>
-    /// https://tc39.es/ecma402/#sec-partitionnumberpattern under a notation: the exponent
-    /// https://tc39.es/ecma402/#sec-computeexponent picks, and the digits
-    /// https://tc39.es/ecma402/#sec-formatnumberstring writes for the mantissa it scales the value down to.
+    /// The digits https://tc39.es/ecma402/#sec-partitionnumberpattern writes for a finite value it scales first: a percentage by
+    /// a hundred, and a number under a notation by the exponent https://tc39.es/ecma402/#sec-computeexponent picks.
     /// </summary>
     /// <remarks>
-    /// The mantissa is an ordinary number to that operation, so a digit option applies to it exactly as it
-    /// applies to a standard-notation number. None of the three notations read one: each rounded a mantissa
-    /// of its own at <c>maximumFractionDigits</c> and never looked at <c>[[MaximumSignificantDigits]]</c>,
-    /// so <c>{ notation: "scientific", maximumSignificantDigits: 2 }</c> wrote <c>"1.235E4"</c> for 12345
-    /// where every other engine writes <c>"1.2E4"</c>. Compact then split its own mantissa with a cast to
-    /// <c>long</c>, which .NET pins instead of throwing, so every value from 2^63 up wrote
-    /// <see cref="long.MaxValue"/>'s digits and <c>1e300</c> came out <c>"9223372036854775807T"</c>.
+    /// Scaling moves the decimal point in the digits of <c>Number::toString</c>. Multiplying and dividing the
+    /// <see cref="double"/> would add digits the value does not have, which a rounding mode such as <c>ceil</c> then rounds up,
+    /// and would overflow near <see cref="double.MaxValue"/>. The value's sign takes part in the rounding that can carry into the
+    /// next magnitude, as in ICU: under <c>ceil</c>, compact notation writes 999999 as <c>1M</c> and -999999 as <c>-999K</c>.
     /// </remarks>
-    private List<NumberFormatPart> FormatNotationToParts(double value)
+    private NumberBody FormatScaledToString(double value)
     {
-        var parts = new List<NumberFormatPart>();
-
-        // negative zero takes the negative pattern too, per https://tc39.es/ecma402/#sec-getnumberformatpattern
-        var isNegative = value < 0 || IsNegativeZero(value);
-        var absValue = System.Math.Abs(value);
-
-        var exponent = ComputeExponent(absValue, out var compactSuffix);
-        var body = FormatNumericToString(ScaleDown(absValue, exponent));
-
-        var sign = SignFor(isNegative, body.IsZero);
-        AppendSignPart(parts, sign.ShowNegative, sign.ShowPositive);
-
-        if (exponent == 0)
+        if (value == 0)
         {
-            // nothing was scaled, so the number is written by the standard sub-pattern — the one that groups
-            AddNumberParts(parts, in body);
-        }
-        else
-        {
-            AddNotationNumberParts(parts, in body);
+            return FormatExactToString(BigInteger.Zero, 0, isNegative: false);
         }
 
-        if (string.Equals(Notation, "compact", StringComparison.Ordinal))
+        DecimalDigitsOf(System.Math.Abs(value), out var significand, out var magnitude);
+        var mantissa = BigInteger.Parse(significand, CultureInfo.InvariantCulture);
+        if (string.Equals(Style, "percent", StringComparison.Ordinal))
         {
-            AppendCompactSuffix(parts, compactSuffix);
-            return parts;
+            magnitude += 2;
         }
 
-        parts.Add(new NumberFormatPart("exponentSeparator", "E"));
-
-        if (exponent < 0)
+        var exponent = ComputeExponentForMagnitude(magnitude, out var compactSuffix);
+        var body = ScaledDownBy(exponent);
+        if (!body.IsZero && MagnitudeOf(in body) != magnitude - exponent)
         {
-            parts.Add(new NumberFormatPart("exponentMinusSign", _numberSymbols.MinusSign));
+            // rounding carried into the next magnitude, which can have an exponent of its own: 999999 is 1M, not 1000K
+            var carriedExponent = ComputeExponentForMagnitude(magnitude + 1, out compactSuffix);
+            if (carriedExponent != exponent)
+            {
+                exponent = carriedExponent;
+                body = ScaledDownBy(exponent);
+            }
         }
 
-        parts.Add(new NumberFormatPart(
-            "exponentInteger",
-            System.Math.Abs(exponent).ToString(CultureInfo.InvariantCulture)));
+        return body with { Exponent = exponent, CompactSuffix = compactSuffix };
 
-        return parts;
-    }
-
-    /// <summary>
-    /// https://tc39.es/ecma402/#sec-computeexponent: the power of ten this notation scales
-    /// <paramref name="absValue"/> by, together with the abbreviation compact notation writes after it.
-    /// </summary>
-    /// <remarks>
-    /// The last steps are the reason this is not a table lookup: rounding the mantissa can carry it into
-    /// the next magnitude, and the exponent is then the one that magnitude asks for. 999999 scaled by a
-    /// thousand rounds to 1000, which is one million — <c>"1M"</c>, where Jint wrote <c>"1000K"</c>.
-    /// </remarks>
-    private int ComputeExponent(double absValue, out string compactSuffix)
-    {
-        compactSuffix = string.Empty;
-
-        if (absValue == 0 || string.Equals(Notation, "standard", StringComparison.Ordinal))
+        NumberBody ScaledDownBy(int powerOfTen)
         {
-            return 0;
+            var fractionDigits = significand.Length - 1 - magnitude + powerOfTen;
+            return fractionDigits >= 0
+                ? FormatExactToString(mantissa, fractionDigits, value < 0)
+                : FormatExactToString(mantissa * BigInteger.Pow(10, -fractionDigits), 0, value < 0);
         }
-
-        // the magnitude of the Intl mathematical value, which https://tc39.es/ecma402/#sec-tointlmathematicalvalue
-        // reads through Number::toString rather than through a logarithm
-        DecimalDigitsOf(absValue, out _, out var magnitude);
-
-        var exponent = ComputeExponentForMagnitude(magnitude, out compactSuffix);
-        var body = FormatNumericToString(ScaleDown(absValue, exponent));
-        if (body.IsZero || MagnitudeOf(in body) == magnitude - exponent)
-        {
-            return exponent;
-        }
-
-        return ComputeExponentForMagnitude(magnitude + 1, out compactSuffix);
     }
 
     /// <summary>
@@ -1311,40 +1264,19 @@ internal sealed class JsNumberFormat : ObjectInstance
             case "engineering":
                 return (int) (System.Math.Floor(magnitude / 3.0) * 3);
             case "compact":
-                var isLong = string.Equals(CompactDisplay, "long", StringComparison.Ordinal);
-                return Data.CompactPatterns.GetPatterns(Locale).CompactExponent(magnitude, isLong, out compactSuffix);
+                return Data.CompactPatterns.GetPatterns(Locale).CompactExponent(magnitude, IsLongCompact, out compactSuffix);
             default:
                 return 0;
         }
     }
 
     /// <summary>
-    /// <paramref name="value"/> × 10^-<paramref name="exponent"/>, in steps a <see cref="double"/> holds.
+    /// Whether compact notation writes its long form. CLDR has none beside a currency's symbol or code, so the short one is
+    /// written there, as in ICU: <c>$1.2K</c>, but <c>1.2 thousand US dollars</c>.
     /// </summary>
-    /// <remarks>
-    /// Scientific notation scales a value by its own magnitude, and the widest of those is wider than any
-    /// power of ten a double carries: <c>Math.Pow(10, 324)</c> is already an infinity, so scaling 5e-324
-    /// up in one step loses the number it was asked about. Every exponent inside ±300 divides exactly as it
-    /// did before, which is every exponent the conformance suite reaches.
-    /// </remarks>
-    private static double ScaleDown(double value, int exponent)
-    {
-        const int Step = 300;
-
-        while (exponent > Step)
-        {
-            value /= 1e300;
-            exponent -= Step;
-        }
-
-        while (exponent < -Step)
-        {
-            value *= 1e300;
-            exponent += Step;
-        }
-
-        return value / System.Math.Pow(10, exponent);
-    }
+    private bool IsLongCompact
+        => string.Equals(CompactDisplay, "long", StringComparison.Ordinal)
+            && (!string.Equals(Style, "currency", StringComparison.Ordinal) || string.Equals(CurrencyDisplay, "name", StringComparison.Ordinal));
 
     /// <summary>The power of ten of the first digit these digits carry.</summary>
     private static int MagnitudeOf(in NumberBody body)
@@ -1368,31 +1300,6 @@ internal sealed class JsNumberFormat : ObjectInstance
     }
 
     /// <summary>
-    /// Writes a scaled mantissa, which a notation's sub-pattern does not group.
-    /// </summary>
-    /// <remarks>
-    /// CLDR's compact patterns carry no group separator, so the mantissa of 1e21 in compact notation is
-    /// <c>"1000000000"</c> and not <c>"1,000,000,000"</c> — and a mantissa is the only thing wide enough
-    /// for the difference to show, since scientific and engineering keep theirs under four digits.
-    /// </remarks>
-    private void AddNotationNumberParts(List<NumberFormatPart> parts, in NumberBody body)
-    {
-        var integerDigits = body.IntegerDigits;
-        if (integerDigits.Length < MinimumIntegerDigits)
-        {
-            integerDigits = integerDigits.PadLeft(MinimumIntegerDigits, '0');
-        }
-
-        parts.Add(new NumberFormatPart("integer", integerDigits));
-
-        if (body.FractionDigits.Length > 0)
-        {
-            parts.Add(new NumberFormatPart("decimal", _numberSymbols.Decimal));
-            parts.Add(new NumberFormatPart("fraction", body.FractionDigits));
-        }
-    }
-
-    /// <summary>
     /// Writes the <c>compactSymbol</c> or <c>compactName</c> https://tc39.es/ecma402/#sec-partitionnotationsubpattern
     /// puts after the number, and the literal the locale separates it with.
     /// </summary>
@@ -1404,7 +1311,7 @@ internal sealed class JsNumberFormat : ObjectInstance
         }
 
         var patterns = Data.CompactPatterns.GetPatterns(Locale);
-        var isLong = string.Equals(CompactDisplay, "long", StringComparison.Ordinal);
+        var isLong = IsLongCompact;
 
         if (isLong ? patterns.LongSpace : patterns.ShortSpace)
         {
@@ -1413,22 +1320,6 @@ internal sealed class JsNumberFormat : ObjectInstance
         }
 
         parts.Add(new NumberFormatPart("compact", compactSuffix));
-    }
-
-    private List<NumberFormatPart> FormatDecimalToParts(double value)
-    {
-        var parts = new List<NumberFormatPart>();
-
-        // Handle sign
-        var isNegative = value < 0 || double.IsNegativeInfinity(1 / value); // Handles -0
-
-        var body = FormatNumericToString(value);
-        var sign = SignFor(isNegative, body.IsZero);
-
-        AppendSignPart(parts, sign.ShowNegative, sign.ShowPositive);
-        AddNumberParts(parts, in body);
-
-        return parts;
     }
 
     /// <summary>
@@ -1482,21 +1373,6 @@ internal sealed class JsNumberFormat : ObjectInstance
         parts.Add(new NumberFormatPart("integer", intStr.Substring(start)));
     }
 
-    private List<NumberFormatPart> FormatCurrencyToParts(double value)
-    {
-        var parts = new List<NumberFormatPart>();
-        var isNegative = value < 0 || double.IsNegativeInfinity(1 / value); // Handles -0
-
-        // The digits are https://tc39.es/ecma402/#sec-formatnumberstring's, which is one operation for
-        // every style: the currency pattern is written around them and never instead of them.
-        var body = FormatNumericToString(value);
-        var sign = SignFor(isNegative, body.IsZero);
-
-        AppendCurrencyParts(parts, in body, sign.ShowNegative, sign.ShowPositive);
-
-        return parts;
-    }
-
     /// <summary>
     /// Walks the currency pattern https://tc39.es/ecma402/#sec-getnumberformatpattern selects, around
     /// whatever number stands in it.
@@ -1506,7 +1382,10 @@ internal sealed class JsNumberFormat : ObjectInstance
         var currencySymbol = NumberFormatInfo.CurrencySymbol;
         var pattern = NumberFormatInfo.CurrencyPositivePattern;
 
-        if (showNegativeSign && string.Equals(CurrencySign, "accounting", StringComparison.Ordinal))
+        // CLDR's compact currency patterns have no accounting form, so an abbreviated amount has the sign, as in ICU
+        if (showNegativeSign
+            && string.Equals(CurrencySign, "accounting", StringComparison.Ordinal)
+            && body.CompactSuffix.Length == 0)
         {
             // Use CLDR-based accounting format (parentheses for most locales)
             BuildAccountingCurrencyNegativeParts(parts, currencySymbol, in body);
@@ -1707,20 +1586,6 @@ internal sealed class JsNumberFormat : ObjectInstance
         }
     }
 
-    private List<NumberFormatPart> FormatPercentToParts(double value)
-    {
-        var parts = new List<NumberFormatPart>();
-        var isNegative = value < 0 || double.IsNegativeInfinity(1 / value); // Handles -0
-
-        // Multiply by 100 for percent
-        var body = FormatNumericToString(value * 100);
-        var sign = SignFor(isNegative, body.IsZero);
-
-        AppendPercentParts(parts, in body, sign.ShowNegative, sign.ShowPositive);
-
-        return parts;
-    }
-
     /// <summary>
     /// Walks CLDR's percent pattern around whatever number stands in it, so the percent sign is written for a non-finite value
     /// as it is for a finite one, and the sign stands where the locale puts it.
@@ -1745,19 +1610,6 @@ internal sealed class JsNumberFormat : ObjectInstance
                     break;
             }
         }
-    }
-
-    private List<NumberFormatPart> FormatUnitToParts(double value)
-    {
-        var parts = new List<NumberFormatPart>();
-        var isNegative = value < 0 || double.IsNegativeInfinity(1 / value); // Handles -0
-
-        var body = FormatNumericToString(value);
-        var sign = SignFor(isNegative, body.IsZero);
-
-        AppendUnitParts(parts, in body, sign.ShowNegative, sign.ShowPositive);
-
-        return parts;
     }
 
     /// <summary>
@@ -1900,7 +1752,9 @@ internal sealed class JsNumberFormat : ObjectInstance
         /// </summary>
         internal bool IsPercentSign { get; }
 
-        /// <summary>The pattern of the number as it is written: English has 1 second and 1.0 seconds.</summary>
+        /// <summary>
+        /// The pattern of the number as it is written: English has 1 second and 1.0 seconds, and 1K seconds because that is 1000.
+        /// </summary>
         internal UnitAffix Of(string locale, in NumberBody body)
         {
             if (_isInvariant || body.NonFinite is not null)
@@ -1908,7 +1762,7 @@ internal sealed class JsNumberFormat : ObjectInstance
                 return _other;
             }
 
-            return Data.PluralRulesData.Select(locale, ordinal: false, Data.PluralOperands.Of(body.IntegerDigits, body.FractionDigits, 0)) switch
+            return Data.PluralRulesData.Select(locale, ordinal: false, Data.PluralOperands.OfScaled(body.IntegerDigits, body.FractionDigits, body.Exponent)) switch
             {
                 "zero" => _zero,
                 "one" => _one,

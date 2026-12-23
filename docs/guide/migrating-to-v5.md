@@ -4031,7 +4031,7 @@ There is no CLDR abbreviation past a trillion, so the answer is the mantissa wri
 
 ```js
 const c = new Intl.NumberFormat('en-US', { notation: 'compact' });
-c.format(1e300);  // 5.0: "9223372036854775807T"   5.x: "1" followed by 288 zeros, then "T"
+c.format(1e300);  // 5.0: "9223372036854775807T"   5.x: "1" followed by 288 zeros in groups of three, then "T"
 ```
 
 **No notation read the significant-digit options.**
@@ -10354,6 +10354,33 @@ new Intl.DurationFormat("da", { style: "digital" })
 
 **What could break:** recorded, compared or parsed units and durations, in English as well, and a provider that relied on
 only `One` and `Other` being read.
+
+### 4.303 A currency, a percentage and a unit are written in compact, scientific and engineering notation too
+
+`Intl.NumberFormat` ignored `style` under every `notation` but `"standard"`: the symbol, the percent sign and the unit were
+missing, and a percentage was not multiplied by 100. The number of a notation now stands where the style's pattern has its
+number, as [PartitionNumberPattern](https://tc39.es/ecma402/#sec-partitionnumberpattern) defines it:
+
+| Options, in `en` | Value | 4.x / earlier 5.0 | 5.x |
+| --- | --- | --- | --- |
+| `{ notation: "compact", style: "currency", currency: "USD" }` | 1234 | `1.2K` | `$1.2K` |
+| `{ notation: "compact", style: "percent" }` | 1234 | `1.2K` | `123K%` |
+| `{ notation: "compact", style: "unit", unit: "meter" }` | 1234567 | `1.2M` | `1.2M m` |
+| `{ notation: "scientific", style: "currency", currency: "USD" }` | 1234 | `1.234E3` | `$1.234E3` |
+| `{ notation: "compact" }` | 1e16 | `10000T` | `10,000T` |
+| `{ notation: "compact", roundingMode: "ceil" }` | -1250 | `-1.3K` | `-1.2K` |
+
+- The digits before an abbreviation or an exponent are grouped like any other number. Compact notation has
+  `useGrouping: "min2"` by default, so 1e15 stays `1000T`.
+- A unit agrees with the whole number: `1K meters`, `1E1 seconds`.
+- As in ICU, an abbreviated amount beside a currency's symbol or code has the short form even under
+  `compactDisplay: "long"`, and a minus sign even under `currencySign: "accounting"`: `-$1.2K`, but `($12)`.
+- A negative number under a notation follows `roundingMode` by its sign.
+- A percentage is scaled in decimal, in standard notation as well: 0.07 with `maximumFractionDigits: 20` is `7%` and not
+  `7.000000000000001%`, and one above the largest double is written instead of failing with a .NET `FormatException`.
+
+**What could break:** recorded, compared or parsed numbers that combine a notation with a style, and code that adds the
+symbol, the sign or the unit to such a number itself.
 
 ## 5. New in v5
 

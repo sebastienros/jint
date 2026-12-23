@@ -78,7 +78,12 @@ public class IntlNumberFormatPartsTests
         "{ notation: 'compact', maximumSignificantDigits: 4 }",
         "{ notation: 'compact', compactDisplay: 'long', minimumSignificantDigits: 3 }",
         "{ notation: 'compact', maximumFractionDigits: 2 }",
-        "{ notation: 'scientific', signDisplay: 'exceptZero' }"
+        "{ notation: 'scientific', signDisplay: 'exceptZero' }",
+        "{ notation: 'compact', style: 'currency', currency: 'USD' }",
+        "{ notation: 'scientific', style: 'currency', currency: 'USD', currencySign: 'accounting' }",
+        "{ notation: 'compact', style: 'percent' }",
+        "{ notation: 'engineering', style: 'percent' }",
+        "{ notation: 'compact', style: 'unit', unit: 'meter' }"
     ];
 
     private const string Values =
@@ -1095,17 +1100,105 @@ public class IntlNumberFormatPartsTests
         const string Compact = "new Intl.NumberFormat('en-US', { notation: 'compact' })";
 
         // there is no abbreviation past a trillion, so 1e300 is 10^288 of them
-        var sextillion = "1" + new string('0', 288) + "T";
-        Format(Compact, "1e300").Should().Be(sextillion);
-        Join(Compact, "1e300").Should().Be(sextillion);
-
-        Format(Compact, "1e21").Should().Be("1000000000T");
-        Join(Compact, "1e21").Should().Be("1000000000T");
-
-        // CLDR's compact patterns carry no group separator, so a wide mantissa is one integer part
-        Parts(Compact, "1e21").Should()
-            .Be("""[{"type":"integer","value":"1000000000"},{"type":"compact","value":"T"}]""");
+        var trillions = "1" + string.Concat(Enumerable.Repeat(",000", 96)) + "T";
+        Format(Compact, "1e300").Should().Be(trillions);
+        Join(Compact, "1e300").Should().Be(trillions);
     }
+
+    /// <summary>
+    /// The number of a notation is grouped as any other, by the sizes of the style's pattern and the locale's minimum, under the
+    /// notation's own default: compact groups from two digits before the separator on
+    /// (https://tc39.es/ecma402/#sec-intl.numberformat). The values are Node 26's.
+    /// </summary>
+    [TestCase("en", "{ notation: 'compact' }", "1e15", "1000T")]
+    [TestCase("en", "{ notation: 'compact' }", "1e16", "10,000T")]
+    [TestCase("en", "{ notation: 'compact' }", "1e21", "1,000,000,000T")]
+    [TestCase("en", "{ notation: 'compact', useGrouping: 'always' }", "1e15", "1,000T")]
+    [TestCase("en", "{ notation: 'compact', useGrouping: false }", "1e16", "10000T")]
+    [TestCase("es", "{ notation: 'compact' }", "1e16", "10.000\u00a0B")]
+    [TestCase("en", "{ notation: 'scientific', minimumIntegerDigits: 6 }", "1234", "000,001.234E3")]
+    public void TheNumberOfANotationIsGrouped(string locale, string options, string value, string expected)
+    {
+        var formatter = $"new Intl.NumberFormat('{locale}', {options})";
+        Format(formatter, value).Should().Be(expected);
+        Join(formatter, value).Should().Be(expected);
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma402/#sec-partitionnumberpattern puts what
+    /// https://tc39.es/ecma402/#sec-partitionnotationsubpattern returns where the style's pattern has its number, so the
+    /// currency, the percent sign and the unit stand around the abbreviation or the exponent. The values are Node 26's, except
+    /// that it calls the percent sign of compact notation a <c>unit</c>.
+    /// </summary>
+    [TestCase("en", "notation: 'compact', style: 'currency', currency: 'USD'", "1234", "currency:$|integer:1|decimal:.|fraction:2|compact:K")]
+    [TestCase("en", "notation: 'compact', style: 'currency', currency: 'USD'", "-1234567", "minusSign:-|currency:$|integer:1|decimal:.|fraction:2|compact:M")]
+    [TestCase("de", "notation: 'compact', style: 'currency', currency: 'EUR'", "1234567", "integer:1|decimal:,|fraction:2|literal:\u00a0|compact:Mio.|literal:\u00a0|currency:€")]
+    [TestCase("ja", "notation: 'compact', style: 'currency', currency: 'USD'", "1234567", "currency:$|integer:123|compact:万")]
+    [TestCase("en", "notation: 'scientific', style: 'currency', currency: 'USD'", "1234", "currency:$|integer:1|decimal:.|fraction:234|exponentSeparator:E|exponentInteger:3")]
+    [TestCase("de", "notation: 'scientific', style: 'currency', currency: 'EUR'", "-0.00012", "minusSign:-|integer:1|decimal:,|fraction:2|exponentSeparator:E|exponentMinusSign:-|exponentInteger:4|literal:\u00a0|currency:€")]
+    [TestCase("en", "notation: 'compact', style: 'percent'", "1234", "integer:123|compact:K|percentSign:%")]
+    [TestCase("en", "notation: 'compact', style: 'percent'", "0.5", "integer:50|percentSign:%")]
+    [TestCase("en", "notation: 'engineering', style: 'percent'", "1234", "integer:123|exponentSeparator:E|exponentInteger:3|percentSign:%")]
+    [TestCase("tr", "notation: 'scientific', style: 'percent'", "-12", "minusSign:-|percentSign:%|integer:1|exponentSeparator:E|exponentInteger:3")]
+    [TestCase("en", "notation: 'compact', style: 'unit', unit: 'meter'", "1234567", "integer:1|decimal:.|fraction:2|compact:M|literal: |unit:m")]
+    [TestCase("en", "notation: 'compact', compactDisplay: 'long', style: 'unit', unit: 'meter'", "1234567", "integer:1|decimal:.|fraction:2|literal: |compact:million|literal: |unit:m")]
+    [TestCase("en", "notation: 'compact', style: 'unit', unit: 'percent'", "1234", "integer:1|decimal:.|fraction:2|compact:K|unit:%")]
+    [TestCase("en", "notation: 'scientific', style: 'unit', unit: 'meter'", "1234567", "integer:1|decimal:.|fraction:235|exponentSeparator:E|exponentInteger:6|literal: |unit:m")]
+    public void ANotationStandsInsideTheStylesPattern(string locale, string options, string value, string expected)
+    {
+        var formatter = $"new Intl.NumberFormat('{locale}', {{ {options} }})";
+        _engine.Evaluate($"{formatter}.formatToParts({value}).map(function (p) {{ return p.type + ':' + p.value; }}).join('|')")
+            .AsString().Should().Be(expected);
+        Format(formatter, value).Should().Be(Join(formatter, value));
+    }
+
+    /// <summary>
+    /// CLDR has one compact pattern for a currency's symbol: short, without an accounting form. An amount too small to abbreviate
+    /// has the ordinary pattern. The values are Node 26's.
+    /// </summary>
+    [TestCase("notation: 'compact', currencySign: 'accounting'", "-1234", "-$1.2K")]
+    [TestCase("notation: 'compact', currencySign: 'accounting'", "-12", "($12)")]
+    [TestCase("notation: 'scientific', currencySign: 'accounting'", "-1234", "($1.234E3)")]
+    [TestCase("notation: 'compact', compactDisplay: 'long'", "1234", "$1.2K")]
+    public void ACompactCurrencyIsShortAndHasNoAccountingForm(string options, string value, string expected)
+        => Format($"new Intl.NumberFormat('en', {{ style: 'currency', currency: 'USD', {options} }})", value).Should().Be(expected);
+
+    /// <summary>
+    /// A unit agrees with the whole number and not with the digits before its abbreviation or exponent: 1K is 1000. The values
+    /// are Node 26's.
+    /// </summary>
+    [TestCase("en", "compact", "1", "1 meter")]
+    [TestCase("en", "compact", "1000", "1K meters")]
+    [TestCase("en", "scientific", "1", "1E0 meter")]
+    [TestCase("en", "scientific", "10", "1E1 meters")]
+    [TestCase("en", "scientific", "0.1", "1E-1 meters")]
+    [TestCase("ru", "compact", "2", "2 метра")]
+    [TestCase("ru", "compact", "2000", "2 тыс. метров")]
+    [TestCase("fr", "scientific", "1.5", "1,5E0 mètre")]
+    [TestCase("fr", "scientific", "15", "1,5E1 mètres")]
+    public void TheUnitOfANotationAgreesWithTheWholeNumber(string locale, string notation, string value, string expected)
+        => Format($"new Intl.NumberFormat('{locale}', {{ notation: '{notation}', style: 'unit', unit: 'meter', unitDisplay: 'long' }})", value)
+            .Replace('\u00a0', ' ').Should().Be(expected);
+
+    /// <summary>
+    /// https://tc39.es/ecma402/#sec-partitionnumberpattern multiplies and divides a mathematical value, so scaling adds no digits
+    /// for a rounding mode to act on, and a percentage can be larger than any double.
+    /// </summary>
+    [TestCase("style: 'percent', maximumFractionDigits: 20", "0.07", "7%")]
+    [TestCase("style: 'percent', roundingMode: 'ceil'", "0.07", "7%")]
+    [TestCase("style: 'percent', roundingMode: 'floor'", "0.29", "29%")]
+    [TestCase("style: 'percent', notation: 'scientific'", "1.7e308", "2E310%")]
+    [TestCase("notation: 'scientific', maximumFractionDigits: 20", "5e-324", "5E-324")]
+    [TestCase("notation: 'compact', roundingMode: 'ceil'", "-1250", "-1.2K")]
+    [TestCase("notation: 'compact', roundingMode: 'ceil'", "-999999", "-999K")]
+    [TestCase("notation: 'compact', roundingMode: 'floor'", "-999999", "-1M")]
+    public void ScalingKeepsTheValuesOwnDigits(string options, string value, string expected)
+        => Format($"new Intl.NumberFormat('en', {{ {options} }})", value).Should().Be(expected);
+
+    [Test]
+    public void APercentageLargerThanADoubleIsWrittenWhole()
+        => Format("new Intl.NumberFormat('en', { style: 'percent' })", "1.7e308").Should()
+            .Be("17" + string.Concat(Enumerable.Repeat(",000", 103)) + "%");
 
     /// <summary>
     /// https://tc39.es/ecma402/#sec-partitionnumberpattern computes the exponent first and runs

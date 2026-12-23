@@ -27,6 +27,29 @@ internal readonly record struct PluralOperands(decimal N, decimal I, decimal V, 
         return new PluralOperands(n, i, fractionDigits.Length, trimmed.Length, Parse(fractionDigits), Parse(trimmed), exponent);
     }
 
+    /// <summary>
+    /// The operands of a number written as these digits × 10^<paramref name="exponent"/>, which are those of the whole number:
+    /// <c>1.2K</c> is 1200, with an <see cref="E"/> of 3.
+    /// </summary>
+    internal static PluralOperands OfScaled(string integerDigits, string fractionDigits, int exponent)
+    {
+        if (exponent == 0)
+        {
+            return Of(integerDigits, fractionDigits, exponent);
+        }
+
+        var digits = integerDigits + fractionDigits;
+        var point = integerDigits.Length + exponent;
+        if (point < 1)
+        {
+            digits = digits.PadLeft(digits.Length + 1 - point, '0');
+            point = 1;
+        }
+
+        digits = digits.PadRight(point, '0');
+        return Of(digits.Substring(0, point), digits.Substring(point), exponent);
+    }
+
     /// <summary>A relation's <c>a..b</c>: the value is an integer from <paramref name="low"/> to <paramref name="high"/>.</summary>
     internal static bool InRange(decimal value, decimal low, decimal high)
         => value == decimal.Truncate(value) && value >= low && value <= high;
