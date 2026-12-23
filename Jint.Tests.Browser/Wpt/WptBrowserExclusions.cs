@@ -1225,15 +1225,6 @@ internal static class WptBrowserExclusions
         new("console/console-timing-logging.html", "*", WptDivergence.NeedsTestDriver),
     ];
 
-    // ---------------------------------------------------------------- console: the namespace property on the global object
-    private static readonly WptExclusion[] _consoleNamespacePropertyOnTheGlobalObject =
-    [
-        // WebIDL §3.8 https://webidl.spec.whatwg.org/#es-namespaces makes a namespace property on the
-        // global object { [[Writable]]: true, [[Enumerable]]: false, [[Configurable]]: true };
-        // WebApiRegistration installs `console` enumerable.
-        new("console/console-is-a-namespace.any.html", "console has the right property descriptors", WptDivergence.NeedsTriage),
-    ];
-
     // ---------------------------------------------------------------- domxpath: HTML case-folding, id() and namespace resolution
     private static readonly WptExclusion[] _domXPathHtmlCaseFoldingIdAndNamespaceResolution =
     [
@@ -1414,7 +1405,6 @@ internal static class WptBrowserExclusions
         new("one assertion each", _oneAssertionEach),
         new("the pseudo-classes suite: a cloned constraint state", _thePseudoClassesSuiteAClonedConstraintState),
         new("console: WebDriver BiDi log subscription", _consoleWebDriverBiDiLogSubscription),
-        new("console: the namespace property on the global object", _consoleNamespacePropertyOnTheGlobalObject),
         new("domxpath: HTML case-folding, id() and namespace resolution", _domXPathHtmlCaseFoldingIdAndNamespaceResolution),
         new("domparsing: a frame's global has no DOMParser", _domParsingAFrameGlobalHasNoDomParser),
         new("domparsing: parsererror is not the document element", _domParsingParserErrorIsNotTheDocumentElement),

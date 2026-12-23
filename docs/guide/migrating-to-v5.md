@@ -10716,6 +10716,23 @@ new Intl.NumberFormat("sv", { notation: "scientific" })
 **What could break:** recorded, compared or parsed numbers in these notations in any locale but `en` and `en-US`, and code
 that takes the number out of `formatToParts` by its position.
 
+### 4.311 `console` is not enumerable on the global object
+
+`UseWebApis` and `UseConsole` installed the `console` property of the global object as enumerable. WebIDL makes a
+[namespace](https://webidl.spec.whatwg.org/#define-the-global-property-references) non-enumerable there, as Node does:
+
+```js
+Object.keys(globalThis).includes("console"); // earlier 5.0: true   5.x: false
+```
+
+The property is still writable and configurable, and the methods of `console` are still enumerable. The timers, `fetch`,
+`crypto`, `navigator` and the other enumerable globals do not change, and neither does a `console` the host registers itself
+before Jint installs its own.
+
+**What could break:** code that lists or copies the globals with `Object.keys`, `for...in`, `Object.assign` or a spread no
+longer gets `console`. Name it, or make it enumerable again with
+`engine.Execute("Object.defineProperty(globalThis, 'console', { enumerable: true })")`.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so

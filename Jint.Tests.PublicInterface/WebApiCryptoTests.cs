@@ -295,7 +295,7 @@ public class WebApiCryptoTests
     {
         var engine = new Engine(options => options.UseWebApis(WebApiFeatures.Crypto));
 
-        // A documented simplification of the WebIDL [Replaceable] accessor pair, and the same shape console
+        // A documented simplification of the WebIDL [Replaceable] accessor pair, and the same shape navigator
         // is installed with.
         var descriptor = engine.Evaluate("Object.getOwnPropertyDescriptor(globalThis, 'crypto')").AsObject();
         descriptor.Get("writable").AsBoolean().Should().BeTrue();
