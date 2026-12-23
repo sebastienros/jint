@@ -15,7 +15,7 @@
 # resolving here until somebody re-runs that.
 #
 verified: 2026-12-03
-anchors: 1406
+anchors: 1408
 absent: 2
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
@@ -275,6 +275,7 @@ ecma262 sec-date.prototype.toutcstring
 ecma262 sec-date.utc
 ecma262 sec-datestring
 ecma262 sec-declarative-environment-records
+ecma262 sec-decode
 ecma262 sec-decodeuricomponent-encodeduricomponent
 ecma262 sec-definefield
 ecma262 sec-definemethodproperty
@@ -889,6 +890,7 @@ ecma262 sec-validateatomicaccess
 ecma262 sec-validateintegertypedarray
 ecma262 sec-value-properties-of-the-global-object-infinity
 ecma262 sec-value-properties-of-the-global-object-nan
+ecma262 sec-value-properties-of-the-math-object
 ecma262 sec-variable-statement-runtime-semantics-evaluation
 ecma262 sec-waiterlist-records
 ecma262 sec-weak-ref-constructor

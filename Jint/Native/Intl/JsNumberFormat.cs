@@ -169,21 +169,20 @@ internal sealed class JsNumberFormat : ObjectInstance
             // "min2" means use grouping only if there are at least 2 digits in the most significant group
             return integerDigits >= 5; // e.g., 10,000 not 1,000
         }
-        // Per ECMA-402 ES2023: "auto" is locale-dependent
-        // Polish and similar locales use "min2" behavior, others use "always" behavior
         if (string.Equals(UseGrouping, "auto", StringComparison.Ordinal))
         {
-            // Check if locale uses min2 grouping behavior
-            if (UsesMin2GroupingForAuto(Locale))
-            {
-                return integerDigits >= 5; // min2 behavior
-            }
-            // Default: always use grouping
-            return true;
+            return GroupsUnderAuto(Locale, integerDigits);
         }
         // "always", "true" enable grouping
         return true;
     }
+
+    /// <summary>
+    /// Whether "auto", the default of <c>useGrouping</c>, groups an integer of <paramref name="integerDigits"/> digits.
+    /// Per ECMA-402 ES2023 that is locale-dependent: Polish and similar locales behave as "min2", others as "always".
+    /// </summary>
+    internal static bool GroupsUnderAuto(string locale, int integerDigits)
+        => integerDigits >= 5 || !UsesMin2GroupingForAuto(locale);
 
     /// <summary>
     /// Determines if a locale uses "min2" grouping behavior for "auto".

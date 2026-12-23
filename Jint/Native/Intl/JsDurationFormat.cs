@@ -101,26 +101,47 @@ internal sealed class JsDurationFormat : ObjectInstance
     private readonly Data.NumberSymbols _numberSymbols;
 
     /// <summary>
+    /// Where the NumberFormat of a unit that is not numeric, which keeps the default <c>useGrouping</c>, puts a group
+    /// separator in an integer of <paramref name="digitCount"/> digits, left to right.
+    /// </summary>
+    private List<int> GroupBoundariesOf(int digitCount) => JsNumberFormat.GroupsUnderAuto(Locale, digitCount)
+        ? JsNumberFormat.GroupBoundariesOf(digitCount, CultureInfo.NumberFormat.NumberGroupSizes)
+        : [];
+
+    /// <summary>
     /// <paramref name="value"/>'s digits, grouped as the locale groups them, with its group separator.
     /// </summary>
-    private string Grouped(long value)
+    private string Grouped(long value) => Grouped(value.ToString(CultureInfo.InvariantCulture));
+
+    /// <summary>
+    /// A number written with the invariant culture and without a sign, with its integer digits grouped as the locale
+    /// groups them and the locale's separators.
+    /// </summary>
+    private string Grouped(string invariant)
     {
-        var digits = value.ToString(CultureInfo.InvariantCulture);
-        var boundaries = JsNumberFormat.GroupBoundariesOf(digits.Length, CultureInfo.NumberFormat.NumberGroupSizes);
+        var point = invariant.IndexOf('.');
+        var integerDigits = point < 0 ? invariant.Length : point;
+        var boundaries = GroupBoundariesOf(integerDigits);
         if (boundaries.Count == 0)
         {
-            return digits;
+            return WithDecimalSeparator(invariant);
         }
 
-        var builder = new StringBuilder(digits.Length + boundaries.Count * _numberSymbols.Group.Length);
+        var builder = new StringBuilder(invariant.Length + boundaries.Count * _numberSymbols.Group.Length);
         var start = 0;
         foreach (var boundary in boundaries)
         {
-            builder.Append(digits, start, boundary - start).Append(_numberSymbols.Group);
+            builder.Append(invariant, start, boundary - start).Append(_numberSymbols.Group);
             start = boundary;
         }
 
-        return builder.Append(digits, start, digits.Length - start).ToString();
+        builder.Append(invariant, start, integerDigits - start);
+        if (point >= 0)
+        {
+            builder.Append(_numberSymbols.Decimal).Append(invariant, point + 1, invariant.Length - point - 1);
+        }
+
+        return builder.ToString();
     }
 
     /// <summary>
@@ -390,7 +411,7 @@ internal sealed class JsDurationFormat : ObjectInstance
                 // Fallback using GetUnitLabel
                 var label = GetUnitLabel(absValue, unitName, unitStyle);
                 var needsSpace = !string.Equals(unitStyle, "narrow", StringComparison.Ordinal);
-                return needsSpace ? $"{prefix}{(long) absValue} {label}" : $"{prefix}{(long) absValue}{label}";
+                return needsSpace ? $"{prefix}{Grouped((long) absValue)} {label}" : $"{prefix}{Grouped((long) absValue)}{label}";
             }
 
             // Choose singular or plural based on value
@@ -398,7 +419,7 @@ internal sealed class JsDurationFormat : ObjectInstance
             var pattern = isPlural ? unitPatterns.Other : (unitPatterns.One ?? unitPatterns.Other);
 
             // Replace {0} with the formatted number
-            return pattern.Replace("{0}", $"{prefix}{(long) absValue}");
+            return pattern.Replace("{0}", $"{prefix}{Grouped((long) absValue)}");
         }
 
         void AddSubSecondUnitIfNeeded(double value, string display, string unitName, string unitStyle)
@@ -693,11 +714,11 @@ internal sealed class JsDurationFormat : ObjectInstance
                     if (fractionalValue > 0)
                     {
                         // Format with up to 9 decimal places, trimming trailing zeros
-                        numStr = WithDecimalSeparator(totalValue.ToString("0.#########", CultureInfo.InvariantCulture));
+                        numStr = Grouped(totalValue.ToString("0.#########", CultureInfo.InvariantCulture));
                     }
                     else
                     {
-                        numStr = ((long) absValue).ToString(CultureInfo.InvariantCulture);
+                        numStr = Grouped((long) absValue);
                     }
 
                     var prefix = displayNegativeSign ? _numberSymbols.MinusSign : "";
@@ -716,11 +737,11 @@ internal sealed class JsDurationFormat : ObjectInstance
                     string numStr;
                     if (fractionalValue > 0)
                     {
-                        numStr = WithDecimalSeparator(totalValue.ToString("0.#########", CultureInfo.InvariantCulture));
+                        numStr = Grouped(totalValue.ToString("0.#########", CultureInfo.InvariantCulture));
                     }
                     else
                     {
-                        numStr = ((long) absValue).ToString(CultureInfo.InvariantCulture);
+                        numStr = Grouped((long) absValue);
                     }
 
                     var prefix = displayNegativeSign ? _numberSymbols.MinusSign : "";
@@ -913,20 +934,6 @@ internal sealed class JsDurationFormat : ObjectInstance
 
         void AddMinusSignParts(string unit) => AddSignParts(_numberSymbols.MinusSign, unit, AddPart);
 
-        void AddGroupedIntegerParts(long value, string unit)
-        {
-            var digits = value.ToString(CultureInfo.InvariantCulture);
-            var start = 0;
-            foreach (var boundary in JsNumberFormat.GroupBoundariesOf(digits.Length, CultureInfo.NumberFormat.NumberGroupSizes))
-            {
-                AddPart("integer", digits.Substring(start, boundary - start), unit);
-                AddPart("group", _numberSymbols.Group, unit);
-                start = boundary;
-            }
-
-            AddPart("integer", digits.Substring(start), unit);
-        }
-
         // Helper to add date unit parts (for years, months, weeks, days in digital style)
         void AddDateUnitParts(double value, string display, string unitName)
         {
@@ -949,7 +956,7 @@ internal sealed class JsDurationFormat : ObjectInstance
             }
 
             // Add integer value with grouping
-            AddGroupedIntegerParts((long) value, unitName);
+            AddGroupedIntegerParts((long) value, unitName, AddPart);
 
             // Add space separator
             AddPart("literal", " ", unitName);
@@ -1107,23 +1114,19 @@ internal sealed class JsDurationFormat : ObjectInstance
                 AddMinusSignParts(unitName);
             }
 
-            // Add integer part
-            string valueStr;
+            // The numeric styles write a number that is not grouped and has no unit label
             if (string.Equals(unitStyle, "2-digit", StringComparison.Ordinal))
             {
-                valueStr = ((long) absValue).ToString("D2", CultureInfo.InvariantCulture);
+                AddPart("integer", ((long) absValue).ToString("D2", CultureInfo.InvariantCulture), unitName);
+            }
+            else if (string.Equals(unitStyle, "numeric", StringComparison.Ordinal))
+            {
+                AddPart("integer", ((long) absValue).ToString(CultureInfo.InvariantCulture), unitName);
             }
             else
             {
-                valueStr = ((long) absValue).ToString(CultureInfo.InvariantCulture);
-            }
+                AddGroupedIntegerParts((long) absValue, unitName, AddPart);
 
-            AddPart("integer", valueStr, unitName);
-
-            // Add unit label for non-numeric styles
-            if (!string.Equals(unitStyle, "numeric", StringComparison.Ordinal) &&
-                !string.Equals(unitStyle, "2-digit", StringComparison.Ordinal))
-            {
                 // Narrow style: no space between number and unit
                 // Long/short style: space between number and unit
                 if (!string.Equals(unitStyle, "narrow", StringComparison.Ordinal))
@@ -1156,6 +1159,23 @@ internal sealed class JsDurationFormat : ObjectInstance
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// What <see cref="Grouped(long)"/> writes, as parts: each group separator between the integer parts it separates.
+    /// </summary>
+    private void AddGroupedIntegerParts(long value, string unit, Action<string, string, string?> addPart)
+    {
+        var digits = value.ToString(CultureInfo.InvariantCulture);
+        var start = 0;
+        foreach (var boundary in GroupBoundariesOf(digits.Length))
+        {
+            addPart("integer", digits.Substring(start, boundary - start), unit);
+            addPart("group", _numberSymbols.Group, unit);
+            start = boundary;
+        }
+
+        addPart("integer", digits.Substring(start), unit);
     }
 
     /// <summary>

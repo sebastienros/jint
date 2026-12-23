@@ -10226,6 +10226,28 @@ Date.parse("2020-13-01");             // 4.x / earlier 5.0: 1578873600000       
 
 **What could break:** a script that passes year-day-month strings and relied on the swap for days above 12.
 
+### 4.292 `Intl.DurationFormat` groups its digits, `decodeURI` refuses overlong UTF-8, and `Math.LOG10E` is the nearest double
+
+Three corrections, each to what the specification asks for and other engines do:
+
+```js
+new Intl.DurationFormat("en", { style: "long" }).format({ days: 1234567 }); // 4.x / earlier 5.0: "1234567 days"        5.x: "1,234,567 days"
+decodeURIComponent("%E0%80%AF");                                            // 4.x / earlier 5.0: "/"                   5.x: throws URIError
+Math.LOG10E;                                                                // 4.x / earlier 5.0: 0.43429448190325176   5.x: 0.4342944819032518
+```
+
+- **`Intl.DurationFormat`** ([#4948](https://github.com/sebastienros/jint/issues/4948)) writes the number of a `long`,
+  `short` or `narrow` unit as `Intl.NumberFormat` does, and `formatToParts` reports each separator as a `group` part. In
+  Polish, where `Intl.NumberFormat` groups from five digits on, the date units of the `digital` style now do too. Hours,
+  minutes and seconds of a numeric style stay without separators.
+- **`decodeURI` and `decodeURIComponent`** ([#4946](https://github.com/sebastienros/jint/issues/4946)) accepted a three-
+  or four-byte encoding of a code point that has a shorter one. They now throw `URIError`, as they did for two bytes.
+- **`Math.LOG10E`** ([#4947](https://github.com/sebastienros/jint/issues/4947)) was one unit in the last place too small,
+  so `Math.log(1000) * Math.LOG10E` was below 3.
+
+**What could break:** recorded or parsed durations of 1,000 units and more, and input that reaches `decodeURI` or
+`decodeURIComponent` with overlong sequences.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so
