@@ -95,8 +95,19 @@ public static class ConstraintsOptionsExtensions
     }
 
     /// <summary>
-    /// Sets constraint based on fixed time interval, replacing any timeout set by an earlier call.
+    /// Limits how long the engine may work, replacing any timeout set by an earlier call.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Time the engine spends waiting, for an <c>await</c> or for the next call, does not count. A host method
+    /// called by script counts in full.
+    /// </para>
+    /// <para>
+    /// Every call into the engine gets the whole interval. Script that runs without one, such as the
+    /// continuation of an <c>await</c> or a timer, shares one more interval until the next call. Use
+    /// <see cref="OperationDeadlineConstraint"/> to bound a whole operation with its waits.
+    /// </para>
+    /// </remarks>
     /// <param name="options">Options to modify.</param>
     /// <param name="timeoutInterval">
     /// The allowed execution time. Only an interval strictly between <see cref="TimeSpan.Zero"/> and

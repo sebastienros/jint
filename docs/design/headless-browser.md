@@ -200,8 +200,9 @@ task was already queued; ordinary engine hosts retain their existing FIFO. A req
 task with `TimeoutException`; a drain's and a script's are recorded as a `PageErrorKind.BudgetExceeded` entry
 and the page survives. `BrowserOptions.MemoryLimit` arms a per-page `MemoryLimitConstraint` over the same turn,
 and a worker's pump takes the same bracket over the constraint factories its parent replayed. `Page.Close` and
-`Target.closeTarget` cancel the page token registered with `ObserveCancellation`; `LimitExecutionTime` still
-governs each `Runtime.evaluate` / `Page.Evaluate` entry as well. `MaxDomNodes` is one number checked against two
+`Target.closeTarget` cancel the page token registered with `ObserveCancellation`. `LimitStatements` and
+`LimitExecutionTime` govern each `Runtime.evaluate` / `Page.Evaluate` entry as well, and start again for each
+turn, so one task cannot use up what the next one has. `MaxDomNodes` is one number checked against two
 quantities — the parse refuses a document holding more, and the wrapper factory refuses the projection that
 would take one engine past the same number of node wrappers. `MaxActiveTimers`, `MaxResponseBytes` and `FetchTimeout` are the
 page-sized names for their engine settings, applied to page and worker engines alike before any host callback;

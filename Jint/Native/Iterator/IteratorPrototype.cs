@@ -900,6 +900,7 @@ internal partial class IteratorPrototype : Prototype
                 accumulator = reducer.Call(Undefined, [accumulator, value, counter]);
                 // d. Set counter to counter + 1.
                 counter++;
+                _engine.CheckConstraintsPeriodically();
             }
             catch
             {
@@ -931,7 +932,6 @@ internal partial class IteratorPrototype : Prototype
         var maxLength = _engine.Options.Constraints.MaxArraySize;
         try
         {
-            var iterations = 0;
             while (iterated.TryIteratorStep(out var iteratorResult))
             {
                 // `? IteratorStepValue(iterated)`: a throwing "value" getter marks the record done and
@@ -940,12 +940,7 @@ internal partial class IteratorPrototype : Prototype
 
                 try
                 {
-                    // Check constraints periodically so a huge (or native-backed) iterator
-                    // cannot run uninterrupted; the catch closes the iterator.
-                    if (++iterations % Engine.ConstraintCheckInterval == 0)
-                    {
-                        _engine.Constraints.Check();
-                    }
+                    _engine.CheckConstraintsPeriodically();
 
                     if ((uint) builder.Length >= maxLength)
                     {
@@ -1007,6 +1002,7 @@ internal partial class IteratorPrototype : Prototype
             {
                 procedureCallable.Call(Undefined, [value, counter]);
                 counter++;
+                _engine.CheckConstraintsPeriodically();
             }
             catch
             {
@@ -1057,6 +1053,8 @@ internal partial class IteratorPrototype : Prototype
             {
                 var result = predicateCallable.Call(Undefined, [value, counter]);
                 matched = TypeConverter.ToBoolean(result);
+                counter++;
+                _engine.CheckConstraintsPeriodically();
             }
             catch
             {
@@ -1073,8 +1071,6 @@ internal partial class IteratorPrototype : Prototype
                 iterated.Close(CompletionType.Normal);
                 return JsBoolean.True;
             }
-
-            counter++;
         }
 
         return JsBoolean.False;
@@ -1141,7 +1137,6 @@ internal partial class IteratorPrototype : Prototype
         var iterated = GetIteratorDirect(o);
 
         // 11. Repeat, stepping the iterator until it is exhausted or the search element is found.
-        var iterations = 0;
         while (iterated.TryIteratorStep(out var iteratorResult))
         {
             // a. Let value be ? IteratorStepValue(iterated). A throwing "value" getter marks the record
@@ -1163,12 +1158,7 @@ internal partial class IteratorPrototype : Prototype
 
                 if (!found)
                 {
-                    // skippedElements may be +Infinity, so this loop is unbounded even for a well
-                    // behaved iterator; keep the engine interruptible.
-                    if (++iterations % Engine.ConstraintCheckInterval == 0)
-                    {
-                        _engine.Constraints.Check();
-                    }
+                    _engine.CheckConstraintsPeriodically();
                 }
             }
             catch
@@ -1230,6 +1220,8 @@ internal partial class IteratorPrototype : Prototype
             {
                 var result = predicateCallable.Call(Undefined, [value, counter]);
                 satisfied = TypeConverter.ToBoolean(result);
+                counter++;
+                _engine.CheckConstraintsPeriodically();
             }
             catch
             {
@@ -1244,8 +1236,6 @@ internal partial class IteratorPrototype : Prototype
                 iterated.Close(CompletionType.Normal);
                 return JsBoolean.False;
             }
-
-            counter++;
         }
 
         return JsBoolean.True;
@@ -1290,6 +1280,8 @@ internal partial class IteratorPrototype : Prototype
             {
                 var result = predicateCallable.Call(Undefined, [value, counter]);
                 matched = TypeConverter.ToBoolean(result);
+                counter++;
+                _engine.CheckConstraintsPeriodically();
             }
             catch
             {
@@ -1304,8 +1296,6 @@ internal partial class IteratorPrototype : Prototype
                 iterated.Close(CompletionType.Normal);
                 return value;
             }
-
-            counter++;
         }
 
         return Undefined;
@@ -1352,7 +1342,6 @@ internal partial class IteratorPrototype : Prototype
         // 6. Let R be the empty String. 7. Let first be true.
         using var sb = new ValueStringBuilder();
         var first = true;
-        var iterations = 0;
 
         // 8. Repeat,
         //    a. Let next be ? IteratorStepValue(iterated). b. If next is DONE, return R.
@@ -1380,12 +1369,7 @@ internal partial class IteratorPrototype : Prototype
                     sb.Append(TypeConverter.ToString(value));
                 }
 
-                // Check constraints periodically so a huge (or native-backed) iterator cannot run
-                // uninterrupted; the catch closes the iterator.
-                if (++iterations % Engine.ConstraintCheckInterval == 0)
-                {
-                    _engine.Constraints.Check();
-                }
+                _engine.CheckConstraintsPeriodically();
             }
             catch
             {

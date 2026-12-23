@@ -141,6 +141,79 @@ public partial class Engine
         return new ConstraintPartition(exact.ToArray(), amortized.ToArray(), inlineStatementCounter);
     }
 
+    /// <summary>
+    /// <see cref="ConstraintOperations.Find{T}"/> without claiming the engine, for a caller that is waiting for
+    /// it. The set is built once and never changes.
+    /// </summary>
+    private T? FindConstraint<T>() where T : Constraint
+    {
+        foreach (var constraint in _constraints)
+        {
+            if (constraint is T match)
+            {
+                return match;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Goes on with the time limit for work that begins outside an entry, on what the last entry and the work
+    /// since then have left of it.
+    /// </summary>
+    /// <returns>
+    /// Whether the clock was stopped, so that the caller has to call <see cref="StopExecutionClock"/> when the
+    /// work is done. <see langword="false"/> when it runs already, for an entry or for work around this one.
+    /// </returns>
+    internal bool TryStartExecutionClock()
+    {
+        if (_timeConstraint is not { IsStopped: true } timeLimit)
+        {
+            return false;
+        }
+
+        timeLimit.Start();
+        RefreshImplicitOperations();
+        return true;
+    }
+
+    /// <summary>
+    /// Stops the clock <see cref="TryStartExecutionClock"/> started. An entry made meanwhile has stopped it
+    /// already, with a new interval that stays.
+    /// </summary>
+    internal void StopExecutionClock()
+    {
+        if (_timeConstraint is { IsStopped: false } timeLimit)
+        {
+            timeLimit.Stop();
+            RefreshImplicitOperations();
+        }
+    }
+
+    /// <summary>
+    /// Stops the clock for a wait inside an entry, such as <c>Modules.Import</c> waiting for a top-level
+    /// <c>await</c>. A wait inside a call that a script or a job made is part of what that call takes.
+    /// </summary>
+    /// <returns>Whether the clock was running and has to be started again after the wait.</returns>
+    private bool TryStopExecutionClockForWait()
+    {
+        if (_timeConstraint is not { IsStopped: false } || _executionContexts.Count > 1 || _eventLoop.IsRunningJob)
+        {
+            return false;
+        }
+
+        StopExecutionClock();
+        return true;
+    }
+
+    /// <summary>
+    /// Works out whether the next execution context pushed may have to begin something, so that pushing one
+    /// costs a single test otherwise.
+    /// </summary>
+    private void RefreshImplicitOperations()
+        => _beginsImplicitOperations = _memoryLimitConstraint is not null || _timeConstraint is { IsStopped: true };
+
     public sealed class ConstraintOperations
     {
         private readonly Engine _engine;
@@ -196,15 +269,7 @@ public partial class Engine
         {
             _engine.ThrowIfConstraintsNotBuilt();
             using var ownership = _engine.EnterHostCall();
-            foreach (var constraint in _engine._constraints)
-            {
-                if (constraint is T match)
-                {
-                    return match;
-                }
-            }
-
-            return null;
+            return _engine.FindConstraint<T>();
         }
 
         /// <summary>

@@ -107,22 +107,11 @@ public sealed partial class ArrayConstructor : Constructor
         var maxLength = _engine.Options.Constraints.MaxArraySize;
         try
         {
-            var iterations = 0;
             long index = -1;
             try
             {
-                while (true)
+                while (iterator.TryIteratorStepValue(out var jsValue))
                 {
-                    if (++iterations % ConstraintCheckInterval == 0)
-                    {
-                        _engine.Constraints.Check();
-                    }
-
-                    if (!iterator.TryIteratorStepValue(out var jsValue))
-                    {
-                        break;
-                    }
-
                     index++;
 
                     if ((uint) builder.Length >= maxLength)

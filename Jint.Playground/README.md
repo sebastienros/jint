@@ -31,9 +31,9 @@ otherwise restore and build the WebAssembly SDK for a project that only the docu
   code, and prints console arguments and results the way Node's `util.inspect` does, without running getters. So the
   Compare tab shows differences between the engines rather than between two printers.
 - **A deadline of its own.** `PlaygroundRunner` evaluates the script or module with `EvaluateAsync` or `ImportAsync`,
-  then pumps `engine.Tasks` until nothing is scheduled. Constraints bound one entry into the engine, not a sequence of
-  pumps (see [`Jint/Constraints/AGENTS.md`](../Jint/Constraints/AGENTS.md)), so `LimitExecutionTime` stops a loop but
-  not a `setInterval`: the pump has its own deadline, and the page terminates a worker that outlives it.
+  then pumps `engine.Tasks` until nothing is scheduled. `LimitExecutionTime` counts the time the engine works, not the time
+  it waits (see [`Jint/Constraints/AGENTS.md`](../Jint/Constraints/AGENTS.md)), so it stops a loop but not a
+  `setInterval` that does little: the pump has its own deadline, and the page terminates a worker that outlives it.
 - **Nothing blocks.** Browser WebAssembly has no threads, so every wait is an `await` back to the worker's event loop.
 - **No CLR interop.** The `Jint.Runtime.Interop.ReflectionEnabled` feature switch is off, as in
   `Jint.TrimmedExample`, which trims the reflection-based interop away and keeps the trim analysis clean.

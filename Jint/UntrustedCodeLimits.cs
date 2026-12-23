@@ -54,7 +54,7 @@ public sealed record UntrustedCodeLimits
     }
 
     /// <summary>
-    /// Gets or sets the maximum wall-clock time for one engine entry.
+    /// Gets or sets how long one engine entry may work, not counting the time it waits.
     /// </summary>
     public required TimeSpan TimeoutInterval
     {

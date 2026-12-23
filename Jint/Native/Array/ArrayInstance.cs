@@ -1868,6 +1868,11 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         var invoker = CallbackInvoker.Rent(_engine, callable, 3, this);
         for (uint k = 0; k < len; k++)
         {
+            if (k > 0 && k % Engine.ConstraintCheckInterval == 0)
+            {
+                _engine.Constraints.Check();
+            }
+
             if (TryGetValue(k, out var kvalue))
             {
                 var mappedValue = invoker.Call(thisArg, kvalue, k);

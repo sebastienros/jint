@@ -17,8 +17,35 @@ active engine call is not; the callback must return before ownership can transfe
 
 A JavaScript callback converted to a CLR delegate may be invoked on another host thread while the operation
 that exposed it is still open, while an async engine operation or blocking event-loop drain is outstanding, or
-while the host is waiting for scheduled work. Outside those admission windows, the call fails rather than
-silently racing or deadlocking the engine.
+while the host is waiting for scheduled work. Outside those admission windows, the call runs if nothing is using
+the engine, and otherwise fails rather than silently racing or deadlocking it.
+
+## Waiting while a callback runs
+
+`UnwrapIfPromise`, `Tasks.WaitForScheduledWork` and their `Async` forms wait for such a callback, so it does not
+matter which of the two reaches the engine first:
+
+```csharp
+var promise = engine.Evaluate("new Promise(resolve => startWork(resolve))");
+// startWork may call resolve from another thread at any moment from here on
+var value = promise.UnwrapIfPromise(TimeSpan.FromSeconds(5));
+```
+
+- A wait that finds a callback in the engine lets it finish. That counts toward the timeout of the wait and ends
+  with its cancellation token.
+- A callback that arrives while a wait is starting or ending waits for its turn.
+- A promise from `Tasks.RegisterPromise` that is settled on another thread behaves like a callback here.
+
+`Tasks.ProcessTasks` lets a callback finish as well, for at most `Options.Constraints.PromiseTimeout`, and then
+fails. It is not a wait, though: a callback that arrives while it runs is refused. Hand such work to the engine with
+[`Tasks.Post`](#queuing-from-another-thread) instead.
+
+`Evaluate`, `Invoke`, `Modules.Import` and every other entry fail at once while a callback has the engine, and
+nothing waits for one of those.
+
+Do not let a callback block on the thread that waits for it, for example by calling a host method that posts to that
+thread and waits for the answer. Neither can continue until the wait gives up, and a wait without a timeout gives up
+only when its token is cancelled.
 
 ## Queuing from another thread
 

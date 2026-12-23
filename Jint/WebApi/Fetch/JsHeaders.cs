@@ -72,7 +72,6 @@ internal sealed class JsHeaders : ObjectInstance
     private void FillFromSequence(Realm realm, ObjectInstance init, ICallable iteratorMethod)
     {
         var headers = WebIdlPairSequence.Convert(
-            _engine,
             realm,
             init.GetIterator(realm, method: iteratorMethod),
             static (r, v) => FetchValues.ToByteString(r, v),

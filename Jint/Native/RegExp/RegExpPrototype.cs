@@ -424,6 +424,10 @@ internal sealed partial class RegExpPrototype : Prototype
 
                 result = rei.HostRegex!.Replace(s, Evaluator, count);
             }
+            else if (global && _engine.ObservesNativeSteps)
+            {
+                result = ReplaceLiteralInterruptibly(rei.HostRegex!, s, TypeConverter.ToString(replaceValue));
+            }
             else
             {
                 result = rei.HostRegex!.Replace(s, TypeConverter.ToString(replaceValue), count);
@@ -884,11 +888,24 @@ internal sealed partial class RegExpPrototype : Prototype
         }
     }
 
-    private static string CallFunctionalReplace(JsValue replacer, JsCallArguments replacerArgs)
+    private string CallFunctionalReplace(JsValue replacer, JsCallArguments replacerArgs)
     {
         var result = ((ICallable) replacer).Call(Undefined, replacerArgs);
+        _engine.CheckAmortizedConstraintsAfterNativeStep();
         return TypeConverter.ToString(result);
     }
+
+    /// <summary>
+    /// <see cref="Regex.Replace(string, string)"/> with a constraint check between matches. An evaluator is the
+    /// only way in between them, and it costs the <see cref="System.Text.RegularExpressions.Match"/> the literal
+    /// overload avoids, so only an engine with something to observe comes here.
+    /// </summary>
+    private string ReplaceLiteralInterruptibly(Regex regex, string s, string replacement)
+        => regex.Replace(s, _ =>
+        {
+            _engine.CheckAmortizedConstraintsAfterNativeStep();
+            return replacement;
+        });
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-getsubstitution
@@ -1207,6 +1224,7 @@ internal sealed partial class RegExpPrototype : Prototype
 
                 for (var match = R.HostRegex!.Match(s, 0); match.Success; match = match.NextMatch())
                 {
+                    _engine.CheckAmortizedConstraintsAfterNativeStep();
                     if (++matchCount % ConstraintCheckInterval == 0)
                     {
                         _engine.Constraints.Check();
@@ -1419,6 +1437,7 @@ internal sealed partial class RegExpPrototype : Prototype
 
         foreach (var match in r.HostRegex!.EnumerateMatches(s))
         {
+            _engine.CheckAmortizedConstraintsAfterNativeStep();
             if (++matchCount % ConstraintCheckInterval == 0)
             {
                 _engine.Constraints.Check();
@@ -1609,9 +1628,10 @@ internal sealed partial class RegExpPrototype : Prototype
     private static int FindRangesWithTimeout(JsRegExp R, JintRegExpEngine engine, string s, int startIndex, Span<RegexMatchRange> ranges, TimeSpan resolvedTimeout)
     {
         var matcherTimeout = MatcherTimeout(resolvedTimeout);
+        int count;
         try
         {
-            return engine.FindRanges(s, startIndex, matcherTimeout, ranges);
+            count = engine.FindRanges(s, startIndex, matcherTimeout, ranges);
         }
         catch (OperationCanceledException)
         {
@@ -1623,6 +1643,9 @@ internal sealed partial class RegExpPrototype : Prototype
             Throw.RangeError(R.Engine.Realm, e.Message);
             return 0;
         }
+
+        R.Engine.CheckAmortizedConstraintsAfterNativeStep();
+        return count;
     }
 
     private JsArray SplitSlow(string s, ObjectInstance splitter, bool unicodeMatching, long lim)
@@ -1774,7 +1797,9 @@ internal sealed partial class RegExpPrototype : Prototype
                     // RegExpBuiltinExec step 10 zeroes the *local* lastIndex for a non-global,
                     // non-sticky regexp; the property itself is never written (which would raise a
                     // TypeError on a non-writable lastIndex, as exec does not).
-                    return R.HostRegex!.IsMatch(s);
+                    var isMatch = R.HostRegex!.IsMatch(s);
+                    _engine.CheckAmortizedConstraintsAfterNativeStep();
+                    return isMatch;
                 }
 
                 if (!TryGetSearchStart(R, s, numericLastIndex, out var lastIndex))
@@ -1783,6 +1808,7 @@ internal sealed partial class RegExpPrototype : Prototype
                 }
 
                 var m = R.HostRegex!.Match(s, lastIndex);
+                _engine.CheckAmortizedConstraintsAfterNativeStep();
                 if (!m.Success || (R.Sticky && m.Index != lastIndex))
                 {
                     R.SetLastIndex(0);
@@ -1955,61 +1981,36 @@ internal sealed partial class RegExpPrototype : Prototype
             && rx is JsRegExp { HasDefaultRegExpExec: true, UsesDotNetEngine: true } dotnetRei
 )
         {
-            // fast path (only for .NET Regex engine)
-            var a = _realm.Intrinsics.Array.ArrayCreate(0);
-
-            if (dotnetRei.Sticky)
+            // fast path (only for .NET Regex engine). One match at a time rather than Regex.Matches, whose
+            // Count scans the whole subject before the first constraint check could run.
+            var builder = new JsValueListBuilder(16);
+            try
             {
-                var match = dotnetRei.HostRegex!.Match(s);
-                if (!match.Success || match.Index != 0)
+                var expectedIndex = 0;
+                for (var match = dotnetRei.HostRegex!.Match(s); match.Success; match = match.NextMatch())
                 {
-                    return Null;
-                }
-
-                uint matchCount = 0;
-                while (true)
-                {
-                    a.SetIndexValue(matchCount, match.Value, updateLength: false);
-                    matchCount++;
-
-                    if (matchCount % ConstraintCheckInterval == 0)
+                    _engine.CheckAmortizedConstraintsAfterNativeStep();
+                    if (builder.Length > 0 && builder.Length % ConstraintCheckInterval == 0)
                     {
                         _engine.Constraints.Check();
                     }
 
-                    // sticky continuation: the next match must start exactly where the previous one
-                    // ended; an empty match advances by one (AdvanceStringIndex, never unicode here)
-                    var expectedIndex = match.Length == 0 ? match.Index + 1 : match.Index + match.Length;
-                    match = match.NextMatch();
-                    if (!match.Success || match.Index != expectedIndex)
+                    // a sticky match must start exactly where the previous one ended; an empty match
+                    // advances by one (AdvanceStringIndex, never unicode here)
+                    if (dotnetRei.Sticky && match.Index != expectedIndex)
                     {
                         break;
                     }
+
+                    builder.Add(match.Value);
+                    expectedIndex = match.Index + System.Math.Max(match.Length, 1);
                 }
 
-                a.SetLength(matchCount);
-                return a;
+                return builder.Length == 0 ? Null : _realm.Intrinsics.Array.ConstructFromBuilder(ref builder);
             }
-            else
+            finally
             {
-                var matches = dotnetRei.HostRegex!.Matches(s);
-                if (matches.Count == 0)
-                {
-                    return Null;
-                }
-
-                a.EnsureCapacity((uint) matches.Count);
-                a.SetLength((uint) matches.Count);
-                for (var i = 0; i < matches.Count; i++)
-                {
-                    if (i > 0 && i % ConstraintCheckInterval == 0)
-                    {
-                        _engine.Constraints.Check();
-                    }
-
-                    a.SetIndexValue((uint) i, matches[i].Value, updateLength: false);
-                }
-                return a;
+                builder.Dispose();
             }
         }
 
@@ -2328,6 +2329,7 @@ internal sealed partial class RegExpPrototype : Prototype
         {
             // we can the non-stateful fast path which is the common case
             var m = matcher.Match(s, (int) lastIndex);
+            R.Engine.CheckAmortizedConstraintsAfterNativeStep();
             if (!m.Success)
             {
                 return Null;
@@ -2356,6 +2358,7 @@ internal sealed partial class RegExpPrototype : Prototype
             }
 
             match = R.HostRegex!.Match(s, startAt);
+            R.Engine.CheckAmortizedConstraintsAfterNativeStep();
 
             // The conversion of Unicode regex patterns to .NET Regex has some flaws:
             // when the pattern may match empty strings, the adapted Regex will return empty string matches
@@ -2481,9 +2484,10 @@ internal sealed partial class RegExpPrototype : Prototype
         // whether CountRun, CompleteSimpleMatch and TryChargeFast are inlined into the search below, from the method's own IL
         // size (ten times it), and a few bytes less left four of them as calls on every match of a global search.
         TimeSpan? matcherTimeout = timeout.TotalMilliseconds <= 0 || timeout == Timeout.InfiniteTimeSpan ? null : timeout;
+        bool found;
         try
         {
-            return engine.TryMatchRange(s, startIndex, matcherTimeout, out index, out length);
+            found = engine.TryMatchRange(s, startIndex, matcherTimeout, out index, out length);
         }
         catch (OperationCanceledException)
         {
@@ -2496,6 +2500,9 @@ internal sealed partial class RegExpPrototype : Prototype
             Throw.RangeError(R.Engine.Realm, e.Message);
             return false;
         }
+
+        R.Engine.CheckAmortizedConstraintsAfterNativeStep();
+        return found;
     }
 
     /// <summary>
@@ -2506,9 +2513,10 @@ internal sealed partial class RegExpPrototype : Prototype
         // A loop resolves the timeout once and passes it; Options are frozen, so it cannot change between searches.
         var timeout = resolvedTimeout ?? GetCustomEngineTimeout(R);
         var matcherTimeout = MatcherTimeout(timeout);
+        bool found;
         try
         {
-            return engine.TryMatch(s, startIndex, matcherTimeout, groups);
+            found = engine.TryMatch(s, startIndex, matcherTimeout, groups);
         }
         catch (OperationCanceledException)
         {
@@ -2520,6 +2528,9 @@ internal sealed partial class RegExpPrototype : Prototype
             Throw.RangeError(R.Engine.Realm, e.Message);
             return false;
         }
+
+        R.Engine.CheckAmortizedConstraintsAfterNativeStep();
+        return found;
     }
 
     /// <summary>
@@ -2530,9 +2541,10 @@ internal sealed partial class RegExpPrototype : Prototype
         // A loop resolves the timeout once and passes it; Options are frozen, so it cannot change between searches.
         var timeout = resolvedTimeout ?? GetCustomEngineTimeout(R);
         var matcherTimeout = MatcherTimeout(timeout);
+        bool found;
         try
         {
-            return engine.TryFind(s, startIndex, matcherTimeout, groups);
+            found = engine.TryFind(s, startIndex, matcherTimeout, groups);
         }
         catch (OperationCanceledException)
         {
@@ -2544,6 +2556,9 @@ internal sealed partial class RegExpPrototype : Prototype
             Throw.RangeError(R.Engine.Realm, e.Message);
             return false;
         }
+
+        R.Engine.CheckAmortizedConstraintsAfterNativeStep();
+        return found;
     }
 
     /// <summary>
@@ -2553,9 +2568,10 @@ internal sealed partial class RegExpPrototype : Prototype
     {
         var timeout = GetCustomEngineTimeout(R);
         var matcherTimeout = MatcherTimeout(timeout);
+        bool found;
         try
         {
-            return engine.IsMatch(s, startIndex, matcherTimeout);
+            found = engine.IsMatch(s, startIndex, matcherTimeout);
         }
         catch (OperationCanceledException)
         {
@@ -2567,6 +2583,9 @@ internal sealed partial class RegExpPrototype : Prototype
             Throw.RangeError(R.Engine.Realm, e.Message);
             return false;
         }
+
+        R.Engine.CheckAmortizedConstraintsAfterNativeStep();
+        return found;
     }
 
     /// <summary>
