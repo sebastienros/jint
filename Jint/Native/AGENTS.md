@@ -16,7 +16,7 @@ Follow the specification as closely as practical, support both strict and sloppy
    - **stage 2.7/3 proposals not yet in ECMA-262** — that proposal's own spec, `https://tc39.es/proposal-<name>/`. Jint ships a lot of these ([`docs/reference/ecmascript.md`](../../docs/reference/ecmascript.md) summarizes the current set), and the `ecma262` URL form is simply wrong for them.
    - **internationalization** — ECMA-402, <https://tc39.es/ecma402/>.
 
-   Cite the URL you actually read, per the **Spec references** convention above.
+   Cite the URL you actually read, per the **Spec references** convention in [`Jint/AGENTS.md`](../AGENTS.md#code-patterns).
 2. Where the prose and test262 disagree, **test262 at the pinned SHA wins** — see the `Jint.Tests.Test262` note about never "fixing" those tests. A test's `info:` block usually quotes the numbered algorithm verbatim, which is the fastest way to read a normative change and the most reliable way to get argument-validation order right.
 3. Put the built-in where its peers live under `Jint/Native/` (e.g. `Array/` for Array methods).
 4. Register new globals and well-known symbols in `Intrinsics`.

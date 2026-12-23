@@ -26,7 +26,7 @@ internal sealed class JsNumberFormat : ObjectInstance
         ObjectInstance prototype,
         string locale,
         in Data.ResolvedNumberingSystem numberingSystem,
-        Data.NumberSymbols symbols,
+        in Data.LocaleNumberData localeData,
         string style,
         string? currency,
         string? currencyDisplay,
@@ -54,7 +54,7 @@ internal sealed class JsNumberFormat : ObjectInstance
         _prototype = prototype;
         Locale = locale;
         _numberingSystem = numberingSystem;
-        _numberSymbols = symbols;
+        _numberSymbols = localeData.Symbols;
         Style = style;
         Currency = currency;
         CurrencyDisplay = currencyDisplay;
@@ -65,6 +65,14 @@ internal sealed class JsNumberFormat : ObjectInstance
         CompactDisplay = compactDisplay;
         SignDisplay = signDisplay;
         UseGrouping = useGrouping;
+        _minimumGroupingDigits = useGrouping switch
+        {
+            "auto" => localeData.MinimumGroupingDigits,
+            "min2" => System.Math.Max(2, localeData.MinimumGroupingDigits),
+            _ => 1,
+        };
+        _groupSizes = GroupSizesOf(localeData.Patterns);
+        _percentPattern = localeData.Patterns.PercentPattern;
         MinimumIntegerDigits = minimumIntegerDigits;
         MinimumFractionDigits = minimumFractionDigits;
         MaximumFractionDigits = maximumFractionDigits;
@@ -88,8 +96,29 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// </summary>
     private readonly Data.NumberSymbols _numberSymbols;
 
+    /// <summary>
+    /// How many digits the first group separator needs before it, under <c>[[UseGrouping]]</c>: what the locale asks for
+    /// (<see cref="Data.LocaleNumberData.MinimumGroupingDigits"/>) for "auto", at least two for "min2", one for "always".
+    /// </summary>
+    private readonly int _minimumGroupingDigits;
+
+    /// <summary>
+    /// The digits between two group separators, CLDR's for the pattern this formatter writes with
+    /// (<see cref="Data.LocaleNumberData.Patterns"/>).
+    /// </summary>
+    private readonly Data.GroupSizes _groupSizes;
+
+    /// <summary>CLDR's text around a percentage (<see cref="Data.NumberPatterns.PercentPattern"/>).</summary>
+    private readonly string _percentPattern;
+
+    /// <summary>The patterns of <c>[[Unit]]</c> in <c>[[UnitDisplay]]</c>, resolved when the first number is written.</summary>
+    private UnitAffixes? _unitAffixes;
+
     internal string Locale { get; }
     internal string NumberingSystem => _numberingSystem.Name;
+
+    /// <summary>What <c>Intl.DurationFormat</c> writes between numbers of this locale and numbering system (<see cref="Data.NumberSymbols.TimeSeparator"/>).</summary>
+    internal string TimeSeparator => _numberSymbols.TimeSeparator;
 
     internal string Style { get; }
     internal string? Currency { get; }
@@ -103,60 +132,6 @@ internal sealed class JsNumberFormat : ObjectInstance
     internal string UseGrouping { get; }
     internal int MinimumIntegerDigits { get; }
 
-    /// <summary>
-    /// Returns true if grouping should be applied based on UseGrouping setting.
-    /// "false" => no grouping, otherwise apply grouping.
-    /// </summary>
-    private bool ShouldApplyGrouping(int integerDigits = 0)
-    {
-        if (string.Equals(UseGrouping, "false", StringComparison.Ordinal))
-        {
-            return false;
-        }
-        if (string.Equals(UseGrouping, "min2", StringComparison.Ordinal))
-        {
-            // "min2" means use grouping only if there are at least 2 digits in the most significant group
-            return integerDigits >= 5; // e.g., 10,000 not 1,000
-        }
-        // Per ECMA-402 ES2023: "auto" is locale-dependent
-        // Polish and similar locales use "min2" behavior, others use "always" behavior
-        if (string.Equals(UseGrouping, "auto", StringComparison.Ordinal))
-        {
-            // Check if locale uses min2 grouping behavior
-            if (UsesMin2GroupingForAuto(Locale))
-            {
-                return integerDigits >= 5; // min2 behavior
-            }
-            // Default: always use grouping
-            return true;
-        }
-        // "always", "true" enable grouping
-        return true;
-    }
-
-    /// <summary>
-    /// Determines if a locale uses "min2" grouping behavior for "auto".
-    /// Based on CLDR data and Test262 expectations.
-    /// </summary>
-    private static bool UsesMin2GroupingForAuto(string locale)
-    {
-        if (string.IsNullOrEmpty(locale))
-        {
-            return false;
-        }
-
-        // Extract language code (e.g., "pl" from "pl-PL")
-        var language = locale;
-        var dashIndex = locale.IndexOf('-');
-        if (dashIndex > 0)
-        {
-            language = locale.Substring(0, dashIndex);
-        }
-
-        // Polish and certain other locales use min2 behavior for "auto"
-        // This list is based on CLDR data and Test262 test expectations
-        return language.Equals("pl", StringComparison.OrdinalIgnoreCase);
-    }
     internal int MinimumFractionDigits { get; }
     internal int MaximumFractionDigits { get; }
     internal int? MinimumSignificantDigits { get; }
@@ -394,28 +369,8 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// </remarks>
     private List<NumberFormatPart> PartitionExact(in IntlMathematicalValue value)
     {
-        var body = FormatNumericToString(string.Equals(Style, "percent", StringComparison.Ordinal) ? value.TimesHundred() : value);
-        var sign = SignFor(value.Mantissa.Sign < 0, body.IsZero);
-
-        var parts = new List<NumberFormatPart>();
-        switch (Style)
-        {
-            case "currency":
-                AppendCurrencyParts(parts, in body, sign.ShowNegative, sign.ShowPositive);
-                break;
-            case "percent":
-                AppendPercentParts(parts, in body, sign.ShowNegative, sign.ShowPositive);
-                break;
-            case "unit":
-                AppendUnitParts(parts, in body, sign.ShowNegative, sign.ShowPositive);
-                break;
-            default:
-                AppendSignPart(parts, sign.ShowNegative, sign.ShowPositive);
-                AddNumberParts(parts, in body);
-                break;
-        }
-
-        return parts;
+        var body = FormatNumericToString(string.Equals(Style, "percent", StringComparison.Ordinal) ? value.TimesPowerOfTen(2) : value);
+        return WritePattern(in body, SignFor(value.Mantissa.Sign < 0, body.IsZero));
     }
 
     /// <summary>
@@ -505,106 +460,6 @@ internal sealed class JsNumberFormat : ObjectInstance
         };
     }
 
-    private static string GetUnitSuffix(string unit, string display, bool isSingular)
-    {
-        // This is a simplified version - full implementation would use CLDR data
-        var isPlural = !isSingular;
-        var isLong = string.Equals(display, "long", StringComparison.Ordinal);
-        var isNarrow = string.Equals(display, "narrow", StringComparison.Ordinal);
-
-        // Handle compound units like "kilometer-per-hour"
-        var perIndex = unit.IndexOf("-per-", StringComparison.Ordinal);
-        if (perIndex > 0)
-        {
-            var numerator = unit.Substring(0, perIndex);
-            var denominator = unit.Substring(perIndex + 5);
-
-            var numSuffix = GetUnitSuffix(numerator, display, isSingular);
-            var denomSuffix = GetUnitSuffix(denominator, display, isSingular: true); // Always singular for denominator
-
-            if (isLong)
-            {
-                return $"{numSuffix} per {denomSuffix}";
-            }
-            else
-            {
-                return $"{numSuffix}/{denomSuffix}";
-            }
-        }
-
-        if (isLong)
-        {
-            return unit switch
-            {
-                "meter" => isPlural ? "meters" : "meter",
-                "kilometer" => isPlural ? "kilometers" : "kilometer",
-                "centimeter" => isPlural ? "centimeters" : "centimeter",
-                "millimeter" => isPlural ? "millimeters" : "millimeter",
-                "mile" => isPlural ? "miles" : "mile",
-                "foot" => isPlural ? "feet" : "foot",
-                "inch" => isPlural ? "inches" : "inch",
-                "yard" => isPlural ? "yards" : "yard",
-                "second" => isPlural ? "seconds" : "second",
-                "minute" => isPlural ? "minutes" : "minute",
-                "hour" => isPlural ? "hours" : "hour",
-                "day" => isPlural ? "days" : "day",
-                "week" => isPlural ? "weeks" : "week",
-                "month" => isPlural ? "months" : "month",
-                "year" => isPlural ? "years" : "year",
-                "gram" => isPlural ? "grams" : "gram",
-                "kilogram" => isPlural ? "kilograms" : "kilogram",
-                "pound" => isPlural ? "pounds" : "pound",
-                "ounce" => isPlural ? "ounces" : "ounce",
-                "liter" => isPlural ? "liters" : "liter",
-                "milliliter" => isPlural ? "milliliters" : "milliliter",
-                "gallon" => isPlural ? "gallons" : "gallon",
-                "byte" => isPlural ? "bytes" : "byte",
-                "kilobyte" => isPlural ? "kilobytes" : "kilobyte",
-                "megabyte" => isPlural ? "megabytes" : "megabyte",
-                "gigabyte" => isPlural ? "gigabytes" : "gigabyte",
-                "celsius" => "degrees Celsius",
-                "fahrenheit" => "degrees Fahrenheit",
-                "percent" => "percent",
-                _ => unit
-            };
-        }
-
-        // Short/narrow display
-        return unit switch
-        {
-            "meter" => "m",
-            "kilometer" => "km",
-            "centimeter" => "cm",
-            "millimeter" => "mm",
-            "mile" => "mi",
-            "foot" => "ft",
-            "inch" => "in",
-            "yard" => "yd",
-            "second" => "s",
-            "minute" => "min",
-            "hour" => "h",
-            "day" => isNarrow ? "d" : "day",
-            "week" => isNarrow ? "w" : "wk",
-            "month" => isNarrow ? "M" : "mo",
-            "year" => isNarrow ? "y" : "yr",
-            "gram" => "g",
-            "kilogram" => "kg",
-            "pound" => "lb",
-            "ounce" => "oz",
-            "liter" => isNarrow ? "l" : "L",
-            "milliliter" => "mL",
-            "gallon" => "gal",
-            "byte" => "B",
-            "kilobyte" => "kB",
-            "megabyte" => "MB",
-            "gigabyte" => "GB",
-            "celsius" => "°C",
-            "fahrenheit" => "°F",
-            "percent" => "%",
-            _ => unit
-        };
-    }
-
     /// <summary>
     /// Formats a number and returns an array of parts.
     /// https://tc39.es/ecma402/#sec-partitionnumberpattern
@@ -632,7 +487,7 @@ internal sealed class JsNumberFormat : ObjectInstance
     }
 
     /// <summary>
-    /// Reports the bidi controls a sign or the percent sign carries as literal parts around it, as ICU does: its
+    /// Reports the bidi controls a sign, the percent sign or a unit carries as literal parts around it, as ICU does: its
     /// formatted value trims U+200E, U+200F and U+061C off the ends of a field, so Arabic's minus <c>"\u061C-"</c> is a
     /// <c>literal</c> followed by a <c>minusSign</c> of <c>"-"</c>. A control lands in the literal next to it, if any.
     /// </summary>
@@ -643,7 +498,7 @@ internal sealed class JsNumberFormat : ObjectInstance
         var lastIsSplitLiteral = false;
         foreach (var part in parts)
         {
-            if (part.Type is not ("minusSign" or "plusSign" or "percentSign" or "exponentMinusSign"))
+            if (part.Type is not ("minusSign" or "plusSign" or "percentSign" or "exponentMinusSign" or "unit"))
             {
                 if (lastIsSplitLiteral && string.Equals(part.Type, "literal", StringComparison.Ordinal))
                 {
@@ -745,7 +600,8 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// decimal string — as well as one read as a <see cref="double"/>, and an exact value's digits are
     /// not a <c>long</c>. <see cref="FractionDigits"/> is empty when ToRawFixed's last two steps removed
     /// every one of them, which is what decides whether a decimal separator is written at all: neither
-    /// lane writes a separator with nothing after it.
+    /// lane writes a separator with nothing after it. Under a notation the digits are the scaled number's, and
+    /// <see cref="Exponent"/> and <see cref="CompactSuffix"/> say what was scaled away.
     /// </remarks>
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
     private readonly record struct NumberBody(string IntegerDigits, string FractionDigits, NumberFormatPart? NonFinite)
@@ -754,16 +610,16 @@ internal sealed class JsNumberFormat : ObjectInstance
 
         internal static NumberBody Of(NumberFormatPart nonFinite) => new("", "", nonFinite);
 
+        /// <summary>The power of ten the digits are scaled down by, https://tc39.es/ecma402/#sec-computeexponent's.</summary>
+        internal int Exponent { get; init; }
+
+        /// <summary>The abbreviation compact notation writes for <see cref="Exponent"/>, or empty.</summary>
+        internal string CompactSuffix { get; init; } = "";
+
         /// <summary>Whether every digit written is a zero, which is what <c>signDisplay</c> reads.</summary>
-        internal bool IsZero => IsAllZeros(IntegerDigits.AsSpan()) && IsAllZeros(FractionDigits.AsSpan());
+        internal bool IsZero => IsAllZeros(IntegerDigits) && IsAllZeros(FractionDigits);
 
-        /// <summary>Whether the number written is a one, which is what selects a unit's singular.</summary>
-        internal bool IsOne => IntegerDigits.Length > 0
-            && IntegerDigits[IntegerDigits.Length - 1] == '1'
-            && IsAllZeros(IntegerDigits.AsSpan(0, IntegerDigits.Length - 1))
-            && IsAllZeros(FractionDigits.AsSpan());
-
-        private static bool IsAllZeros(ReadOnlySpan<char> digits)
+        private static bool IsAllZeros(string digits)
         {
             foreach (var c in digits)
             {
@@ -1100,20 +956,38 @@ internal sealed class JsNumberFormat : ObjectInstance
             return FormatNonFiniteToParts(value);
         }
 
-        // Handle notation first
-        if (!string.Equals(Notation, "standard", StringComparison.Ordinal))
+        // negative zero takes the negative pattern too, per https://tc39.es/ecma402/#sec-getnumberformatpattern
+        var isNegative = value < 0 || IsNegativeZero(value);
+        var isScaled = string.Equals(Style, "percent", StringComparison.Ordinal) || !string.Equals(Notation, "standard", StringComparison.Ordinal);
+        var body = isScaled ? FormatScaledToString(value) : FormatNumericToString(value);
+        return WritePattern(in body, SignFor(isNegative, body.IsZero));
+    }
+
+    /// <summary>
+    /// Walks the pattern https://tc39.es/ecma402/#sec-getnumberformatpattern selects for this style around
+    /// <paramref name="body"/>, whatever number that is: an ordinary one, one under a notation, NaN or an infinity.
+    /// </summary>
+    private List<NumberFormatPart> WritePattern(in NumberBody body, SignDecision sign)
+    {
+        var parts = new List<NumberFormatPart>();
+        switch (Style)
         {
-            return FormatNotationToParts(value);
+            case "currency":
+                AppendCurrencyParts(parts, in body, sign.ShowNegative, sign.ShowPositive);
+                break;
+            case "percent":
+                AppendPercentParts(parts, in body, sign.ShowNegative, sign.ShowPositive);
+                break;
+            case "unit":
+                AppendUnitParts(parts, in body, sign.ShowNegative, sign.ShowPositive);
+                break;
+            default:
+                AppendSignPart(parts, sign.ShowNegative, sign.ShowPositive);
+                AddNumberParts(parts, in body);
+                break;
         }
 
-        // Handle different styles
-        return Style switch
-        {
-            "currency" => FormatCurrencyToParts(value),
-            "percent" => FormatPercentToParts(value),
-            "unit" => FormatUnitToParts(value),
-            _ => FormatDecimalToParts(value)
-        };
+        return parts;
     }
 
     /// <summary>
@@ -1130,8 +1004,6 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// </remarks>
     private List<NumberFormatPart> FormatNonFiniteToParts(double value)
     {
-        var parts = new List<NumberFormatPart>();
-
         var isNaN = double.IsNaN(value);
         var body = NumberBody.Of(isNaN
             ? new NumberFormatPart("nan", NumberFormatInfo.NaNSymbol)
@@ -1147,27 +1019,10 @@ internal sealed class JsNumberFormat : ObjectInstance
             _ => false
         };
 
-        switch (Style)
-        {
-            case "currency":
-                AppendCurrencyParts(parts, in body, showNegativeSign, showPositiveSign);
-                break;
-            case "percent":
-                AppendPercentParts(parts, in body, showNegativeSign, showPositiveSign);
-                break;
-            case "unit":
-                AppendUnitParts(parts, in body, showNegativeSign, showPositiveSign);
-                break;
-            default:
-                AppendSignPart(parts, showNegativeSign, showPositiveSign);
-                AddNumberParts(parts, in body);
-                break;
-        }
-
-        return parts;
+        return WritePattern(in body, new SignDecision(showNegativeSign, showPositiveSign));
     }
 
-    /// <summary>Which of the two signs a pattern writes around a finite value.</summary>
+    /// <summary>Which of the two signs a pattern writes.</summary>
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
     private readonly record struct SignDecision(bool ShowNegative, bool ShowPositive);
 
@@ -1209,27 +1064,20 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// Writes the number a pattern wraps, with the decimal and group separators of the locale and numbering system.
     /// </summary>
     private void AddNumberParts(List<NumberFormatPart> parts, in NumberBody body)
-    {
-        if (body.NonFinite is { } nonFinite)
-        {
-            parts.Add(nonFinite);
-            return;
-        }
-
-        FormatIntegerToParts(parts, body.IntegerDigits, _numberSymbols.Group);
-
-        if (body.FractionDigits.Length > 0)
-        {
-            parts.Add(new NumberFormatPart("decimal", _numberSymbols.Decimal));
-            parts.Add(new NumberFormatPart("fraction", body.FractionDigits));
-        }
-    }
+        => AddNumberParts(parts, in body, _numberSymbols.Group, _numberSymbols.Decimal);
 
     /// <summary>
     /// Writes the number a currency pattern wraps, with CLDR's monetary separators: <c>currencyDecimal</c> and
     /// <c>currencyGroup</c>, which are the ordinary ones except where a locale says otherwise (<c>fr-CH</c>, <c>de-AT</c>).
     /// </summary>
     private void AddCurrencyNumberParts(List<NumberFormatPart> parts, in NumberBody body)
+        => AddNumberParts(parts, in body, _numberSymbols.CurrencyGroup, _numberSymbols.CurrencyDecimal);
+
+    /// <summary>
+    /// https://tc39.es/ecma402/#sec-partitionnotationsubpattern: the number and, under a notation, its abbreviation or
+    /// exponent, which stand together wherever the style's pattern has its number.
+    /// </summary>
+    private void AddNumberParts(List<NumberFormatPart> parts, in NumberBody body, string groupSeparator, string decimalSeparator)
     {
         if (body.NonFinite is { } nonFinite)
         {
@@ -1237,103 +1085,71 @@ internal sealed class JsNumberFormat : ObjectInstance
             return;
         }
 
-        FormatIntegerToParts(parts, body.IntegerDigits, _numberSymbols.CurrencyGroup);
+        FormatIntegerToParts(parts, body.IntegerDigits, groupSeparator);
 
         if (body.FractionDigits.Length > 0)
         {
-            parts.Add(new NumberFormatPart("decimal", _numberSymbols.CurrencyDecimal));
+            parts.Add(new NumberFormatPart("decimal", decimalSeparator));
             parts.Add(new NumberFormatPart("fraction", body.FractionDigits));
         }
+
+        switch (Notation)
+        {
+            case "compact":
+                AppendCompactSuffix(parts, body.CompactSuffix);
+                break;
+            case "scientific" or "engineering":
+                parts.Add(new NumberFormatPart("exponentSeparator", "E"));
+                if (body.Exponent < 0)
+                {
+                    parts.Add(new NumberFormatPart("exponentMinusSign", _numberSymbols.MinusSign));
+                }
+
+                parts.Add(new NumberFormatPart("exponentInteger", System.Math.Abs(body.Exponent).ToString(CultureInfo.InvariantCulture)));
+                break;
+        }
     }
 
     /// <summary>
-    /// https://tc39.es/ecma402/#sec-partitionnumberpattern under a notation: the exponent
-    /// https://tc39.es/ecma402/#sec-computeexponent picks, and the digits
-    /// https://tc39.es/ecma402/#sec-formatnumberstring writes for the mantissa it scales the value down to.
+    /// The digits https://tc39.es/ecma402/#sec-partitionnumberpattern writes for a finite value it scales first: a percentage by
+    /// a hundred, and a number under a notation by the exponent https://tc39.es/ecma402/#sec-computeexponent picks.
     /// </summary>
     /// <remarks>
-    /// The mantissa is an ordinary number to that operation, so a digit option applies to it exactly as it
-    /// applies to a standard-notation number. None of the three notations read one: each rounded a mantissa
-    /// of its own at <c>maximumFractionDigits</c> and never looked at <c>[[MaximumSignificantDigits]]</c>,
-    /// so <c>{ notation: "scientific", maximumSignificantDigits: 2 }</c> wrote <c>"1.235E4"</c> for 12345
-    /// where every other engine writes <c>"1.2E4"</c>. Compact then split its own mantissa with a cast to
-    /// <c>long</c>, which .NET pins instead of throwing, so every value from 2^63 up wrote
-    /// <see cref="long.MaxValue"/>'s digits and <c>1e300</c> came out <c>"9223372036854775807T"</c>.
+    /// Scaling moves the decimal point in the digits of <c>Number::toString</c>. Multiplying and dividing the
+    /// <see cref="double"/> would add digits the value does not have, which a rounding mode such as <c>ceil</c> then rounds up,
+    /// and would overflow near <see cref="double.MaxValue"/>. The value's sign takes part in the rounding that can carry into the
+    /// next magnitude, as in ICU: under <c>ceil</c>, compact notation writes 999999 as <c>1M</c> and -999999 as <c>-999K</c>.
     /// </remarks>
-    private List<NumberFormatPart> FormatNotationToParts(double value)
+    private NumberBody FormatScaledToString(double value)
     {
-        var parts = new List<NumberFormatPart>();
-
-        // negative zero takes the negative pattern too, per https://tc39.es/ecma402/#sec-getnumberformatpattern
-        var isNegative = value < 0 || IsNegativeZero(value);
-        var absValue = System.Math.Abs(value);
-
-        var exponent = ComputeExponent(absValue, out var compactSuffix);
-        var body = FormatNumericToString(ScaleDown(absValue, exponent));
-
-        var sign = SignFor(isNegative, body.IsZero);
-        AppendSignPart(parts, sign.ShowNegative, sign.ShowPositive);
-
-        if (exponent == 0)
+        if (value == 0)
         {
-            // nothing was scaled, so the number is written by the standard sub-pattern — the one that groups
-            AddNumberParts(parts, in body);
-        }
-        else
-        {
-            AddNotationNumberParts(parts, in body);
+            return FormatNumericToString(value);
         }
 
-        if (string.Equals(Notation, "compact", StringComparison.Ordinal))
+        DecimalDigitsOf(System.Math.Abs(value), out var significand, out var magnitude);
+        var mantissa = BigInteger.Parse(significand, CultureInfo.InvariantCulture);
+        var exact = IntlMathematicalValue.Exact(value, value < 0 ? -mantissa : mantissa, significand.Length - 1 - magnitude);
+        if (string.Equals(Style, "percent", StringComparison.Ordinal))
         {
-            AppendCompactSuffix(parts, compactSuffix);
-            return parts;
+            exact = exact.TimesPowerOfTen(2);
+            magnitude += 2;
         }
 
-        parts.Add(new NumberFormatPart("exponentSeparator", "E"));
-
-        if (exponent < 0)
+        var exponent = ComputeExponentForMagnitude(magnitude, out var compactSuffix);
+        var body = FormatNumericToString(exact.TimesPowerOfTen(-exponent));
+        if (!body.IsZero && MagnitudeOf(in body) != magnitude - exponent)
         {
-            parts.Add(new NumberFormatPart("exponentMinusSign", _numberSymbols.MinusSign));
+            // rounding carried into the next magnitude, which can have an exponent of its own: 999999 is 1M, not 1000K
+            var carriedExponent = ComputeExponentForMagnitude(magnitude + 1, out compactSuffix);
+            if (carriedExponent != exponent)
+            {
+                exponent = carriedExponent;
+                body = FormatNumericToString(exact.TimesPowerOfTen(-exponent));
+            }
         }
 
-        parts.Add(new NumberFormatPart(
-            "exponentInteger",
-            System.Math.Abs(exponent).ToString(CultureInfo.InvariantCulture)));
-
-        return parts;
-    }
-
-    /// <summary>
-    /// https://tc39.es/ecma402/#sec-computeexponent: the power of ten this notation scales
-    /// <paramref name="absValue"/> by, together with the abbreviation compact notation writes after it.
-    /// </summary>
-    /// <remarks>
-    /// The last steps are the reason this is not a table lookup: rounding the mantissa can carry it into
-    /// the next magnitude, and the exponent is then the one that magnitude asks for. 999999 scaled by a
-    /// thousand rounds to 1000, which is one million — <c>"1M"</c>, where Jint wrote <c>"1000K"</c>.
-    /// </remarks>
-    private int ComputeExponent(double absValue, out string compactSuffix)
-    {
-        compactSuffix = string.Empty;
-
-        if (absValue == 0 || string.Equals(Notation, "standard", StringComparison.Ordinal))
-        {
-            return 0;
-        }
-
-        // the magnitude of the Intl mathematical value, which https://tc39.es/ecma402/#sec-tointlmathematicalvalue
-        // reads through Number::toString rather than through a logarithm
-        DecimalDigitsOf(absValue, out _, out var magnitude);
-
-        var exponent = ComputeExponentForMagnitude(magnitude, out compactSuffix);
-        var body = FormatNumericToString(ScaleDown(absValue, exponent));
-        if (body.IsZero || MagnitudeOf(in body) == magnitude - exponent)
-        {
-            return exponent;
-        }
-
-        return ComputeExponentForMagnitude(magnitude + 1, out compactSuffix);
+        return body with { Exponent = exponent, CompactSuffix = compactSuffix };
     }
 
     /// <summary>
@@ -1351,40 +1167,19 @@ internal sealed class JsNumberFormat : ObjectInstance
             case "engineering":
                 return (int) (System.Math.Floor(magnitude / 3.0) * 3);
             case "compact":
-                var isLong = string.Equals(CompactDisplay, "long", StringComparison.Ordinal);
-                return Data.CompactPatterns.GetPatterns(Locale).CompactExponent(magnitude, isLong, out compactSuffix);
+                return Data.CompactPatterns.GetPatterns(Locale).CompactExponent(magnitude, IsLongCompact, out compactSuffix);
             default:
                 return 0;
         }
     }
 
     /// <summary>
-    /// <paramref name="value"/> × 10^-<paramref name="exponent"/>, in steps a <see cref="double"/> holds.
+    /// Whether compact notation writes its long form. CLDR has none beside a currency's symbol or code, so the short one is
+    /// written there, as in ICU: <c>$1.2K</c>, but <c>1.2 thousand US dollars</c>.
     /// </summary>
-    /// <remarks>
-    /// Scientific notation scales a value by its own magnitude, and the widest of those is wider than any
-    /// power of ten a double carries: <c>Math.Pow(10, 324)</c> is already an infinity, so scaling 5e-324
-    /// up in one step loses the number it was asked about. Every exponent inside ±300 divides exactly as it
-    /// did before, which is every exponent the conformance suite reaches.
-    /// </remarks>
-    private static double ScaleDown(double value, int exponent)
-    {
-        const int Step = 300;
-
-        while (exponent > Step)
-        {
-            value /= 1e300;
-            exponent -= Step;
-        }
-
-        while (exponent < -Step)
-        {
-            value *= 1e300;
-            exponent += Step;
-        }
-
-        return value / System.Math.Pow(10, exponent);
-    }
+    private bool IsLongCompact
+        => string.Equals(CompactDisplay, "long", StringComparison.Ordinal)
+            && (!string.Equals(Style, "currency", StringComparison.Ordinal) || string.Equals(CurrencyDisplay, "name", StringComparison.Ordinal));
 
     /// <summary>The power of ten of the first digit these digits carry.</summary>
     private static int MagnitudeOf(in NumberBody body)
@@ -1408,31 +1203,6 @@ internal sealed class JsNumberFormat : ObjectInstance
     }
 
     /// <summary>
-    /// Writes a scaled mantissa, which a notation's sub-pattern does not group.
-    /// </summary>
-    /// <remarks>
-    /// CLDR's compact patterns carry no group separator, so the mantissa of 1e21 in compact notation is
-    /// <c>"1000000000"</c> and not <c>"1,000,000,000"</c> — and a mantissa is the only thing wide enough
-    /// for the difference to show, since scientific and engineering keep theirs under four digits.
-    /// </remarks>
-    private void AddNotationNumberParts(List<NumberFormatPart> parts, in NumberBody body)
-    {
-        var integerDigits = body.IntegerDigits;
-        if (integerDigits.Length < MinimumIntegerDigits)
-        {
-            integerDigits = integerDigits.PadLeft(MinimumIntegerDigits, '0');
-        }
-
-        parts.Add(new NumberFormatPart("integer", integerDigits));
-
-        if (body.FractionDigits.Length > 0)
-        {
-            parts.Add(new NumberFormatPart("decimal", _numberSymbols.Decimal));
-            parts.Add(new NumberFormatPart("fraction", body.FractionDigits));
-        }
-    }
-
-    /// <summary>
     /// Writes the <c>compactSymbol</c> or <c>compactName</c> https://tc39.es/ecma402/#sec-partitionnotationsubpattern
     /// puts after the number, and the literal the locale separates it with.
     /// </summary>
@@ -1444,7 +1214,7 @@ internal sealed class JsNumberFormat : ObjectInstance
         }
 
         var patterns = Data.CompactPatterns.GetPatterns(Locale);
-        var isLong = string.Equals(CompactDisplay, "long", StringComparison.Ordinal);
+        var isLong = IsLongCompact;
 
         if (isLong ? patterns.LongSpace : patterns.ShortSpace)
         {
@@ -1455,22 +1225,29 @@ internal sealed class JsNumberFormat : ObjectInstance
         parts.Add(new NumberFormatPart("compact", compactSuffix));
     }
 
-    private List<NumberFormatPart> FormatDecimalToParts(double value)
+    /// <summary>
+    /// The sizes of the pattern ICU's <c>getPatternForStyle</c> picks for this style: a currency amount beside the currency's
+    /// name and a percent unit written out stand in the decimal pattern. Under "always" a pattern without separators groups
+    /// by threes, as in ICU's <c>Grouper</c>.
+    /// </summary>
+    private Data.GroupSizes GroupSizesOf(Data.NumberPatterns patterns)
     {
-        var parts = new List<NumberFormatPart>();
+        var sizes = Style switch
+        {
+            "percent" => patterns.Percent,
+            "unit" when IsPercentUnitSign => patterns.Percent,
+            "currency" when !string.Equals(CurrencyDisplay, "name", StringComparison.Ordinal)
+                => string.Equals(CurrencySign, "accounting", StringComparison.Ordinal) ? patterns.Accounting : patterns.Currency,
+            _ => patterns.Decimal,
+        };
 
-        // Handle sign
-        var isNegative = value < 0 || double.IsNegativeInfinity(1 / value); // Handles -0
-
-        var body = FormatNumericToString(value);
-        var sign = SignFor(isNegative, body.IsZero);
-
-        AppendSignPart(parts, sign.ShowNegative, sign.ShowPositive);
-        AddNumberParts(parts, in body);
-
-        return parts;
+        return sizes.Primary == 0 && string.Equals(UseGrouping, "always", StringComparison.Ordinal) ? new Data.GroupSizes(3, 3) : sizes;
     }
 
+    /// <summary>
+    /// The digits of an integer and the separators between its groups. Nothing is grouped when fewer than
+    /// <see cref="_minimumGroupingDigits"/> digits would stand before the rightmost separator, as in ICU's <c>Grouper</c>.
+    /// </summary>
     private void FormatIntegerToParts(List<NumberFormatPart> parts, string intStr, string separator)
     {
         // Pad with zeros if needed
@@ -1479,78 +1256,24 @@ internal sealed class JsNumberFormat : ObjectInstance
             intStr = intStr.PadLeft(MinimumIntegerDigits, '0');
         }
 
-        if (!ShouldApplyGrouping(intStr.Length))
+        var (primary, secondary) = _groupSizes;
+        var beforePrimary = intStr.Length - primary;
+        if (primary == 0 || beforePrimary < _minimumGroupingDigits || string.Equals(UseGrouping, "false", StringComparison.Ordinal))
         {
             parts.Add(new NumberFormatPart("integer", intStr));
             return;
         }
 
+        // the leftmost group has the digits the full ones after it leave over
         var start = 0;
-        foreach (var boundary in GroupBoundariesOf(intStr.Length))
+        for (var end = (beforePrimary - 1) % secondary + 1; end <= beforePrimary; end += secondary)
         {
-            parts.Add(new NumberFormatPart("integer", intStr.Substring(start, boundary - start)));
+            parts.Add(new NumberFormatPart("integer", intStr.Substring(start, end - start)));
             parts.Add(new NumberFormatPart("group", separator));
-            start = boundary;
+            start = end;
         }
 
         parts.Add(new NumberFormatPart("integer", intStr.Substring(start)));
-    }
-
-    /// <summary>
-    /// Where the locale puts a group separator in an integer of <paramref name="digitCount"/> digits, left
-    /// to right.
-    /// </summary>
-    /// <remarks>
-    /// A group is not always three digits: <c>en-IN</c> writes <c>12,34,567</c>, and
-    /// <see cref="NumberFormatInfo.NumberGroupSizes"/> carries that as <c>[3, 2]</c> — the sizes apply from
-    /// the right, and the last one repeats until a zero ends the grouping. Assuming three is the reason the
-    /// parts lane wrote <c>1,234,567</c> where the string lane wrote <c>12,34,567</c>.
-    /// </remarks>
-    private List<int> GroupBoundariesOf(int digitCount) => GroupBoundariesOf(digitCount, NumberFormatInfo.NumberGroupSizes);
-
-    /// <summary>
-    /// Where <paramref name="sizes"/>, a <see cref="NumberFormatInfo.NumberGroupSizes"/>, puts a group separator in an
-    /// integer of <paramref name="digitCount"/> digits, left to right.
-    /// </summary>
-    internal static List<int> GroupBoundariesOf(int digitCount, int[] sizes)
-    {
-        var boundaries = new List<int>();
-        var position = digitCount;
-
-        for (var i = 0; position > 0; i++)
-        {
-            var size = sizes.Length == 0 ? 0 : sizes[System.Math.Min(i, sizes.Length - 1)];
-            if (size <= 0)
-            {
-                break;
-            }
-
-            position -= size;
-            if (position <= 0)
-            {
-                break;
-            }
-
-            boundaries.Add(position);
-        }
-
-        boundaries.Reverse();
-        return boundaries;
-    }
-
-    private List<NumberFormatPart> FormatCurrencyToParts(double value)
-    {
-        var parts = new List<NumberFormatPart>();
-        var isNegative = value < 0 || double.IsNegativeInfinity(1 / value); // Handles -0
-
-        // The digits are https://tc39.es/ecma402/#sec-formatnumberstring's, which is one operation for
-        // every style: the currency pattern is written around them and never instead of them.
-        var body = FormatNumericToString(value);
-        var sign = SignFor(isNegative, body.IsZero);
-
-        AppendCurrencyParts(parts, in body, sign.ShowNegative, sign.ShowPositive);
-
-        return parts;
     }
 
     /// <summary>
@@ -1562,7 +1285,10 @@ internal sealed class JsNumberFormat : ObjectInstance
         var currencySymbol = NumberFormatInfo.CurrencySymbol;
         var pattern = NumberFormatInfo.CurrencyPositivePattern;
 
-        if (showNegativeSign && string.Equals(CurrencySign, "accounting", StringComparison.Ordinal))
+        // CLDR's compact currency patterns have no accounting form, so an abbreviated amount has the sign, as in ICU
+        if (showNegativeSign
+            && string.Equals(CurrencySign, "accounting", StringComparison.Ordinal)
+            && body.CompactSuffix.Length == 0)
         {
             // Use CLDR-based accounting format (parentheses for most locales)
             BuildAccountingCurrencyNegativeParts(parts, currencySymbol, in body);
@@ -1763,83 +1489,47 @@ internal sealed class JsNumberFormat : ObjectInstance
         }
     }
 
-    private List<NumberFormatPart> FormatPercentToParts(double value)
-    {
-        var parts = new List<NumberFormatPart>();
-        var isNegative = value < 0 || double.IsNegativeInfinity(1 / value); // Handles -0
-
-        // Multiply by 100 for percent
-        var body = FormatNumericToString(value * 100);
-        var sign = SignFor(isNegative, body.IsZero);
-
-        AppendPercentParts(parts, in body, sign.ShowNegative, sign.ShowPositive);
-
-        return parts;
-    }
-
     /// <summary>
-    /// Walks the percent pattern around whatever number stands in it, so the percent sign is written for a
-    /// non-finite value as it is for a finite one.
+    /// Walks CLDR's percent pattern around whatever number stands in it, so the percent sign is written for a non-finite value
+    /// as it is for a finite one, and the sign stands where the locale puts it.
     /// </summary>
-    private void AppendPercentParts(List<NumberFormatPart> parts, in NumberBody body, bool showNegativeSign, bool showPositiveSign)
+    private void AppendPercentParts(List<NumberFormatPart> parts, in NumberBody body, bool showNegativeSign, bool showPositiveSign, string percentSignType = "percentSign")
     {
-        // Get the percent pattern to determine symbol position and spacing
-        var pattern = NumberFormatInfo.PercentPositivePattern;
-
-        // Determine if symbol comes before or after, and if there's spacing
-        // Positive patterns: 0="n %", 1="n%", 2="%n", 3="% n"
-        var symbolAfter = pattern == 0 || pattern == 1;
-        // CLDR's de percent pattern is "#,##0 %" with U+00A0, which is the character
-        // intl402/BigInt/prototype/toLocaleString/de-DE.js asserts; .NET writes a plain space for the
-        // same locale, so the pattern says where the space goes and CLDR says which space it is.
-        const string Nbsp = "\u00A0";
-        var hasSpace = pattern == 0 || pattern == 3;
-
-        if (!symbolAfter)
+        foreach (var c in _percentPattern)
         {
-            // Symbol before number
-            parts.Add(new NumberFormatPart("percentSign", _numberSymbols.PercentSign));
-            if (hasSpace)
+            switch (c)
             {
-                parts.Add(new NumberFormatPart("literal", Nbsp));
+                case '-':
+                    AppendSignPart(parts, showNegativeSign, showPositiveSign);
+                    break;
+                case '0':
+                    AddNumberParts(parts, in body);
+                    break;
+                case '%':
+                    parts.Add(new NumberFormatPart(percentSignType, _numberSymbols.PercentSign));
+                    break;
+                default:
+                    AppendLiteral(parts, c.ToString());
+                    break;
             }
         }
-
-        AppendSignPart(parts, showNegativeSign, showPositiveSign);
-        AddNumberParts(parts, in body);
-
-        if (symbolAfter)
-        {
-            // Symbol after number
-            if (hasSpace)
-            {
-                parts.Add(new NumberFormatPart("literal", Nbsp));
-            }
-            parts.Add(new NumberFormatPart("percentSign", _numberSymbols.PercentSign));
-        }
-    }
-
-    private List<NumberFormatPart> FormatUnitToParts(double value)
-    {
-        var parts = new List<NumberFormatPart>();
-        var isNegative = value < 0 || double.IsNegativeInfinity(1 / value); // Handles -0
-
-        var body = FormatNumericToString(value);
-        var sign = SignFor(isNegative, body.IsZero);
-
-        AppendUnitParts(parts, in body, sign.ShowNegative, sign.ShowPositive);
-
-        return parts;
     }
 
     /// <summary>
-    /// Walks the CLDR unit pattern around whatever number stands in it, both of its sides included.
+    /// Whether <c>[[Unit]]</c> is the percent sign rather than the word: ICU writes it with the percent style's pattern then,
+    /// so the locale's percent sign stands where that style puts it.
+    /// </summary>
+    private bool IsPercentUnitSign
+        => string.Equals(Unit, "percent", StringComparison.Ordinal) && !string.Equals(UnitDisplay, "long", StringComparison.Ordinal);
+
+    /// <summary>
+    /// Walks the unit pattern of the number's plural category around it, both of the pattern's sides included.
     /// </summary>
     /// <remarks>
     /// A pattern can put text on either side — <c>ja-JP</c>'s long kilometre-per-hour is
     /// <c>"時速 {0} キロメートル"</c> — and https://tc39.es/ecma402/#sec-partitionnumberpattern appends a
-    /// <c>unit</c> part for each, the leading one before the sign. Reporting only the trailing side left
-    /// <c>formatToParts</c> describing a string <c>format</c> never wrote.
+    /// <c>unit</c> part for each, the leading one before the sign. A pattern can also stand for the number: Arabic's long
+    /// year is <c>سنة</c> for one and <c>سنتان</c> for two, and then neither the digits nor the sign is written, as in ICU.
     /// </remarks>
     private void AppendUnitParts(
         List<NumberFormatPart> parts,
@@ -1847,79 +1537,143 @@ internal sealed class JsNumberFormat : ObjectInstance
         bool showNegativeSign,
         bool showPositiveSign)
     {
-        GetUnitAffixes(body.IsOne, out var beforeNumber, out var afterNumber);
+        var unitAffixes = _unitAffixes ??= ResolveUnitAffixes();
+        if (unitAffixes.IsPercentSign)
+        {
+            AppendPercentParts(parts, in body, showNegativeSign, showPositiveSign, percentSignType: "unit");
+            return;
+        }
 
-        AddUnitAffixParts(parts, beforeNumber, leading: true);
-        AppendSignPart(parts, showNegativeSign, showPositiveSign);
-        AddNumberParts(parts, in body);
-        AddUnitAffixParts(parts, afterNumber, leading: false);
+        var affixes = unitAffixes.Of(Locale, in body);
+        parts.AddRange(affixes.BeforeNumber);
+        if (affixes.HasNumber)
+        {
+            AppendSignPart(parts, showNegativeSign, showPositiveSign);
+            AddNumberParts(parts, in body);
+            parts.AddRange(affixes.AfterNumber);
+        }
     }
 
-    /// <summary>
-    /// The two sides of the CLDR unit pattern this formatter writes around a number.
-    /// </summary>
-    private void GetUnitAffixes(bool isSingular, out string beforeNumber, out string afterNumber)
+    /// <summary>The provider's patterns, or CLDR's where it has none.</summary>
+    private UnitAffixes ResolveUnitAffixes()
     {
+        var unit = Unit ?? "";
         var unitDisplay = UnitDisplay ?? "short";
-        var unitStr = Unit ?? "";
-
-        // Try to get unit patterns from CLDR provider
-        var unitPatterns = CldrProvider.GetUnitPatterns(Locale, unitStr, unitDisplay);
-        if (unitPatterns != null)
+        var patterns = CldrProvider.GetUnitPatterns(Locale, unit, unitDisplay);
+        if (patterns is not null && !IsPercentUnitSign)
         {
-            // Extract the two sides of the pattern by removing the {0} placeholder
-            var pattern = isSingular ? (unitPatterns.One ?? unitPatterns.Other) : unitPatterns.Other;
-            var placeholderIndex = pattern.IndexOf("{0}", StringComparison.Ordinal);
-
-            beforeNumber = placeholderIndex >= 0 ? pattern.Substring(0, placeholderIndex) : "";
-            afterNumber = placeholderIndex >= 0 ? pattern.Substring(placeholderIndex + 3) : "";
-            return;
+            return new UnitAffixes(patterns, isPercentSign: false);
         }
 
-        // Fallback to legacy behavior, which only ever writes a suffix
-        beforeNumber = "";
-
-        // Narrow display never has space; percent/degree units don't have space
-        var needsSpace = !string.Equals(unitDisplay, "narrow", StringComparison.Ordinal) &&
-                        !string.Equals(unitStr, "percent", StringComparison.Ordinal) &&
-                        !string.Equals(unitStr, "celsius", StringComparison.Ordinal) &&
-                        !string.Equals(unitStr, "fahrenheit", StringComparison.Ordinal);
-
-        afterNumber = (needsSpace ? " " : "") + GetUnitSuffix(unitStr, unitDisplay, isSingular);
+        var cldrPatterns = Data.UnitPatternData.Shared.GetLocale(Locale).GetPatterns(unit, unitDisplay)!;
+        patterns ??= cldrPatterns;
+        return new UnitAffixes(patterns, isPercentSign: IsPercentUnitSign && string.Equals(patterns.Other, cldrPatterns.Other, StringComparison.Ordinal));
     }
 
-    /// <summary>
-    /// Splits one side of a unit pattern into the parts it is made of: the unit name, and the literal
-    /// separating it from the number.
-    /// </summary>
-    private static void AddUnitAffixParts(List<NumberFormatPart> parts, string affix, bool leading)
+    /// <summary>A unit pattern as the parts it is written with, before its number and after it.</summary>
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
+    private readonly record struct UnitAffix(NumberFormatPart[] BeforeNumber, NumberFormatPart[] AfterNumber, bool HasNumber)
     {
-        if (affix.Length == 0)
+        internal static UnitAffix Of(string pattern)
         {
-            return;
+            var number = pattern.IndexOf("{0}", StringComparison.Ordinal);
+            return number < 0
+                ? new UnitAffix(PartsOf(pattern), [], HasNumber: false)
+                : new UnitAffix(PartsOf(pattern.Substring(0, number)), PartsOf(pattern.Substring(number + 3)), HasNumber: true);
         }
 
-        // the separator sits between the two, so it trails a prefix and leads a suffix
-        var separatorIndex = leading ? affix.Length - 1 : 0;
-        var hasSeparator = affix[separatorIndex] == ' ';
-        var unit = hasSeparator
-            ? (leading ? affix.Substring(0, separatorIndex) : affix.Substring(1))
-            : affix;
-
-        if (leading && unit.Length > 0)
+        /// <summary>
+        /// The unit's name and, as the literals ICU reports them as, the spaces and bidi controls at its ends: a no-break space
+        /// between the number and the name in some locales.
+        /// </summary>
+        private static NumberFormatPart[] PartsOf(string text)
         {
-            parts.Add(new NumberFormatPart("unit", unit));
+            var start = 0;
+            while (start < text.Length && IsSeparator(text[start]))
+            {
+                start++;
+            }
+
+            var end = text.Length;
+            while (end > start && IsSeparator(text[end - 1]))
+            {
+                end--;
+            }
+
+            var parts = new List<NumberFormatPart>(3);
+            Add("literal", 0, start);
+            Add("unit", start, end);
+            Add("literal", end, text.Length);
+            return parts.ToArray();
+
+            void Add(string type, int from, int to)
+            {
+                if (from < to)
+                {
+                    parts.Add(new NumberFormatPart(type, text.Substring(from, to - from)));
+                }
+            }
         }
 
-        if (hasSeparator)
-        {
-            parts.Add(new NumberFormatPart("literal", " "));
-        }
-
-        if (!leading && unit.Length > 0)
-        {
-            parts.Add(new NumberFormatPart("unit", unit));
-        }
+        private static bool IsSeparator(char c) => char.IsWhiteSpace(c) || Data.NumberSymbols.IsBidiControl(c);
     }
 
+    /// <summary>The patterns of a unit by the plural category of the number they are written around.</summary>
+    private sealed class UnitAffixes
+    {
+        private readonly UnitAffix _zero;
+        private readonly UnitAffix _one;
+        private readonly UnitAffix _two;
+        private readonly UnitAffix _few;
+        private readonly UnitAffix _many;
+        private readonly UnitAffix _other;
+
+        /// <summary>Whether every number has the same pattern, as <c>{0} km</c> is in most languages.</summary>
+        private readonly bool _isInvariant;
+
+        internal UnitAffixes(UnitPatterns patterns, bool isPercentSign)
+        {
+            IsPercentSign = isPercentSign;
+            string?[] categories = [patterns.Zero, patterns.One, patterns.Two, patterns.Few, patterns.Many];
+            _isInvariant = System.Array.TrueForAll(categories, IsOther);
+            _other = UnitAffix.Of(patterns.Other);
+            _zero = Of(patterns.Zero);
+            _one = Of(patterns.One);
+            _two = Of(patterns.Two);
+            _few = Of(patterns.Few);
+            _many = Of(patterns.Many);
+
+            // a category without a pattern has the other one
+            bool IsOther(string? pattern) => pattern is null || string.Equals(pattern, patterns.Other, StringComparison.Ordinal);
+
+            UnitAffix Of(string? pattern) => IsOther(pattern) ? _other : UnitAffix.Of(pattern!);
+        }
+
+        /// <summary>
+        /// Whether the percent style's pattern is written instead (<see cref="IsPercentUnitSign"/>), which a provider with a
+        /// pattern of its own for the unit displaces.
+        /// </summary>
+        internal bool IsPercentSign { get; }
+
+        /// <summary>
+        /// The pattern of the number as it is written: English has 1 second and 1.0 seconds, and 1K seconds because that is 1000.
+        /// </summary>
+        internal UnitAffix Of(string locale, in NumberBody body)
+        {
+            if (_isInvariant || body.NonFinite is not null)
+            {
+                return _other;
+            }
+
+            return Data.PluralRulesData.Select(locale, ordinal: false, Data.PluralOperands.OfScaled(body.IntegerDigits, body.FractionDigits, body.Exponent)) switch
+            {
+                "zero" => _zero,
+                "one" => _one,
+                "two" => _two,
+                "few" => _few,
+                "many" => _many,
+                _ => _other,
+            };
+        }
+    }
 }

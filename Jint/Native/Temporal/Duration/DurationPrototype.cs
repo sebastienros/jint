@@ -1577,7 +1577,7 @@ internal sealed partial class DurationPrototype : Prototype
             Microseconds = dr.Microseconds,
             Nanoseconds = dr.Nanoseconds,
         };
-        return durationFormat.Format(intlRecord);
+        return durationFormat.Format(in intlRecord);
     }
 
     /// <summary>

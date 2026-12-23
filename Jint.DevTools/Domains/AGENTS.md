@@ -5,8 +5,8 @@
 >
 > This is one of the co-located instruction files indexed from the repository-root
 > [`AGENTS.md`](../../AGENTS.md). Read that first, then [`Jint.DevTools/AGENTS.md`](../AGENTS.md) beside it —
-> the thread rule, the mailbox, the pause loop, the manifest, the envelope and the error codes all live there,
-> and nothing below repeats them.
+> the thread rule, the manifest, the envelope and the error codes live there, the mailbox and the pause loop in
+> [`Session/AGENTS.md`](../Session/AGENTS.md), and nothing below repeats them.
 
 A domain is where the protocol's vocabulary meets the engine's, and every rule here is one of two kinds: what
 a client is promised about a value it can no longer see, and what the server is forbidden to run while
@@ -53,9 +53,9 @@ place left that sends `ƒ name()`; the console's own printer is `ConsoleFormatte
 **`returnByValue` is the deliberate exception, and it runs script.** It is `Jint.Native.Json.JsonSerializer`
 — `JSON.stringify`'s own contract, `toJSON` hooks and getters both — because a client that asked for the
 value itself asked for exactly that, and V8 does the same. A cycle, a `toJSON` that threw and a value with
-no JSON form are all `-32000 "Object couldn't be returned by value"`. There is one other place: rendering a
-*thrown* error reads a `stack` a script may have defined as an accessor, which is why that render is asked
-for under the engine's own `ResultLimits`. Everything else on the path is getter-free.
+no JSON form are all `-32000 "Object couldn't be returned by value"`. There are two other places: rendering a
+*thrown* error and `Runtime.getExceptionDetails` both read a `stack` a script may have defined as an accessor,
+which is why both are asked for under the engine's own `ResultLimits`. Everything else on the path is getter-free.
 
 **A node's `RemoteObject` is what that seam was opened for, and `Jint.Browser` fills it.**
 `DomRemoteObjectDescriber` answers `subtype: "node"`, the DOM interface as the class name
@@ -94,10 +94,10 @@ object's members are listed without their values, for the reason above.
 
 ### What a client hears without asking
 
-Five things reach a domain from *inside* the engine, on the engine thread, with no command to answer: a
-`console` call, an exception that escaped the pump, a promise rejected with nothing to handle it, the engine
-being replaced under the target, and an isolated world being minted over it. `ITargetObserver` is the one
-interface for all five and `DevToolsTarget` fans out to whoever is attached. They go out through
+Six things reach a domain from *inside* the engine, on the engine thread, with no command to answer: a
+`console` call, an exception that escaped the pump, a promise rejected with nothing to handle it, that rejection
+handled after all, the engine being replaced under the target, and an isolated world being minted over it. `ITargetObserver` is the one
+interface for all six and `DevToolsTarget` fans out to whoever is attached. They go out through
 `DevToolsDomain.EmitDetached`, which queues rather than writes, so nothing blocks the engine and no transport
 failure erupts out of the host's own pump.
 
@@ -347,9 +347,9 @@ transport would be a second truth.
 
 ### The `Absent` table, and how a command leaves it
 
-`Jint.Tests.DevTools/Protocol/HandshakeReplayTests.cs` replays the recordings in
-`tools/devtools-protocol/handshakes/` — every method a real client was seen sending — and holds two properties:
-a manifest method is answered, and every other answers *exactly* `-32601`. The second one needs a tolerance,
+`Jint.Tests.DevTools/Protocol/HandshakeReplayTests.cs` replays the PuppeteerSharp and DevTools front-end
+recordings in `tools/devtools-protocol/handshakes/` and holds two properties: a manifest method an engine target
+implements is answered, and every other answers *exactly* `-32601`. The second one needs a tolerance,
 and `Absent` is it: a dictionary naming each recorded method this server does not implement and why.
 
 Its three reasons are not interchangeable, and picking the wrong one is how a decision turns into a backlog
@@ -363,7 +363,8 @@ item nobody tracks:
 - **`none`** — Chrome itself answered `-32601` in the very recording, so a client that sends it already handles
   not getting it.
 
-**Implementing a command retires its entry, and the test says so in both directions.** A method that reaches
-`implementedMethods` while still listed is a failure naming it stale; a recorded method that answers `-32601`
+**Implementing a command retires its entry, and the test says so in both directions.** A `later` or `none` method that
+reaches `implementedMethods` while still listed is a failure naming it stale (a `page` row stays, because
+`Jint.Browser` implements the method and an engine target still answers `-32601`); a recorded method that answers `-32601`
 and is *not* listed is a failure too. So the workflow for a new command is the manifest entry, the
 regeneration, the override — and then deleting the row that said it was missing.

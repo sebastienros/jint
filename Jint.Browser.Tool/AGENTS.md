@@ -60,13 +60,13 @@ did need two options to *not* be defaults, and the reasons are worth knowing bef
 mid-script, even past `serve`'s own two-minute default (#4619: above any client's timeout, finite so a killed
 client cannot leave a page spinning for ever) — and `--untrusted` is deliberately **not**, because `ForUntrustedContent` applies
 `UntrustedCodeLimits.Default` — one second per engine entry, 50 000 statements, 10 000-element arrays,
-recursion depth 64, and four more — and no option here can move any of the eight it sets. A measurement taken under that profile
+recursion depth 64, and four more — and `--memory-limit` and `--max-task-duration` are the only options here that move any of the eight it sets. A measurement taken under that profile
 would be a report on the profile.
 
 ### What is deliberately absent
 
 - **No command-line library.** A `dotnet tool` is restored by everyone who runs it, so every dependency is
-  one more thing between a user and a page, and the whole grammar is four commands and about twenty options.
+  one more thing between a user and a page, and the whole grammar is a handful of commands and their options.
   `CommandLine.cs` is the parser and its own doc comment says when to stop defending that: a third level of
   subcommand is the moment to take `System.CommandLine` rather than to grow it. `Spectre.Console.Cli` being
   pinned in `Directory.Packages.props` is not a reason — nothing references it.

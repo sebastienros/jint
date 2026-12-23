@@ -32,8 +32,8 @@ The point of the switch is reach: the verifiers used to be `[Conditional("DEBUG"
 **This repository dogfoods that recipe.** `Jint.Tests` and `Jint.Tests.PublicInterface` turn the switch on when the environment variable `JINT_HOST_CONTRACT_VERIFICATION` is `1` or `true`, so the whole host-test surface can be run in the exact configuration an embedder is told to use:
 
 ```bash
-JINT_HOST_CONTRACT_VERIFICATION=1 dotnet test -c Release Jint.Tests/Jint.Tests.csproj
-JINT_HOST_CONTRACT_VERIFICATION=1 dotnet test -c Release Jint.Tests.PublicInterface/Jint.Tests.PublicInterface.csproj
+JINT_HOST_CONTRACT_VERIFICATION=1 dotnet test -c Release --project Jint.Tests/Jint.Tests.csproj
+JINT_HOST_CONTRACT_VERIFICATION=1 dotnet test -c Release --project Jint.Tests.PublicInterface/Jint.Tests.PublicInterface.csproj
 ```
 
 The switch is set from a `[ModuleInitializer]` in `Jint.Tests/HostContractVerificationSwitch.cs` (compiled into both projects, and polyfilled on `net472` by the repository's global `PolySharp` reference), because that is the only hook early enough — a fixture, a collection or a class constructor all run after some Jint type has already been touched, and the gate is read once. `HostContractVerificationSwitch.Enabled` is what every verification-aware expectation selects on; `Jint.Tests.Runtime.HostContractVerificationSwitchTests` pins it against Jint's own gate, and `HostContractVerificationTests.TheHarnessSetsTheSwitchEarlyEnoughForJintToObserveIt` proves the same ordering from behaviour alone. The PR workflow runs it as the `linux - host-contract verification` job.

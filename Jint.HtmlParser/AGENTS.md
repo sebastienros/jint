@@ -29,7 +29,7 @@ No native parse or serializer fetches resources or resolves external XML entitie
 
 Do not replace finite XML entity defaults with `Unbounded`: `new ParseLimits()` caps replacement units
 at 10,000,000, while zero explicitly disables an individual bound. Other parse bounds default to zero;
-`MaxNestingDepth` bounds CSS nesting, not DOM depth. Preserve `ParseLimitException` separately from
+`MaxNestingDepth` bounds CSS nesting, the HTML open-element stack and XML element depth. Preserve `ParseLimitException` separately from
 syntax diagnostics and bounded collectors. Browser supplies its own budgets and constraint-poll seams.
 Every long path must charge cooperative work and honor cancellation, including XML expansion and copies.
 Do not catch host cancellation/constraint failures as recoverable syntax errors.

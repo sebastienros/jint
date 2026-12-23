@@ -73,9 +73,13 @@ public interface ICldrProvider
     /// Gets unit formatting patterns for a locale.
     /// </summary>
     /// <param name="locale">The locale identifier.</param>
-    /// <param name="unit">The unit identifier (e.g., "meter", "kilogram").</param>
+    /// <param name="unit">The unit identifier (e.g., "meter", "kilometer-per-hour").</param>
     /// <param name="style">Style: "long", "short", or "narrow".</param>
-    /// <returns>Unit patterns or null if not available.</returns>
+    /// <returns>Unit patterns, or null to fall back to the CLDR data embedded in the engine.</returns>
+    /// <remarks>
+    /// Read once per <c>Intl.NumberFormat</c> with <c>style: "unit"</c>, when it first formats. The number's plural category in
+    /// the locale picks the pattern, and <see cref="UnitPatterns.Other"/> stands in for a category without one.
+    /// </remarks>
     UnitPatterns? GetUnitPatterns(string locale, string unit, string style);
 
     // === Date/Time Formatting (DateTimeFormat) ===

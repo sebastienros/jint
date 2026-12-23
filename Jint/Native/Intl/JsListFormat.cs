@@ -102,7 +102,7 @@ internal sealed class JsListFormat : ObjectInstance
     /// what each pattern writes before its <c>{1}</c>, first to last, then the last element, then what each writes after
     /// its <c>{1}</c>, last to first - one pass, where nesting the lists would copy them once per element.
     /// </summary>
-    private List<ListPart> CreatePartsFromList(string[] list)
+    internal List<ListPart> CreatePartsFromList(string[] list)
     {
         var size = list.Length;
         var parts = new List<ListPart>(2 * size + 1);
@@ -140,7 +140,7 @@ internal sealed class JsListFormat : ObjectInstance
 
     /// <summary>A record of CreatePartsFromList's result: an element, or the literal text of a pattern.</summary>
     [StructLayout(LayoutKind.Auto)]
-    private readonly record struct ListPart(bool IsElement, string Value);
+    internal readonly record struct ListPart(bool IsElement, string Value);
 
     /// <summary>
     /// One pattern, split around its placeholders: <c>Before {x} Between {y} After</c>, where <c>{x}</c> is <c>{0}</c>,

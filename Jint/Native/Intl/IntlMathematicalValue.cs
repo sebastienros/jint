@@ -32,8 +32,19 @@ internal readonly record struct IntlMathematicalValue
     /// <summary>A BigInt, which has no bound.</summary>
     internal static IntlMathematicalValue Exact(BigInteger value) => new((double) value, value, 0, isExact: true);
 
-    /// <summary>The value <c>percent</c> writes for one held in <see cref="Mantissa"/>.</summary>
-    internal IntlMathematicalValue TimesHundred() => new(Number * 100, Mantissa * 100, FractionDigits, isExact: true);
+    /// <summary>
+    /// The value <paramref name="mantissa"/> x 10^-<paramref name="fractionDigits"/>, which rounds to <paramref name="number"/>.
+    /// </summary>
+    internal static IntlMathematicalValue Exact(double number, BigInteger mantissa, int fractionDigits) => fractionDigits >= 0
+        ? new(number, mantissa, fractionDigits, isExact: true)
+        : new(number, mantissa * BigInteger.Pow(10, -fractionDigits), 0, isExact: true);
+
+    /// <summary>
+    /// What <c>percent</c> and a notation write for a value held in <see cref="Mantissa"/>: the same digits with the decimal
+    /// point moved, so scaling neither adds nor loses one.
+    /// </summary>
+    internal IntlMathematicalValue TimesPowerOfTen(int exponent)
+        => Exact(Number * System.Math.Pow(10, exponent), Mantissa, FractionDigits - exponent);
 
     /// <summary>https://tc39.es/ecma402/#sec-tointlmathematicalvalue</summary>
     internal static IntlMathematicalValue From(JsValue value)
@@ -51,7 +62,7 @@ internal readonly record struct IntlMathematicalValue
             && number != 0
             && double.IsFinite(number)
             && TryReadLiteral(StringPrototype.TrimEx(text.ToString()), out var mantissa, out var fractionDigits)
-                ? new IntlMathematicalValue(number, mantissa, fractionDigits, isExact: true)
+                ? Exact(number, mantissa, fractionDigits)
                 : Of(number);
     }
 
@@ -70,7 +81,8 @@ internal readonly record struct IntlMathematicalValue
 
     /// <summary>
     /// The https://tc39.es/ecma402/#sec-runtime-semantics-stringintlmv of a trimmed literal ToNumber has read as
-    /// a finite Number other than zero: valid, and at most a few hundred digits from the decimal point.
+    /// a finite Number other than zero: valid, and at most a few hundred digits from the decimal point. An exponent can
+    /// leave <paramref name="fractionDigits"/> negative.
     /// </summary>
     private static bool TryReadLiteral(string literal, out BigInteger mantissa, out int fractionDigits)
     {
@@ -118,12 +130,6 @@ internal readonly record struct IntlMathematicalValue
         }
 
         fractionDigits -= exponent;
-        if (fractionDigits < 0)
-        {
-            mantissa *= BigInteger.Pow(10, -fractionDigits);
-            fractionDigits = 0;
-        }
-
         return true;
     }
 }
