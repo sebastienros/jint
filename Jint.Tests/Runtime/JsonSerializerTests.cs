@@ -515,8 +515,12 @@ public class JsonSerializerTests
         engine.Evaluate(TracedPrelude + script).AsString().Should().Be(expected);
     }
 
+    /// <summary>
+    /// The length is read once, for the first visit. Host-contract verification reads it a second time by itself,
+    /// through <c>GetOwnProperty</c>, to check the first answer.
+    /// </summary>
     [Test]
-    public void CycleThroughAHostObjectIsFoundBeforeItIsRead()
+    public void CycleThroughAHostArrayLikeIsFoundBeforeItsLengthIsRead()
     {
         using var engine = new Engine();
 
@@ -524,7 +528,17 @@ public class JsonSerializerTests
         list.Item = list;
         Invoking(() => new JsonSerializer(engine).Serialize(list)).Should().ThrowExactly<JavaScriptException>()
             .WithMessage("Cyclic reference detected.");
-        list.LengthReads.Should().Be(1);
+        list.LengthReads.Should().Be(HostContractVerificationSwitch.Enabled ? 2 : 1);
+    }
+
+    /// <summary>
+    /// The keys are listed once, for the first visit. No verifier lists them, so the count is the same with
+    /// host-contract verification on.
+    /// </summary>
+    [Test]
+    public void CycleThroughAHostObjectIsFoundBeforeItsKeysAreListed()
+    {
+        using var engine = new Engine();
 
         var keyed = new CountingKeys(engine);
         keyed.Set("self", keyed);
