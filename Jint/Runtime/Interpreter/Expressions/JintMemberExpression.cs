@@ -1623,16 +1623,21 @@ internal sealed class JintMemberExpression : JintExpression
     {
         var baseValue = _objectExpression.GetValue(context);
 
-        // A null key stands for a Number, held unboxed in `number`.
+        // A null key stands for a Number, held unboxed in `number`. Only an array store can consume it unboxed;
+        // any other base needs the key object, so it is read as one and an existing JsNumber is reused.
         JsValue? key = null;
-        double number;
+        double number = 0;
         if (_determinedProperty is JsNumber constantKey)
         {
             number = constantKey._value;
         }
-        else
+        else if (baseValue is JsArray)
         {
             key = _propertyExpression!.EvaluateNumberOrValue(context, out number);
+        }
+        else
+        {
+            key = _propertyExpression!.GetValue(context);
         }
 
         var rval = rightSumOfProducts is not null && rightSumOfProducts.TryEvaluate(context, out var sum)
