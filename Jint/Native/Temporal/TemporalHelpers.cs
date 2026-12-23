@@ -130,50 +130,41 @@ internal static class TemporalHelpers
     // fixed and internal — only the *input* is script-supplied, never the pattern — and every one of them
     // is linear in the length of that input, so their cost is bounded by bounding the input. The
     // fixed-width patterns below therefore carry an exact maximum length and reject anything longer
-    // without matching at all (see MaxIsoDateLength and friends). The two whose grammar is genuinely
-    // unbounded — InstantPattern's annotation tail and DurationPattern's digit runs — can carry no such
-    // cap without rejecting valid input, and rest on that measured linearity instead.
+    // without matching at all (see MaxIsoDateLength and friends). DurationPattern's digit runs are genuinely
+    // unbounded, so it can carry no such cap without rejecting valid input, and rests on that measured
+    // linearity instead.
+    //
+    // The patterns say [0-9] because \d takes every Unicode digit, which int.Parse then throws on, and \z
+    // because $ also matches before a final newline.
 #pragma warning disable MA0023 // Use RegexOptions.ExplicitCapture - we need numbered capture groups
 
     // ISO 8601 date pattern: supports both extended (YYYY-MM-DD) and basic (YYYYMMDD) formats
     private static readonly Regex DatePattern = new(
-        @"^([+-]?\d{4,6})(?:-(\d{2})-(\d{2})|(\d{2})(\d{2}))$",
+        @"^([+-]?[0-9]{4,6})(?:-([0-9]{2})-([0-9]{2})|([0-9]{2})([0-9]{2}))\z",
         RegexOptions.Compiled | RegexOptions.CultureInvariant,
         Regex.InfiniteMatchTimeout);
 
     // Time pattern supporting multiple formats per spec TimeSpec grammar:
     // Hour | Hour TimeSeparator MinuteSecond | Hour TimeSeparator MinuteSecond TimeSeparator TimeSecond [.fraction]
     // Colon separator: HH, HH:MM, HH:MM:SS.sss (dot or comma for fractions)
-    // Hyphen separator: HH, HH-MM, HH-MM-SS.sss (dot or comma for fractions)
     // Compact (no separator): HH, HHMM, HHMMSS.sss (dot or comma for fractions)
     private static readonly Regex TimePatternColon = new(
-        @"^(\d{2})(?::(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?)?$",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant,
-        Regex.InfiniteMatchTimeout);
-
-    private static readonly Regex TimePatternHyphen = new(
-        @"^(\d{2})(?:-(\d{2})(?:-(\d{2})(?:[.,](\d{1,9}))?)?)?$",
+        @"^([0-9]{2})(?::([0-9]{2})(?::([0-9]{2})(?:[.,]([0-9]{1,9}))?)?)?\z",
         RegexOptions.Compiled | RegexOptions.CultureInvariant,
         Regex.InfiniteMatchTimeout);
 
     private static readonly Regex TimePatternCompact = new(
-        @"^(\d{2})(?:(\d{2})(?:(\d{2})(?:[.,](\d{1,9}))?)?)?$",
+        @"^([0-9]{2})(?:([0-9]{2})(?:([0-9]{2})(?:[.,]([0-9]{1,9}))?)?)?\z",
         RegexOptions.Compiled | RegexOptions.CultureInvariant,
         Regex.InfiniteMatchTimeout);
 
     // Duration pattern already supports comma via [.,]
-    // The (?=\d) after T is the grammar's DurationTimeDesignator TimeDuration: a time designator must be
+    // The (?=[0-9]) after T is the grammar's DurationTimeDesignator TimeDuration: a time designator must be
     // followed by at least one time component, so "P1DT" is not a duration
     // (https://tc39.es/proposal-temporal/#sec-temporal-totemporalduration).
     private static readonly Regex DurationPattern = new(
-        @"^([+-])?P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?(?:T(?=\d)(?:(\d+)(?:[.,](\d{1,9}))?H)?(?:(\d+)(?:[.,](\d{1,9}))?M)?(?:(\d+)(?:[.,](\d{1,9}))?S)?)?$",
+        @"^([+-])?P(?:([0-9]+)Y)?(?:([0-9]+)M)?(?:([0-9]+)W)?(?:([0-9]+)D)?(?:T(?=[0-9])(?:([0-9]+)(?:[.,]([0-9]{1,9}))?H)?(?:([0-9]+)(?:[.,]([0-9]{1,9}))?M)?(?:([0-9]+)(?:[.,]([0-9]{1,9}))?S)?)?\z",
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
-        Regex.InfiniteMatchTimeout);
-
-    // Instant pattern already supports comma via [.,]
-    private static readonly Regex InstantPattern = new(
-        @"^([+-]\d{6}|\d{4})-?(\d{2})-?(\d{2})[Tt ](\d{2})(?::?(\d{2})(?::?(\d{2})(?:[.,](\d{1,9}))?)?)?([Zz]|([+-])(\d{2})(?::?(\d{2})(?::?(\d{2})(?:[.,](\d{1,9}))?)?)?)((?:\[!?[^\]]+\])*)$",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant,
         Regex.InfiniteMatchTimeout);
 #pragma warning restore MA0023
 
@@ -187,9 +178,6 @@ internal static class TemporalHelpers
 
     /// <summary>Longest string the time patterns can match: <c>12:34:56.123456789</c>.</summary>
     private const int MaxIsoTimeLength = 18;
-
-    /// <summary>Longest string <c>TimeWithOffsetPattern</c> can match: <c>12:34:56.123456789+12:34:56.123456789</c>.</summary>
-    private const int MaxIsoTimeWithOffsetLength = 37;
 
     /// <summary>
     /// Parses an offset string like "+01:00" or "-05:30" to nanoseconds.
@@ -213,7 +201,7 @@ internal static class TemporalHelpers
         // Check for hour-only format (e.g., "-08")
         if (input.Length == 3)
         {
-            if (!int.TryParse(input.AsSpan(1, 2), NumberStyles.Integer, CultureInfo.InvariantCulture, out hours))
+            if (!int.TryParse(input.AsSpan(1, 2), NumberStyles.None, CultureInfo.InvariantCulture, out hours))
             {
                 return null;
             }
@@ -221,8 +209,8 @@ internal static class TemporalHelpers
         else if (input.Length >= 6 && input[3] == ':')
         {
             // +HH:MM format
-            if (!int.TryParse(input.AsSpan(1, 2), NumberStyles.Integer, CultureInfo.InvariantCulture, out hours) ||
-                !int.TryParse(input.AsSpan(4, 2), NumberStyles.Integer, CultureInfo.InvariantCulture, out minutes))
+            if (!int.TryParse(input.AsSpan(1, 2), NumberStyles.None, CultureInfo.InvariantCulture, out hours) ||
+                !int.TryParse(input.AsSpan(4, 2), NumberStyles.None, CultureInfo.InvariantCulture, out minutes))
             {
                 return null;
             }
@@ -236,7 +224,7 @@ internal static class TemporalHelpers
                     return null; // Invalid format - extra characters without proper separator
                 }
 
-                if (!int.TryParse(input.AsSpan(7, 2), NumberStyles.Integer, CultureInfo.InvariantCulture, out seconds))
+                if (!int.TryParse(input.AsSpan(7, 2), NumberStyles.None, CultureInfo.InvariantCulture, out seconds))
                 {
                     return null;
                 }
@@ -260,7 +248,7 @@ internal static class TemporalHelpers
                         return null;
                     }
 
-                    if (!int.TryParse(input.AsSpan(fractionStart, fractionLength), NumberStyles.Integer, CultureInfo.InvariantCulture, out var fractionValue))
+                    if (!int.TryParse(input.AsSpan(fractionStart, fractionLength), NumberStyles.None, CultureInfo.InvariantCulture, out var fractionValue))
                     {
                         return null;
                     }
@@ -273,8 +261,8 @@ internal static class TemporalHelpers
         else if (input.Length >= 5)
         {
             // +HHMM format (no colons)
-            if (!int.TryParse(input.AsSpan(1, 2), NumberStyles.Integer, CultureInfo.InvariantCulture, out hours) ||
-                !int.TryParse(input.AsSpan(3, 2), NumberStyles.Integer, CultureInfo.InvariantCulture, out minutes))
+            if (!int.TryParse(input.AsSpan(1, 2), NumberStyles.None, CultureInfo.InvariantCulture, out hours) ||
+                !int.TryParse(input.AsSpan(3, 2), NumberStyles.None, CultureInfo.InvariantCulture, out minutes))
             {
                 return null;
             }
@@ -287,7 +275,7 @@ internal static class TemporalHelpers
                     return null; // Invalid format - need at least +HHMMSS
                 }
 
-                if (!int.TryParse(input.AsSpan(5, 2), NumberStyles.Integer, CultureInfo.InvariantCulture, out seconds))
+                if (!int.TryParse(input.AsSpan(5, 2), NumberStyles.None, CultureInfo.InvariantCulture, out seconds))
                 {
                     return null;
                 }
@@ -308,7 +296,7 @@ internal static class TemporalHelpers
                         return null;
                     }
 
-                    if (!int.TryParse(input.AsSpan(fractionStart, fractionLength), NumberStyles.Integer, CultureInfo.InvariantCulture, out var fractionValue))
+                    if (!int.TryParse(input.AsSpan(fractionStart, fractionLength), NumberStyles.None, CultureInfo.InvariantCulture, out var fractionValue))
                     {
                         return null;
                     }
@@ -522,74 +510,189 @@ internal static class TemporalHelpers
     }
 
     /// <summary>
-    /// Strips annotations (calendar, timezone, etc.) from an ISO string and returns the core string and calendar.
-    /// Handles: [u-ca=calendar], [timezone], [!u-ca=calendar], etc.
-    /// Returns error message if annotations are invalid, null if valid.
+    /// Reads a string in any form a Temporal type takes: a date with or without a time, a time, a year-month or a month-day,
+    /// each with its annotations. Returns what is wrong with it, or null; which of the parts it needs is up to the caller.
+    /// https://tc39.es/proposal-temporal/#sec-temporal-parseisodatetime
     /// </summary>
-    public static string? StripAnnotations(string input, out string coreString, out string? calendar)
+    internal static string? ParseIsoString(string input, out IsoStringParts parts)
     {
-        // Reject non-ASCII minus sign (U+2212)
-        if (ContainsInvalidMinusSign(input))
+        parts = default;
+
+        var error = StripAnnotations(input, out var core, out var timeZone, out var calendar);
+        if (error is not null)
         {
-            coreString = input;
-            calendar = null;
-            return "Invalid minus sign";
+            return error;
         }
 
-        calendar = null;
-        var bracketIndex = input.IndexOf('[');
-
-        if (bracketIndex < 0)
+        IsoDate? date = null;
+        var separator = core.AsSpan().IndexOfAny('T', 't', ' ');
+        if (separator > 0)
         {
-            // No annotations
-            coreString = input;
-            return null;
-        }
-
-        // Core string is everything before the first bracket
-        coreString = input.Substring(0, bracketIndex);
-
-        // But we might have Z or offset between time and brackets
-        // e.g., "2000-05-02T15:23Z[u-ca=iso8601]" or "2000-05-02T15:23+01:00[u-ca=iso8601]"
-        // So scan backwards from bracket to include Z or offset
-        // Only do this if there's a time separator (T or space) in the string
-        var hasTimeSeparator = input.Contains('T') || input.Contains('t') ||
-                               (input.Contains(' ') && input.IndexOf(' ') < bracketIndex);
-
-        if (hasTimeSeparator)
-        {
-            var scanPos = bracketIndex - 1;
-            while (scanPos >= 0)
+            date = ParseIsoDate(core.Substring(0, separator));
+            if (date is null)
             {
-                var c = input[scanPos];
-                if (c == 'Z' || c == 'z')
+                return "Invalid date";
+            }
+        }
+        else if (separator == 0)
+        {
+            if (core[0] == ' ')
+            {
+                return "A space cannot start a time";
+            }
+        }
+        else if (!core.Contains(':'))
+        {
+            // What reads as a date, a year-month or a month-day is not a time: such a time needs its T
+            date = ParseIsoDate(core);
+            var yearMonth = date is null ? ParseIsoYearMonth(core) : null;
+            var monthDay = date is null && yearMonth is null ? ParseIsoMonthDay(core) : null;
+            if (date is not null || yearMonth is not null || monthDay is not null)
+            {
+                // Without a day or a year there is no date to find in another calendar
+                if (date is null && calendar is not null && !string.Equals(calendar, "iso8601", StringComparison.OrdinalIgnoreCase))
                 {
-                    coreString = input.Substring(0, scanPos + 1);
-                    break;
+                    return "A year-month or a month-day must be in the iso8601 calendar";
                 }
 
-                if (c == '+' || c == '-')
-                {
-                    // Found offset, include it and everything after until bracket
-                    coreString = input.Substring(0, bracketIndex);
-                    break;
-                }
-
-                if (!char.IsDigit(c) && c != ':' && c != '.')
-                {
-                    // Not part of offset
-                    break;
-                }
-
-                scanPos--;
+                parts = new IsoStringParts { Date = date, YearMonth = yearMonth, MonthDay = monthDay, TimeZone = timeZone, Calendar = calendar };
+                return null;
             }
         }
 
-        // Parse annotations to extract calendar
-        // Track calendar and timezone annotations for validation
+        var timeAndOffset = core.Substring(separator + 1);
+        var timeEnd = timeAndOffset.AsSpan().IndexOfAny("Zz+-".AsSpan());
+        var time = ParseIsoTime(timeEnd < 0 ? timeAndOffset : timeAndOffset.Substring(0, timeEnd));
+        if (time is null)
+        {
+            return "Invalid time";
+        }
+
+        var offset = timeEnd < 0 ? null : timeAndOffset.Substring(timeEnd);
+        long? offsetNanoseconds = null;
+        var hasUtcDesignator = offset is "Z" or "z";
+        if (hasUtcDesignator)
+        {
+            if (date is null)
+            {
+                return "UTC designator Z needs a date";
+            }
+
+            offset = null;
+        }
+        else if (offset is not null)
+        {
+            offsetNanoseconds = ParseOffsetString(offset);
+            if (offsetNanoseconds is null)
+            {
+                return "Invalid offset";
+            }
+        }
+
+        parts = new IsoStringParts
+        {
+            Date = date,
+            Time = time,
+            HasUtcDesignator = hasUtcDesignator,
+            Offset = offset,
+            OffsetNanoseconds = offsetNanoseconds,
+            TimeZone = timeZone,
+            Calendar = calendar,
+        };
+        return null;
+    }
+
+    // The year-month as its first day, written with a hyphen when the month is
+    private static IsoDate? ParseIsoYearMonth(string input) => ParseIsoDate(input + (input.LastIndexOf('-') > 0 ? "-01" : "01"));
+
+    // The month-day in 1972, a leap year. It may start with two hyphens.
+    private static IsoDate? ParseIsoMonthDay(string input)
+    {
+        var monthDay = input.StartsWith("--", StringComparison.Ordinal) ? input.Substring(2) : input;
+        return monthDay.Length switch
+        {
+            4 => ParseIsoDate("1972" + monthDay),
+            5 => ParseIsoDate("1972-" + monthDay),
+            _ => null,
+        };
+    }
+
+    /// <summary>
+    /// What <see cref="ParseIsoString"/> found. Of the date, the year-month and the month-day there is at most one. A year-month
+    /// is given as its first day, and a month-day as its day in 1972, the reference year of the iso8601 calendar. The time zone
+    /// and the calendar are the content of their annotations, and only a caller that uses one asks whether it exists.
+    /// </summary>
+    [StructLayout(LayoutKind.Auto)]
+    internal readonly record struct IsoStringParts
+    {
+        public IsoDate? Date { get; init; }
+        public IsoDate? YearMonth { get; init; }
+        public IsoDate? MonthDay { get; init; }
+        public IsoTime? Time { get; init; }
+        public bool HasUtcDesignator { get; init; }
+        public string? Offset { get; init; }
+        public long? OffsetNanoseconds { get; init; }
+        public string? TimeZone { get; init; }
+        public string? Calendar { get; init; }
+    }
+
+    /// <summary>
+    /// What ToTemporalDate, ToTemporalDateTime, ToTemporalYearMonth and ToTemporalMonthDay ask of a string alike: it has no Z,
+    /// and its calendar exists. https://tc39.es/proposal-temporal/#sec-temporal-totemporaldate
+    /// </summary>
+    internal static IsoStringParts ParsePlainString(Realm realm, string input, out string calendar)
+    {
+        var error = ParseIsoString(input, out var parts);
+        if (error is not null)
+        {
+            Throw.RangeError(realm, error);
+        }
+
+        if (parts.HasUtcDesignator)
+        {
+            Throw.RangeError(realm, "UTC designator Z is only allowed in the string of an exact time");
+        }
+
+        var canonical = CanonicalizeAnnotatedCalendar(parts.Calendar);
+        if (canonical is null)
+        {
+            Throw.RangeError(realm, $"Invalid calendar: {parts.Calendar}");
+        }
+
+        calendar = canonical;
+        return parts;
+    }
+
+    /// <summary>
+    /// Splits an ISO string into what stands before its annotations, the content of its time zone annotation and the content
+    /// of its first calendar annotation. Returns what is wrong with the annotations, or null.
+    /// https://tc39.es/proposal-temporal/#sec-temporal-iso8601grammar
+    /// </summary>
+    private static string? StripAnnotations(string input, out string coreString, out string? timeZone, out string? calendar)
+    {
+        timeZone = null;
+        calendar = null;
+        coreString = input;
+
+        // Reject non-ASCII minus sign (U+2212)
+        if (ContainsInvalidMinusSign(input))
+        {
+            return "Invalid minus sign";
+        }
+
+        var bracketIndex = input.IndexOf('[');
+        if (bracketIndex < 0)
+        {
+            return null;
+        }
+
+        if (bracketIndex == 0)
+        {
+            return "Annotations must follow a date or a time";
+        }
+
         var calendarCount = 0;
         var hasCriticalCalendar = false;
-        var timeZoneCount = 0;
 
         var pos = bracketIndex;
         while (pos < input.Length && input[pos] == '[')
@@ -597,70 +700,42 @@ internal static class TemporalHelpers
             var endBracket = input.IndexOf(']', pos);
             if (endBracket < 0)
             {
-                break; // Malformed, but let the main parser handle the error
+                return "Unclosed annotation";
             }
 
-            var annotation = input.Substring(pos + 1, endBracket - pos - 1);
+            var isCritical = input[pos + 1] == '!';
+            var start = isCritical ? pos + 2 : pos + 1;
+            var annotation = input.Substring(start, endBracket - start);
 
-            // Check for critical flag before stripping it
-            var isCritical = annotation.Length > 0 && annotation[0] == '!';
-
-            // Strip critical flag if present
-            if (isCritical)
-            {
-                annotation = annotation.Substring(1);
-            }
-
-            // Check if it's a key-value annotation (contains '=')
             var equalsIndex = annotation.IndexOf('=');
             if (equalsIndex >= 0)
             {
-                // Key-value annotation - validate that key is lowercase only
-                var key = annotation.Substring(0, equalsIndex);
-                if (!IsLowercaseAnnotationKey(key))
+                if (!IsAnnotationKey(annotation.AsSpan(0, equalsIndex)) || !IsAnnotationValue(annotation.AsSpan(equalsIndex + 1)))
                 {
-                    coreString = input; // Set output even on error
-                    return "Annotation keys must be lowercase";
+                    return "Invalid annotation";
                 }
 
-                // Check if it's a calendar annotation
                 if (annotation.StartsWith("u-ca=", StringComparison.Ordinal))
                 {
                     calendarCount++;
-                    if (isCritical)
-                    {
-                        hasCriticalCalendar = true;
-                    }
+                    hasCriticalCalendar |= isCritical;
 
-                    // Only use the first calendar annotation; subsequent ones are ignored
-                    if (calendar is null)
-                    {
-                        var calendarId = annotation.Substring(5); // Extract calendar name after "u-ca="
-
-                        // Validate the calendar ID
-                        var canonical = CanonicalizeCalendar(calendarId);
-                        if (canonical is null)
-                        {
-                            coreString = input;
-                            return "Invalid calendar ID";
-                        }
-
-                        calendar = canonical;
-                    }
-                    // Subsequent calendar annotations are ignored (per spec)
+                    // The first calendar counts, the others are ignored
+                    calendar ??= annotation.Substring(equalsIndex + 1);
                 }
                 else if (isCritical)
                 {
-                    // Unknown key-value annotation with critical flag is not allowed
-                    coreString = input;
                     return "Critical unknown annotation";
                 }
-                // Other non-critical key-value annotations are ignored
+            }
+            else if (pos != bracketIndex || !IsTimeZoneIdentifier(annotation.AsSpan()))
+            {
+                // Time zone annotation (no '='): the first annotation or none
+                return "Invalid time zone annotation";
             }
             else
             {
-                // Time zone annotation (no '=')
-                timeZoneCount++;
+                timeZone = annotation;
             }
 
             pos = endBracket + 1;
@@ -669,45 +744,117 @@ internal static class TemporalHelpers
         // Reject trailing text after annotations (e.g., "2020-01-01T00:00:00+00:00[UTC]junk")
         if (pos < input.Length)
         {
-            coreString = input;
             return "Trailing characters after annotations";
         }
 
         // Validate: Multiple calendar annotations with any critical flag is invalid
         if (calendarCount > 1 && hasCriticalCalendar)
         {
-            coreString = input;
             return "Multiple calendar annotations with critical flag";
         }
 
-        // Validate: Multiple timezone annotations are invalid
-        if (timeZoneCount > 1)
-        {
-            coreString = input;
-            return "Multiple timezone annotations";
-        }
-
+        coreString = input.Substring(0, bracketIndex);
         return null;
     }
 
     /// <summary>
-    /// Checks if an annotation key is valid (lowercase letters, digits, and hyphens only).
+    /// Whether the content of a time zone annotation, without its critical flag, is a <c>TimeZoneIdentifier</c>: an offset
+    /// to the minute or an IANA name. An operation that ignores the annotation still parses it, so a malformed one makes
+    /// the whole string invalid. https://tc39.es/proposal-temporal/#sec-temporal-iso8601grammar
     /// </summary>
-    public static bool IsLowercaseAnnotationKey(string key)
+    internal static bool IsTimeZoneIdentifier(ReadOnlySpan<char> identifier)
     {
-        if (string.IsNullOrEmpty(key))
-            return false;
+        if (identifier.Length > 0 && identifier[0] is '+' or '-')
+        {
+            // UTCOffset[~SubMinutePrecision]: an hour, or an hour and a minute with or without a colon between them
+            return identifier.Length switch
+            {
+                3 => IsBelow(identifier.Slice(1), 24),
+                5 => IsBelow(identifier.Slice(1, 2), 24) && IsBelow(identifier.Slice(3), 60),
+                6 => IsBelow(identifier.Slice(1, 2), 24) && identifier[3] == ':' && IsBelow(identifier.Slice(4), 60),
+                _ => false,
+            };
+        }
 
+        // TimeZoneIANAName: components separated by '/', each starting with a letter, '.' or '_'
+        var atComponentStart = true;
+        foreach (var c in identifier)
+        {
+            if (c == '/')
+            {
+                if (atComponentStart)
+                {
+                    return false;
+                }
+
+                atComponentStart = true;
+                continue;
+            }
+
+            if (!char.IsAsciiLetter(c) && c is not ('.' or '_')
+                && (atComponentStart || (!char.IsAsciiDigit(c) && c is not ('-' or '+'))))
+            {
+                return false;
+            }
+
+            atComponentStart = false;
+        }
+
+        return !atComponentStart;
+
+        static bool IsBelow(ReadOnlySpan<char> twoDigits, int limit)
+            => char.IsAsciiDigit(twoDigits[0])
+               && char.IsAsciiDigit(twoDigits[1])
+               && (twoDigits[0] - '0') * 10 + (twoDigits[1] - '0') < limit;
+    }
+
+    /// <summary>
+    /// Whether the text is an <c>AnnotationKey</c>: a lowercase letter or '_', then also digits and '-'.
+    /// https://tc39.es/proposal-temporal/#sec-temporal-iso8601grammar
+    /// </summary>
+    private static bool IsAnnotationKey(ReadOnlySpan<char> key)
+    {
         for (var i = 0; i < key.Length; i++)
         {
             var c = key[i];
-            if (!char.IsAsciiLetterLower(c) && !char.IsAsciiDigit(c) && c != '-' && c != '_')
+            if (!char.IsAsciiLetterLower(c) && c != '_' && (i == 0 || (!char.IsAsciiDigit(c) && c != '-')))
             {
                 return false;
             }
         }
 
-        return true;
+        return key.Length > 0;
+    }
+
+    /// <summary>
+    /// Whether the text is an <c>AnnotationValue</c>: letters and digits, with a '-' between components.
+    /// https://tc39.es/proposal-temporal/#sec-temporal-iso8601grammar
+    /// </summary>
+    private static bool IsAnnotationValue(ReadOnlySpan<char> value)
+    {
+        var atComponentStart = true;
+        foreach (var c in value)
+        {
+            if (c == '-')
+            {
+                if (atComponentStart)
+                {
+                    return false;
+                }
+
+                atComponentStart = true;
+                continue;
+            }
+
+            if (!char.IsAsciiLetterOrDigit(c))
+            {
+                return false;
+            }
+
+            atComponentStart = false;
+        }
+
+        return !atComponentStart;
     }
 
     /// <summary>
@@ -782,21 +929,17 @@ internal static class TemporalHelpers
         if (ContainsInvalidMinusSign(input))
             return null;
 
-        // Longer than any of the three time patterns could ever match, so none of them is asked.
+        // Longer than either time pattern could ever match, so neither is asked.
         if (input.Length > MaxIsoTimeLength)
             return null;
 
         // Try each format in order (prefer colon format as it's most common)
-        Match? match = TimePatternColon.Match(input);
+        var match = TimePatternColon.Match(input);
         if (!match.Success)
         {
-            match = TimePatternHyphen.Match(input);
+            match = TimePatternCompact.Match(input);
             if (!match.Success)
-            {
-                match = TimePatternCompact.Match(input);
-                if (!match.Success)
-                    return null;
-            }
+                return null;
         }
 
         var hour = int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
@@ -823,350 +966,22 @@ internal static class TemporalHelpers
         return time.IsValid() ? time : null;
     }
 
-#pragma warning disable MA0023
-    // Pattern for validating time with optional offset (used for PlainDate date-time validation)
-    // Supports both extended (HH:MM:SS) and compact (HHMMSS) ISO 8601 time formats
-    // Extended: HH[:MM[:SS[.fff]]]  Compact: HH[MM[SS[.fff]]]
-    // Fractions are only allowed after seconds, not after hours or minutes
-    // Per spec TimeSpec grammar: Hour | Hour TimeSeparator MinuteSecond | ...
-    private static readonly Regex TimeWithOffsetPattern = new(
-        @"^(\d{2})(?:(?::(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?)|(?:(\d{2})(?:(\d{2})(?:[.,](\d{1,9}))?)?))??(?:([Zz])|([+-])(\d{2})(?::?(\d{2})(?::?(\d{2})(?:[.,](\d{1,9}))?)?)?)?$",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant,
-        Regex.InfiniteMatchTimeout);
-#pragma warning restore MA0023
-
-    /// <summary>
-    /// Validates that a string is a well-formed time component with optional offset.
-    /// Used to validate the time portion of date-time strings for PlainDate.
-    /// </summary>
-    public static bool IsValidTimeWithOffset(string timeString)
-    {
-        if (string.IsNullOrEmpty(timeString))
-            return false;
-
-        // Longer than the pattern could ever match, so the pattern is not asked.
-        if (timeString.Length > MaxIsoTimeWithOffsetLength)
-            return false;
-
-        var match = TimeWithOffsetPattern.Match(timeString);
-        if (!match.Success)
-            return false;
-
-        // Validate time component ranges
-        var hour = int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
-        if (hour > 23)
-            return false;
-
-        // Extended format groups: 2=minute, 3=second
-        // Compact format groups: 5=minute, 6=second
-        int minute = 0, second = 0;
-        if (match.Groups[2].Success)
-        {
-            minute = int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture);
-        }
-        else if (match.Groups[5].Success)
-        {
-            minute = int.Parse(match.Groups[5].Value, CultureInfo.InvariantCulture);
-        }
-
-        if (minute > 59)
-            return false;
-
-        if (match.Groups[3].Success)
-        {
-            second = int.Parse(match.Groups[3].Value, CultureInfo.InvariantCulture);
-        }
-        else if (match.Groups[6].Success)
-        {
-            second = int.Parse(match.Groups[6].Value, CultureInfo.InvariantCulture);
-        }
-
-        // Allow 60 for leap second
-        if (second > 60)
-            return false;
-
-        // Validate separator consistency within offset
-        // Groups: 9=sign, 10=offset hours, 11=offset minutes, 12=offset seconds
-        if (match.Groups[11].Success && match.Groups[12].Success)
-        {
-            var hasColonBeforeMinute = match.Groups[11].Index > match.Groups[10].Index + match.Groups[10].Length;
-            var hasColonBeforeSecond = match.Groups[12].Index > match.Groups[11].Index + match.Groups[11].Length;
-            if (hasColonBeforeMinute != hasColonBeforeSecond)
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
     /// <summary>
     /// Parses an ISO 8601 instant string and returns epoch nanoseconds.
     /// https://tc39.es/proposal-temporal/#sec-temporal-parsetemporalinstantstring
     /// </summary>
     public static BigInteger? ParseInstantString(string input)
     {
-        // Reject non-ASCII minus sign (U+2212)
-        if (ContainsInvalidMinusSign(input))
-            return null;
-
-        var match = InstantPattern.Match(input);
-        if (!match.Success)
-            return null;
-
-        // Validate separator consistency within offset (colon usage must be uniform)
-        if (match.Groups[11].Success && match.Groups[12].Success)
-        {
-            var hasColonBeforeMinute = match.Groups[11].Index > match.Groups[10].Index + match.Groups[10].Length;
-            var hasColonBeforeSecond = match.Groups[12].Index > match.Groups[11].Index + match.Groups[11].Length;
-            if (hasColonBeforeMinute != hasColonBeforeSecond)
-            {
-                return null;
-            }
-        }
-
-        var yearStr = match.Groups[1].Value;
-        var year = int.Parse(yearStr, CultureInfo.InvariantCulture);
-
-        // Reject year zero (-000000)
-        if (year == 0 && yearStr.Length > 4 && yearStr[0] == '-')
+        if (ParseIsoString(input, out var parts) is not null
+            || parts.Date is not { } date
+            || parts.Time is not { } time
+            || (!parts.HasUtcDesignator && parts.OffsetNanoseconds is null))
         {
             return null;
         }
 
-        var month = int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture);
-        var day = int.Parse(match.Groups[3].Value, CultureInfo.InvariantCulture);
-        var hour = int.Parse(match.Groups[4].Value, CultureInfo.InvariantCulture);
-        var minute = match.Groups[5].Success
-            ? int.Parse(match.Groups[5].Value, CultureInfo.InvariantCulture)
-            : 0;
-        var second = match.Groups[6].Success
-            ? int.Parse(match.Groups[6].Value, CultureInfo.InvariantCulture)
-            : 0;
-
-        // Handle leap second: treat 60 as 59
-        var isLeapSecond = second == 60;
-        if (isLeapSecond)
-        {
-            second = 59;
-        }
-
-        int millisecond = 0, microsecond = 0, nanosecond = 0;
-        if (match.Groups[7].Success)
-        {
-            ParseFractionDigits(match.Groups[7].Value, out millisecond, out microsecond, out nanosecond);
-        }
-
-        // Parse time zone offset
-        var offsetString = match.Groups[8].Value;
-        long offsetNanoseconds = 0;
-
-        if (!string.Equals(offsetString, "Z", StringComparison.OrdinalIgnoreCase))
-        {
-            var offsetSign = string.Equals(match.Groups[9].Value, "-", StringComparison.Ordinal) ? -1 : 1;
-            var offsetHour = int.Parse(match.Groups[10].Value, CultureInfo.InvariantCulture);
-            var offsetMinute = match.Groups[11].Success
-                ? int.Parse(match.Groups[11].Value, CultureInfo.InvariantCulture)
-                : 0;
-
-            // Validate offset range
-            if (offsetHour > 23 || (offsetHour == 23 && offsetMinute > 59))
-            {
-                return null;
-            }
-
-            var offsetSecond = match.Groups[12].Success
-                ? int.Parse(match.Groups[12].Value, CultureInfo.InvariantCulture)
-                : 0;
-
-            long offsetFractionNs = 0;
-            if (match.Groups[13].Success)
-            {
-                offsetFractionNs = ParseFractionToNanoseconds(match.Groups[13].Value);
-            }
-
-            offsetNanoseconds = offsetSign * (
-                (long) offsetHour * 3_600_000_000_000L +
-                (long) offsetMinute * 60_000_000_000L +
-                (long) offsetSecond * 1_000_000_000L +
-                offsetFractionNs);
-        }
-
-        // Validate annotations
-        if (match.Groups[14].Success && match.Groups[14].Value.Length > 0)
-        {
-            if (!ValidateAnnotations(match.Groups[14].Value))
-            {
-                return null;
-            }
-        }
-
-        // Convert to epoch nanoseconds
-        var date = new IsoDate(year, month, day);
-        if (!date.IsValid())
-            return null;
-
-        // Use second=59 for leap seconds
-        var time = new IsoTime(hour, minute, second, millisecond, microsecond, nanosecond);
-        if (!time.IsValid())
-            return null;
-
-        var epochDays = IsoDateToDays(year, month, day);
-        var epochNs = (BigInteger) epochDays * 86_400_000_000_000L +
-                      (BigInteger) hour * 3_600_000_000_000L +
-                      (BigInteger) minute * 60_000_000_000L +
-                      (BigInteger) second * 1_000_000_000L +
-                      (BigInteger) millisecond * 1_000_000L +
-                      (BigInteger) microsecond * 1_000L +
-                      nanosecond;
-
-        // Subtract offset to get UTC
-        epochNs -= offsetNanoseconds;
-
-        // Validate range
-        if (epochNs < BigInteger.Parse("-8640000000000000000000", CultureInfo.InvariantCulture) ||
-            epochNs > BigInteger.Parse("8640000000000000000000", CultureInfo.InvariantCulture))
-        {
-            return null;
-        }
-
-        return epochNs;
-    }
-
-    private static bool ValidateAnnotations(string annotations)
-    {
-        var calendarCount = 0;
-        var hasCalendarCritical = false;
-        var timeZoneCount = 0;
-
-        // Walks the annotation list rather than scanning it with a regex. The pattern this replaces —
-        // \[(!?)([^\]]+)\] — is quadratic on an input holding no ']' at all: every one of the n start
-        // positions consumes the rest of the string and then backtracks over it looking for a ']' that is
-        // not there. Reaching it needed a string that InstantPattern would have rejected first, so it was
-        // unreachable by an argument about the caller rather than by construction, and it was the one
-        // pattern here whose 100 ms budget could be spent on real work instead of on being descheduled.
-        // This loop is linear on every input, which is what lets the budget go.
-        var index = 0;
-        while (index < annotations.Length)
-        {
-            var open = annotations.IndexOf('[', index);
-            if (open < 0)
-            {
-                break;
-            }
-
-            var close = annotations.IndexOf(']', open + 1);
-            if (close < 0)
-            {
-                // No ']' remains anywhere, so no further annotation can match from any later position.
-                break;
-            }
-
-            if (close == open + 1)
-            {
-                // "[]" — the pattern required at least one content character, so this is not an
-                // annotation; resume from just after the '[', exactly as an unanchored scan would.
-                index = open + 1;
-                continue;
-            }
-
-            // "!" is the critical marker only when content remains after it. In "[!]" the pattern's
-            // optional "!?" gave the '!' back to the content rather than match an empty annotation.
-            var critical = annotations[open + 1] == '!' && close > open + 2;
-            var contentStart = critical ? open + 2 : open + 1;
-            var content = annotations.Substring(contentStart, close - contentStart);
-            index = close + 1;
-
-            var eqIndex = content.IndexOf('=');
-            if (eqIndex >= 0)
-            {
-                // Key-value annotation
-                var key = content.Substring(0, eqIndex);
-
-                // Keys must be lowercase
-                foreach (var c in key)
-                {
-                    if (char.IsUpper(c))
-                    {
-                        return false;
-                    }
-                }
-
-                if (content.StartsWith("u-ca=", StringComparison.Ordinal))
-                {
-                    calendarCount++;
-                    if (critical)
-                    {
-                        hasCalendarCritical = true;
-                    }
-                }
-                else
-                {
-                    // Unknown key-value annotation with critical flag should be rejected
-                    if (critical)
-                    {
-                        return false;
-                    }
-                }
-            }
-            else
-            {
-                // Time zone annotation (no = sign)
-                timeZoneCount++;
-
-                // Reject sub-minute offsets in time zone annotations
-                // Check if it looks like an offset: +/-HH:MM:SS or similar
-                if (content.Length > 6 &&
-                    (content[0] == '+' || content[0] == '-') &&
-                    char.IsDigit(content[1]))
-                {
-                    // It's an offset-style time zone; check for sub-minute parts
-                    // Valid: +05:30, -07:00, +0530
-                    // Invalid: -07:00:01, -070001, -07:00:00.1
-                    var stripped = content.Substring(1); // Remove sign
-                    int colonCount = 0;
-                    foreach (var c in stripped)
-                    {
-                        if (c == ':') colonCount++;
-                    }
-
-                    // More than 1 colon means sub-minute offset
-                    if (colonCount > 1)
-                    {
-                        return false;
-                    }
-
-                    // Check for packed format with seconds (6+ digits)
-                    var digits = stripped.Replace(":", "");
-                    var dotIdx = digits.IndexOf('.');
-                    var digitPart = dotIdx >= 0 ? digits.Substring(0, dotIdx) : digits;
-                    if (digitPart.Length > 4)
-                    {
-                        return false;
-                    }
-                }
-
-                // Unknown critical time zone annotation
-                if (critical && timeZoneCount > 1)
-                {
-                    return false;
-                }
-            }
-        }
-
-        // Multiple time zone annotations
-        if (timeZoneCount > 1)
-        {
-            return false;
-        }
-
-        // Multiple calendar annotations with any critical flag
-        if (calendarCount > 1 && hasCalendarCritical)
-        {
-            return false;
-        }
-
-        return true;
+        var epochNanoseconds = GetUTCEpochNanoseconds(new IsoDateTime(date, time)) - (parts.OffsetNanoseconds ?? 0);
+        return InstantConstructor.IsValidEpochNanoseconds(epochNanoseconds) ? epochNanoseconds : null;
     }
 
     /// <summary>
@@ -1316,82 +1131,6 @@ internal static class TemporalHelpers
     // ---- Time Zone Helpers (shared across Temporal types) ----
 
     /// <summary>
-    /// Checks if a string starts with a negative zero year (-000000).
-    /// </summary>
-    public static bool HasNegativeZeroYear(string input)
-    {
-        if (input.Length < 7 || input[0] != '-')
-            return false;
-
-        for (var i = 1; i <= 6; i++)
-        {
-            if (i >= input.Length || input[i] != '0')
-                return false;
-        }
-
-        // Ensure position 7 is not a digit (to avoid matching -0000001, etc.)
-        if (input.Length > 7 && char.IsDigit(input[7]))
-            return false;
-
-        return true;
-    }
-
-    /// <summary>
-    /// Checks if a string looks like an offset (starts with +, -, or Unicode minus).
-    /// </summary>
-    public static bool IsOffsetString(string s)
-    {
-        return s.Length > 0 && (s[0] == '+' || s[0] == '-' || s[0] == '\u2212');
-    }
-
-    /// <summary>
-    /// Checks if an offset string contains sub-minute (seconds) components.
-    /// Valid offsets are ±HH, ±HHMM, or ±HH:MM only (max 6 chars including sign).
-    /// </summary>
-    public static bool IsSubMinuteOffset(string offset)
-    {
-        if (offset.Length == 0) return false;
-        var start = (offset[0] == '+' || offset[0] == '-' || offset[0] == '\u2212') ? 1 : 0;
-        var signlessLength = offset.Length - start;
-        return signlessLength > 5;
-    }
-
-    /// <summary>
-    /// Extracts the UTC offset from an ISO date-time string (the portion before any bracket).
-    /// Scans backward for +/- that indicates the start of an offset.
-    /// </summary>
-    public static string? ExtractOffsetFromIsoDateTime(string dateTimePart)
-    {
-        for (var i = dateTimePart.Length - 1; i >= 0; i--)
-        {
-            if (dateTimePart[i] == '+' || dateTimePart[i] == '-')
-            {
-                var offset = dateTimePart.Substring(i);
-                if (offset.Length >= 3)
-                {
-                    var valid = true;
-                    for (var j = 1; j < offset.Length; j++)
-                    {
-                        var c = offset[j];
-                        if (!char.IsDigit(c) && c != ':' && c != '.')
-                        {
-                            valid = false;
-                            break;
-                        }
-                    }
-
-                    if (valid)
-                    {
-                        return offset;
-                    }
-                }
-            }
-        }
-
-        return null;
-    }
-
-    /// <summary>
     /// Validates a time zone ID against the provider and returns the case-corrected form.
     /// Per spec, returns [[Identifier]] (not [[PrimaryIdentifier]]).
     /// Throws RangeError if the ID is not a valid time zone.
@@ -1399,6 +1138,19 @@ internal static class TemporalHelpers
     /// </summary>
     public static string ValidateTimeZoneId(Engine engine, Realm realm, string timeZoneId)
     {
+        if (timeZoneId.Length == 0 || timeZoneId[0] is '+' or '-')
+        {
+            // An offset is to the minute, and -00:00 is +00:00
+            // (https://tc39.es/proposal-temporal/#sec-temporal-formatoffsettimezoneidentifier)
+            if (!IsTimeZoneIdentifier(timeZoneId.AsSpan()) || ParseOffsetString(timeZoneId) is not { } offsetNanoseconds)
+            {
+                Throw.RangeError(realm, $"Invalid time zone: {timeZoneId}");
+                return null!;
+            }
+
+            timeZoneId = FormatOffsetString(offsetNanoseconds);
+        }
+
         var provider = engine.Options.Temporal.TimeZoneProvider;
         var canonicalized = provider.CanonicalizeTimeZone(timeZoneId);
         if (canonicalized is not null)
@@ -1489,103 +1241,24 @@ internal static class TemporalHelpers
     }
 
     /// <summary>
-    /// Parses a time zone string and returns the canonical time zone identifier.
-    /// Handles IANA IDs, offset strings, and ISO date-time strings with embedded time zones.
-    /// https://tc39.es/proposal-temporal/#sec-parsetemporaltimezonestring
+    /// Parses a time zone identifier, or an ISO string that names a time zone in its annotation or has a Z or an offset, and
+    /// returns the canonical time zone identifier.
+    /// https://tc39.es/proposal-temporal/#sec-temporal-parsetemporaltimezonestring
     /// </summary>
     public static string ParseTemporalTimeZoneString(Engine engine, Realm realm, string input)
     {
-        if (string.IsNullOrEmpty(input))
+        if (!IsTimeZoneIdentifier(input.AsSpan()) && ParseIsoString(input, out var parts) is null)
         {
-            Throw.RangeError(realm, "Invalid time zone string");
-            return null!;
-        }
-
-        // Check for negative zero year (-000000) before any other parsing
-        if (HasNegativeZeroYear(input))
-        {
-            Throw.RangeError(realm, "Negative zero year is not allowed in time zone strings");
-            return null!;
-        }
-
-        // Check for bracketed time zone annotation (e.g., "2016-12-31T23:59:60+00:00[UTC]")
-        var bracketStart = input.IndexOf('[');
-        if (bracketStart >= 0)
-        {
-            var bracketEnd = input.IndexOf(']', bracketStart);
-            if (bracketEnd > bracketStart)
+            var timeZone = parts.TimeZone ?? (parts.HasUtcDesignator ? "UTC" : parts.Offset);
+            if (timeZone is null)
             {
-                var annotation = input.Substring(bracketStart + 1, bracketEnd - bracketStart - 1);
-                if (!annotation.StartsWith("u-ca=", StringComparison.Ordinal))
-                {
-                    if (IsOffsetString(annotation) && IsSubMinuteOffset(annotation))
-                    {
-                        Throw.RangeError(realm, $"Sub-minute UTC offset is not a valid time zone: {annotation}");
-                        return null!;
-                    }
-
-                    return ValidateTimeZoneId(engine, realm, annotation);
-                }
-            }
-        }
-
-        // Check if this looks like an ISO datetime string (contains T/t separator)
-        // ISO datetime strings start with digits (year portion): "2024-07-02T..."
-        // IANA timezone names start with letters: "Asia/Kolkata", "America/Los_Angeles"
-        // Only look for T separator if the input starts with a digit (indicating a date)
-        var tPos = -1;
-        if (input.Length > 4 && char.IsDigit(input[0]))
-        {
-            for (var i = 4; i < input.Length; i++)
-            {
-                if (input[i] == 'T' || input[i] == 't')
-                {
-                    tPos = i;
-                    break;
-                }
-            }
-        }
-
-        if (tPos >= 0)
-        {
-            var dateTimePart = bracketStart >= 0 ? input.Substring(0, bracketStart) : input;
-
-            // Check for Z at end
-            if (dateTimePart.Length > 0 && (dateTimePart[dateTimePart.Length - 1] == 'Z' || dateTimePart[dateTimePart.Length - 1] == 'z'))
-            {
-                return "UTC";
+                Throw.RangeError(realm, $"No time zone in {input}");
             }
 
-            var offset = ExtractOffsetFromIsoDateTime(dateTimePart);
-            if (offset is not null)
-            {
-                if (IsSubMinuteOffset(offset))
-                {
-                    Throw.RangeError(realm, $"Sub-minute UTC offset is not a valid time zone: {offset}");
-                    return null!;
-                }
-
-                return ValidateTimeZoneId(engine, realm, offset);
-            }
-
-            // Bare datetime without offset → RangeError
-            Throw.RangeError(realm, $"Invalid time zone string: {input}");
-            return null!;
+            return ValidateTimeZoneId(engine, realm, timeZone);
         }
 
-        // Check if it's an offset string
-        if (input[0] == '+' || input[0] == '-' || input[0] == '\u2212')
-        {
-            if (IsSubMinuteOffset(input))
-            {
-                Throw.RangeError(realm, $"Sub-minute UTC offset is not a valid time zone: {input}");
-                return null!;
-            }
-
-            return ValidateTimeZoneId(engine, realm, input);
-        }
-
-        // Plain time zone identifier (e.g., "UTC")
+        // What is neither may still be a name of the host's own time zone provider
         return ValidateTimeZoneId(engine, realm, input);
     }
 
@@ -1734,6 +1407,56 @@ internal static class TemporalHelpers
     }
 
     /// <summary>
+    /// Converts a string to ASCII lower case (not Turkish İ).
+    /// </summary>
+    private static string ToAsciiLowerCase(string input)
+    {
+        var result = new char[input.Length];
+        for (var i = 0; i < input.Length; i++)
+        {
+            var c = input[i];
+            // Only convert ASCII uppercase A-Z to lowercase a-z
+            if (char.IsAsciiLetterUpper(c))
+                result[i] = (char) (c + 32);
+            else
+                result[i] = c;
+        }
+
+        return new string(result);
+    }
+
+    /// <summary>
+    /// The calendar of a string from what its annotation says: iso8601 without one, null for a calendar that is not available.
+    /// </summary>
+    internal static string? CanonicalizeAnnotatedCalendar(string? calendar)
+        => calendar is null ? "iso8601" : CanonicalizeCalendar(calendar);
+
+    /// <summary>
+    /// The calendar argument of a constructor, which is the name of a calendar and nothing else: no ISO string and no
+    /// Temporal object. https://tc39.es/proposal-temporal/#sec-temporal.plaindate
+    /// </summary>
+    internal static string ToConstructorCalendar(Realm realm, JsValue calendar)
+    {
+        if (calendar.IsUndefined())
+        {
+            return "iso8601";
+        }
+
+        if (!calendar.IsString())
+        {
+            Throw.TypeError(realm, "calendar must be a string");
+        }
+
+        var canonical = CanonicalizeCalendar(calendar.ToString());
+        if (canonical is null)
+        {
+            Throw.RangeError(realm, $"Unsupported calendar: {calendar}");
+        }
+
+        return canonical;
+    }
+
+    /// <summary>
     /// Throws RangeError for observation-based calendars that cannot be used in Temporal.
     /// "islamic" and "islamic-rgsa" are only valid for Intl.DateTimeFormat, not Temporal.
     /// </summary>
@@ -1826,13 +1549,6 @@ internal static class TemporalHelpers
     /// </summary>
     public static IsoDate? CalendarDateToISO(Realm realm, string calendar, int year, int month, int day, string overflow, string? monthCode = null)
     {
-        // Observation-based calendars cannot be used for Temporal arithmetic
-        if (calendar is "islamic" or "islamic-rgsa")
-        {
-            Throw.RangeError(realm, $"Calendar '{calendar}' is not supported for Temporal operations");
-            return null;
-        }
-
         if (calendar is "iso8601" or "gregory")
         {
             return RegulateIsoDate(year, month, day, overflow);
@@ -2077,7 +1793,7 @@ internal static class TemporalHelpers
     /// calendar day-1, so PYM operations must canonicalize through the calendar before computing differences
     /// or doing date arithmetic. Spec ref: ISODateToFields + setting [[Day]] to 1 + CalendarDateFromFields.
     /// </summary>
-    internal static IsoDate IsoDateForCalendarFirstOfMonth(string calendar, in IsoDate isoDate, Engine? engine = null)
+    internal static IsoDate IsoDateForCalendarFirstOfMonth(string calendar, in IsoDate isoDate, Engine? engine)
     {
         if (IsGregorianBasedCalendar(calendar))
         {
@@ -2100,6 +1816,54 @@ internal static class TemporalHelpers
         // this returns ISO day-1 of the same ISO month, which may not be calendar day-1 — but the
         // alternative (throwing) would surface during property reads that previously succeeded.
         return new IsoDate(isoDate.Year, isoDate.Month, 1);
+    }
+
+    /// <summary>
+    /// Returns the ISO date a PlainMonthDay stores for the calendar month and day of the given ISO date: the one in the
+    /// reference year. https://tc39.es/proposal-temporal/#sec-temporal-calendarmonthdayfromfields
+    /// </summary>
+    internal static IsoDate IsoDateForCalendarMonthDay(Engine engine, Realm realm, string calendar, in IsoDate isoDate)
+    {
+        // For non-ISO calendars, preserve the CALENDAR's monthCode+day rather than the
+        // underlying ISO month/day — those will diverge when the canonical 1972-anchored ISO
+        // date interprets to different calendar fields than the source date does. There is no conversion
+        // for islamic and islamic-rgsa, whose dates have the ISO month and day everywhere else too.
+        if (NonIsoCalendars.IsNonIsoCalendar(calendar))
+        {
+            var calFields = NonIsoCalendars.IsoToCalendarDate(calendar, in isoDate, engine);
+            var monthCode = calFields.MonthCode;
+            var day = calFields.Day;
+
+            // Apply the same leap-month → regular-month fallback the PMD constructor does, so
+            // a chinese/dangi date in a year whose M0NL is rare (e.g. dangi 1765 M02L D30)
+            // re-anchors to the regular month at the canonical 1972 reference, not to another
+            // out-of-window year that happens to have the leap month at that day.
+            if (monthCode is { Length: 4 } leapMc
+                && leapMc[3] == 'L'
+                && (calendar is "chinese" or "dangi"))
+            {
+                var leapMax = NonIsoCalendars.MaxDaysForChineseLeapMonth(calendar, leapMc);
+                if (leapMax < day)
+                {
+                    var regularMc = leapMc.Substring(0, 3);
+                    var regularMax = NonIsoCalendars.MaxDaysForChineseRegularMonth(calendar, regularMc);
+                    if (regularMax > leapMax)
+                    {
+                        monthCode = regularMc;
+                    }
+                }
+            }
+
+            var canonicalYear = FindCalendarReferenceYear(calendar, 1972, calFields.Month, day, monthCode);
+            var anchored = CalendarDateToISO(realm, calendar, canonicalYear, calFields.Month, day, "constrain", monthCode);
+            if (anchored is not null)
+            {
+                return anchored.Value;
+            }
+        }
+
+        // Use a reference year (1972 is a leap year, so it has Feb 29)
+        return new IsoDate(1972, isoDate.Month, isoDate.Day);
     }
 
     /// <summary>
@@ -2484,222 +2248,6 @@ internal static class TemporalHelpers
 
         Throw.RangeError(realm, $"Invalid era '{era}' for calendar '{calendar}'");
         return 0;
-    }
-
-    /// <summary>
-    /// Checks if a string looks like an ISO date/datetime/time string.
-    /// </summary>
-    internal static bool LooksLikeIsoDateString(string input)
-    {
-        if (string.IsNullOrEmpty(input))
-            return false;
-
-        // Check for common ISO date patterns:
-        // YYYY-MM-DD, YYYY-MM, MM-DD (month-day), or variants with time
-        // Also check for time-only patterns: HH:MM, HH:MM:SS, HHMMSS, etc.
-        // Also check for extended year formats: +YYYYYY-MM-DD, -YYYYYY-MM-DD
-
-        if (input.Length < 2)
-            return false;
-
-        // Check for 'T' or 't' prefix (time designator) - e.g., "T15:23:30"
-        if ((input[0] == 'T' || input[0] == 't') && input.Length > 1 && char.IsDigit(input[1]))
-        {
-            return true;
-        }
-
-        // Handle optional '+' or '-' prefix for extended years (e.g., "+001976-11-18")
-        int offset = 0;
-        if (input[0] == '+' || input[0] == '-')
-        {
-            offset = 1;
-            if (input.Length <= offset)
-                return false;
-        }
-
-        // Check for digit at start (after optional sign)
-        var hasDigits = char.IsDigit(input[offset]);
-        if (!hasDigits)
-            return false;
-
-        // Need at least 2 characters after any sign for meaningful patterns
-        if (input.Length < offset + 2)
-            return false;
-
-        // Full year format YYYY- (need at least 5 chars after sign)
-        if (input.Length >= offset + 5 && char.IsDigit(input[offset + 1]) && char.IsDigit(input[offset + 2]) && char.IsDigit(input[offset + 3]) && input[offset + 4] == '-')
-        {
-            return true;
-        }
-
-        // Extended year format with sign: +YYYYYY- or -YYYYYY- (at least 7 chars after sign: 6 digits + hyphen)
-        if (offset > 0 && input.Length >= offset + 7)
-        {
-            // Check for 6 digits followed by hyphen
-            if (char.IsDigit(input[offset + 1]) && char.IsDigit(input[offset + 2]) &&
-                char.IsDigit(input[offset + 3]) && char.IsDigit(input[offset + 4]) &&
-                char.IsDigit(input[offset + 5]) && input[offset + 6] == '-')
-            {
-                // Reject year -000000 (minus zero) - it's invalid per spec
-                if (input[0] == '-' && input[offset] == '0' && input[offset + 1] == '0' &&
-                    input[offset + 2] == '0' && input[offset + 3] == '0' &&
-                    input[offset + 4] == '0' && input[offset + 5] == '0')
-                {
-                    return false;
-                }
-
-                return true;
-            }
-        }
-
-        // Extended year without hyphen separator: +YYYYYYMM or +YYYYMMDD (at least 6 digits after sign)
-        if (offset > 0 && input.Length >= offset + 6)
-        {
-            var allDigits = true;
-            for (int i = offset; i < System.Math.Min(input.Length, offset + 8); i++)
-            {
-                if (!char.IsDigit(input[i]))
-                {
-                    allDigits = false;
-                    break;
-                }
-            }
-
-            if (allDigits)
-            {
-                return true;
-            }
-        }
-
-        // Month-Day format MM-DD (need at least 5 chars, no sign prefix)
-        if (offset == 0 && input.Length >= 5 && char.IsDigit(input[1]) && input[2] == '-')
-        {
-            return true;
-        }
-
-        // Time format HH:MM (colon separator, no sign prefix)
-        if (offset == 0 && input.Length >= 4 && char.IsDigit(input[1]) && (input[2] == ':' || input.Length >= 5 && char.IsDigit(input[2]) && input[3] == ':'))
-        {
-            return true;
-        }
-
-        // Compact time format HHMMSS or HH (at least 2 digits, no sign prefix)
-        if (offset == 0 && input.Length >= 2 && char.IsDigit(input[1]))
-        {
-            // Check if it looks like a time-only string (all digits initially, possibly with colons/fractions later)
-            // Accept patterns like "152330", "152330.1", "15", etc.
-            var hasOnlyDigitsOrTimeSeparators = true;
-            for (int i = 0; i < System.Math.Min(input.Length, 6); i++)
-            {
-                if (!char.IsDigit(input[i]))
-                {
-                    hasOnlyDigitsOrTimeSeparators = false;
-                    break;
-                }
-            }
-
-            if (hasOnlyDigitsOrTimeSeparators)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /// <summary>
-    /// Extracts the calendar annotation from an ISO date/datetime string.
-    /// Returns the calendar ID if found and valid, empty string if found but invalid, null if not found.
-    /// </summary>
-    internal static string? ExtractCalendarFromIsoString(string input)
-    {
-        // Look for [u-ca=...] annotation
-        var bracketStart = input.IndexOf('[');
-        while (bracketStart >= 0)
-        {
-            var bracketEnd = input.IndexOf(']', bracketStart);
-            if (bracketEnd <= bracketStart)
-                break;
-
-            var annotation = input.Substring(bracketStart + 1, bracketEnd - bracketStart - 1);
-
-            // Check for calendar annotation (with or without !)
-            var ucaIndex = annotation.IndexOf("u-ca=", StringComparison.Ordinal);
-
-            if (ucaIndex >= 0)
-            {
-                var calendarStart = ucaIndex + 5;
-                var calendarValue = annotation.Substring(calendarStart);
-                var lower = ToAsciiLowerCase(calendarValue);
-
-                // Return the extracted calendar value for canonicalization
-                return lower;
-            }
-
-            bracketStart = input.IndexOf('[', bracketEnd);
-        }
-
-        return null; // No calendar annotation found
-    }
-
-    /// <summary>
-    /// Extracts and canonicalizes the calendar from a string, defaulting to "iso8601".
-    /// </summary>
-    internal static string ExtractCalendarIdentifierFromString(string input)
-    {
-        var extracted = ExtractCalendarFromIsoString(input);
-        if (extracted is not null)
-        {
-            var canonical = CanonicalizeCalendar(extracted);
-            if (canonical is not null)
-            {
-                return canonical;
-            }
-        }
-
-        return "iso8601";
-    }
-
-    /// <summary>
-    /// Converts a string to ASCII lower case (not Turkish İ).
-    /// </summary>
-    private static string ToAsciiLowerCase(string input)
-    {
-        var result = new char[input.Length];
-        for (var i = 0; i < input.Length; i++)
-        {
-            var c = input[i];
-            // Only convert ASCII uppercase A-Z to lowercase a-z
-            if (char.IsAsciiLetterUpper(c))
-                result[i] = (char) (c + 32);
-            else
-                result[i] = c;
-        }
-
-        return new string(result);
-    }
-
-    /// <summary>
-    /// Checks if a year string represents negative zero (-000000).
-    /// </summary>
-    public static bool IsNegativeZeroYear(string yearString)
-    {
-        if (string.IsNullOrEmpty(yearString))
-            return false;
-
-        // Check for -000000 pattern
-        if (yearString.Length >= 2 && yearString[0] == '-')
-        {
-            for (var i = 1; i < yearString.Length; i++)
-            {
-                if (yearString[i] != '0')
-                    return false;
-            }
-
-            return true; // All zeros after minus sign
-        }
-
-        return false;
     }
 
     /// <summary>
@@ -3487,26 +3035,6 @@ internal static class TemporalHelpers
         }
     }
 
-    /// <summary>
-    /// Parses a fractional digit group (1-9 digits) into a single nanosecond value without string allocation.
-    /// </summary>
-    private static long ParseFractionToNanoseconds(string digits)
-    {
-        long result = 0;
-        var len = digits.Length;
-        for (var i = 0; i < 9; i++)
-        {
-            var digitVal = i < len ? (digits[i] - '0') : 0;
-            result = result * 10 + digitVal;
-        }
-
-        return result;
-    }
-
-    // Not routed through a BigInteger.GetBitLength polyfill (the API is .NET 5+). The real one is
-    // defined over the shortest two's complement representation, so it differs from this magnitude
-    // count for negative values; every caller here passes an absolute value, but a backfill carrying
-    // that discrepancy under the BCL's name is the kind of near-miss that goes unnoticed. Kept local.
     private static int GetBigIntegerBitLength(BigInteger abs)
     {
 #if NET8_0_OR_GREATER
@@ -4148,18 +3676,10 @@ internal static class TemporalHelpers
             return canonical;
         }
 
-        // Try parsing as ISO date string to extract calendar annotation
-        if (LooksLikeIsoDateString(calendar))
+        // Then as an ISO string, whose calendar is iso8601 unless an annotation names one
+        if (ParseIsoString(calendar, out var parts) is null)
         {
-            var extractedCalendar = ExtractCalendarFromIsoString(calendar);
-            if (extractedCalendar == string.Empty)
-            {
-                Throw.RangeError(realm, $"Invalid calendar: {calendar}");
-            }
-
-            // If annotation found, canonicalize it; if no annotation, default to iso8601
-            var calendarId = extractedCalendar ?? "iso8601";
-            canonical = CanonicalizeCalendar(calendarId);
+            canonical = CanonicalizeAnnotatedCalendar(parts.Calendar);
             if (canonical is not null)
             {
                 return canonical;
@@ -4475,50 +3995,20 @@ internal static class TemporalHelpers
         {
             var str = relativeToValue.ToString();
 
-            // Per spec: Check if string has a timezone annotation (like [UTC] or [-07:00])
-            // Only strings with timezone annotations should be parsed as ZonedDateTime
-            // Strings with Z or offsets but no timezone annotation are PlainDate/PlainDateTime
-            bool hasTimezoneAnnotation = false;
-            if (str.Contains('['))
+            var error = StripAnnotations(str, out _, out var timeZone, out _);
+            if (error is not null)
             {
-                // Check for timezone annotation (bracket without "=" or with non-calendar key)
-                var bracketStart = str.IndexOf('[');
-                while ((uint) bracketStart < (uint) str.Length)
-                {
-                    var bracketEnd = str.IndexOf(']', bracketStart);
-                    if (bracketEnd < 0) break;
-
-                    var annotation = str.Substring(bracketStart + 1, bracketEnd - bracketStart - 1);
-                    // Strip critical flag if present
-                    if (annotation.Length > 0 && annotation[0] == '!')
-                    {
-                        annotation = annotation.Substring(1);
-                    }
-
-                    // Timezone annotation is one without '=' or with key other than 'u-ca'
-                    if (!annotation.Contains('=') || !annotation.StartsWith("u-ca=", StringComparison.Ordinal))
-                    {
-                        if (!annotation.Contains('='))
-                        {
-                            // No '=' means it's a timezone identifier like [UTC] or [-07:00]
-                            hasTimezoneAnnotation = true;
-                            break;
-                        }
-                    }
-
-                    bracketStart = str.IndexOf('[', bracketEnd + 1);
-                }
+                Throw.RangeError(realm, error);
             }
 
-            if (hasTimezoneAnnotation)
+            // Only a time zone annotation makes it a ZonedDateTime, not a Z or an offset
+            if (timeZone is not null)
             {
-                // Has timezone annotation - parse as ZonedDateTime
                 var zdt = zonedDateTimeConstructor.ToTemporalZonedDateTime(relativeToValue, JsValue.Undefined);
                 return new RelativeToResult(null, zdt);
             }
             else
             {
-                // No timezone annotation - parse as PlainDate/PlainDateTime
                 var plainDateCtor = realm.Intrinsics.TemporalPlainDate;
                 var pd = plainDateCtor.ToTemporalDate(relativeToValue, "constrain");
                 return new RelativeToResult(pd, null);

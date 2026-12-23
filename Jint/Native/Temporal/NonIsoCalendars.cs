@@ -2299,63 +2299,30 @@ internal static class NonIsoCalendars
     }
 
     /// <summary>
-    /// Finds a calendar reference year for a fixed-epoch calendar such that
-    /// (calendarYear, monthCode, day) maps to an ISO date in isoReferenceYear.
+    /// The year of a fixed-epoch calendar in which the month and day last fell on or before the end of
+    /// <paramref name="isoReferenceYear"/>. A day no year has is taken as the last day of the month.
+    /// https://tc39.es/proposal-temporal/#sec-temporal-nonisomonthdaytoisoreferencedate
     /// </summary>
     private static int FindFixedEpochReferenceYear(string calendar, int isoReferenceYear, string monthCode, int day)
     {
-        var epochDays = GetCalendarEpochDays(calendar);
-        var monthNum = MonthCodeToMonthNumber(monthCode);
+        var month = MonthCodeToMonthNumber(monthCode);
+        var lastDays = TemporalHelpers.IsoDateToDays(isoReferenceYear, 12, 31);
+        EpochDaysToFixedEpoch(GetCalendarEpochDays(calendar), lastDays, out var year, out var lastMonth, out var lastDay);
 
-        // For M13 and days that require a leap year, search for a leap calendar year
-        // that maps to an ISO year near the reference year.
-        // Strategy: try ISO reference years starting from the target and going back,
-        // preferring years where the month has the maximum number of days.
-        var bestYear = 0;
-        var bestMaxDay = 0;
-        var bestIsoYear = 0;
+        // The thirteenth month has a sixth day in leap years alone, which is what the loop below looks for
+        day = System.Math.Min(day, month == 13 ? 6 : 30);
 
-        for (var isoOffset = 0; isoOffset <= 4; isoOffset++)
+        if (month > lastMonth || (month == lastMonth && day > lastDay))
         {
-            var targetIsoYear = isoReferenceYear - isoOffset;
-            var midYearDays = TemporalHelpers.IsoDateToDays(targetIsoYear, 7, 1);
-            EpochDaysToFixedEpoch(epochDays, midYearDays, out var approxYear, out _, out _);
-
-            for (var y = approxYear - 2; y <= approxYear + 2; y++)
-            {
-                var maxDay = FixedEpochDaysInMonth(y, monthNum);
-                var clampedDay = System.Math.Min(day, maxDay);
-                var isoDate = FixedEpochDateToIso(epochDays, 13, y, monthCode, 0, clampedDay, "constrain");
-                if (isoDate is null)
-                {
-                    continue;
-                }
-
-                // Prefer years where the month has more days (to maximize valid range)
-                if (maxDay > bestMaxDay || (maxDay == bestMaxDay && System.Math.Abs(isoDate.Value.Year - isoReferenceYear) < System.Math.Abs(bestIsoYear - isoReferenceYear)))
-                {
-                    bestYear = y;
-                    bestMaxDay = maxDay;
-                    bestIsoYear = isoDate.Value.Year;
-                }
-
-                // If we found a perfect match (day fits and ISO year matches), use it
-                if (day <= maxDay && isoDate.Value.Year == targetIsoYear)
-                {
-                    return y;
-                }
-            }
+            year--;
         }
 
-        if (bestYear != 0)
+        while (day > FixedEpochDaysInMonth(year, month))
         {
-            return bestYear;
+            year--;
         }
 
-        // Fallback: approximate
-        var fallbackDays = TemporalHelpers.IsoDateToDays(isoReferenceYear, 7, 1);
-        EpochDaysToFixedEpoch(epochDays, fallbackDays, out var fallbackYear, out _, out _);
-        return fallbackYear;
+        return year;
     }
 
     private static long GetCalendarEpochDays(string calendar)

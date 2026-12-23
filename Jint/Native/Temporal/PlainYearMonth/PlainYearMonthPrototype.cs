@@ -368,7 +368,7 @@ internal sealed partial class PlainYearMonthPrototype : Prototype
         // Step 8-9: Set day=1 (calendar day-1, not ISO day-1) and validate within range.
         // For non-ISO calendars, ym.IsoDate is the ISO anchor for calendar (year, month, day=1) at
         // construction but PYM may have been parsed from a string with a different anchor day.
-        var intermediateDate = TemporalHelpers.IsoDateForCalendarFirstOfMonth(ym.Calendar, ym.IsoDate);
+        var intermediateDate = TemporalHelpers.IsoDateForCalendarFirstOfMonth(ym.Calendar, ym.IsoDate, _engine);
         TemporalHelpers.CheckISODaysRange(_realm, intermediateDate);
 
         // Use calendar-aware date addition
@@ -481,8 +481,8 @@ internal sealed partial class PlainYearMonthPrototype : Prototype
         // Step 7-10: Convert both PlainYearMonth to PlainDate with calendar day-1.
         // For non-ISO calendars, ISO month/day differs from calendar month/day, so naively
         // setting ISO day to 1 would produce a date in the wrong calendar month.
-        var thisDate = TemporalHelpers.IsoDateForCalendarFirstOfMonth(ym1.Calendar, ym1.IsoDate);
-        var otherDate = TemporalHelpers.IsoDateForCalendarFirstOfMonth(ym2.Calendar, ym2.IsoDate);
+        var thisDate = TemporalHelpers.IsoDateForCalendarFirstOfMonth(ym1.Calendar, ym1.IsoDate, _engine);
+        var otherDate = TemporalHelpers.IsoDateForCalendarFirstOfMonth(ym2.Calendar, ym2.IsoDate, _engine);
 
         // Step 9: CalendarDateFromFields validates the dates are within ISO range
         TemporalHelpers.CheckISODaysRange(_realm, thisDate);
