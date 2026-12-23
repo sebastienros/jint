@@ -4031,7 +4031,7 @@ There is no CLDR abbreviation past a trillion, so the answer is the mantissa wri
 
 ```js
 const c = new Intl.NumberFormat('en-US', { notation: 'compact' });
-c.format(1e300);  // 5.0: "9223372036854775807T"   5.x: "1" followed by 288 zeros, then "T"
+c.format(1e300);  // 5.0: "9223372036854775807T"   5.x: "1" followed by 288 zeros in groups of three, then "T"
 ```
 
 **No notation read the significant-digit options.**
@@ -10076,8 +10076,8 @@ new Intl.DurationFormat("de", { style: "digital" })
 The values on the left are modern .NET's; .NET Framework's differed from them in other locales. The same symbols reach
 `Number.prototype.toLocaleString`, `BigInt.prototype.toLocaleString`, `Intl.RelativeTimeFormat`'s number and
 `Intl.DurationFormat`'s decimal separator, group separator and minus sign. A currency amount takes CLDR's monetary
-separators where a locale has its own (`fr-CH` writes francs with `.`, `de-AT` groups euros with `.`). The group sizes,
-the percent and currency patterns and the text of `NaN` and `Infinity` are still .NET's.
+separators where a locale has its own (`fr-CH` writes francs with `.`, `de-AT` groups euros with `.`). The currency
+patterns and the text of `NaN` and `Infinity` are still .NET's.
 
 `formatToParts` reports a sign's bidi controls the way ICU does, as `literal` parts around it: `ar-EG`'s `-1` was a
 `minusSign` of U+061C ARABIC LETTER MARK and `-`, and is now a `literal` U+061C followed by a `minusSign` of `-`. The
@@ -10225,6 +10225,28 @@ Date.parse("2020-13-01");             // 4.x / earlier 5.0: 1578873600000       
 [Date.parse](https://tc39.es/ecma262/#sec-date.parse) asks for `NaN` when a format element value is out of bounds.
 
 **What could break:** a script that passes year-day-month strings and relied on the swap for days above 12.
+
+### 4.292 `Intl.DurationFormat` groups its digits, `decodeURI` refuses overlong UTF-8, and `Math.LOG10E` is the nearest double
+
+Three corrections, each to what the specification asks for and other engines do:
+
+```js
+new Intl.DurationFormat("en", { style: "long" }).format({ days: 1234567 }); // 4.x / earlier 5.0: "1234567 days"        5.x: "1,234,567 days"
+decodeURIComponent("%E0%80%AF");                                            // 4.x / earlier 5.0: "/"                   5.x: throws URIError
+Math.LOG10E;                                                                // 4.x / earlier 5.0: 0.43429448190325176   5.x: 0.4342944819032518
+```
+
+- **`Intl.DurationFormat`** ([#4948](https://github.com/sebastienros/jint/issues/4948)) writes the number of a `long`,
+  `short` or `narrow` unit as `Intl.NumberFormat` does, and `formatToParts` reports each separator as a `group` part. The
+  date units of the `digital` style, which had separators, now follow the locale's minimum too (4.298). Hours, minutes
+  and seconds of a numeric style stay without separators.
+- **`decodeURI` and `decodeURIComponent`** ([#4946](https://github.com/sebastienros/jint/issues/4946)) accepted a three-
+  or four-byte encoding of a code point that has a shorter one. They now throw `URIError`, as they did for two bytes.
+- **`Math.LOG10E`** ([#4947](https://github.com/sebastienros/jint/issues/4947)) was one unit in the last place too small,
+  so `Math.log(1000) * Math.LOG10E` was below 3.
+
+**What could break:** recorded or parsed durations of 1,000 units and more, and input that reaches `decodeURI` or
+`decodeURIComponent` with overlong sequences.
 
 ### 4.293 `Intl` reads numeric strings exactly, and rounds them as the options say
 
@@ -10388,6 +10410,49 @@ new Intl.Locale("hi").getNumberingSystems();    // 4.x / earlier 5.0: ["latn"]  
 - **A sticky RegExp** with the `u` or `v` flag and a `lastIndex` inside a surrogate pair starts at the pair. It did not match.
 - **`Intl.Collator`** keeps `-u-kn-false` and `-u-kf-false` in `resolvedOptions().locale`. It dropped them.
 
+### 4.298 A four-digit number has no group separator in the locales where CLDR asks for more digits
+
+`Intl.NumberFormat` groups by the locale's own preference unless `useGrouping` says otherwise. Jint knew that preference
+for Polish only and grouped from four digits on everywhere else. It now reads CLDR's `minimumGroupingDigits`, as ICU
+does:
+
+```js
+new Intl.NumberFormat("es").format(1234);     // 4.x / earlier 5.0: "1.234"   5.x: "1234"
+new Intl.NumberFormat("es").format(12345);    // "12.345", unchanged
+new Intl.NumberFormat("es-MX").format(1234);  // "1,234", unchanged
+new Intl.NumberFormat("es", { useGrouping: "always" }).format(1234); // "1.234"
+```
+
+This changes Spanish outside the Americas, Italian, European Portuguese and the Portuguese of most regions that follow
+it, Albanian, Armenian, Belarusian, Bulgarian, Estonian, Ewe, Georgian, Hungarian, Interlingua, Interlingue, Latvian,
+Slovenian, and Russian in Ukraine. Ewe groups from six digits on, the others from five. `toLocaleString`,
+`Intl.RelativeTimeFormat` and `Intl.DurationFormat` write their numbers the same way.
+
+**What could break:** recorded, compared or parsed output with a four-digit number in one of these locales.
+`useGrouping: "always"` writes the separator.
+
+### 4.299 `Intl.DurationFormat` writes one text from `format` and `formatToParts`
+
+The two methods were written separately and disagreed wherever a unit has a numeric style. Both now return the
+partition the specification defines, whose numbers come from `Intl.NumberFormat` and whose separators from
+`Intl.ListFormat`:
+
+| Options | Duration | 4.x / earlier 5.0 | 5.x |
+| --- | --- | --- | --- |
+| `{ hours: "numeric" }` | 1 h 2 min 3 s | `1, 02, 03` from the parts | `1:02:03` |
+| `{ milliseconds: "numeric" }` | 5 s 6 ms | `5 sec, 6 milliseconds` | `5.006 sec` |
+| `{ seconds: "numeric" }` | 2 min 3 s | `2 min, 3 seconds` | `2 min, 3` |
+| `{ style: "digital", secondsDisplay: "auto" }` | 1 h | `1:00:00` | `1:00` |
+| `{ style: "long" }` | 1e20 ns | `9,223,372,036,854,775,807 nanoseconds` | `100,000,000,000,000,000,000 nanoseconds` |
+| `{ style: "long" }` in `de` | 1 year 2 months 3 days | `1 year, 2 month, 3 day` | `1 Jahr, 2 Monate und 3 Tage` |
+
+- `fractionalDigits` applies to a named unit too, and truncates in every style.
+- `formatToParts` of a duration that displays nothing is empty, as `format` was, instead of `0 sec`.
+- `resolvedOptions()` reports `"2-digit"` for minutes and seconds after a numeric unit.
+- The unit names and the separator of a digital duration are the locale's ([4.302](#4-302-a-unit-is-written-in-the-locale-s-language)).
+
+**What could break:** recorded or parsed durations with a numeric unit, or in a language other than English.
+
 ### 4.300 On Windows, `Temporal` no longer accepts `Asia/Mumbai`, which is not a time zone name
 
 India's zone is `Asia/Kolkata` in the tz database, and `Asia/Calcutta` is its Link; there is no `Asia/Mumbai`.
@@ -10402,6 +10467,90 @@ new Temporal.ZonedDateTime(0n, "Asia/Mumbai").timeZoneId;
 **What could break:** a script or stored data that names the zone `Asia/Mumbai`, on Windows. Use `Asia/Kolkata`, which
 has the same offset at every instant. A host that must keep reading the old name derives from `DefaultTimeZoneProvider`
 and translates it in the members it overrides.
+
+### 4.301 A number's groups are as wide as CLDR's pattern says
+
+How many digits `Intl.NumberFormat` puts between two separators came from .NET's `NumberGroupSizes`: one answer per
+culture, and three digits for a locale .NET has no data for. It now comes from the CLDR pattern the number is written
+with, as in ICU, the same on every runtime:
+
+```js
+new Intl.NumberFormat("kok").format(1234567);              // 4.x / earlier 5.0: "1,234,567"   5.x: "12,34,567"
+new Intl.NumberFormat("kok").format(12345);                // "12,345", unchanged
+new Intl.NumberFormat("mr-u-nu-latn", { style: "percent" })
+    .format(12345.67);                                     // 4.x / earlier 5.0: "12,34,567%"  5.x: "1,234,567%"
+new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", currencySign: "accounting" })
+    .format(-1234567);                                     // earlier 5.0: "(₹12,34,567.00)"   4.x / 5.x: "(₹1,234,567.00)"
+```
+
+- Konkani, Kuvi and Kangri group a plain number by twos after the first three digits, and Toki Pona by twos throughout.
+- A locale's decimal, percent, currency and accounting patterns need not agree. Percentages are now grouped by threes in
+  Bengali, Chakma, Malayalam, Marathi, Odia and Telugu, currency amounts in Malayalam, Marathi and Odia, and accounting
+  amounts in those three, Assamese, Bodo, Punjabi, Sanskrit, Tamil, Telugu and English in India.
+- The numbering system counts too: `hi-u-nu-arab` groups a percentage by threes and `hi` does not.
+
+`toLocaleString`, `Intl.RelativeTimeFormat` and `Intl.DurationFormat` write their numbers the same way.
+
+**What could break:** recorded, compared or parsed numbers of these locales, from six digits on (three in Toki Pona).
+
+### 4.302 A unit is written in the locale's language
+
+`Intl.NumberFormat` named a unit in English in every locale, `kilometer-per-hour` in four languages aside, and
+`Intl.DurationFormat` with it. Both now write CLDR 48's pattern for the locale, the unit and the plural category of the
+number, which `tools/cldr-dates` embeds as `UnitPatterns.bin` (134 KB):
+
+```js
+const long = { style: "unit", unitDisplay: "long" };
+new Intl.NumberFormat("es", { ...long, unit: "year" }).format(5);         // 4.x / earlier 5.0: "5 years"     5.x: "5 años"
+new Intl.NumberFormat("ru", { ...long, unit: "day" }).format(3);          // 4.x / earlier 5.0: "3 days"      5.x: "3 дня"
+new Intl.NumberFormat("ar", { ...long, unit: "year" }).format(1);         // 4.x / earlier 5.0: "1 year"      5.x: "سنة"
+new Intl.NumberFormat("en", { style: "unit", unit: "month" }).format(2);  // 4.x / earlier 5.0: "2 mo"        5.x: "2 mths"
+new Intl.NumberFormat("en", { ...long, unit: "second", minimumFractionDigits: 1 })
+    .format(1);                                                           // 4.x / earlier 5.0: "1.0 second"  5.x: "1.0 seconds"
+new Intl.DurationFormat("da", { style: "digital" })
+    .format({ hours: 1, minutes: 2, seconds: 3 });                        // 4.x / earlier 5.0: "1:02:03"     5.x: "1.02.03"
+```
+
+- English changed too. More than one `month`, `week` or `year` is `mths`, `wks` or `yrs` in short form. Fifteen units that
+  were written as their identifier have a name (`2 fluid ounces`, `2 ha`, `2 TB`). The narrow month, foot, inch and pound are
+  `2m`, `2′`, `2″` and `2#`.
+- A digital duration has the locale's separator: a full stop in Danish, Finnish and Indonesian.
+- The percent sign stands where CLDR's pattern puts it on every runtime, in `style: "percent"` and beside
+  `unit: "percent"`: `-%5` in Turkish, `5%` in Latin American Spanish.
+- `DefaultCldrProvider.GetUnitPatterns` answers from the same data: for every locale, and `null` for a unit ECMA-402 does
+  not sanction, which it used to name in English.
+- A provider's own patterns are used for every plural category they have, where only `One` and `Other` were read.
+  Where a provider answers `null`, CLDR's pattern is written instead of an English one.
+
+**What could break:** recorded, compared or parsed units and durations, in English as well, and a provider that relied on
+only `One` and `Other` being read.
+
+### 4.303 A currency, a percentage and a unit are written in compact, scientific and engineering notation too
+
+`Intl.NumberFormat` ignored `style` under every `notation` but `"standard"`: the symbol, the percent sign and the unit were
+missing, and a percentage was not multiplied by 100. The number of a notation now stands where the style's pattern has its
+number, as [PartitionNumberPattern](https://tc39.es/ecma402/#sec-partitionnumberpattern) defines it:
+
+| Options, in `en` | Value | 4.x / earlier 5.0 | 5.x |
+| --- | --- | --- | --- |
+| `{ notation: "compact", style: "currency", currency: "USD" }` | 1234 | `1.2K` | `$1.2K` |
+| `{ notation: "compact", style: "percent" }` | 1234 | `1.2K` | `123K%` |
+| `{ notation: "compact", style: "unit", unit: "meter" }` | 1234567 | `1.2M` | `1.2M m` |
+| `{ notation: "scientific", style: "currency", currency: "USD" }` | 1234 | `1.234E3` | `$1.234E3` |
+| `{ notation: "compact" }` | 1e16 | `10000T` | `10,000T` |
+| `{ notation: "compact", roundingMode: "ceil" }` | -1250 | `-1.3K` | `-1.2K` |
+
+- The digits before an abbreviation or an exponent are grouped like any other number. Compact notation has
+  `useGrouping: "min2"` by default, so 1e15 stays `1000T`.
+- A unit agrees with the whole number: `1K meters`, `1E1 seconds`.
+- As in ICU, an abbreviated amount beside a currency's symbol or code has the short form even under
+  `compactDisplay: "long"`, and a minus sign even under `currencySign: "accounting"`: `-$1.2K`, but `($12)`.
+- A negative number under a notation follows `roundingMode` by its sign.
+- A percentage is scaled in decimal, in standard notation as well: 0.07 with `maximumFractionDigits: 20` is `7%` and not
+  `7.000000000000001%`, and one above the largest double is written instead of failing with a .NET `FormatException`.
+
+**What could break:** recorded, compared or parsed numbers that combine a notation with a style, and code that adds the
+symbol, the sign or the unit to such a number itself.
 
 ## 5. New in v5
 

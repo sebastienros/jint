@@ -100,6 +100,10 @@ public sealed class CurrencyData
 /// Unit formatting patterns from CLDR.
 /// Supports all CLDR plural categories: zero, one, two, few, many, other.
 /// </summary>
+/// <remarks>
+/// A pattern without <c>{0}</c> stands for the number as well: Arabic's long year is <c>سنة</c> for one of it, and neither the
+/// digits nor the sign is written then.
+/// </remarks>
 public sealed class UnitPatterns
 {
     /// <summary>

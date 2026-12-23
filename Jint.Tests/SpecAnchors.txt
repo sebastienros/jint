@@ -15,7 +15,7 @@
 # resolving here until somebody re-runs that.
 #
 verified: 2026-12-23
-anchors: 1420
+anchors: 1430
 absent: 2
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
@@ -276,6 +276,7 @@ ecma262 sec-date.prototype.toutcstring
 ecma262 sec-date.utc
 ecma262 sec-datestring
 ecma262 sec-declarative-environment-records
+ecma262 sec-decode
 ecma262 sec-decodeuricomponent-encodeduricomponent
 ecma262 sec-definefield
 ecma262 sec-definemethodproperty
@@ -894,6 +895,7 @@ ecma262 sec-validateatomicaccess
 ecma262 sec-validateintegertypedarray
 ecma262 sec-value-properties-of-the-global-object-infinity
 ecma262 sec-value-properties-of-the-global-object-nan
+ecma262 sec-value-properties-of-the-math-object
 ecma262 sec-variable-statement-runtime-semantics-evaluation
 ecma262 sec-waiterlist-records
 ecma262 sec-weak-ref-constructor
@@ -981,6 +983,7 @@ ecma402 sec-collapsenumberrange
 ecma402 sec-collationsoflocale
 ecma402 sec-computeexponent
 ecma402 sec-computeexponentformagnitude
+ecma402 sec-computefractionaldigits
 ecma402 sec-createdatetimeformat
 ecma402 sec-createpartsfromlist
 ecma402 sec-createsegmentdataobject
@@ -992,6 +995,7 @@ ecma402 sec-datetimeformat-format-record
 ecma402 sec-datetimeformat-range-pattern-format-record
 ecma402 sec-datetimeformat-range-pattern-part-record
 ecma402 sec-datetimeformat-range-pattern-record
+ecma402 sec-durationsign
 ecma402 sec-formatdatetime
 ecma402 sec-formatdatetimepattern
 ecma402 sec-formatdatetimerange
@@ -1007,6 +1011,7 @@ ecma402 sec-formatnumericminutes
 ecma402 sec-formatnumericrange
 ecma402 sec-formatnumericrangetoparts
 ecma402 sec-formatnumericseconds
+ecma402 sec-formatnumericunits
 ecma402 sec-getbooleanorstringnumberformatoption
 ecma402 sec-getdurationunitoptions
 ecma402 sec-getlocaleregion
@@ -1058,9 +1063,12 @@ ecma402 sec-intl.segmenter.prototype.resolvedoptions
 ecma402 sec-intl.segmenter.prototype.segment
 ecma402 sec-intl.segmenter.supportedlocalesof
 ecma402 sec-intl.supportedvaluesof
+ecma402 sec-issanctionedsingleunitidentifier
 ecma402 sec-isstructurallyvalidlanguagetag
+ecma402 sec-listformatparts
 ecma402 sec-lookupmatcher
 ecma402 sec-makelocalerecord
+ecma402 sec-nextunitfractional
 ecma402 sec-numberingsystemsoflocale
 ecma402 sec-partitiondatetimerangepattern
 ecma402 sec-partitiondurationformatpattern
@@ -1070,6 +1078,7 @@ ecma402 sec-partitionnumberrangepattern
 ecma402 sec-partitionpattern
 ecma402 sec-properties-of-intl-datetimeformat-prototype-object
 ecma402 sec-properties-of-intl-displaynames-prototype-object
+ecma402 sec-properties-of-intl-durationformat-instances
 ecma402 sec-properties-of-intl-listformat-prototype-object
 ecma402 sec-properties-of-intl-locale-prototype-object
 ecma402 sec-properties-of-intl-numberformat-prototype-object
@@ -1105,6 +1114,7 @@ ecma402 sup-string.prototype.tolocalelowercase
 ecma402 sup-string.prototype.tolocaleuppercase
 ecma402 table-datetimeformat-components
 ecma402 table-numbering-system-digits
+ecma402 table-sanctioned-single-unit-identifiers
 proposal-array-grouping sec-map.groupby
 proposal-array-grouping sec-object.groupby
 proposal-arraybuffer-transfer sec-arraybuffer.prototype.transfer
