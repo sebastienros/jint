@@ -754,7 +754,7 @@ public partial class Engine
         /// <c>Engine.ResetConstraints</c> consequently runs exactly twice — on the way in and on the way out —
         /// with every listener in between. Take it away and the dispatch runs against whatever the previous
         /// entry left behind, with one exception: allocation would still be bounded, because
-        /// <c>Engine.BeginImplicitMemoryOperation</c> opens an operation on the first execution context a
+        /// <c>Engine.BeginImplicitOperation</c> opens an operation on the first execution context a
         /// listener pushes — but per listener rather than per dispatch. The listener-counting pins live in
         /// <c>Jint.Tests.PublicInterface/WebApiFetchHandlerTests.cs</c>; a single-listener test cannot see any
         /// of this, which is why they are written with two and three.

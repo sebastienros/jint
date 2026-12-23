@@ -43,10 +43,10 @@ namespace Jint.Browser.Workers;
 /// <b>A worker's turns are bounded the way a page's are.</b> <c>CreateDefaultOptions</c> replays the
 /// parent's constraint <i>factories</i>, so a worker has an <c>OperationDeadlineConstraint</c> and — where
 /// the page has one — a <c>MemoryLimitConstraint</c> of its own. Each task and its microtasks take these
-/// budgets, exactly as in <see cref="Runtime.PageLoop"/>. Without that a worker would be the one engine here
-/// with no wall-clock bound at all: an inherited <c>TimeoutInterval</c> never fires on an engine that is only
-/// ever pumped. The three web-API limits are not constraints and do not travel with the posture, so they are
-/// named again below.
+/// budgets, exactly as in <see cref="Runtime.PageLoop"/>, and start an inherited <c>LimitStatements</c> or
+/// <c>LimitExecutionTime</c> again, which is otherwise one allowance for everything that is pumped after the
+/// worker's script has started. The three web-API limits are not constraints and do not travel with the
+/// posture, so they are named again below.
 /// </para>
 /// </remarks>
 internal sealed class ThreadPerWorkerProvider : WorkerProvider, IClassicWorkerProvider

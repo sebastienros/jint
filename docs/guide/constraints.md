@@ -21,11 +21,27 @@ Constraints are cooperative. They run at interpreter check points and cannot pre
 operation that does not return. Keep an outer request or worker deadline and use operating-system CPU and memory
 limits for a hard boundary.
 
+A single regular expression match is such an operation: only `RegexTimeout` ends it. A loop of matches inside one
+built-in is not, and neither is a loop that calls a native function (`split`, `replace`, `array.map(re.test, re)`):
+time, cancellation and memory limits are checked between its steps, at most once per tick of the system's coarse
+clock (about 16 ms). `LimitStatements` and a custom constraint that is not `IsAmortizable` see such a loop once every
+10,000 steps, so that what they count does not depend on the machine.
+
 `LimitMemory` measures managed allocations while an engine operation is active, not retained heap, unmanaged
 memory, or process memory. It bounds what the script allocates while it runs, not what the host copies out of
 the result afterwards; see [Bound what the host copies out of a result](#bound-what-the-host-copies-out-of-a-result).
 `LimitExecutionTime`, statement count, and memory normally reset around each top-level `Execute`, `Evaluate`,
 `Invoke`, or `Call`.
+
+`LimitExecutionTime` measures how long the engine works, not how long it waits. Its clock stands still while an
+`await` waits for the host, while `Modules.Import` waits for a top-level `await`, and between two calls into the
+engine. A host method called by script counts in full, including a wait inside it.
+
+Script can also run without a call of its own: the continuation of an `await`, a timer, a callback, a getter the host
+reads. All such work after a call shares one more interval, and one more statement count, until the next call. A host
+that only pumps the engine gives each pump its own by calling `engine.Constraints.Reset()` right before
+`engine.Tasks.ProcessTasks()`. To bound a whole operation with its waits, use `OperationDeadlineConstraint` or a
+cancellation token.
 
 A long `a + b` defers its copy, so it is charged when it is built, for the characters it appends, and a `+`
 whose result alone would exceed the limit fails at once: no single string a script builds costs more than the

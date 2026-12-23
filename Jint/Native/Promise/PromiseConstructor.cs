@@ -388,6 +388,8 @@ internal sealed partial class PromiseConstructor : Constructor
 
         foreach (var key in allKeys)
         {
+            _engine.CheckConstraintsPeriodically();
+
             // existence + enumerability is the whole question; the descriptor was discarded either way
             if (promises.ProbeOwnPropertyChecked(key) != OwnPropertyProbe.Enumerable)
             {
@@ -597,16 +599,14 @@ internal sealed partial class PromiseConstructor : Constructor
 
             do
             {
-                JsValue value;
+                JsValue? value;
                 try
                 {
-                    if (!iterator.TryIteratorStep(out var nextItem))
+                    if (!iterator.TryIteratorStepValue(out value))
                     {
                         ResolveIfFinished();
                         break;
                     }
-
-                    value = nextItem.Get(CommonProperties.Value);
                 }
                 catch (JavaScriptException e)
                 {
@@ -699,16 +699,14 @@ internal sealed partial class PromiseConstructor : Constructor
 
             do
             {
-                JsValue value;
+                JsValue? value;
                 try
                 {
-                    if (!iterator.TryIteratorStep(out var nextItem))
+                    if (!iterator.TryIteratorStepValue(out value))
                     {
                         ResolveIfFinished();
                         break;
                     }
-
-                    value = nextItem.Get(CommonProperties.Value);
                 }
                 catch (JavaScriptException e)
                 {
@@ -824,17 +822,15 @@ internal sealed partial class PromiseConstructor : Constructor
 
             do
             {
-                JsValue value;
+                JsValue? value;
                 try
                 {
-                    if (!iterator.TryIteratorStep(out var nextItem))
+                    if (!iterator.TryIteratorStepValue(out value))
                     {
                         doneIterating = true;
                         RejectIfAllRejected();
                         break;
                     }
-
-                    value = nextItem.Get(CommonProperties.Value);
                 }
                 catch (JavaScriptException)
                 {
@@ -913,15 +909,13 @@ internal sealed partial class PromiseConstructor : Constructor
         {
             do
             {
-                JsValue nextValue;
+                JsValue? nextValue;
                 try
                 {
-                    if (!iterator.TryIteratorStep(out var nextItem))
+                    if (!iterator.TryIteratorStepValue(out nextValue))
                     {
                         break;
                     }
-
-                    nextValue = nextItem.Get(CommonProperties.Value);
                 }
                 catch (JavaScriptException e)
                 {

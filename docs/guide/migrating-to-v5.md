@@ -77,7 +77,7 @@ This table is filled by the pull request that removes the member. A member that 
 | `ICldrProvider.SelectPluralCategory` (and `DefaultCldrProvider`'s override) | nothing. It took a `double`, which cannot carry the CLDR plural operands — `1` and `1.00` are different categories in most languages and the same `double` — so it could not implement plural selection correctly even if the engine had asked. `Intl.PluralRules`, `Intl.NumberFormat`, `Intl.RelativeTimeFormat` and `Intl.DurationFormat` all use the engine's own operand-aware rules | [#3336](https://github.com/sebastienros/jint/issues/3336) |
 | `ICldrProvider.GetLikelySubtags` (and `DefaultCldrProvider`'s override) | nothing. It expressed only the *maximize* half of the Unicode Add/Remove Likely Subtags algorithm, and `Intl.Locale.prototype.minimize` needs both halves plus subtag-level lookups the signature has no room for. The table is a Unicode constant, not a locale opinion | [#3336](https://github.com/sebastienros/jint/issues/3336) |
 | `WeekInfo.MinimalDays` | nothing. ECMA-402 removed `minimalDays` from `getWeekInfo()`'s result, and test262 asserts the keys are exactly `firstDay` and `weekend`, so no caller could ever have reached it | [#3336](https://github.com/sebastienros/jint/issues/3336) |
-| `ICldrProvider.GetCompactPatterns` and the `CompactPatterns` type (with `DefaultCldrProvider`'s override) | nothing. `CompactPatterns` is a magnitude-to-pattern map with no plural dimension and no digit count, so it cannot express what compact notation actually needs: CLDR keys these patterns by plural category as well as by power of ten (`ru` long is `0 тысяча` / `0 тысячи` / `0 тысяч`), and the zero count in a CLDR pattern (`00 Tsd.`) is the rounding. Compact abbreviations come from the CLDR patterns embedded in the engine ([4.305](#4-305-compact-and-scientific-notation-are-the-locale-s-in-every-language)) | [#3354](https://github.com/sebastienros/jint/issues/3354) |
+| `ICldrProvider.GetCompactPatterns` and the `CompactPatterns` type (with `DefaultCldrProvider`'s override) | nothing. `CompactPatterns` is a magnitude-to-pattern map with no plural dimension and no digit count, so it cannot express what compact notation actually needs: CLDR keys these patterns by plural category as well as by power of ten (`ru` long is `0 тысяча` / `0 тысячи` / `0 тысяч`), and the zero count in a CLDR pattern (`00 Tsd.`) is the rounding. Compact abbreviations come from the CLDR patterns embedded in the engine ([4.309](#4-309-compact-and-scientific-notation-are-the-locale-s-in-every-language)) | [#3354](https://github.com/sebastienros/jint/issues/3354) |
 | `ICldrProvider.GetDateTimePatterns` and the `DateTimePatterns` type (with `DefaultCldrProvider`'s override) | nothing. It never had an implementation — the only one in the tree returned `null` unconditionally — so the syntax of its three pattern strings was never fixed, and .NET custom format strings and LDML skeletons disagree on the letters that matter (`yyyy` vs `y`, `tt` vs `a`, `ddd` vs `E`). Wiring it would have meant inventing that contract, and for the `dateStyle`/`timeStyle` pair alone: ECMA-402 resolves both out of the same `availableFormats` skeleton data the component options use, which three strings cannot carry | [#3354](https://github.com/sebastienros/jint/issues/3354) |
 | `JsonSerializer.SerializeWithLimits(JsValue, ResultLimits)` | `new JsonSerializer(engine, limits).Serialize(value)` — the limits are the serializer's, the way `JsonParser`'s depth already was. See [2.6](#2-6-a-json-serializer-s-limits-are-its-own-not-an-argument-to-every-call) | [#3459](https://github.com/sebastienros/jint/pull/3459) |
 | `JsonSerializer.Serialize(JsValue, JsValue, JsValue, ResultLimits)` | `new JsonSerializer(engine, limits).Serialize(value, replacer, space)` — see [2.6](#2-6-a-json-serializer-s-limits-are-its-own-not-an-argument-to-every-call) | [#3459](https://github.com/sebastienros/jint/pull/3459) |
@@ -1726,7 +1726,7 @@ sealed class MyCurrencies : DefaultCldrProvider
 ```
 
 An engine that configures no provider, or one that derives from `DefaultCldrProvider`, has CLDR's symbols and names for
-every locale ([4.306](#4-306-a-currency-amount-is-written-with-the-locale-s-pattern-symbol-and-name)).
+every locale ([4.310](#4-310-a-currency-amount-is-written-with-the-locale-s-pattern-symbol-and-name)).
 
 **What could break:** a host implementing `ICldrProvider` from scratch rather than deriving from
 `DefaultCldrProvider`. Its `GetCurrencyData` and `GetWeekInfo` were dead code and are now read, so whatever
@@ -6497,11 +6497,11 @@ record of the migration, including what it found in both engines, is
   ECMAScript pattern instead, set `options.Interop.RegexConversion = RegexConversionMode.EcmaScript`
   ([5.42](#5-42-a-host-regex-can-be-read-as-ecmascript)).
 - **A pattern that backtracked catastrophically on .NET may not on this engine**, and the reverse. A test that
-  relied on `^(a+)+$` to provoke a `RegexMatchTimeoutException` now finishes at once. `^(?:a|a)*b` against a long run
-  of `a` followed by `!b` is exponential for any backtracking matcher. The timeout still applies to every match,
+  relied on `^(a+)+$` to provoke a `RegexMatchTimeoutException` now finishes at once. `^(?:(?=a)a|a)*b` against a
+  long run of `a` followed by `!b` is still exponential. The timeout still applies to every match,
   through the same `Constraints.RegexTimeout` and parsing-options `RegexTimeout`; a `split` on a pattern without
-  groups, a global `match` and a global `replace` with a plain replacement string take their matches 32 at a time,
-  and each batch shares one deadline. Compiling a pattern runs under the same
+  groups, a global `match` and a global `replace` with a plain replacement string take their matches up to 32 at a
+  time, fewer when they are slow, and each batch shares one deadline. Compiling a pattern runs under the same
   budget (converted to compile work) and throws `RegexMatchTimeoutException` when it runs out.
 - **Exhausting the backtracking storage throws a `RangeError`, as V8 does.** A match whose backtracking needs more
   than 64 MiB of storage stops with `RangeError: Maximum regular expression backtracking depth exceeded`, a
@@ -10553,7 +10553,111 @@ number, as [PartitionNumberPattern](https://tc39.es/ecma402/#sec-partitionnumber
 **What could break:** recorded, compared or parsed numbers that combine a notation with a style, and code that adds the
 symbol, the sign or the unit to such a number itself.
 
-### 4.305 Compact and scientific notation are the locale's in every language
+### 4.305 A time, cancellation or memory limit stops a loop of slow matches or native callbacks ([#4894](https://github.com/sebastienros/jint/issues/4894))
+
+A built-in that runs a regular expression many times (`split`, `match`, `replace`), or calls a native function for each
+element, checked the constraints once every 10,000 steps. `map` over a plain array, `replace` with a host-supplied
+`Regex` and most iterator helpers did not check at all:
+
+```js
+// options.LimitExecutionTime(TimeSpan.FromMilliseconds(500))
+const re = /^(?:(?=a)a|a)*b/;
+new Array(5000).fill('a'.repeat(12) + '!b').map(re.test, re);
+// 4.x / earlier 5.0: completes, seconds later      5.x: TimeoutException after about 500 ms
+```
+
+`LimitExecutionTime`, `ObserveCancellation`, `OperationDeadlineConstraint`, the token of an `*Async` call, `LimitMemory`
+and any custom constraint that is `IsAmortizable` are now checked after each match and each native callback, at most once
+per tick of the system's coarse clock. Outside an entry, as in a getter the host reads or after an `await` in
+`EvaluateAsync`, custom constraints are left out of that check. `LimitStatements` does not feel it, but `map` over a plain
+array now charges one statement for every 10,000 elements, as `filter` already did.
+
+**What could break:** a script that ran past its limit inside one of these calls and still completed now fails with the
+limit's exception. Raise the limit if the script is meant to take that long.
+
+### 4.306 `LimitStatements` bounds every built-in that walks an iterator or a set
+
+A loop inside a built-in charges `LimitStatements` one statement for every 10,000 steps, so that a script cannot go on for
+ever in a call that runs no statement. Many loops over an iterator or a `Set` did not:
+
+```js
+// options.LimitStatements(3), and source an array of 100,000 elements
+source.forEach(Boolean);                               // StatementsCountOverflowException, before and now
+source.values().forEach(Boolean);                      // 4.x / earlier 5.0: completes      5.x: StatementsCountOverflowException
+new Set(source).union(new Set());                      // the same
+```
+
+These now charge it, for each step they take:
+
+- the iterator helpers `forEach`, `some`, `every`, `find`, `reduce`, `map`, `filter`, `take`, `drop`, `flatMap`, `chunks`
+  and `windows`, and `Iterator.concat`, `Iterator.zip` and `Iterator.zipKeyed`
+- the `Set` methods `union`, `intersection`, `difference`, `symmetricDifference`, `isSubsetOf`, `isSupersetOf` and
+  `isDisjointFrom`
+- `Promise.all`, `allSettled`, `any` and `race`, `Math.sumPrecise`, `Intl.ListFormat`, and a typed array or an
+  `AggregateError` built from an iterator
+
+A chain of helpers charges once per helper, as a chain of array methods does. The steps of all these loops are counted
+together for as long as an entry runs, so a thousand loops of a hundred steps charge what one loop of 100,000 does. The
+same check applies a custom constraint that is not `IsAmortizable`. A limit reached in such a loop closes the iterator it
+was reading.
+
+**What could break:** only a script that takes 10,000 steps or more through these built-ins under a tight
+`LimitStatements`. Raise the limit by one statement for every 10,000 steps.
+
+### 4.307 `UnwrapIfPromise` and the pump wait for a callback that has the engine
+
+A JavaScript callback the host was handed may run on another thread as soon as `Evaluate` has returned. If it was still
+running when the host came to unwrap the promise or to pump, the host was refused, so the outcome depended on timing:
+
+```c#
+var promise = engine.Evaluate("new Promise(resolve => startWork(resolve))");   // resolve is called on another thread
+var value = promise.UnwrapIfPromise();
+// earlier 5.0: the value, or InvalidOperationException "This Engine is already in use by another thread…"
+// 5.x:         the value
+```
+
+`UnwrapIfPromise`, `Tasks.WaitForScheduledWork` and their `Async` forms now wait for that callback, within their own
+timeout and cancellation. A callback that arrives while one of them is starting or ending waits as well, where it could
+be refused. `Tasks.ProcessTasks` waits for it too, for at most `Options.Constraints.PromiseTimeout`.
+
+Two related waits used to run into their timeout and now complete: `UnwrapIfPromiseAsync` refused every callback handed
+out by the `Evaluate` that made its promise, and `EvaluateAsync` did not notice that a callback had settled the promise it
+was awaiting. Every other entry still fails at once while a callback has the engine; see
+[Thread safety](thread-safety.md#waiting-while-a-callback-runs).
+
+**What could break:** a callback that blocks on the thread that waits for it. That thread used to fail at once and now
+ends on its timeout, or only when its token is cancelled if it named no timeout.
+
+### 4.308 `LimitExecutionTime` no longer counts the time the engine waits
+
+The time limit was started again when an entry ended, and went on running while the engine did nothing. Script that ran
+later without an entry of its own then failed, however little it did:
+
+```csharp
+// options.LimitExecutionTime(TimeSpan.FromMilliseconds(200)), and fetchRow() takes 600 ms in the host
+await engine.EvaluateAsync("(async () => { const row = await fetchRow(); for (const cell of row) use(cell); })()");
+// 4.x / earlier 5.0: TimeoutException after the await      5.x: completes
+```
+
+The clock now runs only while the engine works. That covers the continuation of an `await` in every `*Async` entry and
+in `UnwrapIfPromise`, a top-level `await` in `Modules.Import`, and timers, callbacks and getters that run after the
+engine was left alone. All the work after an entry shares one interval, as it shares one `LimitStatements` allowance,
+until the next entry. In `Jint.Browser` each task of a page or a worker has an interval and an allowance of its own.
+A page's task that is stopped at one of them is always recorded in `Page.Errors`; if `WaitForIdleAsync` was running it,
+`LimitStatements` used to end that wait with an exception.
+
+Script that runs longer than its interval is still stopped, and the checks between the steps of a built-in
+([4.305](#4-305-a-time-cancellation-or-memory-limit-stops-a-loop-of-slow-matches-or-native-callbacks-4894)) follow the
+same rule.
+
+**What could break:**
+
+- A host that relied on the limit to end an operation that mostly waits. Use `OperationDeadlineConstraint`, or pass a
+  cancellation token.
+- A host that calls `engine.Constraints.Check()` between two entries. It no longer fails because time has passed since
+  the last one. `engine.Constraints.Reset()` still starts the clock at once.
+
+### 4.309 Compact and scientific notation are the locale's in every language
 
 `notation: "compact"` knew the abbreviations of twelve languages, one form of each, and wrote English ones in all others.
 It now writes the CLDR 48 pattern for the locale, the magnitude and the plural category of the number, which
@@ -10580,7 +10684,7 @@ new Intl.NumberFormat("sv", { notation: "scientific" })
 **What could break:** recorded, compared or parsed numbers in these notations in any locale but `en` and `en-US`, and code
 that takes the number out of `formatToParts` by its position.
 
-### 4.306 A currency amount is written with the locale's pattern, symbol and name
+### 4.310 A currency amount is written with the locale's pattern, symbol and name
 
 `Intl.NumberFormat` took a currency amount's pattern from .NET, and its symbol and name from an English table of about
 thirty currencies. The name and the code stood where .NET puts a symbol. All of it is now CLDR 48's for the locale:
