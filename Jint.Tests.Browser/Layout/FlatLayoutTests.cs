@@ -693,6 +693,83 @@ public class FlatLayoutTests
     }
 
     /// <summary>
+    /// https://html.spec.whatwg.org/multipage/rendering.html#form-controls and #tables-2 — a button, a select, a
+    /// button-like input and a table are <c>border-box</c> unless the author says otherwise, so an authored width is
+    /// the whole box's; a text input and a textarea are too in quirks mode only. The values are Edge's.
+    /// </summary>
+    [TestCase("<button></button>", "border-box,100", "border-box,100")]
+    [TestCase("<select></select>", "border-box,100", "border-box,100")]
+    [TestCase("<input type=submit>", "border-box,100", "border-box,100")]
+    [TestCase("<input type=SUBMIT>", "border-box,100", "border-box,100")]
+    [TestCase("<input type=reset>", "border-box,100", "border-box,100")]
+    [TestCase("<input type=button>", "border-box,100", "border-box,100")]
+    [TestCase("<input type=checkbox>", "border-box,100", "border-box,100")]
+    [TestCase("<input type=radio>", "border-box,100", "border-box,100")]
+    [TestCase("<input type=color>", "border-box,100", "border-box,100")]
+    [TestCase("<input type=search>", "border-box,100", "border-box,100")]
+    [TestCase("<table></table>", "border-box,100", "border-box,100")]
+    [TestCase("<input>", "content-box,124", "border-box,100")]
+    [TestCase("<input type=text>", "content-box,124", "border-box,100")]
+    [TestCase("<input type=range>", "content-box,124", "border-box,100")]
+    [TestCase("<input type=file>", "content-box,124", "border-box,100")]
+    [TestCase("<textarea></textarea>", "content-box,124", "border-box,100")]
+    [TestCase("<input type=image>", "content-box,124", "content-box,124")]
+    [TestCase("<div></div>", "content-box,124", "content-box,124")]
+    [TestCase("<button style='box-sizing: content-box'></button>", "content-box,124", "content-box,124")]
+    [TestCase("<button style='box-sizing: initial'></button>", "content-box,124", "content-box,124")]
+    [TestCase("<button style='box-sizing: revert'></button>", "border-box,100", "border-box,100")]
+    public async Task ControlsAndTablesAreSizedByTheirBorderBoxByDefault(string control, string expected, string expectedInQuirksMode)
+    {
+        await using var browser = new global::Jint.Browser.Browser();
+        var page = await browser.NewPageAsync();
+
+        async Task<string?> SizingAndWidth(string doctype)
+        {
+            await page.SetContentAsync(
+                $$"""
+                {{doctype}}<style>#row > * { flex: none; width: 100px; padding: 0 10px; border: 2px solid }</style>
+                <div id="row" style="display: flex; width: 400px">{{control}}</div>
+                """);
+            return await page.EvaluateAsync<string>(
+                "(e => getComputedStyle(e).boxSizing + ',' + e.getBoundingClientRect().width)(document.getElementById('row').firstElementChild)");
+        }
+
+        (await SizingAndWidth("<!doctype html>")).Should().Be(expected);
+        (await SizingAndWidth("")).Should().Be(expectedInQuirksMode);
+    }
+
+    /// <summary>
+    /// A button's padding and border are inside its authored width wherever that width is used: in flow, where its
+    /// content gets what they leave, and in a wrapping toolbar, whose buttons keep the line they share in a browser.
+    /// </summary>
+    [Test]
+    public async Task AButtonsPaddingIsInsideItsAuthoredWidth()
+    {
+        await using var browser = new global::Jint.Browser.Browser();
+        var page = await browser.NewPageAsync();
+
+        await page.SetContentAsync(
+            """
+            <!doctype html>
+            <button id="own" style="display: block; width: 100px; padding: 0 10px; border: 2px solid"><span id="label" style="display: block">x</span></button>
+            <button id="capped" style="display: block; max-width: 100px; padding: 0 10px; border: 2px solid">a label too long for one line of its button</button>
+            <div style="display: flex; flex-wrap: wrap; width: 220px">
+              <button id="cut" style="width: 110px; padding: 0 10px">Cut</button><button id="copy" style="width: 110px; padding: 0 10px">Copy</button>
+            </div>
+            """);
+
+        async Task<string?> XAndWidth(string id)
+            => await page.EvaluateAsync<string>($"(r => r.x + ',' + r.width)(document.getElementById('{id}').getBoundingClientRect())");
+
+        (await XAndWidth("own")).Should().Be("0,100");
+        (await XAndWidth("label")).Should().Be("12,76");
+        (await XAndWidth("capped")).Should().Be("0,100");
+        (await XAndWidth("cut")).Should().Be("0,110");
+        (await XAndWidth("copy")).Should().Be("110,110");
+        (await page.EvaluateAsync<bool>("document.getElementById('cut').offsetTop === document.getElementById('copy').offsetTop")).Should().BeTrue();
+    }
+
+    /// <summary>
     /// https://drafts.csswg.org/css-grid-2/#layout-algorithm — a grid item is as wide as the column tracks it
     /// spans and the gaps between them, whether the track count and the span come from a var() or not.
     /// </summary>
