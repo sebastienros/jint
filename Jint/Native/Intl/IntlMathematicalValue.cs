@@ -13,7 +13,7 @@ namespace Jint.Native.Intl;
 /// </summary>
 /// <remarks>
 /// <c>Intl.NumberFormat</c> and <c>Intl.PluralRules</c> read every number they are given with <see cref="From"/>.
-/// <see cref="Number"/> is what a formatter with no exact lane for a value falls back to.
+/// A Number that is not scaled is formatted as the <see cref="double"/> it is; every other value from its digits.
 /// </remarks>
 [StructLayout(LayoutKind.Auto)]
 internal readonly record struct IntlMathematicalValue
@@ -76,6 +76,9 @@ internal readonly record struct IntlMathematicalValue
     internal BigInteger Mantissa { get; }
 
     internal int FractionDigits { get; }
+
+    /// <summary>The power of ten of the first digit of an exact value other than zero.</summary>
+    internal int Magnitude => BigInteger.Abs(Mantissa).ToString("R", CultureInfo.InvariantCulture).Length - 1 - FractionDigits;
 
     internal bool IsNaN => double.IsNaN(Number);
 
