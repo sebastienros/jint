@@ -1320,13 +1320,13 @@ internal static class NonIsoCalendars
     /// month it is constrained to, whatever the overflow option says.
     /// </summary>
     /// <remarks>
-    /// True as well when the calendar cannot place the month code, or places it outside the limits, where no calendar has to
-    /// convert a date back. Refusing that is for the conversion that follows.
+    /// True as well when the calendar cannot place the month code, or when no date of the year is within the limits, where no
+    /// calendar has to convert a date back. Refusing that is for the conversion that follows.
     /// </remarks>
     internal static bool MonthAndMonthCodeAgree(Engine engine, string calendar, int year, int month, string monthCode)
     {
         var firstDay = CalendarDateToIso(calendar, year, monthCode, month: 0, day: 1, "constrain", engine);
-        if (firstDay is null || !TemporalHelpers.IsIsoYearWithinLimits(firstDay.Value.Year))
+        if (firstDay is null || !TemporalHelpers.IsCalendarYearWithinLimits(engine, calendar, year))
         {
             return true;
         }

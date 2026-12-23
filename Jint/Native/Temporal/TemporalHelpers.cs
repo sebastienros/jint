@@ -1294,8 +1294,39 @@ internal static class TemporalHelpers
             or "halfCeil" or "halfFloor" or "halfExpand" or "halfTrunc" or "halfEven";
     }
 
-    /// <summary>Whether some date of the ISO year is one Temporal can represent.</summary>
-    internal static bool IsIsoYearWithinLimits(int year) => year is >= -271821 and <= 275760;
+    /// <summary>
+    /// Whether some date of a calendar's year is one Temporal can represent. The date a month-day is given with needs no more:
+    /// it can be outside the limits itself. https://tc39.es/proposal-temporal/#sec-temporal-nonisomonthdaytoisoreferencedate
+    /// </summary>
+    internal static bool IsCalendarYearWithinLimits(Engine engine, string calendar, int year)
+    {
+        if (IsGregorianBasedCalendar(calendar))
+        {
+            return GregorianBasedYearToIsoYear(calendar, year) is >= -271821 and <= 275760;
+        }
+
+        var start = CalendarDateToUnlimitedISO(engine, calendar, year, month: 1, day: 1, "constrain", monthCode: null);
+        if (start is null)
+        {
+            return false;
+        }
+
+        if (IsValidIsoDateTime(start.Value.Year, start.Value.Month, start.Value.Day))
+        {
+            return true;
+        }
+
+        if (start.Value.Year > 0 || year == int.MaxValue)
+        {
+            return false;
+        }
+
+        // A year that starts before the first date there is has that date when the next year starts after it
+        var next = CalendarDateToUnlimitedISO(engine, calendar, year + 1, month: 1, day: 1, "constrain", monthCode: null);
+        return next.HasValue
+            && next.Value != new IsoDate(-271821, 4, 19)
+            && IsValidIsoDateTime(next.Value.Year, next.Value.Month, next.Value.Day);
+    }
 
     /// <summary>
     /// Validates that a datetime is within valid ISO limits.

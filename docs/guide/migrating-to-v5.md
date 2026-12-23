@@ -10729,7 +10729,7 @@ not agree:
 | `Temporal.PlainDate.from({ calendar: "persian", year: 1400, monthCode: "M13", day: 1 })` | `2022-02-20[u-ca=persian]` | `RangeError` |
 | `date.equals({ calendar: "hebrew", year: 5784, monthCode: "M05L", day: 1 })` | `RangeError` | compares the dates |
 | `monthDay.toPlainDate({ year: 2567 })`, of 29 February in `buddhist` | `2567-02-28[u-ca=buddhist]` | `2024-02-29[u-ca=buddhist]` |
-| `Temporal.PlainMonthDay.from(date)`, of a date in `hebrew` | in `iso8601` | in `hebrew` |
+| `Temporal.PlainMonthDay.from(date)`, of `2024-05-05` in `hebrew` | `RangeError` | the month-day in `hebrew` |
 | `zonedDateTime.with({ minute: NaN })` | minute 0 | `RangeError` |
 | `zonedDateTime.with({ hour: -1 })`, and of a `PlainTime` | `RangeError` | hour 0, or a `RangeError` under `overflow: "reject"` |
 | `date.with({ era: "ce", eraYear: 2024, year: 2023 })`, of a date in `gregory` | the year 2024 | `RangeError` |
@@ -10738,7 +10738,7 @@ not agree:
 | `date.toPlainYearMonth()`, of `-271821-04-19` in `indian` | a year-month that `from` refuses | `RangeError` |
 
 - The limits are those of an ISO date, and for a `PlainYearMonth` those of an ISO month, in every calendar, one of a host's
-  `ICalendarProvider` included. A year far outside them used to give a date whose `year` was wrong or never returned, and the
+  `ICalendarProvider` included. The year given with a `PlainMonthDay` needs one date within them. A year far outside them used to give a date whose `year` was wrong or never returned, and the
   first year-month there is was refused in `buddhist`, `roc` and `japanese`.
 - Two fields that name different years or months are a `RangeError` in `compare`, `equals`, `until`, `since`, `relativeTo` and
   `toPlainDate` as well. They took one of the two.

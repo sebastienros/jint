@@ -4,7 +4,8 @@ namespace Jint.Tests.Runtime;
 
 /// <summary>
 /// The calendar fields every <c>Temporal</c> type reads from an object, https://tc39.es/proposal-temporal/#sec-temporal-preparecalendarfields,
-/// and the date they name, https://tc39.es/proposal-temporal/#sec-temporal-calendardatefromfields. The expected values are V8's.
+/// and the date they name, https://tc39.es/proposal-temporal/#sec-temporal-calendardatefromfields. The expected values are V8's,
+/// except for an era in <c>PlainMonthDay.prototype.toPlainDate</c>: V8 reads it there and does not use it.
 /// </summary>
 public class TemporalCalendarFieldsTests
 {
@@ -103,6 +104,23 @@ public class TemporalCalendarFieldsTests
     public void AYearMonthCanStartOutsideTheLimitsOfADate(string expression, string expected)
     {
         Outcome(expression).Should().Be(expected);
+    }
+
+    /// <summary>The year of a month-day needs a date within the limits, and the month-day need not be that date.</summary>
+    [TestCase("islamic-civil", 283583, "M10", 26, "1972-12-03")]
+    [TestCase("islamic-civil", 283584, "M01", 1, "RangeError")]
+    [TestCase("coptic", 275471, "M12", 1, "1972-08-07")]
+    [TestCase("coptic", 275472, "M01", 1, "RangeError")]
+    [TestCase("indian", -271899, "M01", 1, "1972-03-21")]
+    [TestCase("indian", -271900, "M12", 30, "RangeError")]
+    [TestCase("roc", 273849, "M12", 31, "1972-12-31")]
+    [TestCase("roc", 273850, "M01", 1, "RangeError")]
+    public void AMonthDayTakesAYearThatHasADateWithinTheLimits(string calendar, int year, string monthCode, int day, string expected)
+    {
+        var date = expected == "RangeError" ? expected : $"{expected}[u-ca={calendar}]";
+
+        Outcome($"Temporal.PlainMonthDay.from({{ calendar: '{calendar}', year: {year}, monthCode: '{monthCode}', day: {day} }})").Should().Be(date);
+        Outcome($"Temporal.PlainMonthDay.from({{ calendar: '{calendar}', year: {year}, month: 12, monthCode: 'M11', day: 1 }})").Should().Be("RangeError");
     }
 
     [Test]

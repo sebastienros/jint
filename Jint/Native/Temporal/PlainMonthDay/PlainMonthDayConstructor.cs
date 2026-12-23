@@ -201,6 +201,11 @@ internal sealed partial class PlainMonthDayConstructor : Constructor
         }
 
         var year = givenYear ?? 1972;
+        if (hasYear && !isIso8601 && !TemporalHelpers.IsCalendarYearWithinLimits(_engine, calendar, year))
+        {
+            Throw.RangeError(_realm, "year is outside the supported range for PlainMonthDay");
+        }
+
         var month = fields.ResolveMonth(_engine, _realm, calendar, year);
 
         // For non-ISO calendars, convert calendar year/month/day to ISO.
@@ -218,7 +223,6 @@ internal sealed partial class PlainMonthDayConstructor : Constructor
                     Throw.RangeError(_realm, "Invalid month-day");
                 }
 
-                CheckIsoYear(validated.Value.Year);
                 var calendarFields = NonIsoCalendars.IsoToCalendarDate(calendar, validated.Value, _engine);
                 day = calendarFields.Day;
                 month = 0;
@@ -257,13 +261,6 @@ internal sealed partial class PlainMonthDayConstructor : Constructor
         }
 
         var isoYear = hasYear ? TemporalHelpers.GregorianBasedYearToIsoYear(calendar, year) : year;
-
-        // Any year will do for an iso8601 month-day
-        if (hasYear && !isIso8601)
-        {
-            CheckIsoYear(isoYear);
-        }
-
         var date = TemporalHelpers.RegulateIsoDate(isoYear, month, day, overflow, skipRangeCheck: true);
         if (date is null)
         {
@@ -272,17 +269,5 @@ internal sealed partial class PlainMonthDayConstructor : Constructor
 
         // The reference year of these calendars is always 1972, which has every day they have
         return Construct(new IsoDate(1972, date.Value.Month, date.Value.Day), calendar);
-    }
-
-    /// <summary>
-    /// Refuses the year of a month-day when the ISO 8601 year it corresponds to is outside Temporal's limits.
-    /// https://tc39.es/proposal-temporal/#sec-temporal-nonisomonthdaytoisoreferencedate
-    /// </summary>
-    private void CheckIsoYear(int isoYear)
-    {
-        if (!TemporalHelpers.IsIsoYearWithinLimits(isoYear))
-        {
-            Throw.RangeError(_realm, "year is outside the supported range for PlainMonthDay");
-        }
     }
 }
