@@ -487,7 +487,11 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
         {
         }
 
-        public override JsValue Get(ulong index) => _target[(int) index];
+        // An index past int is one no typed array has, and so is -1: a read of it answers undefined, and a write converts
+        // the value and stores nothing.
+        private static int ToElementIndex(ulong index) => index <= int.MaxValue ? (int) index : -1;
+
+        public override JsValue Get(ulong index) => _target[ToElementIndex(index)];
 
         public override bool TryGetValue(ulong index, out JsValue value)
         {
@@ -505,7 +509,7 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
             => _target.CreateDataPropertyOrThrow(index, value);
 
         public override void Set(ulong index, JsValue value, bool updateLength = false, bool throwOnError = true)
-            => _target[(int) index] = value;
+            => _target[ToElementIndex(index)] = value;
 
         public override void DeletePropertyOrThrow(ulong index)
             => _target.DeletePropertyOrThrow(index);
