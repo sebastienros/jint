@@ -138,9 +138,11 @@ internal static class FlexRow
             return null;
         }
 
-        var viewport = Viewport.Default with { Width = (int) (cascade?.ReadContext?.ViewportWidth ?? Viewport.Default.Width) };
-        return ResolvedLengths.Resolve(name, style.GetNormalizedProperty(name), style, viewport);
+        return ResolvedLengths.Resolve(name, style.GetNormalizedProperty(name), style, ViewportOf(cascade));
     }
+
+    private static Viewport ViewportOf(CssCascade.Traversal? cascade)
+        => Viewport.Default with { Width = (int) (cascade?.ReadContext?.ViewportWidth ?? Viewport.Default.Width) };
 
     /// <summary>
     /// What the flex layout algorithm needs of one item (https://drafts.csswg.org/css-flexbox/#algo-main-item): its
@@ -236,11 +238,10 @@ internal static class FlexRow
         }
 
         var basis = CyclicBasis(available);
+        var viewport = ViewportOf(cascade);
         return (Resolved(style, "padding-left", basis, cascade) ?? 0) + (Resolved(style, "padding-right", basis, cascade) ?? 0)
-            + Border(style, "border-left-style", "border-left-width", cascade) + Border(style, "border-right-style", "border-right-width", cascade);
-
-        static double Border(Styling.NativeCssComputedStyle style, string drawn, string width, CssCascade.Traversal? cascade)
-            => CssCascade.ValueOf(style, drawn) is null or "" or "none" or "hidden" ? 0 : Resolved(style, width, 0, cascade) ?? 0;
+            + FlatLayout.BorderWidth(style, "border-left-style", "border-left-width", viewport)
+            + FlatLayout.BorderWidth(style, "border-right-style", "border-right-width", viewport);
     }
 
     /// <summary>

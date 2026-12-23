@@ -7084,7 +7084,7 @@
         {
           "DomName": "clientLeft",
           "Kind": 1,
-          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"Element.clientLeft\");\nreturn global::Jint.Browser.Layout.LayoutMembers.ClientEdge(self.Realm, self.Target);",
+          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"Element.clientLeft\");\nreturn global::Jint.Browser.Layout.LayoutMembers.ClientLeft(self.Realm, self.Target);",
           "SetterBody": null,
           "Length": 0,
           "Origin": "overrides.json"
@@ -7092,7 +7092,7 @@
         {
           "DomName": "clientTop",
           "Kind": 1,
-          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"Element.clientTop\");\nreturn global::Jint.Browser.Layout.LayoutMembers.ClientEdge(self.Realm, self.Target);",
+          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"Element.clientTop\");\nreturn global::Jint.Browser.Layout.LayoutMembers.ClientTop(self.Realm, self.Target);",
           "SetterBody": null,
           "Length": 0,
           "Origin": "overrides.json"

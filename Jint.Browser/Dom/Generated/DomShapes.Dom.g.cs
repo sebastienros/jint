@@ -1633,13 +1633,13 @@ internal static partial class DomInterfaces
                 global::Jint.Browser.Dom.DomFailures.Guard("Element.clientLeft", static (thisObj, args) =>
                 {
                     var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "Element.clientLeft");
-                    return global::Jint.Browser.Layout.LayoutMembers.ClientEdge(self.Realm, self.Target);
+                    return global::Jint.Browser.Layout.LayoutMembers.ClientLeft(self.Realm, self.Target);
                 }))
             .Accessor("clientTop",
                 global::Jint.Browser.Dom.DomFailures.Guard("Element.clientTop", static (thisObj, args) =>
                 {
                     var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "Element.clientTop");
-                    return global::Jint.Browser.Layout.LayoutMembers.ClientEdge(self.Realm, self.Target);
+                    return global::Jint.Browser.Layout.LayoutMembers.ClientTop(self.Realm, self.Target);
                 }))
             .Accessor("clientWidth",
                 global::Jint.Browser.Dom.DomFailures.Guard("Element.clientWidth", static (thisObj, args) =>
