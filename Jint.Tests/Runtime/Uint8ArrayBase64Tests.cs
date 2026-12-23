@@ -1,4 +1,6 @@
-﻿namespace Jint.Tests.Runtime;
+﻿using Jint.Native;
+
+namespace Jint.Tests.Runtime;
 
 /// <summary>
 /// Test262 covers <c>Uint8Array.prototype.toBase64</c> and <c>fromBase64</c> thoroughly, but it runs on
@@ -49,6 +51,81 @@ public class Uint8ArrayBase64Tests
         }
     }
 
+    /// <summary>
+    /// A view is encoded from its own first byte, not from the first one of its buffer, and up to its own end.
+    /// </summary>
+    [Test]
+    public void EncodesTheBytesOfAViewInsideItsBuffer()
+    {
+        foreach (var bytes in Inputs)
+        {
+            var because = $"input of {bytes.Length} bytes";
+            var base64 = Convert.ToBase64String(bytes);
+            _engine.Execute($"var view = {Literal([9, 8, 7, .. bytes, 6, 5])}.subarray(3, -2);");
+
+            _engine.Evaluate("view.toHex()").AsString().Should().Be(string.Concat(bytes.Select(b => b.ToString("x2"))), because);
+            _engine.Evaluate("view.toBase64()").AsString().Should().Be(base64, because);
+            _engine.Evaluate("view.toBase64({ alphabet: 'base64url' })").AsString().Should().Be(base64.Replace('+', '-').Replace('/', '_'), because);
+            _engine.GetValue("view").AsUint8Array().Should().Equal(bytes, because);
+        }
+    }
+
+    /// <summary>
+    /// A view is written from its own first byte and only up to its end, also with what was decoded before an error.
+    /// </summary>
+    [TestCase("setFromHex('0a0b0c0d')", "4/2", "1,10,11,4")]
+    [TestCase("setFromBase64('CgsMDQ==')", "0/0", "1,2,3,4")]
+    [TestCase("setFromBase64('Cg==')", "4/1", "1,10,3,4")]
+    [TestCase("setFromHex('0azz')", "SyntaxError", "1,10,3,4")]
+    public void DecodesIntoAViewInsideItsBuffer(string call, string expected, string expectedBuffer)
+    {
+        _engine.Execute($$"""
+            var all = new Uint8Array([1, 2, 3, 4]);
+            var outcome;
+            try { var r = all.subarray(1, 3).{{call}}; outcome = r.read + '/' + r.written; } catch (e) { outcome = e.name; }
+            """);
+
+        _engine.Evaluate("outcome").AsString().Should().Be(expected);
+        _engine.Evaluate("all.join()").AsString().Should().Be(expectedBuffer);
+    }
+
+    [TestCase("new Uint8Array(buffer)", "01020304", "AQIDBA==")]
+    [TestCase("new Uint8Array(buffer, 2)", "0304", "AwQ=")]
+    [TestCase("new Uint8Array(buffer, 1, 2)", "0203", "AgM=")]
+    [TestCase("new Uint8Array(buffer, 4)", "", "")]
+    [TestCase("new Uint8Array(buffer, 4, 0)", "", "")]
+    [TestCase("new Uint8Array(buffer, 1).subarray(1, 3)", "0304", "AwQ=")]
+    public void EncodesAViewFromItsByteOffset(string view, string hex, string base64)
+    {
+        _engine.Execute($"var buffer = new Uint8Array([1, 2, 3, 4]).buffer; var view = {view};");
+
+        _engine.Evaluate("view.toHex()").AsString().Should().Be(hex);
+        _engine.Evaluate("view.toBase64()").AsString().Should().Be(base64);
+    }
+
+    /// <summary>
+    /// A view without a length of its own ends where its resizable buffer ends, and has no bytes to give once the buffer
+    /// ends before it.
+    /// </summary>
+    [Test]
+    public void EncodesALengthTrackingViewUpToTheEndOfItsBuffer()
+    {
+        _engine.Execute("""
+            var buffer = new ArrayBuffer(4, { maxByteLength: 8 });
+            new Uint8Array(buffer).set([1, 2, 3, 4]);
+            var view = new Uint8Array(buffer, 2);
+            var fixed = new Uint8Array(buffer, 1, 2);
+            function encoded() {
+                return [view, fixed].map(v => { try { return v.toHex() + ' ' + v.toBase64(); } catch (e) { return e.name; } }).join();
+            }
+            """);
+
+        _engine.Evaluate("encoded()").AsString().Should().Be("0304 AwQ=,0203 AgM=");
+        _engine.Evaluate("buffer.resize(6); new Uint8Array(buffer).set([5, 6], 4); encoded()").AsString().Should().Be("03040506 AwQFBg==,0203 AgM=");
+        _engine.Evaluate("buffer.resize(2); encoded()").AsString().Should().Be(" ,TypeError");
+        _engine.Evaluate("buffer.resize(1); encoded()").AsString().Should().Be("TypeError,TypeError");
+    }
+
     [Test]
     public void RoundTripsThroughEveryAlphabetAndPaddingCombination()
     {
@@ -81,5 +158,35 @@ public class Uint8ArrayBase64Tests
     {
         Invoking(() => _engine.Evaluate($"Uint8Array.fromBase64({input}, {options})"))
             .Should().Throw<Jint.Runtime.JavaScriptException>();
+    }
+
+    /// <summary>
+    /// <c>setFromBase64</c> and <c>setFromHex</c> answer with <i>OrdinaryObjectCreate(%Object.prototype%)</i>. The Object
+    /// constructor stood there instead, so the result was an object that inherited <c>keys</c> and <c>assign</c>
+    /// (sebastienros/jint#4982).
+    /// </summary>
+    [TestCase("setFromBase64('Zm9v')", """{"read":4,"written":3}""")]
+    [TestCase("setFromHex('666f6f')", """{"read":6,"written":3}""")]
+    public void TheResultIsAnOrdinaryObject(string call, string json)
+    {
+        _engine.Execute("var result = new Uint8Array(3)." + call + ";");
+
+        _engine.Evaluate("Object.getPrototypeOf(result) === Object.prototype").AsBoolean().Should().BeTrue();
+        _engine.Evaluate("[String(result), result instanceof Object, result.constructor === Object, typeof result.keys, typeof result.name].join()").AsString()
+            .Should().Be("[object Object],true,true,undefined,undefined");
+        _engine.Evaluate("JSON.stringify(result)").AsString().Should().Be(json);
+        _engine.Evaluate("Reflect.ownKeys(result).join()").AsString().Should().Be("read,written");
+        _engine.Evaluate("Object.values(Object.getOwnPropertyDescriptors(result)).every(d => d.writable && d.enumerable && d.configurable)").AsBoolean().Should().BeTrue();
+        _engine.Evaluate("Object.isExtensible(result)").AsBoolean().Should().BeTrue();
+    }
+
+    /// <summary>The prototype comes from the realm of the function, not of its caller.</summary>
+    [TestCase("setFromBase64", "Zm9v")]
+    [TestCase("setFromHex", "666f6f")]
+    public void TheResultsPrototypeIsOfTheFunctionsRealm(string method, string input)
+    {
+        _engine.Evaluate($$"""
+            new ShadowRealm().evaluate("Object.getPrototypeOf(new Uint8Array(3).{{method}}('{{input}}')) === Object.prototype");
+            """).AsBoolean().Should().BeTrue();
     }
 }

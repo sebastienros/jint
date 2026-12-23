@@ -1,4 +1,5 @@
 using Jint.Native;
+using Jint.Native.Error;
 
 namespace Jint.Runtime;
 
@@ -35,13 +36,22 @@ internal static class ThrowCompletion
     internal static JsValue ValueOf(Exception exception, Realm realm) => exception switch
     {
         JavaScriptException javaScriptException => javaScriptException.Error,
-        TypeErrorException => realm.Intrinsics.TypeError.Construct(exception.Message),
-        RangeErrorException => realm.Intrinsics.RangeError.Construct(exception.Message),
-        SyntaxErrorException => realm.Intrinsics.SyntaxError.Construct(exception.Message),
         ScriptPreparationException tooDeep when SyntaxNesting.IsTooDeep(tooDeep) => SyntaxNesting.CreateRangeError(realm),
-        // Unreachable through the callers, whose filters decline anything this switch cannot map;
+        // The throw is unreachable through the callers, whose filters decline anything this switch cannot map;
         // kept so the switch stays total and so a future caller without a filter still behaves.
-        _ => throw exception
+        _ => (EngineLessErrorConstructor(exception, realm) ?? throw exception).Construct(exception.Message)
+    };
+
+    /// <summary>
+    /// The constructor in <paramref name="realm"/> of the error an exception raised without an engine stands for, or
+    /// <see langword="null"/> for any other exception.
+    /// </summary>
+    internal static ErrorConstructor? EngineLessErrorConstructor(Exception exception, Realm realm) => exception switch
+    {
+        TypeErrorException => realm.Intrinsics.TypeError,
+        RangeErrorException => realm.Intrinsics.RangeError,
+        SyntaxErrorException => realm.Intrinsics.SyntaxError,
+        _ => null
     };
 #if NET8_0_OR_GREATER
 

@@ -41,8 +41,8 @@ var engine = new Engine(options =>
 Use `options.CatchClrExceptions()` when every CLR exception should be converted. Cancellation, timeout, memory,
 statement, and recursion-limit exceptions always remain host control flow.
 
-Script-visible messages are redacted by default. The original CLR exception remains host-only and can be
-recovered:
+Script-visible messages are redacted by default. A JavaScript error, such as the `TypeError` of a failed
+`TypeConverter.ToNumber`, keeps its kind. The original CLR exception remains host-only and can be recovered:
 
 ```csharp
 try

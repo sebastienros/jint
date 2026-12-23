@@ -53,10 +53,22 @@ public sealed class JsTypedArray : ObjectInstance
 
     public uint Length => GetLength();
 
-    internal override uint GetLength()
+    internal uint GetLength()
     {
         var record = IntrinsicTypedArrayPrototype.MakeTypedArrayWithBufferWitnessRecord(this, ArrayBufferOrder.Unordered);
         return record.IsTypedArrayOutOfBounds ? 0 : record.TypedArrayLength;
+    }
+
+    /// <summary>
+    /// The bytes of the buffer that this view covers now, from its own byte offset. There are none once the buffer is detached
+    /// or ends before the view does. The span is a window onto the buffer, so a caller that keeps the bytes copies them.
+    /// </summary>
+    internal Span<byte> GetViewedBytes()
+    {
+        var record = IntrinsicTypedArrayPrototype.MakeTypedArrayWithBufferWitnessRecord(this, ArrayBufferOrder.Unordered);
+        return record.IsTypedArrayOutOfBounds
+            ? default
+            : _viewedArrayBuffer._arrayBufferData.AsSpan(_byteOffset, (int) record.TypedArrayByteLength);
     }
 
     public override bool PreventExtensions()
@@ -489,9 +501,9 @@ public sealed class JsTypedArray : ObjectInstance
 
     internal T[] ToNativeArray<T>()
     {
-        if (_byteOffset == 0 && typeof(T) == typeof(byte) && _arrayElementType == TypedArrayElementType.Uint8)
+        if (typeof(T) == typeof(byte) && _arrayElementType == TypedArrayElementType.Uint8)
         {
-            var result = _viewedArrayBuffer._arrayBufferData.AsSpan().Slice(0, (int) GetLength()).ToArray() as T[];
+            var result = GetViewedBytes().ToArray() as T[];
             if (result != null)
             {
                 return result;

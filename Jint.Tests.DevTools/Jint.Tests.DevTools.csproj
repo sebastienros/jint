@@ -91,6 +91,11 @@
       rather than asserted: a JsValue touched from a transport thread fails loudly under it.
     -->
     <Compile Include="..\Jint.Tests\HostContractVerificationSwitch.cs" Link="HostContractVerificationSwitch.cs" />
+    <!--
+      And what counts as a file of the repository, for the tests that read all of it: not build output, and
+      not a worktree somebody keeps inside the checkout.
+    -->
+    <Compile Include="..\Jint.Tests\RepositoryFiles.cs" Link="RepositoryFiles.cs" />
   </ItemGroup>
 
   <ItemGroup>

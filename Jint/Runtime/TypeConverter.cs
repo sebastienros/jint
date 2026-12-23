@@ -356,7 +356,46 @@ public static class TypeConverter
         // a large negative index there and a positive one here, from the same source. Math.Truncate is
         // exact at any magnitude and is the same round-toward-zero this open-coded abs/floor/negate was
         // spelling out for the in-range case.
-        return Math.Truncate(number);
+        // The zero of the reals has no sign, but Math.Truncate(-0.5) is -0.0; adding +0.0 makes that +0.0 and changes
+        // no other value.
+        return Math.Truncate(number) + 0.0;
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-toabsoluteindex
+    /// </summary>
+    /// <remarks>
+    /// The answer can be out of range, or infinite, so compare it before casting it. A length is at most 2^53 - 1, which
+    /// makes every answer that is in range exact.
+    /// </remarks>
+    internal static double ToAbsoluteIndex(JsValue value, ulong length)
+    {
+        var integer = ToIntegerOrInfinity(value);
+        return integer < 0 ? (long) length + integer : integer;
+    }
+
+    /// <summary>
+    /// The result of clamping an integer or an infinity between 0 and <paramref name="length"/>.
+    /// </summary>
+    internal static ulong ClampIndex(double index, ulong length)
+    {
+        // Compared before the cast: a number outside the range of an integer type has no defined value in it. The cast goes
+        // through long because the direct one to ulong costs enough to show in indexOf of a short string.
+        return index <= 0 ? 0 : index >= (long) length ? length : (ulong) (long) index;
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-toclampedindex
+    /// </summary>
+    internal static ulong ToClampedIndex(JsValue value, ulong length) => ClampIndex(ToAbsoluteIndex(value, length), length);
+
+    /// <summary>
+    /// The start and the end of a range, as <c>slice</c> and <c>fill</c> read them: an undefined end is the length.
+    /// </summary>
+    internal static void ToClampedRange(JsValue start, JsValue end, ulong length, out ulong from, out ulong to)
+    {
+        from = ToClampedIndex(start, length);
+        to = end.IsUndefined() ? length : ToClampedIndex(end, length);
     }
 
     /// <summary>

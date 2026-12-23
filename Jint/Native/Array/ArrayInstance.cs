@@ -82,7 +82,7 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
     {
         InitializePrototypeAndValidateCapacity(engine, System.Math.Max(capacity, length), constructor);
 
-        if (capacity < MaxDenseArrayLength)
+        if (capacity <= MaxDenseArrayLength)
         {
             _dense = capacity > 0 ? new JsValue?[capacity] : [];
         }
@@ -393,7 +393,10 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal override uint GetLength() => (uint) GetJsNumberLength()._value;
+    internal uint GetLength() => (uint) GetJsNumberLength()._value;
+
+    // An array's "length" is an own data property that is always an array length, so the read observes nothing.
+    internal sealed override ulong LengthOfArrayLike() => GetLength();
 
     protected sealed override bool TryGetProperty(JsValue property, [NotNullWhen(true)] out PropertyDescriptor? descriptor)
     {
@@ -945,7 +948,17 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal void SetLength(ulong length) => SetLength(JsNumber.Create(length));
+    internal void SetLength(ulong length)
+    {
+        if (length > ArrayOperations.MaxArrayLength)
+        {
+            // https://tc39.es/ecma262/#sec-arraysetlength refuses it with a RangeError
+            Set(CommonProperties.Length, JsNumber.Create(length), true);
+            return;
+        }
+
+        SetLength(JsNumber.Create(length));
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void SetLength(JsNumber length)
@@ -1230,23 +1243,8 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
             return false;
         }
 
-        if (index < (uint) temp.Length)
-        {
-            WriteDenseUnchecked(temp, index, value);
-        }
-        else
-        {
-            // same growth policy as WriteArrayValueUnlikely's dense arm
-            var newSize = System.Math.Max(index, System.Math.Max((uint) temp.Length, 2)) * 2;
-            if (newSize >= MaxDenseArrayLength)
-            {
-                return false;
-            }
-
-            EnsureCapacity(newSize);
-            WriteDenseUnchecked(_dense!, index, value);
-        }
-
+        EnsureCapacityAmortized(index + 1);
+        WriteDenseUnchecked(_dense!, index, value);
         SetLengthValue(JsNumber.Create(index + 1));
         return true;
     }
@@ -1435,11 +1433,7 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void WriteArrayValueUnlikely(uint index, JsValue? value)
     {
-        // calculate eagerly so we know if we outgrow
         var dense = _dense;
-        var newSize = dense != null && index >= (uint) dense.Length
-            ? System.Math.Max(index, System.Math.Max(dense.Length, 2)) * 2
-            : 0;
 
         // Lazy-backed arrays from `new Array(N)` start with _dense.Length=0 but _length=N;
         // a write to an index within N is not sparse intent, just realising the lazy capacity.
@@ -1449,12 +1443,11 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
 
         var canUseDense = dense != null
                           && index < MaxDenseArrayLength
-                          && newSize < MaxDenseArrayLength
                           && index < denseHeadroom + 50; // looks sparse
 
         if (canUseDense)
         {
-            EnsureCapacity((uint) newSize);
+            EnsureCapacityAmortized(index + 1);
             WriteDenseUnchecked(_dense!, index, value);
         }
         else
@@ -1561,10 +1554,10 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
     }
 
     /// <summary>
-    /// Variant of <see cref="EnsureCapacity"/> that grows geometrically when a grow is needed
-    /// (doubles current size, falling back to <paramref name="capacity"/> if that overflows the
-    /// dense bound). Use for hot paths that call this in a loop (e.g. repeated push/unshift) so
-    /// the cumulative copy cost stays amortized O(N) instead of O(N²).
+    /// Variant of <see cref="EnsureCapacity"/> that grows geometrically when a grow is needed: it doubles the
+    /// current size, or goes to the largest size <see cref="MaxDenseArrayLength"/> and <c>MaxArraySize</c> allow when that
+    /// is less. Use for whatever grows an array element by element (writes, push, unshift), so the cumulative copy cost
+    /// stays amortized O(N) instead of O(N²).
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void EnsureCapacityAmortized(uint capacity)
@@ -1574,17 +1567,10 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         {
             return;
         }
-        var doubled = (uint) dense.Length * 2;
-        if (doubled < 4)
-        {
-            doubled = 4;
-        }
-        var grown = System.Math.Max(doubled, capacity);
-        if (grown > MaxDenseArrayLength)
-        {
-            grown = capacity;
-        }
-        EnsureCapacity(grown);
+
+        var doubled = System.Math.Max((uint) dense.Length * 2, 4);
+        var limit = System.Math.Min(MaxDenseArrayLength, _engine.Options.Constraints.MaxArraySize);
+        EnsureCapacity(System.Math.Max(capacity, System.Math.Min(doubled, limit)));
     }
 
     /// <summary>

@@ -522,9 +522,9 @@ public sealed class JsonSerializer
             if (oi.IsSpecArray())
             {
                 _propertyList = new List<JsValue>();
-                var len = oi.GetLength();
-                CountProperties(len);
-                var k = 0;
+                var len = oi.LengthOfArrayLike();
+                CountProperties((long) len);
+                ulong k = 0;
                 while (k < len)
                 {
                     if (k > 0 && k % ConstraintCheckInterval == 0)
@@ -946,7 +946,7 @@ public sealed class JsonSerializer
         // Steps 1-2 come before the length is read: a cycle is reported without touching the value again.
         EnterContainer(value);
 
-        var len = TypeConverter.ToUint32(value.Get(CommonProperties.Length));
+        var len = (long) value.LengthOfArrayLike();
         CountProperties(len);
         if (len == 0)
         {
@@ -964,7 +964,7 @@ public sealed class JsonSerializer
         const char separator = ',';
         bool hasPrevious = false;
 
-        for (int i = 0; i < len; i++)
+        for (long i = 0; i < len; i++)
         {
             if (i > 0 && i % ConstraintCheckInterval == 0)
             {
@@ -978,7 +978,7 @@ public sealed class JsonSerializer
             // null. So this is a lower bound on the finished document, and it is what makes an array
             // whose length alone puts the result out of reach fail here instead of after half a
             // billion characters have been built.
-            ThrowIfDocumentLengthExceeded(json.Length + 2L * (len - i));
+            ThrowIfDocumentLengthExceeded(json.Length + 2 * (len - i));
 
             if (hasPrevious)
             {

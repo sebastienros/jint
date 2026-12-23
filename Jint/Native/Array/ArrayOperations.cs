@@ -47,6 +47,22 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
     public static ArrayOperations ForIntrinsicLength(JsTypedArray instance)
         => new JsTypedArrayOperations(instance, useIntrinsicLength: true);
 
+    /// <summary>
+    /// The index at which <c>lastIndexOf</c> of an array and of a typed array starts to search backwards, or -1 when it is
+    /// before the first element. A <c>fromIndex</c> that is present and undefined is not the same as one that is not
+    /// present: it is 0.
+    /// </summary>
+    internal static long StartOfLastIndexOf(JsCallArguments arguments, ulong length)
+    {
+        if (arguments.Length < 2)
+        {
+            return (long) length - 1;
+        }
+
+        var index = TypeConverter.ToAbsoluteIndex(arguments[1], length);
+        return index < 0 ? -1 : (long) System.Math.Min(index, length - 1);
+    }
+
     public static ArrayOperations For(ObjectInstance instance, bool forWrite)
     {
         if (instance is JsArray { CanUseFastAccess: true } arrayInstance)
@@ -296,37 +312,12 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
         {
         }
 
-        private double GetIntegerLength()
-        {
-            var descValue = _target.Get(CommonProperties.Length);
-            if (descValue is not null)
-            {
-                return TypeConverter.ToInteger(descValue);
-            }
-
-            return 0;
-        }
-
         public override ulong GetSmallestIndex(ulong length)
         {
             return _target.GetSmallestIndex(length);
         }
 
-        /// <summary>
-        /// The only <see cref="ArrayOperations"/> whose length is not bounded by the array index range: an
-        /// arbitrary array-like carries whatever <c>ToLength</c> made of its own <c>"length"</c>, so the clamp
-        /// at <see cref="MaxArrayLikeLength"/> is what keeps the conversion in range on every target framework.
-        /// </summary>
-        public override ulong GetLongLength()
-        {
-            var integerLength = GetIntegerLength();
-            if (integerLength <= 0)
-            {
-                return 0;
-            }
-
-            return (ulong) System.Math.Min(integerLength, MaxArrayLikeLength);
-        }
+        public override ulong GetLongLength() => _target.LengthOfArrayLike();
 
         public override void SetLength(ulong length)
             => _target.Set(CommonProperties.Length, length, true);
@@ -432,7 +423,8 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
 
         public override void CreateDataPropertyOrThrow(ulong index, JsValue value)
         {
-            if (!_target.Extensible && !_target.HasOwnIndexProperty(index))
+            // From 2^32 - 1 on it is no index of an array but an ordinary property.
+            if (index >= MaxArrayLength || (!_target.Extensible && !_target.HasOwnIndexProperty(index)))
             {
                 _target.CreateDataPropertyOrThrow(JsString.Create(index), value);
                 return;
@@ -450,8 +442,9 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
             // already own on a non-extensible receiver. Hand exactly those to the ordinary validating
             // path, which reports the failure — throwing when the caller asked for it — per
             // https://tc39.es/ecma262/#sec-ordinarysetwithowndescriptor step 3.b. Extensible arrays (the
-            // overwhelmingly common case) skip straight to the raw store on a single bool test.
-            if (!_target.Extensible && !_target.HasOwnIndexProperty(index))
+            // overwhelmingly common case) skip straight to the raw store. From 2^32 - 1 on it is no index of an
+            // array but an ordinary property, which that path creates too.
+            if (index >= MaxArrayLength || (!_target.Extensible && !_target.HasOwnIndexProperty(index)))
             {
                 _target.Set(JsString.Create(index), value, throwOnError);
                 return;
@@ -478,39 +471,10 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
 
         public override ulong GetSmallestIndex(ulong length) => 0;
 
-        // This lane serves the *array-like* algorithms -- the Array.prototype generics a typed array can be
-        // the receiver of, Array.from, apply-spreading -- and every one of them says
-        // "Let len be ? LengthOfArrayLike(O)", which is ToLength(? Get(O, "length"))
-        // (https://tc39.es/ecma262/#sec-lengthofarraylike). Usually that resolves to the accessor on
-        // %TypedArray%.prototype and agrees with the intrinsic length, but not when the object carries an
-        // own "length" of its own: "length" is not a canonical numeric index string, so
-        // Object.defineProperty(ta, "length", ...) installs an ordinary own property that shadows the
-        // accessor, and Array.prototype.sort.call(ta) must then sort only that many elements.
-        // %TypedArray%.prototype's own methods do not come through here -- they read the intrinsic length
-        // directly -- so nothing that must ignore an own "length" is affected. The clamp is ToLength's own
-        // 2^53-1, not the array index range: a shadowing own "length" is an ordinary property and nothing
-        // narrows what LengthOfArrayLike makes of it.
+        // The two differ when script gives the typed array a "length" of its own: the array-like algorithms, which are
+        // the usual callers, have to read that one. See ForIntrinsicLength for the others.
         public override ulong GetLongLength()
-        {
-            if (_useIntrinsicLength)
-            {
-                return _target.GetLength();
-            }
-
-            var descValue = _target.Get(CommonProperties.Length);
-            if (descValue is not null)
-            {
-                var length = TypeConverter.ToInteger(descValue);
-                if (length <= 0)
-                {
-                    return 0;
-                }
-
-                return (ulong) System.Math.Min(length, MaxArrayLikeLength);
-            }
-
-            return 0;
-        }
+            => _useIntrinsicLength ? _target.GetLength() : _target.LengthOfArrayLike();
 
         // Every caller of this is a spec step spelled "Perform ? Set(O, "length", len, true)" -- Array.from,
         // Array.fromAsync and the Array.prototype generics that a typed array can be the receiver of. A typed

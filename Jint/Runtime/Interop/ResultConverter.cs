@@ -129,11 +129,12 @@ internal static class ResultConverter
             Enter(array);
             try
             {
-                var length = array.GetLength();
-                CountProperties(length);
+                // The array can be a proxy, whose length is whatever its trap answers.
+                var length = array.LengthOfArrayLike();
+                CountProperties((long) length);
                 if (length > ClrLimits.MaxArrayLength)
                 {
-                    ThrowLimit(ResultLimit.PropertyCount, ClrLimits.MaxArrayLength, length);
+                    ThrowLimit(ResultLimit.PropertyCount, ClrLimits.MaxArrayLength, (long) length);
                 }
 
                 var result = new object?[length];

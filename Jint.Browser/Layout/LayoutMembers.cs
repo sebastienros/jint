@@ -246,14 +246,9 @@ internal static class LayoutMembers
     /// whose box is inline.
     /// </summary>
     internal static JsValue ClientLeft(DomRealm realm, Element element)
-        => PageOf(realm, element)?.Layout.MeasureSizes() is { } sizes && sizes.HasBox(element) && !IsInline(element, sizes)
+        => PageOf(realm, element)?.Layout.MeasureSizes() is { } sizes && sizes.HasBox(element) && !sizes.IsInline(element)
             ? JsNumber.Create(sizes.BorderLeft(element))
             : JsNumber.PositiveZero;
-
-    // A replaced element is laid out as a box of its own although its display computes to inline.
-    private static bool IsInline(Element element, FlatLayout.SizeQuery sizes)
-        => sizes.Cascade?.LayoutOf(element) is { } style && CssCascade.ValueOf(style, "display") == "inline"
-            && element is not { NamespaceUri: Jint.HtmlParser.Namespaces.Html, LocalName: "img" or "iframe" or "video" or "audio" or "canvas" or "embed" or "object" };
 
     /// <summary>https://drafts.csswg.org/cssom-view/#dom-element-clienttop, which is always zero.</summary>
     /// <remarks>It is the width of the top border, and a vertical border takes no space here: rows stay rows.</remarks>

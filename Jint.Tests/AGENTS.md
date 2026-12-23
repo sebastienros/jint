@@ -102,6 +102,7 @@ is exactly how two suites compiled from the same conventions file drift apart an
 | a bigger stack, a join timeout, or a thread that is not the pool's | `DedicatedThread.Run` / `RunAsync` | `new Thread(...)` per test |
 | `engine.Evaluate("1 + 1").Should().Be(2)` | `JsValueAssertions` | unwrapping to CLR first |
 | a top-level park on `WaitForScheduledWork` | `TopLevelPark` | a bare `Task.Run` and a sleep |
+| every file of the repository, for a test that reads the checkout | `RepositoryFiles.Below` | `SearchOption.AllDirectories`, which also reads build output and every worktree kept inside the checkout |
 | a text baseline checked in beside the test | `Snapshot.Verify`, linked in as the suites with baselines do | Verify, dropped for its license terms |
 
 A gate that reports a **pass** for an unrun test is the failure mode all of these are shaped against: a
