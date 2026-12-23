@@ -1,6 +1,7 @@
 using Jint.Native;
 using Jint.Pooling;
 using Jint.Runtime;
+using Jint.Runtime.Interop;
 
 namespace Jint.Collections;
 
@@ -66,7 +67,7 @@ internal sealed class ObjectTraverseStack
             Throw.ArgumentNullException(nameof(value));
         }
 
-        if (_stack.Contains(value))
+        if (value is ObjectWrapper wrapper ? ContainsTarget(wrapper.Target) : _stack.Contains(value))
         {
             return false;
         }
@@ -74,6 +75,26 @@ internal sealed class ObjectTraverseStack
         _stack.Push(value);
 
         return true;
+    }
+
+    /// <summary>
+    /// Whether a wrapper of <paramref name="target"/> was entered. A property can give a new wrapper of one host object at each
+    /// read, so the targets are compared, and by reference: two objects that the <c>Equals</c> of their class takes for equal,
+    /// as entities with the same id, are still two objects. Only a value type is compared by its value, as each read gives a
+    /// new copy of it, so one that contains itself would never be found by reference.
+    /// </summary>
+    private bool ContainsTarget(object target)
+    {
+        foreach (var entered in _stack)
+        {
+            if (entered is ObjectWrapper wrapper
+                && (ReferenceEquals(wrapper.Target, target) || (target is ValueType && target.Equals(wrapper.Target))))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public void Enter(JsValue value)
