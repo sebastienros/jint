@@ -328,9 +328,9 @@ languages with a script, region or variant that the algorithm has cases for, wit
 
 [`NumberSymbols.cs`](Jint.CldrDates.Generator/NumberSymbols.cs) resolves the symbols ICU's `DecimalFormatSymbols`
 reads for each locale and each of the 78 numeric systems: `decimal`, `group`, `percentSign`, `plusSign`,
-`minusSign`, `currencyDecimal`, `currencyGroup`, `timeSeparator`, `exponential`, `nan` and `infinity`. It reads them from
-`common/main/*.xml` as ICU's data build does (no alias, no `alt`, no inheritance marker, nothing `unconfirmed` or
-`provisional`) and resolves each symbol as ICU does: in the numbering system's own `<symbols>` through the locale's parents, else in the `latn` ones, and a monetary
+`minusSign`, `approximatelySign`, `currencyDecimal`, `currencyGroup`, `timeSeparator`, `exponential`, `nan` and `infinity`.
+It reads them from `common/main/*.xml` as ICU's data build does (no alias, no `alt`, no inheritance marker, nothing
+`unconfirmed` or `provisional`) and resolves each symbol as ICU does: in the numbering system's own `<symbols>` through the locale's parents, else in the `latn` ones, and a monetary
 separator nobody defines is the ordinary one. The root defines `latn`, `arab` and `arabext` and aliases every other
 system to the locale's `latn` symbols, so `en-u-nu-arab` writes the root's Arabic separators and `de-u-nu-thai`
 German's Latin ones.
@@ -348,8 +348,8 @@ compare this symbol with cldr-json's; it equals Node 26's in its 637 locales in 
 `superscriptingExponent` is not here, since ICU writes it only before an exponent in superscript, which `Intl` has no
 option for.
 
-`NumberSymbolData.Data.cs` keeps a symbol set only where it differs from what the locale's parent gives: 346 entries
-over 109 distinct sets stand for all 766 × 78 pairs, and the generator checks that the runtime's lookup reproduces every
+`NumberSymbolData.Data.cs` keeps a symbol set only where it differs from what the locale's parent gives: 350 entries
+over 124 distinct sets stand for all 766 × 78 pairs, and the generator checks that the runtime's lookup reproduces every
 one of them. A key is the locale for `latn` and the locale with a `-u-nu-` extension for any other system.
 
 The same file has each locale's `minimumGroupingDigits`, how many digits the first group separator needs before it under
@@ -370,8 +370,9 @@ and Node 26 groups alike in its 637 locales in 14 numbering systems.
 The same entry has the percent pattern itself, as that of a negative number with one digit: `-0%`, `-0 %` with a no-break
 space, Turkish's `-%0`, Anii's `% -0`. The run fails on one with anything but a number, a sign, a percent sign and spaces.
 It has the currency and the accounting pattern too, with `0` for the digits and the negative subpattern where there is one:
-`¤0`, `¤0;(¤0)`, Dutch's `¤ 0;¤ -0`. 473 entries over 62 distinct sets stand for the sizes and the patterns of all
-766 × 78 pairs.
+`¤0`, `¤0;(¤0)`, Dutch's `¤ 0;¤ -0`. And it has the separator of `miscPatterns`' `range`, what stands between `{0}` and
+`{1}`: an en dash in most locales, `～` in Japanese. The run fails on a range pattern with anything else. 508 entries over
+97 distinct sets stand for the sizes and the patterns of all 766 × 78 pairs.
 
 ## Aliases
 

@@ -11,6 +11,12 @@ namespace Jint.Native.Intl;
 internal readonly record struct NumberFormatPart(string Type, string Value)
 {
     /// <summary>
+    /// Whether this is the space CLDR's currencySpacing puts between a currency and a digit, which is no part of the pattern:
+    /// a range compares what its ends have around their digits without it.
+    /// </summary>
+    internal bool IsCurrencySpacing { get; init; }
+
+    /// <summary>
     /// Adds what a CLDR pattern writes on one side of its number: <paramref name="text"/> as a part of
     /// <paramref name="type"/>, and the spaces and bidi controls at its ends as literals, which is how ICU reports them.
     /// </summary>
@@ -62,7 +68,7 @@ internal readonly record struct NumberFormatPart(string Type, string Value)
 /// https://tc39.es/ecma402/#numberformat-objects
 /// Represents an Intl.NumberFormat instance with locale-aware number formatting.
 /// </summary>
-internal sealed class JsNumberFormat : ObjectInstance
+internal sealed partial class JsNumberFormat : ObjectInstance
 {
     /// <summary>
     /// The function the <c>format</c> getter answers ([[BoundFormat]]); created on the first read and the same object on every later one.
@@ -112,6 +118,7 @@ internal sealed class JsNumberFormat : ObjectInstance
         _groupSeparator = _numberSymbols.Group;
         _decimalSeparator = _numberSymbols.Decimal;
         _percentPattern = localeData.Patterns.PercentPattern;
+        _rangeSeparator = localeData.Patterns.RangeSeparator;
         if (currency is not null)
         {
             var own = Data.CurrencyNameData.Shared.GetLocale(locale).GetNames(currency);
@@ -168,6 +175,9 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// <summary>CLDR's text around a percentage (<see cref="Data.NumberPatterns.PercentPattern"/>).</summary>
     private readonly string _percentPattern;
 
+    /// <summary>What CLDR writes between the ends of a range (<see cref="Data.NumberPatterns.RangeSeparator"/>).</summary>
+    private readonly string _rangeSeparator;
+
     /// <summary>
     /// The text around an amount with its currency's symbol or code: the currency's own in the locale, or else the locale's for
     /// <c>[[CurrencySign]]</c>. Null without a currency.
@@ -223,7 +233,7 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// seventeen, so <c>format(12345678901234567890)</c> wrote <c>…234,600,000</c> against the parts'
     /// <c>…567,000</c>.
     /// </remarks>
-    internal string Format(double value) => ConcatenateParts(FormatToParts(value));
+    internal string Format(double value) => Format(IntlMathematicalValue.Of(value));
 
     private static string ConcatenateParts(List<NumberFormatPart> parts)
     {
@@ -249,34 +259,22 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// double: the concatenation of exactly the parts <see cref="FormatToParts(in IntlMathematicalValue)"/>
     /// returns.
     /// </summary>
-    internal string Format(in IntlMathematicalValue value)
-    {
-        return value.IsExact ? ConcatenateParts(FormatToParts(in value)) : Format(value.Number);
-    }
+    internal string Format(in IntlMathematicalValue value) => ConcatenateParts(FormatToParts(in value));
 
     /// <summary>
     /// https://tc39.es/ecma402/#sec-formatnumbertoparts, for a value read as a mathematical value rather
     /// than a double.
     /// </summary>
+    /// <remarks>
+    /// The value's digits are the only thing that depends on how it is held. Everything written around them — the currency
+    /// pattern https://tc39.es/ecma402/#sec-getnumberformatpattern selects, its accounting form, the unit's
+    /// two affixes, the percent sign and the sign itself — is one pattern walk, so a value read exactly cannot be dressed
+    /// differently from the value a Number of the same size is dressed in.
+    /// </remarks>
     internal List<NumberFormatPart> FormatToParts(in IntlMathematicalValue value)
     {
-        return value.IsExact ? FinishParts(PartitionExact(in value)) : FormatToParts(value.Number);
-    }
-
-    /// <summary>
-    /// https://tc39.es/ecma402/#sec-partitionnumberpattern over a value read exactly.
-    /// </summary>
-    /// <remarks>
-    /// The value's digits are the only thing this lane owns. Everything written around them — the currency
-    /// pattern https://tc39.es/ecma402/#sec-getnumberformatpattern selects, its accounting form, the unit's
-    /// two affixes, the percent sign and the sign itself — is the same pattern walk a
-    /// <see cref="double"/> takes, so a value read exactly cannot be dressed differently from the value a
-    /// Number of the same size is dressed in.
-    /// </remarks>
-    private List<NumberFormatPart> PartitionExact(in IntlMathematicalValue value)
-    {
-        var body = FormatFinite(in value);
-        return WritePattern(in body, SignFor(value.Mantissa.Sign < 0, body.IsZero));
+        var body = BodyOf(in value, out var sign);
+        return FinishParts(WritePattern(in body, sign));
     }
 
     /// <summary>
@@ -345,7 +343,7 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// that this one assembly never throws or drops a part anywhere in the grid.
     /// </para>
     /// </remarks>
-    internal List<NumberFormatPart> FormatToParts(double value) => FinishParts(FormatToPartsCore(value));
+    internal List<NumberFormatPart> FormatToParts(double value) => FormatToParts(IntlMathematicalValue.Of(value));
 
     /// <summary>
     /// The last two steps every part list takes: its digits in <c>[[NumberingSystem]]</c>, and the bidi controls of
@@ -756,24 +754,30 @@ internal sealed class JsNumberFormat : ObjectInstance
         return IntlMathematicalValue.Exact(value, value < 0 ? -mantissa : mantissa, significand.Length - 1 - exponent);
     }
 
-    private List<NumberFormatPart> FormatToPartsCore(double value)
+    /// <summary>What a pattern goes around for a value, and the sign that selects the pattern.</summary>
+    private NumberBody BodyOf(in IntlMathematicalValue value, out SignDecision sign)
     {
-        if (!double.IsFinite(value))
+        if (!value.IsExact && !double.IsFinite(value.Number))
         {
-            return FormatNonFiniteToParts(value);
+            return NonFiniteBody(value.Number, out sign);
         }
 
+        var body = FormatFinite(in value);
+
         // negative zero takes the negative pattern too, per https://tc39.es/ecma402/#sec-getnumberformatpattern
-        var isNegative = value < 0 || IsNegativeZero(value);
-        var body = FormatFinite(IntlMathematicalValue.Of(value));
-        return WritePattern(in body, SignFor(isNegative, body.IsZero));
+        var isNegative = value.IsExact ? value.Mantissa.Sign < 0 : value.Number < 0 || IsNegativeZero(value.Number);
+        sign = SignFor(isNegative, body.IsZero);
+        return body;
     }
 
     /// <summary>
     /// Walks the pattern https://tc39.es/ecma402/#sec-getnumberformatpattern selects for this style around
     /// <paramref name="number"/>, whatever it is: an ordinary one, one under a notation, NaN or an infinity.
     /// </summary>
-    private List<NumberFormatPart> WritePattern(in NumberBody number, SignDecision sign)
+    /// <param name="number">The number.</param>
+    /// <param name="sign">Its sign.</param>
+    /// <param name="withName">False to leave out the name of the unit or the currency, which a range writes once.</param>
+    private List<NumberFormatPart> WritePattern(in NumberBody number, SignDecision sign, bool withName = true)
     {
         var parts = new List<NumberFormatPart>();
         var body = number;
@@ -786,16 +790,16 @@ internal sealed class JsNumberFormat : ObjectInstance
         switch (Style)
         {
             case "currency" when !IsCurrencyName:
-                AppendCurrencyParts(parts, in body, sign.ShowNegative, sign.ShowPositive);
+                AppendCurrencyParts(parts, in body, sign);
                 break;
             case "percent":
-                AppendPercentParts(parts, in body, sign.ShowNegative, sign.ShowPositive);
+                AppendPercentParts(parts, in body, sign);
                 break;
             case "currency" or "unit":
-                AppendNamedParts(parts, in body, sign.ShowNegative, sign.ShowPositive);
+                AppendNamedParts(parts, in body, sign, withName);
                 break;
             default:
-                AppendSignPart(parts, sign.ShowNegative, sign.ShowPositive);
+                AppendSignPart(parts, sign);
                 AddNumberParts(parts, in body);
                 break;
         }
@@ -825,7 +829,7 @@ internal sealed class JsNumberFormat : ObjectInstance
     }
 
     /// <summary>
-    /// Formats NaN or an infinity, which chooses only the number's own text.
+    /// NaN or an infinity, which chooses only the number's own text.
     /// </summary>
     /// <remarks>
     /// https://tc39.es/ecma402/#sec-partitionnumberpattern's non-finite branches set nothing but
@@ -836,13 +840,9 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// decides the sign below. https://tc39.es/ecma402/#sec-partitionnotationsubpattern then makes the
     /// number one part and never a notation sub-pattern, so no exponent is written for it either.
     /// </remarks>
-    private List<NumberFormatPart> FormatNonFiniteToParts(double value)
+    private NumberBody NonFiniteBody(double value, out SignDecision sign)
     {
         var isNaN = double.IsNaN(value);
-        var body = NumberBody.Of(isNaN
-            ? new NumberFormatPart("nan", _numberSymbols.NaN)
-            : new NumberFormatPart("infinity", _numberSymbols.Infinity));
-
         var isNegative = double.IsNegativeInfinity(value);
         var showNegativeSign = isNegative && !string.Equals(SignDisplay, "never", StringComparison.Ordinal);
         var showPositiveSign = !isNegative && SignDisplay switch
@@ -853,12 +853,21 @@ internal sealed class JsNumberFormat : ObjectInstance
             _ => false
         };
 
-        return WritePattern(in body, new SignDecision(showNegativeSign, showPositiveSign));
+        sign = new SignDecision(showNegativeSign, showPositiveSign);
+        return NumberBody.Of(isNaN
+            ? new NumberFormatPart("nan", _numberSymbols.NaN)
+            : new NumberFormatPart("infinity", _numberSymbols.Infinity));
     }
 
     /// <summary>Which of the two signs a pattern writes.</summary>
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
-    private readonly record struct SignDecision(bool ShowNegative, bool ShowPositive);
+    private readonly record struct SignDecision(bool ShowNegative, bool ShowPositive)
+    {
+        /// <summary>
+        /// Whether the locale's approximately sign stands before it, or where a sign would: <c>~$3</c>, <c>~-$3</c>.
+        /// </summary>
+        internal bool ShowApproximately { get; init; }
+    }
 
     /// <summary>
     /// Which sign https://tc39.es/ecma402/#sec-getnumberformatpattern selects a pattern for, read from
@@ -882,13 +891,18 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// datum in every lane, and its numbering system's: <c>ar</c>'s Latin minus is U+200E LEFT-TO-RIGHT MARK
     /// followed by <c>-</c>, its Arabic-Indic one U+061C ARABIC LETTER MARK followed by <c>-</c>.
     /// </remarks>
-    private void AppendSignPart(List<NumberFormatPart> parts, bool showNegativeSign, bool showPositiveSign)
+    private void AppendSignPart(List<NumberFormatPart> parts, SignDecision sign)
     {
-        if (showNegativeSign)
+        if (sign.ShowApproximately)
+        {
+            parts.Add(new NumberFormatPart("approximatelySign", _numberSymbols.ApproximatelySign));
+        }
+
+        if (sign.ShowNegative)
         {
             parts.Add(new NumberFormatPart("minusSign", _numberSymbols.MinusSign));
         }
-        else if (showPositiveSign)
+        else if (sign.ShowPositive)
         {
             parts.Add(new NumberFormatPart("plusSign", _numberSymbols.PlusSign));
         }
@@ -951,7 +965,7 @@ internal sealed class JsNumberFormat : ObjectInstance
                     AddDigitParts(parts, in body);
                     break;
                 case Data.CompactPattern.Sign:
-                    AppendSignPart(parts, body.CompactSign.ShowNegative, body.CompactSign.ShowPositive);
+                    AppendSignPart(parts, body.CompactSign);
                     break;
                 case Data.CompactPattern.Currency:
                     AppendCurrencySymbol(
@@ -1115,20 +1129,20 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// Walks CLDR's currency or accounting pattern around whatever number stands in it, the one
     /// https://tc39.es/ecma402/#sec-getnumberformatpattern selects by the number's sign.
     /// </summary>
-    private void AppendCurrencyParts(List<NumberFormatPart> parts, in NumberBody body, bool showNegativeSign, bool showPositiveSign)
+    private void AppendCurrencyParts(List<NumberFormatPart> parts, in NumberBody body, SignDecision sign)
     {
         if (body.Compact is not null)
         {
             // CLDR's compact patterns have the currency in them and no accounting form, so an abbreviated amount has the sign, as in ICU
-            AppendSignPart(parts, showNegativeSign, showPositiveSign);
+            AppendSignPart(parts, sign);
             AddNumberParts(parts, in body);
             return;
         }
 
-        var pattern = showNegativeSign ? _currencyPattern!.Negative
-            : showPositiveSign ? _currencyPattern!.Positive
+        var pattern = sign.ShowNegative ? _currencyPattern!.Negative
+            : sign.ShowPositive || sign.ShowApproximately ? _currencyPattern!.Positive
             : _currencyPattern!.Unsigned;
-        AppendPatternParts(parts, pattern, in body, showNegativeSign, showPositiveSign);
+        AppendPatternParts(parts, pattern, in body, sign);
     }
 
     /// <summary>
@@ -1146,13 +1160,25 @@ internal sealed class JsNumberFormat : ObjectInstance
 
         if (followsDigit && NeedsSpace(symbol[0]))
         {
-            NumberFormatPart.AddLiteral(parts, "\u00a0");
+            AddSpacing();
         }
 
         NumberFormatPart.AddAffix(parts, "currency", symbol);
         if (precedesDigit && NeedsSpace(symbol[symbol.Length - 1]))
         {
-            NumberFormatPart.AddLiteral(parts, "\u00a0");
+            AddSpacing();
+        }
+
+        void AddSpacing()
+        {
+            if (parts[parts.Count - 1].Type is "literal")
+            {
+                NumberFormatPart.AddLiteral(parts, "\u00a0");
+            }
+            else
+            {
+                parts.Add(new NumberFormatPart("literal", "\u00a0") { IsCurrencySpacing = true });
+            }
         }
 
         bool NeedsSpace(char c) => !char.IsSymbol(c) && !char.IsSeparator(c) && _numberingSystem.HasDecimalDigits;
@@ -1162,21 +1188,21 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// Walks CLDR's percent pattern around whatever number stands in it, so the percent sign is written for a non-finite value
     /// as it is for a finite one.
     /// </summary>
-    private void AppendPercentParts(List<NumberFormatPart> parts, in NumberBody body, bool showNegativeSign, bool showPositiveSign, string percentSignType = "percentSign")
-        => AppendPatternParts(parts, _percentPattern, in body, showNegativeSign, showPositiveSign, percentSignType);
+    private void AppendPercentParts(List<NumberFormatPart> parts, in NumberBody body, SignDecision sign, string percentSignType = "percentSign")
+        => AppendPatternParts(parts, _percentPattern, in body, sign, percentSignType);
 
     /// <summary>
     /// Walks <paramref name="pattern"/> around a number: <c>0</c> is where the number goes, <c>-</c> its sign, <c>%</c> the percent
     /// sign and <c>¤</c> the currency, and anything else is a literal.
     /// </summary>
-    private void AppendPatternParts(List<NumberFormatPart> parts, string pattern, in NumberBody body, bool showNegativeSign, bool showPositiveSign, string percentSignType = "percentSign")
+    private void AppendPatternParts(List<NumberFormatPart> parts, string pattern, in NumberBody body, SignDecision sign, string percentSignType = "percentSign")
     {
         for (var i = 0; i < pattern.Length; i++)
         {
             switch (pattern[i])
             {
                 case '-':
-                    AppendSignPart(parts, showNegativeSign, showPositiveSign);
+                    AppendSignPart(parts, sign);
                     break;
                 case '0':
                     AddNumberParts(parts, in body);
@@ -1222,28 +1248,27 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// <c>unit</c> part for each, the leading one before the sign. A pattern can also stand for the number: Arabic's long
     /// year is <c>سنة</c> for one and <c>سنتان</c> for two, and then neither the digits nor the sign is written, as in ICU.
     /// </remarks>
-    private void AppendNamedParts(
-        List<NumberFormatPart> parts,
-        in NumberBody body,
-        bool showNegativeSign,
-        bool showPositiveSign)
+    private void AppendNamedParts(List<NumberFormatPart> parts, in NumberBody body, SignDecision sign, bool withName)
     {
-        var pluralAffixes = _affixes ??= Currency is not null ? ResolveCurrencyAffixes(Currency) : ResolveUnitAffixes();
-        if (pluralAffixes.IsPercentSign)
+        var names = NameAffixes;
+        if (names.IsPercentSign)
         {
-            AppendPercentParts(parts, in body, showNegativeSign, showPositiveSign, percentSignType: "unit");
+            AppendPercentParts(parts, in body, sign, percentSignType: "unit");
             return;
         }
 
-        var affixes = pluralAffixes.Of(Locale, in body);
+        var affixes = withName ? names.Of(names.CategoryOf(Locale, in body)) : Affixes.None;
         parts.AddRange(affixes.BeforeNumber);
         if (affixes.HasNumber)
         {
-            AppendSignPart(parts, showNegativeSign, showPositiveSign);
+            AppendSignPart(parts, sign);
             AddNumberParts(parts, in body);
             parts.AddRange(affixes.AfterNumber);
         }
     }
+
+    /// <summary>The patterns of the unit's or the currency's name, for a style that writes one.</summary>
+    private PluralAffixes NameAffixes => _affixes ??= Currency is not null ? ResolveCurrencyAffixes(Currency) : ResolveUnitAffixes();
 
     /// <summary>
     /// The provider's names, or the code where it has none, in CLDR's patterns of a number and a currency's name. What such a
@@ -1290,6 +1315,9 @@ internal sealed class JsNumberFormat : ObjectInstance
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
     private readonly record struct Affixes(NumberFormatPart[] BeforeNumber, NumberFormatPart[] AfterNumber, bool HasNumber)
     {
+        /// <summary>The number alone.</summary>
+        internal static Affixes None => new([], [], HasNumber: true);
+
         internal static Affixes Of(string type, string pattern)
         {
             var number = pattern.IndexOf("{0}", StringComparison.Ordinal);
@@ -1346,24 +1374,23 @@ internal sealed class JsNumberFormat : ObjectInstance
         internal bool IsPercentSign { get; }
 
         /// <summary>
-        /// The pattern of the number as it is written: English has 1 second and 1.0 seconds, and 1K seconds because that is 1000.
+        /// The plural category of the number as it is written: English has 1 second and 1.0 seconds, and 1K seconds because that
+        /// is 1000. It is not asked for where it does not matter.
         /// </summary>
-        internal Affixes Of(string locale, in NumberBody body)
-        {
-            if (_isInvariant || body.NonFinite is not null)
-            {
-                return _other;
-            }
+        internal string CategoryOf(string locale, in NumberBody body)
+            => _isInvariant || body.NonFinite is not null
+                ? "other"
+                : Data.PluralRulesData.Select(locale, ordinal: false, Data.PluralOperands.OfScaled(body.IntegerDigits, body.FractionDigits, body.Exponent));
 
-            return Data.PluralRulesData.Select(locale, ordinal: false, Data.PluralOperands.OfScaled(body.IntegerDigits, body.FractionDigits, body.Exponent)) switch
-            {
-                "zero" => _zero,
-                "one" => _one,
-                "two" => _two,
-                "few" => _few,
-                "many" => _many,
-                _ => _other,
-            };
-        }
+        /// <summary>The pattern of a plural category.</summary>
+        internal Affixes Of(string category) => category switch
+        {
+            "zero" => _zero,
+            "one" => _one,
+            "two" => _two,
+            "few" => _few,
+            "many" => _many,
+            _ => _other,
+        };
     }
 }

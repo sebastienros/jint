@@ -3120,14 +3120,12 @@ de.formatRangeToParts(1, 5).map(p => p.value).join('');      // "1,00 $ – 5,00
 
 // 5.x — one partition, read two ways
 nf.formatRangeToParts(-5, -1).map(p => p.value).join('');    // "-$5.00–1.00"
-de.formatRangeToParts(1, 5).map(p => p.value).join('');      // "1,00 – 5,00 $"
+de.formatRangeToParts(1, 5).map(p => p.value).join('');      // "1,00–5,00 $"
 ```
 
-The collapse itself is unchanged, and so is every string `formatRange` returned: a prefix-currency locale
-whose two ends share a sign *and* a symbol writes them once at the front and tightens the separator, a
-suffix-currency locale whose two ends share a trailing symbol writes it once at the back, and a shared symbol
-with no shared sign is not collapsed at all. Those are the three shapes test262's `formatRange/en-US.js` and
-`formatRange/pt-PT.js` assert, and neither file asserts the parts — which is what let the two drift.
+What the two ends share is written once in both lanes. Which part of them that is, and what stands between them, is in
+4.316. test262's `formatRange/en-US.js` and `formatRange/pt-PT.js` assert three shapes of it for the string alone, which is
+what let the two drift.
 
 **What could break:** a caller reading `formatRangeToParts` for a **currency** range whose two endpoints
 share affixes now gets the elided list rather than two full endpoints, and the shared `literal` separator is
@@ -10881,6 +10879,33 @@ locale:
 
 **What could break:** recorded or compared names, above all outside English, and code that expects a code back as it was
 written.
+
+### 4.316 A range of numbers is written as in browsers
+
+`formatRange` and `formatRangeToParts` of `Intl.NumberFormat` wrote what the two ends share once for some currencies only,
+and the separator of English in every language but Portuguese. The separator is now CLDR 48's for the locale, and what is
+written once is what ICU, which browsers use, writes once:
+
+| Locale and options | Range | 4.x / earlier 5.0 | 5.x |
+| --- | --- | --- | --- |
+| `en`, `{ style: "unit", unit: "meter" }` | 1, 2 | `1 m–2 m` | `1–2 m` |
+| `en`, `{ notation: "compact", compactDisplay: "long" }` | 1000, 2000 | `1 thousand–2 thousand` | `1–2 thousand` |
+| `en`, `{ notation: "compact" }` | 1000, 2000 | `1K–2K` | `1K – 2K` |
+| `en-CA`, `USD` | 3, 5 | `$3.00 – $5.00` | `US$3.00–5.00` |
+| `de`, `EUR` | 3, 5 | `3,00 – 5,00 €` | `3,00–5,00 €` |
+| `en` | -2, -1 | `-2–-1` | `-2 – -1` |
+| `ja` | 1, 2 | `1–2` | `1～2` |
+| `es` | 1, 2 | `1–2` | `1-2` |
+| `de` | 1, 1 | `~1` | `≈1` |
+
+- The name of a unit or a currency is written once. A sign, a symbol, a percent sign and an abbreviation are written once if
+  both ends have the same and it is longer than one character. Otherwise each end has its own, and the separator has spaces
+  around it. An exponent is always written with each end.
+- In `formatRangeToParts` what is written once has the `source` `"shared"`. It had the one of the end it was taken from.
+- The sign of an approximate value stands where a minus sign would, `€ ~3` in Dutch, and not before everything.
+
+**What could break:** recorded, compared or parsed ranges, and code that takes the currency of a range from the parts whose
+`source` is `"startRange"`.
 
 ## 5. New in v5
 

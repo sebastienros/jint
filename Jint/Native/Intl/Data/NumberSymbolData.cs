@@ -14,7 +14,7 @@ namespace Jint.Native.Intl.Data;
 /// </remarks>
 internal sealed class NumberSymbols
 {
-    internal NumberSymbols(string decimalSeparator, string group, string percentSign, string plusSign, string minusSign, string? currencyDecimal = null, string? currencyGroup = null, string timeSeparator = ":", string exponentSeparator = "E", string nan = "NaN", string infinity = "\u221e")
+    internal NumberSymbols(string decimalSeparator, string group, string percentSign, string plusSign, string minusSign, string? currencyDecimal = null, string? currencyGroup = null, string timeSeparator = ":", string exponentSeparator = "E", string nan = "NaN", string infinity = "\u221e", string approximatelySign = "~")
     {
         Decimal = decimalSeparator;
         Group = group;
@@ -27,6 +27,7 @@ internal sealed class NumberSymbols
         ExponentSeparator = exponentSeparator;
         NaN = nan;
         Infinity = infinity;
+        ApproximatelySign = approximatelySign;
         HasBidiControls = ContainsBidiControl(percentSign) || ContainsBidiControl(plusSign) || ContainsBidiControl(minusSign);
     }
 
@@ -53,6 +54,9 @@ internal sealed class NumberSymbols
 
     /// <summary>What is written for infinity, without its sign.</summary>
     internal string Infinity { get; }
+
+    /// <summary>What a range is written with whose ends are the same once rounded: <c>~</c>, or German's <c>≈</c>.</summary>
+    internal string ApproximatelySign { get; }
 
     /// <summary>Whether a sign or the percent sign carries a bidi control that a part list reports as a literal.</summary>
     internal bool HasBidiControls { get; }
@@ -109,8 +113,8 @@ internal readonly record struct GroupSizes(int Primary, int Secondary);
 
 /// <summary>
 /// What CLDR's number patterns say of a locale in one numbering system: the group sizes of the decimal, percent, currency
-/// and accounting patterns, which need not agree (Marathi writes <c>12,34,567</c> and <c>1,234,567%</c>), and the text
-/// around a percentage and around an amount.
+/// and accounting patterns, which need not agree (Marathi writes <c>12,34,567</c> and <c>1,234,567%</c>), the text
+/// around a percentage and around an amount, and the text between the ends of a range.
 /// </summary>
 /// <remarks>
 /// <c>PercentPattern</c> is the pattern of a negative percentage: <c>-</c> where a number's sign, <c>0</c> where its digits
@@ -124,7 +128,8 @@ internal sealed record NumberPatterns(
     GroupSizes Accounting,
     string PercentPattern,
     CurrencyPattern CurrencyPattern,
-    CurrencyPattern AccountingPattern);
+    CurrencyPattern AccountingPattern,
+    string RangeSeparator = "\u2013");
 
 /// <summary>
 /// The text around an amount by the sign it is written with: <c>¤</c> where its currency goes, <c>0</c> where its digits and
