@@ -585,11 +585,13 @@ internal sealed partial class MathInstance : BuiltinShapeObject
         return lowest;
     }
 
-    [JsFunction]
+    [JsFunction(FastCall = true, Leaf = true)]
     private static JsValue Pow(JsValue thisObject, [ToNumber] double x, [ToNumber] double y)
     {
-        // check easy case where values are valid
-        if (x > 1 && y > 1 && x < int.MaxValue && y < int.MaxValue)
+        // A positive finite base with a finite non-zero exponent meets none of the special cases of
+        // https://tc39.es/ecma262/#sec-numeric-types-number-exponentiate, so HandlePowUnlikely would
+        // end in this same call.
+        if (x > 0 && y != 0 && double.IsFinite(x) && double.IsFinite(y))
         {
             return System.Math.Pow(x, y);
         }
@@ -859,21 +861,21 @@ internal sealed partial class MathInstance : BuiltinShapeObject
     // enough that JIT may decline to inline these tiny callees by default. Spec edge cases (NaN,
     // ±0, ±Infinity) are handled by the System.Math implementations themselves for these three.
 
-    [JsFunction]
+    [JsFunction(FastCall = true, Leaf = true)]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static JsValue Sqrt(JsValue thisObject, [ToNumber] double x)
     {
         return System.Math.Sqrt(x);
     }
 
-    [JsFunction]
+    [JsFunction(FastCall = true, Leaf = true)]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static JsValue Tan(JsValue thisObject, [ToNumber] double x)
     {
         return System.Math.Tan(x);
     }
 
-    [JsFunction]
+    [JsFunction(FastCall = true, Leaf = true)]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static JsValue Tanh(JsValue thisObject, [ToNumber] double x)
     {
