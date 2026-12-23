@@ -172,7 +172,7 @@ public class IntlCurrencyFormatTests
     }
 
     /// <summary>
-    /// https://tc39.es/ecma402/#sec-setnumberformatunitoptions reads and checks the currency for every style and keeps it for the
+    /// ECMA-402's SetNumberFormatUnitOptions reads and checks the currency for every style and keeps it for the
     /// currency style alone: the others have neither its name nor its separators.
     /// </summary>
     [TestCase("", "12\u00a0345,5")]

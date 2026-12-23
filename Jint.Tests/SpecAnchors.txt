@@ -15,7 +15,7 @@
 # resolving here until somebody re-runs that.
 #
 verified: 2026-12-23
-anchors: 1445
+anchors: 1444
 absent: 2
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
@@ -1095,7 +1095,6 @@ ecma402 sec-runtime-semantics-stringintlmv
 ecma402 sec-segment-iterator-objects
 ecma402 sec-segments-objects
 ecma402 sec-setnumberformatdigitoptions
-ecma402 sec-setnumberformatunitoptions
 ecma402 sec-textdirectionoflocale
 ecma402 sec-the-intl-collator-constructor
 ecma402 sec-tointlmathematicalvalue
