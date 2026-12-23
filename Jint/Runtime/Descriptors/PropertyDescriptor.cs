@@ -15,7 +15,8 @@ public class PropertyDescriptor
     /// An internal bit, not a <see cref="PropertyFlag"/> member, on a data descriptor whose owner has to see every write
     /// to it: the member-write cache, which otherwise stores into a writable data descriptor directly
     /// (<c>JintMemberExpression.TryAssignFast</c>), leaves it to [[Set]], which ends in the owner's DefineOwnProperty. It
-    /// changes no attribute. %ArrayIteratorPrototype%'s own <c>next</c> carries it (sebastienros/jint#4418).
+    /// changes no attribute. %ArrayIteratorPrototype%'s own <c>next</c> carries it (sebastienros/jint#4418), and so does
+    /// the <c>length</c> of %Array.prototype%, whose elements an assignment can delete (sebastienros/jint#4981).
     /// </summary>
     internal const PropertyFlag WritesThroughDefineOwnProperty = (PropertyFlag) 64;
 

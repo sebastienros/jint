@@ -88,7 +88,7 @@ public class ArrayLikeObjectLaneTests
 
         // and the array-like claims the receiver guards of Array.prototype.keys/values/entries and the
         // destructuring fast path consult
-        host.GetLength().Should().Be(1u);
+        host.LengthOfArrayLike().Should().Be(1ul);
         host.HasOriginalIterator(out _).Should().Be(true);
         host.IsArray().Should().Be(false);
     }

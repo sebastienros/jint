@@ -99,7 +99,10 @@ public sealed partial class ArrayPrototype : ArrayInstance
         _prototype = objectPrototype;
         // Array.prototype keeps an explicit length descriptor (preserves its exact PropertyFlag.Writable
         // attributes; it's a one-time per-realm object so there is no allocation concern here).
-        _lengthDescriptor = new PropertyDescriptor(JsNumber.PositiveZero, PropertyFlag.Writable);
+        // An assignment to it has to delete the elements past the new length, which DefineOwnProperty does
+        // (https://tc39.es/ecma262/#sec-arraysetlength), so the member-write lanes must not store into the
+        // descriptor themselves (sebastienros/jint#4981).
+        _lengthDescriptor = new PropertyDescriptor(JsNumber.PositiveZero, PropertyFlag.Writable | PropertyDescriptor.WritesThroughDefineOwnProperty);
         _realm = realm;
         _constructor = arrayConstructor;
         _joinStack = new(engine);
@@ -844,7 +847,7 @@ public sealed partial class ArrayPrototype : ArrayInstance
                         : depth - 1;
 
                     var objectInstance = (ObjectInstance) element;
-                    var elementLen = objectInstance.GetLength();
+                    var elementLen = objectInstance.LengthOfArrayLike();
                     targetIndex = FlattenIntoArray(target, ArrayOperations.For(objectInstance, forWrite: false), elementLen, targetIndex, newDepth);
                 }
                 else
@@ -921,7 +924,7 @@ public sealed partial class ArrayPrototype : ArrayInstance
                             : depth - 1;
 
                         var objectInstance = (ObjectInstance) element;
-                        var elementLen = objectInstance.GetLength();
+                        var elementLen = objectInstance.LengthOfArrayLike();
                         FlattenIntoArrayDense(ref builder, ArrayOperations.For(objectInstance, forWrite: false), elementLen, newDepth);
                     }
                     else
@@ -1240,13 +1243,14 @@ public sealed partial class ArrayPrototype : ArrayInstance
     }
 
     /// <summary>
-    /// https://tc39.es/proposal-relative-indexing-method/#sec-array-prototype-additions
+    /// https://tc39.es/ecma262/#sec-array.prototype.at
     /// </summary>
     [JsFunction(Length = 1, FastCall = true)]
     private JsValue At(JsValue thisObject, JsValue arg0)
     {
         var target = TypeConverter.ToObject(_realm, thisObject);
-        var len = target.GetLength();
+        // At most 2^53 - 1, so signed and exact in the double arithmetic below.
+        var len = (long) target.LengthOfArrayLike();
         var relativeIndex = TypeConverter.ToInteger(arg0);
 
         long actualIndex;
@@ -1259,7 +1263,7 @@ public sealed partial class ArrayPrototype : ArrayInstance
             actualIndex = (long) relativeIndex;
         }
 
-        if (actualIndex < 0 || (ulong) actualIndex >= len)
+        if (actualIndex < 0 || actualIndex >= len)
         {
             return Undefined;
         }

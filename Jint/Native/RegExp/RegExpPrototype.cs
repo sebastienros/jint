@@ -382,8 +382,9 @@ internal sealed partial class RegExpPrototype : Prototype
             }
 
             var result = results[i];
-            var nCaptures = (int) result.GetLength();
-            nCaptures = System.Math.Max(nCaptures - 1, 0);
+            // Step 14.a-b: a script's own exec chooses this number, up to 2^53 - 1.
+            var resultLength = result.LengthOfArrayLike();
+            var nCaptures = resultLength > 0 ? resultLength - 1 : 0;
             var matched = TypeConverter.ToString(result.Get(0));
             var matchLength = matched.Length;
             // Step 14.e: clamp the reported index between 0 and lengthS. The clamp is what establishes
@@ -393,11 +394,16 @@ internal sealed partial class RegExpPrototype : Prototype
             // int.MinValue and would turn a far-right index into 0.
             var reportedIndex = TypeConverter.ToInteger(result.Get(PropertyIndex));
             var position = (int) System.Math.Max(System.Math.Min(reportedIndex, lengthS), 0);
-            uint n = 1;
+            ulong n = 1;
 
             captures.Clear();
             while (n <= nCaptures)
             {
+                if (n % ConstraintCheckInterval == 0)
+                {
+                    _engine.Constraints.Check();
+                }
+
                 var capN = result.Get(n);
                 var value = !capN.IsUndefined() ? TypeConverter.ToString(capN) : "";
                 captures.Add(value);

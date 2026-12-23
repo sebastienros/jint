@@ -53,7 +53,7 @@ public sealed class JsTypedArray : ObjectInstance
 
     public uint Length => GetLength();
 
-    internal override uint GetLength()
+    internal uint GetLength()
     {
         var record = IntrinsicTypedArrayPrototype.MakeTypedArrayWithBufferWitnessRecord(this, ArrayBufferOrder.Unordered);
         return record.IsTypedArrayOutOfBounds ? 0 : record.TypedArrayLength;
