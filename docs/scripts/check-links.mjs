@@ -26,6 +26,9 @@ const decodeHtml = (value) => value
   .replace(/&#x([0-9a-f]+);/gi, (_, code) => String.fromCodePoint(Number.parseInt(code, 16)))
   .replace(/&#([0-9]+);/g, (_, code) => String.fromCodePoint(Number.parseInt(code, 10)));
 
+// The path of a generated file as the site addresses it, with slashes on Windows too.
+const sitePath = (root, file) => relative(root, file).split(sep).join("/");
+
 const htmlFilesUnder = (directory) => {
   const files = [];
 
@@ -126,7 +129,7 @@ export const checkSite = (distDirectory, configuredBase = "/") => {
   let checkedFragments = 0;
 
   for (const page of pages) {
-    const source = relative(root, page).split(sep).join("/");
+    const source = sitePath(root, page);
     const pageUrl = new URL(`${base}${source}`, "https://docs.invalid");
     const html = readFileSync(page, "utf8");
 
@@ -184,7 +187,7 @@ export const checkSite = (distDirectory, configuredBase = "/") => {
         problems.push({
           source,
           link: rawLink,
-          reason: `${relative(root, target)} has no #${fragment}`
+          reason: `${sitePath(root, target)} has no #${fragment}`
         });
       }
     }
