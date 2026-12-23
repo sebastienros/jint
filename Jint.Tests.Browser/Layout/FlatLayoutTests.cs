@@ -770,6 +770,48 @@ public class FlatLayoutTests
     }
 
     /// <summary>
+    /// https://www.w3.org/TR/CSS2/box.html#padding-properties — a percentage padding is of the containing block's width,
+    /// where the box's own width is added up and where its content is placed. The box and its content as "x,width";
+    /// every value is Edge's, in a 400px parent.
+    /// </summary>
+    [TestCase("<div id=x style='width:100px;padding:0 10%'>{0}</div>", "0,180", "40,100")]
+    [TestCase("<div id=x style='width:100px;padding-left:10%'>{0}</div>", "0,140", "40,100")]
+    [TestCase("<div id=x style='padding:0 10%'>{0}</div>", "0,400", "40,320")]
+    [TestCase("<div id=x style='max-width:200px;padding:0 10%'>{0}</div>", "0,280", "40,200")]
+    [TestCase("<div id=x style='box-sizing:border-box;width:100px;padding:0 10%'>{0}</div>", "0,100", "40,20")]
+    [TestCase("<div id=x style='width:100px;padding:0 calc(5% + 3px);border:2px solid'>{0}</div>", "0,150", "25,100")]
+    [TestCase("<div style='width:200px;padding:0 10%'><div id=x style='width:50px;padding:0 10%'>{0}</div></div>", "40,90", "60,50")]
+    [TestCase("<div style='display:flex'><div id=x style='flex:0 0 100px;padding:0 10%'>{0}</div></div>", "0,180", "40,100")]
+    [TestCase("<div style='display:flex'><div id=x style='box-sizing:border-box;flex:0 0 100px;padding:0 10%'>{0}</div></div>", "0,100", "40,20")]
+    [TestCase("<div style='display:flex'><div id=x style='flex:1;padding:0 10%'>{0}</div><div style='flex:1'></div></div>", "0,240", "40,160")]
+    [TestCase("<div style='display:flex;padding:0 50px'><div id=x style='flex:0 0 100px;padding:0 10%'>{0}</div></div>", "50,160", "80,100")]
+    [TestCase("<div style='display:flex;flex-direction:column'><div id=x style='width:100px;padding:0 10%'>{0}</div></div>", "0,180", "40,100")]
+    [TestCase("<div style='display:grid;grid-template-columns:100px 200px'><div></div><div id=x style='padding:0 10%'>{0}</div></div>", "100,200", "120,160")]
+    [TestCase("<div style='display:grid;grid-template-columns:100px 200px;column-gap:20px'><div id=x style='grid-column:1/3;padding:0 10%'>{0}</div></div>", "0,320", "32,256")]
+    [TestCase("<div style='position:relative;width:300px;border:5px solid'><div style='width:50px'><div id=x style='position:absolute;left:0;width:100px;padding:0 10%'>{0}</div></div></div>", "5,160", "35,100")]
+    [TestCase("<div style='position:relative;width:300px;padding:0 50px'><div id=x style='position:absolute;left:0;width:100px;padding:0 10%'>{0}</div></div>", "0,180", "40,100")]
+    [TestCase("<div style='position:relative;width:300px'><div id=x style='position:absolute;left:0;box-sizing:border-box;width:100px;padding:0 10%'>{0}</div></div>", "0,100", "30,40")]
+    [TestCase("<div style='position:relative;width:300px'><div id=x style='position:absolute;left:0;right:100px;padding:0 10%'>{0}</div></div>", "0,200", "30,140")]
+    [TestCase("<div style='position:relative;width:300px'><div id=x style='position:absolute;left:0;padding:0 10%'><div id=in style='width:50px'></div></div></div>", "0,110", "30,50")]
+    [TestCase("<div style='position:relative;width:300px'><div id=x style='position:fixed;left:0;width:100px;padding:0 10%'>{0}</div></div>", "0,356", "128,100")]
+    // A row sized by its items has room for them and its padding, and keeps it when the row it is in is too narrow.
+    [TestCase("<div style='display:flex'><div id=x style='display:flex;padding:0 10%'><div id=in style='flex:none;width:50px'></div></div></div>", "0,130", "40,50")]
+    [TestCase("<div style='display:flex;width:100px'><div id=x style='display:flex;padding:0 10%'><div id=in style='flex:none;width:50px'></div></div><div style='flex:none;width:80px'></div></div>", "0,70", "10,50")]
+    public async Task APercentagePaddingIsOfTheContainingBlocksWidth(string markup, string box, string content)
+    {
+        await using var browser = new global::Jint.Browser.Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<!doctype html><div style='width:400px'>" + markup.Replace("{0}", "<div id=in></div>", StringComparison.Ordinal) + "</div>");
+
+        async Task<string?> XAndWidth(string id)
+            => await page.EvaluateAsync<string>($"(r => Math.round(r.x * 100) / 100 + ',' + Math.round(r.width * 100) / 100)(document.getElementById('{id}').getBoundingClientRect())");
+
+        (await XAndWidth("x")).Should().Be(box);
+        (await XAndWidth("in")).Should().Be(content);
+        page.Errors.Should().BeEmpty();
+    }
+
+    /// <summary>
     /// https://drafts.csswg.org/css-grid-2/#layout-algorithm — a grid item is as wide as the column tracks it
     /// spans and the gaps between them, whether the track count and the span come from a var() or not.
     /// </summary>
