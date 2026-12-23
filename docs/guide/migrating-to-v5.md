@@ -10451,11 +10451,6 @@ partition the specification defines, whose numbers come from `Intl.NumberFormat`
 - `resolvedOptions()` reports `"2-digit"` for minutes and seconds after a numeric unit.
 - The unit names and the separator of a digital duration are the locale's ([4.302](#4-302-a-unit-is-written-in-the-locale-s-language)).
 
-`Intl.NumberFormat` changed with it. A decimal string with more digits than a double holds now follows `roundingMode`
-and `roundingIncrement` and keeps its fraction beside a unit, and such a string and a `BigInt` follow
-`roundingPriority`. A unit's name agrees with the rounded number: `1.4` without fraction digits is `1 second`, not
-`1 seconds`.
-
 **What could break:** recorded or parsed durations with a numeric unit, or in a language other than English.
 
 ### 4.300 On Windows, `Temporal` no longer accepts `Asia/Mumbai`, which is not a time zone name
@@ -10526,8 +10521,6 @@ new Intl.DurationFormat("da", { style: "digital" })
   not sanction, which it used to name in English.
 - A provider's own patterns are used for every plural category they have, where only `One` and `Other` were read.
   Where a provider answers `null`, CLDR's pattern is written instead of an English one.
-
-`Intl.PluralRules` no longer throws for a number of thirty digits or more that is written with a fraction.
 
 **What could break:** recorded, compared or parsed units and durations, in English as well, and a provider that relied on
 only `One` and `Other` being read.
