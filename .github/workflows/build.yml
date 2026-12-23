@@ -61,8 +61,19 @@ jobs:
         key: test262-generated-${{ hashFiles('Jint.Tests.Test262/Test262Harness.settings.json') }}
         enableCrossOsArchive: true
 
+    # A preview is numbered as the patch after the newest 4.x release, read from the tags, so that it always sorts
+    # above that release. VersionPrefix is raised by hand and went stale twice (#2941), which put every preview below
+    # versions already on nuget.org. The tags come from the remote because the checkout is shallow.
     - name: Pack with dotnet
-      run: dotnet pack Jint/Jint.csproj --output artifacts --configuration Release -p:VersionSuffix=preview-$GITHUB_RUN_NUMBER -p:ContinuousIntegrationBuild=True
+      run: |
+        latest=$(git ls-remote --tags --refs origin 'v4.*' | sed 's|.*refs/tags/v||' | grep -E '^4\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+        if [ -z "$latest" ]; then
+          echo '::error::Found no v4.x.y release tag to number the preview after.'
+          exit 1
+        fi
+        prefix="${latest%.*}.$((${latest##*.} + 1))"
+        echo "Latest release $latest, packing $prefix-preview-$GITHUB_RUN_NUMBER"
+        dotnet pack Jint/Jint.csproj --output artifacts --configuration Release -p:VersionPrefix=$prefix -p:VersionSuffix=preview-$GITHUB_RUN_NUMBER -p:ContinuousIntegrationBuild=True
 
     - name: Push with dotnet
       run: dotnet nuget push artifacts/*.nupkg --api-key ${{ secrets.MYGET_API_KEY }} --skip-duplicate --source https://www.myget.org/F/jint/api/v2/package
