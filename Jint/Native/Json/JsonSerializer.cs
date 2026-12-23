@@ -522,9 +522,9 @@ public sealed class JsonSerializer
             if (oi.IsSpecArray())
             {
                 _propertyList = new List<JsValue>();
-                var len = oi.GetLength();
-                CountProperties(len);
-                var k = 0;
+                var len = oi.LengthOfArrayLike();
+                CountProperties((long) len);
+                ulong k = 0;
                 while (k < len)
                 {
                     if (k > 0 && k % ConstraintCheckInterval == 0)
