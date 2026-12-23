@@ -1,6 +1,7 @@
 #nullable enable
 
 using Jint.Native;
+using Jint.Runtime;
 using Jint.Tests.Runtime.Debugger;
 
 namespace Jint.Tests.Runtime;
@@ -51,6 +52,74 @@ public class StringAppendInPlaceTests
         var engine = new Engine();
 
         engine.Evaluate(script).AsString().Should().Be(expected);
+    }
+
+    /// <summary>
+    /// A compound assignment reads its left operand before it runs its right-hand side
+    /// (https://tc39.es/ecma262/#sec-assignment-operators-runtime-semantics-evaluation), so what the right-hand side
+    /// appends to the same variable is not in the result. The append extends the very string that was read, which is
+    /// still the one its binding owns, so neither its identity nor its ownership tells: only its length does.
+    /// </summary>
+    [Theory]
+    [InlineData("function f() { let s = 'x'; s += 'a'; function g() { s += 'b'; return 'c'; } s += g(); return s; } f()", "xac")]
+    [InlineData("function f() { let s = 'x'; s += 'a'; function g() { s += 'b'; return 'c'; } var v = (s += g()); return v + '|' + s; } f()", "xac|xac")]
+    [InlineData("function f() { eval(''); var s = 'x'; s += 'a'; function g() { s += 'b'; return 'c'; } s += g(); return s; } f()", "xac")]
+    [InlineData("function f() { eval(''); var s = 'x'; s += 'a'; function g() { s += 'b'; return 'c'; } var v = (s += g()); return v + '|' + s; } f()", "xac|xac")]
+    [InlineData("function f() { eval(\"var s = 'x'; s += 'a'; 0;\"); s += (function () { s += 'b'; return 'c'; })(); return s; } f()", "xac")]
+    [InlineData("function f() { let s = 'x'; s += 'a'; (function () { s += (s += 'b', 'c'); })(); return s; } f()", "xac")]
+    [InlineData("function f() { let s = 'x'; s += 'a'; s += { toString() { s += 'b'; return 'c'; } }; return s; } f()", "xac")]
+    [InlineData("function f() { eval(''); var s = 'x'; s += 'a'; s += { toString() { s += 'b'; return 'c'; } }; return s; } f()", "xac")]
+    [InlineData("function f() { let s = 'x'; s += 'a'; var o = { get p() { s += 'b'; return 'c'; } }; s += o.p; return s; } f()", "xac")]
+    [InlineData("function f() { let s = 'x'; s += 'a'; s += eval(\"s += 'b'; 'c'\"); return s; } f()", "xac")]
+    [InlineData("function f() { let s = 'x', t; s += 'a'; s += (s += 'b', t = s, 'c'); return t + '|' + s; } f()", "xab|xac")]
+    [InlineData("function f() { let s = 'x'; s += 'a'; s += (s += 'b', ''); return s; } f()", "xa")]
+    [InlineData("function f() { eval(''); var s = 'x'; s += 'a'; s += (s += 'b', ''); return s; } f()", "xa")]
+    [InlineData("function f() { let s = ''; s += ''; s += (s += 'b', 'c'); return s; } f()", "c")]
+    [InlineData("function f() { eval(''); var s = ''; s += ''; s += (s += 'b', ''); return s + '|' + s.length; } f()", "|0")]
+    [InlineData("function f() { let s = 'x'; s += 'a'; s += (s += (s += 'b', 'c'), 'd'); return s; } f()", "xad")]
+    [InlineData("function f() { let s = 'x'; s += 'a'; for (let i = 0; i < 3; i++) s += (s += 'b', i); return s; } f()", "xa012")]
+    [InlineData("function f() { let s = 'x'; s += 'a'; s += (s += 'b', 'c'); var held = s; s += 'd'; s += 'e'; return held + '|' + s; } f()", "xac|xacde")]
+    [InlineData("function f() { let s = 'x'; s += 'a'; try { s += (s += 'b', (() => { throw 1; })()); } catch { } return s; } f()", "xab")]
+    [InlineData("function f() { let s = '1'; s += '2'; s -= (s += '3', 0); return s; } f()", "12")]
+    [InlineData("function f() { let s = '1'; s += '2'; var v = (s *= (s += '3', 1)); return v + '|' + s; } f()", "12|12")]
+    [InlineData("function f() { let s = '1'; s += '2'; s |= (s += '3', 0); return s; } f()", "12")]
+    [InlineData("function f() { let s = '1'; s += '2'; s **= (s += '3', 1); return s; } f()", "12")]
+    public void ARightHandSideThatAppendsToTheVariableDoesNotReachTheResult(string script, string expected)
+    {
+        var engine = new Engine();
+
+        TypeConverter.ToString(engine.Evaluate(script)).Should().Be(expected);
+    }
+
+    /// <summary>
+    /// The text the left operand had is found again behind appends that filled its chunk and started others, at every
+    /// length around the first chunks' ends. The <c>'!'</c> goes after that text, and the string can be appended to again.
+    /// </summary>
+    [Theory]
+    [InlineData("let s = '';")]
+    [InlineData("eval(''); var s = '';")]
+    public void ALongAppendByTheRightHandSideDoesNotReachTheResult(string declaration)
+    {
+        var engine = new Engine();
+        engine.Execute($$"""
+            function f(before, inside) {
+                {{declaration}}
+                for (var i = 0; i < before; i++) s += String.fromCharCode(97 + i % 26);
+                s += (function () { for (var i = 0; i < inside; i++) s += '0123456789'; return '!'; })();
+                s += '?';
+                return s;
+            }
+            """);
+
+        const string Alphabet = "abcdefghijklmnopqrstuvwxyz";
+        for (var before = 2; before < 80; before++)
+        {
+            var text = string.Concat(Enumerable.Range(0, before).Select(i => Alphabet[i % 26]));
+            foreach (var inside in new[] { 1, 5, 300 })
+            {
+                engine.Invoke("f", before, inside).AsString().Should().Be(text + "!?");
+            }
+        }
     }
 
     /// <summary>
