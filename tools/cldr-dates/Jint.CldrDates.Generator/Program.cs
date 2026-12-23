@@ -150,9 +150,9 @@ var unitCode = EmitSlotHeaderCode(
     unitResult);
 var metaZoneCode = zoneTable.EmitCode(pin);
 
-var nonLatinDefaults = DefaultNumberingSystems.NonLatin(inputs, ids);
-Console.WriteLine($"  default numbering systems: {nonLatinDefaults.Count} of {ids.Count} locales default to one that is not latn");
-var numberingCode = DefaultNumberingSystems.EmitCode(pin, ids.Count, nonLatinDefaults);
+var numberingSystems = LocaleNumberingSystems.Read(inputs, ids);
+Console.WriteLine($"  numbering systems: {numberingSystems.Defaults.Count} of {ids.Count} locales default to one that is not latn, {numberingSystems.Natives.Count} have a native one that is not");
+var numberingCode = numberingSystems.EmitCode(pin, ids.Count);
 var pluralCode = PluralRules.EmitCode(pin, inputs);
 
 var numberSymbols = NumberSymbols.Build(inputs, ids, parents);

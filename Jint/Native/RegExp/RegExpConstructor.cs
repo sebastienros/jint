@@ -898,10 +898,7 @@ AppendEscapedNewLine:
     {
         // The matcher's diagnostics are structured codes rather than prose, so the message comes from
         // Acornima's validator, which reads the same grammar; it is only consulted on this failure path.
-        var message = !Tokenizer.ValidateRegExp(pattern, flags, out var error, Engine.BaseParserOptions.EcmaVersion, Engine.BaseParserOptions.ExperimentalESFeatures)
-            ? error!.Description
-            : fallbackMessage;
-        Throw.SyntaxError(realm, message);
+        Throw.SyntaxError(realm, RegExpValidator.GetSyntaxError(pattern, flags) ?? fallbackMessage);
     }
 
     /// <summary>

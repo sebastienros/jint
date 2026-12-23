@@ -67,7 +67,8 @@ The proposal adds one field to the **Agent Record**
 ([`#sec-agents`](https://tc39.es/proposal-async-context/#sec-agents)):
 
 > `[[AsyncContextMapping]]` — an Async Context Mapping — "A map from the AsyncContext.Variable instances to the
-> saved ECMAScript language value. The map is initially empty."
+> saved ECMAScript language value. The map is initialized with the return value of AsyncContextMappingCreate() at
+> agent creation time."
 
 Jint already models the Agent Record, and it already stores exactly one other Agent Record field there:
 
@@ -129,15 +130,17 @@ each, so keeping the spec names is free and makes every call site checkable agai
 ### 2.2 The mapping representation: copy-on-write array, `null` for empty
 
 The spec type is a *List* of records with unique keys
-([`#sec-asynccontext-mapping-record-specification-type`](https://tc39.es/proposal-async-context/#sec-asynccontext-mapping-record-specification-type)),
-and `Variable.prototype.run` builds a **new** list on every call — steps 4-7 copy every record whose key is not
-this variable, then append one:
+([`#sec-asynccontext-mapping-specification-type`](https://tc39.es/proposal-async-context/#sec-asynccontext-mapping-specification-type)),
+and `Variable.prototype.run` builds a **new** list on every call. It does so through
+[`AsyncContextMappingUpdate`](https://tc39.es/proposal-async-context/#sec-AsyncContextMappingUpdate), which copies
+every record whose key is not this variable, then appends one:
 
-> 4. Let _asyncContextMapping_ be a new empty Async Context Mapping.
-> 5. For each Async Context Mapping Record _p_ of _previousContextMapping_, do
->    1. If SameValueZero(_p_.[[AsyncContextKey]], _asyncVariable_) is *false*, then … Append _q_ to _asyncContextMapping_.
-> 6. Let _p_ be the Async Context Mapping Record { [[AsyncContextKey]]: _asyncVariable_, [[AsyncContextValue]]: _value_ }.
-> 7. Append _p_ to _asyncContextMapping_.
+> 1. Let _newMapping_ be a new empty List.
+> 2. For each Record _r_ of _mapping_, do
+>    1. If SameValue(_r_.[[Key]], _key_) is *false*, then
+>       1. Append _r_ to _newMapping_.
+> 3. Append the Record { [[Key]]: _key_, [[Value]]: _value_ } to _newMapping_.
+> 4. Return _newMapping_.
 
 Copy-on-write over a flat array *is* that algorithm, and the expected size supports it. The champions'
 [`MEMORY-MANAGEMENT.md`](https://github.com/tc39/proposal-async-context/blob/master/MEMORY-MANAGEMENT.md) says a
@@ -170,7 +173,7 @@ Three properties this shape gives us, each load-bearing later:
   AsyncContext holds `null` on the agent, in every captured field, and in every job. This is the same disarm
   shape as `Engine._atomicsWaiterDeadlines` (`Jint/Engine.Pump.cs:26`) and `Engine._webApi`
   (`Jint/Engine.WebApi.cs:17`), and for the same reason: the field being null is the whole cost of the check.
-- **Keys compare by reference.** `SameValueZero` on an `AsyncContext.Variable` instance — always an object — is
+- **Keys compare by reference.** `SameValue` on an `AsyncContext.Variable` instance — always an object — is
   reference equality, so a lookup is `ReferenceEquals` over an array with no hashing and no `JsValue`
   comparison semantics involved.
 - **A snapshot is one reference.** Capturing is a field read; there is no copy, no defensive clone, and no
@@ -773,7 +776,7 @@ none of them are wall-clock flaky.
 ## Appendix: sources read
 
 **Normative.** `tc39/proposal-async-context@master` `spec.html`, read in full — specifically the clauses
-`sec-asynccontext-mapping-record-specification-type`, `sec-agents`, `sec-host-cleanup-finalization-registry`,
+`sec-asynccontext-mapping-specification-type`, `sec-agents`, `sec-host-cleanup-finalization-registry`,
 `sec-createbuiltinfunction`, `sec-generator-function-definitions-runtime-semantics-evaluation`,
 `sec-source-text-module-record-execute-module`, `sec-newpromisereactionjob`,
 `sec-newpromiseresolvethenablejob`, `sec-performpromisethen`, `sec-host-promise-rejection-tracker`,

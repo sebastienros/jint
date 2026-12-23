@@ -9,7 +9,8 @@ public class ModuloOperandLaneTests
     [TestCase("(() => { function f(n) { return n % 97; } let sum = 0; for (let i = 0; i < 100000; i++) sum += f(i); return sum; })()", 4799685)]
     public void RepresentativeScriptsPreserveResults(string source, int expected)
     {
-        var engine = new Engine(options => options.LimitExecutionTime(TimeSpan.FromSeconds(10)));
+        // Only a ceiling for a hang: the test asserts the results, and a starved runner has reached ten seconds.
+        var engine = new Engine(options => options.LimitExecutionTime(TimeSpan.FromMinutes(1)));
         var script = Engine.PrepareScript(source);
         for (var i = 0; i < 3; i++)
         {

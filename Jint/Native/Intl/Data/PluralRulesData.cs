@@ -22,7 +22,8 @@ internal readonly record struct PluralOperands(decimal N, decimal I, decimal V, 
         var trimmed = fractionDigits.TrimEnd('0');
         var i = Parse(integerDigits);
 
-        // A rule compares n with integers alone, so any fraction stands for the number's own, which a decimal may not hold.
+        // Every rule compares n, or its remainder, with whole numbers, so one half stands for any fraction. A decimal
+        // cannot hold all the digits: it overflows on the integer ones and rounds the fraction ones, 1.00...01 to 1.
         var n = trimmed.Length == 0 ? i : i + 0.5m;
         return new PluralOperands(n, i, fractionDigits.Length, trimmed.Length, Parse(fractionDigits), Parse(trimmed), exponent);
     }
@@ -54,9 +55,18 @@ internal readonly record struct PluralOperands(decimal N, decimal I, decimal V, 
     internal static bool InRange(decimal value, decimal low, decimal high)
         => value == decimal.Truncate(value) && value >= low && value <= high;
 
-    // More digits than a decimal holds keep their last 27, which is all a rule's modulus reads.
+    // More digits than a decimal holds keep their last 27, which is all a rule's modulus, a power of ten, reads. The one
+    // before them keeps the number larger than any a rule names: 10^27 + 1 is not 1.
     private static decimal Parse(string digits)
-        => digits.Length == 0 ? 0 : decimal.Parse(digits.Length > 27 ? digits.Substring(digits.Length - 27) : digits, NumberStyles.None, CultureInfo.InvariantCulture);
+    {
+        digits = digits.TrimStart('0');
+        if (digits.Length > 27)
+        {
+            digits = string.Concat("1".AsSpan(), digits.AsSpan(digits.Length - 27));
+        }
+
+        return digits.Length == 0 ? 0 : decimal.Parse(digits, NumberStyles.None, CultureInfo.InvariantCulture);
+    }
 }
 
 /// <summary>

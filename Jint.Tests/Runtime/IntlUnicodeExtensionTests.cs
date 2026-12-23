@@ -98,6 +98,24 @@ public class IntlUnicodeExtensionTests
     }
 
     /// <summary>
+    /// The resolved locale keeps a keyword that decided its option, and <c>false</c> is a value like any other
+    /// (https://tc39.es/ecma402/#sec-resolvelocale). An option that says something else drops the keyword.
+    /// </summary>
+    [TestCase("'en-u-kn-false'", "en-u-kn-false")]
+    [TestCase("'en-u-kf-false'", "en-u-kf-false")]
+    [TestCase("'en-u-kf-false-kn-false'", "en-u-kf-false-kn-false")]
+    [TestCase("'en-u-kn-false', { numeric: false }", "en-u-kn-false")]
+    [TestCase("'en-u-kf-false', { caseFirst: 'false' }", "en-u-kf-false")]
+    [TestCase("'en-u-kn-false', { numeric: true }", "en")]
+    [TestCase("'en-u-kf-false', { caseFirst: 'upper' }", "en")]
+    [TestCase("'en-u-kn'", "en-u-kn")]
+    [TestCase("'en-u-kn-true'", "en-u-kn")]
+    public void TheCollatorLocaleKeepsAFalseKeyword(string arguments, string expected)
+    {
+        Resolved(Engine(), $"new Intl.Collator({arguments}).resolvedOptions().locale").Should().Be(expected);
+    }
+
+    /// <summary>
     /// A value is allowed more than one subtag, and a sequence is allowed attributes ahead of its keys.
     /// </summary>
     [Test]

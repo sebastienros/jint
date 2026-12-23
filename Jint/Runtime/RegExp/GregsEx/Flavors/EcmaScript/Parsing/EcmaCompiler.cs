@@ -94,6 +94,7 @@ internal ref partial struct EcmaParser
     private EcmaScriptFlags _flags;
     private readonly bool Unicode => _profile.IsUnicodeAware;
     private readonly bool Sets => (_profile.Flags & EcmaScriptFlags.UnicodeSets) != 0;
+    private readonly bool BufferBoundaries => Unicode && (_profile.Proposals & EcmaScriptProposals.BufferBoundaries) != 0;
     private readonly bool IgnoreCase => (_flags & EcmaScriptFlags.IgnoreCase) != 0;
     private readonly int Maximum => Unicode ? 0x10FFFF : 0xFFFF;
     private readonly ReadOnlySpan<EcmaCaseMapping> Mappings => Unicode ? _unicode.CaseTables.UnicodeFold : _unicode.CaseTables.LegacyUppercase;
@@ -209,10 +210,7 @@ internal ref partial struct EcmaParser
                 set.AddRange(0, Maximum);
                 if ((_flags & EcmaScriptFlags.DotAll) == 0)
                 {
-                    var lines = new ResolvedSet(_s);
-                    lines.AddRange(10, 10);
-                    lines.AddRange(13, 13);
-                    lines.AddRange(0x2028, 0x2029);
+                    var lines = LineTerminators();
                     var difference = set.Algebra(lines, true);
                     set.Dispose();
                     lines.Dispose();
@@ -228,6 +226,8 @@ internal ref partial struct EcmaParser
                 _position++;
                 if (Peek() is 'b' or 'B')
                 { ch = Peek(); _position++; atom = Node(ch == 'b' ? EcmaNodeKind.WordBoundary : EcmaNodeKind.NotWordBoundary, Range(start)); canRepeat = false; }
+                else if (BufferBoundaries && Peek() is 'A' or 'z' or 'Z')
+                { ch = Peek(); _position++; atom = BufferBoundary(ch, start); canRepeat = false; }
                 else if (Peek() == 'k' && (Unicode || _hasNames))
                 {
                     _position++;
@@ -257,6 +257,38 @@ internal ref partial struct EcmaParser
         }
     }
     private readonly SourceRange Range(int start) => new(start, _position - start, RegexOffsetUnit.Utf16CodeUnits);
+    // https://github.com/tc39/proposal-regexp-buffer-boundaries defines these assertions through existing syntax:
+    // \A is (?-m:^), \z is (?-m:$) and \Z is (?=(?:\r\n|[\n\r\u2028\u2029])?(?-m:$)). None of them reads i, m or s.
+    private int BufferBoundary(char letter, int start)
+    {
+        var flags = _flags;
+        _flags = EcmaScriptFlags.None;
+        var source = Range(start);
+        int node;
+        if (letter == 'Z')
+        {
+            var crlf = Node(EcmaNodeKind.Sequence, source, Literal('\r', start), Literal('\n', start));
+            var terminator = Node(EcmaNodeKind.Alternative, source, crlf, SetNode(LineTerminators(), start));
+            var optional = Node(EcmaNodeKind.Repeat, source, terminator, max: 1);
+            var end = Node(EcmaNodeKind.End, source);
+            node = Node(EcmaNodeKind.Lookahead, source, Node(EcmaNodeKind.Sequence, source, optional, end));
+        }
+        else
+        {
+            node = Node(letter == 'A' ? EcmaNodeKind.Start : EcmaNodeKind.End, source);
+        }
+
+        _flags = flags;
+        return node;
+    }
+    private readonly ResolvedSet LineTerminators()
+    {
+        var lines = new ResolvedSet(_s);
+        lines.AddRange(10, 10);
+        lines.AddRange(13, 13);
+        lines.AddRange(0x2028, 0x2029);
+        return lines;
+    }
     private readonly int Literal(int point, int start)
     {
         if (IgnoreCase)

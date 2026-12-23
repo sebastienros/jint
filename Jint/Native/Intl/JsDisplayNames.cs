@@ -175,7 +175,7 @@ internal sealed class JsDisplayNames : ObjectInstance
         // AvailableCalendars list rather than a second opinion about it — the alias handling comes with it,
         // and a calendar a host ICalendarProvider added is one this can now be asked about.
         var canonical = AvailableCalendars.Canonicalize(_engine, code);
-        if (canonical is null || !AvailableCalendars.Contains(_engine, canonical))
+        if (canonical is null)
         {
             return GetFallbackValue(code);
         }

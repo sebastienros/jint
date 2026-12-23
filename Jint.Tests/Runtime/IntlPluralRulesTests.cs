@@ -5,7 +5,7 @@ namespace Jint.Tests.Runtime;
 /// <summary>
 /// <c>Intl.PluralRules</c> selects by CLDR 48's plural rules for every locale, cardinal and ordinal, and by its plural ranges,
 /// with the operands read from the number as the digit options write it: https://tc39.es/ecma402/#sec-intl.pluralrules.prototype.select.
-/// Every expected value is what Node 26 (ICU 78.3, CLDR 48) answers.
+/// Every expected value is what Node 26 (ICU 78.3, CLDR 48) answers, unless the test says otherwise.
 /// </summary>
 public class IntlPluralRulesTests
 {
@@ -97,5 +97,82 @@ public class IntlPluralRulesTests
     public void SelectsARangeByCldrsPluralRanges(string locale, double start, double end, string expected)
     {
         new Engine().Evaluate($"new Intl.PluralRules('{locale}').selectRange({start}, {end})").AsString().Should().Be(expected);
+    }
+
+    /// <summary>
+    /// A BigInt and a string keep the digits a Number loses, https://tc39.es/ecma402/#sec-tointlmathematicalvalue, and
+    /// are rounded with all of them: 18014398509481985 is the first integer after 2^54, which no Number is. Node 26 still
+    /// converts to a Number first, so it throws for a BigInt.
+    /// </summary>
+    [TestCase("en", "{}", "1n", "one")]
+    [TestCase("en", "{}", "Object(1n)", "one")]
+    [TestCase("en", "{}", "{ valueOf: function () { return 1n; } }", "one")]
+    [TestCase("ru", "{}", "18014398509481985", "few")]
+    [TestCase("ru", "{}", "18014398509481985n", "many")]
+    [TestCase("ru", "{}", "'18014398509481985'", "many")]
+    [TestCase("ru", "{}", "'0x40000000000001'", "many")]
+    [TestCase("en", "{}", "' 0b1 '", "one")]
+    [TestCase("en", "{}", "'10e-1'", "one")]
+    [TestCase("en", "{ roundingMode: 'ceil', maximumFractionDigits: 0 }", "'1.0000000000000001'", "other")]
+    [TestCase("en", "{ roundingMode: 'ceil', maximumFractionDigits: 0 }", "'-1.0000000000000001'", "one")]
+    [TestCase("en", "{ roundingMode: 'floor', maximumFractionDigits: 0 }", "'-1.0000000000000001'", "other")]
+    [TestCase("en", "{}", "'one'", "other")]
+    [TestCase("en", "{}", "'-Infinity'", "other")]
+    public void ReadsABigIntAndAStringExactly(string locale, string options, string value, string expected)
+    {
+        new Engine().Evaluate($"new Intl.PluralRules('{locale}', {options}).select({value})").AsString().Should().Be(expected);
+    }
+
+    /// <summary>
+    /// The operands of a number with more digits than a <see cref="decimal"/> holds: 10^27 + 1 ends in twenty-six zeros and
+    /// a one and is not 1, and a fraction thirty places down is still a fraction. The expected values are the CLDR rules';
+    /// ICU keeps eighteen digits, so Node 26 answers "one" for the French one.
+    /// </summary>
+    [TestCase("en", "{}", "10n ** 27n + 1n", "other")]
+    [TestCase("ru", "{}", "10n ** 30n + 3n", "few")]
+    [TestCase("fr", "{}", "1e27", "many")]
+    [TestCase("en", "{ minimumFractionDigits: 2 }", "1e30", "other")]
+    [TestCase("es", "{ maximumFractionDigits: 40 }", "'1.0000000000000000000000000000000001'", "other")]
+    public void ReadsTheOperandsOfANumberWithMoreDigitsThanADecimal(string locale, string options, string value, string expected)
+    {
+        new Engine().Evaluate($"new Intl.PluralRules('{locale}', {options}).select({value})").AsString().Should().Be(expected);
+    }
+
+    /// <summary>
+    /// The fraction digits go to 100, https://tc39.es/ecma402/#sec-setnumberformatdigitoptions, as <c>Intl.NumberFormat</c>'s do.
+    /// </summary>
+    [TestCase("{ maximumFractionDigits: 100 }", "0,100")]
+    [TestCase("{ minimumFractionDigits: 100 }", "100,100")]
+    [TestCase("{ maximumFractionDigits: 101 }", "RangeError")]
+    [TestCase("{ minimumFractionDigits: 101 }", "RangeError")]
+    [TestCase("{ minimumFractionDigits: 21, maximumFractionDigits: 20 }", "RangeError")]
+    public void TakesUpToAHundredFractionDigits(string options, string expected)
+    {
+        new Engine().Evaluate(
+            $$"""
+            (function () {
+                try {
+                    const resolved = new Intl.PluralRules('en', {{options}}).resolvedOptions();
+                    return resolved.minimumFractionDigits + ',' + resolved.maximumFractionDigits;
+                } catch (e) { return e.name; }
+            })()
+            """).AsString().Should().Be(expected);
+    }
+
+    [Test]
+    public void SelectsARangeOfBigIntsAndStrings()
+    {
+        var engine = new Engine();
+        engine.Evaluate("new Intl.PluralRules('ru').selectRange(1n, '2')").AsString().Should().Be("few");
+
+        // both ends are converted before either is refused
+        engine.Evaluate(
+            """
+            (function (ends) {
+                return ends.map(function (end) {
+                    try { new Intl.PluralRules('en').selectRange('x', end); } catch (e) { return e.name; }
+                }).join();
+            })([1n, Symbol()])
+            """).AsString().Should().Be("RangeError,TypeError");
     }
 }

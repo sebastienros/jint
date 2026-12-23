@@ -122,7 +122,10 @@ internal sealed class XhrOperation : IDisposable
     private FetchObservation? _observation;
     private FetchResourceTiming? _resourceTiming;
 
-    /// <summary>When the request was sent, so a re-armed <c>timeout</c> measures from the right instant.</summary>
+    /// <summary>
+    /// When the request was sent, on <see cref="DeadlineClock"/>, so a re-armed <c>timeout</c> measures from the
+    /// right instant.
+    /// </summary>
     private long _sentAt;
 
     private int _released;
@@ -516,7 +519,7 @@ internal sealed class XhrOperation : IDisposable
     /// <summary>Arms both deadlines and records when the request was sent.</summary>
     private void Arm()
     {
-        _sentAt = System.Diagnostics.Stopwatch.GetTimestamp();
+        _sentAt = DeadlineClock.GetTimestamp();
 
         var hostTimeout = _state.FetchOptions!.Timeout;
         if (hostTimeout > TimeSpan.Zero && hostTimeout != Timeout.InfiniteTimeSpan)
@@ -525,6 +528,19 @@ internal sealed class XhrOperation : IDisposable
         }
 
         RearmTimeout(_xhr.TimeoutMilliseconds);
+    }
+
+    /// <summary>
+    /// The clock that enforces the object's own <c>timeout</c>: the timer queue's for an asynchronous request,
+    /// and the system's for a synchronous one, whose deadline is a cancellation token source.
+    /// </summary>
+    private TimeProvider DeadlineClock => _xhr.SynchronousFlag ? TimeProvider.System : _state.TimeProvider;
+
+    /// <summary>What is left until the request has been under way for that long, or zero when it has been already.</summary>
+    private TimeSpan RemainingUntil(uint milliseconds)
+    {
+        var remaining = TimeSpan.FromMilliseconds(milliseconds) - DeadlineClock.GetElapsedTime(_sentAt);
+        return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
     }
 
     /// <summary>
@@ -555,8 +571,7 @@ internal sealed class XhrOperation : IDisposable
         // somewhere to live.
         var timers = _state.Timers!;
 
-        var remaining = TimeSpan.FromMilliseconds(milliseconds) - System.Diagnostics.Stopwatch.GetElapsedTime(_sentAt);
-        var delay = remaining > TimeSpan.Zero ? (long) Math.Ceiling(remaining.TotalMilliseconds) : 0;
+        var delay = (long) Math.Ceiling(RemainingUntil(milliseconds).TotalMilliseconds);
 
         // The cap the timer globals answer QuotaExceededError on is deliberately not consulted, exactly as
         // requestIdleCallback's own timeout does not consult it: this entry is not one a script registered,
@@ -593,8 +608,7 @@ internal sealed class XhrOperation : IDisposable
                 return;
             }
 
-            var remaining = TimeSpan.FromMilliseconds(milliseconds) - System.Diagnostics.Stopwatch.GetElapsedTime(_sentAt);
-            _scriptDeadline.CancelAfter(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
+            _scriptDeadline.CancelAfter(RemainingUntil(milliseconds));
         }
         catch (ObjectDisposedException)
         {

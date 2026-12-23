@@ -122,7 +122,8 @@ internal sealed class JintRegExpEngine
     {
         // The executor reads only i/m/s/u/v from the profile; g, y and d are RegExp object state that
         // RegExpBuiltinExec owns, so the compiled program is the same for every combination of them.
-        var profile = new EcmaScriptProfile(ToProfileFlags(flags & ~(RegExpFlags.Global | RegExpFlags.Sticky | RegExpFlags.Indices)), UnicodeVersion.Unicode17_0);
+        var profile = new EcmaScriptProfile(ToProfileFlags(flags & ~(RegExpFlags.Global | RegExpFlags.Sticky | RegExpFlags.Indices)), UnicodeVersion.Unicode17_0,
+            EcmaScriptProposals.BufferBoundaries);
         var maxWork = timeout is { } t && t > TimeSpan.Zero && t != System.Threading.Timeout.InfiniteTimeSpan
             ? (long) Math.Min(long.MaxValue / 2, Math.Max(MinimumCompileWork, t.TotalMilliseconds * CompileWorkPerMillisecond))
             : long.MaxValue;
