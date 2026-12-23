@@ -13,6 +13,10 @@ public class RegExpEngineRegressionTests
 {
     private static JsValue Evaluate(string source) => new Engine().Evaluate(source);
 
+    // For a search that fills the backtracking storage. It takes a second, but a starved machine has taken it past the
+    // default ten, and what these tests assert is the error, not the time.
+    private static Engine CreateEngineForExhaustion() => new(static options => options.Constraints.RegexTimeout = TestBudgets.WedgeCeiling);
+
     // A lone surrogate written as an escape next to a raw one is two code points under u/v, never a pair: the literal
     // plans used to assemble them into one UTF-16 string and match U+1F438.
     [TestCase("new RegExp('\\\\uD83D\\uDC38', 'u').exec('\\u{1F438}')")]
@@ -213,7 +217,7 @@ public class RegExpEngineRegressionTests
     [Test]
     public void ExhaustingBacktrackingStorageThrowsARangeErrorAndDoesNotGrowTheSharedMatcher()
     {
-        var engine = new Engine();
+        var engine = CreateEngineForExhaustion();
         var error = engine.Evaluate("""
             try { /"(?:[^"\\]|\\.)*(?=")"/.exec('"' + 'a'.repeat(2000000) + '"'); 'no error' }
             catch (e) { e.name + ': ' + e.message }
@@ -233,7 +237,7 @@ public class RegExpEngineRegressionTests
     [Test]
     public void ARangeErrorFromTheMatcherIsCatchableInScript()
     {
-        Evaluate("""
+        CreateEngineForExhaustion().Evaluate("""
             var n = 0;
             for (var i = 0; i < 3; i++) {
                 try { /"(?:[^"\\]|\\.)*(?=")"/.test('"' + 'ab'.repeat(1000000) + '"'); } catch (e) { if (e instanceof RangeError) n++; }
