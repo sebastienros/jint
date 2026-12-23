@@ -9798,11 +9798,11 @@ zone) and for a zone a host gives the engine by its Windows Id:
 | --- | --- | --- |
 | `FLE Standard Time` | `EET` | `Europe/Helsinki` |
 | `W. Europe Standard Time` | `Antarctica/Troll` | `Europe/Berlin` |
-| `Qyzylorda Standard Time` | `Antarctica/Vostok` | .NET 8 and later: CLDR's name (`Asia/Qyzylorda`); .NET Framework: the Windows Id |
-| `Central Asia Standard Time` | `Asia/Urumqi` | .NET 8 and later: CLDR's name (`Asia/Almaty`); .NET Framework: the Windows Id |
+| `Qyzylorda Standard Time` | `Antarctica/Vostok` | CLDR's name, `Asia/Qyzylorda` |
+| `Central Asia Standard Time` | `Asia/Urumqi` | CLDR's name, `Asia/Bishkek` (`Asia/Almaty` where .NET's own CLDR data is older) |
 
-`GetAvailableTimeZones` names the system's zones the same way, so on .NET 8 and later a Windows zone outside the table is
-listed by its CLDR name rather than its Windows Id.
+`GetAvailableTimeZones` names the system's zones the same way, so a Windows zone outside the table is listed by its CLDR
+name rather than its Windows Id.
 
 **What could break:** a script or host that compared `Temporal.Now.timeZoneId()` with one of the old names. There is
 nothing to switch back; a host that wants another name for the machine's zone overrides `GetDefaultTimeZone` with a
@@ -9825,9 +9825,7 @@ engine.Evaluate("new Intl.DateTimeFormat().resolvedOptions().timeZone");
 ```
 
 The zone is reported as `Temporal.Now.timeZoneId()` names it, so the two agree, except when a host overrides
-`ITimeZoneProvider.GetDefaultTimeZone`, which only `Temporal.Now` reads, and on .NET Framework for a machine zone the
-default provider has no IANA name for, which `Temporal.Now` reports by its Windows Id and the formatter by its UTC
-offset. A formatter given a `timeZone` is unchanged.
+`ITimeZoneProvider.GetDefaultTimeZone`, which only `Temporal.Now` reads. A formatter given a `timeZone` is unchanged.
 
 Both now answer a primary identifier for the machine's zone too, as [SystemTimeZoneIdentifier](https://tc39.es/ecma262/#sec-systemtimezoneidentifier)
 requires: `Temporal.Now.timeZoneId()` on an engine given no zone is `UTC` rather than `Etc/UTC` on a Linux machine set
@@ -9853,11 +9851,16 @@ new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Tokyo", hour: "numeric", minu
 A zone that provider cannot resolve is refused at construction with a `RangeError`, as `Temporal` refuses it, rather
 than accepted and formatted in UTC.
 
-**What could break:** on .NET Framework, `Intl.DateTimeFormat` (and `Date.prototype.toLocaleString`) with a `timeZone`
-outside `DefaultTimeZoneProvider`'s IANA-to-Windows table - `Europe/Riga`, `Pacific/Apia` - throws a `RangeError`
-instead of formatting the UTC wall clock. A host that needs those zones there installs a provider that knows them
-(`Options.Temporal.TimeZoneProvider`, for example over NodaTime). A host provider's offsets and refusals now apply
-to `Intl.DateTimeFormat` too.
+On .NET Framework, and on Windows under later versions running without ICU, `DefaultTimeZoneProvider` knew the Windows
+zone of some eighty IANA names, and `Temporal` refused every other: `Europe/Riga`, `Pacific/Apia`, `Etc/GMT+5`. It now has
+CLDR's mapping, so every IANA name is a time zone there too. It also had `America/Ciudad_Juarez` in Arizona's zone, which
+keeps no summer time, on any .NET whose own data predates the zone (2022); it now has the clocks of El Paso.
+
+**What could break:** `Intl.DateTimeFormat` (and `Date.prototype.toLocaleString`) with a `timeZone` writes that zone's
+time on .NET Framework, where it wrote the UTC wall clock. An old date can still be off there: a Windows zone has one
+history for all the IANA zones in it, so `America/Chihuahua`, which moved from UTC-7 to UTC-6 in 2022, is UTC-6 in 2020
+too. A host that needs the tz database's own history installs a provider that has it (`Options.Temporal.TimeZoneProvider`,
+for example over NodaTime). A host provider's offsets and refusals now apply to `Intl.DateTimeFormat` too.
 
 ### 4.276 `Intl.supportedValuesOf('timeZone')` lists every available primary identifier
 
@@ -9875,11 +9878,9 @@ Intl.supportedValuesOf("timeZone").includes("Europe/Amsterdam");
 // 4.x / earlier 5.0: false      5.x: true
 ```
 
-**What could break:** the list is longer on .NET 8 and later. On .NET Framework, where the default provider resolves
-only the IANA names it maps to Windows zones, it is shorter, about a hundred zones and no `Etc/GMT±N` among them: it no
-longer lists zones `Intl.DateTimeFormat` and `Temporal` refuse there (§4.275). A host's time zone provider decides for
-its zones: one that follows tzdata's merges, as NodaTime's does, names `Africa/Accra` by `Africa/Abidjan`, and the list
-then holds only the latter. A host that relied on the old list installs a CLDR provider of its own.
+**What could break:** the list is longer. A host's time zone provider decides for its zones: one that follows tzdata's
+merges, as NodaTime's does, names `Africa/Accra` by `Africa/Abidjan`, and the list then holds only the latter. A host
+that relied on the old list installs a CLDR provider of its own.
 
 ### 4.277 `Intl.DateTimeFormat` names a zone's standard or summer time by the instant it formats
 

@@ -167,7 +167,10 @@ keyed by locale, calendar (none for every calendar) and path, each failing the r
   America/Chihuahua before 30 October 2022 is Mexican Pacific Time. Each zone also has its country: its territory in
   `windowsZones.xml`, else the first two letters of its BCP 47 identifier (Antarctica/Troll's `aq`). The country names
   the zone's generic location when the zone is its only one or its primary one (`<primaryZones>`), and the zone's
-  exemplar city names it otherwise. Each Windows zone identifier maps to the zone its territory 001 row names.
+  exemplar city names it otherwise. Each zone but Antarctica/Troll, which CLDR leaves out, also has the Windows zone
+  `windowsZones.xml` puts it in, and each Windows zone identifier maps to the zone its territory 001 row names:
+  [`DefaultTimeZoneProvider`](../../Jint/Native/Temporal/DefaultTimeZoneProvider.cs) reads both where .NET knows only
+  Windows zones.
 - **Every locale's names**, into `TimeZoneNames.bin`. Each locale has the `hourFormat`, `gmtFormat` and `regionFormat`
   of its `timeZoneNames.json`, and each metazone's and each named zone's long and short, standard, daylight and generic
   names. An English locale also has the exemplar city of each zone its city names, defaulting to the last part of CLDR's

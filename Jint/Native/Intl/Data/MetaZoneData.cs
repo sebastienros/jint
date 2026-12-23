@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 
 namespace Jint.Native.Intl.Data;
@@ -5,8 +6,9 @@ namespace Jint.Native.Intl.Data;
 /// <summary>
 /// Which of a locale's time zone names (<see cref="TimeZoneNames"/>) names a zone, looked up as ICU looks it up for
 /// <c>Intl.DateTimeFormat</c>'s <c>timeZoneName</c>. The data, <c>MetaZoneData.Data.cs</c>, is CLDR's account of each
-/// zone in no language - its metazone history, its country and whether its country or its city names its location, and
-/// the aliases and Windows identifiers it is known by - generated with <c>TimeZoneNames.bin</c> by <c>tools/cldr-dates</c>.
+/// zone in no language - its metazone history, its country and whether its country or its city names its location, the
+/// Windows zone it is in, and the aliases and Windows identifiers it is known by - generated with <c>TimeZoneNames.bin</c>
+/// by <c>tools/cldr-dates</c>.
 /// </summary>
 internal static partial class MetaZoneData
 {
@@ -19,7 +21,7 @@ internal static partial class MetaZoneData
     [StructLayout(LayoutKind.Auto)]
     private readonly record struct MetaZoneChange(long FromUnixSeconds, string? MetaZone);
 
-    private sealed class Zone(string? country, bool namedByCountry, string? metaZone, MetaZoneChange[]? changes = null)
+    private sealed class Zone(string? country, bool namedByCountry, string? windowsZone, string? metaZone, MetaZoneChange[]? changes = null)
     {
         /// <summary>The zone's country, null for a zone of no country (<c>Etc/GMT+5</c>).</summary>
         public string? Country { get; } = country;
@@ -29,6 +31,9 @@ internal static partial class MetaZoneData
         /// than its exemplar city's, "Chihuahua Time".
         /// </summary>
         public bool NamedByCountry { get; } = namedByCountry;
+
+        /// <summary>The Windows zone the zone is in, null for one CLDR puts in none (<c>Antarctica/Troll</c>).</summary>
+        public string? WindowsZone { get; } = windowsZone;
 
         /// <summary>
         /// The metazone in use at <paramref name="instant"/> (UTC), which names it: America/Chihuahua was Mexican Pacific
@@ -62,6 +67,24 @@ internal static partial class MetaZoneData
     /// name it lacks is written in CLDR's GMT format, as ICU writes it, rather than taken from the system.
     /// </summary>
     internal static bool IsKnown(string zoneId) => Resolve(zoneId) is not null;
+
+    /// <summary>Every zone CLDR has, by its IANA name. Exists so a test can hold them against <see cref="TimeZoneData"/>.</summary>
+    internal static IReadOnlyCollection<string> ZoneNames => Zones.Keys;
+
+    /// <summary>
+    /// The Windows zone CLDR puts the zone <paramref name="ianaName"/> in, for a system that has only those. Its rules are the
+    /// zone's today; a Windows zone keeps one history for all its zones, so an old instant can have another offset. An alias
+    /// is not looked up: CLDR lists names the tz database has dropped.
+    /// </summary>
+    internal static bool TryGetWindowsZone(string ianaName, [NotNullWhen(true)] out string? windowsId)
+    {
+        windowsId = Zones.TryGetValue(ianaName, out var zone) ? zone.WindowsZone : null;
+        return windowsId is not null;
+    }
+
+    /// <summary>The IANA name CLDR gives the Windows zone <paramref name="windowsId"/>, whatever the country.</summary>
+    internal static bool TryGetNameOfWindowsZone(string windowsId, [NotNullWhen(true)] out string? ianaName)
+        => WindowsZones.TryGetValue(windowsId, out ianaName);
 
     /// <summary>
     /// The name of <paramref name="zoneId"/> at <paramref name="instant"/> (UTC) for <c>long</c> or <c>short</c>, in
