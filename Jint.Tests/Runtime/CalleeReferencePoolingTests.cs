@@ -45,4 +45,16 @@ public class CalleeReferencePoolingTests
 
         engine._referencePool.CreatedCount.Should().BeLessThanOrEqualTo(MaxCreations);
     }
+
+    [Fact]
+    public void ATaggedTemplateWhoseTagIsNotCallableReturnsTheReference()
+    {
+        var engine = new Engine();
+        const string Run = "try { o.missing`${1}`; } catch { }";
+
+        engine.Execute("var o = {}; " + Run);
+        engine.Execute($"for (var i = 0; i < {Iterations}; i++) {{ {Run} }}");
+
+        engine._referencePool.CreatedCount.Should().BeLessThanOrEqualTo(MaxCreations);
+    }
 }

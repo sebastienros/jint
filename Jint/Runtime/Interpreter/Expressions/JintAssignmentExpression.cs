@@ -986,7 +986,6 @@ internal sealed class JintAssignmentExpression : JintExpression
                 _initialized = true;
             }
 
-            object? completion = null;
             if (_leftIdentifier != null)
             {
                 // a populated global-binding cache means the target is a global — the slot lane
@@ -999,9 +998,46 @@ internal sealed class JintAssignmentExpression : JintExpression
                     return slotResult;
                 }
 
-                completion = AssignToIdentifier(context, _leftIdentifier, _right, _evalOrArguments, !_leftIsCoverParenthesized);
+                return AssignToIdentifier(context, _leftIdentifier, _right, _evalOrArguments, !_leftIsCoverParenthesized)
+                       ?? AssignToUnresolvable(context);
             }
-            return completion ?? SetValue(context);
+
+            return SetValue(context);
+        }
+
+        /// <summary>
+        /// The assignment to an identifier no environment binds. An anonymous function definition takes the name here
+        /// as it does for a binding, a class before its static elements run
+        /// (https://tc39.es/ecma262/#sec-assignment-operators-runtime-semantics-evaluation); every other right-hand
+        /// side goes through <see cref="SetValue"/>, which names nothing.
+        /// </summary>
+        /// <remarks>
+        /// Nothing is parked when the class suspends: evaluating the target has no result to keep, and the resume
+        /// comes back here, or to the binding the name has got in the meantime.
+        /// </remarks>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private JsValue AssignToUnresolvable(EvaluationContext context)
+        {
+            if (_leftIsCoverParenthesized || !(_rightIsAnonymousClassExpression || _rightNeedsFunctionName))
+            {
+                return SetValue(context);
+            }
+
+            var engine = context.Engine;
+            var name = _leftIdentifier!.Identifier.Value;
+
+            var rval = _right.EvaluateNamed(context, name.ToString());
+            if (context.IsGeneratorAborted() || context.IsSuspended())
+            {
+                return rval;
+            }
+
+            // Set LastSyntaxElement for proper error location if PutValue throws
+            context.LastSyntaxElement = _left._expression;
+            var lref = engine._referencePool.Rent(Reference.Unresolvable, name, engine.ExecutionContext.Strict, thisValue: null);
+            engine.PutValue(lref, rval);
+            engine._referencePool.Return(lref);
+            return rval;
         }
 
         /// <summary>
