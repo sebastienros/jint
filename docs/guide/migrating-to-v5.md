@@ -3171,13 +3171,9 @@ var pinned = Engine.PrepareScript(source, new ScriptPreparationOptions
 // 2 s on every engine, whatever its Constraints.RegexTimeout says.
 ```
 
-One `Prepared<Script>` shared across engines with different budgets gives each engine its own. The adapted
-regex is memoized on the shared AST node, and that memo is now keyed by the timeout it embeds, so the first
-engine to reach a literal no longer decides for the next one. A memo built under a timeout the source chose,
-and any memo on Jint's custom regex engine — which embeds no timeout and re-reads it per match — serves every
-engine and is never re-adapted. The rest re-adapt through the process-wide `RegExpParseCache`, whose key
-already covered pattern, flags, compilation mode and timeout, so the cost of two engines alternating on one
-node is a dictionary lookup, not a regex compilation.
+One `Prepared<Script>` shared across engines with different budgets gives each engine its own, whichever of
+them runs it first. The engines share the compiled pattern, but it holds no timeout: every match reads the
+budget of the engine that runs it.
 
 A module supplied by an `IModuleLoader` through `ModuleFactory.BuildSourceTextModule` was resolving its
 timeout the same engine-less way and moves with it.

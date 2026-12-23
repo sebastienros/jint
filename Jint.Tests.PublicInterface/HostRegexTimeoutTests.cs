@@ -111,12 +111,13 @@ public class HostRegexTimeoutTests
     }
 
     /// <summary>
-    /// Two engines configured differently get their own budget each, in either order. Jint caches regex
-    /// adaptations process-wide, so the question this asks is whether whichever engine ran first decided
-    /// for the other — the cache key covers the timeout, and this is what says so from outside.
+    /// Two engines configured differently get their own budget each. Jint caches compiled matchers process-wide
+    /// by pattern and flags, so both engines can be handed the same one, and the one that compiled it must not
+    /// decide for the other: a matcher holds no timeout, and every match reads the budget of the engine that
+    /// runs it.
     /// </summary>
     [Test]
-    public void TwoEnginesWithDifferentBudgetsDoNotShareOneAdaptation()
+    public void TwoEnginesWithDifferentBudgetsEachRunUnderTheirOwn()
     {
         var tighter = TimeSpan.FromMilliseconds(400);
         var looser = TimeSpan.FromMilliseconds(900);
@@ -128,7 +129,7 @@ public class HostRegexTimeoutTests
         first.MatchTimeout.Should().Be(tighter);
         second.MatchTimeout.Should().Be(
             looser,
-            "the process-wide matcher cache shares one compiled matcher between the two engines, so the budget has to be read from the engine at match time rather than from whichever engine compiled first");
+            "the process-wide matcher cache can hand both engines one compiled matcher, so the budget has to be read from the engine at match time rather than from whichever engine compiled first");
     }
 
     /// <summary>
