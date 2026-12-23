@@ -96,18 +96,18 @@ are fine; `int`, `double` and friends need a specific instantiation ILC never sa
 **Ten sites have that shape, not the five
 [#3299](https://github.com/sebastienros/jint/issues/3299) was filed with** — `MakeGenericType` and
 `MakeGenericMethod` are the whole inventory, and `grep` for those two names is how to re-derive it after
-this area moves again. The table groups them into eight rows; four degrade, four throw, and the split is the same question every time: *is
+this area moves again (skip `SystemTextJsonNodes.cs`, whose call is compiled only below `net8.0`). The table groups them into eight rows; four degrade, four throw, and the split is the same question every time: *is
 there a non-generic value that satisfies what was asked for?*
 
 | site | shape | today |
 | --- | --- | --- |
 | `ObjectWrapper.ResolveArrayLikeWrapperFactoryType`, `T[]` branch | `ArrayWrapperFactory<int>` | degrades to `ListWrapper` |
-| same site, `IList<>` branch | `GenericListWrapperFactory<int>` | degrades to `ListWrapper` |
+| same site, `IList<>` branch | `GenericListWrapperFactory<int>` | degrades to `ListWrapper`, or to a plain `ObjectWrapper` when the target is not an `IList` |
 | same site, `IReadOnlyList<>` branch | `ReadOnlyListWrapperFactory<double>` | degrades to a plain `ObjectWrapper` (loses array-likeness, keeps the indexer) |
 | `ObjectWrapper.ResolveEnumerableSnapshotFactory` | `EnumerableSnapshotFactory<int>` | degrades to `ObjectEnumerableSnapshotFactory` |
 | `DefaultTypeConverter.GetFromResultMethod`, ×2 | `Task.FromResult<double>`, and `ValueTask.FromResult<double>` on `net8.0`+ | throws `NotSupportedException` |
 | `MethodInfoFunction.ResolveMethod` | `methodInfo.MakeGenericMethod(double)` | throws `NotSupportedException` |
-| `DefaultTypeConverter.TryConvertInternal`, ×2 | `List<long>` for an `IEnumerable<long>` parameter, and the inner list a `Collection<short>` takes | throws `NotSupportedException` |
+| `DefaultTypeConverter.TryConvertInternal`, ×2 | a `List<T>` for an `IEnumerable<T>` parameter, and the inner list a `Collection<short>` takes | throws `NotSupportedException`, unless something in the closed program names that `List<T>` (Jint's own profiler names `List<long>`, so that one works) |
 | `NamespaceReference.MakeGenericType` → `TypeReference` | a closed generic type the *script* named | throws `NotSupportedException`, on construction |
 
 The four that degrade do so through `ObjectWrapper.IsMissingGenericInstantiation`, which catches

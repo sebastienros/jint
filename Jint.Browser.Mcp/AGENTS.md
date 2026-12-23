@@ -26,7 +26,7 @@ are `[Description]` attributes rather than XML doc comments, deliberately: the S
 descriptions only through its source generator and only on `partial` methods, and a non-partial method with
 `///` docs ships **an empty description with no warning**. If you write a tool, write a `[Description]`.
 
-The one thing every description must keep saying is that there are no screenshots. A model that believes it
+The one thing `snapshot`'s description must keep saying is that there are no screenshots. A model that believes it
 can see the page will keep asking for a picture instead of a snapshot.
 
 ### One tool can move data outwards, and it is off until a deployment says otherwise
@@ -44,6 +44,8 @@ give the tool a default directory.
 **Every tool returns a `CallToolResult` and none of them throws.** `ToolJson.Ok` fills both `content` (the
 JSON as text, which is what a model reads) and `structuredContent` (the same bytes, for a client that binds
 to it); `ToolJson.Failed` sets `isError` with one sentence.
+`evaluate` alone answers through `ToolJson.Text`, with no `structuredContent`, because the page already
+serialized its answer.
 
 That is not belt and braces over the SDK's own handling — it is a correction to it. **The SDK turns an
 unhandled exception into `isError` with the message *redacted*** ("An error occurred invoking 'click'."),
@@ -87,7 +89,7 @@ that is about a command line rather than about a protocol.
 
 ### Serialization
 
-**Every result goes through `ToolJsonContext`**, the source-generated context, for the discipline
+**Every result but `evaluate`'s goes through `ToolJsonContext`**, the source-generated context, for the discipline
 `Jint.DevTools` keeps: the first reflective serialization is the one that fails in a published binary rather
 than in a test. A new result record is a new `[JsonSerializable]` entry and a new `JsonTypeInfo` at the call
 site; there is no reflective fallback to catch the omission, and there must not be one.
