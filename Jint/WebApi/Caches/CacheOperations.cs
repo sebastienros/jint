@@ -411,9 +411,9 @@ internal static class CacheOperations
         {
             capability.Resolve(body());
         }
-        catch (JavaScriptException ex)
+        catch (Exception ex) when (ThrowCompletion.Is(ex))
         {
-            capability.Reject(ex.Error);
+            capability.Reject(ThrowCompletion.ValueOf(ex, realm));
         }
         catch (CacheQuotaExceededException ex)
         {

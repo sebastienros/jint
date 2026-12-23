@@ -133,9 +133,9 @@ internal sealed class JintImportExpression : JintExpression
             var payload = new DynamicImportPayload(context.Engine, moduleRequest, promiseCapability);
             context.Engine._host.LoadImportedModule(referrer, moduleRequest, payload);
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
-            promiseCapability.Reject(e.Error);
+            promiseCapability.Reject(ThrowCompletion.ValueOf(e, context.Engine.Realm));
         }
 
         return promiseCapability.PromiseInstance;

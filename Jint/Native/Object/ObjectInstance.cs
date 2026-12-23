@@ -3201,9 +3201,9 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
                             method.Call(this);
                             promiseCapability.Resolve(Undefined);
                         }
-                        catch (JavaScriptException e)
+                        catch (Exception e) when (ThrowCompletion.Is(e))
                         {
-                            promiseCapability.Reject(e.Error);
+                            promiseCapability.Reject(ThrowCompletion.ValueOf(e, realm));
                         }
                         return promiseCapability.PromiseInstance;
                     };

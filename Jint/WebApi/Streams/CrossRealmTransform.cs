@@ -310,10 +310,11 @@ internal static class CrossRealmTransform
             PackAndPostMessage(port, type, value);
             return null;
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
-            CrossRealmTransformSendError(port, e.Error);
-            return e.Error;
+            var error = ThrowCompletion.ValueOf(e, port._realm);
+            CrossRealmTransformSendError(port, error);
+            return error;
         }
     }
 
@@ -328,7 +329,7 @@ internal static class CrossRealmTransform
         {
             PackAndPostMessage(port, _errorType, error);
         }
-        catch (JavaScriptException)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
             // Discarded, as the note says. An error value that cannot itself be cloned — a DOMException can
             // always be — leaves the far side to notice through the channel going quiet.

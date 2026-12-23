@@ -143,7 +143,7 @@ internal sealed class JsIdbTransaction : JsEventTarget
                     : request.Error);
             }
         }
-        catch (JavaScriptException)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
             // https://w3c.github.io/IndexedDB/#fire-a-success-event and #fire-an-error-event:
             // a throwing listener aborts only an active transaction, even without a diagnostics sink.

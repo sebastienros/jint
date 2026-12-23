@@ -948,7 +948,7 @@ internal sealed partial class SubtleCryptoPrototype : Prototype
     /// occurred", for the cipher operation instead.
     /// </summary>
     /// <remarks>
-    /// The three exceptions caught are the ones <see cref="Perform"/> catches, for the same reason it catches
+    /// The exceptions caught are the ones <see cref="Perform"/> catches, for the same reason it catches
     /// exactly those: they are the whole of what a script-visible failure here can arrive as, and everything
     /// else a <c>JintException</c> covers is an execution constraint or a cancellation, which must not be
     /// turned into a second attempt any more than into a rejection. Whatever the <i>second</i> normalization
@@ -964,7 +964,7 @@ internal sealed partial class SubtleCryptoPrototype : Prototype
         {
             return AlgorithmNormalization.Normalize(Context, identifier, wrapping, what);
         }
-        catch (Exception e) when (e is JavaScriptException or TypeErrorException or RangeErrorException)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
             return AlgorithmNormalization.Normalize(Context, identifier, cipher, what);
         }
@@ -1185,10 +1185,10 @@ internal sealed partial class SubtleCryptoPrototype : Prototype
     /// operation, including the brand check.
     /// </summary>
     /// <remarks>
-    /// The three exceptions caught are the whole of what a failure here can arrive as. They are the
-    /// script-visible arm of <c>JintStatementList.ShouldCatch</c> — the exceptions the interpreter itself
-    /// turns into a throw completion — minus <c>SyntaxErrorException</c>, which nothing on this path can
-    /// raise because nothing on it parses. Everything else a <c>JintException</c> covers is deliberately not
+    /// The exceptions caught are the ones the interpreter itself turns into a throw completion
+    /// (<see cref="ThrowCompletion"/>), the ones raised with no engine at hand among them: <c>ToString</c> of a
+    /// symbol, which is reachable as an algorithm identifier, as an algorithm object's <c>name</c> member, as a
+    /// key format and as a JWK field. Everything else a <c>JintException</c> covers is deliberately not
     /// caught: an execution constraint, a cancellation or a stack-depth overflow is not a value a script may
     /// catch, and a constraint that became a rejection would no longer bound anything.
     /// </remarks>
@@ -1206,20 +1206,9 @@ internal sealed partial class SubtleCryptoPrototype : Prototype
 
             capability.Resolve(steps(what));
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
-            capability.Reject(e.Error);
-        }
-        catch (TypeErrorException e)
-        {
-            // TypeConverter raises this shape when no engine is at hand — `ToString` of a symbol, which is
-            // reachable as an algorithm identifier, as an algorithm object's `name` member, as a key format
-            // and as a JWK field.
-            capability.Reject(_realm.Intrinsics.TypeError.Construct(e.Message));
-        }
-        catch (RangeErrorException e)
-        {
-            capability.Reject(_realm.Intrinsics.RangeError.Construct(e.Message));
+            capability.Reject(ThrowCompletion.ValueOf(e, _realm));
         }
 
         return capability.PromiseInstance;

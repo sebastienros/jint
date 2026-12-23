@@ -80,7 +80,7 @@ internal abstract partial class IteratorInstance
         }
         catch (Exception e) when (e is JavaScriptException || !Throw.MustPropagateHostException(e))
         {
-            if (!TryGetCloseError(engine, completion, e, out var error))
+            if (!TryGetCloseError(engine, realm, completion, e, out var error))
             {
                 throw;
             }
@@ -106,7 +106,7 @@ internal abstract partial class IteratorInstance
         catch (Exception e) when (e is JavaScriptException || !Throw.MustPropagateHostException(e))
         {
             CloseNativeStateAfterReturn(CompletionType.Throw);
-            if (!TryGetCloseError(engine, completion, e, out var error))
+            if (!TryGetCloseError(engine, realm, completion, e, out var error))
             {
                 throw;
             }
@@ -120,15 +120,15 @@ internal abstract partial class IteratorInstance
 
     /// <summary>
     /// The value an exception out of one of the close's own steps stands for, as innerResult's throw completion: a
-    /// <see cref="JavaScriptException"/>'s error; nothing that matters under a throw completion, which wins anyway; and
+    /// JavaScript error (<see cref="ThrowCompletion"/>); nothing that matters under a throw completion, which wins anyway; and
     /// otherwise a host exception's conversion (<see cref="TryConvertHostException"/>). False when the engine's interop
     /// exception handler declines it, and the caller lets it propagate.
     /// </summary>
-    private static bool TryGetCloseError(Engine engine, CompletionType completion, Exception exception, out JsValue error)
+    private static bool TryGetCloseError(Engine engine, Realm realm, CompletionType completion, Exception exception, out JsValue error)
     {
-        if (exception is JavaScriptException javaScriptException)
+        if (ThrowCompletion.Is(exception))
         {
-            error = javaScriptException.Error;
+            error = ThrowCompletion.ValueOf(exception, realm);
             return true;
         }
 

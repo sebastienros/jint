@@ -376,17 +376,18 @@ internal sealed class TimerEntry
             // every stack trace, from console.trace and from the debugger's call stack.
             _queue.Engine.Call(_callback, JsValue.Undefined, _arguments, expression: null);
         }
-        catch (JavaScriptException exception) when (_queue.Diagnostics is { } diagnostics)
+        catch (Exception e) when (_queue.Diagnostics is { } diagnostics && ThrowCompletion.Is(e))
         {
+            var exception = ThrowCompletion.ToJavaScriptException(e, _realm);
             // WebIDL's "report" behavior is HTML's report an exception, whose step 5 fires an `error` event at
             // the global scope before step 6 reaches the console. A no-op unless the GlobalEvents feature is on
             // and a script is listening; see WebApiEngineState.FireGlobalErrorEvent.
             _queue.Engine._webApi?.FireGlobalErrorEvent(_realm, exception);
 
-            // Only a JavaScriptException, which is exactly the class of failure a script could have caught
+            // Only a throw completion, which is exactly the class of failure a script could have caught
             // itself. Everything that exists to bound execution — ExecutionCanceledException,
             // TimeoutException, the statement, memory and recursion budgets — is a JintException but not a
-            // JavaScriptException, so none of it is caught here and a constraint still stops the engine. With
+            // throw completion, so none of it is caught here and a constraint still stops the engine. With
             // no sink there is no catch at all and the throw erupts out of whatever is pumping the event
             // loop, exactly as one from a promise reaction handler without a capability does; everything still
             // queued runs on the next pump either way.

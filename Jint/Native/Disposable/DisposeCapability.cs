@@ -241,9 +241,9 @@ internal sealed class DisposeCapability
                 {
                     methodResult = method.Call(value);
                 }
-                catch (JavaScriptException e)
+                catch (Exception e) when (ThrowCompletion.Is(e))
                 {
-                    HandleDisposeException(e.Error);
+                    HandleDisposeException(ThrowCompletion.ValueOf(e, _disposeRealm));
                     _disposeIndex--;
                     continue;
                 }

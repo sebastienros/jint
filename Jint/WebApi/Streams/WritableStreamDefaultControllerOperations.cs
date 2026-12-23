@@ -223,9 +223,9 @@ internal static class WritableStreamDefaultControllerOperations
         {
             return sizeAlgorithm(chunk);
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
-            ErrorIfNeeded(controller, e.Error);
+            ErrorIfNeeded(controller, ThrowCompletion.ValueOf(e, controller.Realm));
             return 1;
         }
     }

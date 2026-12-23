@@ -2,6 +2,7 @@
 using System.Runtime.InteropServices;
 using Jint.Constraints;
 using Jint.Native;
+using Jint.Native.Object;
 using Jint.Native.Promise;
 using Jint.Runtime;
 using Jint.WebApi.Abort;
@@ -531,12 +532,12 @@ internal sealed class SchedulerTask
                 // Through Engine.Call, so the callback owns a call-stack frame: see TimerEntry.Fire.
                 result = _scheduler.Engine.Call(_callback, JsValue.Undefined, Arguments.Empty, expression: null);
             }
-            catch (JavaScriptException ex)
+            catch (Exception ex) when (ThrowCompletion.Is(ex))
             {
                 // "If that threw an exception, then reject result with that." Only a JavaScript exception:
                 // a constraint, a cancellation or a stack-depth failure is not something a script may catch as
                 // a rejection, and erupts from the pump like any other job's would.
-                _capability.Reject(ex.Error);
+                _capability.Reject(ThrowCompletion.ValueOf(ex, ((ObjectInstance) _callback).CreationRealm));
                 return;
             }
 

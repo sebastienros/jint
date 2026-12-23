@@ -137,9 +137,9 @@ internal sealed partial class SchedulerPrototype : Prototype
                 scheduler.Tasks.Enqueue(task);
             }
         }
-        catch (JavaScriptException ex)
+        catch (Exception ex) when (ThrowCompletion.Is(ex))
         {
-            capability.Reject(ex.Error);
+            capability.Reject(ThrowCompletion.ValueOf(ex, _realm));
         }
 
         return capability.PromiseInstance;

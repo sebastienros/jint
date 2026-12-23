@@ -383,7 +383,7 @@ internal static class NodeQueryStringModule
         {
             return TypeConverter.ToString(((ICallable) decode).Call(JsValue.Undefined, [JsString.Create(substituted)]));
         }
-        catch (JavaScriptException)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
             return NodeQueryString.Unescape(substituted, decodeSpaces: true);
         }
