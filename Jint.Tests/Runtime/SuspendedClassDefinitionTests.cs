@@ -432,6 +432,62 @@ public class SuspendedClassDefinitionTests
         generator.Should().Be("ReferenceError,initialized");
     }
 
+    // ------------------------------------------------------------------ the name of a class given to an undeclared name
+
+    /// <summary>
+    /// The assignment and the pattern default evaluate the class with the target's name
+    /// (https://tc39.es/ecma262/#sec-assignment-operators-runtime-semantics-evaluation), on the resume as on the first
+    /// pass, so its static elements read the name although the constructor was made on the other side of a suspension.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Suspensions))]
+    public void ASuspendedClassAssignedToAnUndeclaredNameIsNamed(string suspension)
+    {
+        const string Report = "[H.x, H.name, K.k, K.name].join()";
+        const string Heritage = "class extends (log.push('h'), SUSPEND Base) { static x = this.name; }";
+        const string Key = "class { static [(log.push('k'), SUSPEND 'k')] = this.name; }";
+
+        Probe(suspension, $"H = {Heritage}; K = {Key};", Report).Should().Be("H,H,K,K|pre,h,k,post");
+        Probe(suspension, $"[H = {Heritage}] = []; ({{ K = {Key} }} = {{}});", Report).Should().Be("H,H,K,K|pre,h,k,post");
+        Probe(suspension, $"for ([H = {Heritage}] of [[]]) ; for ({{ a: K = {Key} }} of [{{}}]) ;", Report).Should().Be("H,H,K,K|pre,h,k,post");
+        Probe(suspension, $"var H, K; [H = {Heritage}] = []; ({{ K = {Key} }} = {{}});", Report).Should().Be("H,H,K,K|pre,h,k,post");
+        Probe(suspension, $"let {{ a: H = {Heritage} }} = {{}}; const [K = {Key}] = [];", Report).Should().Be("H,H,K,K|pre,h,k,post");
+    }
+
+    [Theory]
+    [MemberData(nameof(Suspensions))]
+    public void ASuspendedClassAssignedToAParenthesizedUndeclaredNameStaysUnnamed(string suspension)
+    {
+        Probe(suspension, "(K) = class { static [SUSPEND 'k'] = this.name; }; [(L) = class { static [SUSPEND 'k'] = this.name; }] = [];", "JSON.stringify([K.k, K.name, L.k, L.name])")
+            .Should().Be("""["","","",""]|pre,post""");
+    }
+
+    [Theory]
+    [MemberData(nameof(Suspensions))]
+    public void ASuspendedClassThatResumesWithAThrowIsNotAssignedToTheUndeclaredName(string suspension)
+    {
+        Probe(suspension, "try { K = class { static [REJECT] = 1; }; } catch (e) { log.push('caught ' + e.message); }", "typeof K")
+            .Should().Be("undefined|pre,caught no,post");
+    }
+
+    /// <summary>
+    /// Strict code runs the static elements of the resumed class, named, before the write throws.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Suspensions))]
+    public void StrictCodeRefusesTheUndeclaredNameAfterTheResumedClass(string suspension)
+    {
+        Probe(suspension,
+                suspension switch
+                {
+                    "async function" => "await (async function () { 'use strict'; try { K = class { static [SUSPEND 'k'] = log.push(this.name); }; } catch (e) { log.push(e.name); } })();",
+                    "generator" => "yield* (function* () { 'use strict'; try { K = class { static [SUSPEND 'k'] = log.push(this.name); }; } catch (e) { log.push(e.name); } })();",
+                    _ => "yield* (async function* () { 'use strict'; try { K = class { static [SUSPEND 'k'] = log.push(this.name); }; } catch (e) { log.push(e.name); } })();",
+                },
+                "typeof K")
+            .Should().Be("undefined|pre,K,ReferenceError,post");
+    }
+
     // ------------------------------------------------------------------ controls
 
     /// <summary>

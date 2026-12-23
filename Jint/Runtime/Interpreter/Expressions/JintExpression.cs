@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Jint.Native;
+using Jint.Native.Function;
 using Jint.Native.Number;
 
 namespace Jint.Runtime.Interpreter.Expressions;
@@ -87,6 +88,27 @@ internal abstract class JintExpression
         // Set LastSyntaxElement for proper error location if GetValue throws
         context.LastSyntaxElement = _expression;
         return context.Engine.GetValue(reference, returnReferenceToPool: true);
+    }
+
+    /// <summary>
+    /// The NamedEvaluation of a function or class definition, the only expressions this may be called on. A class has
+    /// the name before its static elements run, and a definition with a name of its own keeps that one.
+    /// </summary>
+    internal JsValue EvaluateNamed(EvaluationContext context, string name)
+    {
+        if (this is not JintClassExpression classExpression)
+        {
+            var function = GetValue(context);
+            ((Function) function).SetFunctionName(name);
+            return function;
+        }
+
+        // As in Evaluate, so that a class that cannot be defined is reported where it stands.
+        var oldSyntaxElement = context.LastSyntaxElement;
+        context.PrepareFor(_expression);
+        var constructor = classExpression.EvaluateWithName(context, name);
+        context.LastSyntaxElement = oldSyntaxElement;
+        return constructor;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining | (MethodImplOptions) 512)]

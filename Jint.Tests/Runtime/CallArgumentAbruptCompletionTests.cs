@@ -117,4 +117,66 @@ public class CallArgumentAbruptCompletionTests
 
         result.AsString().Should().Be("URIError|0|0");
     }
+
+    /// <summary>
+    /// A tagged template is an EvaluateCall: the tag is read, the substitutions are evaluated, and only then is a tag
+    /// that is not callable a TypeError (https://tc39.es/ecma262/#sec-evaluatecall, sebastienros/jint#4985).
+    /// </summary>
+    [Fact]
+    public void ATagThatIsNotCallableThrowsAfterTheSubstitutions()
+    {
+        new Engine().Evaluate("""
+            var tag;
+            var log = [];
+            try {
+              tag`${log.push("substitution")}`;
+            } catch (e) {
+              log.push(e.name);
+            }
+            try {
+              tag`${(() => { throw new RangeError("from the substitution"); })()}`;
+            } catch (e) {
+              log.push(e.name);
+            }
+            log.join();
+            """).AsString().Should().Be("substitution,TypeError,RangeError");
+    }
+
+    [Theory]
+    [InlineData("(1)`x`", "TypeError")]
+    [InlineData("(1)`${s('a')}${s('b')}`", "a,b,TypeError")]
+    [InlineData("({ get m() { s('get'); return 1; } }).m`${s('a')}`", "get,a,TypeError")]
+    [InlineData("({})[{ toString() { s('key'); return 'm'; } }]`${s('a')}`", "key,a,TypeError")]
+    [InlineData("with ({ t: 1 }) { t`${s('a')}` }", "a,TypeError")]
+    [InlineData("(function () { return (void 0)`${s('a')}`; })()", "a,TypeError")]
+    [InlineData("(function () { 'use strict'; return (void 0)`${s('a')}`; })()", "a,TypeError")]
+    // The value the tag had before the substitutions is the one that is called.
+    [InlineData("var late; late`${late = () => s('called')}`", "TypeError")]
+    // What the tag itself throws still comes first.
+    [InlineData("missing`${s('a')}`", "ReferenceError")]
+    [InlineData("null.m`${s('a')}`", "TypeError")]
+    [InlineData("({ get m() { throw new RangeError(); } }).m`${s('a')}`", "RangeError")]
+    // A callable tag.
+    [InlineData("((strings, a) => s(strings.length + a))`${s('a')}`", "a,2a")]
+    public void TheTagIsReadBeforeTheSubstitutionsAndCheckedAfterThem(string source, string expected)
+    {
+        new Engine().Evaluate($$"""
+            var log = [];
+            function s(value) { log.push(value); return value; }
+            try { {{source}} } catch (e) { log.push(e.name); }
+            log.join();
+            """).AsString().Should().Be(expected);
+    }
+
+    [Fact]
+    public void TheErrorOfATagThatIsNotCallableKeepsItsMessageAndPlace()
+    {
+        var engine = new Engine();
+
+        var ex = Invoking(() => engine.Execute("var tag, a = 1;\n  tag`x${\na}`;")).Should().ThrowExactly<Jint.Runtime.JavaScriptException>().Which;
+
+        ex.Message.Should().Be("Argument must be callable");
+        ex.Location.Start.Line.Should().Be(2);
+        ex.Location.Start.Column.Should().Be(2);
+    }
 }

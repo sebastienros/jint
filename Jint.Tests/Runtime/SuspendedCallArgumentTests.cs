@@ -609,6 +609,49 @@ public class SuspendedCallArgumentTests
     }
 
     /// <summary>
+    /// A tag that is not callable is a TypeError once every substitution has been evaluated
+    /// (https://tc39.es/ecma262/#sec-evaluatecall), so it outlives a suspension among them (sebastienros/jint#4985).
+    /// </summary>
+    [Theory]
+    [InlineData(Frame.Generator)]
+    [InlineData(Frame.Async)]
+    [InlineData(Frame.AsyncGeneratorAwait)]
+    [InlineData(Frame.AsyncGeneratorYield)]
+    public void ATagThatIsNotCallableThrowsAfterASuspendedSubstitution(Frame frame)
+    {
+        const string Tag = "({ get t() { log.push('get'); return 1; } })";
+
+        Probe(frame, $"try {{ {Tag}.t`${{f('a')}}${{(SUSPEND f('b'))}}${{f('c')}}${{(SUSPEND f('d'))}}`; }} catch (e) {{ log.push(e.name); }}")
+            .Should().Be("|pre,get,f(a),f(b),f(c),f(d),TypeError,post");
+        Probe(frame, "var tag; try { tag`${(SUSPEND 1, tag = f)}`; } catch (e) { log.push(e.name); }")
+            .Should().Be("|pre,TypeError,post");
+        Probe(frame, "for (var i = 0; i < 2; i++) { try { (void 0)`${(SUSPEND f(i))}`; } catch (e) { log.push(e.name); } }")
+            .Should().Be("|pre,f(0),TypeError,f(1),TypeError,post");
+    }
+
+    /// <summary>
+    /// What the suspended substitution resumes with wins over the tag: a throw is that throw, a return a return.
+    /// </summary>
+    [Fact]
+    public void AnAbruptResumptionInASubstitutionWinsOverATagThatIsNotCallable()
+    {
+        new Engine().Evaluate("""
+            var log = [];
+            function* g() { try { (void 0)`${yield 1}`; } catch (e) { log.push(e.name); } finally { log.push('fin'); } }
+            var thrown = g(), returned = g();
+            thrown.next(); thrown.throw(new RangeError());
+            returned.next(); log.push(returned.return(7).value);
+            log.join();
+            """).AsString().Should().Be("RangeError,fin,fin,7");
+
+        new Engine().Evaluate("""
+            (async function () {
+              try { (void 0)`${await Promise.reject(new RangeError())}`; } catch (e) { return e.name; }
+            })();
+            """).UnwrapIfPromise().AsString().Should().Be("RangeError");
+    }
+
+    /// <summary>
     /// A call whose arguments can suspend but whose evaluation does not suspend this time takes the same
     /// path as one that does, and produces the same answer as a call that cannot.
     /// </summary>
