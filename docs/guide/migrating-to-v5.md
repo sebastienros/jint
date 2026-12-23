@@ -10716,6 +10716,33 @@ new Intl.NumberFormat("sv", { notation: "scientific" })
 **What could break:** recorded, compared or parsed numbers in these notations in any locale but `en` and `en-US`, and code
 that takes the number out of `formatToParts` by its position.
 
+### 4.313 `Intl.PluralRules` rounds as `Intl.NumberFormat` does, and `trailingZeroDisplay` works
+
+Both constructors now read the digit options with one implementation of
+[SetNumberFormatDigitOptions](https://tc39.es/ecma402/#sec-setnumberformatdigitoptions), and `select` reads the number that
+`Intl.NumberFormat` would write with the same options:
+
+| Expression | 4.x / earlier 5.0 | 5.x |
+| --- | --- | --- |
+| `new Intl.PluralRules("fr", { notation: "compact" }).select(999999.9)`, written `1 M` | `"other"` | `"many"` |
+| `new Intl.PluralRules("fr", { notation: "scientific" }).select(1234567)`, written `1,235E6` | `"other"` | `"many"` |
+| `new Intl.PluralRules("en", { minimumFractionDigits: 2, trailingZeroDisplay: "stripIfInteger" }).select(1)` | `"other"` | `"one"` |
+| `new Intl.NumberFormat("en", { minimumFractionDigits: 2, trailingZeroDisplay: "stripIfInteger" }).format(3)` | `3.00` | `3` |
+| `new Intl.NumberFormat("en", { notation: "compact", minimumFractionDigits: 2 }).format(1234567)` | `1.23M` | `1.235M` |
+| `new Intl.NumberFormat("en", { minimumFractionDigits: 2, maximumFractionDigits: 1 })` | accepted | `RangeError` |
+| `new Intl.NumberFormat("en", { roundingIncrement: 5 })` | `RangeError` | accepted |
+
+`resolvedOptions()` changes with it:
+
+- `minimumFractionDigits` and `maximumFractionDigits` are missing where only significant digits count, as after
+  `{ maximumSignificantDigits: 3 }`. A fraction digit option that does not count is not checked either.
+- `Intl.PluralRules` also reports `roundingIncrement`, `roundingMode`, `roundingPriority` and `trailingZeroDisplay`, and under
+  `notation: "compact"` the digits that notation uses.
+
+**What could break:** a recorded number or plural category of these options, code that reads
+`resolvedOptions().maximumFractionDigits` without checking that it is there, and a `NumberFormat` whose minimum of fraction
+digits is above its maximum.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so
