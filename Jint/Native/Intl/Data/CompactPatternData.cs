@@ -295,7 +295,6 @@ internal sealed class CompactPattern
                 parts.Add(new NumberFormatPart(type, ""));
             }
 
-            HasCurrency |= type is Currency;
             HasSign |= type is Sign;
             text = i + 1;
         }
@@ -306,9 +305,6 @@ internal sealed class CompactPattern
 
     /// <summary>In the order they are written. Do not change it.</summary>
     internal NumberFormatPart[] Parts { get; }
-
-    /// <summary>Whether the pattern says where the currency stands, so that nothing else writes it.</summary>
-    internal bool HasCurrency { get; }
 
     /// <summary>
     /// Whether the pattern says where the sign stands, next to the number inside whatever else is written around it, as

@@ -18,7 +18,9 @@ internal sealed record SymbolSet(
     string CurrencyDecimal,
     string CurrencyGroup,
     string TimeSeparator,
-    string Exponential);
+    string Exponential,
+    string Nan,
+    string Infinity);
 
 /// <summary>
 /// How many digits each locale wants before the first group separator: <c>numbers.json</c>'s
@@ -191,9 +193,16 @@ internal sealed record GroupSizes(int Primary, int Secondary)
 /// <summary>
 /// What is read of a locale's number patterns in one numbering system: the group sizes of each, which ICU's <c>Grouper</c>
 /// takes from the pattern it writes with, so Marathi groups <c>12,34,567</c> and <c>1,234,567%</c>; and where the percent
-/// sign stands (<see cref="PercentPatternOf"/>).
+/// sign (<see cref="PercentPatternOf"/>) and the currency (<see cref="CurrencyPatternOf"/>) stand.
 /// </summary>
-internal sealed record NumberPatterns(GroupSizes Decimal, GroupSizes Percent, GroupSizes Currency, GroupSizes Accounting, string PercentPattern)
+internal sealed record NumberPatterns(
+    GroupSizes Decimal,
+    GroupSizes Percent,
+    GroupSizes Currency,
+    GroupSizes Accounting,
+    string PercentPattern,
+    string CurrencyPattern,
+    string AccountingPattern)
 {
     private static readonly string[] Keys = ["decimal", "percent", "standard", "accounting"];
 
@@ -214,7 +223,7 @@ internal sealed record NumberPatterns(GroupSizes Decimal, GroupSizes Percent, Gr
             foreach (var system in numericSystems)
             {
                 var sizes = new GroupSizes[Keys.Length];
-                var percentPattern = "";
+                var affixes = new string[Keys.Length];
                 for (var k = 0; k < Keys.Length; k++)
                 {
                     var pattern = Resolve(system, Keys[k]) ?? Resolve("latn", Keys[k]);
@@ -225,17 +234,28 @@ internal sealed record NumberPatterns(GroupSizes Decimal, GroupSizes Percent, Gr
                     }
 
                     sizes[k] = GroupSizes.Of(pattern);
-                    if (Keys[k] == "percent")
+                    switch (Keys[k])
                     {
-                        percentPattern = PercentPatternOf(pattern);
-                        if (percentPattern.Any(c => c is not ('-' or '0' or '%') && !char.IsWhiteSpace(c)) || percentPattern.Split('0', '%').Length != 3)
-                        {
-                            problems.Add($"{id}, {system}: its percent pattern {pattern} is not the number, its sign, a percent sign and spaces");
-                        }
+                        case "percent":
+                            affixes[k] = PercentPatternOf(pattern);
+                            if (affixes[k].Any(c => c is not ('-' or '0' or '%') && !char.IsWhiteSpace(c)) || affixes[k].Split('0', '%').Length != 3)
+                            {
+                                problems.Add($"{id}, {system}: its percent pattern {pattern} is not the number, its sign, a percent sign and spaces");
+                            }
+
+                            break;
+                        case "standard" or "accounting":
+                            affixes[k] = CurrencyPatternOf(pattern, out var problem);
+                            if (problem is not null)
+                            {
+                                problems.Add($"{id}, {system}: its {Keys[k]} currency pattern {pattern} {problem}");
+                            }
+
+                            break;
                     }
                 }
 
-                bySystem.Add(system, new NumberPatterns(sizes[0], sizes[1], sizes[2], sizes[3], percentPattern));
+                bySystem.Add(system, new NumberPatterns(sizes[0], sizes[1], sizes[2], sizes[3], affixes[1], affixes[2], affixes[3]));
             }
 
             resolved.Add(id, bySystem);
@@ -262,12 +282,7 @@ internal sealed record NumberPatterns(GroupSizes Decimal, GroupSizes Percent, Gr
     /// </summary>
     private static string PercentPatternOf(string pattern)
     {
-        var subpatterns = pattern.Split(';').Select(static p =>
-        {
-            var start = p.AsSpan().IndexOfAny("#0");
-            var end = p.AsSpan(start).IndexOfAnyExcept("#0,.");
-            return string.Concat(p.AsSpan(0, start), "0", end < 0 ? "" : p.AsSpan(start + end));
-        }).ToArray();
+        var subpatterns = Subpatterns(pattern);
         if (subpatterns.Length == 1)
         {
             return "-" + subpatterns[0];
@@ -277,6 +292,39 @@ internal sealed record NumberPatterns(GroupSizes Decimal, GroupSizes Percent, Gr
             ? subpatterns[1]
             : throw new InvalidDataException($"the percent pattern {pattern} writes a negative number with more than a sign");
     }
+
+    /// <summary>
+    /// The pattern of a currency amount with <c>0</c> for its digits, and its negative subpattern where it has one:
+    /// <c>¤0</c> of <c>¤#,##0.00</c>, and <c>¤0;(¤0)</c> of <c>¤#,##0.00;(¤#,##0.00)</c>. The runtime reads <c>¤</c>, <c>0</c>,
+    /// <c>-</c> and <c>;</c>, and anything else is text.
+    /// </summary>
+    internal static string CurrencyPatternOf(string pattern, out string? problem)
+    {
+        var subpatterns = Subpatterns(pattern);
+        problem = null;
+        if (subpatterns.Length > 2 || subpatterns.Any(static p => p.Count(static c => c == '0') != 1 || p.Count(static c => c == '¤') != 1))
+        {
+            problem = "does not write one number and one currency";
+        }
+        else if (subpatterns.Any(static p => p.Any(static c => c is '\'' or '%' or '‰' or '+' or '*' or '@' or '#' or (>= '1' and <= '9'))))
+        {
+            problem = "has a character the runtime would write as text";
+        }
+        else if (subpatterns[0].Contains('-', StringComparison.Ordinal) || (subpatterns.Length == 2 && subpatterns[1].Count(static c => c == '-') > 1))
+        {
+            problem = "has a sign more than the runtime reads";
+        }
+
+        return string.Join(';', subpatterns);
+    }
+
+    /// <summary>The positive subpattern and the negative one, if any, with <c>0</c> for the digits.</summary>
+    private static string[] Subpatterns(string pattern) => pattern.Split(';').Select(static p =>
+    {
+        var start = p.AsSpan().IndexOfAny("#0");
+        var end = p.AsSpan(start).IndexOfAnyExcept("#0,.");
+        return string.Concat(p.AsSpan(0, start), "0", end < 0 ? "" : p.AsSpan(start + end));
+    }).ToArray();
 
     /// <summary>
     /// For each cldr-json locale, the patterns of ordinary length its own XML defines, by numbering system and key, a value
@@ -339,7 +387,7 @@ internal sealed record NumberPatterns(GroupSizes Decimal, GroupSizes Percent, Gr
         return result;
     }
 
-    /// <summary>The sizes of every pattern cldr-json resolved must be the ones resolved here.</summary>
+    /// <summary>The sizes of every pattern cldr-json resolved must be the ones resolved here, and so must its currency patterns.</summary>
     private static void CheckAgainstJson(Inputs inputs, List<string> ids, Dictionary<string, Dictionary<string, NumberPatterns>> resolved, List<string> problems)
     {
         foreach (var id in ids)
@@ -355,18 +403,26 @@ internal sealed record NumberPatterns(GroupSizes Decimal, GroupSizes Percent, Gr
                     continue;
                 }
 
-                Check(property.Name[..at] switch { "decimal" => ours.Decimal, "percent" => ours.Percent, _ => ours.Currency }, "standard");
-                if (property.Name.StartsWith("currency", StringComparison.Ordinal))
+                switch (property.Name[..at])
                 {
-                    Check(ours.Accounting, "accounting");
+                    case "decimal":
+                        Check(ours.Decimal, "standard");
+                        break;
+                    case "percent":
+                        Check(ours.Percent, "standard");
+                        break;
+                    default:
+                        Check(ours.Currency, "standard", ours.CurrencyPattern);
+                        Check(ours.Accounting, "accounting", ours.AccountingPattern);
+                        break;
                 }
 
-                void Check(GroupSizes sizes, string key)
+                void Check(GroupSizes sizes, string key, string? currencyPattern = null)
                 {
                     var pattern = property.Value.GetProperty(key).GetString()!;
-                    if (GroupSizes.Of(pattern) != sizes)
+                    if (GroupSizes.Of(pattern) != sizes || (currencyPattern is not null && CurrencyPatternOf(pattern, out _) != currencyPattern))
                     {
-                        problems.Add($"{id}, {property.Name}: cldr-json's {key} pattern is {pattern}, the XML's sizes are {sizes}");
+                        problems.Add($"{id}, {property.Name}: cldr-json's {key} pattern is {pattern}, the XML's {currencyPattern} with the sizes {sizes}");
                     }
                 }
             }
@@ -398,7 +454,7 @@ internal static class NumberSymbols
 
     private const string TimeSeparator = "timeSeparator";
 
-    private static readonly string[] Keys = ["decimal", "group", "percentSign", "plusSign", "minusSign", "currencyDecimal", "currencyGroup", TimeSeparator, "exponential"];
+    private static readonly string[] Keys = ["decimal", "group", "percentSign", "plusSign", "minusSign", "currencyDecimal", "currencyGroup", TimeSeparator, "exponential", "nan", "infinity"];
 
     /// <summary>What every locale resolves, and the entries that reproduce it.</summary>
     internal sealed record Result(
@@ -436,7 +492,7 @@ internal static class NumberSymbols
                     }
                 }
 
-                bySystem[system] = new SymbolSet(values[0]!, values[1]!, values[2]!, values[3]!, values[4]!, values[5] ?? values[0]!, values[6] ?? values[1]!, TimeSeparatorOf(explicitSymbols, chain, system), values[8]!);
+                bySystem[system] = new SymbolSet(values[0]!, values[1]!, values[2]!, values[3]!, values[4]!, values[5] ?? values[0]!, values[6] ?? values[1]!, TimeSeparatorOf(explicitSymbols, chain, system), values[8]!, values[9]!, values[10]!);
             }
 
             resolved.Add(id, bySystem);
@@ -566,7 +622,7 @@ internal static class NumberSymbols
                 var decimalSeparator = Json("decimal", "");
                 var group = Json("group", "");
                 var theirs = new SymbolSet(decimalSeparator, group, Json("percentSign", ""), Json("plusSign", ""), Json("minusSign", ""),
-                    Json("currencyDecimal", decimalSeparator), Json("currencyGroup", group), ours.TimeSeparator, Json("exponential", ""));
+                    Json("currencyDecimal", decimalSeparator), Json("currencyGroup", group), ours.TimeSeparator, Json("exponential", ""), Json("nan", ""), Json("infinity", ""));
                 if (theirs != ours)
                 {
                     problems.Add($"{id}, {system}: cldr-json resolves {theirs}, the XML {ours}");
@@ -588,19 +644,23 @@ internal static class NumberSymbols
             names.Add(result.Sets[i], "S" + i.ToString(CultureInfo.InvariantCulture));
         }
 
+        var patternSets = patterns.Values.Distinct().OrderByDescending(s => patterns.Values.Count(p => p == s)).ThenBy(s => s.ToString(), StringComparer.Ordinal)
+            .Select((set, i) => (Set: set, Name: "P" + i.ToString(CultureInfo.InvariantCulture)))
+            .ToDictionary(s => s.Set, s => s.Name);
+
         var builder = new StringBuilder();
         builder.Append(CultureInfo.InvariantCulture, $$"""
             // Generated from CLDR {{pin.CldrVersion}} (https://github.com/unicode-org/cldr/releases/tag/{{pin.CldrReleaseTag}}) by tools/cldr-dates;
             // do not edit. From {{pin.CldrCommon.FileName}}'s common/main/*.xml, checked against {{numbers.FileName}}:
-            // the decimal, group, percent, plus, minus, monetary, time and exponent symbols of each locale's
+            // the decimal, group, percent, plus, minus, monetary, time, exponent, NaN and infinity symbols of each locale's
             // symbols[@numberSystem], resolved as ICU's DecimalFormatSymbols resolves them. Of the {{localeCount}} locales' {{localeCount * result.NumericSystems.Length}} pairs of locale and numeric system,
             // the {{result.Entries.Count}} below differ from what their parent locale gives; a key is the locale for latn and the locale with a
             // -u-nu- extension for any other system. The {{result.Sets.Count}} distinct sets come first, the most used first.
             // Then the minimumGroupingDigits of {{numbers.FileName}}'s main/<locale>/numbers.json, for the {{minimumGroupingDigits.Count}}
             // locales where it differs from what the parent locale gives, the root giving 1.
-            // Last, the primary and secondary group sizes of the decimal, percent, currency and accounting patterns, and the pattern
-            // of a negative percentage, from the same XML with the same keys and lookup as the symbols: the {{patterns.Count}} pairs that
-            // differ.
+            // Last, the primary and secondary group sizes of the decimal, percent, currency and accounting patterns, the pattern of a
+            // negative percentage and the currency and accounting patterns, from the same XML with the same keys and lookup as the
+            // symbols: the {{patterns.Count}} pairs that differ, over {{patternSets.Count}} distinct sets.
             // Unicode License v3 (CREDITS.txt). The data is CLDR's own: update it from a later release, not entry by entry.
 
             namespace Jint.Native.Intl.Data;
@@ -636,7 +696,27 @@ internal static class NumberSymbols
                 builder.Append(", exponentSeparator: ").Append(Literal(set.Exponential));
             }
 
+            if (set.Nan is not "NaN")
+            {
+                builder.Append(", nan: ").Append(Literal(set.Nan));
+            }
+
+            if (set.Infinity is not "\u221e")
+            {
+                builder.Append(", infinity: ").Append(Literal(set.Infinity));
+            }
+
             builder.Append(");\n");
+        }
+
+        builder.Append('\n');
+        foreach (var (pattern, name) in patternSets)
+        {
+            builder.Append("    private static readonly NumberPatterns ").Append(name).Append(" = new(")
+                .AppendJoin(", ", new[] { pattern.Decimal, pattern.Percent, pattern.Currency, pattern.Accounting }.Select(s => $"new({s.Primary}, {s.Secondary})"))
+                .Append(", ").Append(Literal(pattern.PercentPattern))
+                .Append(", new(").Append(Literal(pattern.CurrencyPattern))
+                .Append("), new(").Append(Literal(pattern.AccountingPattern)).Append("));\n");
         }
 
         builder.Append(CultureInfo.InvariantCulture, $$"""
@@ -671,9 +751,7 @@ internal static class NumberSymbols
             """);
         foreach (var (key, pattern) in patterns)
         {
-            builder.Append("        [\"").Append(key).Append("\"] = new(")
-                .AppendJoin(", ", new[] { pattern.Decimal, pattern.Percent, pattern.Currency, pattern.Accounting }.Select(s => $"new({s.Primary}, {s.Secondary})"))
-                .Append(", ").Append(Literal(pattern.PercentPattern)).Append("),\n");
+            builder.Append("        [\"").Append(key).Append("\"] = ").Append(patternSets[pattern]).Append(",\n");
         }
 
         builder.Append("    };\n}\n");

@@ -95,6 +95,29 @@ public class IntlNumberSymbolTests
     }
 
     /// <summary>
+    /// NaN and infinity are written with the locale's text, which is one <c>nan</c> or <c>infinity</c> part whatever it says.
+    /// The signs and the style's pattern stand around it as around a number.
+    /// </summary>
+    [TestCase("en", "NaN", "nan:NaN")]
+    [TestCase("de", "NaN", "nan:NaN")]
+    [TestCase("fi", "NaN", "nan:ep\u00e4luku")]
+    [TestCase("lv", "NaN", "nan:NS")]
+    [TestCase("ru", "NaN", "nan:\u043d\u0435\u00a0\u0447\u0438\u0441\u043b\u043e")]
+    [TestCase("ru-u-nu-thai", "NaN", "nan:\u043d\u0435\u00a0\u0447\u0438\u0441\u043b\u043e")]
+    [TestCase("zh-TW", "NaN", "nan:\u975e\u6578\u503c")]
+    [TestCase("ar-EG", "NaN", "nan:\u0644\u064a\u0633\u00a0\u0631\u0642\u0645\u064b\u0627")]
+    [TestCase("am", "NaN", "nan:\u1260\u1241\u1325\u122d\u00a0\u120a\u1308\u1208\u133d\u00a0\u12e8\u121b\u12ed\u127d\u120d")]
+    [TestCase("sv", "-Infinity", "minusSign:\u2212|infinity:\u221e")]
+    [TestCase("ar-EG", "-Infinity", "literal:\u061c|minusSign:-|infinity:\u221e")]
+    [TestCase("dz", "Infinity", "infinity:\u0f42\u0fb2\u0f44\u0f66\u0f0b\u0f58\u0f7a\u0f51")]
+    public void NaNAndInfinityHaveTheLocalesText(string locale, string value, string expected)
+    {
+        new Engine().Evaluate(
+                $"new Intl.NumberFormat('{locale}').formatToParts({value}).map(function (p) {{ return p.type + ':' + p.value; }}).join('|')")
+            .AsString().Should().Be(expected);
+    }
+
+    /// <summary>
     /// The percent sign stands where CLDR's pattern puts it, on the side, at the distance and beyond the number's sign as the
     /// locale has it. The values are Node 26's.
     /// </summary>

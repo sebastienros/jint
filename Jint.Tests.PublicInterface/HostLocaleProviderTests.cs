@@ -45,15 +45,19 @@ public class HostLocaleProviderTests
 
         // the three displays the provider answers for
         engine.Evaluate("new Intl.NumberFormat('en', { style: 'currency', currency: 'XCD' }).format(12.5)")
-            .AsString().Should().Be("EC$12.50");
+            .AsString().Should().Be("E$12.50");
         engine.Evaluate("new Intl.NumberFormat('en', { style: 'currency', currency: 'XCD', currencyDisplay: 'narrowSymbol' }).format(12.5)")
-            .AsString().Should().Be("$12.50");
+            .AsString().Should().Be("e$12.50");
         engine.Evaluate("new Intl.NumberFormat('en', { style: 'currency', currency: 'XCD', currencyDisplay: 'name' }).format(12.5)")
-            .AsString().Should().StartWith("East Caribbean dollars");
+            .AsString().Should().Be("12.50 Eastern dollars");
+        engine.Evaluate("new Intl.NumberFormat('en', { style: 'currency', currency: 'XCD', currencyDisplay: 'name', maximumFractionDigits: 0 }).format(1)")
+            .AsString().Should().Be("1 Eastern dollar");
+        engine.Evaluate("new Intl.NumberFormat('ru', { style: 'currency', currency: 'XCD', currencyDisplay: 'name', maximumFractionDigits: 0 }).format(2)")
+            .AsString().Should().Be("2 Eastern dollars", "a category the provider has no name for has the other one's");
 
         // the code display is the currency code by specification, whatever the provider says
         engine.Evaluate("new Intl.NumberFormat('en', { style: 'currency', currency: 'XCD', currencyDisplay: 'code' }).format(12.5)")
-            .AsString().Should().Be("XCD12.50");
+            .AsString().Should().Be("XCD\u00a012.50");
 
         // …and every currency the subclass does not claim still reads the inherited data
         engine.Evaluate("new Intl.NumberFormat('en', { style: 'currency', currency: 'USD' }).format(12.5)")
@@ -579,7 +583,7 @@ file sealed class OneCurrency : DefaultCldrProvider
 {
     public override CurrencyData? GetCurrencyData(string locale, string currencyCode)
         => string.Equals(currencyCode, "XCD", StringComparison.Ordinal)
-            ? new CurrencyData { Symbol = "EC$", NarrowSymbol = "$", DisplayName = "East Caribbean dollars" }
+            ? new CurrencyData { Symbol = "E$", NarrowSymbol = "e$", DisplayName = "Eastern dollars", DisplayNameOne = "Eastern dollar" }
             : base.GetCurrencyData(locale, currencyCode);
 }
 

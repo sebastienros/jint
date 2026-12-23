@@ -7,8 +7,8 @@ internal sealed record SlotTable(string[] SlotNames, Dictionary<string, string[]
 
 /// <summary>
 /// Writes and reads a resource of slots per locale - <c>TimeZoneNames.bin</c>, <c>RelativeTimePatterns.bin</c>,
-/// <c>ListPatterns.bin</c>, <c>UnitPatterns.bin</c> and <c>CompactPatterns.bin</c>. The layout is described in
-/// <c>tools/cldr-dates/README.md</c>.
+/// <c>ListPatterns.bin</c>, <c>UnitPatterns.bin</c>, <c>CompactPatterns.bin</c> and <c>CurrencyNames.bin</c>. The layout is
+/// described in <c>tools/cldr-dates/README.md</c>.
 /// </summary>
 /// <remarks>
 /// Like <c>DateTimeCalendarPatterns.bin</c>, it follows <c>DateTimePatterns.bin</c>'s language blocks, locales and parents

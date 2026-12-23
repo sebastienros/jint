@@ -5,7 +5,7 @@ namespace Jint.Native.Intl.Data;
 /// <summary>
 /// The symbols a number is written with: CLDR's <c>symbols[@numberSystem]</c> for one locale and one numbering system,
 /// the ILND strings https://tc39.es/ecma402/#sec-partitionnumberpattern writes for its decimal, group, percent, plus and
-/// minus parts.
+/// minus parts, and for NaN and infinity.
 /// </summary>
 /// <remarks>
 /// A sign or the percent sign can carry bidi controls around the character itself — Arabic's minus is U+061C ARABIC
@@ -14,7 +14,7 @@ namespace Jint.Native.Intl.Data;
 /// </remarks>
 internal sealed class NumberSymbols
 {
-    internal NumberSymbols(string decimalSeparator, string group, string percentSign, string plusSign, string minusSign, string? currencyDecimal = null, string? currencyGroup = null, string timeSeparator = ":", string exponentSeparator = "E")
+    internal NumberSymbols(string decimalSeparator, string group, string percentSign, string plusSign, string minusSign, string? currencyDecimal = null, string? currencyGroup = null, string timeSeparator = ":", string exponentSeparator = "E", string nan = "NaN", string infinity = "\u221e")
     {
         Decimal = decimalSeparator;
         Group = group;
@@ -25,6 +25,8 @@ internal sealed class NumberSymbols
         CurrencyGroup = currencyGroup ?? group;
         TimeSeparator = timeSeparator;
         ExponentSeparator = exponentSeparator;
+        NaN = nan;
+        Infinity = infinity;
         HasBidiControls = ContainsBidiControl(percentSign) || ContainsBidiControl(plusSign) || ContainsBidiControl(minusSign);
     }
 
@@ -45,6 +47,12 @@ internal sealed class NumberSymbols
 
     /// <summary>What stands between a number and its power of ten in scientific notation: <c>E</c>, or Swedish's <c>×10^</c>.</summary>
     internal string ExponentSeparator { get; }
+
+    /// <summary>What is written for NaN: <c>NaN</c>, or Russian's <c>не число</c>.</summary>
+    internal string NaN { get; }
+
+    /// <summary>What is written for infinity, without its sign.</summary>
+    internal string Infinity { get; }
 
     /// <summary>Whether a sign or the percent sign carries a bidi control that a part list reports as a literal.</summary>
     internal bool HasBidiControls { get; }
@@ -102,14 +110,50 @@ internal readonly record struct GroupSizes(int Primary, int Secondary);
 /// <summary>
 /// What CLDR's number patterns say of a locale in one numbering system: the group sizes of the decimal, percent, currency
 /// and accounting patterns, which need not agree (Marathi writes <c>12,34,567</c> and <c>1,234,567%</c>), and the text
-/// around a percentage.
+/// around a percentage and around an amount.
 /// </summary>
 /// <remarks>
 /// <c>PercentPattern</c> is the pattern of a negative percentage: <c>-</c> where a number's sign, <c>0</c> where its digits
 /// and <c>%</c> where the percent sign goes, as in <c>-0%</c>, Turkish's <c>-%0</c> and Anii's <c>% -0</c>. Anything else
 /// is a literal.
 /// </remarks>
-internal sealed record NumberPatterns(GroupSizes Decimal, GroupSizes Percent, GroupSizes Currency, GroupSizes Accounting, string PercentPattern);
+internal sealed record NumberPatterns(
+    GroupSizes Decimal,
+    GroupSizes Percent,
+    GroupSizes Currency,
+    GroupSizes Accounting,
+    string PercentPattern,
+    CurrencyPattern CurrencyPattern,
+    CurrencyPattern AccountingPattern);
+
+/// <summary>
+/// The text around an amount by the sign it is written with: <c>¤</c> where its currency goes, <c>0</c> where its digits and
+/// <c>-</c> where its sign does. Anything else is a literal.
+/// </summary>
+internal sealed class CurrencyPattern
+{
+    /// <param name="pattern">
+    /// CLDR's, with <c>0</c> for the digits, and its negative subpattern where it has one: <c>¤0;(¤0)</c>. Without one the sign
+    /// stands before it all (https://www.unicode.org/reports/tr35/tr35-numbers.html#Number_Patterns).
+    /// </param>
+    internal CurrencyPattern(string pattern)
+    {
+        var separator = pattern.IndexOf(';');
+        Unsigned = separator < 0 ? pattern : pattern.Substring(0, separator);
+        var signed = "-" + Unsigned;
+        Negative = separator < 0 ? signed : pattern.Substring(separator + 1);
+        Positive = Negative.Contains('-') ? Negative : signed;
+    }
+
+    /// <summary>For an amount without a sign.</summary>
+    internal string Unsigned { get; }
+
+    /// <summary>For an amount with a minus sign, which parentheses can stand for.</summary>
+    internal string Negative { get; }
+
+    /// <summary>For an amount with a plus sign: as in ICU, it stands where a minus sign does, Swiss German's <c>CHF+5.00</c>.</summary>
+    internal string Positive { get; }
+}
 
 /// <summary>
 /// What CLDR says of writing a number in one locale and one numbering system. <c>MinimumGroupingDigits</c> is how many
