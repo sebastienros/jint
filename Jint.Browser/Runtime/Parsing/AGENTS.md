@@ -138,6 +138,12 @@ child document and parses it with the same driver. Missing/empty `src` produces 
 produces `about:srcdoc`, and network sources use the page's resource limits. `MaxFrameDocuments` is checked
 before all these creation paths, including `srcdoc`; zero declines them.
 
+**A frame's fetch that fails still ends in a document and `load`, never `error`.** A network error, a timeout
+and a content type a page cannot show give an empty document of an opaque origin, as HTML does so that a page
+cannot tell a failure from another origin's document; `Page.Errors` names the cause. An error status is an
+answer, whose document is shown. A URL that is no fetch scheme (`mailto:`) leaves the frame as it is. A fetch
+whose wait let a newer navigation of the same frame run commits nothing.
+
 Same-origin classic and module scripts with no sandbox-blocked scripting run in the child's `RealmScope`.
 `FrameWindows` gives each document its own global, intrinsics, DOM/event constructors, current script,
 readiness and window event target. A replaced document keeps its old creation brands. Creator origin/base

@@ -106,7 +106,7 @@ internal sealed class SubresourceFetchException : Exception
 /// same per-hop policy re-check, same cookie jar, same observation; what differs is that a subresource is
 /// fetched on someone else's behalf, so its credentials mode is <c>same-origin</c> rather than the
 /// <c>include</c> a top-level navigation gets, and a status the server calls an error is a failure rather
-/// than a document to show.
+/// than a document to show, except in a frame.
 /// </para>
 /// <para>
 /// <b>It runs off the page loop, on whichever thread awaits it</b> — which is what lets the parser driver
@@ -198,7 +198,9 @@ internal static class SubresourceFetch
             var status = (int) response.StatusCode;
             var final = exchange.Url.Serialize(excludeFragment: true);
 
-            if (!response.IsSuccessStatusCode)
+            // A frame shows the document that came with the error:
+            // https://html.spec.whatwg.org/multipage/browsing-the-web.html#loading-a-document
+            if (!response.IsSuccessStatusCode && request.Kind != PageRequestKind.Frame)
             {
                 // https://html.spec.whatwg.org/multipage/webappapis.html#fetch-a-classic-script step 5: an
                 // "ok" status is what makes the fetch a success; anything else is a network error to the
