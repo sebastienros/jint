@@ -10689,6 +10689,34 @@ same rule.
 - A host that calls `engine.Constraints.Check()` between two entries. It no longer fails because time has passed since
   the last one. `engine.Constraints.Reset()` still starts the clock at once.
 
+### 4.309 `Temporal` reads calendar fields the same way everywhere, and refuses the dates outside its limits
+
+Every type that takes an object of fields, in `from`, `with`, `compare`, `equals`, `until`, `since`, `toPlainDate` and
+`relativeTo`, now reads it with one implementation of
+[PrepareCalendarFields](https://tc39.es/proposal-temporal/#sec-temporal-preparecalendarfields). There were seven, which did
+not agree:
+
+| Expression | 4.x / earlier 5.0 | 5.x |
+| --- | --- | --- |
+| `Temporal.PlainDate.from({ calendar: "coptic", year: 276500, monthCode: "M01", day: 1 })` | `+276789-05-04[u-ca=coptic]` | `RangeError` |
+| `Temporal.PlainDate.from({ calendar: "persian", year: 1400, monthCode: "M13", day: 1 })` | `2022-02-20[u-ca=persian]` | `RangeError` |
+| `date.equals({ calendar: "hebrew", year: 5784, monthCode: "M05L", day: 1 })` | `RangeError` | compares the dates |
+| `monthDay.toPlainDate({ year: 2567 })`, of 29 February in `buddhist` | `2567-02-28[u-ca=buddhist]` | `2024-02-29[u-ca=buddhist]` |
+| `Temporal.PlainMonthDay.from(date)`, of a date in `hebrew` | in `iso8601` | in `hebrew` |
+| `zonedDateTime.with({ minute: NaN })` | minute 0 | `RangeError` |
+| `zonedDateTime.with({ hour: -1 })` | `RangeError` | hour 0, or a `RangeError` under `overflow: "reject"` |
+
+- The limits are those of the ISO date in every calendar, one of a host's `ICalendarProvider` included. A year far outside them
+  used to give a date whose `year` was wrong or never returned.
+- All fields and the options are read before a missing field is reported. `{ calendar: "gregory", era: "ce" }` is still a
+  `TypeError`, but `overflow` has been read by then, and `with` reads `era` and `eraYear` in their alphabetical place.
+- `ICalendarProvider.CalendarFieldsToIso` is given a month of 0 beside a month code by `with` as well.
+- A field beyond what an `int` holds is constrained to the end it lies beyond on every runtime. On .NET Framework and before
+  .NET 9, `day: 1e20` was the first of the month.
+
+**What could break:** a script that relied on a date outside the limits, on a month code its calendar does not have, or on the
+order in which the fields of an object are read.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so

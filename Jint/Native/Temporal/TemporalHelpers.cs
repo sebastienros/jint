@@ -1419,115 +1419,40 @@ internal static class TemporalHelpers
     }
 
     /// <summary>
-    /// Validates a monthCode for calendars that don't support leap months (ISO, Gregorian-based).
-    /// Also validates month/monthCode consistency when both are provided.
-    /// Returns the parsed month number from the monthCode, or null if no monthCode.
+    /// The ISO date of a date in a calendar, or null when the calendar does not have it or it is outside the limits.
+    /// https://tc39.es/proposal-temporal/#sec-temporal-calendardatetoiso
     /// </summary>
-    internal static int? ValidateMonthCodeForNonLeapCalendar(Realm realm, string? monthCode, int? explicitMonth)
+    /// <remarks>
+    /// The limits are checked here for every calendar, a host's included: what comes after converts the date back, and a
+    /// calendar has to do that only for a date Temporal can represent.
+    /// </remarks>
+    public static IsoDate? CalendarDateToISO(Engine? engine, string calendar, int year, int month, int day, string overflow, string? monthCode = null)
     {
-        if (monthCode is null)
-        {
-            return null;
-        }
-
-        var parsed = ParseMonthCode(realm, monthCode);
-
-        if (monthCode.Length == 4 && monthCode[3] == 'L')
-        {
-            Throw.RangeError(realm, $"Leap months are not valid for calendar: {monthCode}");
-        }
-
-        if (parsed < 1 || parsed > 12)
-        {
-            Throw.RangeError(realm, $"Month {parsed} is not valid for calendar");
-        }
-
-        if (explicitMonth.HasValue && explicitMonth.Value != parsed)
-        {
-            Throw.RangeError(realm, "Mismatching month/monthCode");
-        }
-
-        return parsed;
+        var date = CalendarDateToUnlimitedISO(engine, calendar, year, month, day, overflow, monthCode);
+        return date.HasValue && IsValidIsoDateTime(date.Value.Year, date.Value.Month, date.Value.Day) ? date : null;
     }
 
     /// <summary>
-    /// Validates that a user-supplied <paramref name="month"/> and <paramref name="monthCode"/> are
-    /// consistent for the given calendar, then returns the canonical ordinal month for downstream use.
-    /// For ISO/Gregorian calendars: monthCode and month must parse to the same value.
-    /// For non-ISO calendars: ordinal month must equal the resolved-from-monthCode ordinal in the
-    /// given year (which is leap-month-dependent).
-    /// Throws <c>RangeError</c> on mismatch — this validation is overflow-independent per
-    /// CalendarResolveFields. Callers MUST have already enforced required-field (TypeError) checks.
-    ///
-    /// Convention: <paramref name="month"/> uses 0 as the sentinel for "not user-supplied" so
-    /// the helper can distinguish between an explicit ordinal of 1 and a missing field. When
-    /// <paramref name="monthCode"/> is non-null, callers MUST pass the parsed ordinal from
-    /// <see cref="ParseMonthCode"/> in <paramref name="monthFromCode"/> (the helper does not re-parse).
+    /// <see cref="CalendarDateToISO"/> for a year-month and a month-day, whose limits are not those of a date.
     /// </summary>
-    /// <returns>The ordinal month to use downstream: <paramref name="month"/> when no monthCode was supplied, else the
-    /// monthCode-derived one for ISO/gregory and 0 for non-ISO, whose conversion reads <paramref name="monthCode"/>.</returns>
-    internal static int ValidateMonthAndMonthCode(Engine engine, Realm realm, string calendar, int year, int month, string? monthCode, int monthFromCode)
+    internal static IsoDate? CalendarDateToUnlimitedISO(Engine? engine, string calendar, int year, int month, int day, string overflow, string? monthCode)
     {
-        if (monthCode is null)
-        {
-            return month;
-        }
-
-        if (NonIsoCalendars.IsNonIsoCalendar(calendar, engine))
-        {
-            if (month != 0 && !NonIsoCalendars.MonthAndMonthCodeAgree(engine, calendar, year, month, monthCode))
-            {
-                Throw.RangeError(realm, "Mismatching month/monthCode");
-            }
-
-            return 0;
-        }
-
-        if (month != 0 && month != monthFromCode)
-        {
-            Throw.RangeError(realm, "Mismatching month/monthCode");
-        }
-
-        return monthFromCode;
+        return NonIsoCalendars.IsNonIsoCalendar(calendar, engine)
+            ? NonIsoCalendars.CalendarDateToIso(calendar, year, monthCode, month, day, overflow, engine)
+            : RegulateIsoDate(GregorianBasedYearToIsoYear(calendar, year), month, day, overflow, skipRangeCheck: true);
     }
 
     /// <summary>
-    /// Converts calendar-system year/month/day to ISO year/month/day.
-    /// For non-ISO calendars, the input fields are in the calendar's system
-    /// and need to be converted to the proleptic Gregorian (ISO 8601) calendar.
+    /// The ISO year of a year in a calendar that counts as iso8601 does but from another year on.
     /// </summary>
-    public static IsoDate? CalendarDateToISO(Engine? engine, Realm realm, string calendar, int year, int month, int day, string overflow, string? monthCode = null)
+    internal static int GregorianBasedYearToIsoYear(string calendar, int year)
     {
-        if (calendar is "iso8601" or "gregory")
+        return calendar switch
         {
-            return RegulateIsoDate(year, month, day, overflow);
-        }
-
-        if (calendar is "buddhist")
-        {
-            // Buddhist year = ISO year + 543, so ISO year = Buddhist year - 543
-            return RegulateIsoDate(year - 543, month, day, overflow);
-        }
-
-        if (calendar is "roc")
-        {
-            // ROC year = ISO year - 1911, so ISO year = ROC year + 1911
-            return RegulateIsoDate(year + 1911, month, day, overflow);
-        }
-
-        if (calendar is "japanese")
-        {
-            // Japanese calendar year equals ISO year
-            return RegulateIsoDate(year, month, day, overflow);
-        }
-
-        if (NonIsoCalendars.IsNonIsoCalendar(calendar, engine))
-        {
-            return NonIsoCalendars.CalendarDateToIso(calendar, year, monthCode, month, day, overflow, engine);
-        }
-
-        // For other calendars, fall back to treating fields as ISO (best effort)
-        return RegulateIsoDate(year, month, day, overflow);
+            "buddhist" => year - 543,
+            "roc" => year + 1911,
+            _ => year,
+        };
     }
 
     /// <summary>
@@ -1560,7 +1485,7 @@ internal static class TemporalHelpers
             // Try years around the approximation to find one mapping to the ISO reference year
             for (var y = approxYear - 1; y <= approxYear + 1; y++)
             {
-                var isoDate = CalendarDateToISO(null, null!, calendar, y, month, day, "constrain");
+                var isoDate = CalendarDateToISO(null, calendar, y, month, day, "constrain");
                 if (isoDate?.Year == isoReferenceYear)
                 {
                     return y;
@@ -1803,7 +1728,7 @@ internal static class TemporalHelpers
             }
 
             var canonicalYear = FindCalendarReferenceYear(calendar, 1972, month: 0, day, monthCode, engine);
-            var anchored = CalendarDateToISO(engine, realm, calendar, canonicalYear, month: 0, day, "constrain", monthCode);
+            var anchored = CalendarDateToISO(engine, calendar, canonicalYear, month: 0, day, "constrain", monthCode);
             if (anchored is not null)
             {
                 return anchored.Value;
@@ -1999,56 +1924,6 @@ internal static class TemporalHelpers
     }
 
     /// <summary>
-    /// Resolves the calendar year from a previously-read eraYear-derived value plus the user's
-    /// "year" property. When BOTH are user-supplied they must agree (RangeError on mismatch,
-    /// per spec PrepareCalendarFields rejecting redundant inconsistent fields).
-    /// </summary>
-    /// <param name="realm">Realm for error reporting.</param>
-    /// <param name="obj">The fields object — "year" is read here for its observable side effect.</param>
-    /// <param name="eraYearDerived">Year previously computed from era/eraYear via <see cref="ReadEraFields"/>, or null.</param>
-    /// <param name="requireYear">When true and neither eraYear nor year is supplied, throws TypeError. When false, returns 0.</param>
-    /// <param name="explicitlyProvided">true when either eraYear or year was user-supplied; false when neither was supplied.</param>
-    /// <returns>The resolved year value.</returns>
-    internal static int ResolveYearFromEraOrYear(
-        Realm realm,
-        ObjectInstance obj,
-        int? eraYearDerived,
-        bool requireYear,
-        out bool explicitlyProvided)
-    {
-        if (eraYearDerived.HasValue)
-        {
-            var yearValue = obj.Get("year");
-            if (!yearValue.IsUndefined())
-            {
-                var userYear = ToIntegerWithTruncationAsInt(realm, yearValue);
-                if (userYear != eraYearDerived.Value)
-                {
-                    Throw.RangeError(realm, "Mismatching era/eraYear");
-                }
-            }
-
-            explicitlyProvided = true;
-            return eraYearDerived.Value;
-        }
-
-        var yearProp = obj.Get("year");
-        if (yearProp.IsUndefined())
-        {
-            if (requireYear)
-            {
-                Throw.TypeError(realm, "Missing year/era/eraYear");
-            }
-
-            explicitlyProvided = false;
-            return 0;
-        }
-
-        explicitlyProvided = true;
-        return ToIntegerWithTruncationAsInt(realm, yearProp);
-    }
-
-    /// <summary>
     /// Maps an integral ISO year whose only use is its leap-year status onto an int year with the same status.
     /// </summary>
     /// <remarks>
@@ -2072,35 +1947,6 @@ internal static class TemporalHelpers
         }
 
         return 2000 + (int) yearInCycle;
-    }
-
-    /// <summary>
-    /// Reads era and eraYear properties from a property bag for era-supporting calendars.
-    /// Returns the computed year if era/eraYear are present, or null if they should be ignored.
-    /// Throws TypeError if only one of era/eraYear is present.
-    /// Throws RangeError if eraYear is invalid (Infinity, NaN, etc.).
-    /// </summary>
-    internal static int? ReadEraFields(Realm realm, ObjectInstance obj, string calendar)
-    {
-        var (era, eraYear) = ReadEra(realm, obj, calendar);
-        return YearOfEra(realm, calendar, era, eraYear);
-    }
-
-    /// <summary>
-    /// Reads and converts era and then eraYear, without asking for either: each is null when it was not given, and both
-    /// are unread in a calendar without eras. https://tc39.es/proposal-temporal/#sec-temporal-preparecalendarfields
-    /// </summary>
-    internal static (string? Era, int? EraYear) ReadEra(Realm realm, ObjectInstance obj, string calendar)
-    {
-        if (!CalendarUsesEras(calendar))
-        {
-            return default;
-        }
-
-        var eraValue = obj.Get("era");
-        var era = eraValue.IsUndefined() ? null : TypeConverter.ToString(eraValue);
-        var eraYearValue = obj.Get("eraYear");
-        return (era, eraYearValue.IsUndefined() ? null : ToIntegerWithTruncationAsInt(realm, eraYearValue));
     }
 
     /// <summary>
@@ -3529,7 +3375,16 @@ internal static class TemporalHelpers
     /// </summary>
     public static int ToIntegerWithTruncationAsInt(Realm realm, JsValue value)
     {
-        return (int) ToIntegerWithTruncation(realm, value);
+        return ToInt32Saturated(ToIntegerWithTruncation(realm, value));
+    }
+
+    /// <summary>
+    /// The nearest <see cref="int"/>, which is as far outside every range as the integer itself. A cast gives that only since
+    /// .NET 9: before, and on .NET Framework, 1e20 becomes <see cref="int.MinValue"/>, and a day of 1e20 the first of the month.
+    /// </summary>
+    private static int ToInt32Saturated(double integer)
+    {
+        return (int) System.Math.Max(int.MinValue, System.Math.Min(int.MaxValue, integer));
     }
 
     /// <summary>
@@ -3540,7 +3395,7 @@ internal static class TemporalHelpers
         if (value.IsUndefined())
             return defaultValue;
 
-        return (int) ToIntegerWithTruncation(realm, value);
+        return ToIntegerWithTruncationAsInt(realm, value);
     }
 
     /// <summary>
@@ -3556,7 +3411,22 @@ internal static class TemporalHelpers
             Throw.RangeError(realm, "Value must be a positive integer");
         }
 
-        return (int) number;
+        return ToInt32Saturated(number);
+    }
+
+    /// <summary>
+    /// The calendar of an object fields are read from: its own for a Temporal object, else what its <c>calendar</c> property
+    /// says, else iso8601. https://tc39.es/proposal-temporal/#sec-temporal-gettemporalcalendarslotvaluewithisodefault
+    /// </summary>
+    internal static string ToTemporalCalendarIdentifierWithIsoDefault(Engine engine, Realm realm, ObjectInstance item)
+    {
+        if (item is JsPlainDate or JsPlainDateTime or JsPlainMonthDay or JsPlainYearMonth or JsZonedDateTime)
+        {
+            return ToTemporalCalendarIdentifier(engine, realm, item);
+        }
+
+        var calendar = item.Get("calendar");
+        return calendar.IsUndefined() ? "iso8601" : ToTemporalCalendarIdentifier(engine, realm, calendar);
     }
 
     /// <summary>
@@ -3665,9 +3535,8 @@ internal static class TemporalHelpers
             Throw.RangeError(realm, $"Invalid monthCode: {monthCode}");
         }
 
-        // Extract and validate the numeric part (must be exactly 2 digits)
-        var digitsPart = monthCode.Substring(1, 2);
-        if (!char.IsDigit(digitsPart[0]) || !char.IsDigit(digitsPart[1]))
+        // Validate the numeric part (must be exactly 2 digits)
+        if (!char.IsAsciiDigit(monthCode[1]) || !char.IsAsciiDigit(monthCode[2]))
         {
             Throw.RangeError(realm, $"Invalid monthCode: {monthCode}");
         }
@@ -3687,9 +3556,7 @@ internal static class TemporalHelpers
         // Note: We do NOT validate the range here (e.g., whether 99 is too large)
         // Range validation is calendar-specific "suitability" and happens AFTER year type validation
         // Well-formedness only checks FORMAT (M + 2 digits + optional L), not VALUE
-        var month = int.Parse(digitsPart, CultureInfo.InvariantCulture);
-
-        return month;
+        return (monthCode[1] - '0') * 10 + (monthCode[2] - '0');
     }
 
     /// <summary>
@@ -3953,7 +3820,7 @@ internal static class TemporalHelpers
             else
             {
                 var plainDateCtor = realm.Intrinsics.TemporalPlainDate;
-                var pd = plainDateCtor.ToTemporalDate(relativeToValue, "constrain");
+                var pd = plainDateCtor.ToTemporalDate(relativeToValue);
                 return new RelativeToResult(pd, null);
             }
         }
@@ -3963,30 +3830,30 @@ internal static class TemporalHelpers
         {
             var obj = relativeToValue.AsObject();
 
-            // Read all fields in alphabetical order using PrepareCalendarFields
-            // This reads: calendar, day, hour, microsecond, millisecond, minute, month,
-            // monthCode, nanosecond, offset, second, timeZone, year
-            var fields = PrepareCalendarFieldsForRelativeTo(engine, realm, obj);
+            var calendar = ToTemporalCalendarIdentifierWithIsoDefault(engine, realm, obj);
+            var fields = CalendarFieldsRecord.Read(engine, realm, obj, calendar,
+                CalendarFieldNames.Date | CalendarFieldNames.Time | CalendarFieldNames.Offset | CalendarFieldNames.TimeZone);
+            var isoDateTime = fields.ToIsoDateTime(engine, realm, calendar, "constrain");
 
-            // Check if timeZone is present to determine if this is PlainDate or ZonedDateTime
+            // Without a time zone it is a PlainDate
             if (fields.TimeZone is null)
             {
-                // No timeZone - create PlainDate using existing constructor
-                // which will validate the fields
-                var plainDateCtor = realm.Intrinsics.TemporalPlainDate;
+                return new RelativeToResult(realm.Intrinsics.TemporalPlainDate.Construct(isoDateTime.Date, calendar), null);
+            }
 
-                // Build a simple object with just the fields PlainDate needs
-                // We already read all fields in order, so this won't cause additional reads
-                var resultPlainDate = CreatePlainDateFromFields(engine, realm, fields);
-                return new RelativeToResult(resultPlainDate, null);
-            }
-            else
-            {
-                // Has timeZone - create ZonedDateTime
-                var zonedDateTimeCtor = realm.Intrinsics.TemporalZonedDateTime;
-                var resultZonedDateTime = CreateZonedDateTimeFromFields(engine, realm, fields);
-                return new RelativeToResult(null, resultZonedDateTime);
-            }
+            var epochNanoseconds = InterpretISODateTimeOffset(
+                realm,
+                engine.Options.Temporal.TimeZoneProvider,
+                isoDateTime.Date,
+                isoDateTime.Time,
+                offsetBehaviour: fields.OffsetNanoseconds.HasValue ? "option" : "wall",
+                fields.OffsetNanoseconds ?? 0,
+                fields.TimeZone,
+                disambiguation: "compatible",
+                offsetOption: "reject",
+                matchBehaviour: "match-exactly");
+
+            return new RelativeToResult(null, zonedDateTimeConstructor.Construct(epochNanoseconds, fields.TimeZone, calendar));
         }
 
         Throw.TypeError(realm, "relativeTo must be a Temporal object or string");
@@ -3997,350 +3864,6 @@ internal static class TemporalHelpers
     /// Result type for GetTemporalRelativeToOption.
     /// </summary>
     internal readonly record struct RelativeToResult(JsPlainDate? PlainRelativeTo, JsZonedDateTime? ZonedRelativeTo);
-
-    /// <summary>
-    /// Simplified Calendar Fields Record for relativeTo processing.
-    /// Holds fields read from an object in PrepareCalendarFields.
-    /// </summary>
-    private readonly record struct RelativeToFields(
-        string Calendar,
-        int? Day,
-        int? Hour,
-        int? Microsecond,
-        int? Millisecond,
-        int? Minute,
-        int? Month,
-        string? MonthCode,
-        int? Nanosecond,
-        string? Offset,
-        int? Second,
-        string? TimeZone,
-        int? Year);
-
-
-    /// <summary>
-    /// PrepareCalendarFieldsForRelativeTo ( calendar, fields )
-    /// Simplified version of PrepareCalendarFields for GetTemporalRelativeToOption use case.
-    /// Reads calendar and all date/time/timezone fields in alphabetical property order.
-    /// https://tc39.es/proposal-temporal/#sec-temporal-preparecalendarfields
-    /// </summary>
-    private static RelativeToFields PrepareCalendarFieldsForRelativeTo(
-        Engine engine,
-        Realm realm,
-        ObjectInstance fields)
-    {
-        // Step 1: Get calendar via GetTemporalCalendarIdentifierWithISODefault
-        // This reads the "calendar" property
-        var calendarProp = fields.Get("calendar");
-        string calendar = "iso8601";
-        if (!calendarProp.IsUndefined())
-        {
-            calendar = ToTemporalCalendarIdentifier(engine, realm, calendarProp);
-        }
-
-        // Step 2: Read all other fields in alphabetical order
-        // Property keys in alphabetical order: day, era, eraYear, hour, microsecond, millisecond, minute,
-        // month, monthCode, nanosecond, offset, second, timeZone, year
-
-        // day - to-positive-integer-with-truncation
-        var dayValue = fields.Get("day");
-        int? day = dayValue.IsUndefined() ? null : ToPositiveIntegerWithTruncation(realm, dayValue);
-
-        // era/eraYear - read for era-supporting calendars (alphabetically between day and hour)
-        var eraYear = ReadEraFields(realm, fields, calendar);
-
-        // hour - to-integer-with-truncation
-        var hourValue = fields.Get("hour");
-        int? hour = hourValue.IsUndefined()
-            ? null
-            : (int) ToIntegerWithTruncation(realm, hourValue);
-
-        // microsecond - to-integer-with-truncation
-        var microsecondValue = fields.Get("microsecond");
-        int? microsecond = microsecondValue.IsUndefined()
-            ? null
-            : (int) ToIntegerWithTruncation(realm, microsecondValue);
-
-        // millisecond - to-integer-with-truncation
-        var millisecondValue = fields.Get("millisecond");
-        int? millisecond = millisecondValue.IsUndefined()
-            ? null
-            : (int) ToIntegerWithTruncation(realm, millisecondValue);
-
-        // minute - to-integer-with-truncation
-        var minuteValue = fields.Get("minute");
-        int? minute = minuteValue.IsUndefined()
-            ? null
-            : (int) ToIntegerWithTruncation(realm, minuteValue);
-
-        // month - to-positive-integer-with-truncation
-        var monthValue = fields.Get("month");
-        int? month = monthValue.IsUndefined() ? null : ToPositiveIntegerWithTruncation(realm, monthValue);
-
-        // monthCode - to-month-code (which calls ParseMonthCode and ToString)
-        var monthCodeValue = fields.Get("monthCode");
-        string? monthCode = null;
-        if (!monthCodeValue.IsUndefined())
-        {
-            // monthCode must be a string (per spec)
-            // Handle objects specially: call ToPrimitive and ensure result is a string
-            if (monthCodeValue.IsObject())
-            {
-                var primitive = TypeConverter.ToPrimitive(monthCodeValue, Types.String);
-                if (!primitive.IsString())
-                {
-                    Throw.TypeError(realm, "monthCode must be a string");
-                }
-
-                monthCode = primitive.ToString();
-            }
-            else if (monthCodeValue.IsString())
-            {
-                monthCode = TypeConverter.ToString(monthCodeValue);
-            }
-            else
-            {
-                // Number, BigInt, Boolean, Null - reject; Symbol throws from ToString
-                if (monthCodeValue.Type != Types.Symbol)
-                {
-                    Throw.TypeError(realm, "monthCode must be a string");
-                }
-
-                monthCode = TypeConverter.ToString(monthCodeValue);
-            }
-            // Validate it's a valid month code format (M followed by digits, optionally with L suffix)
-            // The ParseMonthCode validation will happen later when we use it
-        }
-
-        // nanosecond - to-integer-with-truncation
-        var nanosecondValue = fields.Get("nanosecond");
-        int? nanosecond = nanosecondValue.IsUndefined()
-            ? null
-            : (int) ToIntegerWithTruncation(realm, nanosecondValue);
-
-        // offset - to-offset-string
-        var offsetValue = fields.Get("offset");
-        string? offset = null;
-        if (!offsetValue.IsUndefined())
-        {
-            offset = ToOffsetString(realm, offsetValue);
-        }
-
-        // second - to-integer-with-truncation
-        var secondValue = fields.Get("second");
-        int? second = secondValue.IsUndefined()
-            ? null
-            : (int) ToIntegerWithTruncation(realm, secondValue);
-
-        // timeZone - to-temporal-time-zone-identifier
-        var timeZoneValue = fields.Get("timeZone");
-        string? timeZone = null;
-        if (!timeZoneValue.IsUndefined())
-        {
-            timeZone = ToTemporalTimeZoneIdentifier(
-                engine, realm, timeZoneValue);
-        }
-
-        // year - use eraYear if computed, otherwise read from property
-        int? year;
-        if (eraYear.HasValue)
-        {
-            year = eraYear.Value;
-            fields.Get("year");
-        }
-        else
-        {
-            var yearValue = fields.Get("year");
-            year = yearValue.IsUndefined()
-                ? null
-                : (int) ToIntegerWithTruncation(realm, yearValue);
-        }
-
-        return new RelativeToFields(calendar, day, hour, microsecond, millisecond, minute,
-            month, monthCode, nanosecond, offset, second, timeZone, year);
-    }
-
-    /// <summary>
-    /// Helper to create PlainDate from RelativeToFields.
-    /// </summary>
-    private static JsPlainDate CreatePlainDateFromFields(Engine engine, Realm realm, RelativeToFields fields)
-    {
-        // Required fields: year, day, and (month or monthCode)
-        if (!fields.Year.HasValue)
-        {
-            Throw.TypeError(realm, "Missing year/era/eraYear");
-        }
-
-        if (!fields.Day.HasValue)
-        {
-            Throw.TypeError(realm, "Missing day");
-        }
-
-        // Determine month from either month or monthCode
-        int month;
-        string? monthCode = null;
-        var isNonIso = NonIsoCalendars.IsNonIsoCalendar(fields.Calendar, engine);
-        if (fields.Month.HasValue && !string.IsNullOrEmpty(fields.MonthCode))
-        {
-            // Both provided - verify they match (ISO only - non-ISO ordinal ≠ display)
-            var parsedMonthCode = ParseMonthCode(realm, fields.MonthCode!);
-            if (!isNonIso && parsedMonthCode != fields.Month.Value)
-            {
-                Throw.RangeError(realm, "Mismatching month/monthCode");
-            }
-
-            month = fields.Month.Value;
-            monthCode = fields.MonthCode;
-        }
-        else if (fields.Month.HasValue)
-        {
-            month = fields.Month.Value;
-        }
-        else if (!string.IsNullOrEmpty(fields.MonthCode))
-        {
-            month = isNonIso ? 0 : ParseMonthCode(realm, fields.MonthCode!);
-            monthCode = fields.MonthCode;
-        }
-        else
-        {
-            Throw.TypeError(realm, "Missing month/monthCode");
-            return null!;
-        }
-
-        // Use calendar-aware date construction for non-ISO calendars
-        IsoDate? isoDate;
-        if (isNonIso)
-        {
-            isoDate = CalendarDateToISO(engine, realm, fields.Calendar, fields.Year.Value, month, fields.Day.Value, "constrain", monthCode);
-        }
-        else
-        {
-            isoDate = RegulateIsoDate(fields.Year.Value, month, fields.Day.Value, "constrain");
-        }
-
-        if (isoDate is null)
-        {
-            Throw.RangeError(realm, "Invalid date");
-        }
-
-        var plainDateCtor = realm.Intrinsics.TemporalPlainDate;
-        return plainDateCtor.Construct(isoDate.Value, fields.Calendar);
-    }
-
-    /// <summary>
-    /// Helper to create ZonedDateTime from RelativeToFields.
-    /// </summary>
-    private static JsZonedDateTime CreateZonedDateTimeFromFields(Engine engine, Realm realm, RelativeToFields fields)
-    {
-        // Required fields: year, day, month (or monthCode), timeZone
-        if (!fields.Year.HasValue)
-        {
-            Throw.TypeError(realm, "Missing year/era/eraYear");
-        }
-
-        if (!fields.Day.HasValue)
-        {
-            Throw.TypeError(realm, "Missing day");
-        }
-
-        if (fields.TimeZone is null)
-        {
-            Throw.TypeError(realm, "Missing timeZone");
-        }
-
-        // Determine month
-        int month;
-        string? monthCode = null;
-        var isNonIso = NonIsoCalendars.IsNonIsoCalendar(fields.Calendar, engine);
-        if (fields.Month.HasValue && !string.IsNullOrEmpty(fields.MonthCode))
-        {
-            var parsedMonthCode = ParseMonthCode(realm, fields.MonthCode!);
-            if (!isNonIso && parsedMonthCode != fields.Month.Value)
-            {
-                Throw.RangeError(realm, "Mismatching month/monthCode");
-            }
-
-            month = fields.Month.Value;
-            monthCode = fields.MonthCode;
-        }
-        else if (fields.Month.HasValue)
-        {
-            month = fields.Month.Value;
-        }
-        else if (!string.IsNullOrEmpty(fields.MonthCode))
-        {
-            month = isNonIso ? 0 : ParseMonthCode(realm, fields.MonthCode!);
-            monthCode = fields.MonthCode;
-        }
-        else
-        {
-            Throw.TypeError(realm, "Missing month/monthCode");
-            return null!;
-        }
-
-        // Regulate date and time
-        IsoDate? isoDate;
-        if (isNonIso)
-        {
-            isoDate = CalendarDateToISO(engine, realm, fields.Calendar, fields.Year.Value, month, fields.Day.Value, "constrain", monthCode);
-        }
-        else
-        {
-            isoDate = RegulateIsoDate(fields.Year.Value, month, fields.Day.Value, "constrain");
-        }
-
-        if (isoDate is null)
-        {
-            Throw.RangeError(realm, "Invalid date");
-        }
-
-        var time = RegulateIsoTime(
-            fields.Hour ?? 0,
-            fields.Minute ?? 0,
-            fields.Second ?? 0,
-            fields.Millisecond ?? 0,
-            fields.Microsecond ?? 0,
-            fields.Nanosecond ?? 0,
-            "constrain");
-
-        if (time is null)
-        {
-            Throw.RangeError(realm, "Invalid time");
-        }
-
-        var isoDateTime = new IsoDateTime(isoDate.Value, time.Value);
-
-        // Convert to epoch nanoseconds using InterpretISODateTimeOffset
-        // For objects, offsetBehaviour is ~option~ if offset is provided, else ~wall~
-        var offsetBehaviour = fields.Offset is not null ? "option" : "wall";
-        long offsetNs = 0;
-        if (fields.Offset is not null)
-        {
-            var parsedOffset = ParseOffsetString(fields.Offset);
-            if (parsedOffset is null)
-            {
-                Throw.RangeError(realm, "Invalid offset string");
-            }
-
-            offsetNs = parsedOffset.Value;
-        }
-
-        var provider = engine.Options.Temporal.TimeZoneProvider;
-        var epochNs = InterpretISODateTimeOffset(
-            realm,
-            provider,
-            isoDate.Value,
-            time.Value,
-            offsetBehaviour,
-            offsetNs,
-            fields.TimeZone,
-            "compatible", // disambiguation
-            "reject", // offset option for objects
-            "match-exactly"); // match behaviour
-
-        var zonedDateTimeCtor = realm.Intrinsics.TemporalZonedDateTime;
-        return zonedDateTimeCtor.Construct(epochNs, fields.TimeZone, fields.Calendar);
-    }
 
     // Valid rounding modes as per ECMAScript Temporal specification
     private static readonly HashSet<string> ValidRoundingModes = new(StringComparer.Ordinal)
@@ -6544,29 +6067,23 @@ internal static class TemporalHelpers
     }
 
     /// <summary>
-    /// ToOffsetString: converts a value to a string and validates it's an offset string.
-    /// https://tc39.es/proposal-temporal/#sec-temporal-tooffsetstring
-    /// Throws TypeError if value is not a string, RangeError if it's not a valid offset format.
+    /// ToOffsetString, answering the offset the string names. A value that is no string is a TypeError, a string that is no
+    /// offset a RangeError. https://tc39.es/proposal-temporal/#sec-temporal-tooffsetstring
     /// </summary>
-    internal static string ToOffsetString(Realm realm, JsValue argument)
+    internal static long ToOffsetNanoseconds(Realm realm, JsValue argument)
     {
-        // ToPrimitive with hint "string"
         var primitive = TypeConverter.ToPrimitive(argument, Types.String);
-
-        // If not a string, throw TypeError
         if (!primitive.IsString())
         {
             Throw.TypeError(realm, "offset must be a string");
         }
 
-        var offsetString = primitive.ToString();
-
-        // Validate it's a valid offset string (ParseOffsetString returns null for invalid)
-        if (ParseOffsetString(offsetString) is null)
+        var offsetNanoseconds = ParseOffsetString(primitive.ToString());
+        if (offsetNanoseconds is null)
         {
             Throw.RangeError(realm, "Invalid offset string");
         }
 
-        return offsetString;
+        return offsetNanoseconds.Value;
     }
 }

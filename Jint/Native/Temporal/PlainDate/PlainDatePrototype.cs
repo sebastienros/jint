@@ -179,184 +179,16 @@ internal sealed partial class PlainDatePrototype : Prototype
             Throw.TypeError(_realm, "Temporal date-like must not have a timeZone property");
         }
 
-        // PrepareTemporalFields - read properties in alphabetical order: day, month, monthCode, year
-        var dayValue = obj.Get("day");
-        int? day = dayValue.IsUndefined() ? null : TemporalHelpers.ToPositiveIntegerWithTruncation(_realm, dayValue);
-
-        var monthValue = obj.Get("month");
-        int? month = monthValue.IsUndefined() ? null : TemporalHelpers.ToPositiveIntegerWithTruncation(_realm, monthValue);
-
-        var monthCodeValue = obj.Get("monthCode");
-        string? monthCode = null;
-        if (!monthCodeValue.IsUndefined())
-        {
-            // monthCode must be a string (per spec)
-            // Handle objects specially: call ToPrimitive and ensure result is a string
-            if (monthCodeValue.IsObject())
-            {
-                var primitive = TypeConverter.ToPrimitive(monthCodeValue, Types.String);
-                if (!primitive.IsString())
-                {
-                    Throw.TypeError(_realm, "monthCode must be a string");
-                }
-
-                monthCode = primitive.ToString();
-            }
-            else if (monthCodeValue.IsString())
-            {
-                monthCode = TypeConverter.ToString(monthCodeValue);
-            }
-            else
-            {
-                // Number, BigInt, Boolean, Null - reject; Symbol throws from ToString
-                if (monthCodeValue.Type != Types.Symbol)
-                {
-                    Throw.TypeError(_realm, "monthCode must be a string");
-                }
-
-                monthCode = TypeConverter.ToString(monthCodeValue);
-            }
-        }
-
-        var yearValue = obj.Get("year");
-        int? year = yearValue.IsUndefined() ? null : TemporalHelpers.ToIntegerWithTruncationAsInt(_realm, yearValue);
-
-        // Read era/eraYear only for calendars that support them
-        var hasEra = false;
-        var hasEraYear = false;
-        if (TemporalHelpers.CalendarUsesEras(plainDate.Calendar))
-        {
-            var eraValue = obj.Get("era");
-            var eraYearValue = obj.Get("eraYear");
-            hasEra = !eraValue.IsUndefined();
-            hasEraYear = !eraYearValue.IsUndefined();
-        }
-
-        // At least one property must be present (including era/eraYear for era-supporting calendars)
-        if (day is null && month is null && monthCode is null && year is null && !hasEra && !hasEraYear)
+        var given = CalendarFieldsRecord.Read(_engine, _realm, obj, plainDate.Calendar, CalendarFieldNames.Date);
+        if (given == default)
         {
             Throw.TypeError(_realm, "Temporal date-like object must have at least one temporal property");
         }
 
-        // Read resolvedOptions BEFORE any validation (per spec: abstractops.html)
-        // All resolvedOptions must be read before algorithmic validation
-        var resolvedOptions = GetOptionsObject(options);
-        var overflow = TemporalHelpers.GetOverflowOption(_realm, (JsValue?) resolvedOptions ?? JsValue.Undefined);
+        var overflow = TemporalHelpers.GetOverflowOption(_realm, options);
 
-        // Handle non-ISO calendars
-        if (NonIsoCalendars.IsNonIsoCalendar(plainDate.Calendar, _engine))
-        {
-            // Get current calendar fields
-            var calDate = NonIsoCalendars.IsoToCalendarDate(plainDate.Calendar, plainDate.IsoDate, _engine);
-
-            // Handle era/eraYear for non-ISO calendars
-            if (hasEra && hasEraYear && TemporalHelpers.CalendarUsesEras(plainDate.Calendar))
-            {
-                var eraYear2 = TemporalHelpers.ReadEraFields(_realm, obj, plainDate.Calendar);
-                if (eraYear2.HasValue)
-                {
-                    year = eraYear2.Value;
-                }
-            }
-            else if ((hasEra || hasEraYear) && !(hasEra && hasEraYear) && TemporalHelpers.CalendarUsesEras(plainDate.Calendar))
-            {
-                Throw.TypeError(_realm, "Mismatching era/eraYear");
-            }
-
-            // Merge with provided fields
-            var finalCalYear = year ?? calDate.Year;
-            var finalCalDay = day ?? calDate.Day;
-
-            // monthCode: use explicit if provided, else default from current date
-            // BUT: if month is explicitly provided without monthCode, don't use default monthCode
-            // (month takes precedence as ordinal month)
-            string? finalMonthCode;
-            if (monthCode is not null)
-            {
-                TemporalHelpers.ParseMonthCode(_realm, monthCode);
-                finalMonthCode = monthCode;
-            }
-            else if (month.HasValue)
-            {
-                // Explicit month provided, no monthCode → use month as ordinal, no monthCode
-                finalMonthCode = null;
-            }
-            else
-            {
-                finalMonthCode = calDate.MonthCode;
-            }
-
-            var date = TemporalHelpers.CalendarDateToISO(_engine, _realm, plainDate.Calendar, finalCalYear,
-                month ?? 0, finalCalDay, overflow, finalMonthCode);
-            if (date is null)
-            {
-                Throw.RangeError(_realm, "Invalid date");
-            }
-
-            return _constructor.Construct(date.Value, plainDate.Calendar);
-        }
-
-        // Handle era/eraYear: if provided, compute year from era+eraYear
-        // era/eraYear takes precedence and excludes year (mutually exclusive)
-        if (hasEra && hasEraYear && TemporalHelpers.CalendarUsesEras(plainDate.Calendar))
-        {
-            var eraYear2 = TemporalHelpers.ReadEraFields(_realm, obj, plainDate.Calendar);
-            if (eraYear2.HasValue)
-            {
-                year = eraYear2.Value;
-            }
-        }
-        else if ((hasEra || hasEraYear) && !(hasEra && hasEraYear) && TemporalHelpers.CalendarUsesEras(plainDate.Calendar))
-        {
-            Throw.TypeError(_realm, "Mismatching era/eraYear");
-        }
-
-        // For buddhist/roc/japanese: use CalendarDateToISO since year needs conversion
-        if (plainDate.Calendar is "buddhist" or "roc" or "japanese")
-        {
-            var calYear = year ?? TemporalHelpers.CalendarYear(plainDate.Calendar, plainDate.IsoDate);
-            var calMonth = month ?? plainDate.IsoDate.Month;
-            var calDay = day ?? plainDate.IsoDate.Day;
-
-            var mc = TemporalHelpers.ValidateMonthCodeForNonLeapCalendar(_realm, monthCode, month);
-            if (mc.HasValue)
-            {
-                calMonth = mc.Value;
-            }
-
-            var date2 = TemporalHelpers.CalendarDateToISO(_engine, _realm, plainDate.Calendar, calYear, calMonth, calDay, overflow);
-            if (date2 is null)
-            {
-                Throw.RangeError(_realm, "Invalid date");
-            }
-
-            return _constructor.Construct(date2.Value, plainDate.Calendar);
-        }
-
-        // Merge with existing date values (ISO/Gregory path)
-        var finalYear = year ?? plainDate.IsoDate.Year;
-        var finalMonth = month ?? plainDate.IsoDate.Month;
-        var finalDayVal = day ?? plainDate.IsoDate.Day;
-
-        // Handle monthCode - validate and use it
-        var parsedMonthCode = TemporalHelpers.ValidateMonthCodeForNonLeapCalendar(_realm, monthCode, month);
-        if (parsedMonthCode.HasValue)
-        {
-            finalMonth = parsedMonthCode.Value;
-        }
-
-        if (finalYear < -271821 || finalYear > 275760 || finalMonth < 1 || finalDayVal < 1)
-        {
-            Throw.RangeError(_realm, "Invalid date");
-        }
-
-        var date3 = TemporalHelpers.RegulateIsoDate(finalYear, finalMonth, finalDayVal, overflow);
-        if (date3 is null)
-        {
-            Throw.RangeError(_realm, "Invalid date");
-        }
-
-        return _constructor.Construct(date3.Value, plainDate.Calendar);
+        var fields = CalendarFieldsRecord.FromIsoDate(_engine, plainDate.Calendar, plainDate.IsoDate, CalendarFieldNames.Date).Merge(in given);
+        return _constructor.Construct(fields.ToIsoDate(_engine, _realm, plainDate.Calendar, overflow), plainDate.Calendar);
     }
 
 
@@ -435,7 +267,7 @@ internal sealed partial class PlainDatePrototype : Prototype
     private JsDuration Until(JsValue thisObject, JsValue other, JsValue options)
     {
         var plainDate = ValidatePlainDate(thisObject);
-        var otherDate = _constructor.ToTemporalDate(other, "constrain");
+        var otherDate = _constructor.ToTemporalDate(other);
 
         // Step 3: Calendar equality check (before reading options per spec)
         if (!string.Equals(plainDate.Calendar, otherDate.Calendar, StringComparison.Ordinal))
@@ -477,7 +309,7 @@ internal sealed partial class PlainDatePrototype : Prototype
     private JsDuration Since(JsValue thisObject, JsValue other, JsValue options)
     {
         var plainDate = ValidatePlainDate(thisObject);
-        var otherDate = _constructor.ToTemporalDate(other, "constrain");
+        var otherDate = _constructor.ToTemporalDate(other);
 
         // Step 3: Calendar equality check (before reading options per spec)
         if (!string.Equals(plainDate.Calendar, otherDate.Calendar, StringComparison.Ordinal))
@@ -605,7 +437,7 @@ internal sealed partial class PlainDatePrototype : Prototype
     private JsBoolean Equals(JsValue thisObject, JsValue other)
     {
         var plainDate = ValidatePlainDate(thisObject);
-        var otherDate = _constructor.ToTemporalDate(other, "constrain");
+        var otherDate = _constructor.ToTemporalDate(other);
         var result = TemporalHelpers.CompareIsoDates(plainDate.IsoDate, otherDate.IsoDate) == 0 &&
                      string.Equals(plainDate.Calendar, otherDate.Calendar, StringComparison.Ordinal);
         return result ? JsBoolean.True : JsBoolean.False;

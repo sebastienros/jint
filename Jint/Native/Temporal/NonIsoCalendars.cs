@@ -328,34 +328,12 @@ internal static class NonIsoCalendars
             return iso is null ? null : new IsoDate(iso.Value.Year, iso.Value.Month, iso.Value.Day);
         }
 
-        var result = BuiltinCalendarDateToIso(calendar, year, monthCode, month, day, overflow);
-
-        // If calendar conversion failed (e.g., year out of .NET calendar range),
-        // fall back to treating fields as ISO (best effort)
-        if (result is null && !string.Equals(overflow, "reject", StringComparison.Ordinal))
-        {
-            // Don't fall back for fundamentally-invalid monthCodes (out-of-range display number,
-            // or leap variant on a calendar that doesn't support it / a different leap month).
-            // The Hebrew M02L → ISO 5779-02 fallback was masking spec-mandated RangeErrors.
-            if (monthCode is not null && !TryValidateMonthCode(calendar, monthCode, out var validatedDisplayMonth))
-            {
-                return null;
-            }
-
-            var isoMonth = month > 0
-                ? month
-                : (monthCode is not null
-                    ? int.Parse(monthCode.AsSpan(1, 2), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture)
-                    : 1);
-            return TemporalHelpers.RegulateIsoDate(year, System.Math.Clamp(isoMonth, 1, 12), day, overflow);
-        }
-
-        return result;
+        return BuiltinCalendarDateToIso(calendar, year, monthCode, month, day, overflow);
     }
 
     /// <summary>
-    /// The engine's own reckoning of a calendar date, with no host provider consulted and no last-resort
-    /// ISO fallback: null means this calendar cannot place these fields, and says so.
+    /// The engine's own reckoning of a calendar date, with no host provider consulted: null means this calendar
+    /// cannot place these fields, and says so.
     /// </summary>
     /// <remarks>
     /// Each arm answers across the whole of Temporal's range, falling back past the end of whatever
@@ -1195,7 +1173,7 @@ internal static class NonIsoCalendars
     /// Used when constraining a leap-month date into a year that doesn't have that leap month.
     /// chinese/dangi: M0NL → M0N (same display number, drop the 'L' suffix).
     /// hebrew: M05L (Adar I) → M06 (Adar). M05L is Hebrew's only valid leap monthCode
-    /// (validated upstream by <see cref="TryValidateMonthCode"/>); in non-leap years its sole
+    /// (validated upstream by <see cref="IsValidMonthCode"/>); in non-leap years its sole
     /// non-leap equivalent is M06 (the regular Adar).
     /// Non-leap monthCodes are returned unchanged.
     /// </summary>
@@ -1296,7 +1274,7 @@ internal static class NonIsoCalendars
     /// regardless of overflow option. Returns null for ISO/Gregorian calendars (which use the
     /// standard 12-month rule via different validation paths).
     /// </summary>
-    internal static int? MaxDisplayMonth(string calendar)
+    private static int? MaxDisplayMonth(string calendar)
     {
         return calendar switch
         {
@@ -1309,55 +1287,31 @@ internal static class NonIsoCalendars
     }
 
     /// <summary>
-    /// Validates a monthCode's display-month part against a calendar's range and leap-month
-    /// support. Returns true and emits the parsed display month if the monthCode is fundamentally
-    /// valid for the calendar (display number in [1, MaxDisplayMonth] and, for leap variants
-    /// ("M##L"), the calendar supports leap months). Returns false otherwise. The display month
-    /// is also emitted on the false path when the structure parsed successfully (so callers can
-    /// build precise error messages) — only structurally malformed monthCodes leave it at 0.
-    /// This validation is overflow-independent per spec.
+    /// Whether a calendar has a well-formed <paramref name="monthCode"/> in some year. True for a calendar only a host
+    /// <see cref="ICalendarProvider"/> knows, which answers for itself when it converts the date.
+    /// https://tc39.es/proposal-intl-era-monthcode/#sec-temporal-isvalidmonthcodeforcalendar
     /// </summary>
-    internal static bool TryValidateMonthCode(string calendar, string monthCode, out int displayMonth)
+    internal static bool IsValidMonthCode(string calendar, string monthCode)
     {
-        displayMonth = 0;
-
-        if (monthCode.Length < 3 || monthCode[0] != 'M')
-        {
-            return false;
-        }
-
-        if (!int.TryParse(monthCode.AsSpan(1, 2), NumberStyles.None, CultureInfo.InvariantCulture, out displayMonth))
-        {
-            return false;
-        }
-
         var max = MaxDisplayMonth(calendar);
         if (max is null)
         {
-            return true; // Unknown calendar — defer to caller
+            return true;
         }
 
-        if (displayMonth < 1 || displayMonth > max.Value)
+        var month = int.Parse(monthCode.AsSpan(1, 2), NumberStyles.None, CultureInfo.InvariantCulture);
+        if (month < 1 || month > max.Value)
         {
             return false;
         }
 
-        var isLeap = monthCode.Length == 4 && monthCode[3] == 'L';
-        if (isLeap)
+        // chinese and dangi can have any month twice, hebrew only Adar, and the others none
+        return monthCode.Length == 3 || calendar switch
         {
-            // chinese / dangi support leap variants of any month (M01L–M12L can occur)
-            // hebrew has exactly one leap monthCode: M05L (Adar I). M01L, M02L, …, M04L,
-            //   M06L, …, M12L are fundamentally invalid.
-            // Other non-ISO calendars don't support leap months at all.
-            return calendar switch
-            {
-                "chinese" or "dangi" => true,
-                "hebrew" => displayMonth == 5,
-                _ => false,
-            };
-        }
-
-        return true;
+            "chinese" or "dangi" => true,
+            "hebrew" => month == 5,
+            _ => false,
+        };
     }
 
     /// <summary>
