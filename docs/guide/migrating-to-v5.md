@@ -10403,6 +10403,32 @@ new Temporal.ZonedDateTime(0n, "Asia/Mumbai").timeZoneId;
 has the same offset at every instant. A host that must keep reading the old name derives from `DefaultTimeZoneProvider`
 and translates it in the members it overrides.
 
+### 4.304 `Temporal.PlainMonthDay.prototype.with` finds the same reference date as `from`
+
+A month-day keeps an ISO date as its reference date: the latest one up to the end of 1972 that has its month and day. In the
+calendars that do not count as `iso8601` does, `with` kept the date in some other year, so its result was not equal to the same
+month-day made with `from`. It also took month codes the calendar does not have, and did not read `era` and `eraYear`:
+
+```js
+const start = Temporal.PlainMonthDay.from({ calendar: "coptic", monthCode: "M01", day: 3 });
+start.with({ year: 1739, monthCode: "M01", day: 1 });     // 4.x / earlier 5.0: 2022-09-11[u-ca=coptic]   5.x: 1972-09-11[u-ca=coptic]
+start.with({ monthCode: "M00", day: 1 });                 // 4.x / earlier 5.0: 1972-09-11[u-ca=coptic]   5.x: RangeError
+start.with({ year: 1739, month: 13 });                    // 4.x / earlier 5.0: TypeError                 5.x: 1972-09-08[u-ca=coptic]
+```
+
+A year among the fields decides which month and day they name, in `from` as well. A leap month the year does not have is now
+the regular month, and the years of `buddhist` and `roc` are no longer taken for ISO years when February has to have a 29th day:
+
+```js
+const from = fields => Temporal.PlainMonthDay.from(fields);
+from({ calendar: "hebrew", year: 5783, monthCode: "M05L", day: 1 });    // 4.x / earlier 5.0: 1970-02-07[u-ca=hebrew]     5.x: 1972-02-16[u-ca=hebrew]
+from({ calendar: "buddhist", year: 2564, monthCode: "M02", day: 29 });  // 4.x / earlier 5.0: 1972-02-29[u-ca=buddhist]   5.x: 1972-02-28[u-ca=buddhist]
+```
+
+**What could break:** a script that gives `with` a `month` and a `monthCode` but no year, in any calendar other than `iso8601`:
+that is a `TypeError`, as it is for `from`. And stored strings of month-days that `with` made: parse them with `from`, which finds
+the right reference date.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so

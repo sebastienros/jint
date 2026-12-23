@@ -15,7 +15,7 @@
 # resolving here until somebody re-runs that.
 #
 verified: 2026-12-23
-anchors: 1420
+anchors: 1421
 absent: 2
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
@@ -1237,6 +1237,7 @@ proposal-temporal sec-temporal-balanceisoyearmonth
 proposal-temporal sec-temporal-bubblerelativeduration
 proposal-temporal sec-temporal-calendardateadd
 proposal-temporal sec-temporal-calendardateuntil
+proposal-temporal sec-temporal-calendarmergefields
 proposal-temporal sec-temporal-calendarmonthdayfromfields
 proposal-temporal sec-temporal-canonicalizecalendar
 proposal-temporal sec-temporal-computenudgewindow

@@ -2004,9 +2004,8 @@ internal static class TemporalHelpers
     /// <param name="realm">Realm for error reporting.</param>
     /// <param name="obj">The fields object — "year" is read here for its observable side effect.</param>
     /// <param name="eraYearDerived">Year previously computed from era/eraYear via <see cref="ReadEraFields"/>, or null.</param>
-    /// <param name="requireYear">When true and neither eraYear nor year is supplied, throws TypeError. When false, returns <paramref name="defaultYear"/>.</param>
-    /// <param name="explicitlyProvided">true when either eraYear or year was user-supplied; false when neither was supplied and <paramref name="defaultYear"/> is returned.</param>
-    /// <param name="defaultYear">Year to return when not supplied and <paramref name="requireYear"/> is false (e.g. PlainMonthDay's reference year 1972).</param>
+    /// <param name="requireYear">When true and neither eraYear nor year is supplied, throws TypeError. When false, returns 0.</param>
+    /// <param name="explicitlyProvided">true when either eraYear or year was user-supplied; false when neither was supplied.</param>
     /// <param name="yearDecidesLeapStatusOnly">When true, a "year" past the int range maps through <see cref="ToLeapYearEquivalentIsoYear"/> instead of saturating (an iso8601 PlainMonthDay).</param>
     /// <returns>The resolved year value.</returns>
     internal static int ResolveYearFromEraOrYear(
@@ -2015,7 +2014,6 @@ internal static class TemporalHelpers
         int? eraYearDerived,
         bool requireYear,
         out bool explicitlyProvided,
-        int defaultYear = 0,
         bool yearDecidesLeapStatusOnly = false)
     {
         if (eraYearDerived.HasValue)
@@ -2043,7 +2041,7 @@ internal static class TemporalHelpers
             }
 
             explicitlyProvided = false;
-            return defaultYear;
+            return 0;
         }
 
         explicitlyProvided = true;
@@ -2061,7 +2059,7 @@ internal static class TemporalHelpers
     /// not saturate into one with a different leap status. The Gregorian cycle repeats every 400 years, so such
     /// a year is reduced into one cycle; a year inside the int range is returned unchanged.
     /// </remarks>
-    internal static int ToLeapYearEquivalentIsoYear(double year)
+    private static int ToLeapYearEquivalentIsoYear(double year)
     {
         if (year >= int.MinValue && year <= int.MaxValue)
         {

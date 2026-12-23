@@ -102,6 +102,7 @@ public class TemporalCalendarProviderTests
     [TestCase("Temporal.PlainYearMonth.from('2024-03-05[u-ca={0}]').since('2024-01-20[u-ca={0}]').months", "1")]
     [TestCase("Temporal.PlainMonthDay.from('2024-03-05[u-ca={0}]')", "1972-10-03[u-ca={0}]")]
     [TestCase("Temporal.PlainDate.from('2024-03-05[u-ca={0}]').toPlainMonthDay()", "1972-10-03[u-ca={0}]")]
+    [TestCase("Temporal.PlainMonthDay.from('2024-03-05[u-ca={0}]').with({{ day: 1 }})", "1972-09-10[u-ca={0}]")]
     public void AHostCalendarHasItsOwnReferenceDates(string expression, string expected)
     {
         var engine = new Engine(options => options.Temporal.CalendarProvider = new WithObservationalIslamic());
