@@ -1,5 +1,6 @@
 ﻿using Jint.Native;
 using Jint.Native.Json;
+using Jint.Native.Object;
 using Jint.Runtime;
 using System.Buffers;
 
@@ -446,6 +447,292 @@ public class JsonSerializerTests
             """).AsBoolean();
 
         ok.Should().BeTrue();
+    }
+
+    private const string TracedPrelude = """
+        function traced(target, log, name) {
+            var prefix = name ? name + ' ' : '';
+            var handler = {};
+            ['getPrototypeOf', 'setPrototypeOf', 'isExtensible', 'preventExtensions', 'getOwnPropertyDescriptor',
+                'defineProperty', 'has', 'get', 'set', 'deleteProperty', 'ownKeys'].forEach(function (trap) {
+                handler[trap] = function (t, key) {
+                    log.push(prefix + (trap === 'getOwnPropertyDescriptor' ? 'gopd' : trap) + (typeof key === 'string' ? ' ' + key : ''));
+                    return Reflect[trap].apply(null, arguments);
+                };
+            });
+            return new Proxy(target, handler);
+        }
+        function run(value, log, replacer, space) {
+            try { JSON.stringify(value, replacer, space); return 'no error'; } catch (e) { return e.name + ': ' + log.join(); }
+        }
+        function space(s) { return JSON.stringify([1], null, s); }
+
+        """;
+
+    /// <summary>
+    /// SerializeJSONObject and SerializeJSONArray look for the value on the stack in step 1, before they list its
+    /// keys or read its length (https://tc39.es/ecma262/#sec-serializejsonobject,
+    /// https://tc39.es/ecma262/#sec-serializejsonarray). The expected traces are what Node prints.
+    /// </summary>
+    [TestCase("var log = [], t = {}; t[0] = traced(t, log); run(t, log)",
+        "TypeError: get toJSON,ownKeys,gopd 0,get 0,get toJSON", TestName = "CycleIsFoundBeforeItIsRead(object)")]
+    [TestCase("var log = [], t = []; t[0] = traced(t, log); run(t, log)",
+        "TypeError: get toJSON,get length,get 0,get toJSON", TestName = "CycleIsFoundBeforeItIsRead(array)")]
+    [TestCase("var log = [], t = {}; t.a = traced(t, log); run(t.a, log, null, 2)",
+        "TypeError: get toJSON,ownKeys,gopd a,get a,get toJSON", TestName = "CycleIsFoundBeforeItIsRead(indented)")]
+    [TestCase("""
+        var log = [], a = {}, b = [], c = {};
+        var A = traced(a, log, 'A'), B = traced(b, log, 'B'), C = traced(c, log, 'C');
+        a.b = B; b[0] = C; c.a = A;
+        run(A, log)
+        """,
+        "TypeError: A get toJSON,A ownKeys,A gopd b,A get b,B get toJSON,B get length,B get 0,C get toJSON,C ownKeys,C gopd a,C get a,A get toJSON",
+        TestName = "CycleIsFoundBeforeItIsRead(several objects)")]
+    [TestCase("var log = [], t = { x: 1 }, p = traced(t, log); t.y = { toJSON(k) { log.push('toJSON ' + k); return p; } }; run(p, log)",
+        "TypeError: get toJSON,ownKeys,gopd x,gopd y,get x,get y,toJSON y", TestName = "CycleIsFoundBeforeItIsRead(toJSON result, object)")]
+    [TestCase("var log = [], t = [], p = traced(t, log); t[0] = { toJSON(k) { log.push('toJSON ' + k); return p; } }; run(p, log)",
+        "TypeError: get toJSON,get length,get 0,toJSON 0", TestName = "CycleIsFoundBeforeItIsRead(toJSON result, array)")]
+    [TestCase("var log = [], t = { a: 1 }, p = traced(t, log); run(p, log, function (k, v) { log.push('replacer ' + k); return k === 'a' ? p : v; })",
+        "TypeError: get toJSON,replacer ,ownKeys,gopd a,get a,replacer a", TestName = "CycleIsFoundBeforeItIsRead(replacer result, object)")]
+    [TestCase("var log = [], t = [1], p = traced(t, log); run(p, log, function (k, v) { log.push('replacer ' + k); return k === '0' ? p : v; })",
+        "TypeError: get toJSON,replacer ,get length,get 0,replacer 0", TestName = "CycleIsFoundBeforeItIsRead(replacer result, array)")]
+    [TestCase("var log = [], t = { b: 1 }, p = traced(t, log); t.a = p; run(p, log, ['a'])",
+        "TypeError: get toJSON,get a,get toJSON", TestName = "CycleIsFoundBeforeItIsRead(replacer array)")]
+    [TestCase("""
+        var log = [];
+        var p = new Proxy([], {
+            get(t, k) {
+                if (k === 'length') { log.push('length'); return { valueOf() { log.push('valueOf'); return 1; } }; }
+                if (k === '0') return p;
+            }
+        });
+        run(p, log)
+        """,
+        "TypeError: length,valueOf", TestName = "CycleIsFoundBeforeItIsRead(length coercion)")]
+    public void CycleIsFoundBeforeItIsRead(string script, string expected)
+    {
+        using var engine = new Engine();
+        engine.Evaluate(TracedPrelude + script).AsString().Should().Be(expected);
+    }
+
+    [Test]
+    public void CycleThroughAHostObjectIsFoundBeforeItIsRead()
+    {
+        using var engine = new Engine();
+
+        var list = new CountingList(engine);
+        list.Item = list;
+        Invoking(() => new JsonSerializer(engine).Serialize(list)).Should().ThrowExactly<JavaScriptException>()
+            .WithMessage("Cyclic reference detected.");
+        list.LengthReads.Should().Be(1);
+
+        var keyed = new CountingKeys(engine);
+        keyed.Set("self", keyed);
+        Invoking(() => new JsonSerializer(engine).Serialize(keyed)).Should().ThrowExactly<JavaScriptException>()
+            .WithMessage("Cyclic reference detected.");
+        keyed.KeyReads.Should().Be(1);
+    }
+
+    /// <summary>
+    /// Every way out of a container takes it off the stack again: one left behind would make its next appearance
+    /// a cycle, and one taken off twice would hide a real one.
+    /// </summary>
+    [Test]
+    public void EveryContainerLeavesTheStackAsItFoundIt()
+    {
+        using var engine = new Engine();
+        const string Containers = """
+            var s = { x: 1 }, e = {}, a = [], n = [1], d = { b: 1, 3: 2 }, u = { f: undefined }, g = Object.create(null);
+            g.k = 1;
+            var px = new Proxy({ q: 1 }, {}), pe = new Proxy({}, {}), pa = new Proxy([], {});
+            var all = [[s, s], [e, e], [a, a], [n, n], [d, d], [u, u], [g, g], [px, px], [pe, pe], [pa, pa]];
+
+            """;
+        const string Expected =
+            "[[{\"x\":1},{\"x\":1}],[{},{}],[[],[]],[[1],[1]],[{\"3\":2,\"b\":1},{\"3\":2,\"b\":1}],[{},{}],[{\"k\":1},{\"k\":1}],[{\"q\":1},{\"q\":1}],[{},{}],[[],[]]]";
+
+        engine.Evaluate(Containers + "JSON.stringify(all)").AsString().Should().Be(Expected);
+        engine.Evaluate("JSON.stringify([s, s, e, e, { y: s, x: s }], ['x']) + JSON.stringify([s, s, e, e], [])").AsString()
+            .Should().Be("[{\"x\":1},{\"x\":1},{},{},{\"x\":{\"x\":1}}][{},{},{},{}]");
+
+        // Three levels are what the graph has; a container that is not left again would need a fourth.
+        new JsonSerializer(engine, new ResultLimits { MaxDepth = 3 }).Serialize(engine.GetValue("all")).AsString()
+            .Should().Be(Expected);
+
+        // Each of them, once left, still counts as an ancestor of nothing but its own members.
+        engine.Evaluate("""
+            [s, e, n, d, u, g].map(function (c) {
+                var inner = Array.isArray(c) ? c.slice() : Object.assign({}, c);
+                inner[Array.isArray(c) ? 1 : 'z'] = [{}, [], { 1: 1 }, inner];
+                try { return JSON.stringify(inner); } catch (e) { return e.name; }
+            }).join()
+            """).AsString().Should().Be("TypeError,TypeError,TypeError,TypeError,TypeError,TypeError");
+    }
+
+    [Test]
+    public void AReusedSerializerForgetsAContainerWhoseReadThrew()
+    {
+        using var engine = new Engine();
+        var serializer = new JsonSerializer(engine, new ResultLimits { MaxDepth = 1 });
+        engine.Execute("""
+            var fail = true;
+            var list = new Proxy([1], { get(t, k) { if (fail && k === 'length') throw new RangeError('length'); return t[k]; } });
+            var keyed = new Proxy({ a: 1 }, { ownKeys(t) { if (fail) throw new RangeError('keys'); return Reflect.ownKeys(t); } });
+            """);
+
+        foreach (var name in new[] { "list", "keyed" })
+        {
+            var value = engine.GetValue(name);
+            engine.Execute("fail = true");
+            Invoking(() => serializer.Serialize(value)).Should().ThrowExactly<JavaScriptException>();
+            engine.Execute("fail = false");
+            serializer.Serialize(value, JsValue.Undefined, new JsNumber(1)).AsString()
+                .Should().Be(name == "list" ? "[\n 1\n]" : "{\n \"a\": 1\n}");
+        }
+    }
+
+    /// <summary>
+    /// A container is entered before its members are counted, so the depth limit is reported first, then the cycle,
+    /// then the property count: the order <see cref="Engine.ConvertResult(JsValue, ResultLimits)"/> has as well.
+    /// </summary>
+    [TestCase("[[1, 2, 3]]")]
+    [TestCase("[{ a: 1, b: 2, c: 3 }]")]
+    [TestCase("[{ a: 1, b: 2, 3: 3 }]")]
+    public void DepthIsReportedBeforePropertyCount(string script)
+    {
+        using var engine = new Engine();
+        var value = engine.Evaluate("(" + script + ")");
+        var limits = new ResultLimits { MaxDepth = 1, MaxPropertyCount = 2 };
+
+        AssertLimit(() => new JsonSerializer(engine, limits).Serialize(value), ResultLimit.Depth);
+        AssertLimit(() => engine.ConvertResult(value, limits), ResultLimit.Depth);
+        AssertLimit(
+            () => new JsonSerializer(engine, limits with { MaxDepth = 2 }).Serialize(value),
+            ResultLimit.PropertyCount);
+    }
+
+    [TestCase("var c = [1]; c[1] = c; c")]
+    [TestCase("var c = { a: 1 }; c.b = c; c")]
+    public void ACycleIsReportedBeforePropertyCount(string script)
+    {
+        using var engine = new Engine();
+        var value = engine.Evaluate(script);
+        var limits = new ResultLimits { MaxPropertyCount = 3 };
+
+        Invoking(() => new JsonSerializer(engine, limits).Serialize(value)).Should().ThrowExactly<JavaScriptException>()
+            .WithMessage("Cyclic reference detected.");
+        Invoking(() => engine.ConvertResult(value, limits)).Should().ThrowExactly<JavaScriptException>()
+            .WithMessage("Cyclic reference detected.");
+    }
+
+    /// <summary>
+    /// <c>space</c> is unwrapped only when it has a [[NumberData]] or [[StringData]] internal slot
+    /// (https://tc39.es/ecma262/#sec-json.stringify step 6). The expected values are what Node prints.
+    /// </summary>
+    [TestCase("[new Number(2), new Proxy(new Number(2), {}), new Proxy(new String('--'), {})].map(space)",
+        """["[\n  1\n]","[1]","[1]"]""", TestName = "SpaceIsUnwrappedByItsSlot(proxy)")]
+    [TestCase("var log = []; [space(traced(new Number(2), log)), space(traced(new String('--'), log)), log.join()]",
+        """["[1]","[1]",""]""", TestName = "SpaceIsUnwrappedByItsSlot(no trap runs)")]
+    [TestCase("var r = Proxy.revocable(new Number(2), {}); r.revoke(); [space(r.proxy)]",
+        """["[1]"]""", TestName = "SpaceIsUnwrappedByItsSlot(revoked proxy)")]
+    [TestCase("[new Proxy(Number.prototype, {}), new Proxy(new Proxy(new Number(2), {}), {})].map(space)",
+        """["[1]","[1]"]""", TestName = "SpaceIsUnwrappedByItsSlot(proxy of a prototype or a proxy)")]
+    [TestCase("[Number.prototype, String.prototype].map(space)",
+        """["[1]","[1]"]""", TestName = "SpaceIsUnwrappedByItsSlot(prototypes)")]
+    [TestCase("Number.prototype.valueOf = function () { return 3; }; String.prototype.toString = function () { return '#'; }; [Number.prototype, String.prototype].map(space)",
+        """["[\n   1\n]","[\n#1\n]"]""", TestName = "SpaceIsUnwrappedByItsSlot(prototypes, overridden)")]
+    [TestCase("[Object.create(Number.prototype), Object.create(String.prototype), Object.create(new Number(2)), Object.create(new String('--'))].map(space)",
+        """["[1]","[1]","[1]","[1]"]""", TestName = "SpaceIsUnwrappedByItsSlot(inherited)")]
+    [TestCase("class N extends Number {} class S extends String {} [new N(2), new S('--'), new Proxy(new N(2), {}), new Proxy(new S('--'), {})].map(space)",
+        """["[\n  1\n]","[\n--1\n]","[1]","[1]"]""", TestName = "SpaceIsUnwrappedByItsSlot(subclasses)")]
+    [TestCase("[new Boolean(true), Object(2n), Object(Symbol()), { valueOf() { return 2; } }, [2]].map(space)",
+        """["[1]","[1]","[1]","[1]","[1]"]""", TestName = "SpaceIsUnwrappedByItsSlot(other objects)")]
+    [TestCase("""
+        var log = [];
+        function overridden(b) {
+            b.valueOf = function () { log.push('valueOf'); return 1; };
+            b.toString = function () { log.push('toString'); return '-'; };
+            return b;
+        }
+        [space(overridden(new Number(2))), space(overridden(new String('--'))), log.join()]
+        """,
+        """["[\n 1\n]","[\n-1\n]","valueOf,toString"]""", TestName = "SpaceIsUnwrappedByItsSlot(overridden conversion)")]
+    [TestCase("""
+        var log = [];
+        function overridden(b) {
+            b.valueOf = function () { log.push('valueOf'); return {}; };
+            b.toString = function () { log.push('toString'); return {}; };
+            return b;
+        }
+        [new Number(2), new String('--')].map(function (b) { try { return space(overridden(b)); } catch (e) { return e.name; } }).concat(log.join())
+        """,
+        """["TypeError","TypeError","valueOf,toString,toString,valueOf"]""", TestName = "SpaceIsUnwrappedByItsSlot(failing conversion)")]
+    [TestCase("""
+        var log = [];
+        var number = new Number(2); number.valueOf = function () { log.push('space'); return 0; };
+        var item = new String('a'); item.toString = function () { log.push('replacer'); return 'a'; };
+        [JSON.stringify({ a: 1 }, [item], number), log.join()]
+        """,
+        """["{\"a\":1}","replacer,space"]""", TestName = "SpaceIsUnwrappedByItsSlot(after the replacer)")]
+    public void SpaceIsUnwrappedByItsSlot(string script, string expected)
+    {
+        using var engine = new Engine();
+        engine.SetValue("evaluated", engine.Evaluate(TracedPrelude + script));
+        engine.Evaluate("JSON.stringify(evaluated)").AsString().Should().Be(expected);
+    }
+
+    [Test]
+    public void SpaceOfAnotherRealmIsUnwrappedByItsSlot()
+    {
+        using var engine = new Engine();
+        engine.SetValue("other", engine._host.CreateRealm().GlobalObject);
+
+        engine.Evaluate("""
+            [new other.Number(2), new other.String('--'), other.Number.prototype, other.String.prototype,
+                new other.Proxy(new other.Number(2), {}), new Proxy(new other.String('--'), {})]
+                .map(function (s) { return JSON.stringify([1], null, s); }).join('|')
+            """).AsString().Should().Be("[\n  1\n]|[\n--1\n]|[1]|[1]|[1]|[1]");
+    }
+
+    private sealed class CountingList : ArrayLikeObject
+    {
+        public CountingList(Engine engine) : base(engine)
+        {
+        }
+
+        public JsValue Item { get; set; } = JsValue.Undefined;
+
+        public int LengthReads { get; private set; }
+
+        public override uint Length
+        {
+            get
+            {
+                LengthReads++;
+                return 1;
+            }
+        }
+
+        public override bool TryGetIndex(uint index, out JsValue value)
+        {
+            value = Item;
+            return index == 0;
+        }
+    }
+
+    private sealed class CountingKeys : ObjectInstance
+    {
+        public CountingKeys(Engine engine) : base(engine)
+        {
+        }
+
+        public int KeyReads { get; private set; }
+
+        public override List<JsValue> GetOwnPropertyKeys(Types types = Types.String | Types.Symbol)
+        {
+            KeyReads++;
+            return base.GetOwnPropertyKeys(types);
+        }
     }
 
     /// <summary>
