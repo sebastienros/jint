@@ -1053,10 +1053,14 @@ public class AsyncModuleLoaderTests
         // The failure travels from the queued build to the blocking importer as a promise rejection, which
         // can carry only the error value — but an error UI reads JavaScriptException.Location, and the parse
         // error knows its file, line and column. The original exception must survive the crossing.
-        var engine = new Engine(options => options.EnableModules(new BackgroundDictionaryLoader(new Dictionary<string, string>
+        var engine = new Engine(options =>
         {
-            ["./broken.js"] = "export const ok = 1;\nexport const = broken;",
-        })));
+            options.EnableModules(new BackgroundDictionaryLoader(new Dictionary<string, string>
+            {
+                ["./broken.js"] = "export const ok = 1;\nexport const = broken;",
+            }));
+            options.Constraints.PromiseTimeout = TestBudgets.WedgeCeiling;
+        });
 
         var ex = Invoking(() => engine.Modules.Import("./broken.js"))
             .Should().Throw<JavaScriptException>().Which;

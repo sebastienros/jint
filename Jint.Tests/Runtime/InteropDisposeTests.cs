@@ -82,7 +82,11 @@ public class InteropDisposeTests
     [Fact]
     public async Task ShouldAsyncDisposeWithGenuinelyAsyncTask()
     {
-        var engine = new Engine(o => o.ExperimentalFeatures = ExperimentalFeature.TaskInterop);
+        var engine = new Engine(o =>
+        {
+            o.ExperimentalFeatures = ExperimentalFeature.TaskInterop;
+            o.Constraints.PromiseTimeout = TestBudgets.WedgeCeiling;
+        });
         var disposable = new DelayedAsyncDisposable();
         engine.SetValue("makeDisposable", new Func<Task<DelayedAsyncDisposable>>(() =>
             Task.FromResult(disposable)));
@@ -272,7 +276,11 @@ public class InteropDisposeTests
     [Fact]
     public Task ShouldAsyncDisposeInTopLevelAwaitModuleWithGenuinelyAsyncTask() => DedicatedThread.RunAsync(() =>
     {
-        var engine = new Engine(o => o.ExperimentalFeatures = ExperimentalFeature.TaskInterop);
+        var engine = new Engine(o =>
+        {
+            o.ExperimentalFeatures = ExperimentalFeature.TaskInterop;
+            o.Constraints.PromiseTimeout = TestBudgets.WedgeCeiling;
+        });
         var disposable = new DelayedAsyncDisposable();
         engine.SetValue("getAsync", () => disposable);
 
@@ -290,7 +298,11 @@ public class InteropDisposeTests
     [Fact]
     public async Task ShouldAsyncDisposeInForOfWithGenuinelyAsyncTask_SingleIteration()
     {
-        var engine = new Engine(o => o.ExperimentalFeatures = ExperimentalFeature.TaskInterop);
+        var engine = new Engine(o =>
+        {
+            o.ExperimentalFeatures = ExperimentalFeature.TaskInterop;
+            o.Constraints.PromiseTimeout = TestBudgets.WedgeCeiling;
+        });
         var order = new List<string>();
         engine.SetValue("make", new Func<string, DelayedTrackedDisposable>(name => new DelayedTrackedDisposable(name, order)));
 
@@ -314,7 +326,11 @@ public class InteropDisposeTests
     [Fact]
     public async Task ShouldAsyncDisposeInForOfWithGenuinelyAsyncTask()
     {
-        var engine = new Engine(o => o.ExperimentalFeatures = ExperimentalFeature.TaskInterop);
+        var engine = new Engine(o =>
+        {
+            o.ExperimentalFeatures = ExperimentalFeature.TaskInterop;
+            o.Constraints.PromiseTimeout = TestBudgets.WedgeCeiling;
+        });
         var order = new List<string>();
         engine.SetValue("make", new Func<string, DelayedTrackedDisposable>(name => new DelayedTrackedDisposable(name, order)));
 
@@ -337,7 +353,11 @@ public class InteropDisposeTests
     [Fact]
     public async Task ShouldAsyncDisposeInForOfPropagatesRejection()
     {
-        var engine = new Engine(o => o.ExperimentalFeatures = ExperimentalFeature.TaskInterop);
+        var engine = new Engine(o =>
+        {
+            o.ExperimentalFeatures = ExperimentalFeature.TaskInterop;
+            o.Constraints.PromiseTimeout = TestBudgets.WedgeCeiling;
+        });
         var order = new List<string>();
         engine.SetValue("makeOk", new Func<string, DelayedTrackedDisposable>(name => new DelayedTrackedDisposable(name, order)));
         engine.SetValue("makeBad", new Func<FaultingAsyncDisposable>(() => new FaultingAsyncDisposable()));
