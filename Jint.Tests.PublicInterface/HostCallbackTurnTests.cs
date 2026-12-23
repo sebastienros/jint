@@ -376,6 +376,52 @@ public class HostCallbackTurnTests
         await Awaiting(() => turn.Engine.Tasks.WaitForScheduledWorkAsync(Ceiling)).Should().ThrowExactlyAsync<ExecutionCanceledException>();
     }
 
+#if NET8_0_OR_GREATER
+    /// <summary>
+    /// What is left of the timeout is too short to block for, so nothing but the wait itself can look at the token.
+    /// A loaded machine does the same to an ordinary timeout.
+    /// </summary>
+    [Test]
+    public void ACancellationIsSeenByAWaitThatNeverBlocks()
+    {
+        var clock = new AlmostExpiredClock();
+        using var shutdown = new CancellationTokenSource();
+        using var turn = new HeldTurn(configure: options =>
+        {
+            options.Constraints.TimeProvider = clock;
+            options.ObserveCancellation(shutdown.Token);
+        });
+        shutdown.Cancel();
+
+        clock.Arm();
+        Invoking(() => turn.Promise.UnwrapIfPromise(AlmostExpiredClock.Timeout)).Should().ThrowExactly<ExecutionCanceledException>();
+        clock.Arm();
+        Invoking(() => turn.Engine.Tasks.WaitForScheduledWork(AlmostExpiredClock.Timeout)).Should().ThrowExactly<ExecutionCanceledException>();
+    }
+
+    /// <summary>
+    /// Once armed, it stands still with less than one <see cref="TimeSpan"/> tick of <see cref="Timeout"/> left. The
+    /// timeout passes only after many more reads than a wait needs that sees its token.
+    /// </summary>
+    private sealed class AlmostExpiredClock : TimeProvider
+    {
+        internal static readonly TimeSpan Timeout = TimeSpan.FromTicks(1);
+
+        private int _reads = int.MinValue;
+
+        public override long TimestampFrequency => 1_000_000_000;
+
+        public override long GetTimestamp() => Interlocked.Increment(ref _reads) switch
+        {
+            <= 1 => 0,
+            < 1_000 => 50,
+            _ => long.MaxValue / 4,
+        };
+
+        internal void Arm() => Volatile.Write(ref _reads, 0);
+    }
+#endif
+
     /// <summary>
     /// The other half of the contract: script an ordinary entry started on another thread has undertaken
     /// nothing, so nobody waits for it. Every wait reports it while that entry is still inside.

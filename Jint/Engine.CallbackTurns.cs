@@ -299,6 +299,13 @@ public partial class Engine
                     Throw.InvalidOperationException(ConcurrentUseMessage);
                 }
 
+                // Task.Wait below does not promise to look at the token: it returns once its own spinning has used
+                // up the interval, which on a loaded machine can be every time.
+                if (waitToken.IsCancellationRequested)
+                {
+                    ThrowWaitCancellation(cancellationToken, in cancellation);
+                }
+
                 if (!TryGetDrainWaitInterval(deadline, out var interval))
                 {
                     ownership = default;

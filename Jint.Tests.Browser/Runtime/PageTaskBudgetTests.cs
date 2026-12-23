@@ -584,7 +584,12 @@ public sealed class PageTaskBudgetTests
             case "statements":
                 return options.ConfigureEngine(static o => o.LimitStatements(10_000));
             case "profile":
-                return options.ForUntrustedContent();
+                // The profile's statement limit is what stops something here. Its time limits only end a hang.
+                return options.ForUntrustedContent(UntrustedCodeLimits.Default with
+                {
+                    TimeoutInterval = Bound,
+                    MaxOperationDuration = Bound,
+                });
             default:
                 // The turn's own deadline reads the same clock and must not be what stops anything here.
                 options.MaxTaskDuration = TimeSpan.Zero;
