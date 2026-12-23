@@ -1,15 +1,15 @@
 namespace Jint.Tests.Runtime;
 
 /// <summary>
-/// <c>String.prototype.concat</c> asks its receiver for a growable buffer before appending. A
-/// receiver that is itself the result of concatenation used to hand back <em>itself</em>, which
-/// made the append mutate a value the script can still see, and threw when the receiver had not
-/// built a buffer yet. Strings are immutable, so the receiver must never be affected.
+/// <c>String.prototype.concat</c> appends to its receiver. One that is itself the result of
+/// concatenation used to be appended to in place, which mutated a value the script can still see,
+/// and threw when the receiver had not built a buffer yet. Strings are immutable, so the receiver
+/// must never be affected.
 /// </summary>
 public class StringConcatReceiverTests
 {
-    // A compound assignment through a member reference stores the growable value back into the
-    // object/array rather than a flattened copy, so the receiver below really is that value.
+    // A compound assignment through a member reference stores its result as it is, so the receiver
+    // below really is a concatenated value.
     private const string OneAppend = "var o = { p: 'a' }; o.p += 'b';";
     private const string TwoAppends = "var o = { p: 'a' }; o.p += 'b'; o.p += 'c';";
 

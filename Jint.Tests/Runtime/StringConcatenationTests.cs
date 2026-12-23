@@ -4,16 +4,16 @@ namespace Jint.Tests.Runtime;
 
 /// <summary>
 /// <c>s += x</c> and <c>s = s + x</c> mean the same thing, and used to differ by an order of magnitude:
-/// the compound assignment builds into a <see cref="JsString.ConcatenatedString"/>, which is
-/// <see cref="System.Text.StringBuilder"/>-backed and amortised linear, while a plain <c>+</c> produced a
+/// the compound assignment produces a <see cref="JsString.ConcatenatedString"/>, which shares its characters
+/// with the value it was appended to and is amortised linear, while a plain <c>+</c> produced a
 /// flat string per operation and so copied the whole accumulated left operand on every iteration.
 /// Prepending (<c>s = x + s</c>) had no fast path at all, because the compound form cannot express it.
 /// <para>
 /// A plain <c>+</c> now produces <c>JsString.RopeString</c> once the result is long enough to be worth
-/// deferring — an <em>immutable</em> node holding the two operands, which is what makes it safe where the
-/// mutable builder is not: a <c>+</c> leaves both operands reachable from wherever they were read, so a
-/// representation it can share has to be one nobody can append into. These tests pin the two halves of
-/// that: the value is indistinguishable from the flat string it stands for, and building it is linear.
+/// deferring — an <em>immutable</em> node holding the two operands: a <c>+</c> leaves both operands reachable
+/// from wherever they were read, so a representation it can share has to be one nobody can append into.
+/// These tests pin the two halves of that: the value is indistinguishable from the flat string it stands
+/// for, and building it is linear.
 /// </para>
 /// </summary>
 public class StringConcatenationTests
@@ -246,9 +246,8 @@ public class StringConcatenationTests
 
     /// <summary>
     /// The hazard the node's immutability exists to avoid, from the other side: an operand that is itself
-    /// a <see cref="JsString.ConcatenatedString"/> is still growable, and <c>+=</c> appends into it in
-    /// place. A node that simply held the reference would change content behind whoever read the
-    /// concatenation, so the operand is snapshotted on the way in.
+    /// a <see cref="JsString.ConcatenatedString"/> can be appended to afterwards. The node holds it as it is,
+    /// without making its flat text, because an append to it produces a new value.
     /// </summary>
     [Fact]
     public void AppendingToAnOperandAfterwardsDoesNotChangeTheResult()
@@ -261,6 +260,7 @@ public class StringConcatenationTests
 
         engine.Execute("var b = a[0] + '!';");
         engine.Evaluate("b").Should().BeOfType<JsString.RopeString>();
+        ((JsString) engine.Evaluate("a[0]"))._value.Should().BeNull("the + holds the operand rather than copying its text");
 
         engine.Execute("a[0] += 'MUTATED';");
 

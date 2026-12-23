@@ -4,8 +4,8 @@ namespace Jint.Tests.Runtime;
 
 /// <summary>
 /// <see cref="JsString"/> has more than one internal representation: a flat value, a lazily
-/// materialized view over a larger string, a growable buffer built up by repeated <c>+=</c>, and an
-/// immutable two-operand node produced by a long <c>+</c>.
+/// materialized view over a larger string, shared chunks built up by repeated <c>+=</c>, and a
+/// two-operand node produced by a long <c>+</c>.
 /// All of them must be usable interchangeably as a key, which means each one has to hash its
 /// <em>content</em> — the same hash a plain <see cref="JsString"/> with those characters produces.
 /// Hashing anything else (buffer identity, for instance) breaks the equals/hash-code contract:
@@ -14,9 +14,8 @@ namespace Jint.Tests.Runtime;
 public class StringRepresentationKeyTests
 {
     /// <summary>
-    /// Builds "abc" as a growable-buffer string and leaves it where a built-in can read it back
-    /// without the interpreter's copy-on-assign step flattening it first. Two appends are needed:
-    /// the first produces a buffer-free value, the second grows the buffer.
+    /// Builds "abc" as a chunked string and leaves it where a built-in can read it back. Two appends are
+    /// needed: the first produces a flat value, the second starts the chunk.
     /// </summary>
     private const string ConcatenatedInArray = "var a = ['a']; a[0] += 'b'; a[0] += 'c';";
 
@@ -26,7 +25,7 @@ public class StringRepresentationKeyTests
     public void ConcatenatedStringIsBuiltUpWithALiveBuffer()
     {
         // guards the premise of every other test here: if the interpreter ever starts flattening
-        // this shape, these tests would silently stop covering the growable-buffer representation
+        // this shape, these tests would silently stop covering the chunked representation
         var engine = CreateEngine();
 
         var value = engine.Evaluate(ConcatenatedInArray + " a[0]");
@@ -61,7 +60,7 @@ public class StringRepresentationKeyTests
     [Fact]
     public void ConcatenatedStringHashesLikeTheFlatStringAfterMaterializing()
     {
-        // asking for the flat text caches it, but the growable buffer is still around; the hash
+        // asking for the flat text caches it, but the chunk is still around; the hash
         // must not depend on which of the two the value happens to be carrying
         var engine = CreateEngine();
 
@@ -106,7 +105,7 @@ public class StringRepresentationKeyTests
     {
         var engine = CreateEngine();
 
-        // the array holds the growable-buffer "abc" and a plain literal "abc"
+        // the array holds the chunked "abc" and a plain literal "abc"
         engine.Evaluate("var a = ['a', 'abc']; a[0] += 'b'; a[0] += 'c'; new Set(a).size")
             .AsNumber().Should().Be(1);
     }
@@ -183,13 +182,10 @@ public class StringRepresentationKeyTests
     }
 
     /// <summary>
-    /// Everything above probes a collection whose contents stopped changing at insertion time. The
-    /// growable-buffer representation is the one <see cref="JsValue"/> whose content can still change
-    /// afterwards — the interpreter's <c>+=</c> lane appends into the buffer in place and hands the same
-    /// instance back — and a hashed collection caches the hash an entry was inserted with. A key that
-    /// re-hashes itself after insertion is stranded: it answers to neither its old nor its new content
-    /// and cannot be deleted. The Set holds the string <em>value</em> as of the insertion, so appending
-    /// to the variable afterwards must leave the entry exactly as it was.
+    /// A hashed collection caches the hash an entry was inserted with, so a key whose content changed after
+    /// insertion would be stranded: it would answer to neither its old nor its new content and could not be
+    /// deleted. The Set holds the string <em>value</em> as of the insertion, so appending to the element it
+    /// came from must leave the entry exactly as it was.
     /// </summary>
     [Fact]
     public void ConcatenatedStringMutatedAfterInsertionLeavesTheSetEntryIntact()
@@ -229,10 +225,8 @@ public class StringRepresentationKeyTests
     }
 
     /// <summary>
-    /// The Map twin. The entry has to be the live array itself: an interpreted <c>m.set(a[0], v)</c>
-    /// flattens the key on the way in as an ordinary argument evaluation and so never reaches the
-    /// collection boundary, whereas the constructor's entry-iterable route reads it straight out of the
-    /// array and hands it to the adder untouched.
+    /// The Map twin, through both routes to the adder: the constructor reads the key straight out of the
+    /// array, and <c>m.set(a[0], v)</c> hands it over as an evaluated argument.
     /// </summary>
     [Fact]
     public void ConcatenatedStringMutatedAfterInsertionLeavesTheMapEntryIntact()
@@ -249,22 +243,20 @@ public class StringRepresentationKeyTests
         engine.Evaluate(ConcatenatedEntry + " var m = new Map([a]); a[0] += 'd'; m.delete('abc') + '|' + m.size")
             .AsString().Should().Be("true|0");
 
-        // the argument-evaluated route was never broken; pinned as the control
         engine.Evaluate(ConcatenatedEntry + " var m = new Map(); m.set(a[0], 1); a[0] += 'd'; m.get('abc') + '|' + m.size")
             .AsString().Should().Be("1|1");
     }
 
     /// <summary>
     /// <c>Set.prototype.union</c> is the one adder that reaches the ordering set directly instead of
-    /// going through the JS-visible <c>add</c>, so it needs the same treatment.
+    /// going through the JS-visible <c>add</c>.
     /// </summary>
     [Fact]
     public void ConcatenatedStringMutatedAfterASetOperationLeavesTheResultIntact()
     {
         var engine = CreateEngine();
 
-        // the value has to arrive from a *user* iterator: routing it through another Set would flatten
-        // it at that Set's own add and leave union's direct adder untested
+        // the value arrives from a *user* iterator, so that union's own adder is what stores it
         engine.Evaluate(ConcatenatedInArray + """
             var setLike = { size: 1, has: function (v) { return v === a[0]; }, keys: function () { return a.values(); } };
             var u = new Set(['z']).union(setLike);
@@ -299,7 +291,7 @@ public class StringRepresentationKeyTests
     public void DeferredConcatenationIsLeftUnflattened()
     {
         // guards the premise of the two rows below, exactly as the first test in this file does for the
-        // growable-buffer representation
+        // chunked representation
         var engine = CreateEngine();
 
         var value = engine.Evaluate(DeferredConcatenation + " d");
