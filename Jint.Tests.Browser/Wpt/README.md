@@ -42,11 +42,11 @@ vendored here yet. Its plugin is [`tools/wpt-scoreboard/`](../../tools/wpt-score
 | `custom-elements/parser/` | 8 | 0 | 20 | 6 |
 | `custom-elements/reactions/` | 14 | 0 | 255 | 26 |
 | `custom-elements/upgrading/` | 2 | 0 | 7 | 0 |
-| `console/` | 4 | 6 | 27 | 5 |
+| `console/` | 4 | 6 | 27 | 4 |
 | `domxpath/` | 25 | 0 | 100 | 28 |
 | `domparsing/` | 27 | 0 | 405 | 244 |
 | `css/geometry/` | 26 | 0 | 827 | 35 |
-| **total** | **474** | **15** | **68,289** | **386** |
+| **total** | **474** | **15** | **68,289** | **385** |
 
 *Measured on Windows.* **Documents** are `.html` files in this repository; **Synthesized** are the
 `<name>.any.html` wrappers `WptServerWrappers` manufactures for a suite's `.any.js` files, which are bytes

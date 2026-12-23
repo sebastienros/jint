@@ -257,9 +257,9 @@ internal static class WebApiRegistration
 
         if ((features & WebApiFeatures.Console) != WebApiFeatures.None)
         {
-            // A WebIDL namespace object is exposed through an accessor pair; installing it as an ordinary
-            // enumerable data property is a deliberate simplification, documented on ConsoleInstance.
-            Install(global, realm, "console", static r => r.Intrinsics.Console, PropertyFlag.ConfigurableEnumerableWritable);
+            // A WebIDL namespace object, so writable and configurable but NOT enumerable, as an interface object
+            // is — https://webidl.spec.whatwg.org/#define-the-global-property-references.
+            Install(global, realm, "console", static r => r.Intrinsics.Console, PropertyFlag.NonEnumerable);
         }
 
         if ((features & WebApiFeatures.Timers) != WebApiFeatures.None)
@@ -338,7 +338,7 @@ internal static class WebApiRegistration
             Install(global, realm, "dispatchEvent", static r => r.Intrinsics.GlobalEventFunctions.DispatchEvent, PropertyFlag.ConfigurableEnumerableWritable);
 
             // HTML exposes `self` through a [Replaceable] accessor pair on Window; an ordinary enumerable data
-            // property is the same simplification console, crypto and navigator are installed with. The
+            // property is the same simplification crypto and navigator are installed with. The
             // PRINCIPAL realm's global object, deliberately: the property lives on that object, so answering
             // with whichever realm happens to be current when it is first read could make `self === globalThis`
             // false. https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-self
@@ -386,7 +386,7 @@ internal static class WebApiRegistration
         if ((features & WebApiFeatures.Crypto) != WebApiFeatures.None)
         {
             // WebIDL exposes crypto through a [Replaceable] accessor pair; an ordinary enumerable data
-            // property is the same simplification console is installed with, documented on CryptoPrototype.
+            // property is a deliberate simplification, documented on CryptoPrototype.
             Install(global, realm, "crypto", static r => r.Intrinsics.CryptoObject, PropertyFlag.ConfigurableEnumerableWritable);
 
             // The two interface objects behind those, so that `crypto instanceof Crypto` and
@@ -428,7 +428,7 @@ internal static class WebApiRegistration
         if ((features & WebApiFeatures.Navigator) != WebApiFeatures.None)
         {
             // WebIDL exposes navigator through a [Replaceable] accessor pair; an ordinary enumerable data
-            // property is the same simplification console and crypto are installed with, documented on
+            // property is the same simplification crypto is installed with, documented on
             // NavigatorPrototype.
             Install(global, realm, "navigator", static r => r.Intrinsics.NavigatorObject, PropertyFlag.ConfigurableEnumerableWritable);
 
@@ -514,7 +514,7 @@ internal static class WebApiRegistration
         if ((features & WebApiFeatures.Scheduler) != WebApiFeatures.None)
         {
             // WebIDL exposes scheduler through a [Replaceable] accessor pair; an ordinary enumerable data
-            // property is the same simplification console, crypto and performance are installed with, and it
+            // property is the same simplification crypto and performance are installed with, and it
             // is documented on SchedulerPrototype.
             Install(global, realm, "scheduler", static r => r.Intrinsics.SchedulerObject, PropertyFlag.ConfigurableEnumerableWritable);
 
@@ -562,7 +562,7 @@ internal static class WebApiRegistration
             Install(global, realm, "Storage", static r => r.Intrinsics.Storage, PropertyFlag.NonEnumerable);
 
             // WebIDL exposes both of these through a [Replaceable] accessor pair on Window; an ordinary
-            // enumerable data property is the same simplification console and crypto are installed with.
+            // enumerable data property is the same simplification crypto is installed with.
             Install(global, realm, "localStorage", static r => r.Intrinsics.LocalStorage, PropertyFlag.ConfigurableEnumerableWritable);
             Install(global, realm, "sessionStorage", static r => r.Intrinsics.SessionStorage, PropertyFlag.ConfigurableEnumerableWritable);
         }
@@ -619,7 +619,7 @@ internal static class WebApiRegistration
             Install(global, realm, "CacheStorage", static r => r.Intrinsics.CacheStorage, PropertyFlag.NonEnumerable);
 
             // WebIDL exposes caches through a [SameObject] accessor pair; an ordinary enumerable data
-            // property is the same simplification console, crypto and performance are installed with.
+            // property is the same simplification crypto and performance are installed with.
             Install(global, realm, "caches", static r => r.Intrinsics.Caches, PropertyFlag.ConfigurableEnumerableWritable);
         }
 

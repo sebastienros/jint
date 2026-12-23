@@ -469,7 +469,7 @@ internal sealed class FlatLayout
         private Dictionary<Element, FlexRow.Lines>? _flexLines;
         private Dictionary<Element, (FlexRow.Lines Lines, int Index)>? _flexItems;
 
-        // The items of each flex row that are rows themselves, for the couplings of the wrapping rows inside it.
+        // The items of each flex row that are rows themselves, for the couplings of the counts inside it that take a width.
         private Dictionary<Element, Element[]?>? _rowItems;
 
         // A row container's max-content and min-content widths as a flex item, which no container's width decides, by
@@ -1644,20 +1644,21 @@ internal sealed class FlatLayout
         }
 
         /// <summary>
-        /// The width a wrapping row's lines follow from, for a retained count to be checked against
-        /// (<see cref="SizeMeasurements.TryTakeWidthChecked"/>). A row in a block or a column is as wide as its own style
-        /// makes it in its parent's content box, and its style has not changed while its count is kept, so that width
-        /// is its parent's, which every row in the same parent shares and which needs none of their styles. A row whose
-        /// width also depends on its siblings — a flex or grid item — or follows from a containing block that need not be
-        /// its parent — an absolutely positioned one, which <paramref name="couplings"/> then starts with — answers its
-        /// own content width.
+        /// The width a count follows from — a wrapping row's through its lines, a box's with an aspect ratio through its
+        /// height — for a retained count to be checked against (<see cref="SizeMeasurements.TryTakeWidthChecked"/>). A box
+        /// in a block or a column is as wide as its own style makes it in its parent's content box, and its style has not
+        /// changed while its count is kept, so that width is its parent's, which every box in the same parent shares and
+        /// which needs none of their styles. A box whose width also depends on its siblings — a flex or grid item — or
+        /// follows from a containing block that need not be its parent — an absolutely positioned one, which
+        /// <paramref name="couplings"/> then starts with — answers its own, which a ratio divides and which decides the
+        /// content width lines are broken in (<see cref="InsetOf"/>).
         /// </summary>
         private double WidthBasis(Element element, SizeMeasurements.WidthCoupling[] couplings)
             => element.ParentNode is Element parent && !ReferenceEquals(element, document?.DocumentElement)
                 && !(couplings.Length > 0 && ReferenceEquals(couplings[0].Point, element))
                 && FlexRow.ArrangementOf(parent, cascade) is FlexRow.Arrangement.Flow or FlexRow.Arrangement.Column
                     ? ContentWidth(parent)
-                    : ContentWidth(element);
+                    : WidthOf(element);
 
         /// <summary>
         /// Where above <paramref name="element"/> a change outside its own subtree can move its width
@@ -1699,7 +1700,14 @@ internal sealed class FlatLayout
             return couplings is null ? [] : [.. couplings];
         }
 
-        // Notes a wrapping row's count as following from width and couplings, and describes each container once per query.
+        // Notes a count this query took from element's width, with what it followed from and what can move it.
+        private void NoteWidthDependent(Element element)
+        {
+            var couplings = WidthCouplings(element);
+            NoteWidthDependent(element, WidthBasis(element, couplings), couplings);
+        }
+
+        // Notes a count as following from width and couplings, and describes each container once per query.
         private void NoteWidthDependent(Element element, double width, SizeMeasurements.WidthCoupling[] couplings)
         {
             Measurements.NoteWidthDependent(element, width, couplings);
@@ -1948,10 +1956,14 @@ internal sealed class FlatLayout
         /// The rows a column flex container's own pixel height covers — <c>height: calc(100vh - 5rem)</c> on a
         /// full-height layout — which its growing items then share. Only a column: its items' heights come from
         /// it, while a block sized from its content, an editor's, would feed back into the content sizing itself.
+        /// Any other box covers the rows its aspect ratio gives it, which <paramref name="widthDependent"/> says follow
+        /// from its width.
         /// </summary>
-        private int DefiniteRows(Element element)
+        private int DefiniteRows(Element element, out bool widthDependent)
         {
-            var ratioRows = RatioHeight(element) is { } ratio ? (int) Math.Min(int.MaxValue / 2, Math.Ceiling(ratio / RowHeight)) : 0;
+            var ratioRows = RatioHeight(element, out widthDependent) is { } ratio
+                ? (int) Math.Min(int.MaxValue / 2, Math.Ceiling(ratio / RowHeight))
+                : 0;
             if (!FlexRow.IsColumn(element, cascade) || cascade?.LayoutOf(element) is not { } style)
             {
                 return ratioRows;
@@ -1970,8 +1982,12 @@ internal sealed class FlatLayout
         /// (a non-replaced box has no natural ratio), or when the height is authored. The content still wins when
         /// it is taller, which the callers apply: the ratio only sets a minimum on the rows.
         /// </summary>
-        private double? RatioHeight(Element element)
+        private double? RatioHeight(Element element) => RatioHeight(element, out _);
+
+        // widthDependent also for a box without a width, which has no height from its ratio until it gets one.
+        private double? RatioHeight(Element element, out bool widthDependent)
         {
+            widthDependent = false;
             if (cascade?.LayoutOf(element) is not { } style
                 || CssCascade.ValueOf(style, "height") is not (null or "" or "auto")
                 || Ratio(CssCascade.ValueOf(style, "aspect-ratio")) is not { } ratio)
@@ -1979,6 +1995,7 @@ internal sealed class FlatLayout
                 return null;
             }
 
+            widthDependent = true;
             var width = WidthOf(element);
             return width > 0 ? width / ratio : null;
 
@@ -2075,17 +2092,18 @@ internal sealed class FlatLayout
                         Step();
                         var rows = frame.Next == 0 ? frame.Rows
                             : frame.Horizontal ? Math.Max(frame.Rows, result + 1) : frame.Rows + result;
+                        var widthDependent = false;
                         if (frame.Next == Children(frame.Element).Count)
                         {
-                            rows = Math.Max(rows, DefiniteRows(frame.Element));
+                            rows = Math.Max(rows, DefiniteRows(frame.Element, out widthDependent));
                         }
 
                         if (rows >= frame.Limit || frame.Next == Children(frame.Element).Count)
                         {
                             result = Math.Min(rows, frame.Limit);
-                            if (rows < frame.Limit)
+                            if (rows < frame.Limit && _rows.TryAdd(frame.Element, rows) && widthDependent)
                             {
-                                _rows.TryAdd(frame.Element, rows);
+                                NoteWidthDependent(frame.Element);
                             }
                             continue;
                         }
@@ -2145,9 +2163,9 @@ internal sealed class FlatLayout
                             continue;
                         }
 
-                        // A wrapping row whose count an invalidation outside its subtree dropped keeps it while the
-                        // width its lines follow from has not moved: its items and its own style have not. Tested
-                        // inline first, so a page with nothing kept, one without wrapping rows included, makes no call.
+                        // A count that took a width and that an invalidation outside its subtree dropped is taken back
+                        // while that width has not moved: what is inside the box and its own style have not. Tested
+                        // inline first, so a page with nothing kept, one without such a count included, makes no call.
                         if (Measurements.WidthChecked is { Count: > 0 }
                             && Measurements.TryTakeWidthChecked(element, out var checkedRows, out var checkedWidth, out var checkedCouplings)
                             && WidthBasis(element, checkedCouplings) == checkedWidth)
@@ -2188,11 +2206,10 @@ internal sealed class FlatLayout
                             }
                         }
 
-                        _rows.Add(element, Math.Max(rows + 1, DefiniteRows(element)));
-                        if (widthDependent)
+                        _rows.Add(element, Math.Max(rows + 1, DefiniteRows(element, out var ratioDependent)));
+                        if (widthDependent || ratioDependent)
                         {
-                            var couplings = WidthCouplings(element);
-                            NoteWidthDependent(element, WidthBasis(element, couplings), couplings);
+                            NoteWidthDependent(element);
                         }
                     }
                 }

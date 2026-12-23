@@ -112,9 +112,9 @@ skipped test is reported skipped, and an unrunnable one is reported unrunnable.
 None of them is satisfied by editing the thing it checks.
 
 - **`AgentInstructionFileTests`** — the byte budgets on every `AGENTS.md` and both halves of the routing map
-  (the root index and `.claude/rules`). When it fails, relocate the material to the file that governs it and
-  update both halves; the failure message prints every file's headroom precisely so there is an answer to
-  "where does this go instead". Do not trim to fit.
+  (the root index and the one-line `CLAUDE.md` beside each file). When it fails, relocate the material to the
+  file that governs it and update both halves; the failure message prints every file's headroom precisely so
+  there is an answer to "where does this go instead". Do not trim to fit.
 - **`SpecCitationTests`** — every `tc39.es` anchor the tree cites, against the register in
   `Jint.Tests/SpecAnchors.txt`. A fragment that no longer exists does not 404, it silently lands the reader
   at the top of the document, which is why this is checked at all. An ordinary run only compares against the

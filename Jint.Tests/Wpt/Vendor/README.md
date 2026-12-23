@@ -36,17 +36,18 @@ and `Response.formData()`, one algorithm reached three ways; and the `headers/` 
 about those three interfaces and nothing else, which is what let that half of the corpus be vendored years
 before there was anything for the other half to talk to).
 
-Fifteen standards are vendored: `url/`, `encoding/`, `compression/`, `urlpattern/`, `hr-time/`,
-`user-timing/`, `performance-timeline/`, `xhr/` and `web-locks/` as one suite each, `FileAPI/` as **five** (its
+Seventeen standards are vendored: `url/`, `encoding/`, `compression/`, `urlpattern/`, `hr-time/`,
+`user-timing/`, `performance-timeline/`, `xhr/`, `web-locks/` and `console/` as one suite each, `FileAPI/` as **five** (its
 root, `blob/`, `file/`, `reading-data-section/` and `url/`), `workers/` as **four**, `html/webappapis/` as
 **three** (timers, microtask-queuing, structured-clone), `dom/` as **two** (events, abort), `fetch/api/` as
 **seven** (abort, basic, body, headers, redirect, request, response), `WebCryptoAPI/` as **eight** and
-`streams/` as **seven** — their root files plus one suite per sub-directory, because `WptCorpus.TestFiles` lists a directory's own files and never descends. That is 398
-theory cases over 41,677 assertions, of which 2,926 do not pass and every one is named in the driver's
+`streams/` as **seven** — their root files plus one suite per sub-directory, because `WptCorpus.TestFiles` lists a directory's own files and never descends. That is 404
+theory cases over 41,700 assertions, of which 2,926 do not pass and every one is named in the driver's
 table; the whole driver runs in about two minutes.
 
 Those three figures are a census taken at the pin rather than a running tally, so they are restated whenever a
-change moves them; the counts before [#4282](https://github.com/sebastienros/jint/issues/4282) gave
+change moves them; the counts before the `console/` suite arrived were 398 / 41,677 / 2,926, before
+[#4282](https://github.com/sebastienros/jint/issues/4282) gave
 `XMLHttpRequest`'s text response its BOM sniff were 398 / 41,677 / 2,930, before the four files the `data:` arm of
 scheme fetch let run ([#4270](https://github.com/sebastienros/jint/issues/4270)) were 394 / 41,651 / 2,926, before the `web-locks/` suite arrived 382 / 41,581 / 2,932, before the
 three File and Performance suites
@@ -1566,8 +1567,8 @@ their exclusions without revisiting this table.
 | Fetch | `fetch/api/` ×7 | 64 | 916 | 108 |
 | XMLHttpRequest | `xhr/` | 44 | 289 | 8 |
 | Web Locks | `web-locks/` | 12 | 70 | 2 |
-| Console | `console/` | 6 | 23 | 1 |
-| **total** | **46** | **404** | **41,700** | **2,927** |
+| Console | `console/` | 6 | 23 | 0 |
+| **total** | **46** | **404** | **41,700** | **2,926** |
 
 ### .NET 11 inventory
 
@@ -1593,8 +1594,8 @@ excluded.
 | Fetch | `fetch/api/` ×7 | 64 | 916 | 108 |
 | XMLHttpRequest | `xhr/` | 44 | 289 | 8 |
 | Web Locks | `web-locks/` | 12 | 70 | 2 |
-| Console | `console/` | 6 | 23 | 1 |
-| **total** | **46** | **404** | **41,700** | **2,921** |
+| Console | `console/` | 6 | 23 | 0 |
+| **total** | **46** | **404** | **41,700** | **2,920** |
 
 ### Inventory history and platform differences
 
