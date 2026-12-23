@@ -59,9 +59,9 @@ internal static class DisposeResourcesHelper
             {
                 promise = promiseConstructor.ResolveForAwaitToPromise(step.PendingPromise!);
             }
-            catch (JavaScriptException e)
+            catch (Exception e) when (ThrowCompletion.Is(e))
             {
-                step = continueDispose(e.Error, true);
+                step = continueDispose(ThrowCompletion.ValueOf(e, promiseConstructor._realm), true);
                 continue;
             }
 

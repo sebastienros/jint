@@ -257,21 +257,22 @@ internal sealed class JintAwaitExpression : JintExpression
                 result = new Completion(CompletionType.Normal, JsValue.Undefined, null!);
             }
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
+            var error = ThrowCompletion.ValueOf(e, engine.Realm);
             var env = engine.ExecutionContext.LexicalEnvironment;
             if (!env.HasDisposeResources)
             {
                 engine.LeaveExecutionContext();
                 asyncInstance._state = AsyncFunctionState.Completed;
-                asyncInstance._capability.Reject(e.Error);
+                asyncInstance._capability.Reject(error);
                 return;
             }
             DisposeResourcesHelper.DisposeAndThen(
                 engine,
                 asyncInstance._savedContext.Realm,
                 env,
-                new Completion(CompletionType.Throw, e.Error, null!),
+                new Completion(CompletionType.Throw, error, null!),
                 final => SettleAsyncResumeCompletion(engine, asyncInstance, final));
             return;
         }

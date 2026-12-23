@@ -198,9 +198,9 @@ internal sealed partial class WrapForValidAsyncIteratorPrototype : Prototype
 
             PromiseOperations.PerformPromiseThen(_engine, resultPromise, onFulfilled, Undefined, promiseCapability);
         }
-        catch (JavaScriptException ex)
+        catch (Exception ex) when (ThrowCompletion.Is(ex))
         {
-            promiseCapability.Reject(ex.Error);
+            promiseCapability.Reject(ThrowCompletion.ValueOf(ex, _realm));
         }
 
         return promiseCapability.PromiseInstance;
@@ -251,9 +251,9 @@ internal sealed partial class WrapForValidAsyncIteratorPrototype : Prototype
                 PromiseOperations.PerformPromiseThen(_engine, resultPromise, onFulfilled, Undefined, promiseCapability);
             }
         }
-        catch (JavaScriptException ex)
+        catch (Exception ex) when (ThrowCompletion.Is(ex))
         {
-            promiseCapability.Reject(ex.Error);
+            promiseCapability.Reject(ThrowCompletion.ValueOf(ex, _realm));
         }
 
         return promiseCapability.PromiseInstance;

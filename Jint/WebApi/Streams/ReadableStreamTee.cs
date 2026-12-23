@@ -179,13 +179,13 @@ internal sealed class ReadableStreamTee
                     {
                         chunk2 = StructuredCloner.Clone(_tee._engine, _tee._realm, chunk, transferList: null);
                     }
-                    catch (JavaScriptException e)
+                    catch (Exception e) when (ThrowCompletion.Is(e))
                     {
                         // Step 3.2: a chunk the serializer refuses — a function, a Symbol, a detached buffer —
                         // errors BOTH branches with the DataCloneError and cancels the original with it. The
                         // first branch is errored too even though its own chunk was fine, and `reading` is
                         // deliberately left set: this read is the tee's last.
-                        var error = e.Error;
+                        var error = ThrowCompletion.ValueOf(e, _tee._realm);
                         ReadableStreamDefaultControllerOperations.Error(_tee._branch1.DefaultController, error);
                         ReadableStreamDefaultControllerOperations.Error(_tee._branch2.DefaultController, error);
                         _tee._cancelCapability.Resolve(ReadableStreamOperations.Cancel(_tee._stream, error));

@@ -46,7 +46,7 @@ internal sealed class IndexedDbAgent
     private void Run(Action action)
     {
         try { action(); }
-        catch (JavaScriptException)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
             // Request dispatch handles its owning transaction. Other listener failures must not
             // close unrelated connections or abandon queued database operations.

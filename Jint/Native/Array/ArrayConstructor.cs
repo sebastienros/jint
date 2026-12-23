@@ -176,19 +176,9 @@ public sealed partial class ArrayConstructor : Constructor
         {
             FromAsyncClosureImpl(c, asyncItems, mapfn, thisArg, promiseCapability);
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
-            promiseCapability.Reject(e.Error);
-        }
-        catch (TypeErrorException e)
-        {
-            var error = _realm.Intrinsics.TypeError.Construct(e.Message);
-            promiseCapability.Reject(error);
-        }
-        catch (RangeErrorException e)
-        {
-            var error = _realm.Intrinsics.RangeError.Construct(e.Message);
-            promiseCapability.Reject(error);
+            promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
         }
     }
 
@@ -317,9 +307,9 @@ public sealed partial class ArrayConstructor : Constructor
                     done = TypeConverter.ToBoolean(iterResultObj.Get(CommonProperties.Done));
                     value = done ? Undefined : iterResultObj.Get(CommonProperties.Value);
                 }
-                catch (JavaScriptException e)
+                catch (Exception e) when (ThrowCompletion.Is(e))
                 {
-                    promiseCapability.Reject(e.Error);
+                    promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
                     return;
                 }
 
@@ -331,9 +321,9 @@ public sealed partial class ArrayConstructor : Constructor
                         target.SetLength(capturedK);
                         promiseCapability.Resolve(target.Target);
                     }
-                    catch (JavaScriptException e)
+                    catch (Exception e) when (ThrowCompletion.Is(e))
                     {
-                        promiseCapability.Reject(e.Error);
+                        promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
                     }
                     return;
                 }
@@ -342,9 +332,9 @@ public sealed partial class ArrayConstructor : Constructor
             },
             reason => promiseCapability.Reject(reason));
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
-            promiseCapability.Reject(e.Error);
+            promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
         }
     }
 
@@ -378,10 +368,10 @@ public sealed partial class ArrayConstructor : Constructor
                 {
                     target.CreateDataPropertyOrThrow(k, value);
                 }
-                catch (JavaScriptException e)
+                catch (Exception e) when (ThrowCompletion.Is(e))
                 {
                     // Step 8.d.xii: IfAbruptCloseAsyncIterator(defineStatus, iteratorRecord).
-                    iterator.AsyncIteratorClose(CompletionType.Throw, e.Error, promiseCapability);
+                    iterator.AsyncIteratorClose(CompletionType.Throw, ThrowCompletion.ValueOf(e, _realm), promiseCapability);
                     return;
                 }
 
@@ -396,9 +386,9 @@ public sealed partial class ArrayConstructor : Constructor
             {
                 mappedValue = callable.Call(thisArg, value, k);
             }
-            catch (JavaScriptException e)
+            catch (Exception e) when (ThrowCompletion.Is(e))
             {
-                iterator.AsyncIteratorClose(CompletionType.Throw, e.Error, promiseCapability);
+                iterator.AsyncIteratorClose(CompletionType.Throw, ThrowCompletion.ValueOf(e, _realm), promiseCapability);
                 return;
             }
 
@@ -412,9 +402,9 @@ public sealed partial class ArrayConstructor : Constructor
                 {
                     target.CreateDataPropertyOrThrow(k, resolvedMapped);
                 }
-                catch (JavaScriptException e)
+                catch (Exception e) when (ThrowCompletion.Is(e))
                 {
-                    iterator.AsyncIteratorClose(CompletionType.Throw, e.Error, promiseCapability);
+                    iterator.AsyncIteratorClose(CompletionType.Throw, ThrowCompletion.ValueOf(e, _realm), promiseCapability);
                     return;
                 }
 
@@ -422,10 +412,10 @@ public sealed partial class ArrayConstructor : Constructor
             },
             reason => iterator.AsyncIteratorClose(CompletionType.Throw, reason, promiseCapability));
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
             // The Await's PromiseResolve reading a promise's constructor threw: an abrupt mappedValue, step 8.d.ix.4.
-            iterator.AsyncIteratorClose(CompletionType.Throw, e.Error, promiseCapability);
+            iterator.AsyncIteratorClose(CompletionType.Throw, ThrowCompletion.ValueOf(e, _realm), promiseCapability);
         }
     }
 
@@ -470,19 +460,9 @@ public sealed partial class ArrayConstructor : Constructor
             var target = ArrayOperations.For(a, forWrite: true);
             FromAsyncArrayLikeLoop(arrayLike, target, callable, thisArg, promiseCapability, 0, len);
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
-            promiseCapability.Reject(e.Error);
-        }
-        catch (TypeErrorException e)
-        {
-            var error = _realm.Intrinsics.TypeError.Construct(e.Message);
-            promiseCapability.Reject(error);
-        }
-        catch (RangeErrorException e)
-        {
-            var error = _realm.Intrinsics.RangeError.Construct(e.Message);
-            promiseCapability.Reject(error);
+            promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
         }
     }
 
@@ -503,9 +483,9 @@ public sealed partial class ArrayConstructor : Constructor
                 target.SetLength(len);
                 promiseCapability.Resolve(target.Target);
             }
-            catch (JavaScriptException e)
+            catch (Exception e) when (ThrowCompletion.Is(e))
             {
-                promiseCapability.Reject(e.Error);
+                promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
             }
             return;
         }
@@ -524,9 +504,9 @@ public sealed partial class ArrayConstructor : Constructor
                 resolvedValue => ProcessArrayLikeMappedValue(arrayLike, resolvedValue, target, callable, thisArg, promiseCapability, capturedK, len),
                 reason => promiseCapability.Reject(reason));
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
-            promiseCapability.Reject(e.Error);
+            promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
         }
     }
 
@@ -553,7 +533,15 @@ public sealed partial class ArrayConstructor : Constructor
                 var capturedK = k;
                 PromiseOperations.UponPromise(_engine, (JsPromise) mappedPromise, resolvedMapped =>
                 {
-                    target.CreateDataPropertyOrThrow(capturedK, resolvedMapped);
+                    try
+                    {
+                        target.CreateDataPropertyOrThrow(capturedK, resolvedMapped);
+                    }
+                    catch (Exception e) when (ThrowCompletion.Is(e))
+                    {
+                        promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
+                        return;
+                    }
 
                     // The next turn of the repeat loop, in this very job: the loop's job boundaries are its
                     // Awaits and nothing else, and the next turn's own Await keeps this from recursing.
@@ -567,9 +555,9 @@ public sealed partial class ArrayConstructor : Constructor
                 FromAsyncArrayLikeLoop(arrayLike, target, callable, thisArg, promiseCapability, k + 1, len);
             }
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
-            promiseCapability.Reject(e.Error);
+            promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
         }
     }
 

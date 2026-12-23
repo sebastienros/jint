@@ -284,9 +284,9 @@ internal static class CacheAddAll
             {
                 step();
             }
-            catch (JavaScriptException ex)
+            catch (Exception ex) when (ThrowCompletion.Is(ex))
             {
-                Fail(ex.Error);
+                Fail(ThrowCompletion.ValueOf(ex, _realm));
             }
             catch (CacheQuotaExceededException ex)
             {

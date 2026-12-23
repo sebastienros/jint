@@ -805,10 +805,10 @@ internal sealed class JintYieldExpression : JintExpression
                 done = IteratorComplete(resultObj);
                 value = IteratorValue(resultObj);
             }
-            catch (JavaScriptException e)
+            catch (Exception e) when (ThrowCompletion.Is(e))
             {
                 ReleaseAfterForwardedResumption(asyncGenerator, delegationResumeType, CompletionType.Throw);
-                asyncGenerator.ThrowAfterDelegation(e.Error, promiseCapability);
+                asyncGenerator.ThrowAfterDelegation(ThrowCompletion.ValueOf(e, engine.Realm), promiseCapability);
                 return JsValue.Undefined;
             }
             catch

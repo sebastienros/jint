@@ -204,9 +204,9 @@ internal sealed partial class LockManagerPrototype : Prototype
 
             manager.Manager.Request(request, ifAvailable, steal);
         }
-        catch (JavaScriptException ex)
+        catch (Exception ex) when (ThrowCompletion.Is(ex))
         {
-            capability.Reject(ex.Error);
+            capability.Reject(ThrowCompletion.ValueOf(ex, _realm));
         }
 
         return capability.PromiseInstance;

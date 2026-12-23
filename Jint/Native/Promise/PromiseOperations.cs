@@ -39,13 +39,13 @@ internal static class PromiseOperations
         {
             // Engine-internal handler (e.g. an await continuation): invoked directly, no JS
             // function object involved. These reactions never carry a capability, so mirror
-            // the JS-handler path below: a JavaScriptException that escapes has no reject
+            // the JS-handler path below: a throw completion that escapes has no reject
             // target and is dropped.
             try
             {
                 continuation.Invoke(engine, value, reaction.Type);
             }
-            catch (JavaScriptException)
+            catch (Exception e) when (ThrowCompletion.Is(e))
             {
             }
         }
@@ -57,11 +57,11 @@ internal static class PromiseOperations
                 // If promiseCapability is undefined, just return (spec step g)
                 promiseCapability?.Resolve(result);
             }
-            catch (JavaScriptException e)
+            catch (Exception e) when (ThrowCompletion.Is(e))
             {
                 // If promiseCapability is undefined, this is an assertion failure per spec
                 // but we need to handle it gracefully
-                promiseCapability?.Reject(e.Error);
+                promiseCapability?.Reject(ThrowCompletion.ValueOf(e, ((ObjectInstance) handler).CreationRealm));
             }
         }
         else
@@ -109,7 +109,7 @@ internal static class PromiseOperations
             {
                 var (resolve, reject) = promise.CreateResolvingFunctions();
 
-                JavaScriptException? thrown = null;
+                JsValue? error = null;
 
                 // b. Let thenCallResult be HostCallJobCallback(then, thenable, « resolve, reject »).
                 var token = hooks.Enter(engine, hostDefined);
@@ -117,9 +117,9 @@ internal static class PromiseOperations
                 {
                     thenMethod.Call(thenable, resolve as JsValue, reject);
                 }
-                catch (JavaScriptException e)
+                catch (Exception e) when (ThrowCompletion.Is(e))
                 {
-                    thrown = e;
+                    error = ThrowCompletion.ValueOf(e, ((ObjectInstance) thenMethod).CreationRealm);
                 }
                 finally
                 {
@@ -127,9 +127,9 @@ internal static class PromiseOperations
                 }
 
                 // c. If thenCallResult is an abrupt completion, reject — outside the job callback, as in the spec.
-                if (thrown is not null)
+                if (error is not null)
                 {
-                    reject.Call(JsValue.Undefined, [thrown.Error]);
+                    reject.Call(JsValue.Undefined, [error]);
                 }
             };
         }
@@ -142,9 +142,9 @@ internal static class PromiseOperations
             {
                 thenMethod.Call(thenable, resolve as JsValue, reject);
             }
-            catch (JavaScriptException e)
+            catch (Exception e) when (ThrowCompletion.Is(e))
             {
-                reject.Call(JsValue.Undefined, [e.Error]);
+                reject.Call(JsValue.Undefined, [ThrowCompletion.ValueOf(e, ((ObjectInstance) thenMethod).CreationRealm)]);
             }
         };
     }

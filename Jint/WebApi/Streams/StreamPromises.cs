@@ -215,9 +215,9 @@ internal static class StreamPromises
             var result = callback.Call(thisArgument, arguments);
             return ResolvedWith(engine, realm, result);
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
-            return RejectedWith(engine, realm, e.Error);
+            return RejectedWith(engine, realm, ThrowCompletion.ValueOf(e, realm));
         }
     }
 
@@ -266,9 +266,9 @@ internal static class StreamPromises
             {
                 _capability.Resolve(handler(value));
             }
-            catch (JavaScriptException e)
+            catch (Exception e) when (ThrowCompletion.Is(e))
             {
-                _capability.Reject(e.Error);
+                _capability.Reject(ThrowCompletion.ValueOf(e, PromiseOf(_capability).Realm));
             }
         }
     }

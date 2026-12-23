@@ -142,9 +142,9 @@ internal sealed class FetchOperation
             // URL, a FormData body and a GET with a body are all rejections rather than throws.
             request = (JsRequest) realm.Intrinsics.Request.Construct(arguments, realm.Intrinsics.Request);
         }
-        catch (JavaScriptException ex)
+        catch (Exception ex) when (ThrowCompletion.Is(ex))
         {
-            capability.Reject(ex.Error);
+            capability.Reject(ThrowCompletion.ValueOf(ex, realm));
             return capability.PromiseInstance;
         }
         catch (Exception ex) when (!ConstraintFailure.MustPropagate(ex))
