@@ -47,6 +47,22 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
     public static ArrayOperations ForIntrinsicLength(JsTypedArray instance)
         => new JsTypedArrayOperations(instance, useIntrinsicLength: true);
 
+    /// <summary>
+    /// The index at which <c>lastIndexOf</c> of an array and of a typed array starts to search backwards, or -1 when it is
+    /// before the first element. A <c>fromIndex</c> that is present and undefined is not the same as one that is not
+    /// present: it is 0.
+    /// </summary>
+    internal static long StartOfLastIndexOf(JsCallArguments arguments, ulong length)
+    {
+        if (arguments.Length < 2)
+        {
+            return (long) length - 1;
+        }
+
+        var index = TypeConverter.ToAbsoluteIndex(arguments[1], length);
+        return index < 0 ? -1 : (long) System.Math.Min(index, length - 1);
+    }
+
     public static ArrayOperations For(ObjectInstance instance, bool forWrite)
     {
         if (instance is JsArray { CanUseFastAccess: true } arrayInstance)

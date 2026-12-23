@@ -162,30 +162,9 @@ internal sealed partial class ArrayBufferPrototype : Prototype
         o.AssertNotDetached();
 
         var len = o.ArrayBufferByteLength;
-        var relativeStart = TypeConverter.ToIntegerOrInfinity(start);
-        var first = relativeStart switch
-        {
-            double.NegativeInfinity => 0,
-            < 0 => (int) System.Math.Max(len + relativeStart, 0),
-            _ => (int) System.Math.Min(relativeStart, len)
-        };
-
-        double relativeEnd;
-        if (end.IsUndefined())
-        {
-            relativeEnd = len;
-        }
-        else
-        {
-            relativeEnd = TypeConverter.ToIntegerOrInfinity(end);
-        }
-
-        var final = relativeEnd switch
-        {
-            double.NegativeInfinity => 0,
-            < 0 => (int) System.Math.Max(len + relativeEnd, 0),
-            _ => (int) System.Math.Min(relativeEnd, len)
-        };
+        TypeConverter.ToClampedRange(start, end, (uint) len, out var from, out var to);
+        var first = (int) from;
+        var final = (int) to;
 
         var newLen = System.Math.Max(final - first, 0);
         var ctor = SpeciesConstructor(o, _realm.Intrinsics.ArrayBuffer);
@@ -287,23 +266,9 @@ internal sealed partial class ArrayBufferPrototype : Prototype
         var len = o.ArrayBufferByteLength;
 
         // 6. Let bounds be ? ResolveBounds(len, start, end).
-        // 6.1 Let relativeStart be ? ToIntegerOrInfinity(start).
-        var relativeStart = TypeConverter.ToIntegerOrInfinity(start);
-        var first = relativeStart switch
-        {
-            double.NegativeInfinity => 0,
-            < 0 => (int) System.Math.Max(len + relativeStart, 0),
-            _ => (int) System.Math.Min(relativeStart, len)
-        };
-
-        // 6.5 If end is undefined, let relativeEnd be len; else let relativeEnd be ? ToIntegerOrInfinity(end).
-        var relativeEnd = end.IsUndefined() ? len : TypeConverter.ToIntegerOrInfinity(end);
-        var final = relativeEnd switch
-        {
-            double.NegativeInfinity => 0,
-            < 0 => (int) System.Math.Max(len + relativeEnd, 0),
-            _ => (int) System.Math.Min(relativeEnd, len)
-        };
+        TypeConverter.ToClampedRange(start, end, (uint) len, out var from, out var to);
+        var first = (int) from;
+        var final = (int) to;
 
         // After coercion, the buffer may have been detached and/or resized — re-check detachment
         // *before* the currentLen<final bounds check so detach yields TypeError, not RangeError.

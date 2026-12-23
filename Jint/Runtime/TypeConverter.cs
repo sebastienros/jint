@@ -375,6 +375,30 @@ public static class TypeConverter
     }
 
     /// <summary>
+    /// The result of clamping an integer or an infinity between 0 and <paramref name="length"/>.
+    /// </summary>
+    internal static ulong ClampIndex(double index, ulong length)
+    {
+        // Compared before the cast: a number outside the range of an integer type has no defined value in it. The cast goes
+        // through long because the direct one to ulong costs enough to show in indexOf of a short string.
+        return index <= 0 ? 0 : index >= (long) length ? length : (ulong) (long) index;
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-toclampedindex
+    /// </summary>
+    internal static ulong ToClampedIndex(JsValue value, ulong length) => ClampIndex(ToAbsoluteIndex(value, length), length);
+
+    /// <summary>
+    /// The start and the end of a range, as <c>slice</c> and <c>fill</c> read them: an undefined end is the length.
+    /// </summary>
+    internal static void ToClampedRange(JsValue start, JsValue end, ulong length, out ulong from, out ulong to)
+    {
+        from = ToClampedIndex(start, length);
+        to = end.IsUndefined() ? length : ToClampedIndex(end, length);
+    }
+
+    /// <summary>
     /// https://tc39.es/ecma262/#sec-tointeger
     /// </summary>
     public static double ToInteger(JsValue o)

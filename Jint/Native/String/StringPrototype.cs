@@ -1020,26 +1020,12 @@ internal sealed partial class StringPrototype : StringInstance
                cp == 0xFF1A;                                      // FULLWIDTH COLON (Word_Break=MidLetter)
     }
 
-    private static int ToIntegerSupportInfinity(JsValue numberVal)
-    {
-        return numberVal._type == InternalTypes.Integer
-            ? numberVal.AsInteger()
-            : ToIntegerSupportInfinityUnlikely(numberVal);
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static int ToIntegerSupportInfinityUnlikely(JsValue numberVal)
-    {
-        var doubleVal = TypeConverter.ToInteger(numberVal);
-        int intVal;
-        if (double.IsPositiveInfinity(doubleVal))
-            intVal = int.MaxValue;
-        else if (double.IsNegativeInfinity(doubleVal))
-            intVal = int.MinValue;
-        else
-            intVal = (int) doubleVal;
-        return intVal;
-    }
+    /// <summary>
+    /// "The result of clamping ? ToIntegerOrInfinity(position) between 0 and length": how every method but <c>slice</c>,
+    /// <c>substr</c> and <c>at</c> reads a position. A negative one does not count from the end.
+    /// </summary>
+    private static int ToClampedPosition(JsValue position, int length)
+        => (int) TypeConverter.ClampIndex(TypeConverter.ToIntegerOrInfinity(position), (uint) length);
 
     // The arguments stay plain JsValue — migrating them to [ToNumber] double would move the coercion
     // into the dispatcher, ahead of the ToJsString(this) of step 2, and step 5 needs `end ===
@@ -1054,25 +1040,11 @@ internal sealed partial class StringPrototype : StringInstance
     private static JsValue Substring(JsValue thisObject, JsValue startArg, JsValue endArg)
     {
         var s = TypeConverter.ToJsString(thisObject);
-        var start = TypeConverter.ToNumber(startArg);
-        var end = TypeConverter.ToNumber(endArg);
-
-        if (double.IsNaN(start) || start < 0)
-        {
-            start = 0;
-        }
-
-        if (double.IsNaN(end) || end < 0)
-        {
-            end = 0;
-        }
-
         var len = s.Length;
-        var intStart = ToIntegerSupportInfinity(start);
 
-        var intEnd = endArg.IsUndefined() ? len : ToIntegerSupportInfinity(end);
-        var finalStart = System.Math.Min(len, System.Math.Max(intStart, 0));
-        var finalEnd = System.Math.Min(len, System.Math.Max(intEnd, 0));
+        var finalStart = ToClampedPosition(startArg, len);
+        var finalEnd = endArg.IsUndefined() ? len : ToClampedPosition(endArg, len);
+
         // Swap the two if finalStart > finalEnd (substring, unlike slice, orders its endpoints)
         var from = System.Math.Min(finalStart, finalEnd);
         var to = System.Math.Max(finalStart, finalEnd);
@@ -1109,20 +1081,14 @@ internal sealed partial class StringPrototype : StringInstance
     private static JsValue Substr(JsValue thisObject, JsValue arg0, JsValue arg1)
     {
         var s = TypeConverter.ToJsString(thisObject);
-        var start = TypeConverter.ToInteger(arg0);
-        var length = arg1.IsUndefined()
-            ? double.PositiveInfinity
-            : TypeConverter.ToInteger(arg1);
-
-        start = start >= 0 ? start : System.Math.Max(s.Length + start, 0);
-        length = System.Math.Min(System.Math.Max(length, 0), s.Length - start);
-        if (length <= 0)
+        var startIndex = (int) TypeConverter.ToClampedIndex(arg0, (uint) s.Length);
+        var remaining = s.Length - startIndex;
+        var l = arg1.IsUndefined() ? remaining : ToClampedPosition(arg1, remaining);
+        if (l == 0)
         {
             return JsString.Empty;
         }
 
-        var startIndex = TypeConverter.ToInt32(start);
-        var l = TypeConverter.ToInt32(length);
         if (l == 1)
         {
             return TypeConverter.ToString(s[startIndex]);
@@ -1419,11 +1385,9 @@ internal sealed partial class StringPrototype : StringInstance
         var s = TypeConverter.ToJsString(thisObject);
         var len = s.Length;
 
-        var intStart = ToIntegerSupportInfinity(startArg);
-        var intEnd = endArg.IsUndefined() ? len : ToIntegerSupportInfinity(endArg);
-        var from = intStart < 0 ? System.Math.Max(len + intStart, 0) : System.Math.Min(intStart, len);
-        var to = intEnd < 0 ? System.Math.Max(len + intEnd, 0) : System.Math.Min(intEnd, len);
-        var span = System.Math.Max(to - from, 0);
+        TypeConverter.ToClampedRange(startArg, endArg, (uint) len, out var start, out var end);
+        var from = (int) start;
+        var span = System.Math.Max((int) end - from, 0);
 
         if (span == 0)
         {
@@ -1716,16 +1680,10 @@ internal sealed partial class StringPrototype : StringInstance
     {
         var jsString = TypeConverter.ToJsString(thisObject);
         var searchStr = TypeConverter.ToString(arguments.At(0));
-        double numPos = double.NaN;
-        if (arguments.Length > 1 && !arguments[1].IsUndefined())
-        {
-            numPos = TypeConverter.ToNumber(arguments[1]);
-        }
-
-        var pos = double.IsNaN(numPos) ? double.PositiveInfinity : TypeConverter.ToInteger(numPos);
+        var numPos = TypeConverter.ToNumber(arguments.At(1));
 
         var len = jsString.Length;
-        var start = (int) System.Math.Min(System.Math.Max(pos, 0), len);
+        var start = double.IsNaN(numPos) ? len : (int) TypeConverter.ClampIndex(TypeConverter.ToInteger(numPos), (uint) len);
         var searchLen = searchStr.Length;
 
         if (searchLen > len)
@@ -1763,23 +1721,7 @@ internal sealed partial class StringPrototype : StringInstance
     {
         var s = TypeConverter.ToJsString(thisObject);
         var searchStr = TypeConverter.ToString(searchArg);
-        double pos = 0;
-        if (!posArg.IsUndefined())
-        {
-            pos = TypeConverter.ToInteger(posArg);
-        }
-
-        if (pos > s.Length)
-        {
-            pos = s.Length;
-        }
-
-        if (pos < 0)
-        {
-            pos = 0;
-        }
-
-        return s.IndexOf(searchStr, (int) pos);
+        return s.IndexOf(searchStr, ToClampedPosition(posArg, s.Length));
     }
 
     // FastCall only: both the receiver's ToString and each argument's Append coerce, so any of them
@@ -2030,12 +1972,7 @@ internal sealed partial class StringPrototype : StringInstance
 
         var searchStr = TypeConverter.ToString(searchString);
 
-        var pos = TypeConverter.ToInt32(arg1);
-
-        var len = s.Length;
-        var start = System.Math.Min(System.Math.Max(pos, 0), len);
-
-        return s.StartsWith(searchStr, start);
+        return s.StartsWith(searchStr, ToClampedPosition(arg1, s.Length));
     }
 
     /// <summary>
@@ -2070,8 +2007,7 @@ internal sealed partial class StringPrototype : StringInstance
         // whole string". Reading the argument positionally is what makes that spelling the only one
         // available, and it is the spec's - an explicit `undefined` used to be coerced to 0 here, which
         // made `'abc'.endsWith('c', undefined)` false.
-        var pos = arg1.IsUndefined() ? len : TypeConverter.ToInt32(arg1);
-        var end = System.Math.Min(System.Math.Max(pos, 0), len);
+        var end = arg1.IsUndefined() ? len : ToClampedPosition(arg1, len);
 
         return s.EndsWith(searchStr, end);
     }
@@ -2095,23 +2031,7 @@ internal sealed partial class StringPrototype : StringInstance
         }
 
         var searchStr = TypeConverter.ToString(searchString);
-        double pos = 0;
-        if (!arg1.IsUndefined())
-        {
-            pos = TypeConverter.ToInteger(arg1);
-        }
-
-        if (searchStr.Length == 0)
-        {
-            return JsBoolean.True;
-        }
-
-        if (pos < 0)
-        {
-            pos = 0;
-        }
-
-        return s.IndexOf(searchStr, (int) pos) > -1;
+        return s.IndexOf(searchStr, ToClampedPosition(arg1, s.Length)) > -1;
     }
 
     [JsFunction(Length = 0, FastCall = true)]
