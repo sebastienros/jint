@@ -952,15 +952,19 @@ internal sealed class DomRealm
 
     /// <summary>Projects an element's <c>dataset</c> through HTML's name conversion algorithms.</summary>
     private ConditionalWeakTable<Element, DomStringMapAdapter>? _datasets;
+    private ConditionalWeakTable<Element, DomStringMapAdapter>.CreateValueCallback? _datasetFactory;
 
     internal JsValue WrapStringMap(Element element)
     {
-        var map = (_datasets ??= new()).GetValue(element, owner => new DomStringMapAdapter(this, owner));
-        if (_principal._wrappers is { } wrappers && wrappers.TryGetValue(map, out var cached))
+        var map = (_datasets ??= new()).GetValue(element, _datasetFactory ??= (owner => new DomStringMapAdapter(this, owner)));
+        if (map.Wrapper is { } cached)
         {
             return cached;
         }
-        return Cache(map, new DomNamedMapObject(this, DomInterfaces.DOMStringMap, map, DomAccessorDOMStringMap.Instance));
+
+        var wrapper = new DomNamedMapObject(this, DomInterfaces.DOMStringMap, map, DomAccessorDOMStringMap.Instance);
+        map.Wrapper = wrapper;
+        return Cache(map, wrapper);
     }
 
     private ObjectInstance Create(DomInterfaceDefinition definition, object value)

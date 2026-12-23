@@ -10388,6 +10388,21 @@ new Intl.Locale("hi").getNumberingSystems();    // 4.x / earlier 5.0: ["latn"]  
 - **A sticky RegExp** with the `u` or `v` flag and a `lastIndex` inside a surrogate pair starts at the pair. It did not match.
 - **`Intl.Collator`** keeps `-u-kn-false` and `-u-kf-false` in `resolvedOptions().locale`. It dropped them.
 
+### 4.300 On Windows, `Temporal` no longer accepts `Asia/Mumbai`, which is not a time zone name
+
+India's zone is `Asia/Kolkata` in the tz database, and `Asia/Calcutta` is its Link; there is no `Asia/Mumbai`.
+`DefaultTimeZoneProvider`'s table of Windows zones listed it all the same, so on Windows `Temporal` accepted a name that
+it refused on Linux and macOS, and that `Intl.DateTimeFormat` refused everywhere:
+
+```js
+new Temporal.ZonedDateTime(0n, "Asia/Mumbai").timeZoneId;
+// 4.x / earlier 5.0 on Windows: "Asia/Mumbai"      5.x: RangeError, on every system
+```
+
+**What could break:** a script or stored data that names the zone `Asia/Mumbai`, on Windows. Use `Asia/Kolkata`, which
+has the same offset at every instant. A host that must keep reading the old name derives from `DefaultTimeZoneProvider`
+and translates it in the members it overrides.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so

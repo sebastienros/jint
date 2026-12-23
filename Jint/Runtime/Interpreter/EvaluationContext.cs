@@ -167,10 +167,12 @@ internal sealed class EvaluationContext
 
     /// <summary>
     /// Whether Normal-completion values of statements are observable in the current frame.
-    /// True at script/module/eval top level (the value feeds Engine.Evaluate / eval results);
-    /// false inside function bodies, where the spec only surfaces Return/Throw completions -
-    /// letting expression statements skip materializing their value.
-    /// Maintained by <see cref="JintStatementList.Execute"/> with save/restore semantics.
+    /// True at eval/module top level, and at script top level under <c>Engine.Evaluate</c>, where the value is
+    /// the result; false at script top level under <c>Engine.Execute</c>, which discards it, and inside function
+    /// bodies, where the spec only surfaces Return/Throw completions - letting expression statements skip
+    /// materializing their value.
+    /// Set by <c>Engine.ScriptEvaluation</c> for a script and by <see cref="JintStatementList.Execute"/> for the
+    /// lists that do not inherit it, both with save/restore semantics.
     /// </summary>
     public bool CompletionValuesObservable = true;
 

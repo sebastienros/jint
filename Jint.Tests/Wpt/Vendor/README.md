@@ -1566,7 +1566,8 @@ their exclusions without revisiting this table.
 | Fetch | `fetch/api/` ×7 | 64 | 916 | 108 |
 | XMLHttpRequest | `xhr/` | 44 | 289 | 8 |
 | Web Locks | `web-locks/` | 12 | 70 | 2 |
-| **total** | **45** | **398** | **41,677** | **2,926** |
+| Console | `console/` | 6 | 23 | 1 |
+| **total** | **46** | **404** | **41,700** | **2,927** |
 
 ### .NET 11 inventory
 
@@ -1592,7 +1593,8 @@ excluded.
 | Fetch | `fetch/api/` ×7 | 64 | 916 | 108 |
 | XMLHttpRequest | `xhr/` | 44 | 289 | 8 |
 | Web Locks | `web-locks/` | 12 | 70 | 2 |
-| **total** | **45** | **398** | **41,677** | **2,920** |
+| Console | `console/` | 6 | 23 | 1 |
+| **total** | **46** | **404** | **41,700** | **2,921** |
 
 ### Inventory history and platform differences
 
@@ -1726,7 +1728,7 @@ SHA=$(grep -oE '\b[0-9a-f]{40}\b' README.md | head -1)
 # every extension the corpus vendors, so a bump that brings a new one in is walked rather than skipped
 TYPES='-name *.asis -o -name *.headers -o -name *.htm -o -name *.html -o -name *.js -o -name *.json -o -name *.txt -o -name *.xhtml -o -name *.xml'
 
-# one call per directory that holds a vendored file (85 at this pin)
+# one call per directory that holds a vendored file (92 at this pin)
 for d in $(find . -type f \( $TYPES \) -printf '%h\n' | sort -u | sed 's|^\./||'); do
   gh api "repos/web-platform-tests/wpt/contents/$d?ref=$SHA" \
      --jq '.[] | select(.type=="file") | "\(.sha) \(.path)"'
@@ -1740,8 +1742,8 @@ find . -type f \( $TYPES \) | sort | while read -r f; do
 done
 ```
 
-Silence is a clean corpus, and at this pin there are 955 files in 85 directories to be silent
-about — 402 of them the documents the browser lane navigates to, the rest the scripts, payloads and
+Silence is a clean corpus, and at this pin there are 1,056 files in 92 directories to be silent
+about — 489 of them the documents the browser lane navigates to, the rest the scripts, payloads and
 sidecars every lane reads.
 
 <!-- end generated -->

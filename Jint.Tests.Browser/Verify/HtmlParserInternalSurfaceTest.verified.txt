@@ -1,4 +1,4 @@
-﻿internal Jint.HtmlParser.ChildNodeCursor
+internal Jint.HtmlParser.ChildNodeCursor
     Of
     ReadItem
 internal Jint.HtmlParser.Css.Conditions.CssSupports
@@ -690,6 +690,7 @@ public Jint.HtmlParser.Document
     get_CustomElementRegistry
     get_ExistingTemplateContentsOwnerDocument
     get_MayHaveBaseElement
+    get_MayHaveLabelElement
     get_Mode
     get_MutationSignal
     get_MutationStamp
@@ -711,6 +712,7 @@ public Jint.HtmlParser.Element
     GetAttributeStructureIdentity
     GetHtmlState
     get_AttachedShadowRoot
+    get_AttributeSpan
     get_ExistingAttributeStructureIdentity
     get_ExistingCheckedState
     get_FormAssociationState

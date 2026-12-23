@@ -152,6 +152,7 @@ public sealed partial class Document : Node
     internal DocumentElementKinds CreatedElementKinds { get; private set; }
     internal bool MayHaveSelectedContent => (CreatedElementKinds & DocumentElementKinds.SelectedContent) != 0;
     internal bool MayHaveBaseElement => (CreatedElementKinds & DocumentElementKinds.Base) != 0;
+    internal bool MayHaveLabelElement => (CreatedElementKinds & DocumentElementKinds.Label) != 0;
     internal void RecordCreatedElementKinds(DocumentElementKinds kinds) => CreatedElementKinds |= kinds;
     /// <summary>Host notification raised before a node or attribute leaves this document for another one.</summary>
     /// <remarks>Lets a host keep per-node state lazily and capture it only at the adoption boundary.</remarks>
