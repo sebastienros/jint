@@ -90,10 +90,40 @@ public sealed class CurrencyData
     /// Gets the name <c>currencyDisplay: "name"</c> writes beside an amount. E.g., "US dollars".
     /// </summary>
     /// <remarks>
-    /// This is not the name <c>Intl.DisplayNames</c> shows — CLDR spells that one "US Dollar" and
+    /// <para>
+    /// This is the name for the plural category "other", and for every category without a name of its own below.
+    /// </para>
+    /// <para>
+    /// It is not the name <c>Intl.DisplayNames</c> shows — CLDR spells that one "US Dollar" and
     /// <see cref="ICldrProvider.GetCurrencyDisplayName"/> answers for it.
+    /// </para>
     /// </remarks>
     public required string DisplayName { get; init; }
+
+    /// <summary>
+    /// Gets the name beside an amount of the plural category "zero", or null for <see cref="DisplayName"/>.
+    /// </summary>
+    public string? DisplayNameZero { get; init; }
+
+    /// <summary>
+    /// Gets the name beside an amount of the plural category "one", or null for <see cref="DisplayName"/>. E.g., "US dollar".
+    /// </summary>
+    public string? DisplayNameOne { get; init; }
+
+    /// <summary>
+    /// Gets the name beside an amount of the plural category "two", or null for <see cref="DisplayName"/>.
+    /// </summary>
+    public string? DisplayNameTwo { get; init; }
+
+    /// <summary>
+    /// Gets the name beside an amount of the plural category "few", or null for <see cref="DisplayName"/>.
+    /// </summary>
+    public string? DisplayNameFew { get; init; }
+
+    /// <summary>
+    /// Gets the name beside an amount of the plural category "many", or null for <see cref="DisplayName"/>.
+    /// </summary>
+    public string? DisplayNameMany { get; init; }
 }
 
 /// <summary>

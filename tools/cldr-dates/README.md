@@ -36,7 +36,11 @@ It writes every locale's relative-time patterns into
 [`CompactPatterns.bin`](../../Jint/Native/Intl/Data/CompactPatterns.bin) and its header
 [`CompactPatternData.Data.cs`](../../Jint/Native/Intl/Data/CompactPatternData.Data.cs), which
 [`CompactPatternData`](../../Jint/Native/Intl/Data/CompactPatternData.cs) reads for `Intl.NumberFormat`
-([compact patterns](#compact-patterns)). It writes each locale's default and native numbering systems too,
+([compact patterns](#compact-patterns)). Every locale's currency symbols and names go into
+[`CurrencyNames.bin`](../../Jint/Native/Intl/Data/CurrencyNames.bin) and its header
+[`CurrencyNameData.Data.cs`](../../Jint/Native/Intl/Data/CurrencyNameData.Data.cs), which
+[`CurrencyNameData`](../../Jint/Native/Intl/Data/CurrencyNameData.cs) reads for `Intl.NumberFormat`
+([currency names](#currency-names)). It writes each locale's default and native numbering systems too,
 CLDR's `defaultNumberingSystem` and `otherNumberingSystems.native`, into
 [`DefaultNumberingSystemData.Data.cs`](../../Jint/Native/Intl/Data/DefaultNumberingSystemData.Data.cs), and
 [`DefaultNumberingSystemData`](../../Jint/Native/Intl/Data/DefaultNumberingSystemData.cs) reads them: the 84 locales whose
@@ -46,7 +50,7 @@ formatter with a `[[NumberingSystem]]`, and the 131 whose native system is not, 
 rules, cardinal and ordinal for every locale, and its plural ranges into
 [`PluralRulesData.Data.cs`](../../Jint/Native/Intl/Data/PluralRulesData.Data.cs): each distinct rule set a method over the
 plural operands, which [`PluralRulesData`](../../Jint/Native/Intl/Data/PluralRulesData.cs) selects by for
-`Intl.PluralRules`, `Intl.RelativeTimeFormat` and the units and abbreviations of `Intl.NumberFormat`. And it writes the
+`Intl.PluralRules`, `Intl.RelativeTimeFormat` and the units, abbreviations and currency names of `Intl.NumberFormat`. And it writes the
 symbols a number is written with, each locale's decimal, group, percent, plus, minus, monetary, time and exponent symbols in
 each numbering system, its minimum grouping digits and what its number patterns say, into
 [`NumberSymbolData.Data.cs`](../../Jint/Native/Intl/Data/NumberSymbolData.Data.cs), which
@@ -72,7 +76,7 @@ when the pinned release changes.
 | [`cldr-core-48.2.0.tgz`](https://www.npmjs.com/package/cldr-core/v/48.2.0) | `availableLocales.json` (the locale list, cross-checked), `defaultContent.json`, `supplemental/likelySubtags.json`, `supplemental/parentLocales.json` (cross-checked), `supplemental/dayPeriods.json`, `supplemental/plurals.json`, `ordinals.json` and `pluralRanges.json`, and `supplemental/aliases.json` | npm integrity `sha512-zfmLothncSwfv2jlevoSrgI2VGgH8SDGHXst6jUEotHA8nq9Igeg9jzdJDFtBso9pgJuG89DK16TzrmZDdo2Bg==` |
 | [`common/supplemental/supplementalData.xml`](https://github.com/unicode-org/cldr/blob/release-48-2/common/supplemental/supplementalData.xml) at `release-48-2` | `<parentLocales>`, the parent table, as the other CLDR tables under `Jint/Native/Intl/Data` are read from it | SHA-256 `cd2af39aef82fdbfba4d591c87548203350538ad2318486d104b3b38b8d62f1a` |
 | [`cldr-localenames-full-48.2.0.tgz`](https://www.npmjs.com/package/cldr-localenames-full/v/48.2.0) | `main/<locale>/territories.json`, the countries a time zone's generic location names, resolved as `cldr-dates-full` is | npm integrity `sha512-4o0paYDz0UXhfhChAVFkmVl2CP0YTSEqE6WrC0fNafaSC5u5DAXphxH3SZ1Ujczarikr8DToKZfiok6EqWLdNQ==` |
-| [`cldr-numbers-full-48.2.0.tgz`](https://www.npmjs.com/package/cldr-numbers-full/v/48.2.0) | `main/<locale>/numbers.json`'s `defaultNumberingSystem` and `otherNumberingSystems.native`, resolved through CLDR's inheritance; cldr-core's `supplemental/numberingSystems.json` checks each is a numeric system. Its `symbols-numberSystem-<nu>` check the [number symbols](#number-symbols) | npm integrity `sha512-0EQ+UkVDsyXOlxnWnL1RIENVZFqCnb04D1Yrku0obnOyttbuZz8tHmUd5c5AEvhGS/Gg2zI4fTaCm51LSGITog==` |
+| [`cldr-numbers-full-48.2.0.tgz`](https://www.npmjs.com/package/cldr-numbers-full/v/48.2.0) | `main/<locale>/numbers.json`'s `defaultNumberingSystem` and `otherNumberingSystems.native`, resolved through CLDR's inheritance; cldr-core's `supplemental/numberingSystems.json` checks each is a numeric system. Its `symbols-numberSystem-<nu>` check the [number symbols](#number-symbols), and its short and long formats are the [compact patterns](#compact-patterns). `currencies.json` has the [currency names](#currency-names) | npm integrity `sha512-0EQ+UkVDsyXOlxnWnL1RIENVZFqCnb04D1Yrku0obnOyttbuZz8tHmUd5c5AEvhGS/Gg2zI4fTaCm51LSGITog==` |
 | [`cldr-misc-full-48.2.0.tgz`](https://www.npmjs.com/package/cldr-misc-full/v/48.2.0) | `main/<locale>/listPatterns.json`, the [list patterns](#list-patterns), resolved as `cldr-dates-full` is | npm integrity `sha512-dSc2Tr53dQcUGwsTinamEeoP2YXOhQrIZ+SyeuUrv4MzJOSjT/Q0qkSmX11ZwfcTbYSkIqbrgALQLhAm1yf5fA==` |
 | [`cldr-units-full-48.2.0.tgz`](https://www.npmjs.com/package/cldr-units-full/v/48.2.0) | `main/<locale>/units.json`, the [unit patterns](#unit-patterns), resolved as `cldr-dates-full` is | npm integrity `sha512-BjDC7V46eeXzgalnIumrJ1XQDk8wJaOxNLME4hmkBT9Q0hnzxn3XgtavigPUwnljk7FxlNQW9Wx+hbFrARPrQg==` |
 | `cldr-cal-{buddhist,coptic,ethiopic,hebrew,indian,islamic,japanese,persian,roc}-full-48.2.0.tgz` | `main/<locale>/ca-<calendar>.json` for the other calendars, resolved as `cldr-dates-full` is | each package's npm integrity, in `pin.json` |
@@ -251,6 +255,32 @@ the same abbreviations and exponents for the locales it has, with these exceptio
 - The long form of `ast`, `ps` and `wo`, which have some long patterns but not all. The root aliases the others to the short
   ones, as cldr-json resolves them, but ICU writes the number out.
 
+## Currency names
+
+[`CurrencyNames.cs`](Jint.CldrDates.Generator/CurrencyNames.cs) reads each locale's `currencies.json` into
+`CurrencyNames.bin`: for each currency code its symbol, its narrow symbol, its name for each plural category, and the pattern
+and separators that an amount of this one currency has in the locale (`en-DE` writes `¤0` for the euro alone, `pt-CV` has `$`
+as the escudo's decimal separator). The patterns that put a name beside a number come first, from `numbers.json`
+(`{0} {1}`, and Romanian's `{0} de {1}`). These are 313 slots, and the resource is 545,232 bytes. 154 of its 307 codes are of
+currencies no longer in use, which cost about 140 KB: `Intl.NumberFormat` takes any code, and CLDR names these too.
+
+The generator leaves out what the runtime reads back without it: a symbol that is the code, a narrow symbol that is the
+symbol, and a category whose name or pattern is that of `other`. Every locale has the root's `currencySpacing`, a no-break
+space between a letter and a digit, so the formatter has it in its code, and the run fails if a locale's differs.
+
+Every currency in every locale, and the 20 option sets that move a sign, a space or a name, write what Node 26 writes in the
+locales it has, with these exceptions:
+
+- The currency of a locale's region: ICU gives its pattern and separators to every other currency in the locale, so `en-DE`
+  has `US$1,234.50`. CLDR says it of the euro alone, and the formatter writes `1.234,50 US$`. The same holds for the other
+  English locales of the euro area and for `pt-CV`.
+- The separators of such a pattern: CLDR's `en-DE` has none for the euro, so the formatter writes the locale's, `€1.234,50`.
+  ICU writes `€1,234.50`, with those of `en-150`.
+- The name of a currency with a pattern of its own: ICU writes its symbol too, `₺2 Türk lirası`.
+- Burmese, whose pattern is `{1} {0}`: ICU writes the number first.
+- `sr-Cyrl-ME`, which Node writes in Latin script.
+- Fraction digits: ECMA-402 has ISO 4217's, and ICU CLDR's, which are none for the rupiah.
+
 ## Number symbols
 
 [`NumberSymbols.cs`](Jint.CldrDates.Generator/NumberSymbols.cs) resolves the symbols ICU's `DecimalFormatSymbols`
@@ -296,10 +326,9 @@ and Node 26 groups alike in its 637 locales in 14 numbering systems.
 
 The same entry has the percent pattern itself, as that of a negative number with one digit: `-0%`, `-0 %` with a no-break
 space, Turkish's `-%0`, Anii's `% -0`. The run fails on one with anything but a number, a sign, a percent sign and spaces.
-211 entries stand for the sizes and the percent patterns of all 766 × 78 pairs.
-
-The symbols of the default currency of a locale's region are not here: ICU writes a currency amount in `en-150` and its
-regions with `.` and `,` and one in `pt-CV` with `$`, from currency data rather than number symbols.
+It has the currency and the accounting pattern too, with `0` for the digits and the negative subpattern where there is one:
+`¤0`, `¤0;(¤0)`, Dutch's `¤ 0;¤ -0`. 473 entries over 62 distinct sets stand
+for the sizes and the patterns of all 766 × 78 pairs.
 
 ## Aliases
 
@@ -334,10 +363,10 @@ dotnet run --project tools/cldr-dates/Jint.CldrDates.Generator -c Release
 ```
 
 It prints each resource's size, in total and for the largest blocks, and leaves a resource whose content is the
-committed one as it is. `--check` regenerates in memory and compares the content of the seven resources
+committed one as it is. `--check` regenerates in memory and compares the content of the eight resources
 (`DateTimePatterns.bin`, `DateTimeCalendarPatterns.bin`, `TimeZoneNames.bin`, `RelativeTimePatterns.bin`,
-`ListPatterns.bin`, `UnitPatterns.bin` and `CompactPatterns.bin`) with their committed headers instead of writing anything,
-and the files that are code alone,
+`ListPatterns.bin`, `UnitPatterns.bin`, `CompactPatterns.bin` and `CurrencyNames.bin`) with their committed headers instead of
+writing anything, and the files that are code alone,
 `MetaZoneData.Data.cs`, `DefaultNumberingSystemData.Data.cs`, `PluralRulesData.Data.cs`, `NumberSymbolData.Data.cs`,
 `AvailableLocaleData.Data.cs` and `LocaleAliasData.Data.cs`, as text.
 
@@ -345,8 +374,9 @@ The deflated bytes depend on the runtime's zlib, so a different .NET can write a
 inputs. The header therefore records two hashes: the file's, and the **payload's** — the inflated index followed by
 every inflated block, which does not depend on the encoder. `--check` compares the payload, and
 `IntlDateTimePatternDataTests`, `IntlDateTimeCalendarPatternDataTests`, `IntlTimeZoneNameDataTests`,
-`IntlRelativeTimePatternDataTests`, `IntlListPatternDataTests`, `IntlUnitPatternDataTests` and
-`IntlCompactPatternDataTests` recompute it from the embedded resources, so a `.bin` and a header from different runs fail the test.
+`IntlRelativeTimePatternDataTests`, `IntlListPatternDataTests`, `IntlUnitPatternDataTests`,
+`IntlCompactPatternDataTests` and `IntlCurrencyNameDataTests` recompute it from the embedded resources, so a `.bin` and a
+header from different runs fail the test.
 
 ## The resource
 
@@ -406,13 +436,14 @@ what lets deflate find what the calendars share, which are all the generic calen
 months: 175 KB deflated for the ten, where one block per calendar and language costs 860 KB. A process inflates a block
 the first time a calendar is asked for in its language, and reads only that calendar's records out of it.
 
-`TimeZoneNames.bin`, `RelativeTimePatterns.bin`, `ListPatterns.bin`, `UnitPatterns.bin` and `CompactPatterns.bin` follow
-`DateTimePatterns.bin`'s language blocks, locales and parents the same way, in one format of slots per locale that
+`TimeZoneNames.bin`, `RelativeTimePatterns.bin`, `ListPatterns.bin`, `UnitPatterns.bin`, `CompactPatterns.bin` and
+`CurrencyNames.bin` follow `DateTimePatterns.bin`'s language blocks, locales and parents the same way, in one format of slots
+per locale that
 [`SlotFile.cs`](Jint.CldrDates.Generator/SlotFile.cs) writes and
 [`LocaleSlotData`](../../Jint/Native/Intl/Data/LocaleSlotData.cs) reads, each with its own signature:
 
 ```text
-file:   "JTZN" | "JRTP" | "JLPT" | "JUPT" | "JCPT"  version=1  varint indexLength  varint indexDeflatedLength  index (raw deflate)  blocks
+file:   "JTZN" | "JRTP" | "JLPT" | "JUPT" | "JCPT" | "JCUR"  version=1  varint indexLength  varint indexDeflatedLength  index (raw deflate)  blocks
 index:  string cldrVersion
         varint slotCount, slotCount x string slotName
         varint blockCount, blockCount x { string language, varint offset, varint deflatedLength, varint length,
@@ -429,7 +460,9 @@ record: varint n, n x { varint gap, string value }        the slots that differ 
 (`standard/start` to `unit-narrow/2`). `UnitPatterns.bin`'s are, for each style, `<style>/<unit>/<category>` for the six
 plural categories and `<style>/<unit>/per` for each unit, then `<style>/per`. `CompactPatterns.bin`'s are
 `<form>/<power of ten>/<category>` (`short/03/other`, `currency/06/one`), with `/laoo` after them for Lao's own digits, and
-only those that some locale has. An empty value is one the locale does not have, which is how a removal is
+only those that some locale has. `CurrencyNames.bin`'s are `unitPattern/<category>` for the six plural categories, then each
+currency's code; a currency's value is its texts separated by line feeds, in the order
+[`CurrencyNames.cs`](Jint.CldrDates.Generator/CurrencyNames.cs) lists them. An empty value is one the locale does not have, which is how a removal is
 written. Each loader checks the names against the layout it reads.
 
 ## The format matcher's reference model

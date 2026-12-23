@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 
 namespace Jint.Native.Intl.Data;
@@ -34,6 +35,13 @@ internal readonly record struct ResolvedNumberingSystem(string Name, string? Dig
 
     /// <summary>True when <see cref="TransliterateDigitsOnly(string)"/> can change anything; false for Latin.</summary>
     public bool RewritesDigits => Digits is not null;
+
+    /// <summary>
+    /// Whether the digits are Unicode's decimal digits, CLDR's <c>[:digit:]</c>, as every system's are but <c>hanidec</c>'s, which
+    /// are letters.
+    /// </summary>
+    public bool HasDecimalDigits
+        => string.IsNullOrEmpty(Digits) || CharUnicodeInfo.GetUnicodeCategory(Digits!, 0) is not (UnicodeCategory.OtherLetter or UnicodeCategory.LetterNumber);
 
     /// <summary>
     /// Rewrites the ASCII digits of an already-formatted string and nothing else, leaving every separator

@@ -1725,13 +1725,13 @@ sealed class MyCurrencies : DefaultCldrProvider
 }
 ```
 
-That switch is now `DefaultCldrProvider`'s data, so an engine that configures no provider — or one whose
-provider derives from `DefaultCldrProvider` — formats exactly as it did in 4.16.
+An engine that configures no provider, or one that derives from `DefaultCldrProvider`, has CLDR's symbols and names for
+every locale ([4.306](#4-306-a-currency-amount-is-written-with-the-locale-s-pattern-symbol-and-name)).
 
 **What could break:** a host implementing `ICldrProvider` from scratch rather than deriving from
 `DefaultCldrProvider`. Its `GetCurrencyData` and `GetWeekInfo` were dead code and are now read, so whatever
 they return is what script sees. Returning `null` from `GetCurrencyData` formats the currency *code*
-(`"USD12.50"`), which is what `currencyDisplay: "code"` has always produced; returning `null` from
+(`"USD 12.50"`), which is what `currencyDisplay: "code"` has always produced; returning `null` from
 `GetWeekInfo` keeps the embedded week data. `currencyDisplay: "code"` never consults the provider, because
 the specification fixes that display to the currency code.
 ### 4.23 A value registered on a `ShadowRealm` belongs to that realm ([#3325](https://github.com/sebastienros/jint/issues/3325))
@@ -10076,8 +10076,8 @@ new Intl.DurationFormat("de", { style: "digital" })
 The values on the left are modern .NET's; .NET Framework's differed from them in other locales. The same symbols reach
 `Number.prototype.toLocaleString`, `BigInt.prototype.toLocaleString`, `Intl.RelativeTimeFormat`'s number and
 `Intl.DurationFormat`'s decimal separator, group separator and minus sign. A currency amount takes CLDR's monetary
-separators where a locale has its own (`fr-CH` writes francs with `.`, `de-AT` groups euros with `.`). The currency
-patterns and the text of `NaN` and `Infinity` are still .NET's.
+separators where a locale has its own (`fr-CH` writes francs with `.`, `de-AT` groups euros with `.`). The text of `NaN`
+and `Infinity` is still .NET's.
 
 `formatToParts` reports a sign's bidi controls the way ICU does, as `literal` parts around it: `ar-EG`'s `-1` was a
 `minusSign` of U+061C ARABIC LETTER MARK and `-`, and is now a `literal` U+061C followed by a `minusSign` of `-`. The
@@ -10578,6 +10578,37 @@ new Intl.NumberFormat("sv", { notation: "scientific" })
 
 **What could break:** recorded, compared or parsed numbers in these notations in any locale but `en` and `en-US`, and code
 that takes the number out of `formatToParts` by its position.
+
+### 4.306 A currency amount is written with the locale's pattern, symbol and name
+
+`Intl.NumberFormat` took a currency amount's pattern from .NET, and its symbol and name from an English table of about
+thirty currencies. The name and the code stood where .NET puts a symbol. All of it is now CLDR 48's for the locale:
+
+| Locale and options | Value | 4.x / earlier 5.0 | 5.x |
+| --- | --- | --- | --- |
+| `en`, `USD`, `currencyDisplay: "name"` | 1234.5 | `US dollars1,234.50` | `1,234.50 US dollars` |
+| `en`, `USD`, `currencyDisplay: "code"` | 1234.5 | `USD1,234.50` | `USD 1,234.50` |
+| `ru`, `USD`, `currencyDisplay: "name"` | 5 | `5,00 US dollars` | `5,00 доллара США` |
+| `ja`, `JPY`, `currencyDisplay: "name"` | 5 | `Japanese yen5` | `5円` |
+| `en`, `SEK` | 5 | `kr5.00` | `SEK 5.00` |
+| `en-CA`, `USD` | 5 | `$5.00` | `US$5.00` |
+| `en-GB`, `JPY` | 5 | `¥5` | `JP¥5` |
+| `sv`, `NOK` | 5 | `5,00 kr` | `5,00 Nkr` |
+| `nl`, `EUR` | -5 | `-€ 5,00` | `€ -5,00` |
+| `de-CH`, `CHF` | -5 | `-CHF 5.00` | `CHF-5.00` |
+
+- The space between a code, or a symbol that ends in a letter, and a digit is U+00A0 NO-BREAK SPACE. The one beside a name
+  is U+0020, and `formatToParts` has either as a `literal`.
+- A name agrees with the number as it is written: `1 US dollar`, but `1.00 US dollars`. It has the minus sign and never
+  the parentheses of `currencySign: "accounting"`, as in ICU.
+- American English changes too where CLDR has the code for a symbol: `SEK 5.00` was `kr5.00`, and `CNY` is `CN¥5.00`. The
+  dollar, the euro, the pound, the yen and the other symbols CLDR has in English are what they were.
+- `CurrencyData` has `DisplayNameZero`, `DisplayNameOne`, `DisplayNameTwo`, `DisplayNameFew` and `DisplayNameMany` for a
+  provider's plural names. One that is null is `DisplayName`, so a provider that sets that alone still works.
+- CLDR's names are embedded as `CurrencyNames.bin`, which adds 545 KB to the assembly.
+
+**What could break:** recorded, compared or parsed currency amounts, above all with a name or a code or outside American
+English, and code that takes the currency out of `formatToParts` by its position.
 
 ## 5. New in v5
 

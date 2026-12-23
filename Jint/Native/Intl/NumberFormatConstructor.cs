@@ -276,30 +276,11 @@ internal sealed partial class NumberFormatConstructor : Constructor
         {
             culture = IntlUtilities.GetCultureInfo(resolvedLocale) ?? CultureInfo.InvariantCulture;
         }
-        var numberFormatInfo = (NumberFormatInfo) culture.NumberFormat.Clone();
 
-        // Apply digit options - .NET NumberFormatInfo only supports 0-99, so clamp
-        var clampedMaxFractionDigits = System.Math.Min(maximumFractionDigits, 99);
-        numberFormatInfo.NumberDecimalDigits = clampedMaxFractionDigits;
-        numberFormatInfo.CurrencyDecimalDigits = clampedMaxFractionDigits;
-        numberFormatInfo.PercentDecimalDigits = clampedMaxFractionDigits;
-
-        // Apply currency symbol based on currencyDisplay option. "code" is the currency code by
-        // specification, so it is the one display the provider is not asked about.
-        if (currency != null)
-        {
-            var currencyData = currencyDisplay is "code"
-                ? null
-                : _engine.Options.Intl.CldrProvider.GetCurrencyData(resolvedLocale, currency);
-
-            numberFormatInfo.CurrencySymbol = currencyDisplay switch
-            {
-                "code" => currency, // e.g., "USD"
-                "narrowSymbol" => currencyData?.NarrowSymbol ?? currencyData?.Symbol ?? currency, // e.g., "$"
-                "name" => currencyData?.DisplayName ?? currency, // e.g., "US dollars"
-                _ => currencyData?.Symbol ?? currency // "symbol": "$", or "US$" depending on locale
-            };
-        }
+        // "code" is the currency code by specification, so it is the one display the provider is not asked about.
+        var currencyData = currency is null || currencyDisplay is "code"
+            ? null
+            : _engine.Options.Intl.CldrProvider.GetCurrencyData(resolvedLocale, currency);
 
         // Resolve numbering system per https://tc39.es/ecma402/#sec-resolvelocale (9.2.7) step 13 for the
         // relevant extension key "nu":
@@ -365,6 +346,7 @@ internal sealed partial class NumberFormatConstructor : Constructor
             Data.NumberSymbolData.Of(resolvedLocale, resolvedNumberingSystem),
             style,
             currency,
+            currencyData,
             currencyDisplay,
             currencySign,
             unit,
@@ -384,8 +366,7 @@ internal sealed partial class NumberFormatConstructor : Constructor
             roundingPriority,
             roundingIncrement,
             trailingZeroDisplay,
-            numberFormatInfo,
-            culture);
+            culture.NumberFormat);
     }
 
     private bool IsSupportedNumberingSystem(string numberingSystem)

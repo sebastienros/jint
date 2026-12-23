@@ -78,7 +78,8 @@ internal sealed class Inputs
     internal Dictionary<string, byte[]> LocaleNameFiles { get; }
 
     /// <summary>
-    /// <c>package/main/&lt;locale&gt;/numbers.json</c> from cldr-numbers-full, for each locale's default numbering system.
+    /// <c>package/main/&lt;locale&gt;/numbers.json</c> and <c>currencies.json</c> from cldr-numbers-full, for each locale's default
+    /// numbering system and currencies.
     /// </summary>
     internal Dictionary<string, byte[]> NumbersFiles { get; }
 
@@ -148,7 +149,9 @@ internal sealed class Inputs
         var numbers = pin.Package("cldr-numbers-full");
         var numbersTarball = await FetchAsync(http, numbers.Tarball, Path.Combine(cacheDirectory, numbers.FileName), bytes => Integrity(bytes) == numbers.Integrity, "npm integrity " + numbers.Integrity).ConfigureAwait(false);
         var numbersFiles = ReadTarball(numbersTarball, static name =>
-            name.StartsWith("package/main/", StringComparison.Ordinal) && name.EndsWith("/numbers.json", StringComparison.Ordinal));
+            name.StartsWith("package/main/", StringComparison.Ordinal)
+            && (name.EndsWith("/numbers.json", StringComparison.Ordinal)
+                || name.EndsWith("/currencies.json", StringComparison.Ordinal)));
 
         var misc = pin.Package("cldr-misc-full");
         var miscTarball = await FetchAsync(http, misc.Tarball, Path.Combine(cacheDirectory, misc.FileName), bytes => Integrity(bytes) == misc.Integrity, "npm integrity " + misc.Integrity).ConfigureAwait(false);
