@@ -40,6 +40,7 @@ internal sealed partial class ParserDriver
     {
         internal PendingFrameDocument? PendingFrame;
         internal object? LocationNavigation;
+        internal object? FrameNavigation;
         internal string? Signature;
         internal object? StyleRequest;
         internal Document? StyleRequestDocument;
@@ -704,7 +705,8 @@ internal sealed partial class ParserDriver
         var sandboxedOrigin = DomDocumentState.Of(owner).HasSandboxedOrigin || HasSandboxedOrigin(frame);
         var scriptsBlockedBySandbox = DomDocumentState.Of(owner).ScriptsBlockedBySandbox
             || Attribute(frame, "sandbox") is not null;
-        var srcdoc = navigationUrl is null ? Attribute(frame, "srcdoc") : null;
+        // location.reload() of a srcdoc document names about:srcdoc, whose markup is the attribute's.
+        var srcdoc = navigationUrl is null || DomDocumentOrigin.MatchesAboutSrcdoc(navigationUrl) ? Attribute(frame, "srcdoc") : null;
         var src = Attribute(frame, "src");
         var url = navigationUrl ?? (srcdoc is not null ? "about:srcdoc"
             : string.IsNullOrEmpty(src) ? "about:blank" : PageUrl.Resolve(src, creatorBaseUrl));
@@ -733,6 +735,13 @@ internal sealed partial class ParserDriver
         // fails. Create its actual navigable, with the creator's origin and sandbox policy, below.
         // https://html.spec.whatwg.org/multipage/iframe-embed-object.html#process-the-iframe-attributes
         url ??= "about:blank";
+        // mailto: is for other software, and javascript: is not run in a frame: both leave the frame's document in place.
+        // https://html.spec.whatwg.org/multipage/browsing-the-web.html#attempt-to-create-a-non-fetch-scheme-document
+        if (!PageUrl.IsFetchScheme(url))
+        {
+            Report(PageErrorKind.ReportedError, "'" + url + "' is not a URL a frame can load.", url);
+            return;
+        }
         var ceiling = _runtime.Options.MaxFrameDocuments;
         if (ceiling <= 0 || _frameDocuments >= ceiling)
         {
@@ -741,27 +750,46 @@ internal sealed partial class ParserDriver
             return;
         }
         _frameDocuments++;
-        string markup;
-        string contentType;
+        var navigation = source.FrameNavigation = new object();
+        var markup = srcdoc ?? "";
+        var contentType = DomContentType.Html;
+        // HTML shows a document of an opaque origin for a network error and for content without a DOM, and the
+        // element hears load as for any other document: a page cannot tell a failure from another origin's document.
+        // https://html.spec.whatwg.org/multipage/document-lifecycle.html#read-ua-inline
+        var unreadable = false;
         DateTimeOffset? lastModified = null;
         string? defaultStyle = null;
-        if (srcdoc is not null || DomDocumentOrigin.MatchesAboutBlank(url))
+        if (srcdoc is null && !DomDocumentOrigin.MatchesAboutBlank(url))
         {
-            markup = srcdoc ?? "";
-            contentType = DomContentType.Html;
-        }
-        else
-        {
-            if (FetchBytes(url, frame, "frame document", PageRequestKind.Frame,
-                    mayPump: !_runtime.Engine.IsEvaluationInProgress) is not { } body) return;
-            lastModified = body.LastModified;
-            defaultStyle = body.DefaultStyle;
-            (markup, contentType) = DocumentFetch.Decode(body.Bytes, body.ContentType, body.Url);
-            url = body.Url;
+            var requested = url;
+            void Failed(string message)
+            {
+                unreadable = true;
+                Report(PageErrorKind.ReportedError, message, requested);
+            }
+            var fetched = FetchBytes(requested, frame, "frame document", PageRequestKind.Frame,
+                mayPump: !_runtime.Engine.IsEvaluationInProgress, Failed);
+            // Nothing failed and nothing came: the page is being left. Or the wait ran a task that navigated the
+            // frame again, and the newer navigation has its document already.
+            if (fetched is null && !unreadable || !ReferenceEquals(source.FrameNavigation, navigation)) return;
+            if (fetched is { } body)
+            {
+                url = body.Url;
+                try
+                {
+                    (markup, contentType) = DocumentFetch.Decode(body.Bytes, body.ContentType, body.Url);
+                    lastModified = body.LastModified;
+                    defaultStyle = body.DefaultStyle;
+                }
+                catch (NavigationFailedException failure)
+                {
+                    Failed(failure.Message);
+                }
+            }
         }
         var document = new Document(DomContentType.IsXml(contentType) ? DocumentKind.Xml : DocumentKind.Html,
             contentType, new CustomElementRegistryIdentity(isScoped: false));
-        DomDocumentMetadata.Initialize(document, sandboxedOrigin ? DomDocumentOrigin.Opaque()
+        DomDocumentMetadata.Initialize(document, sandboxedOrigin || unreadable ? DomDocumentOrigin.Opaque()
             : DomDocumentOrigin.InheritsCreator(url) ? creatorOrigin : DomDocumentOrigin.FromUrl(url), lastModified);
         ApplyDefaultStyle(document, defaultStyle);
         var metadata = DomDocumentState.Of(document);

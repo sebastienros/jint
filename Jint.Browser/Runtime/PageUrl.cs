@@ -46,6 +46,10 @@ internal static class PageUrl
         => string.Equals(url.Scheme, "http", StringComparison.Ordinal)
         || string.Equals(url.Scheme, "https", StringComparison.Ordinal);
 
+    /// <summary>https://fetch.spec.whatwg.org/#fetch-scheme, for an absolute URL.</summary>
+    internal static bool IsFetchScheme(string url)
+        => UrlParser.Parse(url) is { Scheme: "http" or "https" or "about" or "blob" or "data" or "file" };
+
     /// <summary>
     /// The serialized origin of a URL, or <see cref="OpaqueOrigin"/> for a document that has none.
     /// </summary>

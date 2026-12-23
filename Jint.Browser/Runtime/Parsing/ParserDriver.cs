@@ -1079,11 +1079,9 @@ internal sealed partial class ParserDriver : IDisposable
     /// that holds it; walking the tree the other way round would tell a page the outer frame loaded first.
     /// </para>
     /// <para>
-    /// <b>Only a frame that has a document fires.</b> One whose fetch failed already heard <c>error</c> from
-    /// <see cref="FailSubresource"/>, one over <see cref="BrowserOptions.MaxFrameDocuments"/> hears nothing
-    /// because nothing was attempted, and one with no <c>src</c> and no <c>srcdoc</c> has no document at all
-    /// — where a browser would give it <c>about:blank</c> and fire. That last one is the divergence this
-    /// leaves: a frame is given a document by what it points at, and an empty frame points at nothing.
+    /// <b>Only a frame that has a document fires.</b> One whose fetch failed has the unreadable document
+    /// <see cref="LoadFrame"/> gives it, and one with no <c>src</c> has <c>about:blank</c>; one over
+    /// <see cref="BrowserOptions.MaxFrameDocuments"/> has none and hears nothing, because nothing was attempted.
     /// </para>
     /// <para>
     /// <see cref="FireAt"/> dispatches completion through Jint's event system. A <c>&lt;frame&gt;</c> is not

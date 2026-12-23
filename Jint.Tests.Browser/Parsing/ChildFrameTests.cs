@@ -516,6 +516,20 @@ public class ChildFrameTests
         loopback.Page.Errors.Should().ContainSingle(error => error.Message.Contains("mailto:", StringComparison.Ordinal));
     }
 
+    [Test]
+    public async Task ReloadingASrcdocFrameLoadsItsMarkupAgain()
+    {
+        await using var browser = new global::Jint.Browser.Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<iframe id=f srcdoc='<title>inline</title>'></iframe>");
+
+        await page.EvaluateAsync("loads = 0; f.onload = () => loads++; first = f.contentDocument; f.contentWindow.location.reload()");
+        (await page.WaitForAsync("loads === 1", TestBudgets.WedgeCeiling)).Should().BeTrue();
+
+        (await page.EvaluateAsync<bool>("f.contentDocument !== first && f.contentDocument.title === 'inline'")).Should().BeTrue();
+        page.Errors.Should().BeEmpty();
+    }
+
     /// <summary>The page navigates the frame again while the first answer is awaited: the first is not shown when it comes.</summary>
     [TestCase(false)]
     [TestCase(true)]
