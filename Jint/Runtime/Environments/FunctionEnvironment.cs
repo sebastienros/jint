@@ -516,12 +516,9 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
             // to look up through the environment chain: funcEnv -> varEnv -> outer.
             // But since varEnv's outer is funcEnv, not the other way around, this doesn't work by default.
             // The spec's handling of this is complex; we prioritize the SyntaxError detection.
-            argument = jintExpression.GetValue(context);
-
-            if (idLeft != null && right.IsFunctionDefinition())
-            {
-                ((Function) argument).SetFunctionName(idLeft.Name);
-            }
+            argument = idLeft != null && right.IsAnonymousFunctionDefinition()
+                ? jintExpression.EvaluateNamed(context, idLeft.Name)
+                : jintExpression.GetValue(context);
         }
 
         SetFunctionParameter(context, left, [argument], 0, initiallyEmpty);

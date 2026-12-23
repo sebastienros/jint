@@ -1,7 +1,6 @@
 using System.Runtime.CompilerServices;
 using Jint.Native;
 using Jint.Native.Array;
-using Jint.Native.Function;
 using Jint.Native.Iterator;
 using Jint.Native.Object;
 using Environment = Jint.Runtime.Environments.Environment;
@@ -505,13 +504,11 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
                         ? StepIndexed(array, arrayOperations, i, ref done)
                         : StepValue(iterator, ref done);
 
-                    // Only an initializer the engine actually ran can be the subject of
-                    // NamedEvaluation below; a supplied value is bound exactly as it came in.
-                    var initializerEvaluated = value.IsUndefined();
-                    if (initializerEvaluated)
+                    // Only an initializer the engine actually ran is a NamedEvaluation; a supplied value is bound
+                    // exactly as it came in.
+                    if (value.IsUndefined())
                     {
-                        var jintExpression = Build(assignmentPattern.Right);
-                        value = jintExpression.GetValue(context);
+                        value = EvaluateInitializer(context, assignmentPattern, property: null, Build(assignmentPattern.Right));
                     }
 
                     if (memberReference is not null)
@@ -520,15 +517,6 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
                     }
                     else if (assignmentPattern.Left is Identifier leftIdentifier)
                     {
-                        // IteratorDestructuringAssignmentEvaluation / IteratorBindingInitialization
-                        // name the initializer's own closure, so both halves of the spec's condition
-                        // have to hold: the initializer was evaluated, and it is an anonymous
-                        // function definition.
-                        if (initializerEvaluated && assignmentPattern.Right.IsAnonymousFunctionDefinition())
-                        {
-                            ((Function) value).SetFunctionName(leftIdentifier.Name);
-                        }
-
                         AssignToIdentifier(engine, leftIdentifier.Name, value, environment, checkReference);
                     }
                     else if (assignmentPattern.Left is DestructuringPattern bp)
@@ -611,13 +599,11 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
 
                     var value = source.Get(sourceKey);
 
-                    // Only an initializer the engine actually ran can be the subject of
-                    // NamedEvaluation below; a supplied value is bound exactly as it came in.
-                    var initializerEvaluated = value.IsUndefined();
-                    if (initializerEvaluated)
+                    // Only an initializer the engine actually ran is a NamedEvaluation; a supplied value is bound
+                    // exactly as it came in.
+                    if (value.IsUndefined())
                     {
-                        var jintExpression = Build(assignmentPattern.Right);
-                        value = jintExpression.GetValue(context);
+                        value = EvaluateInitializer(context, assignmentPattern, p, Build(assignmentPattern.Right));
                     }
 
                     if (memberReference is not null)
@@ -631,15 +617,6 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
                     else
                     {
                         var target = assignmentPattern.Left as Identifier ?? identifier;
-
-                        // KeyedDestructuringAssignmentEvaluation / KeyedBindingInitialization name
-                        // the initializer's own closure, so both halves of the spec's condition have
-                        // to hold: the initializer was evaluated, and it is an anonymous function
-                        // definition.
-                        if (initializerEvaluated && assignmentPattern.Right.IsAnonymousFunctionDefinition())
-                        {
-                            ((Function) value).SetFunctionName(target!.Name);
-                        }
 
                         if (bindingRef is not null)
                         {
@@ -755,6 +732,26 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
         }
         reference.AssertValid(context.Engine.Realm);
         return reference;
+    }
+
+    /// <summary>
+    /// Evaluates the initializer of an array element, or of <paramref name="property"/>, whose value is undefined: as a
+    /// NamedEvaluation for an anonymous function definition whose target is an identifier reference
+    /// (https://tc39.es/ecma262/#sec-runtime-semantics-keyeddestructuringassignmentevaluation, and its iterator and
+    /// binding twins).
+    /// </summary>
+    private static JsValue EvaluateInitializer(EvaluationContext context, AssignmentPattern pattern, AssignmentProperty? property, JintExpression initializer)
+    {
+        // A parenthesized target is no identifier reference, and shows only in the pattern starting before it. So does
+        // the renamed property of a binding pattern (`{ a: b = 1 }`), which starts where the property does.
+        if (pattern.Left is Identifier target
+            && pattern.Right.IsAnonymousFunctionDefinition()
+            && (pattern.Range.Start == target.Range.Start || pattern.Range.Start == property?.Range.Start))
+        {
+            return initializer.EvaluateNamed(context, target.Name);
+        }
+
+        return initializer.GetValue(context);
     }
 
     private static void AssignToIdentifier(

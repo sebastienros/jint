@@ -436,14 +436,15 @@ internal sealed class TemplateLiteralSuspendData : SuspendData
 }
 
 /// <summary>
-/// Stores the resolved tag callable, this binding, and partially-evaluated
+/// Stores the resolved tag callable (null for a tag that is not callable, a TypeError once the
+/// interpolations are evaluated), this binding, and partially-evaluated
 /// arguments array for a tagged template expression. <c>Args[0]</c> is the
 /// template object; <c>Args[1..]</c> are the already-evaluated interpolation
 /// values up to (but not including) <see cref="NextExpressionIndex"/>.
 /// </summary>
 internal sealed class TaggedTemplateSuspendData : SuspendData
 {
-    public ICallable Tagger { get; set; } = null!;
+    public ICallable? Tagger { get; set; }
 
     public JsValue ThisObject { get; set; } = JsValue.Undefined;
 
