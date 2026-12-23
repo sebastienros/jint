@@ -1093,6 +1093,7 @@ ecma402 sec-runtime-semantics-stringintlmv
 ecma402 sec-segment-iterator-objects
 ecma402 sec-segments-objects
 ecma402 sec-setnumberformatdigitoptions
+ecma402 sec-setnumberformatunitoptions
 ecma402 sec-textdirectionoflocale
 ecma402 sec-the-intl-collator-constructor
 ecma402 sec-tointlmathematicalvalue

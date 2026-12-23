@@ -170,6 +170,20 @@ public class IntlCurrencyFormatTests
         Format(locale, currency, options, value).Should().Be(string.Concat(parts.Split('|').Select(static p => p.Substring(p.IndexOf(':') + 1))));
     }
 
+    /// <summary>
+    /// https://tc39.es/ecma402/#sec-setnumberformatunitoptions reads and checks the currency for every style and keeps it for the
+    /// currency style alone: the others have neither its name nor its separators.
+    /// </summary>
+    [TestCase("", "12\u00a0345,5")]
+    [TestCase("style: 'percent'", "1\u00a0234\u00a0550\u00a0%")]
+    [TestCase("style: 'unit', unit: 'meter', unitDisplay: 'long'", "12\u00a0345,5 Meter")]
+    [TestCase("style: 'currency', currencyDisplay: 'symbol'", "\u20ac\u00a012.345,50")]
+    public void AnotherStyleDoesNotUseTheCurrency(string options, string expected)
+    {
+        new Engine().Evaluate($"new Intl.NumberFormat('de-AT', {{ currency: 'EUR', currencyDisplay: 'name', {options} }}).format(12345.5)")
+            .AsString().Should().Be(expected);
+    }
+
     private static string Format(string locale, string currency, string options, string value)
         => new Engine().Evaluate($"{Constructor(locale, currency, options)}.format({value})").AsString();
 

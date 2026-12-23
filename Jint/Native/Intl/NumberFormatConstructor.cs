@@ -104,18 +104,21 @@ internal sealed partial class NumberFormatConstructor : Constructor
         // SetNumberFormatUnitOptions - read style, currency, currencyDisplay, currencySign, unit, unitDisplay
         var style = GetStringOption(optionsObj, "style", StyleValues, "decimal");
 
-        // Read currency option (always read, validate if style is currency)
+        // Read currency option: read and validated for every style, but [[Currency]] is set for the currency style alone
+        var isCurrency = string.Equals(style, "currency", StringComparison.Ordinal);
         var currencyValue = optionsObj.Get("currency");
         string? currency = null;
         if (!currencyValue.IsUndefined())
         {
-            currency = TypeConverter.ToString(currencyValue).ToUpperInvariant();
-            if (!IsWellFormedCurrencyCode(currency))
+            var code = TypeConverter.ToString(currencyValue).ToUpperInvariant();
+            if (!IsWellFormedCurrencyCode(code))
             {
-                Throw.RangeError(_realm, $"Invalid currency code: {currency}");
+                Throw.RangeError(_realm, $"Invalid currency code: {code}");
             }
+
+            currency = isCurrency ? code : null;
         }
-        else if (string.Equals(style, "currency", StringComparison.Ordinal))
+        else if (isCurrency)
         {
             Throw.TypeError(_realm, "Currency code is required with currency style");
         }
@@ -148,7 +151,6 @@ internal sealed partial class NumberFormatConstructor : Constructor
         // Read notation option
         var notation = GetStringOption(optionsObj, "notation", NotationValues, "standard");
 
-        var isCurrency = string.Equals(style, "currency", StringComparison.Ordinal);
         var isPercent = string.Equals(style, "percent", StringComparison.Ordinal);
         var isCompact = string.Equals(notation, "compact", StringComparison.Ordinal);
 
