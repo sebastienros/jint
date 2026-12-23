@@ -120,7 +120,7 @@ internal sealed partial class PromisePrototype : Prototype
             var promise = _realm.Intrinsics.Promise.Resolve((JsValue) ctor, [result]);
 
             // 8. Let valueThunk be equivalent to a function that returns value.
-            var valueThunk = new ClrFunction(_engine, "", (_, _) => value);
+            var valueThunk = new ClrFunction(_engine, "", (_, _) => value, 0, PropertyFlag.Configurable);
 
             // 9. Return ? Invoke(promise, "then", « valueThunk »).
             return _engine.Invoke(promise, "then", [valueThunk]);
@@ -139,7 +139,7 @@ internal sealed partial class PromisePrototype : Prototype
             var promise = _realm.Intrinsics.Promise.Resolve((JsValue) ctor, [result]);
 
             // 8. Let thrower be equivalent to a function that throws reason.
-            var thrower = new ClrFunction(_engine, "", (_, _) => throw new JavaScriptException(reason));
+            var thrower = new ClrFunction(_engine, "", (_, _) => throw new JavaScriptException(reason), 0, PropertyFlag.Configurable);
 
             // 9. Return ? Invoke(promise, "then", « thrower »).
             return _engine.Invoke(promise, "then", [thrower]);
