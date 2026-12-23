@@ -1433,7 +1433,8 @@ internal static class TemporalHelpers
     }
 
     /// <summary>
-    /// <see cref="CalendarDateToISO"/> for a year-month and a month-day, whose limits are not those of a date.
+    /// <see cref="CalendarDateToISO"/> for a year-month and a month-day, whose limits are not those of a date: the first
+    /// year-month within its limits starts before the first date there is.
     /// </summary>
     internal static IsoDate? CalendarDateToUnlimitedISO(Engine? engine, string calendar, int year, int month, int day, string overflow, string? monthCode)
     {
@@ -1625,22 +1626,19 @@ internal static class TemporalHelpers
         return isoDate.Month;
     }
 
+    private static readonly string[] IsoMonthCodes = ["M01", "M02", "M03", "M04", "M05", "M06", "M07", "M08", "M09", "M10", "M11", "M12"];
+
     /// <summary>
     /// Returns the calendar-specific monthCode for a date (e.g., "M01", "M05L").
     /// </summary>
     internal static string CalendarMonthCode(string calendar, in IsoDate isoDate, Engine? engine = null)
     {
-        if (IsGregorianBasedCalendar(calendar))
-        {
-            return $"M{isoDate.Month:D2}";
-        }
-
-        if (NonIsoCalendars.IsNonIsoCalendar(calendar, engine))
+        if (!IsGregorianBasedCalendar(calendar) && NonIsoCalendars.IsNonIsoCalendar(calendar, engine))
         {
             return NonIsoCalendars.IsoToCalendarDate(calendar, in isoDate, engine).MonthCode;
         }
 
-        return $"M{isoDate.Month:D2}";
+        return IsoMonthCodes[isoDate.Month - 1];
     }
 
     /// <summary>
@@ -3505,18 +3503,18 @@ internal static class TemporalHelpers
     }
 
     /// <summary>
-    /// ParseMonthCode ( monthCode )
     /// Parses a month code string and returns the month number.
     /// Month codes are in the format "M" followed by 2 digits (e.g., "M01", "M12")
     /// or with "L" suffix for leap months (e.g., "M05L")
-    /// Validates well-formedness: must be uppercase 'M' + exactly 2 digits + optional 'L'
+    /// Validates well-formedness: must be uppercase 'M' + exactly 2 digits + optional 'L', and "M00" only with the 'L'
+    /// https://tc39.es/proposal-temporal/#sec-temporal-parsemonthcode
     /// </summary>
     public static int ParseMonthCode(Realm realm, string monthCode)
     {
         // Well-formedness validation (must happen before any other validation per spec)
         // Format must be: 'M' (uppercase) + 2 digits + optional 'L' (uppercase)
         // Valid: "M01", "M12", "M01L", "M13L"
-        // Invalid: "m01" (lowercase), "M1" (single digit), "M001" (3 digits), "L99M" (wrong order)
+        // Invalid: "m01" (lowercase), "M1" (single digit), "M001" (3 digits), "L99M" (wrong order), "M00" (no such month)
 
         if (string.IsNullOrEmpty(monthCode))
         {
@@ -3555,8 +3553,14 @@ internal static class TemporalHelpers
         // Parse the month number
         // Note: We do NOT validate the range here (e.g., whether 99 is too large)
         // Range validation is calendar-specific "suitability" and happens AFTER year type validation
-        // Well-formedness only checks FORMAT (M + 2 digits + optional L), not VALUE
-        return (monthCode[1] - '0') * 10 + (monthCode[2] - '0');
+        // Well-formedness only checks FORMAT (M + 2 digits + optional L), not VALUE, but for a month 0 that is not a leap month
+        var month = (monthCode[1] - '0') * 10 + (monthCode[2] - '0');
+        if (month == 0 && monthCode.Length == 3)
+        {
+            Throw.RangeError(realm, $"Invalid monthCode: {monthCode}");
+        }
+
+        return month;
     }
 
     /// <summary>
@@ -3797,7 +3801,6 @@ internal static class TemporalHelpers
         }
 
         // For strings and objects, we need to parse them
-        var plainDateTimeConstructor = realm.Intrinsics.TemporalPlainDateTime;
         var zonedDateTimeConstructor = realm.Intrinsics.TemporalZonedDateTime;
 
         // Handle string conversion

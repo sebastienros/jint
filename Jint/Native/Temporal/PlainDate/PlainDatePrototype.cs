@@ -553,11 +553,7 @@ internal sealed partial class PlainDatePrototype : Prototype
     private JsPlainYearMonth ToPlainYearMonth(JsValue thisObject)
     {
         var plainDate = ValidatePlainDate(thisObject);
-        // Use the first day of the calendar month for the reference day; for non-ISO calendars
-        // the ISO month does not align with the calendar month.
-        var isoDate = TemporalHelpers.IsoDateForCalendarFirstOfMonth(plainDate.Calendar, plainDate.IsoDate, _engine);
-        return new JsPlainYearMonth(_engine, _realm.Intrinsics.TemporalPlainYearMonth.PrototypeObject,
-            isoDate, plainDate.Calendar);
+        return _realm.Intrinsics.TemporalPlainYearMonth.FromDate(plainDate.IsoDate, plainDate.Calendar);
     }
 
     /// <summary>

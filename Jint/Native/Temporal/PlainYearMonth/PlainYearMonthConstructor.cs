@@ -180,8 +180,16 @@ internal sealed partial class PlainYearMonthConstructor : Constructor
             Throw.RangeError(_realm, "Year-month is outside the representable range");
         }
 
-        // The reference day is the first of the month in the calendar, which can be in the ISO month before
-        var isoDate = TemporalHelpers.IsoDateForCalendarFirstOfMonth(calendar, date.Value, _engine);
+        return FromDate(date.Value, calendar);
+    }
+
+    /// <summary>
+    /// The year-month a date is in. Its reference day is the first of the month in the calendar, which can be in the ISO month
+    /// before, and that one outside the limits. https://tc39.es/proposal-temporal/#sec-temporal-calendaryearmonthfromfields
+    /// </summary>
+    internal JsPlainYearMonth FromDate(in IsoDate date, string calendar)
+    {
+        var isoDate = TemporalHelpers.IsoDateForCalendarFirstOfMonth(calendar, in date, _engine);
         if (!TemporalHelpers.ISOYearMonthWithinLimits(isoDate.Year, isoDate.Month))
         {
             Throw.RangeError(_realm, "Year-month is outside the representable range");

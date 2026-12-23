@@ -94,6 +94,17 @@ public class TemporalCalendarFieldsTests
         engine.Evaluate("results.join()").AsString().Should().Be("true,RangeError,RangeError,RangeError,RangeError,true,RangeError,RangeError,RangeError,RangeError");
     }
 
+    /// <summary>The first day of a year-month can be outside the limits of a date, its ISO month cannot be outside those of a month.</summary>
+    [TestCase("Temporal.PlainYearMonth.from({ calendar: 'buddhist', year: -271278, month: 4 })", "-271821-04-01[u-ca=buddhist]")]
+    [TestCase("Temporal.PlainYearMonth.from({ calendar: 'indian', year: 275682, month: 7 })", "+275760-09-23[u-ca=indian]")]
+    [TestCase("Temporal.PlainDate.from('-271821-04-19').withCalendar('buddhist').toPlainYearMonth()", "-271821-04-01[u-ca=buddhist]")]
+    [TestCase("Temporal.PlainDate.from('-271821-04-19').withCalendar('indian').toPlainYearMonth()", "RangeError")]
+    [TestCase("Temporal.PlainYearMonth.from('-271821-04-19[u-ca=indian]')", "RangeError")]
+    public void AYearMonthCanStartOutsideTheLimitsOfADate(string expression, string expected)
+    {
+        Outcome(expression).Should().Be(expected);
+    }
+
     [Test]
     public void AYearFarOutsideTheLimitsIsRefused(
         [ValueSource(nameof(Calendars))] string calendar,
@@ -156,6 +167,30 @@ public class TemporalCalendarFieldsTests
 
         engine.Evaluate($"outcome(() => Temporal.Duration.from({{ days: 1 }}).total({{ unit: 'days', relativeTo: {{ calendar: 'gregory', ...{fields} }} }}))")
             .AsString().Should().Be("TypeError");
+    }
+
+    /// <summary>Two fields that name different years or months are refused wherever they are read.</summary>
+    [TestCase("gregory", "{ era: 'ce', eraYear: 2024, year: 2023 }")]
+    [TestCase("coptic", "{ month: 3, monthCode: 'M05' }")]
+    public void FieldsThatDoNotFitTogetherAreRefused(string calendar, string fields)
+    {
+        var engine = EngineWithPrelude();
+        engine.Execute($$"""
+            const date = Temporal.PlainDate.from('2024-05-05').withCalendar('{{calendar}}');
+            const start = inEveryType(date);
+            const all = { ...rest, calendar: '{{calendar}}', year: date.year, monthCode: date.monthCode, day: 1, ...{{fields}} };
+            """);
+
+        foreach (var type in new[] { "PlainDate", "PlainDateTime", "PlainYearMonth", "ZonedDateTime" })
+        {
+            engine.Evaluate($"outcome(() => Temporal.{type}.from(all))").AsString().Should().Be("RangeError", type);
+            engine.Evaluate($"outcome(() => Temporal.{type}.compare(all, start.{type}))").AsString().Should().Be("RangeError", type);
+            engine.Evaluate($"outcome(() => start.{type}.equals(all))").AsString().Should().Be("RangeError", type);
+            engine.Evaluate($"outcome(() => start.{type}.until(all))").AsString().Should().Be("RangeError", type);
+            engine.Evaluate($"outcome(() => start.{type}.with({fields}))").AsString().Should().Be("RangeError", type);
+        }
+
+        engine.Evaluate("outcome(() => Temporal.Duration.from({ days: 1 }).total({ unit: 'days', relativeTo: all }))").AsString().Should().Be("RangeError");
     }
 
     [TestCase("{ era: 'ce' }")]
@@ -261,6 +296,17 @@ public class TemporalCalendarFieldsTests
             engine.Evaluate($"outcome(() => (inEveryType(Temporal.PlainDate.from('2024-05-05').withCalendar('{calendar}')).{type}.with({{ year: {year}, monthCode: '{monthCode}' }}), 'constrained'))")
                 .AsString().Should().Be(expected, type);
         }
+    }
+
+    /// <summary>A month code that no calendar can have is refused when it is read, and so before a missing field is.</summary>
+    [TestCase("'M00'", "RangeError", "RangeError")]
+    [TestCase("'M00L'", "TypeError", "RangeError")]
+    [TestCase("'M99'", "TypeError", "RangeError")]
+    [TestCase("5", "TypeError", "TypeError")]
+    public void AMonthCodeIsCheckedWhenItIsRead(string monthCode, string withoutAYear, string withAYear)
+    {
+        Outcome($"Temporal.PlainDate.from({{ monthCode: {monthCode}, day: 1 }})").Should().Be(withoutAYear);
+        Outcome($"Temporal.PlainDateTime.from('2024-05-05').with({{ monthCode: {monthCode} }})").Should().Be(withAYear);
     }
 
     /// <summary>The digits of a month code are ASCII digits.</summary>

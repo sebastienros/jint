@@ -10732,17 +10732,25 @@ not agree:
 | `Temporal.PlainMonthDay.from(date)`, of a date in `hebrew` | in `iso8601` | in `hebrew` |
 | `zonedDateTime.with({ minute: NaN })` | minute 0 | `RangeError` |
 | `zonedDateTime.with({ hour: -1 })`, and of a `PlainTime` | `RangeError` | hour 0, or a `RangeError` under `overflow: "reject"` |
+| `date.with({ era: "ce", eraYear: 2024, year: 2023 })`, of a date in `gregory` | the year 2024 | `RangeError` |
+| `date.with({ month: 3, monthCode: "M05" })`, of a date in `coptic` | the month 5 | `RangeError` |
+| `plainDateTime.with({ monthCode: 5 })` | `RangeError` | `TypeError` |
+| `date.toPlainYearMonth()`, of `-271821-04-19` in `indian` | a year-month that `from` refuses | `RangeError` |
 
-- The limits are those of the ISO date in every calendar, one of a host's `ICalendarProvider` included. A year far outside them
-  used to give a date whose `year` was wrong or never returned.
+- The limits are those of an ISO date, and for a `PlainYearMonth` those of an ISO month, in every calendar, one of a host's
+  `ICalendarProvider` included. A year far outside them used to give a date whose `year` was wrong or never returned, and the
+  first year-month there is was refused in `buddhist`, `roc` and `japanese`.
+- Two fields that name different years or months are a `RangeError` in `compare`, `equals`, `until`, `since`, `relativeTo` and
+  `toPlainDate` as well. They took one of the two.
 - All fields and the options are read before a missing field is reported. `{ calendar: "gregory", era: "ce" }` is still a
   `TypeError`, but `overflow` has been read by then, and `with` reads `era` and `eraYear` in their alphabetical place.
-- `ICalendarProvider.CalendarFieldsToIso` is given a month of 0 beside a month code by `with` as well.
+- `ICalendarProvider.CalendarFieldsToIso` is given a month of 0 beside a month code by every operation, `with`, `toPlainDate` and
+  the comparisons included.
 - A field beyond what an `int` holds is constrained to the end it lies beyond on every runtime. On .NET Framework and before
   .NET 9, `day: 1e20` was the first of the month.
 
-**What could break:** a script that relied on a date outside the limits, on a month code its calendar does not have, or on the
-order in which the fields of an object are read.
+**What could break:** a script that relied on a date outside the limits, on a month code its calendar does not have, on fields
+that contradict each other, or on the order in which the fields of an object are read.
 
 ## 5. New in v5
 
