@@ -119,6 +119,7 @@ internal sealed partial class SetPrototype : Prototype
                 // fast path
                 while ((slot = resultData.Next(ref cursor)) >= 0)
                 {
+                    _engine.CheckConstraintsPeriodically();
                     if (otherSet._data.ContainsKey(resultData.KeyAt(slot)!))
                     {
                         resultData.RemoveAt(slot);
@@ -130,8 +131,10 @@ internal sealed partial class SetPrototype : Prototype
                 var args = new JsValue[1];
                 while ((slot = resultData.Next(ref cursor)) >= 0)
                 {
+                    _engine.CheckConstraintsPeriodically();
                     args[0] = resultData.KeyAt(slot)!;
                     var inOther = TypeConverter.ToBoolean(otherRec.Has.Call(otherRec.Set, args));
+                    _engine.CheckAmortizedConstraintsAfterNativeStep();
                     if (inOther)
                     {
                         resultData.RemoveAt(slot);
@@ -144,14 +147,8 @@ internal sealed partial class SetPrototype : Prototype
         }
 
         var keysIter = otherRec.Set.GetIteratorFromMethod(_realm, otherRec.Keys);
-        while (true)
+        while (keysIter.TryIteratorStepValue(out var nextValue))
         {
-            if (!keysIter.TryIteratorStep(out var next))
-            {
-                break;
-            }
-
-            var nextValue = next.Get(CommonProperties.Value);
             if (nextValue == JsNumber.NegativeZero)
             {
                 nextValue = JsNumber.PositiveZero;
@@ -190,6 +187,7 @@ internal sealed partial class SetPrototype : Prototype
                 var enumerator = smaller.GetEnumerator();
                 while (enumerator.MoveNext())
                 {
+                    _engine.CheckConstraintsPeriodically();
                     if (larger.ContainsKey(enumerator.Key))
                     {
                         return JsBoolean.False;
@@ -204,8 +202,10 @@ internal sealed partial class SetPrototype : Prototype
             int slot;
             while ((slot = set._data.Next(ref cursor)) >= 0)
             {
+                _engine.CheckConstraintsPeriodically();
                 args[0] = set._data.KeyAt(slot)!;
                 var inOther = TypeConverter.ToBoolean(otherRec.Has.Call(otherRec.Set, args));
+                _engine.CheckAmortizedConstraintsAfterNativeStep();
                 if (inOther)
                 {
                     return JsBoolean.False;
@@ -216,14 +216,8 @@ internal sealed partial class SetPrototype : Prototype
         }
 
         var keysIter = otherRec.Set.GetIteratorFromMethod(_realm, otherRec.Keys);
-        while (true)
+        while (keysIter.TryIteratorStepValue(out var nextValue))
         {
-            if (!keysIter.TryIteratorStep(out var next))
-            {
-                break;
-            }
-
-            var nextValue = next.Get(CommonProperties.Value);
             if (set.Has(nextValue))
             {
                 keysIter.Close(CompletionType.Normal);
@@ -258,6 +252,7 @@ internal sealed partial class SetPrototype : Prototype
                 // fast path
                 while ((slot = set._data.Next(ref cursor)) >= 0)
                 {
+                    _engine.CheckConstraintsPeriodically();
                     var entry = set._data.KeyAt(slot)!;
                     if (otherSet._data.ContainsKey(entry))
                     {
@@ -270,9 +265,11 @@ internal sealed partial class SetPrototype : Prototype
                 var args = new JsValue[1];
                 while ((slot = set._data.Next(ref cursor)) >= 0)
                 {
+                    _engine.CheckConstraintsPeriodically();
                     var entry = set._data.KeyAt(slot)!;
                     args[0] = entry;
                     var inOther = TypeConverter.ToBoolean(otherRec.Has.Call(otherRec.Set, args));
+                    _engine.CheckAmortizedConstraintsAfterNativeStep();
                     if (inOther && !resultData.ContainsKey(entry))
                     {
                         resultData.Append(entry, null);
@@ -284,14 +281,8 @@ internal sealed partial class SetPrototype : Prototype
         }
 
         var keysIter = otherRec.Set.GetIteratorFromMethod(_realm, otherRec.Keys);
-        while (true)
+        while (keysIter.TryIteratorStepValue(out var nextValue))
         {
-            if (!keysIter.TryIteratorStep(out var next))
-            {
-                break;
-            }
-
-            var nextValue = next.Get(CommonProperties.Value);
             if (nextValue == JsNumber.NegativeZero)
             {
                 nextValue = JsNumber.PositiveZero;
@@ -321,6 +312,7 @@ internal sealed partial class SetPrototype : Prototype
             var enumerator = otherSet._data.GetEnumerator();
             while (enumerator.MoveNext())
             {
+                _engine.CheckConstraintsPeriodically();
                 var key = enumerator.Key;
                 if (set._data.ContainsKey(key))
                 {
@@ -339,14 +331,8 @@ internal sealed partial class SetPrototype : Prototype
         var otherRec = GetSetRecord(other);
         var keysIter = otherRec.Set.GetIteratorFromMethod(_realm, otherRec.Keys);
         var resultData = set._data.Clone();
-        while (true)
+        while (keysIter.TryIteratorStepValue(out var nextValue))
         {
-            if (!keysIter.TryIteratorStep(out var next))
-            {
-                break;
-            }
-
-            var nextValue = next.Get(CommonProperties.Value);
             if (nextValue == JsNumber.NegativeZero)
             {
                 nextValue = JsNumber.PositiveZero;
@@ -392,6 +378,7 @@ internal sealed partial class SetPrototype : Prototype
             var enumerator = set._data.GetEnumerator();
             while (enumerator.MoveNext())
             {
+                _engine.CheckConstraintsPeriodically();
                 if (!otherSet._data.ContainsKey(enumerator.Key))
                 {
                     return JsBoolean.False;
@@ -413,8 +400,10 @@ internal sealed partial class SetPrototype : Prototype
         int slot;
         while ((slot = set._data.Next(ref cursor)) >= 0)
         {
+            _engine.CheckConstraintsPeriodically();
             args[0] = set._data.KeyAt(slot)!;
             var inOther = TypeConverter.ToBoolean(otherRec.Has.Call(otherRec.Set, args));
+            _engine.CheckAmortizedConstraintsAfterNativeStep();
             if (!inOther)
             {
                 return JsBoolean.False;
@@ -443,6 +432,7 @@ internal sealed partial class SetPrototype : Prototype
             var enumerator = otherSet._data.GetEnumerator();
             while (enumerator.MoveNext())
             {
+                _engine.CheckConstraintsPeriodically();
                 if (!set._data.ContainsKey(enumerator.Key))
                 {
                     return JsBoolean.False;
@@ -463,14 +453,8 @@ internal sealed partial class SetPrototype : Prototype
         }
 
         var keysIter = otherRec.Set.GetIteratorFromMethod(_realm, otherRec.Keys);
-        while (true)
+        while (keysIter.TryIteratorStepValue(out var nextValue))
         {
-            if (!keysIter.TryIteratorStep(out var next))
-            {
-                break;
-            }
-
-            var nextValue = next.Get(CommonProperties.Value);
             if (!set.Has(nextValue))
             {
                 keysIter.Close(CompletionType.Normal);
@@ -524,9 +508,8 @@ internal sealed partial class SetPrototype : Prototype
         var otherRec = GetSetRecord(other);
         var keysIter = otherRec.Set.GetIteratorFromMethod(_realm, otherRec.Keys);
         var resultData = set._data.Clone();
-        while (keysIter.TryIteratorStep(out var next))
+        while (keysIter.TryIteratorStepValue(out var nextValue))
         {
-            var nextValue = next.Get(CommonProperties.Value);
             if (nextValue == JsNumber.NegativeZero)
             {
                 nextValue = JsNumber.PositiveZero;

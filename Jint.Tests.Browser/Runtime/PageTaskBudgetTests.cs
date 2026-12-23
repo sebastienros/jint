@@ -3,6 +3,7 @@ using Jint.Browser.Runtime;
 using Jint.Constraints;
 using Jint.Runtime;
 using Jint.Tests.Browser.DevTools;
+using Jint.Tests.Browser.Navigation;
 
 namespace Jint.Tests.Browser.Runtime;
 
@@ -41,6 +42,35 @@ public sealed class PageTaskBudgetTests
             return true;
         }));
         failure.Should().BeOfType<TimeoutException>();
+    }
+
+    [Test]
+    public async Task AnIdlePageDoesNotUseUpTheTimeLimit()
+    {
+        var clock = new BudgetClock();
+        await using var browser = new global::Jint.Browser.Browser(new BrowserOptions().ConfigureEngine(o =>
+        {
+            o.Constraints.TimeProvider = clock;
+            o.LimitExecutionTime(TimeSpan.FromSeconds(1));
+        }));
+        var page = await browser.NewPageAsync();
+        var (engine, pending) = await page.RunOnLoopAsync(engine =>
+        {
+            var promise = engine.Tasks.RegisterPromise();
+            engine.Invoke(
+                engine.Evaluate("(function (p) { p.then(() => { for (let i = 0; i < 200; i++) { } globalThis.ran = true; }); })"),
+                promise.Promise);
+            return (engine, promise);
+        });
+
+        // This turn runs no script, so nothing but its own end stops the clock it started.
+        await page.RunOnLoopAsync(static _ => true);
+        clock.Advance();
+        engine.Tasks.Post(() => pending.Resolve(1));
+
+        (await page.WaitForIdleAsync(Bound)).Should().BeTrue();
+        page.Errors.Should().BeEmpty();
+        (await page.EvaluateAsync<bool>("ran")).Should().BeTrue();
     }
 
     [Test]
@@ -301,6 +331,155 @@ public sealed class PageTaskBudgetTests
         (await page.EvaluateAsync<bool>("typeof escaped === 'undefined'")).Should().BeTrue();
     }
 
+    /// <summary>
+    /// A task is no entry into the engine, but it gets what an entry gets of <c>LimitStatements</c> and
+    /// <c>LimitExecutionTime</c>: a page's timers must not fail for what the timers before them did.
+    /// </summary>
+    [TestCase("statements")]
+    [TestCase("time")]
+    [TestCase("profile")]
+    public async Task EveryTaskHasTheEntryLimitsToItself(string limit)
+    {
+        await using var browser = new global::Jint.Browser.Browser(EntryLimits(limit));
+        var page = await browser.NewPageAsync();
+
+        await page.SetContentAsync(
+            $$"""
+              <script>
+                globalThis.completed = 0;
+                for (let i = 0; i < 4; i++) setTimeout(() => { {{Work(limit)}}; completed++; });
+              </script>
+              """);
+
+        (await page.WaitForIdleAsync(Bound)).Should().BeTrue();
+        page.Errors.Should().BeEmpty();
+        (await page.EvaluateAsync<int>("completed")).Should().Be(4);
+    }
+
+    [TestCase("statements")]
+    [TestCase("time")]
+    [TestCase("profile")]
+    public async Task ATaskAndItsMicrotasksShareTheEntryLimits(string limit)
+    {
+        await using var browser = new global::Jint.Browser.Browser(EntryLimits(limit));
+        var page = await browser.NewPageAsync();
+
+        await page.SetContentAsync(
+            $$"""
+              <script>
+                setTimeout(() => {
+                  {{Work(limit)}};
+                  queueMicrotask(() => { {{Work(limit)}}; globalThis.escaped = true; });
+                });
+              </script>
+              """);
+
+        (await page.WaitForIdleAsync(Bound)).Should().BeTrue();
+        page.Errors.Should().ContainSingle();
+        (await page.EvaluateAsync<bool>("typeof escaped === 'undefined'")).Should().BeTrue();
+    }
+
+    /// <summary>
+    /// <c>document.write</c> runs the script it writes as a turn inside the one that calls it. A script that
+    /// got its limits back that way would have none.
+    /// </summary>
+    [TestCase("statements")]
+    [TestCase("time")]
+    [TestCase("profile")]
+    public async Task AScriptCannotRenewItsEntryLimitsWithATurnOfItsOwnMaking(string limit)
+    {
+        await using var browser = new global::Jint.Browser.Browser(EntryLimits(limit));
+        var page = await browser.NewPageAsync();
+
+        await page.SetContentAsync(
+            $$"""
+              <script>
+                {{Work(limit)}};
+                document.write('<script>globalThis.written = true;</scr' + 'ipt>');
+                {{Work(limit)}};
+                globalThis.escaped = true;
+              </script>
+              """);
+
+        (await page.WaitForIdleAsync(Bound)).Should().BeTrue();
+        page.Errors.Should().ContainSingle();
+        (await page.EvaluateAsync<bool>("written && typeof escaped === 'undefined'")).Should().BeTrue();
+    }
+
+    /// <summary>
+    /// While the parser waits for a script it runs the page's tasks inside the turn that is loading the
+    /// document, and each of them is a task all the same.
+    /// </summary>
+    [TestCase("statements")]
+    [TestCase("time")]
+    [TestCase("profile")]
+    public async Task TasksThatRunWhileTheParserWaitsHaveTheEntryLimitsToThemselves(string limit)
+    {
+        using var ran = new ManualResetEventSlim();
+        await using var fixture = await LoopbackPage.CreateAsync(
+            server => server
+                .Map("/slow.js", _ =>
+                {
+                    ran.Wait(TimeSpan.FromSeconds(10));
+                    return LoopbackResponse.Bytes("globalThis.completedBeforeTheScript = completed;", "text/javascript");
+                })
+                .MapHtml(
+                    "/index.html",
+                    $$"""
+                      <script>
+                        globalThis.completed = 0;
+                        for (let i = 0; i < 4; i++) setTimeout(() => { {{Work(limit)}}; completed++; });
+                        setTimeout(allRan);
+                      </script>
+                      <script src="/slow.js"></script>
+                      """),
+            configureContext: static context => context.BlockPrivateNetwork = false,
+            configureBrowser: options => EntryLimits(limit, options)
+                .ConfigureEngine(o => o.Configure(engine => engine.SetValue("allRan", new Action(ran.Set)))));
+
+        await fixture.Page.NavigateAsync(fixture.Url("/index.html"));
+
+        fixture.Page.Errors.Should().BeEmpty();
+        (await fixture.Page.EvaluateAsync<int>("completedBeforeTheScript")).Should().Be(4);
+    }
+
+    /// <summary>A worker inherits the page's constraints, and its pump the page's turns.</summary>
+    [TestCase("statements")]
+    [TestCase("profile")]
+    public async Task EveryTaskOfAWorkerHasTheEntryLimitsToItself(string limit)
+    {
+        await using var fixture = await LoopbackPage.CreateAsync(
+            server => server
+                .Map("/worker.js", _ => LoopbackResponse.Bytes(
+                    $$"""
+                      for (let i = 0; i < 4; i++) setTimeout(() => { {{Work(limit)}}; postMessage(i); });
+                      """,
+                    "text/javascript"))
+                .MapHtml(
+                    "/index.html",
+                    """
+                    <script>
+                      globalThis.completed = 0;
+                      new Worker('/worker.js', { type: 'module' }).onmessage = () => completed++;
+                    </script>
+                    """),
+            configureContext: static context => context.BlockPrivateNetwork = false,
+            configureBrowser: options => EntryLimits(limit, options));
+
+        await fixture.Page.NavigateAsync(fixture.Url("/index.html"));
+
+        var deadline = DateTime.UtcNow + Bound;
+        while (await fixture.Page.EvaluateAsync<int>("completed") < 4
+               && fixture.Page.Errors.Count == 0
+               && DateTime.UtcNow < deadline)
+        {
+            await fixture.Page.WaitForIdleAsync(TimeSpan.FromMilliseconds(25));
+        }
+
+        fixture.Page.Errors.Should().BeEmpty();
+        (await fixture.Page.EvaluateAsync<int>("completed")).Should().Be(4);
+    }
+
     [TestCase(false)]
     [TestCase(true)]
     public void BothLanesDiscardWorkFromAnEndedEvaluationCycle(bool microtask)
@@ -360,6 +539,42 @@ public sealed class PageTaskBudgetTests
         budget.Describe(timeout, ended: true).Should().BeNull();
         budget.Describe(new MemoryLimitExceededException("MaxArraySize's, not the budget's")).Should().BeNull();
     }
+
+    /// <summary>
+    /// Options under which one entry, and so one task, has enough for <see cref="Work"/> once but not twice.
+    /// </summary>
+    private static BrowserOptions EntryLimits(string limit, BrowserOptions? options = null)
+    {
+        options ??= new BrowserOptions();
+        switch (limit)
+        {
+            case "statements":
+                return options.ConfigureEngine(static o => o.LimitStatements(10_000));
+            case "profile":
+                return options.ForUntrustedContent();
+            default:
+                // The turn's own deadline reads the same clock and must not be what stops anything here.
+                options.MaxTaskDuration = TimeSpan.Zero;
+                var clock = new BudgetClock();
+                return options.ConfigureEngine(o =>
+                {
+                    o.Constraints.TimeProvider = clock;
+                    o.LimitExecutionTime(TimeSpan.FromSeconds(5));
+                    o.Configure(engine => engine.SetValue("spend", () =>
+                    {
+                        clock.Advance();
+                        engine.Constraints.Check();
+                    }));
+                });
+        }
+    }
+
+    private static string Work(string limit) => limit switch
+    {
+        "statements" => "for (let n = 0, i = 0; i < 6_000; i++) n++",
+        "profile" => "for (let n = 0, i = 0; i < 30_000; i++) n++",
+        _ => "spend()",
+    };
 
     private static BrowserOptions Options(BudgetClock clock)
     {

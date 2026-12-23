@@ -1161,8 +1161,7 @@ myarr[0](0);
     [Test]
     public void HostSideAccessToWrappedObjectDoesNotObserveExpiredTimeoutAfterExecution()
     {
-        // the time constraint's CTS is re-armed at the end of every run and keeps counting while
-        // the engine is idle; an expired timer must not make later C#-side reads throw.
+        // the time the engine is idle after a run must not make later C#-side reads throw.
         // the executed script deliberately does no interop so the run itself cannot race the timer
         var engine = new Engine(cfg => cfg.LimitExecutionTime(TimeSpan.FromMilliseconds(50)));
         var probe = new HostBoundaryProbe();

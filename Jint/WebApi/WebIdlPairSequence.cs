@@ -1,5 +1,4 @@
 #if NET8_0_OR_GREATER
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Jint.Native;
 using Jint.Native.Iterator;
@@ -34,21 +33,17 @@ internal static class WebIdlPairSequence
     /// <paramref name="notASequence"/>.
     /// </summary>
     internal static List<WebIdlPair> Convert(
-        Engine engine,
         Realm realm,
         IteratorInstance outer,
         Func<Realm, JsValue, string> convert,
         string notASequence)
     {
         var pairs = new List<WebIdlPair>();
-        var steps = 0;
         try
         {
             while (outer.TryIteratorStepValue(out var element))
             {
-                // A script-supplied iterator is unbounded, so the engine stays interruptible.
-                Step(engine, ref steps);
-                pairs.Add(ConvertPair(engine, realm, element, convert, notASequence, ref steps));
+                pairs.Add(ConvertPair(realm, element, convert, notASequence));
             }
         }
         catch
@@ -61,12 +56,10 @@ internal static class WebIdlPairSequence
     }
 
     private static WebIdlPair ConvertPair(
-        Engine engine,
         Realm realm,
         JsValue element,
         Func<Realm, JsValue, string> convert,
-        string notASequence,
-        ref int steps)
+        string notASequence)
     {
         // Converting to sequence<T> requires an object; a primitive (including a number, which is what WPT's
         // `new URLSearchParams([[1]])` passes) is a TypeError before the size is ever counted.
@@ -97,8 +90,6 @@ internal static class WebIdlPairSequence
                 {
                     size++;
                 }
-
-                Step(engine, ref steps);
             }
         }
         catch
@@ -108,15 +99,6 @@ internal static class WebIdlPairSequence
         }
 
         return new WebIdlPair(name, value, size);
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void Step(Engine engine, ref int steps)
-    {
-        if (++steps % Engine.ConstraintCheckInterval == 0)
-        {
-            engine.Constraints.Check();
-        }
     }
 }
 #endif

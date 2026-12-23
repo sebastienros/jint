@@ -2,6 +2,8 @@
 
 using System.Text;
 using System.Text.RegularExpressions;
+using Jint.Runtime.RegExp;
+using Jint.Runtime.RegExp.GregsEx;
 
 namespace Jint.Tests.Runtime;
 
@@ -499,6 +501,20 @@ public class RegExpBatchedGlobalSearchTests
             var act = () => engine.Execute(script);
             act.Should().ThrowExactly<RegexMatchTimeoutException>().Which.MatchTimeout.Should().Be(timeout, script);
         }
+    }
+
+    /// <summary>
+    /// The engine's time limit and cancellation are looked at between two batches, so slow matches must not wait for
+    /// 32 of their kind. What ends the batch is the work it did, not a clock, so the count is the same everywhere.
+    /// </summary>
+    [TestCase("!", 32)]
+    [TestCase("(?:a|a)+b|!", 1)]
+    public void ABatchEndsAtTheMatchThatMadeItSlow(string pattern, int expected)
+    {
+        var subject = Repeat(new string('a', 18) + "!", 40) + "b";
+        var matcher = JintRegExpEngine.Compile(pattern, RegExpFlags.None);
+
+        matcher.FindRanges(subject, 0, timeout: null, new RegexMatchRange[32]).Should().Be(expected);
     }
 
     private sealed class CountingConstraint : Constraint

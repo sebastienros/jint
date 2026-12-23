@@ -113,9 +113,9 @@ public abstract partial class TypedArrayConstructor : Constructor
     {
         var iteratorRecord = items.GetIterator(realm, method: method);
         var values = new List<JsValue>();
-        while (iteratorRecord.TryIteratorStep(out var nextItem))
+        while (iteratorRecord.TryIteratorStepValue(out var value))
         {
-            values.Add(nextItem.Get(CommonProperties.Value));
+            values.Add(value);
         }
 
         return values;

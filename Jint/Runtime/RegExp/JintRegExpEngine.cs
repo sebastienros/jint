@@ -65,6 +65,10 @@ internal sealed class JintRegExpEngine
     // every later search of the same pattern, on any thread or engine, allocate its storage.
     private const long RetainedScratchInts = 256L * 1024;
 
+    // The work after which FindRanges ends a batch that is not full yet: a few hundred microseconds, so that a caller
+    // looks at the engine's time limit and cancellation between two slow matches, and no more often than that costs.
+    private const long BatchWork = 4 * RunBudget.ClockStride;
+
     [ThreadStatic] private static Scratch? t_scratch;
 
     private readonly EcmaExecutor _executor;
@@ -198,8 +202,12 @@ internal sealed class JintRegExpEngine
     /// Consecutive forward matches from <paramref name="startIndex"/>, each search starting where the previous match
     /// ended, written to <paramref name="matches"/>: one entry into the executor and one budget for the batch, where a
     /// split or global match otherwise paid both per match. Stops after an empty match (where to resume is the
-    /// caller's rule) and when <paramref name="matches"/> is full; returns how many it wrote, 0 for no match.
+    /// caller's rule), when <paramref name="matches"/> is full, and after the match that brings the batch's work to
+    /// <see cref="BatchWork"/>; returns how many it wrote, 0 for no match.
     /// </summary>
+    // Never inlined: the executor inlined into this loop uses up the JIT's budget for one method, so a caller that took
+    // the loop in as well would push parts of the search out of line and pay calls per match to save one per batch.
+    [MethodImpl(MethodImplOptions.NoInlining)]
     internal int FindRanges(string input, int startIndex, TimeSpan? timeout, Span<RegexMatchRange> matches)
     {
         if ((uint) startIndex > (uint) input.Length || matches.IsEmpty)
@@ -227,7 +235,7 @@ internal sealed class JintRegExpEngine
         var span = input.AsSpan();
         var count = 0;
         var position = startIndex;
-        while (count < matches.Length && position <= span.Length)
+        while (count < matches.Length && position <= span.Length && state.Budget.WorkConsumed < BatchWork)
         {
             var status = _executor.SearchPrevalidated(span, position, sticky: false, SearchOperation.Range, plan.Frames, ref state, [], out var match, hostSized: true);
             if (status == RegexSearchStatus.Match)

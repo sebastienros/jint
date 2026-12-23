@@ -116,7 +116,6 @@ internal sealed partial class UrlSearchParamsConstructor : Constructor
     private void InitializeFromSequence(JsUrlSearchParams instance, ObjectInstance init, ICallable iteratorMethod)
     {
         var pairs = WebIdlPairSequence.Convert(
-            _engine,
             _realm,
             init.GetIteratorFromMethod(_realm, iteratorMethod),
             static (_, v) => UrlValues.ToUsvString(v),

@@ -14,9 +14,8 @@ namespace Jint.Playground;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Constraints bound one entry into the engine, never a host-driven sequence of entries (see
-/// Jint/Constraints/AGENTS.md): every <c>ProcessTasks</c> re-arms <c>LimitExecutionTime</c>, so a
-/// <c>setInterval</c> would never be stopped by it. The pump therefore keeps a deadline of its own for the whole run.
+/// <c>LimitExecutionTime</c> counts the time the engine works, not the time it waits (see
+/// Jint/Constraints/AGENTS.md), so a <c>setInterval</c> that does little would not be stopped by it. The pump therefore keeps a deadline of its own for the whole run.
 /// A synchronous loop is stopped by the constraint; the page terminates the worker as a last resort.
 /// </para>
 /// <para>

@@ -555,8 +555,11 @@ internal sealed record EventLoop
             return;
         }
 
+        // Once for the whole drain rather than for each job, whose own part may be smaller than a clock read.
+        var startedClock = false;
         try
         {
+            startedClock = engine.TryStartExecutionClock();
             if (_tasks is not null)
             {
                 RunTasks(engine, singleTask, allowTaskDrain);
@@ -631,6 +634,10 @@ internal sealed record EventLoop
         finally
         {
             Interlocked.Exchange(ref _isProcessing, 0);
+            if (startedClock)
+            {
+                engine.StopExecutionClock();
+            }
         }
     }
 

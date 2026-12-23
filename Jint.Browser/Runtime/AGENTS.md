@@ -68,13 +68,12 @@ page's cancellation token: a wait that closing could not end would make closing 
 
 Read the repository-root [`AGENTS.md`](../../AGENTS.md#gotchas) constraints gotcha and
 [`Jint/Constraints/AGENTS.md`](../../Jint/Constraints/AGENTS.md#bounding-a-host-driven-sequence) before
-changing anything here; neither is restated. What they mean *for a page* is that the trap applies twice over,
-so almost nothing an embedder would reach for bounds one. A page is a host-driven sequence of entries, so
-`LimitExecutionTime` arms a fresh deadline for every `Page` call and bounds no sequence of them; and a page's
-event loop is **pumped**, so a job chain under `Tasks.ProcessTasks` never reaches `ExecuteWithConstraints` at
-all and a per-entry timeout there never fires even once. The two whose window the *host* owns are the two that
-survive both — `OperationDeadlineConstraint` and `MemoryLimitConstraint` — and `Runtime/PageBudget` is where a
-page arms them.
+changing anything here; neither is restated. What they mean *for a page* is that the trap applies twice over.
+A page is a host-driven sequence of entries, each of which starts `LimitStatements` and `LimitExecutionTime`
+again, so neither bounds a turn that makes several; and a page's event loop is **pumped**, so a task never
+reaches `ExecuteWithConstraints` and nothing would start them again for it. `Runtime/PageBudget` does both
+jobs: it starts the resettable constraints for each turn, and arms the two whose window the *host* owns, which
+no entry inside the turn starts again — `OperationDeadlineConstraint` and `MemoryLimitConstraint`.
 
 **A budget turn is one mailbox request, one engine task together with its complete microtask checkpoint,
 or one inline `<script>`.** A timer callback, a rendering/observer task, an animation-frame batch and a
@@ -100,7 +99,8 @@ empty pass, not these potentially nested budget scopes. Four consequences are ea
 - **A nested turn re-arms the deadline and hands the enclosing turn a full budget back**, so a document with
   many scripts is not failed for having many, while each script is bounded. The *allocation* budget is not
   re-armed: `MemoryLimitConstraint.Begin` refuses to start while the engine is executing, which is exactly
-  where the parser driver opens a nested turn from.
+  where the parser driver opens a nested turn from. Nor are the resettable constraints while a script runs, or
+  `document.write` would renew the limits of the script that calls it.
 
 A worker's pump takes the same bracket over its own engine's constraints, which it has because
 `WorkerRequest.CreateDefaultOptions` replays the parent's constraint **factories**. What that replay does
