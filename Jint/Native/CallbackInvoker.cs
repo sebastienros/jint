@@ -42,6 +42,10 @@ internal readonly struct CallbackInvoker
 {
     private readonly ICallable _callable;
 
+    // The engine when it has a constraint to check after a native callback, otherwise null. Constraints do not come
+    // or go while a loop runs, so it is asked once and a loop over a cheap built-in pays a null test per element.
+    private readonly Engine? _observer;
+
     // Non-null together, and only when the register lane took: the callee and the State its own
     // [[Call]] would have looked up anyway.
     private readonly ScriptFunction? _registerTarget;
@@ -63,6 +67,7 @@ internal readonly struct CallbackInvoker
         Debug.Assert(argumentCount is > 0 and <= 4, "the register lane serves at most four arguments");
 
         _callable = callable;
+        _observer = engine._observesNativeSteps ? engine : null;
         _argumentCount = argumentCount;
         _hasLastArgument = lastArgument is not null;
         _lastArgument = lastArgument ?? JsValue.Undefined;
@@ -149,7 +154,7 @@ internal readonly struct CallbackInvoker
 
         var arguments = _arguments;
         Arguments.WriteNoTypeCheck(arguments, 0, argument0);
-        return _callable.Call(thisArgument, arguments);
+        return CallWithArray(thisArgument, arguments);
     }
 
     /// <summary>
@@ -177,7 +182,7 @@ internal readonly struct CallbackInvoker
         var arguments = _arguments;
         Arguments.WriteNoTypeCheck(arguments, 0, argument0);
         Arguments.WriteNoTypeCheck(arguments, 1, argument1);
-        return _callable.Call(thisArgument, arguments);
+        return CallWithArray(thisArgument, arguments);
     }
 
     /// <summary>
@@ -206,7 +211,18 @@ internal readonly struct CallbackInvoker
         Arguments.WriteNoTypeCheck(arguments, 0, argument0);
         Arguments.WriteNoTypeCheck(arguments, 1, argument1);
         Arguments.WriteNoTypeCheck(arguments, 2, argument2);
-        return _callable.Call(thisArgument, arguments);
+        return CallWithArray(thisArgument, arguments);
+    }
+
+    /// <summary>
+    /// The array lane's call. Its callee may be native, and then no statement runs on the way to drive the
+    /// constraints, so the check a script function's body makes is made here instead.
+    /// </summary>
+    private JsValue CallWithArray(JsValue thisArgument, JsValue[] arguments)
+    {
+        var result = _callable.Call(thisArgument, arguments);
+        _observer?.CheckAmortizedConstraintsOnClockTick();
+        return result;
     }
 
     /// <summary>

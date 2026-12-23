@@ -574,6 +574,11 @@ internal abstract class IteratorInstance : ObjectInstance
             var jsValue = value is not null
                 ? _nextMethod.Call(_target, [value])
                 : _nextMethod.Call(_target, Arguments.Empty);
+
+            // Both next and the callback a consumer ran since the last step may be native, and then this is the
+            // only place the loop over them is sure to pass.
+            _target.Engine.CheckAmortizedConstraintsAfterNativeStep();
+
             var instance = jsValue as ObjectInstance;
             if (instance is null)
             {

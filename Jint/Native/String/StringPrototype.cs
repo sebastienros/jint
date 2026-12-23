@@ -1570,6 +1570,7 @@ internal sealed partial class StringPrototype : StringInstance
             if (functionalReplace)
             {
                 var replValue = ((ICallable) replaceValue).Call(Undefined, searchString, position, thisString);
+                _engine.CheckAmortizedConstraintsAfterNativeStep();
                 replacement = TypeConverter.ToString(replValue);
             }
             else
