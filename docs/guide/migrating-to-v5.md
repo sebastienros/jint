@@ -6406,6 +6406,9 @@ any thread, even while its engine keeps running (see [Thread safety](thread-safe
 - **Copying a string no longer copies its text.** `var t = s`, passing `s` to a function or returning it used to
   copy the whole text of a `+=` result; it now costs nothing, and so does `s += x; t = s` in a loop, which was
   quadratic.
+- **What a right-hand side appends to the same variable is no longer in the result.** In `s += f()`, where `f` runs
+  `s += 'b'`, that `'b'` was kept when an earlier `+=` had built `s`. The left operand is now the text `s` had before
+  `f` ran, as the specification has it, and so it is for `-=`, `*=` and the other compound operators.
 
 ### 4.158 `EventSource` answers a `data:` URL ([#4283](https://github.com/sebastienros/jint/issues/4283))
 
