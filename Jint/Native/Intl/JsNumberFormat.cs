@@ -522,30 +522,6 @@ internal sealed class JsNumberFormat : ObjectInstance
     internal string Format(BigInteger value) => Format(IntlMathematicalValue.Exact(value));
 
     /// <summary>
-    /// Determines if the current locale uses parentheses for accounting format.
-    /// Based on CLDR accounting currency patterns.
-    /// </summary>
-    private bool UsesParenthesesForAccounting()
-    {
-        // Get the base language from the locale
-        var locale = Locale ?? "en";
-        var dashIndex = locale.IndexOf('-');
-        var lang = dashIndex > 0 ? locale.Substring(0, dashIndex) : locale;
-
-        // Locales that use parentheses for accounting per CLDR:
-        // - English (en), Japanese (ja), Korean (ko), Chinese (zh)
-        // Other locales (de, fr, es, etc.) use minus sign
-        return lang switch
-        {
-            "en" => true,
-            "ja" => true,
-            "ko" => true,
-            "zh" => true,
-            _ => false
-        };
-    }
-
-    /// <summary>
     /// Formats a number and returns an array of parts.
     /// https://tc39.es/ecma402/#sec-partitionnumberpattern
     /// </summary>
