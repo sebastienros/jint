@@ -66,6 +66,7 @@ public sealed partial class SetConstructor : Constructor
 
                     args[0] = nextValue;
                     adder.Call(set, args);
+                    _engine.CheckAmortizedConstraintsAfterNativeStep();
                 } while (true);
             }
             catch

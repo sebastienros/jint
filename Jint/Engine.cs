@@ -34,7 +34,8 @@ public sealed partial class Engine : IDisposable
     /// <summary>
     /// How often (in loop iterations) bulk built-in operations should call <see cref="ConstraintOperations.Check"/>
     /// so that long native loops over JS-controlled sizes remain interruptible by execution constraints.
-    /// Single source of truth shared by every built-in that uses the periodic-check idiom.
+    /// Single source of truth shared by every built-in that uses the periodic-check idiom. A loop whose step can
+    /// itself be slow also calls <see cref="CheckAmortizedConstraintsAfterNativeStep"/> after each one.
     /// </summary>
     internal const int ConstraintCheckInterval = 10_000;
 
@@ -432,6 +433,25 @@ public sealed partial class Engine : IDisposable
     /// </summary>
     internal int _amortizedConstraintCountdown = EvaluationContext.AmortizedConstraintCheckInterval;
 
+    /// <summary>
+    /// The <see cref="System.Environment.TickCount"/> at which <see cref="CheckAmortizedConstraintsAfterNativeStep"/>
+    /// last checked. Like the countdown above it paces checks rather than budgeting anything, so it is not reset.
+    /// </summary>
+    private int _lastNativeStepTick;
+
+    /// <summary>
+    /// Whether <see cref="CheckAmortizedConstraintsAfterNativeStep"/> has anything to observe: something on
+    /// the amortized cadence, or a memory limit.
+    /// </summary>
+    internal readonly bool _observesNativeSteps;
+
+    /// <summary>
+    /// Whether an entry is running that has reset the constraints, so that what they measure is that entry. What
+    /// runs outside one (a getter the host reads, the continuation of an <c>*Async</c> call) finds the deadline and
+    /// the allocation baseline the last entry left behind.
+    /// </summary>
+    private bool _hasEntryBudget;
+
     internal readonly bool _isDebugMode;
     internal readonly bool _isStrict;
 
@@ -625,6 +645,7 @@ public sealed partial class Engine : IDisposable
                 break;
             }
         }
+        _observesNativeSteps = _amortizedConstraints.Length > 0 || _memoryLimitConstraint is not null;
 
         // Everything the context snapshots is settled by now (debug mode, the constraint partition),
         // and it must exist before Options.Apply below, whose configuration callbacks may execute
@@ -1622,7 +1643,8 @@ public sealed partial class Engine : IDisposable
     /// never left unobserved.</item>
     /// <item>Not wired into built-in <see cref="ClrFunction"/> dispatch (would reintroduce the
     /// per-call cost on hot built-ins that the amortization removed; long-running built-ins bound
-    /// their own latency via <see cref="ConstraintCheckInterval"/> self-checks), nor into
+    /// their own latency via <see cref="ConstraintCheckInterval"/> self-checks and
+    /// <see cref="CheckAmortizedConstraintsAfterNativeStep"/>), nor into
     /// user-supplied converter/factory callbacks — embedder-authored code hosting long operations
     /// can observe the CancellationToken itself.</item>
     /// </list>
@@ -1633,6 +1655,70 @@ public sealed partial class Engine : IDisposable
         if (_executionContexts.Count > 1 && !_debuggerEvaluating)
         {
             CheckAmortizedConstraints();
+        }
+    }
+
+    /// <summary>
+    /// Re-checks the constraints that only observe state after a built-in has run one step whose cost the
+    /// script chose: a regular expression match, or a call to a function that may itself be native.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="ConstraintCheckInterval"/> bounds a loop by counting its steps, which bounds its time only
+    /// while a step is cheap; ten thousand matches of a few milliseconds each are most of a minute. Counting
+    /// such steps more often would only move the threshold, so this asks the clock instead, and the coarse one:
+    /// <see cref="System.Environment.TickCount"/> costs a tenth of a <see cref="Stopwatch"/> read and moves
+    /// every 16 ms or less, so cheap steps pay for almost no checks and a slow one is always followed by a check.
+    /// <para>
+    /// The exact constraints are left out, except memory, whose check reads and never consumes. How often this
+    /// checks depends on the machine, and a statement budget must not.
+    /// </para>
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void CheckAmortizedConstraintsAfterNativeStep()
+    {
+        if (_observesNativeSteps)
+        {
+            CheckAmortizedConstraintsOnClockTick();
+        }
+    }
+
+    /// <summary>
+    /// <see cref="CheckAmortizedConstraintsAfterNativeStep"/> for a loop that has asked
+    /// <see cref="_observesNativeSteps"/> once, before its first step.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal void CheckAmortizedConstraintsOnClockTick()
+    {
+        var tick = System.Environment.TickCount;
+        if (tick == _lastNativeStepTick)
+        {
+            return;
+        }
+
+        _lastNativeStepTick = tick;
+
+        if (_debuggerEvaluating)
+        {
+            return;
+        }
+
+        if (_hasEntryBudget)
+        {
+            _memoryLimitConstraint?.Check();
+            CheckAmortizedConstraints();
+        }
+        else if (IsEvaluationInProgress)
+        {
+            // Script the host reached without an entry. A cancellation and a deadline the host armed span
+            // entries; every other constraint may measure from the last one, perhaps long ago, so a single
+            // match here must not be what fails on it.
+            foreach (var constraint in _amortizedConstraints)
+            {
+                if (constraint is CancellationConstraint or OperationDeadlineConstraint)
+                {
+                    constraint.Check();
+                }
+            }
         }
     }
 
@@ -2053,9 +2139,11 @@ public sealed partial class Engine : IDisposable
         // run forever. Keyed on execution-context depth, the same signal the host-boundary
         // constraint gate uses.
         var isNested = _executionContexts.Count > 1;
+        var hadEntryBudget = _hasEntryBudget;
         if (!isNested)
         {
             ResetConstraints();
+            _hasEntryBudget = true;
         }
 
         _hostEntryDepth++;
@@ -2081,6 +2169,7 @@ public sealed partial class Engine : IDisposable
             _hostEntryDepth--;
             if (!isNested)
             {
+                _hasEntryBudget = hadEntryBudget;
                 ResetConstraints();
             }
             _agent.ClearKeptObjects();

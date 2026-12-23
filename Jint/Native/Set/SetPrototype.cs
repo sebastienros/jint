@@ -132,6 +132,7 @@ internal sealed partial class SetPrototype : Prototype
                 {
                     args[0] = resultData.KeyAt(slot)!;
                     var inOther = TypeConverter.ToBoolean(otherRec.Has.Call(otherRec.Set, args));
+                    _engine.CheckAmortizedConstraintsAfterNativeStep();
                     if (inOther)
                     {
                         resultData.RemoveAt(slot);
@@ -206,6 +207,7 @@ internal sealed partial class SetPrototype : Prototype
             {
                 args[0] = set._data.KeyAt(slot)!;
                 var inOther = TypeConverter.ToBoolean(otherRec.Has.Call(otherRec.Set, args));
+                _engine.CheckAmortizedConstraintsAfterNativeStep();
                 if (inOther)
                 {
                     return JsBoolean.False;
@@ -273,6 +275,7 @@ internal sealed partial class SetPrototype : Prototype
                     var entry = set._data.KeyAt(slot)!;
                     args[0] = entry;
                     var inOther = TypeConverter.ToBoolean(otherRec.Has.Call(otherRec.Set, args));
+                    _engine.CheckAmortizedConstraintsAfterNativeStep();
                     if (inOther && !resultData.ContainsKey(entry))
                     {
                         resultData.Append(entry, null);
@@ -415,6 +418,7 @@ internal sealed partial class SetPrototype : Prototype
         {
             args[0] = set._data.KeyAt(slot)!;
             var inOther = TypeConverter.ToBoolean(otherRec.Has.Call(otherRec.Set, args));
+            _engine.CheckAmortizedConstraintsAfterNativeStep();
             if (!inOther)
             {
                 return JsBoolean.False;

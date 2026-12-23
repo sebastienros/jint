@@ -1893,6 +1893,7 @@ internal sealed partial class IntrinsicTypedArrayPrototype : Prototype
                 Arguments.WriteNoTypeCheck(_comparableArray, 1, y);
 
                 var v = TypeConverter.ToNumber(_compare.Call(Undefined, _comparableArray));
+                _buffer.Engine.CheckAmortizedConstraintsAfterNativeStep();
 
                 if (double.IsNaN(v))
                 {

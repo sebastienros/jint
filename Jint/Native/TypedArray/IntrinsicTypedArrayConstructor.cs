@@ -67,6 +67,7 @@ internal sealed partial class IntrinsicTypedArrayConstructor : Constructor
                 var mappedValue = mapping
                     ? ((ICallable) mapFunction).Call(thisArg, kValue, k)
                     : kValue;
+                _engine.CheckAmortizedConstraintsAfterNativeStep();
                 iteratorTarget[k] = mappedValue;
             }
 
