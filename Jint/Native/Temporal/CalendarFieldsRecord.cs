@@ -10,6 +10,8 @@ namespace Jint.Native.Temporal;
 [Flags]
 internal enum CalendarFieldNames
 {
+    None = 0,
+
     Day = 1,
 
     /// <summary><c>month</c> and <c>monthCode</c>.</summary>
@@ -34,10 +36,10 @@ internal enum CalendarFieldNames
 /// A Calendar Fields Record: what an object, or a date in a calendar, says of a date and a time. Each field is null when it
 /// was not given. https://tc39.es/proposal-temporal/#sec-temporal-calendar-fields-records
 /// </summary>
-/// <param name="Year">
-/// A <see cref="double"/>, because an iso8601 month-day takes any year. A date in a year past the <see cref="int"/> range
-/// is outside the limits, and so is the <see cref="int"/> the year is cast to.
-/// </param>
+/// <remarks>
+/// The year is a <see cref="double"/>, because an iso8601 month-day takes any year. A date in a year past the
+/// <see cref="int"/> range is outside the limits, and so is the <see cref="int"/> the year is cast to.
+/// </remarks>
 [StructLayout(LayoutKind.Auto)]
 internal readonly record struct CalendarFieldsRecord(
     int? Day = null,
@@ -62,11 +64,11 @@ internal readonly record struct CalendarFieldsRecord(
     /// </summary>
     internal static CalendarFieldsRecord Read(Engine engine, Realm realm, ObjectInstance obj, string calendar, CalendarFieldNames names)
     {
-        var hasDay = (names & CalendarFieldNames.Day) != 0;
-        var hasMonth = (names & CalendarFieldNames.Month) != 0;
-        var hasYear = (names & CalendarFieldNames.Year) != 0;
+        var hasDay = Has(names, CalendarFieldNames.Day);
+        var hasMonth = Has(names, CalendarFieldNames.Month);
+        var hasYear = Has(names, CalendarFieldNames.Year);
         var hasEra = hasYear && TemporalHelpers.CalendarUsesEras(calendar);
-        var hasTime = (names & CalendarFieldNames.Time) != 0;
+        var hasTime = Has(names, CalendarFieldNames.Time);
 
         // The arguments are evaluated in the order they are written in, which is the alphabetical one
         return new CalendarFieldsRecord(
@@ -80,13 +82,15 @@ internal readonly record struct CalendarFieldsRecord(
             Month: hasMonth ? ReadPositiveInteger(realm, obj, "month") : null,
             MonthCode: hasMonth ? ReadMonthCode(realm, obj) : null,
             Nanosecond: hasTime ? ReadInteger(realm, obj, "nanosecond") : null,
-            OffsetNanoseconds: (names & CalendarFieldNames.Offset) != 0 ? ReadOffset(realm, obj) : null,
+            OffsetNanoseconds: Has(names, CalendarFieldNames.Offset) ? ReadOffset(realm, obj) : null,
             Second: hasTime ? ReadInteger(realm, obj, "second") : null,
-            TimeZone: (names & CalendarFieldNames.TimeZone) != 0
-                ? ReadTimeZone(engine, realm, obj, required: (names & CalendarFieldNames.TimeZoneRequired) != 0)
+            TimeZone: Has(names, CalendarFieldNames.TimeZone)
+                ? ReadTimeZone(engine, realm, obj, required: Has(names, CalendarFieldNames.TimeZoneRequired))
                 : null,
             Year: hasYear ? ReadYear(realm, obj) : null);
     }
+
+    private static bool Has(CalendarFieldNames names, CalendarFieldNames name) => (names & name) != CalendarFieldNames.None;
 
     private static int? ReadInteger(Realm realm, ObjectInstance obj, string name)
     {
@@ -178,9 +182,9 @@ internal readonly record struct CalendarFieldsRecord(
         }
 
         return new CalendarFieldsRecord(
-            Day: (names & CalendarFieldNames.Day) != 0 ? day : null,
-            MonthCode: (names & CalendarFieldNames.Month) != 0 ? monthCode : null,
-            Year: (names & CalendarFieldNames.Year) != 0 ? year : null);
+            Day: Has(names, CalendarFieldNames.Day) ? day : null,
+            MonthCode: Has(names, CalendarFieldNames.Month) ? monthCode : null,
+            Year: Has(names, CalendarFieldNames.Year) ? year : null);
     }
 
     /// <summary>The fields a date and its time have in a calendar.</summary>
