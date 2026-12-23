@@ -72,7 +72,7 @@ public class HostCallbackTurnTests
                 turn = callback!;
             }
 
-            _thread = new Thread(() => Failure = Caught.Exception(turn)) { IsBackground = true };
+            _thread = new Thread(() => Failure = Caught.Exception(turn)) { IsBackground = true, Name = "the turn" };
             _thread.Start();
             _entered.Wait(Ceiling).Should().BeTrue("the turn has to be inside the engine before anything is tried");
         }
@@ -95,7 +95,7 @@ public class HostCallbackTurnTests
             LetGo();
         }
 
-        internal void Join() => _thread.Join(Ceiling).Should().BeTrue();
+        internal void Join() => HostCallbackTurnTests.Join(_thread);
 
         public void Dispose()
         {
@@ -107,11 +107,36 @@ public class HostCallbackTurnTests
     }
 
     /// <summary>
+    /// The thread <see cref="WaitUntilBlocked"/> is looking at, for <see cref="Join"/> to name. The tests of a
+    /// fixture run one after another.
+    /// </summary>
+    private static volatile Thread? _watched;
+
+    /// <summary>
     /// Returns once <paramref name="thread"/> is blocked in a wait, which for a thread inside a Jint call means
     /// that Jint made it wait, or once <paramref name="done"/> says there is nothing left to wait for.
     /// </summary>
+    /// <remarks>
+    /// Only for a wait that blocks until something ends it. One that polls spins before it blocks each time, and on
+    /// a loaded machine the spinning can use up every interval, so that the thread is never seen blocked.
+    /// </remarks>
     private static void WaitUntilBlocked(Thread thread, Func<bool> done)
-        => SpinWait.SpinUntil(() => done() || (thread.ThreadState & ThreadState.WaitSleepJoin) != 0, Ceiling);
+    {
+        _watched = thread;
+        SpinWait.SpinUntil(() => done() || (thread.ThreadState & ThreadState.WaitSleepJoin) != 0, Ceiling);
+        _watched = null;
+    }
+
+    private static void Join(Thread thread)
+    {
+        var ended = thread.Join(Ceiling);
+        var watched = _watched;
+        ended.Should().BeTrue(
+            "{0} has to end; it is {1}, and {2}",
+            thread.Name,
+            thread.ThreadState,
+            watched is null ? "no thread is being watched" : $"{watched.Name}, watched until it blocks, is {watched.ThreadState}");
+    }
 
     /// <summary>
     /// Runs the wait on a thread of its own, so that the turn can watch that thread and nothing else blocks it.
@@ -134,13 +159,13 @@ public class HostCallbackTurnTests
             failure = Caught.Exception(() => { value = wait(); });
             Volatile.Write(ref done, true);
         })
-        { IsBackground = true };
+        { IsBackground = true, Name = "the wait" };
 
         waiter.Start();
         turn.LetGoOnceBlocked(waiter, () => Volatile.Read(ref done), inside);
         turn.Join();
         afterwards?.Invoke();
-        waiter.Join(Ceiling).Should().BeTrue();
+        Join(waiter);
         return (value, failure);
     }
 
@@ -506,7 +531,7 @@ public class HostCallbackTurnTests
                 refusal = Caught.Exception(second!);
                 Volatile.Write(ref ended, true);
             })
-            { IsBackground = true };
+            { IsBackground = true, Name = "the second callback" };
             secondThread.Start();
             WaitUntilBlocked(secondThread, () => Volatile.Read(ref ended));
         }
@@ -517,7 +542,7 @@ public class HostCallbackTurnTests
             DispatchTheSecond,
             afterwards: () =>
             {
-                secondThread!.Join(Ceiling).Should().BeTrue();
+                Join(secondThread!);
                 turn.Engine.Tasks.Post(static () => { });
             });
 
@@ -543,7 +568,7 @@ public class HostCallbackTurnTests
         var served = false;
         var threads = new List<(Thread Thread, Func<Exception?> Refusal)>();
 
-        void DispatchAndWaitUntilBlocked(Action callback)
+        void DispatchAndWaitUntilBlocked(Action callback, string name)
         {
             var ended = false;
             Exception? refusal = null;
@@ -552,7 +577,7 @@ public class HostCallbackTurnTests
                 refusal = Caught.Exception(callback);
                 Volatile.Write(ref ended, true);
             })
-            { IsBackground = true };
+            { IsBackground = true, Name = name };
             threads.Add((thread, () => refusal));
             thread.Start();
             WaitUntilBlocked(thread, () => Volatile.Read(ref ended));
@@ -560,11 +585,11 @@ public class HostCallbackTurnTests
 
         engine.SetValue("later", new Action<Action, Action>((a, b) => (first, second) = (a, b)));
         engine.SetValue("gate", new Func<Task>(() => gate.Task));
-        engine.SetValue("dispatchFirst", new Action(() => DispatchAndWaitUntilBlocked(first!)));
+        engine.SetValue("dispatchFirst", new Action(() => DispatchAndWaitUntilBlocked(first!, "the first callback")));
         engine.SetValue("dispatchSecondOnceTheDrainIsClosing", new Action(() =>
         {
             WaitUntilBlocked(waiter!, () => Volatile.Read(ref unwrapped));
-            DispatchAndWaitUntilBlocked(second!);
+            DispatchAndWaitUntilBlocked(second!, "the second callback");
         }));
         engine.SetValue("markServed", new Action(() => served = true));
 
@@ -584,18 +609,22 @@ public class HostCallbackTurnTests
             failure = Caught.Exception(() => { value = promise.UnwrapIfPromise(Ceiling); });
             Volatile.Write(ref unwrapped, true);
         })
-        { IsBackground = true };
+        { IsBackground = true, Name = "the drain" };
+
+        // The drain runs this first, so once it has run, whatever the gate lets through runs in the drain too.
+        using var draining = new ManualResetEventSlim();
+        engine.Tasks.Post(draining.Set);
         waiter.Start();
-        WaitUntilBlocked(waiter, () => Volatile.Read(ref unwrapped));
+        draining.Wait(Ceiling).Should().BeTrue("a drain runs what is queued");
         gate.SetResult(true);
 
-        waiter.Join(Ceiling).Should().BeTrue();
+        Join(waiter);
         failure.Should().BeNull();
         value!.AsNumber().Should().Be(42);
         threads.Should().HaveCount(2);
         foreach (var (thread, refusal) in threads)
         {
-            thread.Join(Ceiling).Should().BeTrue();
+            Join(thread);
             refusal().Should().BeNull("the drain was outstanding when the callback arrived");
         }
 
@@ -639,5 +668,130 @@ public class HostCallbackTurnTests
 
         (await pending).AsNumber().Should().Be(42);
         engine.Evaluate("1 + 1").AsNumber().Should().Be(2);
+    }
+
+    /// <summary>
+    /// A callback that has to wait for its engine just as the entry that handed it out ends. The first one that
+    /// ever waits for an engine is the one that can be missed.
+    /// </summary>
+    [Test]
+    public void ACallbackThatArrivesAsTheEntryEndsIsWoken()
+    {
+        var script = Engine.PrepareScript("later(() => { }); hold();");
+
+        MeetOnManyEngines(arrive =>
+        {
+            Action? callback = null;
+            var engine = new Engine();
+            engine.SetValue("later", new Action<Action>(c => callback = c));
+
+            // One that comes only when the entry is over already may be refused. It may not be left waiting.
+            engine.SetValue("hold", new Action(() => arrive(() => Caught.Exception(callback!))));
+            engine.Execute(script);
+        });
+    }
+
+    /// <summary>
+    /// A wait that finds a callback in the engine just as that callback ends.
+    /// </summary>
+    [Test]
+    public void AWaitThatArrivesAsTheTurnEndsIsWoken()
+    {
+        var script = Engine.PrepareScript("new Promise(resolve => later(() => { hold(); resolve(42); }))");
+
+        MeetOnManyEngines(arrive =>
+        {
+            Action? callback = null;
+            JsValue? promise = null;
+            var engine = new Engine();
+            engine.SetValue("later", new Action<Action>(c => callback = c));
+            engine.SetValue("hold", new Action(() => arrive(() => promise!.UnwrapIfPromise(Ceiling))));
+            promise = engine.Evaluate(script);
+            callback!();
+        });
+    }
+
+    /// <summary>
+    /// Has a second thread arrive at an engine that is just being let go. A wake-up can be missed only within some
+    /// nanoseconds, so the two meet on many engines, a little earlier or later on each.
+    /// </summary>
+    /// <param name="occupy">
+    /// Occupies an engine of its own, and calls its argument from inside with what the other thread is to do.
+    /// </param>
+    private static void MeetOnManyEngines(Action<Action<Action>> occupy)
+    {
+        const int Engines = 20_000;
+        const int DelaySteps = 300;
+
+        // On a loaded machine every meeting can cost a time slice, so their number alone must not decide how long
+        // this takes.
+        var meetingTime = TimeSpan.FromSeconds(5);
+
+        Action? offered = null;
+        var stopped = false;
+
+        void SpinUntil(Func<bool> condition)
+        {
+            for (var spins = 1; !condition() && !Volatile.Read(ref stopped); spins++)
+            {
+                if (spins % 1_000 == 0)
+                {
+                    Thread.Yield();
+                }
+            }
+        }
+
+        void RunOccupants()
+        {
+            var meeting = System.Diagnostics.Stopwatch.StartNew();
+            for (var i = 0; i < Engines && meeting.Elapsed < meetingTime; i++)
+            {
+                var delay = i % DelaySteps;
+                occupy(arrival =>
+                {
+                    Volatile.Write(ref offered, arrival);
+                    SpinUntil(() => Volatile.Read(ref offered) is null);
+                    Thread.SpinWait(delay);
+                });
+            }
+        }
+
+        void RunArrivals()
+        {
+            while (true)
+            {
+                Action? arrival = null;
+                SpinUntil(() => (arrival = Volatile.Read(ref offered)) is not null);
+                if (arrival is null)
+                {
+                    return;
+                }
+
+                Volatile.Write(ref offered, null);
+                arrival();
+            }
+        }
+
+        Task UntilStopped(Action run) => DedicatedThread.RunAsync(() =>
+        {
+            try
+            {
+                run();
+            }
+            finally
+            {
+                Volatile.Write(ref stopped, true);
+            }
+        });
+
+        try
+        {
+            Task.WaitAll([UntilStopped(RunOccupants), UntilStopped(RunArrivals)], Ceiling)
+                .Should().BeTrue("letting go of an engine wakes whoever waits for it");
+        }
+        finally
+        {
+            Volatile.Write(ref stopped, true);
+        }
     }
 }
