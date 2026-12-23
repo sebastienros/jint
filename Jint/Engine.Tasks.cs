@@ -51,16 +51,21 @@ public partial class Engine
         /// (<see cref="WaitForScheduledWork(TimeSpan, System.Threading.CancellationToken)"/>).
         /// </para>
         /// <para>
-        /// It runs what is available and does not block: it is not a drain for a budget, and there is
+        /// It runs what is available and does not wait for more: it is not a drain for a budget, and there is
         /// deliberately no such method — see the loop shapes on <see cref="TimeUntilNextScheduledWork"/>.
+        /// A JavaScript callback that another thread is running in the engine is let finish first, for at most
+        /// <c>Options.Constraints.PromiseTimeout</c>.
         /// A job belonging to an evaluation cycle that
         /// <see cref="AdvancedOperations.RestoreGlobalSnapshot"/> has ended is discarded rather than run.
         /// Jobs queued before <see cref="AdvancedOperations.Retire"/> are also discarded.
         /// </para>
         /// </remarks>
+        /// <exception cref="InvalidOperationException">
+        /// Another thread is using this engine, or a callback did not finish in time.
+        /// </exception>
         public void ProcessTasks()
         {
-            using var ownership = _engine.EnterHostCall();
+            using var ownership = _engine.EnterPumpTurn();
             _engine.RunAvailableContinuations(allowTaskDrain: true);
         }
 
@@ -80,7 +85,7 @@ public partial class Engine
 
         internal void ProcessTask()
         {
-            using var ownership = _engine.EnterHostCall();
+            using var ownership = _engine.EnterPumpTurn();
             _engine._eventLoop.RunAvailableContinuations(_engine, singleTask: true, allowTaskDrain: true);
         }
 

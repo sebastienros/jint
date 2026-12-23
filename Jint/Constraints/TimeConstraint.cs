@@ -5,10 +5,17 @@ using Jint.Runtime;
 namespace Jint.Constraints;
 
 /// <summary>
-/// Fails execution once a fixed interval has elapsed, measured against a deadline captured when the
-/// constraint is reset.
+/// Fails execution once the engine has worked for a fixed interval, measured against a deadline captured when
+/// the constraint is reset.
 /// </summary>
 /// <remarks>
+/// <para>
+/// <b>The clock runs while the engine works and stands still while it waits.</b> An entry starts it with the
+/// whole interval, and leaves it stopped with the whole interval again. Whatever then runs without an entry of
+/// its own (the continuation of an <c>await</c>, a timer, a callback, a getter the host reads) runs it on what
+/// is left, so all of that work together has one interval until the next entry. <c>Engine</c> decides when:
+/// see <c>Engine.TryStartExecutionClock</c>.
+/// </para>
 /// <para>
 /// The deadline is compared inline rather than observed through a <c>CancellationTokenSource</c>
 /// timer. A timer only makes the elapsed time visible once its callback has run on the thread pool,
@@ -53,10 +60,12 @@ internal sealed class TimeConstraint : Constraint
     private readonly long _timeoutTicks;
 #endif
 
-    // Timestamp the current execution must not pass, on whichever clock this constraint reads; 0 means
-    // "no execution has started", which mirrors the previous null-CancellationTokenSource state where
-    // Check never failed.
+    // Timestamp the current execution must not pass, on whichever clock this constraint reads; 0 means that no
+    // execution has started or that the clock is stopped, and Check never fails then.
     private long _deadline;
+
+    // What was left of the interval when the clock was stopped. Not positive once the interval is used up.
+    private long _remaining;
 
     internal TimeConstraint(TimeSpan timeout)
     {
@@ -103,12 +112,38 @@ internal sealed class TimeConstraint : Constraint
         }
     }
 
-    public override void Reset()
-    {
-        var deadline = GetTimestamp() + _timeoutTicks;
+    /// <summary>Starts the clock with the whole interval.</summary>
+    public override void Reset() => Run(_timeoutTicks);
 
-        // 0 is the not-started sentinel, so never store it as a real deadline
+    /// <summary>
+    /// Whether the clock was stopped and waits for the next work. <see langword="false"/> until the first
+    /// execution, which is what leaves an engine that was never entered without a time limit.
+    /// </summary>
+    internal bool IsStopped { get; private set; }
+
+    /// <summary>Goes on with what was left when the clock was stopped.</summary>
+    internal void Start() => Run(_remaining);
+
+    /// <summary>Stops the clock and keeps what is left.</summary>
+    internal void Stop() => StopWith(_deadline - GetTimestamp());
+
+    /// <summary>Stops the clock with the whole interval left.</summary>
+    internal void Rewind() => StopWith(_timeoutTicks);
+
+    private void Run(long remaining)
+    {
+        var deadline = GetTimestamp() + remaining;
+
+        // 0 is the sentinel of a clock that does not run, so never store it as a real deadline
         _deadline = deadline == 0 ? 1 : deadline;
+        IsStopped = false;
+    }
+
+    private void StopWith(long remaining)
+    {
+        _remaining = remaining;
+        _deadline = 0;
+        IsStopped = true;
     }
 
 #if NET8_0_OR_GREATER

@@ -5,17 +5,19 @@ using Jint.Runtime;
 namespace Jint.Browser.Runtime;
 
 /// <summary>
-/// The two constraints that bound one turn of a page's loop, and the bracket that arms them.
+/// The limits of one turn of a page's loop, and the bracket that arms them.
 /// </summary>
 /// <remarks>
 /// <para>
 /// <b>Why a bracket at all.</b> The repository-root <c>AGENTS.md</c> gotcha applies to a page twice over. A
-/// page is a host-driven sequence of entries, so <c>Options.LimitExecutionTime</c> re-arms its deadline for
-/// each one and bounds none of them together; and a page's event loop is <i>pumped</i>, so a job chain
-/// running under <c>Tasks.ProcessTasks</c> never reaches <c>ExecuteWithConstraints</c> at all and a
-/// per-entry timeout there never fires. The two constraints whose <c>Reset()</c> the host owns are the only
-/// ones that survive both — <see cref="OperationDeadlineConstraint"/> for wall-clock and
-/// <see cref="MemoryLimitConstraint"/> for allocation — and this is where a page arms them.
+/// page is a host-driven sequence of entries, and each entry starts <c>LimitStatements</c>,
+/// <c>LimitExecutionTime</c> and every other resettable constraint again, so they bound no turn that makes
+/// several. And a page's event loop is <i>pumped</i>: a task running under <c>Tasks.ProcessTask</c> never
+/// reaches <c>ExecuteWithConstraints</c> at all, so it is not an entry and starts nothing again. The bracket
+/// answers both. It starts the resettable constraints for the turn as an entry would, and it arms the two
+/// whose window the host owns, which no entry inside the turn starts again:
+/// <see cref="OperationDeadlineConstraint"/> for wall-clock and <see cref="MemoryLimitConstraint"/> for
+/// allocation.
 /// </para>
 /// <para>
 /// <b>One code path for both profiles.</b> The constraints are found on the engine rather than created here:
@@ -36,10 +38,11 @@ namespace Jint.Browser.Runtime;
 /// allocation budget is <i>not</i> re-armed for a nested turn — the enclosing turn's is what bounds it —
 /// because <see cref="MemoryLimitConstraint.Begin"/> refuses to start while the engine is executing, which
 /// is exactly where a nested turn may be opened from once the parser driver can run a script from inside
-/// one. So the two halves of a nested turn end differently and deliberately: a script that runs out of
-/// <i>time</i> ends and the parse goes on, while one that runs out of <i>allocation</i> has spent the whole
-/// turn's budget and the navigation fails with it. A document that allocated a page's budget away has
-/// nothing left to finish loading with.
+/// one. The resettable constraints follow the deadline, except in that very place: a script that opened a
+/// turn, as <c>document.write</c> does, would renew its own limits with it. So the two halves of a nested
+/// turn end differently and deliberately: a script that runs out of <i>time</i> ends and the parse goes on,
+/// while one that runs out of <i>allocation</i> has spent the whole turn's budget and the navigation fails
+/// with it. A document that allocated a page's budget away has nothing left to finish loading with.
 /// </para>
 /// <para>
 /// Everything here is touched on the thread that owns the engine, which is the page loop for a page and the
@@ -48,6 +51,7 @@ namespace Jint.Browser.Runtime;
 /// </remarks>
 internal sealed class PageBudget : IEventLoopTaskBudget
 {
+    private readonly Engine _engine;
     private readonly OperationDeadlineConstraint? _deadline;
     private readonly MemoryLimitConstraint? _memory;
     private readonly TimeSpan _turn;
@@ -66,15 +70,16 @@ internal sealed class PageBudget : IEventLoopTaskBudget
     private bool _lastDeadlineExpired;
     private bool _lastMemoryExceeded;
 
-    private PageBudget(OperationDeadlineConstraint? deadline, MemoryLimitConstraint? memory, TimeSpan turn, long memoryLimit)
+    private PageBudget(Engine engine, OperationDeadlineConstraint? deadline, MemoryLimitConstraint? memory, TimeSpan turn, long memoryLimit)
     {
+        _engine = engine;
         _deadline = deadline;
         _memory = memory;
         _turn = turn;
         _memoryLimit = memoryLimit;
     }
 
-    /// <summary>The budget bracketing every turn of <paramref name="engine"/>, or a disabled one.</summary>
+    /// <summary>The budget bracketing every turn of <paramref name="engine"/>.</summary>
     /// <remarks>
     /// A <see cref="MemoryLimitConstraint"/> is taken only where the runtime can account allocations at all:
     /// its <c>Begin</c> throws <see cref="PlatformNotSupportedException"/> where it cannot, and a page loop
@@ -90,7 +95,7 @@ internal sealed class PageBudget : IEventLoopTaskBudget
             ? engine.Constraints.Find<MemoryLimitConstraint>()
             : null;
 
-        var budget = new PageBudget(deadline, memory, turn, options.MemoryLimit);
+        var budget = new PageBudget(engine, deadline, memory, turn, options.MemoryLimit);
         engine.Tasks.ConfigureTaskBudget(budget);
         return budget;
     }
@@ -106,13 +111,7 @@ internal sealed class PageBudget : IEventLoopTaskBudget
         return true;
     }
 
-    void IEventLoopTaskBudget.EndTask()
-    {
-        if (IsArmed)
-        {
-            EndTurn();
-        }
-    }
+    void IEventLoopTaskBudget.EndTask() => EndTurn();
 
     /// <summary>Gets the number of the innermost turn open now, or zero outside every turn.</summary>
     /// <remarks>
@@ -186,17 +185,9 @@ internal sealed class PageBudget : IEventLoopTaskBudget
         return duration.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture) + "s";
     }
 
-    /// <summary>Whether anything is actually bounded, which is what makes a turn worth bracketing.</summary>
-    internal bool IsArmed => _deadline is not null || _memory is not null;
-
     /// <summary>Opens one turn. Dispose it in a <c>finally</c>; nesting is allowed and documented above.</summary>
     internal TurnScope BeginTurn()
     {
-        if (!IsArmed)
-        {
-            return default;
-        }
-
         var depth = ++_depth;
 
         if (depth > 1)
@@ -205,6 +196,7 @@ internal sealed class PageBudget : IEventLoopTaskBudget
         }
 
         _current = ++_serial;
+        ResetEntryLimits(turnEnded: false);
 
         // Deliberately no cancellation token: the engine already carries a CancellationConstraint over the
         // page's own token (BrowserEngineFactory registers it), and handing the same token here as well
@@ -236,6 +228,7 @@ internal sealed class PageBudget : IEventLoopTaskBudget
             // Back to the enclosing turn, which gets a full budget rather than what is left of its own: the
             // time the nested turn spent was charged to a bound of its own, and a document is not failed for
             // containing more than one script.
+            ResetEntryLimits(turnEnded: false);
             _deadline?.Begin(_turn);
             return;
         }
@@ -243,8 +236,22 @@ internal sealed class PageBudget : IEventLoopTaskBudget
         _depth = 0;
         _current = 0;
         _enclosing?.Clear();
+        ResetEntryLimits(turnEnded: true);
         _deadline?.End();
         _memory?.End();
+    }
+
+    /// <summary>
+    /// Starts <c>LimitStatements</c>, <c>LimitExecutionTime</c> and the host's own constraints again, unless a
+    /// script is running: they are then that script's. After the outermost turn the time limit stands still, so
+    /// that an idle page does not use it up.
+    /// </summary>
+    private void ResetEntryLimits(bool turnEnded)
+    {
+        if (!_engine.IsEvaluationInProgress)
+        {
+            _engine.ResetConstraints(entryEnded: turnEnded);
+        }
     }
 
     /// <summary>Whether the turn's own deadline has passed, by the clock that deadline is armed from.</summary>
@@ -283,7 +290,7 @@ internal sealed class PageBudget : IEventLoopTaskBudget
     internal static bool IsBudgetFailure(Exception exception)
         => exception is TimeoutException or MemoryLimitExceededException;
 
-    /// <summary>One open turn. A <c>readonly struct</c>, so an armed turn costs no allocation.</summary>
+    /// <summary>One open turn. A <c>readonly struct</c>, so a turn costs no allocation.</summary>
     internal readonly struct TurnScope : IDisposable
     {
         private readonly PageBudget? _budget;

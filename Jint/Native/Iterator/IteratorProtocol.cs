@@ -26,18 +26,10 @@ internal abstract class IteratorProtocol
     {
         var args = _engine._jsValueArrayPool.RentArray(_argCount);
         var done = false;
-        var iterations = 0;
         try
         {
             while (ShouldContinue)
             {
-                // Check constraints periodically so a huge (or native-backed) iterator cannot run
-                // uninterrupted; the surrounding try closes the iterator and returns the pool array.
-                if (++iterations % Engine.ConstraintCheckInterval == 0)
-                {
-                    _engine.Constraints.Check();
-                }
-
                 if (!_iterator.TryIteratorStepValue(out var currentValue))
                 {
                     done = true;
@@ -84,18 +76,10 @@ internal abstract class IteratorProtocol
 
         var invoker = CallbackInvoker.Rent(target.Engine, callable, 2);
 
-        var iterations = 0;
         try
         {
             do
             {
-                // Check constraints periodically so a huge (or native-backed) iterable cannot run
-                // uninterrupted (covers new Map/WeakMap and Object.fromEntries).
-                if (++iterations % Engine.ConstraintCheckInterval == 0)
-                {
-                    target.Engine.Constraints.Check();
-                }
-
                 if (!iterable.TryIteratorStepValue(out var temp))
                 {
                     return;

@@ -28,16 +28,11 @@ public class IntlSupportedTimeZonesTests
             engine.Evaluate($"zones.includes('{primary}')").AsBoolean().Should().BeTrue(primary + " is a primary identifier");
         }
 
-#if NETFRAMEWORK
-        // The default provider resolves no IANA name outside its Windows table on .NET Framework, so such a zone is not available.
-        engine.Evaluate("zones.includes('Europe/Riga')").AsBoolean().Should().BeFalse();
-#else
         // zone.tab names that tzdata's default build links to another country's zone, and Zones the old list missed.
         foreach (var primary in new[] { "Atlantic/Reykjavik", "Europe/Bratislava", "Africa/Accra", "Arctic/Longyearbyen", "Antarctica/Vostok", "CST6CDT", "Europe/Riga" })
         {
             engine.Evaluate($"zones.includes('{primary}')").AsBoolean().Should().BeTrue(primary + " is a primary identifier");
         }
-#endif
     }
 
     [Test]

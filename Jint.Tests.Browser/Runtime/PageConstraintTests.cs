@@ -15,9 +15,8 @@ using Browser = global::Jint.Browser.Browser;
 /// </summary>
 /// <remarks>
 /// Every case here is about something that cannot be bounded by an ordinary engine constraint. A page is a
-/// host-driven sequence of entries and its event loop is pumped, so <c>LimitExecutionTime</c> re-arms per
-/// entry and never fires inside a job chain at all; what a page is bounded by is the two constraints whose
-/// window the host owns, armed around every turn.
+/// host-driven sequence of entries, each of which starts <c>LimitExecutionTime</c> again; what a turn is
+/// bounded by is the two constraints whose window the host owns, armed around every turn.
 /// </remarks>
 public sealed class PageConstraintTests
 {

@@ -466,9 +466,9 @@ token stops its workers too, which is a restriction travelling and not a grant).
 
 ### 7.2 The truth about a pumped engine
 
-`ProcessTasks` runs jobs raw — no `ExecuteWithConstraints`, so **no `ResetConstraints()`**. On a worker that is
-only ever pumped, `TimeoutInterval` **never fires** (its deadline stays at the unarmed sentinel) and
-`MaxStatements` is a **lifetime** budget that eventually throws forever.
+`ProcessTasks` runs jobs raw — no `ExecuteWithConstraints`, so **no `ResetConstraints()`**. Starting the worker's
+script is its one entry, and everything pumped after that shares what the entry left: `TimeoutInterval` (which counts
+only while a turn runs) and `MaxStatements` are **lifetime** budgets that eventually throw forever.
 
 **Memory is the exception since #3036 landed.** Every event-loop job now runs inside an allocation segment and
 is `Check()`ed as it completes (`Engine.RunEventLoopJob`), with the operation state captured at *registration*
@@ -480,7 +480,8 @@ The worker budget is therefore a **pair**: `OperationDeadlineConstraint` for tim
 allocations — both armed once, both surviving the per-entry reset — while cancellation-shaped constraints handle
 termination. Bracketing every pump turn in `ExecuteWithConstraints` was considered and rejected in writing: it
 changes behaviour for every existing pumping host and re-creates the per-entry-budget trap in a new place.
-Pinned honestly by `APumpedWorkersTimeoutIntervalNeverFires` and `AReplayedMemoryLimitBoundsAWorkerJob`.
+The shared interval is pinned by `HostExecutionTimeLimitTests`, the memory half by
+`AReplayedMemoryLimitBoundsAWorkerJob`.
 
 ### 7.3 Security posture inherits; grants do not
 
@@ -830,8 +831,7 @@ plus `Jint.Tests/Runtime/OptionsSecurityPostureTests.cs`, which outlives this fe
 
 **Scope & constraints** — `TheWorkerGlobalHasNoWorkerGlobalScopeInterfaceObject` ·
 **`ImportScriptsThrowsTypeError`** (present and throwing, not absent) · `WorkerOnMessageErrorExists` ·
-**`NestedWorkersAreRefusedByDefault`** · **`APumpedWorkersTimeoutIntervalNeverFires`** (the honest pin — it
-stops a later change silently unbounding workers a different way) · `AReplayedMemoryLimitBoundsAWorkerJob`
+**`NestedWorkersAreRefusedByDefault`** · `AReplayedMemoryLimitBoundsAWorkerJob`
 (#3036's job-segment accounting, proven on the worker shape)
 
 **`Jint.Tests.PublicInterface`, later steps** — `AWorkerDoesNotInheritNetworkAccess` ·

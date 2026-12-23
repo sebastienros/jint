@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using Jint.Runtime;
 using Jint.Runtime.Modules;
@@ -55,14 +56,16 @@ public class HostModuleImportStateTests
     }
 
     [Test]
-    public void ImportingAModuleStillSuspendedOnTopLevelAwaitWaitsForIt()
+    public Task ImportingAModuleStillSuspendedOnTopLevelAwaitWaitsForIt() => DedicatedThread.RunAsync(() =>
     {
         var gate = new TaskCompletionSource<int>();
 
         var engine = new Engine(options =>
         {
             options.ExperimentalFeatures = ExperimentalFeature.TaskInterop;
-            options.Constraints.PromiseTimeout = TimeSpan.FromSeconds(30);
+            // A wedge ceiling: an import that does not wait fails at once, so no budget can hide that. Thirty seconds
+            // was reached by a Windows net472 leg whose thread pool had no worker left to settle the gate.
+            options.Constraints.PromiseTimeout = TestBudgets.WedgeCeiling;
             options.UseModules(new DictionaryModuleLoader(new Dictionary<string, string>
             {
                 ["m"] = "const x = await gate(); export const v = x;",
@@ -79,9 +82,9 @@ public class HostModuleImportStateTests
         // Settled a good while later, so that nothing is queued when the blocking import starts and the
         // continuations it runs on the way out cannot finish the module for it. Waiting the top-level await
         // out has to be the import's own doing.
-        _ = Task.Run(async () =>
+        var release = DedicatedThread.RunAsync(() =>
         {
-            await Task.Delay(300).ConfigureAwait(false);
+            Thread.Sleep(300);
             gate.SetResult(7);
         });
 
@@ -89,5 +92,6 @@ public class HostModuleImportStateTests
 
         ns.Get("v").AsNumber().Should().Be(7);
         operation.IsCompleted.Should().BeTrue();
-    }
+        release.GetAwaiter().GetResult();
+    });
 }
