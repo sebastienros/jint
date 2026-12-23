@@ -399,7 +399,7 @@ internal static class Throw
             : clrException;
         errorConstructor ??= clrException is JavaScriptException { Error: ObjectInstance javaScriptError }
             ? GetErrorConstructor(engine, javaScriptError)
-            : engine.Realm.Intrinsics.Error;
+            : ThrowCompletion.EngineLessErrorConstructor(clrException, engine.Realm) ?? engine.Realm.Intrinsics.Error;
         var error = errorConstructor.Construct(message);
 
         // The error value survives the interpreter's throw-completion reconstruction (the .NET exception
