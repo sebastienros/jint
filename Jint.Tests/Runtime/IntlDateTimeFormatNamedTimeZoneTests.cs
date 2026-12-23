@@ -58,10 +58,8 @@ public class IntlDateTimeFormatNamedTimeZoneTests
             .AsString().Should().Be(expected);
     }
 
-#if !NETFRAMEWORK
     // Volgograd moved from UTC+3 to UTC+4 on 28 October 2018 and back on 27 December 2020: a new standard offset for two
-    // years, not a summer. Which metazone names it then is CLDR's history, not what this pins. (.NET Framework's default
-    // provider does not know the zone.)
+    // years, not a summer. Which metazone names it then is CLDR's history, not what this pins.
     [Test]
     public void DoesNotNameAStandardOffsetAZoneMovedToSummerTime()
     {
@@ -69,7 +67,6 @@ public class IntlDateTimeFormatNamedTimeZoneTests
             .Evaluate($"new Intl.DateTimeFormat('en-US', {{ timeZone: 'Europe/Volgograd', {Clock}, timeZoneName: 'long' }}).format(Date.UTC(2018, 10, 15, 12))")
             .AsString().Should().StartWith("17:00 ").And.EndWith(" Standard Time");
     }
-#endif
 
     // CLDR names Europe/London's and Europe/Dublin's summers themselves; their metazone, GMT, has no daylight names, so a
     // short summer name is CLDR's GMT format - as Node writes them all.
@@ -130,10 +127,11 @@ public class IntlDateTimeFormatNamedTimeZoneTests
     [TestCase("+00:00", "Date.UTC(2024, 0, 15, 12)", "long", "Greenwich Mean Time")]
     [TestCase("+00:00", "Date.UTC(2024, 0, 15, 12)", "short", "GMT")]
     [TestCase("+00:00", "Date.UTC(2024, 0, 15, 12)", "longGeneric", "Greenwich Mean Time")]
-#if !NETFRAMEWORK
-    // (.NET Framework's default provider knows none of these zones.)
     [TestCase("America/Chihuahua", "Date.UTC(2020, 0, 15, 12)", "long", "Mexican Pacific Standard Time")]
+#if !NETFRAMEWORK
+    // (.NET Framework has the history of the Windows zone Chihuahua moved to in 2022, UTC-6 in 2020 as well.)
     [TestCase("America/Chihuahua", "Date.UTC(2020, 0, 15, 12)", "short", "GMT-7")]
+#endif
     [TestCase("America/Chihuahua", "Date.UTC(2020, 0, 15, 12)", "longGeneric", "Mexican Pacific Time")]
     [TestCase("America/Chihuahua", "Date.UTC(2020, 0, 15, 12)", "shortGeneric", "Chihuahua Time")]
     [TestCase("America/Chihuahua", "Date.UTC(2024, 0, 15, 12)", "long", "Central Standard Time")]
@@ -147,7 +145,6 @@ public class IntlDateTimeFormatNamedTimeZoneTests
     [TestCase("Africa/Algiers", "Date.UTC(2024, 0, 15, 12)", "shortGeneric", "Algeria Time")]
     [TestCase("Europe/Zagreb", "Date.UTC(2024, 0, 15, 12)", "shortGeneric", "Croatia Time")]
     [TestCase("Etc/GMT+0", "Date.UTC(2024, 0, 15, 12)", "long", "Greenwich Mean Time")]
-#endif
     public void NamesAZoneByCldrsEnglishNames(string timeZone, string instant, string style, string expected)
     {
         new Engine().Evaluate($"new Intl.DateTimeFormat('en-US', {{ timeZone: '{timeZone}', timeZoneName: '{style}' }}).formatToParts({instant}).find(p => p.type === 'timeZoneName').value")
@@ -212,13 +209,10 @@ public class IntlDateTimeFormatNamedTimeZoneTests
     [TestCase("America/New_York", "shortOffset", "8 AM GMT-4")]
     [TestCase("Asia/Kolkata", "longOffset", "5 PM GMT+05:30")]
     [TestCase("Asia/Kolkata", "shortOffset", "5 PM GMT+5:30")]
-#if !NETFRAMEWORK
-    // (.NET Framework's default provider knows neither Newfoundland's zone nor Abidjan's.)
     [TestCase("America/St_Johns", "longOffset", "9 AM GMT-02:30")]
     [TestCase("America/St_Johns", "shortOffset", "9 AM GMT-2:30")]
     [TestCase("Africa/Abidjan", "longOffset", "12 PM GMT+00:00")]
     [TestCase("Africa/Abidjan", "shortOffset", "12 PM GMT+0")]
-#endif
     [TestCase("UTC", "longOffset", "12 PM GMT+00:00")]
     [TestCase("UTC", "shortOffset", "12 PM GMT+0")]
     [TestCase("Europe/London", "longOffset", "1 PM GMT+01:00")]
@@ -242,21 +236,23 @@ public class IntlDateTimeFormatNamedTimeZoneTests
             .AsString().Should().Be("09:00:00");
     }
 
-    // Europe/Riga is outside DefaultTimeZoneProvider's IANA-to-Windows table, so only a runtime with IANA data knows it.
     [Test]
     public void AZoneTheProviderCannotResolveIsRefusedAtConstruction()
     {
-        var engine = new Engine();
-        const string Riga = "new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Riga', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' })";
+        var engine = new Engine(options => options.Temporal.TimeZoneProvider = new KnowsNoRiga());
 
-#if NETFRAMEWORK
-        engine.Evaluate($"try {{ {Riga}; 'accepted' }} catch (e) {{ e.constructor.name }}").AsString().Should().Be("RangeError");
+        engine.Evaluate("try { new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Riga' }); 'accepted' } catch (e) { e.constructor.name }")
+            .AsString().Should().Be("RangeError");
         engine.Evaluate("try { new Temporal.ZonedDateTime(0n, 'Europe/Riga'); 'accepted' } catch (e) { e.constructor.name }")
             .AsString().Should().Be("RangeError");
-#else
-        engine.Evaluate($"{Riga}.format(Date.UTC(2024, 0, 15, 12))").AsString().Should().Be("14:00");
-#endif
     }
+}
+
+file sealed class KnowsNoRiga : DefaultTimeZoneProvider
+{
+    public override bool IsValidTimeZone(string timeZoneId) => timeZoneId != "Europe/Riga" && base.IsValidTimeZone(timeZoneId);
+
+    public override string? CanonicalizeTimeZone(string timeZoneId) => timeZoneId == "Europe/Riga" ? null : base.CanonicalizeTimeZone(timeZoneId);
 }
 
 /// <summary>

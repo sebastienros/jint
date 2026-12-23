@@ -11,13 +11,14 @@ internal sealed record MetaZoneChange(long? FromUnixSeconds, string? MetaZone);
 /// <summary>
 /// One CLDR zone. <paramref name="Country"/> is its territory, null for a zone of no country (<c>Etc/GMT+5</c>), and
 /// <paramref name="NamedByCountry"/> whether its generic location is its country's - the country's only zone, or its
-/// primary one - rather than its exemplar city's.
+/// primary one - rather than its exemplar city's. <paramref name="WindowsZone"/> is the Windows zone it is in, null for one
+/// CLDR puts in none (<c>Antarctica/Troll</c>).
 /// </summary>
-internal sealed record ZoneEntry(string Iana, string CldrId, string? Country, bool NamedByCountry, List<MetaZoneChange> MetaZones);
+internal sealed record ZoneEntry(string Iana, string CldrId, string? Country, bool NamedByCountry, string? WindowsZone, List<MetaZoneChange> MetaZones);
 
 /// <summary>
 /// What CLDR says a time zone is, in no language: every zone, by its IANA name, with its aliases, its metazone history,
-/// its country and whether its country or its city names its location, and the Windows zone identifiers. Read from
+/// its country and whether its country or its city names its location, its Windows zone, and the Windows zone identifiers. Read from
 /// <c>cldr-common</c>'s XML, which cldr-json splits over packages this generator does not otherwise need.
 /// </summary>
 internal sealed class ZoneTable
@@ -125,20 +126,30 @@ internal sealed class ZoneTable
 
         var primaryZones = meta.Element("primaryZones")!.Elements("primaryZone").ToDictionary(p => (string) p.Attribute("iso3166")!, p => p.Value, StringComparer.Ordinal);
 
-        // Countries: windowsZones.xml's territory, else the BCP 47 identifier's region.
+        // Countries: windowsZones.xml's territory, else the BCP 47 identifier's region. Its territory 001 rows name each
+        // Windows zone, and the others, ZZ (no country) among them, list the zones in it.
         var country = new Dictionary<string, string>(StringComparer.Ordinal);
+        var windowsZoneOf = new Dictionary<string, string>(StringComparer.Ordinal);
         var windowsZoneIds = new SortedDictionary<string, string>(StringComparer.Ordinal);
         foreach (var row in inputs.ZoneXml[WindowsZones].Descendants("mapZone"))
         {
             var zones = ((string) row.Attribute("type")!).Split(' ', StringSplitOptions.RemoveEmptyEntries);
             var territory = (string) row.Attribute("territory")!;
+            var windowsId = (string) row.Attribute("other")!;
             if (string.Equals(territory, "001", StringComparison.Ordinal))
             {
-                windowsZoneIds[(string) row.Attribute("other")!] = zones[0];
+                windowsZoneIds[windowsId] = zones[0];
+                continue;
             }
-            else if (!string.Equals(territory, "ZZ", StringComparison.Ordinal))
+
+            foreach (var zone in zones)
             {
-                foreach (var zone in zones)
+                if (!windowsZoneOf.TryAdd(zone, windowsId))
+                {
+                    problems.Add($"windowsZones.xml puts {zone} in {windowsZoneOf[zone]} and in {windowsId}");
+                }
+
+                if (!string.Equals(territory, "ZZ", StringComparison.Ordinal))
                 {
                     country[zone] = territory;
                 }
@@ -153,13 +164,17 @@ internal sealed class ZoneTable
             }
         }
 
-        foreach (var (zone, region) in country)
+        foreach (var zone in windowsZoneOf.Keys)
         {
             if (!cldrToIana.ContainsKey(zone))
             {
                 problems.Add($"windowsZones.xml names {zone}, which timezone.xml does not have as a zone");
             }
-            else if (!territories.Contains(region))
+        }
+
+        foreach (var (zone, region) in country)
+        {
+            if (!territories.Contains(region))
             {
                 problems.Add($"{zone}: en has no name for its territory {region}");
             }
@@ -188,6 +203,7 @@ internal sealed class ZoneTable
                 pair.Key,
                 country.GetValueOrDefault(pair.Key),
                 country.TryGetValue(pair.Key, out var region) && (zonesIn[region] == 1 || string.Equals(primaryZones.GetValueOrDefault(region), pair.Key, StringComparison.Ordinal)),
+                windowsZoneOf.GetValueOrDefault(pair.Key),
                 history.GetValueOrDefault(pair.Key) ?? [new MetaZoneChange(null, null)]))
             .OrderBy(e => e.Iana, StringComparer.Ordinal)
             .ToList();
@@ -237,9 +253,9 @@ internal sealed class ZoneTable
             {
                 internal const string CldrVersion = "{{pin.CldrVersion}}";
 
-                // Each CLDR zone by its IANA name: its country, whether its country or its city names its location, then its metazone
-                // history - the metazone in use until the first change, and each change as the Unix time it takes effect from (null:
-                // no metazone).
+                // Each CLDR zone by its IANA name: its country, whether its country or its city names its location, the Windows zone it
+                // is in, then its metazone history - the metazone in use until the first change, and each change as the Unix time it
+                // takes effect from (null: no metazone).
                 private static readonly Dictionary<string, Zone> Zones = new({{Zones.Count}}, StringComparer.OrdinalIgnoreCase)
                 {
 
@@ -247,7 +263,7 @@ internal sealed class ZoneTable
         foreach (var zone in Zones)
         {
             builder.Append("        [").Append(Literal(zone.Iana)).Append("] = new(").Append(Literal(zone.Country)).Append(", ")
-                .Append(zone.NamedByCountry ? "true" : "false").Append(", ").Append(Literal(zone.MetaZones[0].MetaZone));
+                .Append(zone.NamedByCountry ? "true" : "false").Append(", ").Append(Literal(zone.WindowsZone)).Append(", ").Append(Literal(zone.MetaZones[0].MetaZone));
             if (zone.MetaZones.Count > 1)
             {
                 builder.Append(", [").AppendJoin(", ", zone.MetaZones.Skip(1).Select(c => $"new({c.FromUnixSeconds!.Value.ToString(CultureInfo.InvariantCulture)}, {Literal(c.MetaZone)})")).Append(']');
