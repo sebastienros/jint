@@ -432,7 +432,8 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
 
         public override void CreateDataPropertyOrThrow(ulong index, JsValue value)
         {
-            if (!_target.Extensible && !_target.HasOwnIndexProperty(index))
+            // From 2^32 - 1 on it is no index of an array but an ordinary property.
+            if (index >= MaxArrayLength || (!_target.Extensible && !_target.HasOwnIndexProperty(index)))
             {
                 _target.CreateDataPropertyOrThrow(JsString.Create(index), value);
                 return;
@@ -450,8 +451,9 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
             // already own on a non-extensible receiver. Hand exactly those to the ordinary validating
             // path, which reports the failure — throwing when the caller asked for it — per
             // https://tc39.es/ecma262/#sec-ordinarysetwithowndescriptor step 3.b. Extensible arrays (the
-            // overwhelmingly common case) skip straight to the raw store on a single bool test.
-            if (!_target.Extensible && !_target.HasOwnIndexProperty(index))
+            // overwhelmingly common case) skip straight to the raw store. From 2^32 - 1 on it is no index of an
+            // array but an ordinary property, which that path creates too.
+            if (index >= MaxArrayLength || (!_target.Extensible && !_target.HasOwnIndexProperty(index)))
             {
                 _target.Set(JsString.Create(index), value, throwOnError);
                 return;
