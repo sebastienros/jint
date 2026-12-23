@@ -20,8 +20,9 @@ namespace Jint.Native.Temporal;
 /// property alone keeps <see cref="Instance"/>, the shared singleton every unconfigured engine reads.
 /// </para>
 /// <para>
-/// On Windows, Windows time zone IDs are mapped to IANA identifiers where possible. Full IANA coverage
-/// is what a derived provider backed by TimeZoneConverter or NodaTime buys.
+/// Where .NET knows only Windows time zones, as .NET Framework does, an IANA name resolves to the Windows zone CLDR puts it
+/// in. That zone's rules are right today, but it keeps one history for every IANA zone in it; the tz database's own history
+/// is what a derived provider backed by NodaTime buys.
 /// </para>
 /// </remarks>
 /// <example>
@@ -82,8 +83,9 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
     /// <summary>The bound <see cref="TimeZoneCacheCount"/> can never exceed for long.</summary>
     internal static int TimeZoneCacheBound => TimeZoneCacheCapacity;
 
-    // Common IANA to Windows mappings (subset for common cases). A name here must be one Intl.Data.TimeZoneData lists:
-    // the row makes it a time zone on Windows, and only that list gives it its spelling and makes it one for Intl.
+    // The names this provider gives the common Windows zones (BuildWindowsToIanaDict), and the zones it resolves otherwise
+    // than CLDR, whose mapping resolves every zone without a row. A name here must be one Intl.Data.TimeZoneData lists: the
+    // row makes it a time zone on Windows, and only that list gives it its spelling and makes it one for Intl.
     internal static readonly Dictionary<string, string> IanaToWindows = new(StringComparer.OrdinalIgnoreCase)
     {
         ["America/New_York"] = "Eastern Standard Time",
@@ -106,7 +108,6 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
         ["EET"] = "FLE Standard Time", // Eastern European Time (UTC+2)
         ["MET"] = "Romance Standard Time", // Middle European Time (UTC+1)
         ["WET"] = "GMT Standard Time", // Western European Time (UTC+0)
-        ["America/Ciudad_Juarez"] = "US Mountain Standard Time", // Added in TZDB 2022g
         ["Antarctica/Troll"] = "W. Europe Standard Time", // UTC+0/+2 (approximation)
         ["Antarctica/Vostok"] = "Qyzylorda Standard Time", // UTC+5 (since Dec 2023)
         ["Asia/Urumqi"] = "Central Asia Standard Time", // UTC+6
@@ -662,7 +663,7 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
 
     /// <summary>
     /// The IANA name of a Windows time zone Id: this provider's own table first, so a zone keeps the name it
-    /// has always had here, then the CLDR mapping .NET 8 and later carry for every other zone.
+    /// has always had here, then CLDR's for every other zone - .NET's copy of it on .NET 8 and later, else Jint's.
     /// </summary>
     internal static bool TryGetIanaIdForWindowsId(string windowsId, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? ianaId)
     {
@@ -672,10 +673,14 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
         }
 
 #if NET8_0_OR_GREATER
-        return TimeZoneInfo.TryConvertWindowsIdToIanaId(windowsId, out ianaId);
-#else
-        return false;
+        // False for every zone where .NET runs without ICU (invariant globalization, or NLS on Windows).
+        if (TimeZoneInfo.TryConvertWindowsIdToIanaId(windowsId, out ianaId))
+        {
+            return true;
+        }
 #endif
+
+        return Intl.Data.MetaZoneData.TryGetNameOfWindowsZone(windowsId, out ianaId);
     }
 
     /// <summary>
@@ -790,9 +795,10 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
             return direct;
         }
 
-        // Try IANA to Windows mapping (case-insensitive via dictionary comparer)
+        // Try IANA to Windows mapping (case-insensitive via dictionary comparer): .NET has CLDR's only on .NET 8 and
+        // later with ICU.
         if (IsWindowsPlatform() &&
-            IanaToWindows.TryGetValue(id, out var windowsId) &&
+            (IanaToWindows.TryGetValue(id, out var windowsId) || Intl.Data.MetaZoneData.TryGetWindowsZone(id, out windowsId)) &&
             TimeZoneInfo.TryFindSystemTimeZoneById(windowsId, out var mapped))
         {
             return mapped;

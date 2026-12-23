@@ -1,7 +1,5 @@
 #nullable enable
 
-using Jint.Native.Temporal;
-
 namespace Jint.Tests.Runtime;
 
 /// <summary>
@@ -52,11 +50,6 @@ public class TemporalTimeZoneTransitionTests
     [Test]
     public void ADayWhoseMidnightIsSkippedStartsAtTheChange()
     {
-        if (!DefaultTimeZoneProvider.Instance.IsValidTimeZone("America/Santiago"))
-        {
-            Assert.Ignore("The default provider does not know America/Santiago on this runtime.");
-        }
-
         var engine = new Engine();
         engine.Execute("var start = Temporal.ZonedDateTime.from('2024-09-08T12:00[America/Santiago]').startOfDay();");
 
@@ -64,10 +57,9 @@ public class TemporalTimeZoneTransitionTests
         engine.Evaluate("start.offset").AsString().Should().Be("-03:00");
     }
 
-#if !NETFRAMEWORK
     // Volgograd moved from UTC+3 to UTC+4 on 28 October 2018 and back on 27 December 2020: a change of base offset with no
     // daylight saving time is a transition too. Pinned by its days and the offsets either side, from outside 2020, which
-    // .NET reads from Windows' data as UTC+5 until late December. (.NET Framework's default provider does not know the zone.)
+    // .NET reads from Windows' data as UTC+5 until late December.
     [TestCase("2018-06-01", "next", "2018-10-2", "+03:00", "+04:00")]
     [TestCase("2021-06-01", "previous", "2020-12-", "+04:00", "+03:00")]
     public void AChangeOfBaseOffsetIsATransition(string from, string direction, string datePrefix, string offsetBefore, string offsetAfter)
@@ -79,5 +71,4 @@ public class TemporalTimeZoneTransitionTests
         engine.Evaluate("t.offset").AsString().Should().Be(offsetAfter);
         engine.Evaluate("t.subtract({ nanoseconds: 1 }).offset").AsString().Should().Be(offsetBefore);
     }
-#endif
 }

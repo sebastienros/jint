@@ -23,19 +23,14 @@ public class TemporalWindowsZoneNameTests
     }
 
     // The table maps Antarctica/Vostok and Asia/Urumqi to these zones only because the system has nothing closer;
-    // neither is where the zone is. .NET 8 and later name them from CLDR, .NET Framework not at all.
+    // neither is where the zone is. CLDR names them.
     [TestCase("Qyzylorda Standard Time")]
     [TestCase("Central Asia Standard Time")]
     public void AZoneTheTableOnlyApproximatesIsNotNamedByTheApproximation(string windowsId)
     {
-        var named = DefaultTimeZoneProvider.TryGetIanaIdForWindowsId(windowsId, out var name);
+        DefaultTimeZoneProvider.TryGetIanaIdForWindowsId(windowsId, out var name).Should().BeTrue();
 
         new[] { "Antarctica/Vostok", "Asia/Urumqi", "Asia/Kashgar" }.Should().NotContain(name);
-#if NETFRAMEWORK
-        named.Should().BeFalse();
-#else
-        named.Should().BeTrue();
-#endif
     }
 
     [Test]

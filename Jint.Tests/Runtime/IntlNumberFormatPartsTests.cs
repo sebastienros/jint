@@ -1125,6 +1125,34 @@ public class IntlNumberFormatPartsTests
     }
 
     /// <summary>
+    /// https://tc39.es/ecma402/#sec-tointlmathematicalvalue keeps every digit of a string and of a BigInt, so a notation finds
+    /// its exponent and rounds from those digits and not from the nearest Number. The values are Node 26's.
+    /// </summary>
+    [TestCase("notation: 'compact', roundingMode: 'ceil'", "'1000.0000000000000001'", "1.1K")]
+    [TestCase("notation: 'compact'", "'1049.9999999999999999'", "1K")]
+    [TestCase("notation: 'compact'", "'999999.9999999999999999'", "1M")]
+    [TestCase("notation: 'compact', roundingMode: 'trunc'", "'999999.9999999999999999'", "999K")]
+    [TestCase("notation: 'compact', roundingMode: 'floor'", "'-999999.9999999999999999'", "-1M")]
+    [TestCase("notation: 'compact', maximumFractionDigits: 20", "9007199254740993n", "9007.199254740993T")]
+    [TestCase("notation: 'compact', maximumFractionDigits: 20", "'999.9999999999999999'", "999.9999999999999999")]
+    [TestCase("notation: 'compact', compactDisplay: 'long', maximumFractionDigits: 20", "'-9007199254740993.25'", "-9007.19925474099325 trillion")]
+    [TestCase("notation: 'compact', maximumFractionDigits: 20, style: 'percent'", "'1000.0000000000000001'", "100.00000000000000001K%")]
+    [TestCase("notation: 'compact', maximumFractionDigits: 20, style: 'currency', currency: 'USD'", "'1000.0000000000000001'", "$1.0000000000000000001K")]
+    [TestCase("notation: 'scientific', maximumFractionDigits: 20", "'9007199254740993.25'", "9.00719925474099325E15")]
+    [TestCase("notation: 'scientific', maximumFractionDigits: 20", "'-0.00012345678901234567891'", "-1.2345678901234567891E-4")]
+    [TestCase("notation: 'scientific', maximumSignificantDigits: 21", "1234567890123456789012345n", "1.23456789012345678901E24")]
+    [TestCase("notation: 'scientific'", "10n ** 400n", "1E400")]
+    [TestCase("notation: 'scientific'", "0n", "0E0")]
+    [TestCase("notation: 'engineering', maximumFractionDigits: 20", "'99999.99999999999999999'", "99.99999999999999999999E3")]
+    [TestCase("notation: 'engineering', maximumFractionDigits: 20", "'1.5e-7'", "150E-9")]
+    public void ANotationWritesEveryDigitOfAStringOrBigInt(string options, string value, string expected)
+    {
+        var formatter = $"new Intl.NumberFormat('en', {{ {options} }})";
+        Format(formatter, value).Should().Be(expected);
+        Join(formatter, value).Should().Be(expected);
+    }
+
+    /// <summary>
     /// https://tc39.es/ecma402/#sec-partitionnumberpattern puts what
     /// https://tc39.es/ecma402/#sec-partitionnotationsubpattern returns where the style's pattern has its number, so the
     /// currency, the percent sign and the unit stand around the abbreviation or the exponent. The values are Node 26's, except
