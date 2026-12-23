@@ -10776,7 +10776,7 @@ overflowed for the largest ones. It is now rounded as a string of the same digit
 | `{ roundingMode: "trunc", maximumFractionDigits: 0 }` | 999.9999999999999 | `1,000` | `999` |
 | `{ roundingMode: "expand", maximumFractionDigits: 2 }` | 1.0000000000001 | `1` | `1.01` |
 | `{ roundingMode: "ceil" }` | 5e-324 | `0` | `0.001` |
-| `{ maximumSignificantDigits: 3 }` | `Number.MAX_VALUE` | `In,g00,000` | `180,000,…` |
+| `{ maximumSignificantDigits: 3 }` | `Number.MAX_VALUE` | `In,fin,ity` in 4.x, `In,g00,000` in earlier 5.0 | `180,000,…` |
 
 `Number.prototype.toLocaleString` changes in the same way, and so does the category of `Intl.PluralRules`:
 `new Intl.PluralRules("en", { maximumFractionDigits: 0, roundingMode: "trunc" }).select(1.99999999999999)` is `"one"` and was
