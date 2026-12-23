@@ -4,8 +4,10 @@
 // resolved as ICU's DecimalFormatSymbols resolves them. Of the 766 locales' 59748 pairs of locale and numeric system,
 // the 289 below differ from what their parent locale gives; a key is the locale for latn and the locale with a
 // -u-nu- extension for any other system. The 49 distinct sets come first, the most used first.
-// Last, the minimumGroupingDigits of cldr-numbers-full-48.2.0.tgz's main/<locale>/numbers.json, for the 19
+// Then the minimumGroupingDigits of cldr-numbers-full-48.2.0.tgz's main/<locale>/numbers.json, for the 19
 // locales where it differs from what the parent locale gives, the root giving 1.
+// Last, the primary and secondary group sizes of the decimal, percent, currency and accounting patterns, from the same
+// XML with the same keys and lookup as the symbols: the 65 pairs that differ.
 // Unicode License v3 (CREDITS.txt). The data is CLDR's own: update it from a later release, not entry by entry.
 
 namespace Jint.Native.Intl.Data;
@@ -378,5 +380,74 @@ internal static partial class NumberSymbolData
         ["ru-UA"] = 2,
         ["sl"] = 2,
         ["sq"] = 2,
+    };
+
+    private static readonly Dictionary<string, PatternGroupSizes> GroupSizesByPattern = new(65, StringComparer.Ordinal)
+    {
+        ["as"] = new(new(3, 2), new(3, 2), new(3, 2), new(3, 3)),
+        ["as-u-nu-arab"] = new(new(3, 2), new(3, 3), new(3, 3), new(3, 3)),
+        ["az-u-nu-arab"] = new(new(0, 0), new(3, 3), new(3, 3), new(3, 3)),
+        ["az-u-nu-arabext"] = new(new(0, 0), new(3, 3), new(3, 3), new(3, 3)),
+        ["blo"] = new(new(3, 3), new(2, 2), new(3, 3), new(3, 3)),
+        ["blo-u-nu-arab"] = new(new(3, 3), new(3, 3), new(3, 3), new(3, 3)),
+        ["bn"] = new(new(3, 2), new(3, 2), new(3, 2), new(3, 2)),
+        ["bn-u-nu-arab"] = new(new(3, 2), new(3, 3), new(3, 3), new(3, 3)),
+        ["bn-u-nu-beng"] = new(new(3, 2), new(3, 3), new(3, 2), new(3, 2)),
+        ["brx"] = new(new(3, 2), new(3, 2), new(3, 2), new(3, 3)),
+        ["brx-u-nu-arab"] = new(new(3, 2), new(3, 3), new(3, 3), new(3, 3)),
+        ["ccp"] = new(new(3, 2), new(3, 2), new(3, 2), new(3, 2)),
+        ["ccp-u-nu-arab"] = new(new(3, 2), new(3, 3), new(3, 3), new(3, 3)),
+        ["ccp-u-nu-cakm"] = new(new(3, 2), new(3, 3), new(3, 2), new(3, 2)),
+        ["dz"] = new(new(3, 2), new(3, 2), new(3, 2), new(3, 2)),
+        ["dz-u-nu-arab"] = new(new(3, 2), new(3, 3), new(3, 3), new(3, 3)),
+        ["en-IN"] = new(new(3, 2), new(3, 2), new(3, 2), new(3, 3)),
+        ["en-IN-u-nu-arab"] = new(new(3, 2), new(3, 3), new(3, 3), new(3, 3)),
+        ["gu"] = new(new(3, 2), new(3, 2), new(3, 2), new(3, 2)),
+        ["gu-u-nu-arab"] = new(new(3, 2), new(3, 3), new(3, 3), new(3, 3)),
+        ["gu-u-nu-gujr"] = new(new(3, 2), new(3, 3), new(3, 3), new(3, 2)),
+        ["hi"] = new(new(3, 2), new(3, 2), new(3, 2), new(3, 2)),
+        ["hi-Latn"] = new(new(3, 2), new(3, 2), new(3, 2), new(3, 2)),
+        ["hi-u-nu-arab"] = new(new(3, 2), new(3, 3), new(3, 3), new(3, 3)),
+        ["kok"] = new(new(3, 2), new(3, 3), new(3, 2), new(3, 2)),
+        ["kok-Latn"] = new(new(3, 2), new(3, 3), new(3, 2), new(3, 2)),
+        ["kok-Latn-u-nu-arab"] = new(new(3, 2), new(3, 3), new(3, 3), new(3, 3)),
+        ["kok-u-nu-arab"] = new(new(3, 2), new(3, 3), new(3, 3), new(3, 3)),
+        ["kxv"] = new(new(3, 2), new(3, 3), new(3, 2), new(3, 3)),
+        ["kxv-Deva"] = new(new(3, 2), new(3, 3), new(3, 2), new(3, 2)),
+        ["kxv-Deva-u-nu-arab"] = new(new(3, 2), new(3, 3), new(3, 3), new(3, 3)),
+        ["kxv-Orya"] = new(new(3, 2), new(3, 3), new(3, 2), new(3, 2)),
+        ["kxv-Orya-u-nu-arab"] = new(new(3, 2), new(3, 3), new(3, 3), new(3, 3)),
+        ["kxv-Telu"] = new(new(3, 2), new(3, 3), new(3, 2), new(3, 2)),
+        ["kxv-Telu-u-nu-arab"] = new(new(3, 2), new(3, 3), new(3, 3), new(3, 3)),
+        ["kxv-u-nu-arab"] = new(new(3, 2), new(3, 3), new(3, 3), new(3, 3)),
+        ["ml"] = new(new(3, 2), new(3, 3), new(3, 3), new(3, 3)),
+        ["mr"] = new(new(3, 2), new(3, 3), new(3, 3), new(3, 3)),
+        ["ne"] = new(new(3, 2), new(3, 3), new(3, 2), new(3, 2)),
+        ["ne-u-nu-arab"] = new(new(3, 2), new(3, 3), new(3, 3), new(3, 3)),
+        ["ne-u-nu-deva"] = new(new(3, 2), new(3, 2), new(3, 2), new(3, 2)),
+        ["or"] = new(new(3, 2), new(3, 3), new(3, 3), new(3, 3)),
+        ["pa"] = new(new(3, 2), new(3, 2), new(3, 2), new(3, 3)),
+        ["pa-u-nu-arab"] = new(new(3, 2), new(3, 3), new(3, 2), new(3, 2)),
+        ["sa"] = new(new(3, 2), new(3, 2), new(3, 2), new(3, 3)),
+        ["sa-u-nu-arab"] = new(new(3, 2), new(3, 3), new(3, 3), new(3, 3)),
+        ["sd-Deva-u-nu-arabext"] = new(new(3, 3), new(0, 0), new(3, 3), new(3, 3)),
+        ["sd-Deva-u-nu-deva"] = new(new(3, 3), new(0, 0), new(3, 3), new(3, 3)),
+        ["ta"] = new(new(3, 2), new(3, 2), new(3, 2), new(3, 3)),
+        ["ta-MY"] = new(new(3, 3), new(3, 3), new(3, 3), new(3, 3)),
+        ["ta-MY-u-nu-arab"] = new(new(3, 3), new(3, 3), new(3, 3), new(3, 3)),
+        ["ta-MY-u-nu-tamldec"] = new(new(3, 3), new(3, 3), new(3, 3), new(3, 3)),
+        ["ta-SG"] = new(new(3, 3), new(3, 3), new(3, 3), new(3, 3)),
+        ["ta-SG-u-nu-arab"] = new(new(3, 3), new(3, 3), new(3, 3), new(3, 3)),
+        ["ta-SG-u-nu-tamldec"] = new(new(3, 3), new(3, 3), new(3, 3), new(3, 3)),
+        ["ta-u-nu-arab"] = new(new(3, 2), new(3, 3), new(3, 3), new(3, 3)),
+        ["ta-u-nu-tamldec"] = new(new(3, 2), new(3, 2), new(3, 3), new(3, 3)),
+        ["te"] = new(new(3, 2), new(3, 3), new(3, 2), new(3, 3)),
+        ["te-u-nu-arab"] = new(new(3, 2), new(3, 3), new(3, 3), new(3, 3)),
+        ["te-u-nu-telu"] = new(new(3, 3), new(3, 3), new(3, 2), new(3, 3)),
+        ["tok"] = new(new(2, 2), new(3, 3), new(2, 2), new(2, 2)),
+        ["tok-u-nu-arab"] = new(new(2, 2), new(3, 3), new(3, 3), new(3, 3)),
+        ["und"] = new(new(3, 3), new(3, 3), new(3, 3), new(3, 3)),
+        ["xnr"] = new(new(3, 2), new(3, 2), new(3, 2), new(3, 2)),
+        ["xnr-u-nu-arab"] = new(new(3, 2), new(3, 3), new(3, 3), new(3, 3)),
     };
 }

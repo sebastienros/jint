@@ -161,13 +161,13 @@ public class IntlNumberSymbolTests
     [Test]
     public void TheLookupWalksTheLocalesParents()
     {
-        NumberSymbolData.Of("de-DE", "latn").Decimal.Should().Be(",", "de-DE is served by de");
-        NumberSymbolData.Of("de-AT", "latn").CurrencyGroup.Should().Be(".", "de-AT's own currencyGroup");
-        NumberSymbolData.Of("de-AT", "latn").Group.Should().Be("\u00a0", "de-AT's own group");
-        NumberSymbolData.Of("en-GB", "arab").Group.Should().Be("\u066c", "the root's arab symbols");
-        NumberSymbolData.Of("zh-Hant-TW", "hanidec").Decimal.Should().Be(".", "a system with no symbols takes the latn ones");
-        NumberSymbolData.Of("es-MX", "latn").Decimal.Should().Be(".", "es-MX inherits from es-419, not from es");
-        NumberSymbolData.Of("xx-unknown", "latn").Decimal.Should().Be(".", "an unknown language is served by the root");
+        NumberSymbolData.Of("de-DE", "latn").Symbols.Decimal.Should().Be(",", "de-DE is served by de");
+        NumberSymbolData.Of("de-AT", "latn").Symbols.CurrencyGroup.Should().Be(".", "de-AT's own currencyGroup");
+        NumberSymbolData.Of("de-AT", "latn").Symbols.Group.Should().Be("\u00a0", "de-AT's own group");
+        NumberSymbolData.Of("en-GB", "arab").Symbols.Group.Should().Be("\u066c", "the root's arab symbols");
+        NumberSymbolData.Of("zh-Hant-TW", "hanidec").Symbols.Decimal.Should().Be(".", "a system with no symbols takes the latn ones");
+        NumberSymbolData.Of("es-MX", "latn").Symbols.Decimal.Should().Be(".", "es-MX inherits from es-419, not from es");
+        NumberSymbolData.Of("xx-unknown", "latn").Symbols.Decimal.Should().Be(".", "an unknown language is served by the root");
     }
 
     /// <summary>
@@ -233,11 +233,93 @@ public class IntlNumberSymbolTests
     [Test]
     public void TheMinimumGroupingDigitsWalkTheLocalesParents()
     {
-        NumberSymbolData.MinimumGroupingDigitsOf("es-ES").Should().Be(2, "es-ES is served by es");
-        NumberSymbolData.MinimumGroupingDigitsOf("es-MX").Should().Be(1, "es-MX inherits from es-419, not from es");
-        NumberSymbolData.MinimumGroupingDigitsOf("pt-MZ").Should().Be(2, "pt-MZ inherits from pt-PT");
-        NumberSymbolData.MinimumGroupingDigitsOf("pt-BR").Should().Be(1, "pt-BR is served by pt");
-        NumberSymbolData.MinimumGroupingDigitsOf("xx-unknown").Should().Be(1, "an unknown language is served by the root");
+        NumberSymbolData.Of("es-ES", "latn").MinimumGroupingDigits.Should().Be(2, "es-ES is served by es");
+        NumberSymbolData.Of("es-MX", "latn").MinimumGroupingDigits.Should().Be(1, "es-MX inherits from es-419, not from es");
+        NumberSymbolData.Of("pt-MZ", "latn").MinimumGroupingDigits.Should().Be(2, "pt-MZ inherits from pt-PT");
+        NumberSymbolData.Of("pt-BR", "latn").MinimumGroupingDigits.Should().Be(1, "pt-BR is served by pt");
+        NumberSymbolData.Of("xx-unknown", "latn").MinimumGroupingDigits.Should().Be(1, "an unknown language is served by the root");
         new Engine().Evaluate("new Intl.NumberFormat('es-u-nu-latn').format(1234)").AsString().Should().Be("1234");
+    }
+
+    /// <summary>
+    /// The groups are as wide as the locale's CLDR pattern says, <c>#,##,##0.###</c> in Konkani, whatever .NET knows of the
+    /// locale: https://tc39.es/ecma402/#sec-partitionnotationsubpattern. The values are Node 26's.
+    /// </summary>
+    [TestCase("kok", "1,234|12,345|1,23,456|12,34,567")]
+    [TestCase("kok-Latn", "1,234|12,345|1,23,456|12,34,567")]
+    [TestCase("kxv", "1,234|12,345|1,23,456|12,34,567")]
+    [TestCase("xnr", "1,234|12,345|1,23,456|12,34,567")]
+    [TestCase("tok", "12\u00a034|1\u00a023\u00a045|12\u00a034\u00a056|1\u00a023\u00a045\u00a067")]
+    [TestCase("en-IN", "1,234|12,345|1,23,456|12,34,567")]
+    [TestCase("ta", "1,234|12,345|1,23,456|12,34,567")]
+    [TestCase("ta-MY", "1,234|12,345|123,456|1,234,567")]
+    [TestCase("en", "1,234|12,345|123,456|1,234,567")]
+    public void TheGroupsAreAsWideAsTheLocalesPattern(string locale, string expected)
+    {
+        var engine = new Engine();
+        engine.Evaluate($"[1234, 12345, 123456, 1234567].map(function (n) {{ return new Intl.NumberFormat('{locale}').format(n); }}).join('|')")
+            .AsString().Should().Be(expected);
+    }
+
+    /// <summary>
+    /// ICU takes the sizes from the pattern it writes with, and a locale's patterns need not agree. An amount beside the
+    /// currency's name and a percent unit written out stand in the decimal pattern. A pattern without a separator groups
+    /// nothing, save under "always". The digits per group are Node 26's for 1234567.
+    /// </summary>
+    [TestCase("mr-u-nu-latn", "{}", "2,2,3")]
+    [TestCase("mr-u-nu-latn", "{ style: 'percent' }", "1,3,3")]
+    [TestCase("mr-u-nu-latn", "{ style: 'unit', unit: 'percent' }", "1,3,3")]
+    [TestCase("mr-u-nu-latn", "{ style: 'unit', unit: 'percent', unitDisplay: 'long' }", "2,2,3")]
+    [TestCase("mr-u-nu-latn", "{ style: 'unit', unit: 'meter' }", "2,2,3")]
+    [TestCase("ml", "{ style: 'currency', currency: 'INR' }", "1,3,3")]
+    [TestCase("ml", "{ style: 'currency', currency: 'INR', currencyDisplay: 'name' }", "2,2,3")]
+    [TestCase("en-IN", "{ style: 'currency', currency: 'INR' }", "2,2,3")]
+    [TestCase("en-IN", "{ style: 'currency', currency: 'INR', currencySign: 'accounting' }", "1,3,3")]
+    [TestCase("bn-u-nu-latn", "{ style: 'percent' }", "2,2,3")]
+    [TestCase("bn-u-nu-beng", "{ style: 'percent' }", "1,3,3")]
+    [TestCase("hi", "{ style: 'percent' }", "2,2,3")]
+    [TestCase("hi-u-nu-arab", "{ style: 'percent' }", "1,3,3")]
+    [TestCase("hi-u-nu-arab", "{}", "2,2,3")]
+    [TestCase("hi-u-nu-thai", "{ style: 'percent' }", "2,2,3")]
+    [TestCase("blo", "{ style: 'percent' }", "1,2,2,2")]
+    [TestCase("sd-Deva-u-nu-deva", "{ style: 'percent' }", "7")]
+    [TestCase("sd-Deva-u-nu-deva", "{ style: 'percent', useGrouping: 'always' }", "1,3,3")]
+    [TestCase("en-IN", "{ useGrouping: false }", "7")]
+    public void EachPatternHasItsOwnGroups(string locale, string options, string expected)
+    {
+        new Engine().Evaluate(
+            $$"""
+            (function () {
+                var options = {{options}};
+                return new Intl.NumberFormat('{{locale}}', options).formatToParts(options.style === 'percent' ? 12345.67 : 1234567)
+                    .filter(function (p) { return p.type === 'integer'; })
+                    .map(function (p) { return Array.from(p.value).length; }).join();
+            })()
+            """).AsString().Should().Be(expected);
+    }
+
+    /// <summary>Everything that writes a number through a NumberFormat follows; padding counts as digits.</summary>
+    [TestCase("(12345678901234567890n).toLocaleString('kok')", "1,23,45,67,89,01,23,45,67,890")]
+    [TestCase("new Intl.NumberFormat('kok').format('12345678901234567.25')", "12,34,56,78,90,12,34,567.25")]
+    [TestCase("new Intl.NumberFormat('kok', { minimumIntegerDigits: 8 }).format(12)", "0,00,00,012")]
+    [TestCase("new Intl.RelativeTimeFormat('kok').formatToParts(1234567, 'day').filter(function (p) { return p.unit; }).map(function (p) { return p.value; }).join('')", "12,34,567")]
+    [TestCase("new Intl.DurationFormat('kok').formatToParts({ seconds: 1234567 }).filter(function (p) { return p.type === 'integer' || p.type === 'group'; }).map(function (p) { return p.value; }).join('')", "12,34,567")]
+    public void EveryNumberOfTheLocaleHasItsGroups(string expression, string expected)
+    {
+        new Engine().Evaluate(expression).AsString().Should().Be(expected);
+    }
+
+    /// <summary>The sizes are found as the symbols are: the system's own through the locale's parents, then the Latin ones.</summary>
+    [Test]
+    public void TheGroupSizesWalkTheLocalesParents()
+    {
+        var threes = new GroupSizes(3, 3);
+        var twos = new GroupSizes(3, 2);
+        NumberSymbolData.Of("kok-IN", "latn").GroupSizes.Decimal.Should().Be(twos, "kok-IN is served by kok");
+        NumberSymbolData.Of("en-IN", "latn").GroupSizes.Decimal.Should().Be(twos, "en-IN's own");
+        NumberSymbolData.Of("en-GB", "latn").GroupSizes.Decimal.Should().Be(threes, "nothing between en-GB and the root says otherwise");
+        NumberSymbolData.Of("bn-IN", "beng").GroupSizes.Percent.Should().Be(threes, "bn's Bengali percent pattern");
+        NumberSymbolData.Of("bn-IN", "thai").GroupSizes.Percent.Should().Be(twos, "bn has no Thai patterns, so its Latin one");
+        NumberSymbolData.Of("xx-unknown", "latn").GroupSizes.Decimal.Should().Be(threes, "an unknown language is served by the root");
     }
 }

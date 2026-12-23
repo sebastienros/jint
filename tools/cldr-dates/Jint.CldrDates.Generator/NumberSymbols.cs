@@ -72,6 +72,277 @@ internal static class MinimumGroupingDigits
 }
 
 /// <summary>
+/// What is stored of a value every locale has for every numbering system: the entries that differ from what the runtime's
+/// lookup, <c>NumberSymbolData.Of</c>, gives without them.
+/// </summary>
+internal static class SystemEntries
+{
+    internal static SortedDictionary<string, T> Build<T>(List<string> ids, ParentLocales parents, string[] systems, Dictionary<string, Dictionary<string, T>> resolved)
+        where T : class
+    {
+        // Every locale after its parents, so that an entry is stored only where what its parents' entries give differs.
+        var entries = new SortedDictionary<string, T>(StringComparer.Ordinal);
+        foreach (var id in ids.OrderBy(id => Chain(id, parents).Count).ThenBy(id => id, StringComparer.Ordinal))
+        {
+            foreach (var system in systems.OrderBy(s => string.Equals(s, "latn", StringComparison.Ordinal) ? 0 : 1).ThenBy(s => s, StringComparer.Ordinal))
+            {
+                var expected = resolved[id][system];
+                if (!Equals(Lookup(entries, parents, id, system), expected))
+                {
+                    entries.Add(Key(id, system), expected);
+                }
+            }
+        }
+
+        // What the runtime's lookup answers is what ICU resolves, for every locale and every numeric system.
+        foreach (var id in ids)
+        {
+            foreach (var system in systems)
+            {
+                if (!Equals(Lookup(entries, parents, id, system), resolved[id][system]))
+                {
+                    throw new InvalidDataException($"{id}, {system}: the entries do not reproduce the resolved {typeof(T).Name}");
+                }
+            }
+        }
+
+        return entries;
+    }
+
+    /// <summary>
+    /// The runtime's lookup: the nearest entry for the system through the locale's parents, or else the nearest one for
+    /// <c>latn</c>.
+    /// </summary>
+    private static T? Lookup<T>(SortedDictionary<string, T> entries, ParentLocales parents, string id, string system)
+        where T : class
+    {
+        if (!string.Equals(system, "latn", StringComparison.Ordinal))
+        {
+            for (string? locale = id; locale is not null; locale = parents.ParentOf(locale))
+            {
+                if (entries.TryGetValue(Key(locale, system), out var value))
+                {
+                    return value;
+                }
+            }
+        }
+
+        for (string? locale = id; locale is not null; locale = parents.ParentOf(locale))
+        {
+            if (entries.TryGetValue(locale, out var value))
+            {
+                return value;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The entry's key: the locale for <c>latn</c>, the locale with a <c>-u-nu-</c> extension for any other system.</summary>
+    private static string Key(string id, string system)
+        => string.Equals(system, "latn", StringComparison.Ordinal) ? id : id + "-u-nu-" + system;
+
+    /// <summary>The locale and its parents, up to the root.</summary>
+    internal static List<string> Chain(string id, ParentLocales parents)
+    {
+        var chain = new List<string>();
+        for (string? locale = id; locale is not null; locale = parents.ParentOf(locale))
+        {
+            chain.Add(locale);
+        }
+
+        return chain;
+    }
+
+    /// <summary>The nearest value the chain's own XML defines for <paramref name="key"/> in <paramref name="system"/>.</summary>
+    internal static string? Find(Dictionary<string, Dictionary<string, Dictionary<string, string>>> explicitValues, List<string> chain, string system, string key)
+    {
+        foreach (var locale in chain)
+        {
+            if (explicitValues[locale].TryGetValue(system, out var values) && values.TryGetValue(key, out var value))
+            {
+                return value;
+            }
+        }
+
+        return null;
+    }
+}
+
+/// <summary>
+/// How many digits stand in the group before the decimal separator and in each group before that one, in one pattern:
+/// 3 and 2 in <c>#,##,##0.###</c>, 3 and 3 in <c>#,##0.###</c>, and 0 and 0 in a pattern without a separator, which groups
+/// nothing.
+/// </summary>
+internal sealed record GroupSizes(int Primary, int Secondary)
+{
+    /// <summary>The sizes the commas between <paramref name="pattern"/>'s integer digits give.</summary>
+    internal static GroupSizes Of(string pattern)
+    {
+        var digits = pattern.AsSpan(pattern.AsSpan().IndexOfAny("#0"));
+        var end = digits.IndexOfAnyExcept("#0,");
+        var groups = (end < 0 ? digits : digits[..end]).ToString().Split(',');
+        return groups.Length == 1 ? new GroupSizes(0, 0) : new GroupSizes(groups[^1].Length, groups.Length == 2 ? groups[^1].Length : groups[^2].Length);
+    }
+}
+
+/// <summary>
+/// The group sizes of each of a locale's patterns in one numbering system. ICU's <c>Grouper</c> takes them from the
+/// pattern it writes with, so Marathi groups <c>12,34,567</c> and <c>1,234,567%</c>.
+/// </summary>
+internal sealed record PatternGroupSizes(GroupSizes Decimal, GroupSizes Percent, GroupSizes Currency, GroupSizes Accounting)
+{
+    private static readonly string[] Keys = ["decimal", "percent", "standard", "accounting"];
+
+    /// <summary>
+    /// The entries that give each locale's sizes in each numeric system. ICU's <c>getPatternForStyle</c> looks a pattern up
+    /// as its symbols are: the numbering system's own through the locale's parents, then the <c>latn</c> one. The root
+    /// defines percent and currency patterns for <c>arab</c>, and so <c>hi-u-nu-arab</c> groups them by threes.
+    /// </summary>
+    internal static SortedDictionary<string, PatternGroupSizes> Entries(Inputs inputs, List<string> ids, ParentLocales parents, string[] numericSystems)
+    {
+        var problems = new List<string>();
+        var explicitPatterns = ReadXml(inputs, ids, problems, out var accountingIsStandard);
+        var resolved = new Dictionary<string, Dictionary<string, PatternGroupSizes>>(StringComparer.Ordinal);
+        foreach (var id in ids)
+        {
+            var chain = SystemEntries.Chain(id, parents);
+            var bySystem = new Dictionary<string, PatternGroupSizes>(StringComparer.Ordinal);
+            foreach (var system in numericSystems)
+            {
+                var sizes = new GroupSizes[Keys.Length];
+                for (var k = 0; k < Keys.Length; k++)
+                {
+                    var pattern = Resolve(system, Keys[k]) ?? Resolve("latn", Keys[k]);
+                    if (pattern is null || !pattern.Contains('0', StringComparison.Ordinal))
+                    {
+                        problems.Add($"{id}, {system}: its {Keys[k]} pattern is {pattern ?? "not defined"}, which has no digits");
+                        pattern = "0";
+                    }
+
+                    sizes[k] = GroupSizes.Of(pattern);
+                }
+
+                bySystem.Add(system, new PatternGroupSizes(sizes[0], sizes[1], sizes[2], sizes[3]));
+            }
+
+            resolved.Add(id, bySystem);
+
+            string? Resolve(string system, string key)
+                => SystemEntries.Find(explicitPatterns, chain, system, key)
+                   ?? (key == "accounting" && accountingIsStandard.Contains(system) ? SystemEntries.Find(explicitPatterns, chain, system, "standard") : null);
+        }
+
+        CheckAgainstJson(inputs, ids, resolved, problems);
+        if (problems.Count > 0)
+        {
+            throw new InvalidDataException("the number patterns are not what the generator reads:\n  " + string.Join("\n  ", problems));
+        }
+
+        return SystemEntries.Build(ids, parents, numericSystems, resolved);
+    }
+
+    /// <summary>
+    /// For each cldr-json locale, the patterns of ordinary length its own XML defines, by numbering system and key, a value
+    /// counting as it does for the symbols. <paramref name="accountingIsStandard"/> is the systems whose accounting pattern
+    /// the root aliases to the standard one.
+    /// </summary>
+    private static Dictionary<string, Dictionary<string, Dictionary<string, string>>> ReadXml(Inputs inputs, List<string> ids, List<string> problems, out HashSet<string> accountingIsStandard)
+    {
+        accountingIsStandard = new HashSet<string>(StringComparer.Ordinal);
+        var result = new Dictionary<string, Dictionary<string, Dictionary<string, string>>>(StringComparer.Ordinal);
+        foreach (var id in ids)
+        {
+            var bySystem = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
+            result.Add(id, bySystem);
+
+            var isRoot = string.Equals(id, ParentLocales.Root, StringComparison.Ordinal);
+            var file = isRoot ? "root" : id.Replace('-', '_');
+            if (!inputs.MainXmlFiles.TryGetValue(file, out var bytes))
+            {
+                problems.Add($"{id}: cldr-common has no common/main/{file}.xml");
+                continue;
+            }
+
+            using var stream = new MemoryStream(bytes);
+            var numbers = XDocument.Load(stream).Root?.Element("numbers");
+            foreach (var kind in new[] { "decimal", "percent", "currency" })
+            {
+                foreach (var formats in numbers?.Elements(kind + "Formats") ?? [])
+                {
+                    var system = (string?) formats.Attribute("numberSystem") ?? "latn";
+                    foreach (var format in formats.Elements(kind + "FormatLength").Where(l => l.Attribute("type") is null).Elements(kind + "Format"))
+                    {
+                        var key = (string?) format.Attribute("type") ?? kind;
+                        if (format.Element("alias") is { } alias)
+                        {
+                            if (!isRoot || key != "accounting" || (string?) alias.Attribute("path") != "../currencyFormat[@type='standard']")
+                            {
+                                problems.Add($"{id}, {system}: an alias of the {key} pattern the generator does not follow");
+                            }
+
+                            accountingIsStandard.Add(system);
+                            continue;
+                        }
+
+                        foreach (var pattern in format.Elements("pattern"))
+                        {
+                            if (pattern.Attribute("alt") is null && NumberSymbols.IsConfirmed(pattern)
+                                && !string.Equals(pattern.Value, NumberSymbols.InheritanceMarker, StringComparison.Ordinal))
+                            {
+                                if (!bySystem.TryGetValue(system, out var patterns))
+                                {
+                                    patterns = new Dictionary<string, string>(StringComparer.Ordinal);
+                                    bySystem.Add(system, patterns);
+                                }
+
+                                patterns[key] = pattern.Value;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>The sizes of every pattern cldr-json resolved must be the ones resolved here.</summary>
+    private static void CheckAgainstJson(Inputs inputs, List<string> ids, Dictionary<string, Dictionary<string, PatternGroupSizes>> resolved, List<string> problems)
+    {
+        foreach (var id in ids)
+        {
+            // NumberSymbols reports a locale without a numbers.json
+            using var document = JsonDocument.Parse(inputs.NumbersFiles[$"package/main/{id}/numbers.json"]);
+            foreach (var property in document.RootElement.GetProperty("main").GetProperty(id).GetProperty("numbers").EnumerateObject())
+            {
+                const string Infix = "Formats-numberSystem-";
+                var at = property.Name.IndexOf(Infix, StringComparison.Ordinal);
+                if (at < 0 || property.Name[..at] is not ("decimal" or "percent" or "currency") || !resolved[id].TryGetValue(property.Name[(at + Infix.Length)..], out var ours))
+                {
+                    continue;
+                }
+
+                Check(property.Name[..at] switch { "decimal" => ours.Decimal, "percent" => ours.Percent, _ => ours.Currency }, "standard");
+                if (property.Name.StartsWith("currency", StringComparison.Ordinal))
+                {
+                    Check(ours.Accounting, "accounting");
+                }
+
+                void Check(GroupSizes sizes, string key)
+                {
+                    var pattern = property.Value.GetProperty(key).GetString()!;
+                    if (GroupSizes.Of(pattern) != sizes)
+                    {
+                        problems.Add($"{id}, {property.Name}: cldr-json's {key} pattern is {pattern}, the XML's sizes are {sizes}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// <summary>
 /// Each locale's number symbols for each numbering system, resolved from CLDR's unresolved XML the way ICU's
 /// <c>DecimalFormatSymbols</c> resolves its own data, and checked against cldr-json's resolved <c>numbers.json</c>.
 /// </summary>
@@ -90,7 +361,7 @@ internal static class MinimumGroupingDigits
 /// </remarks>
 internal static class NumberSymbols
 {
-    private const string InheritanceMarker = "↑↑↑";
+    internal const string InheritanceMarker = "↑↑↑";
 
     private static readonly string[] Keys = ["decimal", "group", "percentSign", "plusSign", "minusSign", "currencyDecimal", "currencyGroup"];
 
@@ -111,14 +382,14 @@ internal static class NumberSymbols
         var resolved = new Dictionary<string, Dictionary<string, SymbolSet>>(StringComparer.Ordinal);
         foreach (var id in ids)
         {
-            var chain = Chain(id, parents);
+            var chain = SystemEntries.Chain(id, parents);
             var bySystem = new Dictionary<string, SymbolSet>(StringComparer.Ordinal);
             foreach (var system in numeric)
             {
                 var values = new string?[Keys.Length];
                 for (var k = 0; k < Keys.Length; k++)
                 {
-                    values[k] = Find(explicitSymbols, chain, system, Keys[k]) ?? Find(explicitSymbols, chain, "latn", Keys[k]);
+                    values[k] = SystemEntries.Find(explicitSymbols, chain, system, Keys[k]) ?? SystemEntries.Find(explicitSymbols, chain, "latn", Keys[k]);
                 }
 
                 for (var k = 0; k < 5; k++)
@@ -142,90 +413,9 @@ internal static class NumberSymbols
             throw new InvalidDataException("the number symbols are not what the generator reads:\n  " + string.Join("\n  ", problems));
         }
 
-        // Every locale after its parents, so that an entry is stored only where what its parents' entries give differs.
-        var entries = new SortedDictionary<string, SymbolSet>(StringComparer.Ordinal);
-        foreach (var id in ids.OrderBy(id => Chain(id, parents).Count).ThenBy(id => id, StringComparer.Ordinal))
-        {
-            foreach (var system in numeric.OrderBy(s => string.Equals(s, "latn", StringComparison.Ordinal) ? 0 : 1).ThenBy(s => s, StringComparer.Ordinal))
-            {
-                var expected = resolved[id][system];
-                if (!Equals(Lookup(entries, parents, id, system), expected))
-                {
-                    entries.Add(Key(id, system), expected);
-                }
-            }
-        }
-
-        // What the runtime's lookup answers is what ICU resolves, for every locale and every numeric system.
-        foreach (var id in ids)
-        {
-            foreach (var system in numeric)
-            {
-                if (!Equals(Lookup(entries, parents, id, system), resolved[id][system]))
-                {
-                    throw new InvalidDataException($"{id}, {system}: the entries do not reproduce the resolved symbols");
-                }
-            }
-        }
-
+        var entries = SystemEntries.Build(ids, parents, numeric, resolved);
         var sets = entries.Values.Distinct().OrderByDescending(s => entries.Values.Count(e => e == s)).ThenBy(s => s.ToString(), StringComparer.Ordinal).ToList();
         return new Result(resolved, entries, sets, numeric);
-    }
-
-    /// <summary>
-    /// The runtime's lookup, <c>NumberSymbolData.Of</c>: the nearest entry for the system through the locale's parents,
-    /// or else the nearest one for <c>latn</c>.
-    /// </summary>
-    private static SymbolSet? Lookup(SortedDictionary<string, SymbolSet> entries, ParentLocales parents, string id, string system)
-    {
-        if (!string.Equals(system, "latn", StringComparison.Ordinal))
-        {
-            for (string? locale = id; locale is not null; locale = parents.ParentOf(locale))
-            {
-                if (entries.TryGetValue(Key(locale, system), out var symbols))
-                {
-                    return symbols;
-                }
-            }
-        }
-
-        for (string? locale = id; locale is not null; locale = parents.ParentOf(locale))
-        {
-            if (entries.TryGetValue(locale, out var symbols))
-            {
-                return symbols;
-            }
-        }
-
-        return null;
-    }
-
-    /// <summary>The entry's key: the locale for <c>latn</c>, the locale with a <c>-u-nu-</c> extension for any other system.</summary>
-    private static string Key(string id, string system)
-        => string.Equals(system, "latn", StringComparison.Ordinal) ? id : id + "-u-nu-" + system;
-
-    private static List<string> Chain(string id, ParentLocales parents)
-    {
-        var chain = new List<string>();
-        for (string? locale = id; locale is not null; locale = parents.ParentOf(locale))
-        {
-            chain.Add(locale);
-        }
-
-        return chain;
-    }
-
-    private static string? Find(Dictionary<string, Dictionary<string, Dictionary<string, string>>> explicitSymbols, List<string> chain, string system, string key)
-    {
-        foreach (var locale in chain)
-        {
-            if (explicitSymbols[locale].TryGetValue(system, out var symbols) && symbols.TryGetValue(key, out var value))
-            {
-                return value;
-            }
-        }
-
-        return null;
     }
 
     private static string[] NumericSystems(Inputs inputs)
@@ -291,7 +481,7 @@ internal static class NumberSymbols
         return result;
     }
 
-    private static bool IsConfirmed(XElement element)
+    internal static bool IsConfirmed(XElement element)
     {
         var draft = (string?) element.Attribute("draft");
         return !string.Equals(draft, "unconfirmed", StringComparison.Ordinal) && !string.Equals(draft, "provisional", StringComparison.Ordinal);
@@ -338,10 +528,10 @@ internal static class NumberSymbols
     }
 
     /// <summary>
-    /// <c>NumberSymbolData.Data.cs</c>: the distinct symbol sets, the entries that differ from their parent's, and the
-    /// minimum grouping digits that do.
+    /// <c>NumberSymbolData.Data.cs</c>: the distinct symbol sets and the entries that differ from their parent's, and the
+    /// minimum grouping digits and the group sizes that do.
     /// </summary>
-    internal static string EmitCode(Pin pin, int localeCount, Result result, SortedDictionary<string, int> minimumGroupingDigits)
+    internal static string EmitCode(Pin pin, int localeCount, Result result, SortedDictionary<string, int> minimumGroupingDigits, SortedDictionary<string, PatternGroupSizes> groupSizes)
     {
         var numbers = pin.Package("cldr-numbers-full");
         var names = new Dictionary<SymbolSet, string>();
@@ -358,8 +548,10 @@ internal static class NumberSymbols
             // resolved as ICU's DecimalFormatSymbols resolves them. Of the {{localeCount}} locales' {{localeCount * result.NumericSystems.Length}} pairs of locale and numeric system,
             // the {{result.Entries.Count}} below differ from what their parent locale gives; a key is the locale for latn and the locale with a
             // -u-nu- extension for any other system. The {{result.Sets.Count}} distinct sets come first, the most used first.
-            // Last, the minimumGroupingDigits of {{numbers.FileName}}'s main/<locale>/numbers.json, for the {{minimumGroupingDigits.Count}}
+            // Then the minimumGroupingDigits of {{numbers.FileName}}'s main/<locale>/numbers.json, for the {{minimumGroupingDigits.Count}}
             // locales where it differs from what the parent locale gives, the root giving 1.
+            // Last, the primary and secondary group sizes of the decimal, percent, currency and accounting patterns, from the same
+            // XML with the same keys and lookup as the symbols: the {{groupSizes.Count}} pairs that differ.
             // Unicode License v3 (CREDITS.txt). The data is CLDR's own: update it from a later release, not entry by entry.
 
             namespace Jint.Native.Intl.Data;
@@ -409,6 +601,20 @@ internal static class NumberSymbols
         foreach (var (locale, digits) in minimumGroupingDigits)
         {
             builder.Append(CultureInfo.InvariantCulture, $"        [\"{locale}\"] = {digits},\n");
+        }
+
+        builder.Append(CultureInfo.InvariantCulture, $$"""
+                };
+
+                private static readonly Dictionary<string, PatternGroupSizes> GroupSizesByPattern = new({{groupSizes.Count}}, StringComparer.Ordinal)
+                {
+
+            """);
+        foreach (var (key, sizes) in groupSizes)
+        {
+            builder.Append("        [\"").Append(key).Append("\"] = new(")
+                .AppendJoin(", ", new[] { sizes.Decimal, sizes.Percent, sizes.Currency, sizes.Accounting }.Select(s => $"new({s.Primary}, {s.Secondary})"))
+                .Append("),\n");
         }
 
         builder.Append("    };\n}\n");

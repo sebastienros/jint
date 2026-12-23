@@ -357,16 +357,12 @@ internal sealed partial class NumberFormatConstructor : Constructor
             }
         }
 
-        // Resolved here, once: a locale CLDR's data carries resolves to itself without maximizing it again
-        var dataLocale = Data.DateTimePatternData.Shared.ResolveLocale(resolvedLocale);
-
         return new JsNumberFormat(
             _engine,
             proto,
             finalResolvedLocale,
             Data.ResolvedNumberingSystem.Resolve(_engine, resolvedNumberingSystem),
-            Data.NumberSymbolData.Of(dataLocale, resolvedNumberingSystem),
-            Data.NumberSymbolData.MinimumGroupingDigitsOf(dataLocale),
+            Data.NumberSymbolData.Of(resolvedLocale, resolvedNumberingSystem),
             style,
             currency,
             currencyDisplay,

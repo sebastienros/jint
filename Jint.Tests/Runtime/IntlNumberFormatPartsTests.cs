@@ -845,7 +845,7 @@ public class IntlNumberFormatPartsTests
 
     /// <summary>
     /// A locale whose groups are not three digits wide keeps them in both lanes: <c>en-IN</c> writes
-    /// <c>12,34,567</c>, which is what <c>NumberFormatInfo.NumberGroupSizes</c> carries as <c>[3, 2]</c>.
+    /// <c>12,34,567</c>, from CLDR's pattern <c>#,##,##0.###</c>.
     /// </summary>
     [Test]
     public void TheGroupsAreTheWidthsTheLocaleUses()

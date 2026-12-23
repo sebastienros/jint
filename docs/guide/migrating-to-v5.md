@@ -10076,8 +10076,8 @@ new Intl.DurationFormat("de", { style: "digital" })
 The values on the left are modern .NET's; .NET Framework's differed from them in other locales. The same symbols reach
 `Number.prototype.toLocaleString`, `BigInt.prototype.toLocaleString`, `Intl.RelativeTimeFormat`'s number and
 `Intl.DurationFormat`'s decimal separator, group separator and minus sign. A currency amount takes CLDR's monetary
-separators where a locale has its own (`fr-CH` writes francs with `.`, `de-AT` groups euros with `.`). The group sizes,
-the percent and currency patterns and the text of `NaN` and `Infinity` are still .NET's.
+separators where a locale has its own (`fr-CH` writes francs with `.`, `de-AT` groups euros with `.`). The percent and
+currency patterns and the text of `NaN` and `Infinity` are still .NET's.
 
 `formatToParts` reports a sign's bidi controls the way ICU does, as `literal` parts around it: `ar-EG`'s `-1` was a
 `minusSign` of U+061C ARABIC LETTER MARK and `-`, and is now a `literal` U+061C followed by a `minusSign` of `-`. The
@@ -10296,6 +10296,31 @@ and `roundingIncrement` and keeps its fraction beside a unit, and such a string 
 `1 seconds`.
 
 **What could break:** recorded or parsed durations with a numeric unit, or in a language other than English.
+
+### 4.300 A number's groups are as wide as CLDR's pattern says
+
+How many digits `Intl.NumberFormat` puts between two separators came from .NET's `NumberGroupSizes`: one answer per
+culture, and three digits for a locale .NET has no data for. It now comes from the CLDR pattern the number is written
+with, as in ICU, the same on every runtime:
+
+```js
+new Intl.NumberFormat("kok").format(1234567);              // 4.x / earlier 5.0: "1,234,567"   5.x: "12,34,567"
+new Intl.NumberFormat("kok").format(12345);                // "12,345", unchanged
+new Intl.NumberFormat("mr-u-nu-latn", { style: "percent" })
+    .format(12345.67);                                     // 4.x / earlier 5.0: "12,34,567%"  5.x: "1,234,567%"
+new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", currencySign: "accounting" })
+    .format(-1234567);                                     // earlier 5.0: "(₹12,34,567.00)"   4.x / 5.x: "(₹1,234,567.00)"
+```
+
+- Konkani, Kuvi and Kangri group a plain number by twos after the first three digits, and Toki Pona by twos throughout.
+- A locale's decimal, percent, currency and accounting patterns need not agree. Percentages are now grouped by threes in
+  Bengali, Chakma, Malayalam, Marathi, Odia and Telugu, currency amounts in Malayalam, Marathi and Odia, and accounting
+  amounts in those three, Assamese, Bodo, Punjabi, Sanskrit, Tamil, Telugu and English in India.
+- The numbering system counts too: `hi-u-nu-arab` groups a percentage by threes and `hi` does not.
+
+`toLocaleString`, `Intl.RelativeTimeFormat` and `Intl.DurationFormat` write their numbers the same way.
+
+**What could break:** recorded, compared or parsed numbers of these locales, from six digits on (three in Toki Pona).
 
 ## 5. New in v5
 

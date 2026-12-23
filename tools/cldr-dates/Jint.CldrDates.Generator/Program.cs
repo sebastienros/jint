@@ -142,7 +142,9 @@ var numberSymbols = NumberSymbols.Build(inputs, ids, parents);
 Console.WriteLine($"  number symbols: {numberSymbols.Entries.Count} entries over {numberSymbols.Sets.Count} distinct sets give all {ids.Count} locales in all {numberSymbols.NumericSystems.Length} numeric systems");
 var minimumGroupingDigits = MinimumGroupingDigits.Entries(inputs, ids, parents);
 Console.WriteLine($"  minimum grouping digits: {minimumGroupingDigits.Count} locales differ from their parent");
-var symbolsCode = NumberSymbols.EmitCode(pin, ids.Count, numberSymbols, minimumGroupingDigits);
+var groupSizes = PatternGroupSizes.Entries(inputs, ids, parents, numberSymbols.NumericSystems);
+Console.WriteLine($"  group sizes: {groupSizes.Count} entries give every pattern of all {ids.Count} locales in all {numberSymbols.NumericSystems.Length} numeric systems");
+var symbolsCode = NumberSymbols.EmitCode(pin, ids.Count, numberSymbols, minimumGroupingDigits, groupSizes);
 
 var defaultContent = DefaultContentLocales.Read(inputs, ids);
 Console.WriteLine($"  default content: {defaultContent.Count} locales cldr-json leaves out, each under a locale it carries");

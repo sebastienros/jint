@@ -77,8 +77,7 @@ internal sealed class JsNumberFormat : ObjectInstance
         ObjectInstance prototype,
         string locale,
         in Data.ResolvedNumberingSystem numberingSystem,
-        Data.NumberSymbols symbols,
-        int minimumGroupingDigits,
+        in Data.LocaleNumberData localeData,
         string style,
         string? currency,
         string? currencyDisplay,
@@ -106,7 +105,7 @@ internal sealed class JsNumberFormat : ObjectInstance
         _prototype = prototype;
         Locale = locale;
         _numberingSystem = numberingSystem;
-        _numberSymbols = symbols;
+        _numberSymbols = localeData.Symbols;
         Style = style;
         Currency = currency;
         CurrencyDisplay = currencyDisplay;
@@ -119,10 +118,11 @@ internal sealed class JsNumberFormat : ObjectInstance
         UseGrouping = useGrouping;
         _minimumGroupingDigits = useGrouping switch
         {
-            "auto" => minimumGroupingDigits,
-            "min2" => System.Math.Max(2, minimumGroupingDigits),
+            "auto" => localeData.MinimumGroupingDigits,
+            "min2" => System.Math.Max(2, localeData.MinimumGroupingDigits),
             _ => 1,
         };
+        _groupSizes = GroupSizesOf(localeData.GroupSizes);
         MinimumIntegerDigits = minimumIntegerDigits;
         MinimumFractionDigits = minimumFractionDigits;
         MaximumFractionDigits = maximumFractionDigits;
@@ -148,9 +148,15 @@ internal sealed class JsNumberFormat : ObjectInstance
 
     /// <summary>
     /// How many digits the first group separator needs before it, under <c>[[UseGrouping]]</c>: what the locale asks for
-    /// (<see cref="Data.NumberSymbolData.MinimumGroupingDigitsOf"/>) for "auto", at least two for "min2", one for "always".
+    /// (<see cref="Data.LocaleNumberData.MinimumGroupingDigits"/>) for "auto", at least two for "min2", one for "always".
     /// </summary>
     private readonly int _minimumGroupingDigits;
+
+    /// <summary>
+    /// The digits between two group separators, CLDR's for the pattern this formatter writes with
+    /// (<see cref="Data.LocaleNumberData.GroupSizes"/>).
+    /// </summary>
+    private readonly Data.GroupSizes _groupSizes;
 
     internal string Locale { get; }
     internal string NumberingSystem => _numberingSystem.Name;
@@ -1517,6 +1523,29 @@ internal sealed class JsNumberFormat : ObjectInstance
         return parts;
     }
 
+    /// <summary>
+    /// The sizes of the pattern ICU's <c>getPatternForStyle</c> picks for this style: a currency amount beside the currency's
+    /// name and a percent unit written out stand in the decimal pattern. Under "always" a pattern without separators groups
+    /// by threes, as in ICU's <c>Grouper</c>.
+    /// </summary>
+    private Data.GroupSizes GroupSizesOf(Data.PatternGroupSizes patterns)
+    {
+        var sizes = Style switch
+        {
+            "percent" => patterns.Percent,
+            "unit" when string.Equals(Unit, "percent", StringComparison.Ordinal) && !string.Equals(UnitDisplay, "long", StringComparison.Ordinal) => patterns.Percent,
+            "currency" when !string.Equals(CurrencyDisplay, "name", StringComparison.Ordinal)
+                => string.Equals(CurrencySign, "accounting", StringComparison.Ordinal) ? patterns.Accounting : patterns.Currency,
+            _ => patterns.Decimal,
+        };
+
+        return sizes.Primary == 0 && string.Equals(UseGrouping, "always", StringComparison.Ordinal) ? new Data.GroupSizes(3, 3) : sizes;
+    }
+
+    /// <summary>
+    /// The digits of an integer and the separators between its groups. Nothing is grouped when fewer than
+    /// <see cref="_minimumGroupingDigits"/> digits would stand before the rightmost separator, as in ICU's <c>Grouper</c>.
+    /// </summary>
     private void FormatIntegerToParts(List<NumberFormatPart> parts, string intStr, string separator)
     {
         // Pad with zeros if needed
@@ -1525,65 +1554,24 @@ internal sealed class JsNumberFormat : ObjectInstance
             intStr = intStr.PadLeft(MinimumIntegerDigits, '0');
         }
 
-        if (string.Equals(UseGrouping, "false", StringComparison.Ordinal))
+        var (primary, secondary) = _groupSizes;
+        var beforePrimary = intStr.Length - primary;
+        if (primary == 0 || beforePrimary < _minimumGroupingDigits || string.Equals(UseGrouping, "false", StringComparison.Ordinal))
         {
             parts.Add(new NumberFormatPart("integer", intStr));
             return;
         }
 
+        // the leftmost group has the digits the full ones after it leave over
         var start = 0;
-        foreach (var boundary in GroupBoundariesOf(intStr.Length))
+        for (var end = (beforePrimary - 1) % secondary + 1; end <= beforePrimary; end += secondary)
         {
-            parts.Add(new NumberFormatPart("integer", intStr.Substring(start, boundary - start)));
+            parts.Add(new NumberFormatPart("integer", intStr.Substring(start, end - start)));
             parts.Add(new NumberFormatPart("group", separator));
-            start = boundary;
+            start = end;
         }
 
         parts.Add(new NumberFormatPart("integer", intStr.Substring(start)));
-    }
-
-    /// <summary>
-    /// Where the locale puts a group separator in an integer of <paramref name="digitCount"/> digits, left
-    /// to right.
-    /// </summary>
-    /// <remarks>
-    /// A group is not always three digits: <c>en-IN</c> writes <c>12,34,567</c>, and
-    /// <see cref="NumberFormatInfo.NumberGroupSizes"/> carries that as <c>[3, 2]</c> — the sizes apply from
-    /// the right, and the last one repeats until a zero ends the grouping. Assuming three is the reason the
-    /// parts lane wrote <c>1,234,567</c> where the string lane wrote <c>12,34,567</c>.
-    /// Nothing is grouped when fewer than <see cref="_minimumGroupingDigits"/> digits would stand before the
-    /// rightmost separator, as in ICU's <c>Grouper</c>.
-    /// </remarks>
-    private List<int> GroupBoundariesOf(int digitCount)
-    {
-        var sizes = NumberFormatInfo.NumberGroupSizes;
-        var boundaries = new List<int>();
-        if (sizes.Length == 0 || digitCount - sizes[0] < _minimumGroupingDigits)
-        {
-            return boundaries;
-        }
-
-        var position = digitCount;
-
-        for (var i = 0; position > 0; i++)
-        {
-            var size = sizes[System.Math.Min(i, sizes.Length - 1)];
-            if (size <= 0)
-            {
-                break;
-            }
-
-            position -= size;
-            if (position <= 0)
-            {
-                break;
-            }
-
-            boundaries.Add(position);
-        }
-
-        boundaries.Reverse();
-        return boundaries;
     }
 
     private List<NumberFormatPart> FormatCurrencyToParts(double value)
