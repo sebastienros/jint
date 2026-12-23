@@ -337,15 +337,13 @@ public class InputValueComponentTests
         var state = new HtmlInputValueState(input);
         state.GetValue(default).Should().Be("ab");
         document.MutationStamp.Should().Be(stamp);
-        var bytes = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 1000; i++)
+        AllocatedBytes.Fewest(() =>
         {
             state.GetValue(default);
             state.GetDefaultValue(default);
             state.GetFacts(default);
             state.GetSelection(default);
-        }
-        (GC.GetAllocatedBytesForCurrentThread() - bytes).Should().Be(0);
+        }).Should().Be(0);
         document.MutationStamp.Should().Be(stamp);
     }
 

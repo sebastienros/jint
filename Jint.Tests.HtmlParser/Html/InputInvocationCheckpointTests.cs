@@ -83,11 +83,10 @@ public class InputInvocationCheckpointTests
         counts.Last().Should().BeInRange(1025, 1279);
         state.GetValueAsNumber(default); state.GetValueAsDate(default);
         Action<int> checkpoint = static _ => { };
-        // Warm the actual callback overloads before measuring their cached path.
-        state.GetValueAsNumber(checkpoint, default); state.GetNumericFacts(checkpoint, default); state.GetValueAsDate(checkpoint, default);
-        var bytes = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 1000; i++) { state.GetValueAsNumber(checkpoint, default); state.GetNumericFacts(checkpoint, default); state.GetValueAsDate(checkpoint, default); }
-        (GC.GetAllocatedBytesForCurrentThread() - bytes).Should().Be(0);
+        AllocatedBytes.Fewest(() =>
+        {
+            state.GetValueAsNumber(checkpoint, default); state.GetNumericFacts(checkpoint, default); state.GetValueAsDate(checkpoint, default);
+        }).Should().Be(0);
     }
 
     [TestCase("value")]

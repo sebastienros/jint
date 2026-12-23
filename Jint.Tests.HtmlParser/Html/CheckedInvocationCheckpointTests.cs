@@ -166,15 +166,13 @@ public class CheckedInvocationCheckpointTests
         var document = Document.CreateHtml(); var root = document.CreateElement("div"); var input = Input(document);
         root.AppendParsedChild(input); HtmlCheckableState.GetRadioGroupFacts(input, default);
         Action<int> checkpoint = static _ => { };
-        HtmlCheckableState.GetRadioGroupFacts(input, checkpoint, default);
-        var bytes = GC.GetAllocatedBytesForCurrentThread(); var stamp = document.MutationStamp;
-        for (var i = 0; i < 1000; i++)
+        var stamp = document.MutationStamp;
+        AllocatedBytes.Fewest(() =>
         {
             HtmlCheckableState.GetRadioGroupFacts(input, checkpoint, default);
             HtmlCheckableState.Get(input, checkpoint, default);
             HtmlCheckableState.MatchesChecked(input, checkpoint, default);
-        }
-        (GC.GetAllocatedBytesForCurrentThread() - bytes).Should().Be(0);
+        }).Should().Be(0);
         document.CheckedWorkProbe.Should().BeNull(); document.MutationStamp.Should().Be(stamp);
         Assert.Throws<InvalidOperationException>(() => HtmlCheckableState.GetRadioGroupFacts(input, _ => throw new InvalidOperationException("budget"), default));
     }

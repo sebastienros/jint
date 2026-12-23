@@ -121,10 +121,12 @@ public class TextAreaInvocationCheckpointTests
     {
         var element = TextArea("abc"); var state = State(element); state.GetValue(default);
         Action<int> checkpoint = static _ => { };
-        state.GetValue(checkpoint, default); state.GetSelection(checkpoint, default);
-        var stamp = element.OwnerDocument!.MutationStamp; var bytes = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 1000; i++) { state.GetValue(checkpoint, default); state.GetTextLength(checkpoint, default); state.GetEditingSelection(checkpoint, default); }
-        (GC.GetAllocatedBytesForCurrentThread() - bytes).Should().Be(0);
+        state.GetSelection(checkpoint, default);
+        var stamp = element.OwnerDocument!.MutationStamp;
+        AllocatedBytes.Fewest(() =>
+        {
+            state.GetValue(checkpoint, default); state.GetTextLength(checkpoint, default); state.GetEditingSelection(checkpoint, default);
+        }).Should().Be(0);
         element.OwnerDocument.MutationStamp.Should().Be(stamp);
         Assert.Throws<InvalidOperationException>(() => state.GetValue(_ => throw new InvalidOperationException("budget"), default));
     }

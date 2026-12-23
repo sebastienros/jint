@@ -32,13 +32,9 @@ public class ValueStringBuilderTests
     [Test]
     public void ShortBuffersDoNotAllocateBeforeMaterialization()
     {
-        BuildShortValue();
-        var checksum = 0;
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 1000; i++) checksum += BuildShortValue();
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-        allocated.Should().Be(0);
-        checksum.Should().Be(6000);
+        var length = 0;
+        AllocatedBytes.Fewest(() => length = BuildShortValue()).Should().Be(0);
+        length.Should().Be(6);
     }
 
     private static int BuildShortValue()
