@@ -10704,7 +10704,7 @@ not agree:
 | `monthDay.toPlainDate({ year: 2567 })`, of 29 February in `buddhist` | `2567-02-28[u-ca=buddhist]` | `2024-02-29[u-ca=buddhist]` |
 | `Temporal.PlainMonthDay.from(date)`, of a date in `hebrew` | in `iso8601` | in `hebrew` |
 | `zonedDateTime.with({ minute: NaN })` | minute 0 | `RangeError` |
-| `zonedDateTime.with({ hour: -1 })` | `RangeError` | hour 0, or a `RangeError` under `overflow: "reject"` |
+| `zonedDateTime.with({ hour: -1 })`, and of a `PlainTime` | `RangeError` | hour 0, or a `RangeError` under `overflow: "reject"` |
 
 - The limits are those of the ISO date in every calendar, one of a host's `ICalendarProvider` included. A year far outside them
   used to give a date whose `year` was wrong or never returned.

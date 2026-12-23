@@ -128,6 +128,8 @@ public class TemporalCalendarFieldsTests
     [TestCase("Temporal.PlainTime.from({ hour: 1e20, minute: -1e20 })", "23:00:00")]
     [TestCase("Temporal.PlainTime.from('12:30').with({ hour: 1e20, minute: -1e20 })", "23:00:00")]
     [TestCase("Temporal.PlainDateTime.from({ year: 2024, month: 5, day: 5, hour: 1e20, minute: -1e20 })", "2024-05-05T23:00:00")]
+    [TestCase("Temporal.PlainTime.from('12:30').with({ hour: -1 }, { overflow: 'reject' })", "RangeError")]
+    [TestCase("Temporal.PlainTime.from('12:30').with({ hour: -1 }, 'reject')", "TypeError")]
     [TestCase("Temporal.PlainTime.from({ hour: Infinity })", "RangeError")]
     [TestCase("Temporal.PlainTime.from({ hour: NaN })", "RangeError")]
     public void ATimeFarOutsideItsRangeIsConstrainedToTheNearestEnd(string expression, string expected)
