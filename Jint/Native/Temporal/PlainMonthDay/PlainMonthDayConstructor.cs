@@ -174,11 +174,10 @@ internal sealed partial class PlainMonthDayConstructor : Constructor
     }
 
     /// <summary>
-    /// The calendar fields of a month-day, each of them null when it was not given. The year is also the one that
-    /// era and eraYear name.
+    /// The calendar fields of a month-day, each of them null when it was not given.
     /// </summary>
     [StructLayout(LayoutKind.Auto)]
-    internal readonly record struct MonthDayFields(int? Day, int? Month, string? MonthCode, int? Year);
+    internal readonly record struct MonthDayFields(int? Day, string? Era, int? EraYear, int? Month, string? MonthCode, int? Year);
 
     /// <summary>
     /// Reads and converts the fields of a month-day in alphabetical order, without asking for any of them.
@@ -189,8 +188,7 @@ internal sealed partial class PlainMonthDayConstructor : Constructor
         var dayValue = obj.Get("day");
         int? day = dayValue.IsUndefined() ? null : TemporalHelpers.ToPositiveIntegerWithTruncation(_realm, dayValue);
 
-        // era and eraYear come between day and month
-        var eraYear = TemporalHelpers.ReadEraFields(_realm, obj, calendar);
+        var (era, eraYear) = TemporalHelpers.ReadEra(_realm, obj, calendar);
 
         var monthValue = obj.Get("month");
         int? month = monthValue.IsUndefined() ? null : TemporalHelpers.ToPositiveIntegerWithTruncation(_realm, monthValue);
@@ -210,11 +208,17 @@ internal sealed partial class PlainMonthDayConstructor : Constructor
             TemporalHelpers.ParseMonthCode(_realm, monthCode);
         }
 
-        var year = TemporalHelpers.ResolveYearFromEraOrYear(
-            _realm, obj, eraYear, requireYear: false, out var hasYear,
-            yearDecidesLeapStatusOnly: string.Equals(calendar, "iso8601", StringComparison.Ordinal));
+        var yearValue = obj.Get("year");
+        int? year = null;
+        if (!yearValue.IsUndefined())
+        {
+            // The year of an iso8601 month-day only decides whether February has a 29th day, so any year will do
+            year = string.Equals(calendar, "iso8601", StringComparison.Ordinal)
+                ? TemporalHelpers.ToLeapYearEquivalentIsoYear(TemporalHelpers.ToIntegerWithTruncation(_realm, yearValue))
+                : TemporalHelpers.ToIntegerWithTruncationAsInt(_realm, yearValue);
+        }
 
-        return new MonthDayFields(day, month, monthCode, hasYear ? year : null);
+        return new MonthDayFields(day, era, eraYear, month, monthCode, year);
     }
 
     /// <summary>
@@ -225,7 +229,6 @@ internal sealed partial class PlainMonthDayConstructor : Constructor
     {
         var isIso8601 = string.Equals(calendar, "iso8601", StringComparison.Ordinal);
         var monthCode = fields.MonthCode;
-        var hasYear = fields.Year.HasValue;
 
         // Required-field checks (TypeError) MUST come before the checks of the values (RangeError).
         if (fields.Day is not { } day)
@@ -239,14 +242,23 @@ internal sealed partial class PlainMonthDayConstructor : Constructor
             Throw.TypeError(_realm, "Missing month/monthCode");
         }
 
+        var yearOfEra = TemporalHelpers.YearOfEra(_realm, calendar, fields.Era, fields.EraYear);
+        var givenYear = fields.Year ?? yearOfEra;
+        var hasYear = givenYear.HasValue;
+
         // Which month an ordinal names depends on the year, so every calendar but iso8601 needs one with it.
         if (!isIso8601 && !hasYear && (monthCode is null || fields.Month.HasValue))
         {
             Throw.TypeError(_realm, "year is required when month is provided for a non-ISO calendar");
         }
 
+        if (yearOfEra.HasValue && yearOfEra != givenYear)
+        {
+            Throw.RangeError(_realm, "Mismatching era/eraYear");
+        }
+
         var month = fields.Month ?? 0;
-        var year = fields.Year ?? 1972;
+        var year = givenYear ?? 1972;
         var monthFromCode = monthCode is null ? 0 : TemporalHelpers.ParseMonthCode(_realm, monthCode);
 
         // A month code the calendar does not have, or a leap month it does not have, is a RangeError whatever the overflow.
@@ -267,19 +279,7 @@ internal sealed partial class PlainMonthDayConstructor : Constructor
         }
 
         // month and monthCode must name the same month
-        month = TemporalHelpers.ValidateMonthAndMonthCode(_realm, calendar, year, month, monthCode, monthFromCode);
-
-        // Bail out early when an explicit year is outside the Temporal-supported envelope
-        // (year ∈ [-271821, +275760]). Without this, `PlainMonthDay.from({ year: ±999999, ... })`
-        // would silently produce ISO dates that no other Temporal type would accept.
-        // iso8601 PMD doesn't have an "explicit year" notion in the same way and is intentionally
-        // allowed any year value (matches existing skipRangeCheck behaviour for that path).
-        if (hasYear
-            && !isIso8601
-            && (year < -271821 || year > 275760))
-        {
-            Throw.RangeError(_realm, "year is outside the supported range for PlainMonthDay");
-        }
+        month = TemporalHelpers.ValidateMonthAndMonthCode(_engine, _realm, calendar, year, month, monthCode, monthFromCode);
 
         // For non-ISO calendars, convert calendar year/month/day to ISO.
         if (!TemporalHelpers.IsGregorianBasedCalendar(calendar))
@@ -296,6 +296,7 @@ internal sealed partial class PlainMonthDayConstructor : Constructor
                     Throw.RangeError(_realm, "Invalid month-day");
                 }
 
+                CheckIsoYear(validated.Value.Year);
                 var calendarFields = NonIsoCalendars.IsoToCalendarDate(calendar, validated.Value, _engine);
                 day = calendarFields.Day;
                 monthCode = calendarFields.MonthCode;
@@ -332,13 +333,19 @@ internal sealed partial class PlainMonthDayConstructor : Constructor
             return Construct(calDate.Value, calendar);
         }
 
-        // The year only decides whether February has a 29th day, so an iso8601 one may be outside the limits.
         var isoYear = calendar switch
         {
             "buddhist" when hasYear => year - 543,
             "roc" when hasYear => year + 1911,
             _ => year,
         };
+
+        // Any year will do for an iso8601 month-day
+        if (hasYear && !isIso8601)
+        {
+            CheckIsoYear(isoYear);
+        }
+
         var date = TemporalHelpers.RegulateIsoDate(isoYear, month, day, overflow, skipRangeCheck: true);
         if (date is null)
         {
@@ -347,5 +354,17 @@ internal sealed partial class PlainMonthDayConstructor : Constructor
 
         // The reference year of these calendars is always 1972, which has every day they have
         return Construct(new IsoDate(1972, date.Value.Month, date.Value.Day), calendar);
+    }
+
+    /// <summary>
+    /// Refuses the year of a month-day when the ISO 8601 year it corresponds to is outside Temporal's limits.
+    /// https://tc39.es/proposal-temporal/#sec-temporal-nonisomonthdaytoisoreferencedate
+    /// </summary>
+    private void CheckIsoYear(int isoYear)
+    {
+        if (isoYear is < -271821 or > 275760)
+        {
+            Throw.RangeError(_realm, "year is outside the supported range for PlainMonthDay");
+        }
     }
 }

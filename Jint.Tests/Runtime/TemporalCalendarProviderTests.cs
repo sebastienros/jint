@@ -115,6 +115,31 @@ public class TemporalCalendarProviderTests
     }
 
     /// <summary>
+    /// Which ordinal a month code has depends on the leap months of the year, and only the provider knows those of its
+    /// calendar: it is asked for the month code alone, and its answer is compared with a month given beside it.
+    /// </summary>
+    [TestCase("PlainDate.from({{ calendar: '{0}', year: 5784, month: 7, monthCode: 'M06', day: 1 }})", "2024-03-11")]
+    [TestCase("PlainDate.from({{ calendar: '{0}', year: 5783, month: 6, monthCode: 'M06', day: 1 }}, {{ overflow: 'reject' }})", "2023-02-22")]
+    [TestCase("PlainDate.from({{ calendar: '{0}', year: 5784, month: 6, monthCode: 'M06', day: 1 }})", "RangeError")]
+    [TestCase("PlainDate.from({{ calendar: '{0}', year: 5783, month: 6, monthCode: 'M05L', day: 1 }})", "2023-02-22")]
+    [TestCase("PlainDate.from({{ calendar: '{0}', year: 5783, month: 5, monthCode: 'M05L', day: 1 }})", "RangeError")]
+    [TestCase("PlainMonthDay.from({{ calendar: '{0}', year: 5784, month: 7, monthCode: 'M06', day: 1 }})", "1972-02-16")]
+    [TestCase("PlainMonthDay.from({{ calendar: '{0}', year: 5784, month: 6, monthCode: 'M06', day: 1 }})", "RangeError")]
+    [TestCase("PlainMonthDay.from({{ calendar: '{0}', monthCode: 'M01', day: 3 }}).with({{ year: 5784, monthCode: 'M06', day: 1 }}, {{ overflow: 'reject' }})", "1972-02-16")]
+    [TestCase("PlainMonthDay.from({{ calendar: '{0}', monthCode: 'M01', day: 3 }}).with({{ year: 5784, month: 7, monthCode: 'M06', day: 1 }})", "1972-02-16")]
+    [TestCase("PlainMonthDay.from({{ calendar: '{0}', monthCode: 'M01', day: 3 }}).with({{ monthCode: 'M05L', day: 1 }})", "1970-02-07")]
+    public void AHostCalendarHasItsOwnLeapMonths(string expression, string expected)
+    {
+        var engine = new Engine(options => options.Temporal.CalendarProvider = new WithARenamedHebrew());
+
+        foreach (var calendar in new[] { "hebrew", "acme" })
+        {
+            engine.Evaluate($"(() => {{ try {{ return Temporal.{string.Format(expression, calendar)}.toString({{ calendarName: 'never' }}); }} catch (e) {{ return e.constructor.name; }} }})()")
+                .AsString().Should().Be(expected, calendar);
+        }
+    }
+
+    /// <summary>
     /// A string's date is checked against the limits before its calendar is asked about it, as
     /// https://tc39.es/proposal-temporal/#sec-temporal-totemporalyearmonth orders them, so a host's calendar never
     /// sees a date it may have no answer for.
@@ -146,6 +171,20 @@ public class TemporalCalendarProviderTests
             }
 
             return base.IsoToCalendarFields(calendar == "acme" ? "islamic-civil" : calendar, isoYear, isoMonth, isoDay);
+        }
+    }
+
+    private sealed class WithARenamedHebrew : DefaultCalendarProvider
+    {
+        public override IReadOnlyCollection<string> GetSupportedCalendars() => [.. base.GetSupportedCalendars(), "acme"];
+
+        public override CalendarFields IsoToCalendarFields(string calendar, int isoYear, int isoMonth, int isoDay)
+            => base.IsoToCalendarFields(calendar == "acme" ? "hebrew" : calendar, isoYear, isoMonth, isoDay);
+
+        public override IsoDateFields? CalendarFieldsToIso(string calendar, int year, string? monthCode, int month, int day, string overflow)
+        {
+            (monthCode is null || month == 0).Should().BeTrue("the month is 0 when there is a month code");
+            return base.CalendarFieldsToIso(calendar == "acme" ? "hebrew" : calendar, year, monthCode, month, day, overflow);
         }
     }
 

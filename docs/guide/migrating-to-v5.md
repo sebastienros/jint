@@ -10425,9 +10425,15 @@ from({ calendar: "hebrew", year: 5783, monthCode: "M05L", day: 1 });    // 4.x /
 from({ calendar: "buddhist", year: 2564, monthCode: "M02", day: 29 });  // 4.x / earlier 5.0: 1972-02-29[u-ca=buddhist]   5.x: 1972-02-28[u-ca=buddhist]
 ```
 
-**What could break:** a script that gives `with` a `month` and a `monthCode` but no year, in any calendar other than `iso8601`:
-that is a `TypeError`, as it is for `from`. And stored strings of month-days that `with` made: parse them with `from`, which finds
-the right reference date.
+The limits of that year are now those of the ISO year it corresponds to: `hebrew` year 279000 is accepted and `coptic` year
+275760 is a `RangeError`. A `month` beside the code of a leap month the year does not have has to be the ordinal of the
+regular month, in `PlainDate`, `PlainDateTime`, `PlainYearMonth` and `ZonedDateTime` too: `hebrew` year 5783 with `month: 5` and
+`monthCode: "M05L"` is a `RangeError`, with `month: 6` it is not. For these, a host's `ICalendarProvider` is given the month code
+and a month of 0, as `CalendarFieldsToIso` documents it.
+
+**What could break:** a script that gives a `month` and a `monthCode` but no year, in any calendar other than `iso8601`: that is
+a `TypeError` in `with`, and in `from` for `gregory`, `japanese`, `buddhist` and `roc` as it was for the others. And stored
+strings of month-days that `with` made: parse them with `from`, which finds the right reference date.
 
 ## 5. New in v5
 

@@ -1,3 +1,5 @@
+using Jint.Runtime;
+
 namespace Jint.Tests.Runtime;
 
 /// <summary>
@@ -87,6 +89,16 @@ public class TemporalPlainMonthDayTests
     [TestCase("hebrew", "year: 5784, monthCode: 'M05L', day: 1", "1970-02-07")]
     [TestCase("chinese", "year: 2021, monthCode: 'M05L', day: 6", "1972-06-16")]
     [TestCase("chinese", "year: 2009, monthCode: 'M05L', day: 6", "1971-06-28")]
+    // and the ordinal beside it is that of the regular month
+    [TestCase("hebrew", "year: 5783, month: 6, monthCode: 'M05L', day: 1", "1972-02-16")]
+    [TestCase("hebrew", "year: 5784, month: 6, monthCode: 'M05L', day: 1", "1970-02-07")]
+    [TestCase("chinese", "year: 2021, month: 5, monthCode: 'M05L', day: 1", "1972-06-11")]
+    [TestCase("chinese", "year: 2020, month: 7, monthCode: 'M06L', day: 1", "1972-07-11")]
+    // The limits are those of the ISO year, whatever number the calendar gives it
+    [TestCase("buddhist", "year: 276303, monthCode: 'M02', day: 29", "1972-02-29")]
+    [TestCase("roc", "year: -273732, monthCode: 'M02', day: 29", "1972-02-28")]
+    [TestCase("hebrew", "year: 279000, monthCode: 'M01', day: 1", "1972-09-09")]
+    [TestCase("islamic-civil", "year: 283000, monthCode: 'M01', day: 1", "1972-02-16")]
     public void AYearConstrainsTheMonthAndTheDay(string calendar, string fields, string expected)
     {
         var engine = new Engine();
@@ -108,25 +120,57 @@ public class TemporalPlainMonthDayTests
             .AsString().Should().Be(expected);
     }
 
-    [TestCase("coptic", "monthCode: 'M00'", "RangeError")]
-    [TestCase("coptic", "monthCode: 'M14'", "RangeError")]
-    [TestCase("coptic", "monthCode: 'M01L'", "RangeError")]
-    [TestCase("hebrew", "monthCode: 'M04L'", "RangeError")]
-    [TestCase("gregory", "monthCode: 'M13'", "RangeError")]
-    [TestCase("gregory", "month: 2", "TypeError")]
-    [TestCase("gregory", "month: 2, monthCode: 'M02'", "TypeError")]
-    [TestCase("gregory", "era: 'ce'", "TypeError")]
-    [TestCase("gregory", "era: 'ce', eraYear: 2021, year: 2020", "RangeError")]
-    [TestCase("coptic", "year: 1739, month: 3, monthCode: 'M02'", "RangeError")]
-    [TestCase("coptic", "months: 2", "TypeError")]
-    public void WithRefusesFieldsThatNameNoMonthAndDay(string calendar, string fields, string expected)
+    [TestCase("coptic", "monthCode: 'M00', day: 1", "RangeError")]
+    [TestCase("coptic", "monthCode: 'M14', day: 1", "RangeError")]
+    [TestCase("coptic", "monthCode: 'M01L', day: 1", "RangeError")]
+    [TestCase("hebrew", "monthCode: 'M04L', day: 1", "RangeError")]
+    [TestCase("gregory", "monthCode: 'M13', day: 1", "RangeError")]
+    [TestCase("gregory", "month: 2, day: 1", "TypeError")]
+    [TestCase("gregory", "month: 2, monthCode: 'M02', day: 1", "TypeError")]
+    [TestCase("gregory", "era: 'ce', monthCode: 'M02', day: 1", "TypeError")]
+    [TestCase("gregory", "eraYear: 2021, monthCode: 'M02', day: 1", "TypeError")]
+    [TestCase("gregory", "era: 'no', eraYear: 2021, monthCode: 'M02', day: 1", "RangeError")]
+    [TestCase("gregory", "era: 'ce', eraYear: 2021, year: 2020, monthCode: 'M02', day: 1", "RangeError")]
+    [TestCase("coptic", "year: 1739, month: 3, monthCode: 'M02', day: 1", "RangeError")]
+    // The ordinal is that of neither the leap month, which the year does not have, nor the regular one
+    [TestCase("hebrew", "year: 5783, month: 5, monthCode: 'M05L', day: 1", "RangeError")]
+    [TestCase("chinese", "year: 2021, month: 6, monthCode: 'M05L', day: 1", "RangeError")]
+    [TestCase("roc", "year: 275760, monthCode: 'M02', day: 29", "RangeError")]
+    [TestCase("buddhist", "year: -271821, monthCode: 'M02', day: 29", "RangeError")]
+    [TestCase("coptic", "year: 275760, monthCode: 'M01', day: 1", "RangeError")]
+    [TestCase("coptic", "year: 2147483647, monthCode: 'M01', day: 1", "RangeError")]
+    public void FieldsThatNameNoMonthAndDayAreRefused(string calendar, string fields, string expected)
     {
-        new Engine().Evaluate($$"""
-            (() => {
-                const start = Temporal.PlainMonthDay.from({ calendar: '{{calendar}}', monthCode: 'M01', day: 3 });
-                try { return start.with({ {{fields}} }).toString(); } catch (e) { return e.constructor.name; }
-            })()
-            """).AsString().Should().Be(expected);
+        var engine = new Engine();
+        engine.Execute("const outcome = f => { try { return f().toString(); } catch (e) { return e.constructor.name; } };");
+
+        engine.Evaluate($"outcome(() => Temporal.PlainMonthDay.from({{ calendar: '{calendar}', {fields} }}))").AsString().Should().Be(expected);
+        engine.Evaluate($"outcome(() => Temporal.PlainMonthDay.from({{ calendar: '{calendar}', monthCode: 'M01', day: 3 }}).with({{ {fields} }}))")
+            .AsString().Should().Be(expected);
+    }
+
+    [TestCase("hebrew", "year: 5783, monthCode: 'M05L', day: 1")]
+    [TestCase("hebrew", "year: 5783, month: 6, monthCode: 'M05L', day: 1")]
+    [TestCase("chinese", "year: 2021, monthCode: 'M05L', day: 1")]
+    [TestCase("gregory", "year: 2021, monthCode: 'M02', day: 29")]
+    [TestCase("roc", "year: 112, monthCode: 'M02', day: 29")]
+    [TestCase("coptic", "year: 1740, monthCode: 'M13', day: 6")]
+    public void AYearThatDoesNotHaveTheMonthAndDayRejectsThem(string calendar, string fields)
+    {
+        var engine = new Engine();
+        engine.Execute($"const start = Temporal.PlainMonthDay.from({{ calendar: '{calendar}', monthCode: 'M01', day: 3 }});");
+
+        Invoking(() => engine.Evaluate($"start.with({{ {fields} }}, {{ overflow: 'reject' }})")).Should().ThrowExactly<JavaScriptException>()
+            .Which.Error.Get("name").AsString().Should().Be("RangeError");
+        Invoking(() => engine.Evaluate($"Temporal.PlainMonthDay.from({{ calendar: '{calendar}', {fields} }}, {{ overflow: 'reject' }})")).Should().ThrowExactly<JavaScriptException>()
+            .Which.Error.Get("name").AsString().Should().Be("RangeError");
+    }
+
+    [Test]
+    public void WithNeedsAFieldItKnows()
+    {
+        Invoking(() => new Engine().Evaluate("Temporal.PlainMonthDay.from({ calendar: 'coptic', monthCode: 'M01', day: 3 }).with({ months: 2 })"))
+            .Should().ThrowExactly<JavaScriptException>().Which.Error.Get("name").AsString().Should().Be("TypeError");
     }
 
     // https://tc39.es/proposal-temporal/#sec-temporal-preparecalendarfields reads all fields before the options, and
@@ -135,6 +179,8 @@ public class TemporalPlainMonthDayTests
     [TestCase("iso8601", "monthCode: 'M13'", "day,month,monthCode,year,overflow,RangeError", "day,month,monthCode,year,overflow,TypeError")]
     [TestCase("gregory", "monthCode: 'M1'", "day,era,eraYear,month,monthCode,RangeError", "day,era,eraYear,month,monthCode,RangeError")]
     [TestCase("chinese", "monthCode: 'M02'", "day,month,monthCode,year,overflow", "day,month,monthCode,year,overflow,TypeError")]
+    [TestCase("gregory", "era: 'ce', monthCode: 'M02', day: 1", "day,era,eraYear,month,monthCode,year,overflow,TypeError", "day,era,eraYear,month,monthCode,year,overflow,TypeError")]
+    [TestCase("gregory", "era: Symbol(), eraYear: 1", "day,era,TypeError", "day,era,TypeError")]
     public void FieldsAreReadInOrderAndBeforeTheOptions(string calendar, string fields, string expectedWith, string expectedFrom)
     {
         var engine = new Engine();

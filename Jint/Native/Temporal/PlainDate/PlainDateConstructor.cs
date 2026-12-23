@@ -173,7 +173,7 @@ internal sealed partial class PlainDateConstructor : Constructor
 
         // Range validation: month/monthCode mismatch — must come AFTER all required-field
         // (TypeError) checks per CalendarResolveFields error ordering.
-        month = TemporalHelpers.ValidateMonthAndMonthCode(_realm, calendar, year, month, monthCodeStr, monthFromCode);
+        month = TemporalHelpers.ValidateMonthAndMonthCode(_engine, _realm, calendar, year, month, monthCodeStr, monthFromCode);
 
         var date = TemporalHelpers.CalendarDateToISO(_engine, _realm, calendar, year, month, day, overflow, monthCodeStr);
         if (date is null)
