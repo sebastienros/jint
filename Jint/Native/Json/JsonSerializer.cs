@@ -387,17 +387,15 @@ public sealed class JsonSerializer
 
     private static string BuildSpacingGap(JsValue space)
     {
-        if (space.IsObject())
+        // Step 6 asks for a [[NumberData]] or [[StringData]] internal slot, which is what these two types have.
+        // ObjectInstance.Class is not that question: a Proxy copies the class of its target and has neither slot.
+        if (space is NumberInstance)
         {
-            var spaceObj = space.AsObject();
-            if (spaceObj.Class == ObjectClass.Number)
-            {
-                space = TypeConverter.ToNumber(spaceObj);
-            }
-            else if (spaceObj.Class == ObjectClass.String)
-            {
-                space = TypeConverter.ToJsString(spaceObj);
-            }
+            space = TypeConverter.ToNumber(space);
+        }
+        else if (space is StringInstance)
+        {
+            space = TypeConverter.ToJsString(space);
         }
 
         // defining the gap
@@ -734,18 +732,21 @@ public sealed class JsonSerializer
     /// </summary>
     private void SerializeJSONArray(ObjectInstance value, ref ValueStringBuilder json)
     {
-        var len = TypeConverter.ToUint32(value.Get(CommonProperties.Length));
-        if (len == 0)
-        {
-            json.Append("[]");
-            return;
-        }
-
+        // Steps 1-2 come before the length is read: a cycle is reported without touching the value again.
         // Recursing one container deeper is a native frame the interpreter's own guards never see:
         // JSON.stringify walks the graph itself. Probing here is the 4.x placement of main's
         // EnterContainer, which this branch has no counterpart for (#3877).
         _engine._stackGuard.EnsureNativeStackHeadroom();
         _stack.Enter(value);
+
+        var len = TypeConverter.ToUint32(value.Get(CommonProperties.Length));
+        if (len == 0)
+        {
+            _stack.Exit();
+            json.Append("[]");
+            return;
+        }
+
         var stepback = _indent;
         if (_gap.Length > 0)
         {
@@ -818,6 +819,14 @@ public sealed class JsonSerializer
     /// </summary>
     private void SerializeJSONObject(ObjectInstance value, ref ValueStringBuilder json)
     {
+        // Steps 1-2, once for both arms below, come before the keys are listed: a cycle is reported without
+        // touching the value again.
+        // Recursing one container deeper is a native frame the interpreter's own guards never see:
+        // JSON.stringify walks the graph itself. Probing here is the 4.x placement of main's
+        // EnterContainer, which this branch has no counterpart for (#3877).
+        _engine._stackGuard.EnsureNativeStackHeadroom();
+        _stack.Enter(value);
+
         // Shape-mode fast arm, valid only when serializing ALL string-keyed own enumerable properties
         // (no replacer-array PropertyList overriding the key set/order). May refuse — having written
         // nothing — when slot order cannot express own-key order; the generic path below then handles it.
@@ -825,6 +834,7 @@ public sealed class JsonSerializer
             && (value._type & InternalTypes.ShapeMode) != InternalTypes.Empty
             && TrySerializeShapedJSONObject(Unsafe.As<JsObject>(value), ref json))
         {
+            _stack.Exit();
             return;
         }
 
@@ -833,15 +843,11 @@ public sealed class JsonSerializer
             : PropertyEnumeration.FromList(_propertyList);
         if (enumeration.IsEmpty)
         {
+            _stack.Exit();
             json.Append("{}");
             return;
         }
 
-        // Recursing one container deeper is a native frame the interpreter's own guards never see:
-        // JSON.stringify walks the graph itself. Probing here is the 4.x placement of main's
-        // EnterContainer, which this branch has no counterpart for (#3877).
-        _engine._stackGuard.EnsureNativeStackHeadroom();
-        _stack.Enter(value);
         var stepback = _indent;
         if (_gap.Length > 0)
         {
@@ -924,7 +930,8 @@ public sealed class JsonSerializer
     /// pipeline (toJSON, replacer function, wrapper unwrapping, the value switch) is shared with the
     /// generic path. Returns <c>false</c>, before writing anything, when a digit-leading key is
     /// present: own-key order then places integer indices first, which slot order cannot express, so
-    /// the caller falls back to the generic (sorting) path.
+    /// the caller falls back to the generic (sorting) path. The caller has entered <paramref name="value"/> as a
+    /// container and leaves it again, whichever answer it gets.
     /// </summary>
     private bool TrySerializeShapedJSONObject(JsObject value, ref ValueStringBuilder json)
     {
@@ -946,11 +953,6 @@ public sealed class JsonSerializer
             return true;
         }
 
-        // Recursing one container deeper is a native frame the interpreter's own guards never see:
-        // JSON.stringify walks the graph itself. Probing here is the 4.x placement of main's
-        // EnterContainer, which this branch has no counterpart for (#3877).
-        _engine._stackGuard.EnsureNativeStackHeadroom();
-        _stack.Enter(value);
         var stepback = _indent;
         if (_gap.Length > 0)
         {
@@ -1027,7 +1029,6 @@ public sealed class JsonSerializer
 
         if (!hasPrevious)
         {
-            _stack.Exit();
             _indent = stepback;
             json.Append("{}");
             return true;
@@ -1040,7 +1041,6 @@ public sealed class JsonSerializer
         }
         json.Append('}');
 
-        _stack.Exit();
         _indent = stepback;
         return true;
     }
