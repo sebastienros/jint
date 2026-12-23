@@ -327,9 +327,13 @@ internal sealed class FlatLayout
             return box with { Y = box.Y - scrollY };
         }
 
-        /// <summary>The client box of an element a pointer hit, with what an event at it measures from.</summary>
+        /// <summary>What an event at an element a pointer hit measures its offsets from.</summary>
         internal HitBox? HitBoxOf(Element element)
-            => ClientBoxOf(element) is { } box ? new(box, box.X + sizes.BorderLeft(element)) : null;
+            => ClientBoxOf(element) is { } box ? new(box.X + sizes.BorderLeft(element), box.Y) : null;
+
+        /// <summary>Where the content of <paramref name="element"/> starts, inside its border and padding: the edge of an image button's image.</summary>
+        internal (double X, double Y)? ContentCornerOf(Element element)
+            => ClientBoxOf(element) is { } box ? (box.X + sizes.InsetOf(element).Left, box.Y) : null;
 
         internal Element? ElementFromPoint(double x, double y)
             => double.IsNaN(x) || double.IsNaN(y) || x < 0 || y < 0 || x >= width || y >= height
@@ -1263,7 +1267,7 @@ internal sealed class FlatLayout
         /// copy 17px in from its edge. A percentage in the padding is of the containing block's width
         /// (<see cref="ContainingWidth"/>), not of the box's own. Vertical padding is not modelled: rows stay rows.
         /// </summary>
-        private (double Left, double Right) InsetOf(Element element)
+        internal (double Left, double Right) InsetOf(Element element)
         {
             if (!_insets.TryGetValue(element, out var inset))
             {
@@ -2280,13 +2284,13 @@ internal sealed class FlatLayout
 }
 
 /// <summary>
-/// The box of an element a pointer hit, in client coordinates, as the hit test found it: a listener can move the element
-/// before the event that measures from it is dispatched.
+/// Where the box of an element a pointer hit starts, in client coordinates, as the hit test found it: a listener can move
+/// the element before the event that measures from it is dispatched.
 /// </summary>
-/// <param name="Box">Its rectangle, which an image button's selected coordinate is measured from.</param>
 /// <param name="PaddingLeft">The left edge of its padding box, inside its border, which <c>offsetX</c> is measured from.</param>
+/// <param name="Top">The top of its box, which <c>offsetY</c> is measured from: a top border takes no row.</param>
 [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
-internal readonly record struct HitBox(FlatBox Box, double PaddingLeft);
+internal readonly record struct HitBox(double PaddingLeft, double Top);
 
 /// <summary>One element's rectangle, in whichever coordinate space the caller asked for.</summary>
 /// <param name="X">The left edge, including a flex item's horizontal offset.</param>
