@@ -32,6 +32,9 @@ internal readonly record struct IntlMathematicalValue
     /// <summary>A BigInt, which has no bound.</summary>
     internal static IntlMathematicalValue Exact(BigInteger value) => new((double) value, value, 0, isExact: true);
 
+    /// <summary>The value <c>percent</c> writes for one held in <see cref="Mantissa"/>.</summary>
+    internal IntlMathematicalValue TimesHundred() => new(Number * 100, Mantissa * 100, FractionDigits, isExact: true);
+
     /// <summary>https://tc39.es/ecma402/#sec-tointlmathematicalvalue</summary>
     internal static IntlMathematicalValue From(JsValue value)
     {

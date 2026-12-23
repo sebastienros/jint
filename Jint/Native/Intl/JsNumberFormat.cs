@@ -375,22 +375,11 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// scaled mantissa or an abbreviation, https://tc39.es/ecma402/#sec-partitionnotationsubpattern picks
     /// it from the value's own magnitude, and the exact carrier does not do that arithmetic — so a value
     /// this lane would otherwise keep whole takes the double instead, and gets the exponent the same
-    /// formatter writes for a Number. Scaling a fraction is the other case it hands over.
+    /// formatter writes for a Number.
     /// </remarks>
     private bool CanPartitionExactly(in IntlMathematicalValue value)
     {
-        if (!value.IsExact)
-        {
-            return false;
-        }
-
-        if (!string.Equals(Notation, "standard", StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        // Scaling a fraction is the one piece of arithmetic the exact carrier does not do yet.
-        return value.FractionDigits == 0 || Style is not ("currency" or "percent" or "unit");
+        return value.IsExact && string.Equals(Notation, "standard", StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -405,10 +394,7 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// </remarks>
     private List<NumberFormatPart> PartitionExact(in IntlMathematicalValue value)
     {
-        // percent scales by 100, and CanPartitionExactly hands it whole numbers only
-        var body = FormatNumericToString(string.Equals(Style, "percent", StringComparison.Ordinal)
-            ? IntlMathematicalValue.Exact(value.Mantissa * 100)
-            : value);
+        var body = FormatNumericToString(string.Equals(Style, "percent", StringComparison.Ordinal) ? value.TimesHundred() : value);
         var sign = SignFor(value.Mantissa.Sign < 0, body.IsZero);
 
         var parts = new List<NumberFormatPart>();
@@ -421,7 +407,7 @@ internal sealed class JsNumberFormat : ObjectInstance
                 AppendPercentParts(parts, in body, sign.ShowNegative, sign.ShowPositive);
                 break;
             case "unit":
-                AppendUnitParts(parts, in body, sign.ShowNegative, sign.ShowPositive, value.Number);
+                AppendUnitParts(parts, in body, sign.ShowNegative, sign.ShowPositive);
                 break;
             default:
                 AppendSignPart(parts, sign.ShowNegative, sign.ShowPositive);
@@ -519,10 +505,10 @@ internal sealed class JsNumberFormat : ObjectInstance
         };
     }
 
-    private static string GetUnitSuffix(string unit, string display, double value)
+    private static string GetUnitSuffix(string unit, string display, bool isSingular)
     {
         // This is a simplified version - full implementation would use CLDR data
-        var isPlural = System.Math.Abs(value) != 1;
+        var isPlural = !isSingular;
         var isLong = string.Equals(display, "long", StringComparison.Ordinal);
         var isNarrow = string.Equals(display, "narrow", StringComparison.Ordinal);
 
@@ -533,8 +519,8 @@ internal sealed class JsNumberFormat : ObjectInstance
             var numerator = unit.Substring(0, perIndex);
             var denominator = unit.Substring(perIndex + 5);
 
-            var numSuffix = GetUnitSuffix(numerator, display, value);
-            var denomSuffix = GetUnitSuffix(denominator, display, 1); // Always singular for denominator
+            var numSuffix = GetUnitSuffix(numerator, display, isSingular);
+            var denomSuffix = GetUnitSuffix(denominator, display, isSingular: true); // Always singular for denominator
 
             if (isLong)
             {
@@ -769,28 +755,25 @@ internal sealed class JsNumberFormat : ObjectInstance
         internal static NumberBody Of(NumberFormatPart nonFinite) => new("", "", nonFinite);
 
         /// <summary>Whether every digit written is a zero, which is what <c>signDisplay</c> reads.</summary>
-        internal bool IsZero
+        internal bool IsZero => IsAllZeros(IntegerDigits.AsSpan()) && IsAllZeros(FractionDigits.AsSpan());
+
+        /// <summary>Whether the number written is a one, which is what selects a unit's singular.</summary>
+        internal bool IsOne => IntegerDigits.Length > 0
+            && IntegerDigits[IntegerDigits.Length - 1] == '1'
+            && IsAllZeros(IntegerDigits.AsSpan(0, IntegerDigits.Length - 1))
+            && IsAllZeros(FractionDigits.AsSpan());
+
+        private static bool IsAllZeros(ReadOnlySpan<char> digits)
         {
-            get
+            foreach (var c in digits)
             {
-                foreach (var c in IntegerDigits)
+                if (c != '0')
                 {
-                    if (c != '0')
-                    {
-                        return false;
-                    }
+                    return false;
                 }
-
-                foreach (var c in FractionDigits)
-                {
-                    if (c != '0')
-                    {
-                        return false;
-                    }
-                }
-
-                return true;
             }
+
+            return true;
         }
     }
 
@@ -1173,7 +1156,7 @@ internal sealed class JsNumberFormat : ObjectInstance
                 AppendPercentParts(parts, in body, showNegativeSign, showPositiveSign);
                 break;
             case "unit":
-                AppendUnitParts(parts, in body, showNegativeSign, showPositiveSign, value);
+                AppendUnitParts(parts, in body, showNegativeSign, showPositiveSign);
                 break;
             default:
                 AppendSignPart(parts, showNegativeSign, showPositiveSign);
@@ -1844,7 +1827,7 @@ internal sealed class JsNumberFormat : ObjectInstance
         var body = FormatNumericToString(value);
         var sign = SignFor(isNegative, body.IsZero);
 
-        AppendUnitParts(parts, in body, sign.ShowNegative, sign.ShowPositive, value);
+        AppendUnitParts(parts, in body, sign.ShowNegative, sign.ShowPositive);
 
         return parts;
     }
@@ -1862,10 +1845,9 @@ internal sealed class JsNumberFormat : ObjectInstance
         List<NumberFormatPart> parts,
         in NumberBody body,
         bool showNegativeSign,
-        bool showPositiveSign,
-        double value)
+        bool showPositiveSign)
     {
-        GetUnitAffixes(value, out var beforeNumber, out var afterNumber);
+        GetUnitAffixes(body.IsOne, out var beforeNumber, out var afterNumber);
 
         AddUnitAffixParts(parts, beforeNumber, leading: true);
         AppendSignPart(parts, showNegativeSign, showPositiveSign);
@@ -1874,9 +1856,9 @@ internal sealed class JsNumberFormat : ObjectInstance
     }
 
     /// <summary>
-    /// The two sides of the CLDR unit pattern this formatter writes around a number of the given size.
+    /// The two sides of the CLDR unit pattern this formatter writes around a number.
     /// </summary>
-    private void GetUnitAffixes(double value, out string beforeNumber, out string afterNumber)
+    private void GetUnitAffixes(bool isSingular, out string beforeNumber, out string afterNumber)
     {
         var unitDisplay = UnitDisplay ?? "short";
         var unitStr = Unit ?? "";
@@ -1886,8 +1868,6 @@ internal sealed class JsNumberFormat : ObjectInstance
         if (unitPatterns != null)
         {
             // Extract the two sides of the pattern by removing the {0} placeholder
-            // Select singular or plural pattern based on the absolute value
-            var isSingular = System.Math.Abs(value) == 1;
             var pattern = isSingular ? (unitPatterns.One ?? unitPatterns.Other) : unitPatterns.Other;
             var placeholderIndex = pattern.IndexOf("{0}", StringComparison.Ordinal);
 
@@ -1905,7 +1885,7 @@ internal sealed class JsNumberFormat : ObjectInstance
                         !string.Equals(unitStr, "celsius", StringComparison.Ordinal) &&
                         !string.Equals(unitStr, "fahrenheit", StringComparison.Ordinal);
 
-        afterNumber = (needsSpace ? " " : "") + GetUnitSuffix(unitStr, unitDisplay, value);
+        afterNumber = (needsSpace ? " " : "") + GetUnitSuffix(unitStr, unitDisplay, isSingular);
     }
 
     /// <summary>

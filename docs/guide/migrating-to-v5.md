@@ -10226,7 +10226,7 @@ Date.parse("2020-13-01");             // 4.x / earlier 5.0: 1578873600000       
 
 **What could break:** a script that passes year-day-month strings and relied on the swap for days above 12.
 
-### 4.293 `Intl` reads every numeric string exactly, and rounds it as the options say
+### 4.293 `Intl` reads numeric strings exactly, and rounds them as the options say
 
 [ToIntlMathematicalValue](https://tc39.es/ecma402/#sec-tointlmathematicalvalue) keeps every digit of a string and of a
 BigInt. `Intl.NumberFormat` did so for some long decimal strings only, and rounded those and every BigInt half up whatever
@@ -10238,9 +10238,14 @@ new Intl.NumberFormat("en").format("9007199254740993");   // 4.x / earlier 5.0: 
 new Intl.NumberFormat("en").format("1" + "0".repeat(400)); // 4.x / earlier 5.0: "10,000,…"                5.x: "∞"
 new Intl.NumberFormat("en", { roundingMode: "ceil", maximumFractionDigits: 0 })
     .format("1.0000000000000001");                        // 4.x / earlier 5.0: "1"                       5.x: "2"
+new Intl.NumberFormat("en", { style: "currency", currency: "USD" })
+    .format("9007199254740993.25");                       // 4.x / earlier 5.0: "$9,…,994.00"             5.x: "$9,…,993.25"
 new Intl.PluralRules("en").select(1n);                    // 4.x / earlier 5.0: TypeError                 5.x: "one"
 ```
 
+The `compact`, `scientific` and `engineering` notations still write such a value from the nearest Number.
+
+A unit is singular when the number written is a one, so `1.2` litres without fraction digits is `1 liter`, not `1 liters`.
 `Intl.PluralRules` also takes up to 100 fraction digits, as `Intl.NumberFormat` does, where it stopped at 20.
 
 **What could break:** a recorded string of such a value. A decimal string that rounds to an infinite Number is now
@@ -10351,6 +10356,8 @@ array.splice(1, 0, 9); // 4.x / earlier 5.0: [], and the array grew  5.x: TypeEr
 ```
 
 Moving an element into a hole creates a property as well, so `shift` and `splice` throw for that on an array with holes.
+`slice`, `splice` and `concat` throw when the array that `Symbol.species` supplies for their result is not extensible; they
+filled it.
 
 **What could break:** a script that adds to an array after `Object.preventExtensions`.
 
@@ -10372,8 +10379,8 @@ new Intl.Locale("hi").getNumberingSystems();    // 4.x / earlier 5.0: ["latn"]  
   access is a `RangeError` or a `TypeError` ([RevalidateAtomicAccess](https://tc39.es/ecma262/#sec-revalidateatomicaccess));
   a shrunk buffer could raise a CLR `IndexOutOfRangeException` out of `Evaluate`.
 - **An iterator helper** suspended at a value is running while its `return` closes the underlying iterator, so calling the
-  helper from inside that close is a `TypeError`; it answered `{ done: true }`. A `flatMap` helper also closes the outer
-  iterator when closing the inner one throws.
+  helper from inside that close is a `TypeError`; it answered `{ done: true }`. The same holds while it closes the iterator
+  because its callback threw. A `flatMap` helper also closes the outer iterator when closing the inner one throws.
 - **A sticky RegExp** with the `u` or `v` flag and a `lastIndex` inside a surrogate pair starts at the pair. It did not match.
 - **`Intl.Collator`** keeps `-u-kn-false` and `-u-kf-false` in `resolvedOptions().locale`. It dropped them.
 
@@ -10965,6 +10972,7 @@ host loop; it holds the thread for as long as `Options.WebApi.Fetch.Timeout` and
 fires only when the loop gets a turn and never inside a long-running one — which is what
 `xhr/xhr-timeout-longtask.any.js` requires of it. An engine nobody pumps therefore never fires
 one; `Options.WebApi.Fetch.Timeout` stays CLR-side and is what bounds such an engine's socket.
+The request's own `timeout` is measured on `Options.WebApi.Timers.TimeProvider`, as every timer is.
 
 `Options.WebApi.Xhr.DocumentParser` is the one new options group: a
 `Func<Engine, string, string, JsValue?>` handed the engine, the decoded body and the final MIME

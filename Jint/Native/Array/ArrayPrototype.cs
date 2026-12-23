@@ -1348,12 +1348,12 @@ public sealed partial class ArrayPrototype : ArrayInstance
         // Fast path: dense JsArray with default prototype, fits in uint, and the result array
         // is also a fresh dense JsArray we can fill via Array.Copy. Replaces three O(n) loops
         // (capture deleted, shift tail, write inserts) with up to three Array.Copy calls.
-        // Growing the array or moving an element into a hole creates a property, so a non-extensible
-        // array takes the loops, whose [[Set]] refuses it.
+        // Growing the array, moving an element into a hole and filling the result create properties, so a
+        // non-extensible array on either side takes the loops, which refuse it.
         if (len + (ulong) items.Length <= uint.MaxValue
             && actualStart <= uint.MaxValue && actualDeleteCount <= uint.MaxValue
             && o.Target is JsArray { Extensible: true } jsArr && jsArr._dense is { } srcDense && jsArr.CanUseFastAccess
-            && a.Target is JsArray resultArr && resultArr._dense is not null)
+            && a.Target is JsArray { Extensible: true } resultArr && resultArr._dense is not null)
         {
             var startU = (uint) actualStart;
             var deleteU = (uint) actualDeleteCount;
@@ -1781,8 +1781,9 @@ public sealed partial class ArrayPrototype : ArrayInstance
         var length = final > k ? final - k : 0UL;
         var a = _realm.Intrinsics.Array.ArraySpeciesCreate(TypeConverter.ToObject(_realm, thisObject), length);
         // A JsArray source caps len -- and so both k and final -- at 2^32-1, so the copy's uint
-        // arguments are in range on this lane whatever the generic one above had to allow for.
-        if (thisObject is JsArray ai && a is JsArray a2)
+        // arguments are in range on this lane whatever the generic one above had to allow for. A species
+        // result that is not extensible takes the slower path, which refuses to add to it.
+        if (thisObject is JsArray ai && a is JsArray { Extensible: true } a2)
         {
             a2.CopySlice(ai, (uint) k, (uint) length);
         }
@@ -2119,7 +2120,7 @@ public sealed partial class ArrayPrototype : ArrayInstance
             var e = items[i];
             if (e is ObjectInstance { IsConcatSpreadable: true } oi)
             {
-                if (e is JsArray eArray && a is JsArray a2)
+                if (e is JsArray eArray && a is JsArray { Extensible: true } a2)
                 {
                     // the length is read once, before any element: an inherited getter the copy runs can change it
                     var length = eArray.GetLength();

@@ -830,6 +830,42 @@ public class IntlTests
     }
 
     /// <summary>
+    /// Every style writes a string's own digits, and <c>percent</c> scales them without a Number in between.
+    /// </summary>
+    [TestCase("{ style: 'currency', currency: 'USD' }", "'9007199254740993.25'", "$9,007,199,254,740,993.25")]
+    [TestCase("{ style: 'currency', currency: 'USD', currencySign: 'accounting' }", "'-9007199254740993.25'", "($9,007,199,254,740,993.25)")]
+    [TestCase("{ style: 'currency', currency: 'JPY' }", "'9007199254740993.5'", "¥9,007,199,254,740,994")]
+    [TestCase("{ style: 'percent', maximumFractionDigits: 2 }", "'90071992547409.931234'", "9,007,199,254,740,993.12%")]
+    [TestCase("{ style: 'percent' }", "'-0.0049999999999999999'", "-0%")]
+    [TestCase("{ style: 'percent', maximumFractionDigits: 20 }", "'0.0000000000000000012'", "0.00000000000000012%")]
+    [TestCase("{ style: 'unit', unit: 'liter', roundingMode: 'ceil', maximumFractionDigits: 0 }", "'1.0000000000000000001'", "2 L")]
+    [TestCase("{ style: 'unit', unit: 'liter', unitDisplay: 'long', roundingMode: 'ceil', maximumFractionDigits: 0 }", "'1.0000000000000000001'", "2 liters")]
+    [TestCase("{ style: 'unit', unit: 'liter', unitDisplay: 'long', maximumFractionDigits: 0 }", "'1.0000000000000000001'", "1 liter")]
+    public void NumberFormat_ExactValue_KeepsItsDigitsInEveryStyle(string options, string value, string expected)
+    {
+        _engine.Evaluate($"new Intl.NumberFormat('en-US', {options}).format({value})").AsString().Should().Be(expected);
+    }
+
+    /// <summary>
+    /// A unit is singular when the number written is a one, whatever was rounded to it.
+    /// </summary>
+    [TestCase("maximumFractionDigits: 0", "1.2", "1 liter")]
+    [TestCase("maximumFractionDigits: 0", "'1.2'", "1 liter")]
+    [TestCase("maximumFractionDigits: 0", "-0.9", "-1 liter")]
+    [TestCase("maximumFractionDigits: 0, roundingMode: 'ceil'", "1.2", "2 liters")]
+    [TestCase("maximumSignificantDigits: 1", "1.2", "1 liter")]
+    [TestCase("minimumIntegerDigits: 2", "1", "01 liter")]
+    [TestCase("minimumIntegerDigits: 2", "11", "11 liters")]
+    [TestCase("maximumFractionDigits: 1", "1.1", "1.1 liters")]
+    [TestCase("maximumFractionDigits: 0", "0", "0 liters")]
+    [TestCase("maximumFractionDigits: 0", "Infinity", "∞ liters")]
+    public void NumberFormat_Unit_IsSingularForAWrittenOne(string options, string value, string expected)
+    {
+        _engine.Evaluate($"new Intl.NumberFormat('en-US', {{ style: 'unit', unit: 'liter', unitDisplay: 'long', {options} }}).format({value})")
+            .AsString().Should().Be(expected);
+    }
+
+    /// <summary>
     /// Any https://tc39.es/ecma262/#prod-StringNumericLiteral is read exactly, and one that ToNumber rounds to an infinity
     /// or to a zero is that; a BigInt has no such bound.
     /// </summary>

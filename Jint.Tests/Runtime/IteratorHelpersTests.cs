@@ -1320,4 +1320,32 @@ public class IteratorHelpersTests
 
         result.Should().Be("TypeError,TypeError,RangeError,true,true");
     }
+
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-ifabruptcloseiterator: the helper is running as well while it closes the iterator because
+    /// its callback threw.
+    /// </summary>
+    [TestCase("map")]
+    [TestCase("filter")]
+    [TestCase("flatMap")]
+    public void AHelperIsRunningWhileAThrowingCallbackClosesTheUnderlyingIterator(string method)
+    {
+        var engine = new Engine();
+        var result = engine.Evaluate($$"""
+            const log = [];
+            const attempt = f => { try { log.push(f().done); } catch (e) { log.push(e.constructor.name); } };
+            const source = {
+                __proto__: Iterator.prototype,
+                next: () => ({ done: false, value: 1 }),
+                return() { attempt(() => helper.next()); attempt(() => helper.return()); throw new EvalError(); },
+            };
+            const helper = source.{{method}}(() => { throw new RangeError(); });
+            attempt(() => helper.next());
+            attempt(() => helper.next());
+            attempt(() => helper.return());
+            log.join();
+            """).AsString();
+
+        result.Should().Be("TypeError,TypeError,RangeError,true,true");
+    }
 }

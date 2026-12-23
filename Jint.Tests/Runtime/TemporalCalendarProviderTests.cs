@@ -113,6 +113,41 @@ public class TemporalCalendarProviderTests
         }
     }
 
+    /// <summary>
+    /// A string's date is checked against the limits before its calendar is asked about it, as
+    /// https://tc39.es/proposal-temporal/#sec-temporal-totemporalyearmonth orders them, so a host's calendar never
+    /// sees a date it may have no answer for.
+    /// </summary>
+    [TestCase("PlainDate")]
+    [TestCase("PlainDateTime")]
+    [TestCase("PlainYearMonth")]
+    [TestCase("PlainMonthDay")]
+    public void AHostCalendarIsNotAskedAboutADateOutsideTheLimits(string type)
+    {
+        var engine = new Engine(options => options.Temporal.CalendarProvider = new WithinTheLimitsOnly());
+
+        foreach (var date in new[] { "+999999-01-01", "-999999-01-01" })
+        {
+            engine.Evaluate($"(function () {{ try {{ return String(Temporal.{type}.from('{date}[u-ca=acme]')); }} catch (e) {{ return e.constructor.name; }} }})()")
+                .AsString().Should().Be("RangeError", date);
+        }
+    }
+
+    private sealed class WithinTheLimitsOnly : DefaultCalendarProvider
+    {
+        public override IReadOnlyCollection<string> GetSupportedCalendars() => [.. base.GetSupportedCalendars(), "acme"];
+
+        public override CalendarFields IsoToCalendarFields(string calendar, int isoYear, int isoMonth, int isoDay)
+        {
+            if (calendar == "acme" && isoYear is < -271821 or > 275760)
+            {
+                throw new ArgumentOutOfRangeException(nameof(isoYear));
+            }
+
+            return base.IsoToCalendarFields(calendar == "acme" ? "islamic-civil" : calendar, isoYear, isoMonth, isoDay);
+        }
+    }
+
     private sealed class WithObservationalIslamic : DefaultCalendarProvider
     {
         public override IReadOnlyCollection<string> GetSupportedCalendars() => [.. base.GetSupportedCalendars(), "islamic"];

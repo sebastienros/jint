@@ -14,8 +14,8 @@
 # The 'verified' date is the only thing bounding anchor rot: a clause renamed upstream keeps
 # resolving here until somebody re-runs that.
 #
-verified: 2026-12-22
-anchors: 1418
+verified: 2026-12-23
+anchors: 1419
 absent: 2
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
@@ -407,6 +407,7 @@ ecma262 sec-hostensurecancompilestrings
 ecma262 sec-hostfinalizeimportmeta
 ecma262 sec-hostgetimportmetaproperties
 ecma262 sec-hostmakejobcallback
+ecma262 sec-ifabruptcloseiterator
 ecma262 sec-ifabruptcloseiterators
 ecma262 sec-initializeboundname
 ecma262 sec-initializehostdefinedrealm

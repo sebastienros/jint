@@ -60,8 +60,6 @@ internal abstract class IteratorHelper : ObjectInstance
         }
         catch
         {
-            State = GeneratorState.Completed;
-
             // IfAbruptCloseIterator covers the mapper/predicate call, not the step that fed it, and
             // only applies while the underlying record is still open. Exhausted says it is not: the
             // step reported DONE, the step itself completed abruptly (which marks the record done and
@@ -69,10 +67,18 @@ internal abstract class IteratorHelper : ObjectInstance
             // `Return ? IteratorClose(iterated, ReturnCompletion(undefined))` for a spent limit.
             // Closing again would invoke "return" where the spec invokes nothing, or a second time,
             // swallowing whatever the first invocation raised.
-            if (!Exhausted)
+            // The helper is still executing during that close, and completed only afterwards.
+            try
             {
-                Exhausted = true;
-                CloseIterator(CompletionType.Throw);
+                if (!Exhausted)
+                {
+                    Exhausted = true;
+                    CloseIterator(CompletionType.Throw);
+                }
+            }
+            finally
+            {
+                State = GeneratorState.Completed;
             }
 
             throw;

@@ -42,4 +42,30 @@ public class ArrayNonExtensibleTests
             })()
             """).AsString().Should().Be(expected);
     }
+
+    /// <summary>
+    /// The result a species constructor returns is written with CreateDataPropertyOrThrow
+    /// (https://tc39.es/ecma262/#sec-createdatapropertyorthrow), which a non-extensible array refuses as well.
+    /// </summary>
+    [TestCase("slice(0, 1)", "TypeError")]
+    [TestCase("slice(0, 0)", "0")]
+    [TestCase("splice(0, 1)", "TypeError")]
+    [TestCase("splice(0, 0)", "0")]
+    [TestCase("concat([4])", "TypeError")]
+    [TestCase("concat(4)", "TypeError")]
+    [TestCase("map(x => x)", "TypeError")]
+    [TestCase("filter(x => true)", "TypeError")]
+    [TestCase("filter(x => false)", "0")]
+    [TestCase("flat()", "TypeError")]
+    public void ANonExtensibleSpeciesResultIsNotFilled(string call, string expected)
+    {
+        var engine = new Engine();
+        engine.Evaluate($$"""
+            (() => {
+                const array = [1, 2, 3];
+                array.constructor = { [Symbol.species]: function () { return Object.preventExtensions([]); } };
+                try { return String(array.{{call}}.length); } catch (e) { return e.constructor.name; }
+            })()
+            """).AsString().Should().Be(expected);
+    }
 }

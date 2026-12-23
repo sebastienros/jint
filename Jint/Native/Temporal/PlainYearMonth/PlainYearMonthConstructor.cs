@@ -163,10 +163,15 @@ internal sealed partial class PlainYearMonthConstructor : Constructor
                 Throw.RangeError(_realm, "Invalid year-month string");
             }
 
+            // A calendar is asked only about dates Temporal can represent
+            if (!TemporalHelpers.ISOYearMonthWithinLimits(date.Value.Year, date.Value.Month))
+            {
+                Throw.RangeError(_realm, "Year-month is outside the representable range");
+            }
+
             // The reference day is the first of the month in the calendar, which can be in the ISO month before
             var isoDate = TemporalHelpers.IsoDateForCalendarFirstOfMonth(calendar, date.Value, _engine);
-            if (!TemporalHelpers.ISOYearMonthWithinLimits(date.Value.Year, date.Value.Month)
-                || !TemporalHelpers.ISOYearMonthWithinLimits(isoDate.Year, isoDate.Month))
+            if (!TemporalHelpers.ISOYearMonthWithinLimits(isoDate.Year, isoDate.Month))
             {
                 Throw.RangeError(_realm, "Year-month is outside the representable range");
             }
