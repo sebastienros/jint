@@ -136,7 +136,10 @@ public class HostNativeStepConstraintTests
     {
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
-        var regexTimeout = TimeSpan.FromMilliseconds(100);
+
+        // Only a missed cancellation gets here. Not shorter, as it bounds compiling a pattern too, and the first one that
+        // needs Jint's own compiler can take a second on a busy machine.
+        var regexTimeout = TimeSpan.FromSeconds(10);
         var engine = new Engine(options =>
         {
             options.CancellationToken(cancellation.Token);
