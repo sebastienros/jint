@@ -588,6 +588,8 @@ public sealed partial class Engine : IDisposable
                 // The owner lets go and then looks for the event to set, with no full fence in between, because every
                 // host call pays for that path. So one that looked before the event existed may have let go unseen by
                 // the read below, and nothing would ever set the event. By the end of a short wait it is seen.
+                // Only the thread that creates the event has to look again. It goes on trying for the engine, and
+                // whoever gets that next finds the event when letting go and wakes everyone else.
                 var isNew = Volatile.Read(ref _ownershipReleased) is null;
                 var released = OwnershipReleasedEvent;
                 released.Reset();
