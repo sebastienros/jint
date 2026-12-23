@@ -957,6 +957,32 @@ public class JsString : JsValue, IEquatable<JsString>, IEquatable<string>
         }
 
         /// <summary>
+        /// This value as a compound assignment read it, when it was <paramref name="length"/> characters long. The
+        /// right-hand side runs after that read and may append to the same binding, which extends this very instance.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal ConcatenatedString AsReadAt(int length) => _length == length ? this : Prefix(length);
+
+        /// <summary>
+        /// The first <paramref name="length"/> characters, from the chunks they are in: an in-place append only ever
+        /// writes behind them.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private ConcatenatedString Prefix(int length)
+        {
+            Debug.Assert(length < _length, "an in-place append only makes a string longer");
+
+            // Back to the chunk the text ends in. The first one starts at 0, so it is also the one for an empty text.
+            var chunk = _chunk!;
+            while (chunk.Offset >= length && chunk.Previous is { } previous)
+            {
+                chunk = previous;
+            }
+
+            return new ConcatenatedString(chunk, length);
+        }
+
+        /// <summary>
         /// Writes <paramref name="value"/> after this value's end and returns the chunk the result ends in: into this
         /// value's own chunk when it ends that chunk's written characters and the realm owns it, otherwise into a new
         /// chunk. Changes no instance; the caller decides whether the result is a new value or this one.
