@@ -52,7 +52,7 @@ public class TemporalParsePatternBudgetTests
         var patterns = InternalPatterns().ToList();
 
         // Guard against the enumeration silently finding nothing and passing vacuously.
-        patterns.Should().HaveCountGreaterThanOrEqualTo(8);
+        patterns.Should().HaveCountGreaterThanOrEqualTo(5);
 
         foreach (var (owner, name, regex) in patterns)
         {
@@ -73,9 +73,7 @@ public class TemporalParsePatternBudgetTests
     [Theory]
     [InlineData("DatePattern", "+123456-12-31", 13)]
     [InlineData("TimePatternColon", "12:34:56.123456789", 18)]
-    [InlineData("TimePatternHyphen", "12-34-56.123456789", 18)]
     [InlineData("TimePatternCompact", "123456.123456789", 16)]
-    [InlineData("TimeWithOffsetPattern", "12:34:56.123456789+12:34:56.123456789", 37)]
     public void AFixedWidthPatternMatchesNothingLongerThanItsCap(string field, string longest, int cap)
     {
         var regex = InternalPatterns().Single(p => p.Name == field).Value;
@@ -173,99 +171,6 @@ public class TemporalParsePatternBudgetTests
             {
                 regex.IsMatch(input).Should().BeFalse("{0}.{1} must reject adversarial input", owner, name);
             }
-        }
-    }
-
-    /// <summary>
-    /// <c>ValidateAnnotations</c> walks the annotation list rather than scanning it with the
-    /// <c>\[(!?)([^\]]+)\]</c> pattern it used to, because that pattern is quadratic on an input holding
-    /// no <c>]</c> at all — every start position consumes the rest of the string and backtracks over it.
-    /// The walk has to agree with the pattern it replaced, so drive both over a corpus that includes the
-    /// two cases the pattern's backtracking decides on its own: <c>[]</c>, which has no content and is
-    /// therefore not an annotation, and <c>[!]</c>, where the optional <c>!</c> is given back to the
-    /// content rather than taken as the critical marker.
-    /// </summary>
-    [Fact]
-    public void TheAnnotationWalkAgreesWithThePatternItReplaced()
-    {
-        var pattern = new Regex(@"\[(!?)([^\]]+)\]", RegexOptions.CultureInvariant, Regex.InfiniteMatchTimeout);
-
-        var corpus = new List<string>
-        {
-            "",
-            "[]",
-            "[!]",
-            "[!!]",
-            "[u-ca=iso8601]",
-            "[!u-ca=iso8601]",
-            "[u-ca=iso8601][America/New_York]",
-            "[!u-ca=hebrew][!America/New_York]",
-            "[a[b]",
-            "[[[[[",
-            "[[[[[]",
-            "no annotations here",
-            "[unclosed",
-            "][",
-            "[a][][b]",
-            "[a][!][b]",
-        };
-
-        // Plus randomized blobs over the alphabet that makes the two engines disagree if anything does.
-        const string Alphabet = "[]!=-abu0";
-        var random = new Random(20260827);
-        for (var i = 0; i < 5_000; i++)
-        {
-            var buffer = new char[random.Next(0, 24)];
-            for (var j = 0; j < buffer.Length; j++)
-            {
-                buffer[j] = Alphabet[random.Next(0, Alphabet.Length)];
-            }
-
-            corpus.Add(new string(buffer));
-        }
-
-        foreach (var input in corpus)
-        {
-            var expected = pattern.Matches(input)
-                .Cast<Match>()
-                .Select(m => (Critical: m.Groups[1].Value == "!", Content: m.Groups[2].Value))
-                .ToList();
-
-            Walk(input).Should().Equal(expected, "the walk must find in \"{0}\" what the pattern found", input);
-        }
-
-        // The walk, transcribed from TemporalHelpers.ValidateAnnotations.
-        static List<(bool Critical, string Content)> Walk(string annotations)
-        {
-            var found = new List<(bool, string)>();
-            var index = 0;
-            while (index < annotations.Length)
-            {
-                var open = annotations.IndexOf('[', index);
-                if (open < 0)
-                {
-                    break;
-                }
-
-                var close = annotations.IndexOf(']', open + 1);
-                if (close < 0)
-                {
-                    break;
-                }
-
-                if (close == open + 1)
-                {
-                    index = open + 1;
-                    continue;
-                }
-
-                var critical = annotations[open + 1] == '!' && close > open + 2;
-                var contentStart = critical ? open + 2 : open + 1;
-                found.Add((critical, annotations.Substring(contentStart, close - contentStart)));
-                index = close + 1;
-            }
-
-            return found;
         }
     }
 

@@ -1,4 +1,3 @@
-using System.Globalization;
 using Jint.Native.Function;
 using Jint.Native.Object;
 using Jint.Runtime;
@@ -14,7 +13,6 @@ namespace Jint.Native.Temporal;
 internal sealed partial class PlainYearMonthConstructor : Constructor
 {
     private static readonly JsString _functionName = new("PlainYearMonth");
-    private static readonly char[] DateTimeSeparators = { '-', 'T', ' ', '[' };
 
     internal PlainYearMonthConstructor(
         Engine engine,
@@ -53,18 +51,9 @@ internal sealed partial class PlainYearMonthConstructor : Constructor
             return ToTemporalYearMonth(item, "constrain");
         }
 
-        // For strings, parse first (fail fast if invalid), then read options
         if (item.IsString())
         {
-            // Parse string first - this will throw if string is invalid
-            var result = ToTemporalYearMonth(item, "constrain");
-            // Only read options if parsing succeeded
-            if (!optionsValue.IsUndefined())
-            {
-                TemporalHelpers.GetOverflowOption(_realm, optionsValue);
-            }
-
-            return result;
+            return ToTemporalYearMonthFromString(item.ToString(), optionsValue);
         }
 
         // For objects, pass options value and let ToTemporalYearMonthFromFields read it after fields
@@ -115,27 +104,7 @@ internal sealed partial class PlainYearMonthConstructor : Constructor
         var calendarArg = arguments.At(2);
         var referenceDay = arguments.At(3);
 
-        string calendar;
-        if (calendarArg.IsUndefined())
-        {
-            calendar = "iso8601";
-        }
-        else
-        {
-            // Calendar argument must be a calendar ID, not an ISO string
-            // Check the original input before canonicalization
-            if (calendarArg.IsString())
-            {
-                var calendarStr = calendarArg.ToString();
-                if (TemporalHelpers.LooksLikeIsoDateString(calendarStr))
-                {
-                    Throw.RangeError(_realm, $"Unsupported calendar: {calendarStr}");
-                }
-            }
-
-            // Use ToTemporalCalendarIdentifier for spec-compliant conversion
-            calendar = TemporalHelpers.ToTemporalCalendarIdentifier(_realm, calendarArg);
-        }
+        var calendar = TemporalHelpers.ToConstructorCalendar(_realm, calendarArg);
 
         var day = referenceDay.IsUndefined() ? 1 : TemporalHelpers.ToIntegerWithTruncationAsInt(_realm, referenceDay);
 
@@ -178,22 +147,7 @@ internal sealed partial class PlainYearMonthConstructor : Constructor
 
         if (item.IsString())
         {
-            var str = item.ToString();
-            var parsed = ParseYearMonthString(str, out var parsedCalendar);
-            if (parsed is null)
-            {
-                Throw.RangeError(_realm, "Invalid year-month string");
-            }
-
-            if (!TemporalHelpers.ISOYearMonthWithinLimits(parsed.Value.Year, parsed.Value.Month))
-            {
-                Throw.RangeError(_realm, "Year-month is outside the representable range");
-            }
-
-            // Per spec: ISOYearMonthFromFields uses day=1 for the ISO calendar reference day.
-            // Non-iso8601 calendars preserve the parsed day as the reference ISO day.
-            var refDay = string.Equals(parsedCalendar, "iso8601", StringComparison.Ordinal) ? 1 : parsed.Value.Day;
-            return Construct(new IsoDate(parsed.Value.Year, parsed.Value.Month, refDay), parsedCalendar);
+            return ToTemporalYearMonthFromString(item.ToString(), Undefined);
         }
 
         if (item.IsObject())
@@ -204,6 +158,37 @@ internal sealed partial class PlainYearMonthConstructor : Constructor
 
         Throw.TypeError(_realm, "Invalid year-month");
         return null!;
+    }
+
+    /// <summary>
+    /// The string steps of https://tc39.es/proposal-temporal/#sec-temporal-totemporalyearmonth.
+    /// The options are read once the string is known to be valid, and before its date is checked against the limits.
+    /// </summary>
+    private JsPlainYearMonth ToTemporalYearMonthFromString(string item, JsValue options)
+    {
+        var parts = TemporalHelpers.ParsePlainString(_realm, item, out var calendar);
+        var date = parts.Date ?? parts.YearMonth;
+        if (date is null)
+        {
+            Throw.RangeError(_realm, "Invalid year-month string");
+        }
+
+        TemporalHelpers.GetOverflowOption(_realm, options);
+
+        // A calendar is asked only about dates Temporal can represent
+        if (!TemporalHelpers.ISOYearMonthWithinLimits(date.Value.Year, date.Value.Month))
+        {
+            Throw.RangeError(_realm, "Year-month is outside the representable range");
+        }
+
+        // The reference day is the first of the month in the calendar, which can be in the ISO month before
+        var isoDate = TemporalHelpers.IsoDateForCalendarFirstOfMonth(calendar, date.Value, _engine);
+        if (!TemporalHelpers.ISOYearMonthWithinLimits(isoDate.Year, isoDate.Month))
+        {
+            Throw.RangeError(_realm, "Year-month is outside the representable range");
+        }
+
+        return Construct(isoDate, calendar);
     }
 
     private JsPlainYearMonth ToTemporalYearMonthFromObjectWithOptions(ObjectInstance obj, JsValue options)
@@ -465,220 +450,5 @@ internal sealed partial class PlainYearMonthConstructor : Constructor
         }
 
         return Construct(new IsoDate(year, month, 1), calendar);
-    }
-
-    private static IsoDate? ParseYearMonthString(string input, out string parsedCalendar)
-    {
-        parsedCalendar = "iso8601";
-
-        // Empty strings are invalid
-        if (string.IsNullOrEmpty(input))
-        {
-            return null;
-        }
-
-        // Strip annotations and extract calendar if present
-        var error = TemporalHelpers.StripAnnotations(input, out var coreString, out var calendar);
-        if (error is not null)
-        {
-            // Annotation parsing error
-            return null;
-        }
-
-        // Canonicalize calendar annotation if present
-        if (calendar is not null)
-        {
-            var canonical = TemporalHelpers.CanonicalizeCalendar(calendar);
-            if (canonical is null)
-            {
-                return null; // Invalid calendar
-            }
-            parsedCalendar = canonical;
-        }
-
-        // Per spec: DateSpecYearMonth (YYYY-MM) with non-iso8601 calendar annotation is invalid.
-        // Only full date formats (AnnotatedDateTime) support non-iso8601 calendars.
-        var hasNonIsoCalendar = calendar is not null && !string.Equals(parsedCalendar, "iso8601", StringComparison.Ordinal);
-
-        // Check for negative zero year
-        var firstDash = coreString.IndexOf('-', 1);
-        if (firstDash > 0)
-        {
-            var yearStr = coreString.Substring(0, firstDash);
-            if (TemporalHelpers.IsNegativeZeroYear(yearStr))
-            {
-                return null;
-            }
-        }
-
-        // PlainYearMonth cannot have UTC designator
-        if (coreString.Contains('Z'))
-        {
-            return null;
-        }
-
-        // Check if there's a UTC offset or Z without a time component
-        // UTC offsets are only valid when there's a time component (T, t, or space)
-        var hasTimeSeparator = coreString.Contains('T') || coreString.Contains('t') || coreString.Contains(' ');
-        if (!hasTimeSeparator)
-        {
-            // Check for Z or offset after year portion (position 4+)
-            for (var i = 4; i < coreString.Length; i++)
-            {
-                var c = coreString[i];
-                if (c == 'Z' || c == 'z' || c == '+')
-                {
-                    // Found Z or + offset without time component - invalid
-                    return null;
-                }
-            }
-        }
-
-        // Try parsing as YYYY-MM format
-        if (coreString.Length >= 7)
-        {
-            var dashIndex = coreString.IndexOf('-', 1); // Start at 1 to skip potential leading minus for negative years
-            if (dashIndex >= 4)
-            {
-                var yearStr = coreString.Substring(0, dashIndex);
-                var rest = coreString.Substring(dashIndex + 1);
-
-                // Handle possible day or time suffix
-                var endIndex = rest.IndexOfAny(DateTimeSeparators);
-                var monthStr = endIndex >= 0 ? rest.Substring(0, endIndex) : rest;
-
-                if (int.TryParse(yearStr, NumberStyles.Integer,
-                        CultureInfo.InvariantCulture, out var year) &&
-                    int.TryParse(monthStr, NumberStyles.Integer,
-                        CultureInfo.InvariantCulture, out var month))
-                {
-                    // If there's a suffix, check what follows
-                    if ((uint) endIndex < (uint) rest.Length)
-                    {
-                        var suffix = rest.Substring(endIndex);
-                        // If it starts with '-', there's a day component - don't match here, let full date parsing handle it
-                        if (suffix.Length > 0 && suffix[0] == '-')
-                        {
-                            // Fall through to full date parsing
-                        }
-                        // If it starts with 'T' or space (time separator), validate the time component
-                        else if (suffix.Length > 0 && (suffix[0] == 'T' || suffix[0] == 't' || suffix[0] == ' '))
-                        {
-                            var timeAndOffset = suffix.Substring(1);
-                            if (!TemporalHelpers.IsValidTimeWithOffset(timeAndOffset))
-                            {
-                                return null;
-                            }
-
-                            if (hasNonIsoCalendar) return null;
-                            if (month >= 1 && month <= 12)
-                            {
-                                return new IsoDate(year, month, 1);
-                            }
-                        }
-                        // Other suffix (like '[' for annotations) - also valid
-                        else
-                        {
-                            if (hasNonIsoCalendar) return null;
-                            if (month >= 1 && month <= 12)
-                            {
-                                return new IsoDate(year, month, 1);
-                            }
-                        }
-                    }
-                    else
-                    {
-                        // No suffix - just YYYY-MM
-                        if (hasNonIsoCalendar) return null;
-                        if (month >= 1 && month <= 12)
-                        {
-                            return new IsoDate(year, month, 1);
-                        }
-                    }
-                }
-            }
-        }
-
-        // Try parsing compact YYYYMM format (6 digits) or extended year +YYYYYYYMMDD (8+ digits)
-        if (coreString.Length >= 6 && !coreString.Contains('-') && !hasTimeSeparator)
-        {
-            // Check if it's all digits (possibly with leading +/-)
-            var startIdx = (coreString[0] == '+' || coreString[0] == '-') ? 1 : 0;
-            var isAllDigits = true;
-            for (var i = startIdx; i < coreString.Length; i++)
-            {
-                if (!char.IsDigit(coreString[i]))
-                {
-                    isAllDigits = false;
-                    break;
-                }
-            }
-
-            if (isAllDigits)
-            {
-                // For extended year: +YYYYYYMMDD or -YYYYYYMMDD (sign + 6 year digits + 2 month digits)
-                // For normal year: YYYYMMDD (4 year digits + 2 month + 2 day) or YYYYMM (4 year + 2 month)
-                if (startIdx > 0 && coreString.Length >= 8)
-                {
-                    // Extended year format: sign + at least 6 digits for year + 2 for month
-                    var yearStr = coreString.Substring(0, coreString.Length - 2);
-                    var monthStr = coreString.Substring(coreString.Length - 2, 2);
-
-                    if (int.TryParse(yearStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out var year) &&
-                        int.TryParse(monthStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out var month) &&
-                        month >= 1 && month <= 12)
-                    {
-                        if (hasNonIsoCalendar) return null;
-                        return new IsoDate(year, month, 1);
-                    }
-                }
-                else if (startIdx == 0 && coreString.Length == 6)
-                {
-                    // YYYYMM format (4 year digits + 2 month digits)
-                    var yearStr = coreString.Substring(0, 4);
-                    var monthStr = coreString.Substring(4, 2);
-
-                    if (int.TryParse(yearStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out var year) &&
-                        int.TryParse(monthStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out var month) &&
-                        month >= 1 && month <= 12)
-                    {
-                        if (hasNonIsoCalendar) return null;
-                        return new IsoDate(year, month, 1);
-                    }
-                }
-            }
-        }
-
-        // Try parsing as full date and extract year/month (preserve day as reference day per spec)
-        var parsed = TemporalHelpers.ParseIsoDate(coreString);
-        if (parsed is not null)
-        {
-            return parsed.Value;
-        }
-
-        // Try parsing date-time string
-        var tIndex = coreString.IndexOf('T');
-        if (tIndex < 0)
-            tIndex = coreString.IndexOf('t');
-        if (tIndex < 0)
-            tIndex = coreString.IndexOf(' ');
-        if (tIndex > 0)
-        {
-            var dateString = coreString.Substring(0, tIndex);
-            parsed = TemporalHelpers.ParseIsoDate(dateString);
-            if (parsed is not null)
-            {
-                // Validate that the time component (after T) is well-formed
-                var timeAndOffset = coreString.Substring(tIndex + 1);
-                if (!TemporalHelpers.IsValidTimeWithOffset(timeAndOffset))
-                {
-                    return null;
-                }
-
-                return parsed.Value;
-            }
-        }
-
-        return null;
     }
 }
