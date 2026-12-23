@@ -39,8 +39,12 @@ It writes every locale's relative-time patterns into
 ([compact patterns](#compact-patterns)). Every locale's currency symbols and names go into
 [`CurrencyNames.bin`](../../Jint/Native/Intl/Data/CurrencyNames.bin) and its header
 [`CurrencyNameData.Data.cs`](../../Jint/Native/Intl/Data/CurrencyNameData.Data.cs), which
-[`CurrencyNameData`](../../Jint/Native/Intl/Data/CurrencyNameData.cs) reads for `Intl.NumberFormat`
-([currency names](#currency-names)). It writes each locale's default and native numbering systems too,
+[`CurrencyNameData`](../../Jint/Native/Intl/Data/CurrencyNameData.cs) reads for `Intl.NumberFormat` and
+`Intl.DisplayNames` ([currency names](#currency-names)), and the other names `Intl.DisplayNames` answers with into
+[`DisplayNames.bin`](../../Jint/Native/Intl/Data/DisplayNames.bin) and its header
+[`DisplayNameData.Data.cs`](../../Jint/Native/Intl/Data/DisplayNameData.Data.cs), which
+[`DisplayNameData`](../../Jint/Native/Intl/Data/DisplayNameData.cs) reads
+([display names](#display-names)). It writes each locale's default and native numbering systems too,
 CLDR's `defaultNumberingSystem` and `otherNumberingSystems.native`, into
 [`DefaultNumberingSystemData.Data.cs`](../../Jint/Native/Intl/Data/DefaultNumberingSystemData.Data.cs), and
 [`DefaultNumberingSystemData`](../../Jint/Native/Intl/Data/DefaultNumberingSystemData.cs) reads them: the 84 locales whose
@@ -262,14 +266,14 @@ the same abbreviations and exponents for the locales it has, with these exceptio
 ## Currency names
 
 [`CurrencyNames.cs`](Jint.CldrDates.Generator/CurrencyNames.cs) reads each locale's `currencies.json` into
-`CurrencyNames.bin`: for each currency code its symbol, its narrow symbol, its name for each plural category, and the pattern
-and separators that an amount of this one currency has in the locale (`en-DE` writes `¤0` for the euro alone, `pt-CV` has `$`
-as the escudo's decimal separator). The patterns that put a name beside a number come first, from `numbers.json`
-(`{0} {1}`, and Romanian's `{0} de {1}`). These are 313 slots, and the resource is 545,232 bytes. 154 of its 307 codes are of
-currencies no longer in use, which cost about 140 KB: `Intl.NumberFormat` takes any code, and CLDR names these too.
+`CurrencyNames.bin`: for each currency code its symbol, its narrow symbol, its name, alone and for each plural category, and
+the pattern and separators that an amount of this one currency has in the locale (`en-DE` writes `¤0` for the euro alone,
+`pt-CV` has `$` as the escudo's decimal separator). The patterns that put a name beside a number come first, from `numbers.json`
+(`{0} {1}`, and Romanian's `{0} de {1}`). These are 313 slots, and the resource is 595,899 bytes. 154 of its 307 codes are of
+currencies no longer in use, which cost about a quarter of it: `Intl.NumberFormat` takes any code, and CLDR names these too.
 
 The generator leaves out what the runtime reads back without it: a symbol that is the code, a narrow symbol that is the
-symbol, and a category whose name or pattern is that of `other`. Every locale has the root's `currencySpacing`, a no-break
+symbol, and a name or a category's pattern that is that of `other`. Every locale has the root's `currencySpacing`, a no-break
 space between a letter and a digit, so the formatter has it in its code, and the run fails if a locale's differs.
 
 Every currency in every locale, and the 20 option sets that move a sign, a space or a name, write what Node 26 writes in the
@@ -288,6 +292,37 @@ locales it has, with these exceptions:
 - Two types of `formatToParts`, for the same text: ICU makes a minus sign of the hyphen in Nheengatu's `miliãu-ita`, and an
   integer of Dzongkha's text for infinity.
 - Fraction digits: ECMA-402 has ISO 4217's, and ICU CLDR's, which are none for the rupiah.
+
+## Display names
+
+[`DisplayNames.cs`](Jint.CldrDates.Generator/DisplayNames.cs) reads what `Intl.DisplayNames` answers with into
+`DisplayNames.bin`: each locale's names of languages, regions, scripts and language variants from cldr-localenames-full, its
+calendars and the patterns that join a language with its qualifiers (`{0} ({1})`, `{0}, {1}`) from its
+`localeDisplayNames.json`, and the twelve fields ECMA-402 lists from `dateFields.json`. These are 1,339 slots, and the
+resource is 1,188,650 bytes, the largest one. A currency's name is in `CurrencyNames.bin`, beside its plural ones. The few
+currencies that a locale names only beside a number (`CNX` in Catalan) have the name of `other`.
+
+It has every locale, as the other resources do. Languages are 43 % of it, regions 39 %, scripts 13 % and variants 5 %. The
+languages CLDR does not cover at its modern level are a third of the size and two thirds of the 323: without them,
+`Intl.DisplayNames` would accept their locales and answer in English.
+
+A language, a region and a script have a short name where CLDR has an `alt="short"` (`UK`), and `narrow` is the same, as in
+ICU; a field has its own three. Of CLDR's other alternatives only a script's `stand-alone` is kept. The runtime composes the
+name of a tag by the
+[locale display name algorithm](https://www.unicode.org/reports/tr35/tr35-general.html#locale_display_name_algorithm).
+
+Node 26 writes the same names in the 641 locales it has, for the codes English has a name for, 33 currencies and the
+languages with a script, region or variant that the algorithm has cases for, with these exceptions:
+
+- A script by itself: ICU gives the name that stands beside a language, `Simplified`, and not the stand-alone one,
+  `Simplified Han` (ICU-9301).
+- The dialect of a language with both a script and a region: where only one of them has a name with the language, ICU does not
+  find it, and names `zh-Hans-CN` as `Chinese (Simplified, China)`. The algorithm has `Simplified Chinese (China)`.
+- `und`, which CLDR names (`Unknown language`) and ICU does not.
+- A tag with a subtag that has no name: ICU puts the code into the name, `English (XY)`. `Intl.DisplayNames` treats the tag as
+  one without a name, and `fallback` decides.
+- A currency without a name but those beside a number.
+- `sr-Cyrl-ME`, which Node writes in Latin script.
 
 ## Number symbols
 
@@ -371,10 +406,10 @@ dotnet run --project tools/cldr-dates/Jint.CldrDates.Generator -c Release
 ```
 
 It prints each resource's size, in total and for the largest blocks, and leaves a resource whose content is the
-committed one as it is. `--check` regenerates in memory and compares the content of the eight resources
+committed one as it is. `--check` regenerates in memory and compares the content of the nine resources
 (`DateTimePatterns.bin`, `DateTimeCalendarPatterns.bin`, `TimeZoneNames.bin`, `RelativeTimePatterns.bin`,
-`ListPatterns.bin`, `UnitPatterns.bin`, `CompactPatterns.bin` and `CurrencyNames.bin`) with their committed headers instead of
-writing anything, and the files that are code alone,
+`ListPatterns.bin`, `UnitPatterns.bin`, `CompactPatterns.bin`, `CurrencyNames.bin` and `DisplayNames.bin`) with their
+committed headers instead of writing anything, and the files that are code alone,
 `MetaZoneData.Data.cs`, `DefaultNumberingSystemData.Data.cs`, `PluralRulesData.Data.cs`, `NumberSymbolData.Data.cs`,
 `AvailableLocaleData.Data.cs` and `LocaleAliasData.Data.cs`, as text.
 
@@ -383,8 +418,8 @@ inputs. The header therefore records two hashes: the file's, and the **payload's
 every inflated block, which does not depend on the encoder. `--check` compares the payload, and
 `IntlDateTimePatternDataTests`, `IntlDateTimeCalendarPatternDataTests`, `IntlTimeZoneNameDataTests`,
 `IntlRelativeTimePatternDataTests`, `IntlListPatternDataTests`, `IntlUnitPatternDataTests`,
-`IntlCompactPatternDataTests` and `IntlCurrencyNameDataTests` recompute it from the embedded resources, so a `.bin` and a
-header from different runs fail the test.
+`IntlCompactPatternDataTests`, `IntlCurrencyNameDataTests` and `IntlDisplayNameDataTests` recompute it from the embedded
+resources, so a `.bin` and a header from different runs fail the test.
 
 ## The resource
 
@@ -444,14 +479,13 @@ what lets deflate find what the calendars share, which are all the generic calen
 months: 175 KB deflated for the ten, where one block per calendar and language costs 860 KB. A process inflates a block
 the first time a calendar is asked for in its language, and reads only that calendar's records out of it.
 
-`TimeZoneNames.bin`, `RelativeTimePatterns.bin`, `ListPatterns.bin`, `UnitPatterns.bin`, `CompactPatterns.bin` and
-`CurrencyNames.bin` follow `DateTimePatterns.bin`'s language blocks, locales and parents the same way, in one format of slots
-per locale that
-[`SlotFile.cs`](Jint.CldrDates.Generator/SlotFile.cs) writes and
+`TimeZoneNames.bin`, `RelativeTimePatterns.bin`, `ListPatterns.bin`, `UnitPatterns.bin`, `CompactPatterns.bin`,
+`CurrencyNames.bin` and `DisplayNames.bin` follow `DateTimePatterns.bin`'s language blocks, locales and parents the same way,
+in one format of slots per locale that [`SlotFile.cs`](Jint.CldrDates.Generator/SlotFile.cs) writes and
 [`LocaleSlotData`](../../Jint/Native/Intl/Data/LocaleSlotData.cs) reads, each with its own signature:
 
 ```text
-file:   "JTZN" | "JRTP" | "JLPT" | "JUPT" | "JCPT" | "JCUR"  version=1  varint indexLength  varint indexDeflatedLength  index (raw deflate)  blocks
+file:   "JTZN" | "JRTP" | "JLPT" | "JUPT" | "JCPT" | "JCUR" | "JDSP"  version=1  varint indexLength  varint indexDeflatedLength  index (raw deflate)  blocks
 index:  string cldrVersion
         varint slotCount, slotCount x string slotName
         varint blockCount, blockCount x { string language, varint offset, varint deflatedLength, varint length,
@@ -470,8 +504,11 @@ plural categories and `<style>/<unit>/per` for each unit, then `<style>/per`. `C
 `<form>/<power of ten>/<category>` (`short/03/other`, `currency/06/one`), with `/laoo` after them for Lao's own digits, and
 only those that some locale has. `CurrencyNames.bin`'s are `unitPattern/<category>` for the six plural categories, then each
 currency's code; a currency's value is its texts separated by line feeds, in the order
-[`CurrencyNames.cs`](Jint.CldrDates.Generator/CurrencyNames.cs) lists them. An empty value is one the locale does not have, which is how a removal is
-written. Each loader checks the names against the layout it reads.
+[`CurrencyNames.cs`](Jint.CldrDates.Generator/CurrencyNames.cs) lists them. `DisplayNames.bin`'s are `<type>/<code>` in
+ordinal order, for the types `calendar`, `field`, `language`, `region`, `script` and `variant`, with `pattern/locale` and
+`pattern/separator` among them; a name's value is its forms separated by line feeds, as
+[`DisplayNames.cs`](Jint.CldrDates.Generator/DisplayNames.cs) says. An empty value is one the locale does not have, which is
+how a removal is written. Each loader checks the names against the layout it reads.
 
 ## The format matcher's reference model
 

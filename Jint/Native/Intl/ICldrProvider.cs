@@ -176,11 +176,11 @@ public interface ICldrProvider
     // === Display Names ===
 
     /// <summary>
-    /// Gets the display name for a currency code.
+    /// Gets the name <c>Intl.DisplayNames</c> shows for a currency. E.g., "US Dollar".
     /// </summary>
-    /// <param name="locale">The locale for localization.</param>
-    /// <param name="code">The currency code to get the name for.</param>
-    /// <returns>Display name or null if not available.</returns>
+    /// <param name="locale">The locale whose language the name is in.</param>
+    /// <param name="code">The currency's code, in upper case.</param>
+    /// <returns>The name, or null for a currency without one, which script sees as the code or as undefined.</returns>
     string? GetCurrencyDisplayName(string locale, string code);
 
     // === Locale Data ===

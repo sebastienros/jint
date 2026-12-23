@@ -166,8 +166,6 @@ internal static class IntlUtilities
         return result;
     });
 
-    internal static readonly Lazy<CultureInfo[]> SpecificCultures = new(() => CultureInfo.GetCultures(CultureTypes.SpecificCultures));
-
     /// <summary>
     /// https://tc39.es/ecma402/#sec-canonicalizelocalelist
     /// </summary>

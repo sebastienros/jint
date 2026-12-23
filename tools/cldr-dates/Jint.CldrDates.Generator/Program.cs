@@ -4,10 +4,10 @@ using System.Text.RegularExpressions;
 using Jint.CldrDates.Generator;
 
 // Regenerates Jint/Native/Intl/Data/DateTimePatterns.bin, DateTimeCalendarPatterns.bin, TimeZoneNames.bin,
-// RelativeTimePatterns.bin, ListPatterns.bin, UnitPatterns.bin, CompactPatterns.bin and CurrencyNames.bin, their headers,
-// and MetaZoneData.Data.cs, DefaultNumberingSystemData.Data.cs, PluralRulesData.Data.cs, NumberSymbolData.Data.cs,
-// AvailableLocaleData.Data.cs and LocaleAliasData.Data.cs from the CLDR release pinned in tools/cldr-dates/pin.json. See
-// tools/cldr-dates/README.md. The build never runs this.
+// RelativeTimePatterns.bin, ListPatterns.bin, UnitPatterns.bin, CompactPatterns.bin, CurrencyNames.bin and DisplayNames.bin,
+// their headers, and MetaZoneData.Data.cs, DefaultNumberingSystemData.Data.cs, PluralRulesData.Data.cs,
+// NumberSymbolData.Data.cs, AvailableLocaleData.Data.cs and LocaleAliasData.Data.cs from the CLDR release pinned in
+// tools/cldr-dates/pin.json. See tools/cldr-dates/README.md. The build never runs this.
 
 string? cacheDirectory = null;
 string? repository = null;
@@ -51,6 +51,8 @@ var compactBinPath = Path.Combine(dataDirectory, "CompactPatterns.bin");
 var compactCodePath = Path.Combine(dataDirectory, "CompactPatternData.Data.cs");
 var currencyBinPath = Path.Combine(dataDirectory, "CurrencyNames.bin");
 var currencyCodePath = Path.Combine(dataDirectory, "CurrencyNameData.Data.cs");
+var displayNameBinPath = Path.Combine(dataDirectory, "DisplayNames.bin");
+var displayNameCodePath = Path.Combine(dataDirectory, "DisplayNameData.Data.cs");
 var metaZoneCodePath = Path.Combine(dataDirectory, "MetaZoneData.Data.cs");
 var numberingCodePath = Path.Combine(dataDirectory, "DefaultNumberingSystemData.Data.cs");
 var pluralCodePath = Path.Combine(dataDirectory, "PluralRulesData.Data.cs");
@@ -178,10 +180,29 @@ var currencyCode = EmitSlotHeaderCode(
     "CurrencyNameData",
     "CurrencyNames.bin",
     [$"{pin.Package("cldr-numbers-full").FileName} (currencies.json, numbers.json), npm integrity {pin.Package("cldr-numbers-full").Integrity}"],
-    "the pattern of a number and a currency's name for each plural category, and each currency's symbol, narrow symbol, name for each plural category, and own pattern and separators.",
+    "the pattern of a number and a currency's name for each plural category, and each currency's symbol, narrow symbol, name alone and for each plural category, and own pattern and separators.",
     locales.Count,
     currencies,
     currencyResult);
+
+var displayNames = DisplayNameSlots.ExtractAll(inputs, ids);
+var displayNameResult = SlotFile.Write("JDSP", pin.CldrVersion, displayNames, parents);
+SlotFile.VerifyRoundTrip(displayNameResult.Bytes, "JDSP", displayNames, parents);
+Console.WriteLine($"  display names: {displayNames.SlotNames.Length} slots; round trip: every locale decodes to what was written");
+PrintSlotStatistics("DisplayNames.bin", displayNameResult);
+var displayNameCode = EmitSlotHeaderCode(
+    pin,
+    "DisplayNameData",
+    "DisplayNames.bin",
+    [
+        $"{pin.Package("cldr-localenames-full").FileName} (languages.json, territories.json, scripts.json, variants.json, localeDisplayNames.json), npm integrity {pin.Package("cldr-localenames-full").Integrity}",
+        $"{pin.Package("cldr-dates-full").FileName} (dateFields.json), npm integrity {pin.Package("cldr-dates-full").Integrity}",
+    ],
+    "the long and short names of languages, regions and scripts, the names of language variants and calendars, the long, short and narrow names of the date-time fields, and the patterns that put a language's script, region and variants after its name.",
+    locales.Count,
+    displayNames,
+    displayNameResult);
+
 var metaZoneCode = zoneTable.EmitCode(pin);
 
 var numberingSystems = LocaleNumberingSystems.Read(inputs, ids);
@@ -216,6 +237,7 @@ foreach (var (name, path, bytesPath, payload, bytes, text) in new[]
              ("UnitPatterns.bin", unitCodePath, unitBinPath, unitResult.PayloadSha256, unitResult.Bytes, unitCode),
              ("CompactPatterns.bin", compactCodePath, compactBinPath, compactResult.PayloadSha256, compactResult.Bytes, compactCode),
              ("CurrencyNames.bin", currencyCodePath, currencyBinPath, currencyResult.PayloadSha256, currencyResult.Bytes, currencyCode),
+             ("DisplayNames.bin", displayNameCodePath, displayNameBinPath, displayNameResult.PayloadSha256, displayNameResult.Bytes, displayNameCode),
          })
 {
     var committed = File.Exists(path) ? File.ReadAllText(path) : "";

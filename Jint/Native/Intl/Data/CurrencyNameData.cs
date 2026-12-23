@@ -4,9 +4,9 @@ namespace Jint.Native.Intl.Data;
 
 /// <summary>
 /// CLDR's currency symbols and names for every locale <see cref="DateTimePatternData"/> carries, read from the embedded
-/// <c>CurrencyNames.bin</c>: what https://tc39.es/ecma402/#sec-partitionnumberpattern writes for a currency, and the patterns
-/// that put its name beside a number. The resource is read by <see cref="LocaleSlotData{TView}"/>; a block is inflated the
-/// first time a locale of its language formats an amount.
+/// <c>CurrencyNames.bin</c>: what https://tc39.es/ecma402/#sec-partitionnumberpattern writes for a currency, the patterns
+/// that put its name beside a number, and the name <c>Intl.DisplayNames</c> gives it. The resource is read by
+/// <see cref="LocaleSlotData{TView}"/>; a block is inflated the first time a locale of its language needs a currency.
 /// </summary>
 internal sealed partial class CurrencyNameData
 {
@@ -98,6 +98,24 @@ internal sealed partial class CurrencyNameData
             var slot = System.Array.BinarySearch(_slotNames, Categories.Length, _slotNames.Length - Categories.Length, code, StringComparer.Ordinal);
             return slot < 0 || _slots[slot].Length == 0 ? null : new CurrencyNames(_slots[slot]);
         }
+
+        /// <summary>
+        /// The codes of the currencies the locale has a name for, in ordinal order. English's are the ones of
+        /// https://tc39.es/ecma402/#sec-availablecanonicalcurrencies.
+        /// </summary>
+        internal string[] GetNamedCurrencies()
+        {
+            var codes = new List<string>(_slotNames.Length - Categories.Length);
+            for (var i = Categories.Length; i < _slotNames.Length; i++)
+            {
+                if (GetNames(_slotNames[i])?.DisplayName is not null)
+                {
+                    codes.Add(_slotNames[i]);
+                }
+            }
+
+            return codes.ToArray();
+        }
     }
 }
 
@@ -114,14 +132,15 @@ internal sealed class CurrencyNames
         Symbol = Read(0);
         NarrowSymbol = Read(1);
         Other = Read(2);
-        One = Read(3);
-        Few = Read(4);
-        Many = Read(5);
-        Two = Read(6);
-        Zero = Read(7);
-        Pattern = Read(8) is { } pattern ? new CurrencyPattern(pattern) : null;
-        DecimalSeparator = Read(9);
-        GroupSeparator = Read(10);
+        DisplayName = Read(3) ?? Other;
+        One = Read(4);
+        Few = Read(5);
+        Many = Read(6);
+        Two = Read(7);
+        Zero = Read(8);
+        Pattern = Read(9) is { } pattern ? new CurrencyPattern(pattern) : null;
+        DecimalSeparator = Read(10);
+        GroupSeparator = Read(11);
 
         string? Read(int index) => (uint) index < (uint) values.Length && values[index].Length > 0 ? values[index] : null;
     }
@@ -131,6 +150,9 @@ internal sealed class CurrencyNames
 
     /// <summary>Null where it is <see cref="Symbol"/>.</summary>
     internal string? NarrowSymbol { get; }
+
+    /// <summary>The name without a number: <c>US Dollar</c>, where <see cref="Other"/> is <c>US dollars</c>.</summary>
+    internal string? DisplayName { get; }
 
     /// <summary>The name beside a number of the plural category, one that is null being <see cref="Other"/>'s.</summary>
     internal string? Zero { get; }

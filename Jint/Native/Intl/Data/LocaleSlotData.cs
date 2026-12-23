@@ -8,9 +8,9 @@ namespace Jint.Native.Intl.Data;
 
 /// <summary>
 /// Reads an embedded resource of slots per CLDR locale that <c>tools/cldr-dates</c> writes - <c>TimeZoneNames.bin</c>,
-/// <c>RelativeTimePatterns.bin</c>, <c>ListPatterns.bin</c>, <c>UnitPatterns.bin</c>, <c>CompactPatterns.bin</c> and
-/// <c>CurrencyNames.bin</c> - and builds each locale's <typeparamref name="TView"/> over its slots, resolved through its CLDR
-/// parents. An empty slot is a value the locale does not have.
+/// <c>RelativeTimePatterns.bin</c>, <c>ListPatterns.bin</c>, <c>UnitPatterns.bin</c>, <c>CompactPatterns.bin</c>,
+/// <c>CurrencyNames.bin</c> and <c>DisplayNames.bin</c> - and builds each locale's <typeparamref name="TView"/> over its slots,
+/// resolved through its CLDR parents. An empty slot is a value the locale does not have.
 /// </summary>
 /// <remarks>
 /// The resource follows <c>DateTimePatterns.bin</c>'s language blocks, locales and parents without repeating them, as

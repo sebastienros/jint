@@ -15,7 +15,7 @@
 # resolving here until somebody re-runs that.
 #
 verified: 2026-12-23
-anchors: 1454
+anchors: 1456
 absent: 2
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
@@ -977,12 +977,14 @@ ecma402 sec-PartitionRelativeTimePattern
 ecma402 sec-applyunsignedroundingmode
 ecma402 sec-availablecalendars
 ecma402 sec-availablecanonicalcollations
+ecma402 sec-availablecanonicalcurrencies
 ecma402 sec-availableprimarytimezoneidentifiers
 ecma402 sec-basicformatmatcher
 ecma402 sec-bestavailablelocale
 ecma402 sec-bestfitformatmatcher
 ecma402 sec-bestfitmatcher
 ecma402 sec-calendarsoflocale
+ecma402 sec-canonicalcodefordisplaynames
 ecma402 sec-canonicalizelocalelist
 ecma402 sec-canonicalizeunicodelocaleid
 ecma402 sec-canonicalizeuvalue

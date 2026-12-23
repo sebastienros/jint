@@ -78,6 +78,7 @@ Jint/Native/Intl/Data/ListPatterns.bin binary
 Jint/Native/Intl/Data/UnitPatterns.bin binary
 Jint/Native/Intl/Data/CompactPatterns.bin binary
 Jint/Native/Intl/Data/CurrencyNames.bin binary
+Jint/Native/Intl/Data/DisplayNames.bin binary
 
 # Byte-preserved html5lib fixtures include NUL, CR and malformed text.
 Jint.Tests.HtmlParser/Html/TreeConstruction/Corpus/** -text linguist-vendored

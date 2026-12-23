@@ -60,8 +60,7 @@ public class DefaultCldrProvider : ICldrProvider
     private static readonly ConcurrentDictionary<string, string[]?> _monthNameCache = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, string[]?> _weekdayNameCache = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, string[]?> _dayPeriodCache = new(StringComparer.Ordinal);
-    private static readonly Lazy<string[]> _supportedCurrencies = new(BuildSupportedCurrencies);
-    private static readonly Lazy<Dictionary<string, string>> _currencyDisplayNames = new(BuildCurrencyDisplayNames);
+    private static readonly Lazy<string[]> _supportedCurrencies = new(static () => CurrencyNameData.Shared.GetLocale("en").GetNamedCurrencies());
 
     /// <summary>
     /// Initializes a new instance a derived provider builds on; hosts wanting the data itself read <see cref="Instance"/>.
@@ -331,13 +330,7 @@ public class DefaultCldrProvider : ICldrProvider
     /// <inheritdoc />
     public virtual string? GetCurrencyDisplayName(string locale, string code)
     {
-        if (!IsEnglish(locale))
-        {
-            return null;
-        }
-
-        var upperCode = code.ToUpperInvariant();
-        return _currencyDisplayNames.Value.TryGetValue(upperCode, out var name) ? name : null;
+        return CurrencyNameData.Shared.GetLocale(locale).GetNames(code.ToUpperInvariant())?.DisplayName;
     }
 
     /// <inheritdoc />
@@ -459,6 +452,10 @@ public class DefaultCldrProvider : ICldrProvider
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Every currency CLDR 48.2 has an English name for, those no longer in use included: <c>Intl.DisplayNames</c> names them
+    /// all, and the specification has <c>Intl.supportedValuesOf</c> list what it names.
+    /// </remarks>
     public virtual IReadOnlyCollection<string> GetSupportedCurrencies()
     {
         return _supportedCurrencies.Value;
@@ -496,56 +493,5 @@ public class DefaultCldrProvider : ICldrProvider
     private static bool IsEnglish(string locale)
     {
         return locale.StartsWith("en", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static string[] BuildSupportedCurrencies()
-    {
-        var currencies = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var culture in IntlUtilities.SpecificCultures.Value)
-        {
-            try
-            {
-                var region = new RegionInfo(culture.Name);
-                var currencyCode = region.ISOCurrencySymbol;
-
-                if (currencyCode.Length == 3 &&
-                    char.IsAsciiLetterUpper(currencyCode[0]) &&
-                    char.IsAsciiLetterUpper(currencyCode[1]) &&
-                    char.IsAsciiLetterUpper(currencyCode[2]) &&
-                    !string.Equals(currencyCode, "XXX", StringComparison.Ordinal))
-                {
-                    currencies.Add(currencyCode);
-                }
-            }
-            catch
-            {
-                // Skip cultures without region info
-            }
-        }
-
-        return currencies.ToArray();
-    }
-
-    private static Dictionary<string, string> BuildCurrencyDisplayNames()
-    {
-        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var culture in IntlUtilities.SpecificCultures.Value)
-        {
-            try
-            {
-                var region = new RegionInfo(culture.Name);
-                var code = region.ISOCurrencySymbol;
-                if (!names.ContainsKey(code))
-                {
-                    names[code] = region.CurrencyEnglishName;
-                }
-            }
-            catch
-            {
-                // Skip cultures without region info
-            }
-        }
-
-        return names;
     }
 }

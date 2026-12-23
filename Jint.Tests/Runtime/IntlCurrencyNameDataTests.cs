@@ -53,6 +53,7 @@ public class IntlCurrencyNameDataTests
         ruble.Few.Should().Be("российских рубля");
         ruble.Many.Should().Be("российских рублей");
         ruble.Other.Should().Be("российского рубля");
+        ruble.DisplayName.Should().Be("российский рубль");
         ruble.Zero.Should().BeNull();
         ruble.Two.Should().BeNull();
         ruble.Pattern.Should().BeNull();
@@ -61,6 +62,7 @@ public class IntlCurrencyNameDataTests
         dollar.Symbol.Should().BeNull();
         dollar.NarrowSymbol.Should().Be("$");
         dollar.One.Should().Be("dolar american");
+        dollar.DisplayName.Should().Be("dolar american");
         dollar.Few.Should().BeNull("it is the other one");
 
         CurrencyNameData.Shared.GetLocale("en").GetNames("QQQ").Should().BeNull();
