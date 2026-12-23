@@ -50,9 +50,9 @@ namespace Jint.WebApi.Console;
 /// The methods carry a WebIDL namespace object's property attributes —
 /// https://webidl.spec.whatwg.org/#es-namespaces defines them with the same "define the operations" steps an
 /// interface's, so <c>{ writable: true, enumerable: true, configurable: true }</c> — which is why
-/// <c>Object.keys(console)</c> is non-empty here exactly as it is in Node. One documented simplification
-/// remains: the object is installed as an ordinary enumerable data property of the global rather than
-/// through an accessor pair, which nothing but code inspecting property attributes can observe.
+/// <c>Object.keys(console)</c> is non-empty here exactly as it is in Node. The global's own <c>console</c>
+/// property is not enumerable, which https://webidl.spec.whatwg.org/#define-the-global-property-references
+/// asks of a namespace as it does of an interface.
 /// </para>
 /// <para>
 /// Not implemented: <c>clear</c>, <c>dirxml</c>, <c>profile</c> and <c>profileEnd</c>, none of which acts on

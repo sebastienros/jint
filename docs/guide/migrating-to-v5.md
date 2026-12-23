@@ -6406,6 +6406,9 @@ any thread, even while its engine keeps running (see [Thread safety](thread-safe
 - **Copying a string no longer copies its text.** `var t = s`, passing `s` to a function or returning it used to
   copy the whole text of a `+=` result; it now costs nothing, and so does `s += x; t = s` in a loop, which was
   quadratic.
+- **What a right-hand side appends to the same variable is no longer in the result.** In `s += f()`, where `f` runs
+  `s += 'b'`, that `'b'` was kept when an earlier `+=` had built `s`. The left operand is now the text `s` had before
+  `f` ran, as the specification has it, and so it is for `-=`, `*=` and the other compound operators.
 
 ### 4.158 `EventSource` answers a `data:` URL ([#4283](https://github.com/sebastienros/jint/issues/4283))
 
@@ -10746,6 +10749,23 @@ thirty currencies. The name and the code stood where .NET puts a symbol. All of 
 
 **What could break:** recorded, compared or parsed currency amounts, above all with a name or a code or outside American
 English, and code that takes the currency out of `formatToParts` by its position.
+
+### 4.311 `console` is not enumerable on the global object
+
+`UseWebApis` and `UseConsole` installed the `console` property of the global object as enumerable. WebIDL makes a
+[namespace](https://webidl.spec.whatwg.org/#define-the-global-property-references) non-enumerable there, as Node does:
+
+```js
+Object.keys(globalThis).includes("console"); // earlier 5.0: true   5.x: false
+```
+
+The property is still writable and configurable, and the methods of `console` are still enumerable. The timers, `fetch`,
+`crypto`, `navigator` and the other enumerable globals do not change, and neither does a `console` the host registers itself
+before Jint installs its own.
+
+**What could break:** code that lists or copies the globals with `Object.keys`, `for...in`, `Object.assign` or a spread no
+longer gets `console`. Name it, or make it enumerable again with
+`engine.Execute("Object.defineProperty(globalThis, 'console', { enumerable: true })")`.
 
 ## 5. New in v5
 

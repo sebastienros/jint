@@ -47,12 +47,12 @@ public class WebApiRegistrationTests
         domException.Configurable.Should().BeTrue();
         domException.Enumerable.Should().BeFalse();
 
-        // console is an ordinary enumerable data property — a documented simplification of the WebIDL
-        // namespace-object accessor pair.
+        // So is a namespace object: https://webidl.spec.whatwg.org/#define-the-global-property-references
+        // defines both with the same step.
         var console = engine.Realm.GlobalObject.GetOwnProperty("console");
         console.Writable.Should().BeTrue();
         console.Configurable.Should().BeTrue();
-        console.Enumerable.Should().BeTrue();
+        console.Enumerable.Should().BeFalse();
     }
 
     [Test]
