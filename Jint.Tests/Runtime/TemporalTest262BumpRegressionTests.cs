@@ -268,6 +268,9 @@ public class TemporalTest262BumpRegressionTests
     [InlineData("Temporal.PlainDateTime.from('2025-01-01T00:00').withCalendar('{0}')")]
     [InlineData("Temporal.ZonedDateTime.from('2025-01-01T00:00[UTC]').withCalendar('{0}')")]
     [InlineData("Temporal.PlainDate.from('2025-01-01[u-ca={0}]')")]
+    [InlineData("Temporal.PlainDate.from('2025-01-01[u-ca={0}]').toPlainMonthDay()")]
+    [InlineData("Temporal.PlainMonthDay.from('2025-01-01[u-ca={0}]')")]
+    [InlineData("Temporal.PlainMonthDay.from('2025-01-01T00:00[u-ca={0}]')")]
     public void TheObservationalIslamicCalendarsStayAvailable(string expression)
     {
         foreach (var calendar in new[] { "islamic", "islamic-rgsa", "islamic-civil" })

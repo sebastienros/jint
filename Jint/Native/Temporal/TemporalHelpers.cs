@@ -1826,8 +1826,9 @@ internal static class TemporalHelpers
     {
         // For non-ISO calendars, preserve the CALENDAR's monthCode+day rather than the
         // underlying ISO month/day — those will diverge when the canonical 1972-anchored ISO
-        // date interprets to different calendar fields than the source date does.
-        if (!IsGregorianBasedCalendar(calendar))
+        // date interprets to different calendar fields than the source date does. There is no conversion
+        // for islamic and islamic-rgsa, whose dates have the ISO month and day everywhere else too.
+        if (NonIsoCalendars.IsNonIsoCalendar(calendar))
         {
             var calFields = NonIsoCalendars.IsoToCalendarDate(calendar, in isoDate, engine);
             var monthCode = calFields.MonthCode;
