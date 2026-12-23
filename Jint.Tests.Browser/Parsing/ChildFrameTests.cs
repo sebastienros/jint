@@ -430,35 +430,136 @@ public class ChildFrameTests
         loopback.Server.Received.Should().NotContain(request => request.Path == "/a.html");
     }
 
-    [Test]
-    public async Task AFrameWhoseDocumentCannotBeFetchedHasNoneAndSaysSo()
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#attempt-to-populate-the-history-entry's-document:
+    /// a navigation that ends in a network error, or in content without a DOM, shows a document of an opaque origin,
+    /// and the element hears <c>load</c> as it does for any other document, never <c>error</c>.
+    /// </summary>
+    [TestCase("/dropped")]
+    [TestCase("/never")]
+    [TestCase("/picture")]
+    [TestCase("http://refused.test/")]
+    [TestCase("about:unknown")]
+    public async Task AFrameWhoseDocumentCannotBeShownHearsLoadAndHasAnUnreadableDocument(string source)
     {
-        await using var loopback = await LoopbackPage.CreateAsync(server => server
-            .MapHtml("/", """
-                <!doctype html><html><body>
-                <iframe id=f src="/missing.html"></iframe>
-                <script>
-                  window.log = [];
-                  document.getElementById('f').onload = function () { window.log.push('load'); };
-                </script>
-                </body></html>
-                """));
+        await using var loopback = await LoopbackPage.CreateAsync(
+            server =>
+            {
+                server.Map("/dropped", _ => throw new InvalidOperationException("The connection closes without an answer."))
+                    .MapHtml("/never", "")
+                    .Map("/picture", _ => LoopbackResponse.Bytes("not a picture", "image/png"))
+                    .MapHtml("/", FramePage(source));
+                server.ResponseDelay = request => request.Path == "/never" ? TimeSpan.FromHours(1) : TimeSpan.Zero;
+            },
+            // What ends the wait for /never, which is the only thing the limit applies to here.
+            configureBrowser: options =>
+            {
+                if (source == "/never") options.SubresourceTimeout = TimeSpan.FromMilliseconds(250);
+            });
 
         await loopback.Page.NavigateAsync(loopback.Url("/"));
 
-        (await loopback.Page.EvaluateAsync<bool>("document.getElementById('f').contentDocument === null"))
-            .Should().BeTrue();
-
-        // `load` is what a frame that got a document hears, so a frame that did not hears none of it.
-        (await loopback.Page.EvaluateAsync<string>("window.log.join('|')")).Should().BeEmpty();
-
-        // What the page is told instead is the failure itself, named with the URL that failed.
-        loopback.Page.Errors.Should().ContainSingle(e => e.Message.Contains("/missing.html", StringComparison.Ordinal));
-
-        // `ParserDriver.FailSubresource` dispatches `error` at the element as well, and nothing a page could
-        // have registered is there to hear it: a frame's fetch happens the moment the former DOM integration applies `src`,
-        // which is before the element is in the document and before any script below it has run. That timing
-        // is this browser's — a browser's frame load is asynchronous — and it is the same one an <img> that
-        // fails already has, so what a page can act on is `Page.Errors`.
+        (await loopback.Page.EvaluateAsync<string>("log.join('|')")).Should().Be("load:f|window");
+        (await loopback.Page.EvaluateAsync<bool>("f.contentDocument === null && window.length === 1")).Should().BeTrue();
+        loopback.Page.Errors.Should().ContainSingle(error => error.Message.Contains(source, StringComparison.Ordinal));
     }
+
+    [Test]
+    public async Task AFailedNavigationReplacesTheFramesDocumentAndTheNextOneLoads()
+    {
+        await using var loopback = await LoopbackPage.CreateAsync(server => server
+            .Map("/dropped", _ => throw new InvalidOperationException("The connection closes without an answer."))
+            .MapHtml("/", FramePage("/child"))
+            .MapHtml("/child", "<!doctype html><title>child</title>")
+            .MapHtml("/next", "<!doctype html><title>next</title>"));
+        await loopback.Page.NavigateAsync(loopback.Url("/"));
+
+        await loopback.Page.EvaluateAsync("f.contentWindow.location.replace('/dropped')");
+        (await loopback.Page.WaitForAsync("log.length === 3", TestBudgets.WedgeCeiling)).Should().BeTrue();
+        (await loopback.Page.EvaluateAsync<bool>("f.contentDocument === null")).Should().BeTrue();
+
+        await loopback.Page.EvaluateAsync("f.src = '/next'");
+        (await loopback.Page.WaitForAsync("log.length === 4", TestBudgets.WedgeCeiling)).Should().BeTrue();
+        (await loopback.Page.EvaluateAsync<string>("f.contentDocument.title")).Should().Be("next");
+        (await loopback.Page.EvaluateAsync<string>("log.join('|')")).Should().Be("load:f|window|load:f|load:f");
+        loopback.Page.Errors.Should().ContainSingle();
+    }
+
+    /// <summary>An error status is an answer: the frame shows the document that came with it.</summary>
+    [Test]
+    public async Task AFrameShowsTheDocumentOfAnErrorStatus()
+    {
+        await using var loopback = await LoopbackPage.CreateAsync(server => server.MapHtml("/", FramePage("/missing.html")));
+
+        await loopback.Page.NavigateAsync(loopback.Url("/"));
+
+        (await loopback.Page.EvaluateAsync<string>("log.join('|')")).Should().Be("load:f|window");
+        (await loopback.Page.EvaluateAsync<string>("f.contentDocument.querySelector('p').textContent")).Should().Be("/missing.html");
+        loopback.Page.Requests.Should().ContainSingle(request => request.Url.EndsWith("/missing.html", StringComparison.Ordinal) && request.Status == 404);
+        loopback.Page.Errors.Should().BeEmpty();
+    }
+
+    /// <summary>A URL whose scheme is not a fetch scheme is for other software, so the frame stays as it is.</summary>
+    [Test]
+    public async Task AUrlForOtherSoftwareLeavesTheFrameAsItIs()
+    {
+        await using var loopback = await LoopbackPage.CreateAsync(server => server
+            .MapHtml("/", FramePage("/child"))
+            .MapHtml("/child", "<!doctype html><title>child</title>"));
+        await loopback.Page.NavigateAsync(loopback.Url("/"));
+
+        await loopback.Page.EvaluateAsync("f.contentWindow.location.href = 'mailto:someone@example.test'");
+        (await loopback.Page.WaitForIdleAsync(TestBudgets.WedgeCeiling)).Should().BeTrue();
+
+        (await loopback.Page.EvaluateAsync<string>("f.contentDocument.title")).Should().Be("child");
+        (await loopback.Page.EvaluateAsync<string>("log.join('|')")).Should().Be("load:f|window");
+        loopback.Page.Errors.Should().ContainSingle(error => error.Message.Contains("mailto:", StringComparison.Ordinal));
+    }
+
+    /// <summary>The page navigates the frame again while the first answer is awaited: the first is not shown when it comes.</summary>
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task ANavigationOvertakenByANewerOneIsNotShown(bool answers)
+    {
+        using var released = new ManualResetEventSlim();
+        await using var loopback = await LoopbackPage.CreateAsync(server => server
+            .MapHtml("/", """
+                <!doctype html>
+                <script>
+                var loads = 0;
+                setTimeout(() => { f.onload = () => loads++; f.src = '/newer'; release(); }, 0);
+                function release() {
+                    if (f.contentDocument?.title === 'newer') fetch('/release');
+                    else setTimeout(release, 0);
+                }
+                </script>
+                <iframe id=f src=/older></iframe>
+                """)
+            .MapHtml("/newer", "<!doctype html><title>newer</title>")
+            .Map("/release", _ => { released.Set(); return LoopbackResponse.Text("released"); })
+            .Map("/older", _ =>
+            {
+                released.Wait(TestBudgets.WedgeCeiling);
+                return answers ? LoopbackResponse.Html("<!doctype html><title>older</title>")
+                    : throw new InvalidOperationException("The connection closes without an answer.");
+            }));
+
+        await loopback.Page.NavigateAsync(loopback.Url("/"), new NavigationOptions { Timeout = TestBudgets.WedgeCeiling });
+        (await loopback.Page.WaitForIdleAsync(TestBudgets.WedgeCeiling)).Should().BeTrue();
+
+        released.IsSet.Should().BeTrue();
+        (await loopback.Page.EvaluateAsync<string>("f.contentDocument.title")).Should().Be("newer");
+        (await loopback.Page.EvaluateAsync<int>("loads")).Should().Be(1);
+    }
+
+    /// <summary>A page that records the <c>load</c> and <c>error</c> its frame hears, and its own <c>load</c>.</summary>
+    private static string FramePage(string source) => $"""
+        <!doctype html>
+        <script>
+        var log = [];
+        for (const type of ['load', 'error']) document.addEventListener(type, e => log.push(type + ':' + e.target.id), true);
+        addEventListener('load', () => log.push('window'));
+        </script>
+        <iframe id=f src="{source}"></iframe>
+        """;
 }
