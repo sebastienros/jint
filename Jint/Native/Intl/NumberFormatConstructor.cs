@@ -23,9 +23,6 @@ internal sealed partial class NumberFormatConstructor : Constructor
     private static readonly string[] NotationValues = ["standard", "scientific", "engineering", "compact"];
     private static readonly string[] CompactDisplayValues = ["short", "long"];
     private static readonly string[] SignDisplayValues = ["auto", "never", "always", "exceptZero", "negative"];
-    private static readonly string[] RoundingModeValues = ["ceil", "floor", "expand", "trunc", "halfCeil", "halfFloor", "halfExpand", "halfTrunc", "halfEven"];
-    private static readonly string[] RoundingPriorityValues = ["auto", "morePrecision", "lessPrecision"];
-    private static readonly string[] TrailingZeroDisplayValues = ["auto", "stripIfInteger"];
 
     public NumberFormatConstructor(
         Engine engine,
@@ -151,117 +148,24 @@ internal sealed partial class NumberFormatConstructor : Constructor
         // Read notation option
         var notation = GetStringOption(optionsObj, "notation", NotationValues, "standard");
 
-        var isPercent = string.Equals(style, "percent", StringComparison.Ordinal);
-        var isCompact = string.Equals(notation, "compact", StringComparison.Ordinal);
-
-        // SetNumberFormatDigitOptions - digit options in spec order
-        var minimumIntegerDigits = GetNumberOption(optionsObj, "minimumIntegerDigits", 1, 21, 1);
-
-        // Determine default fraction digits based on style and notation
-        // Per spec: currency-specific digits only apply when notation is "standard"
-        var isStandardNotation = string.Equals(notation, "standard", StringComparison.Ordinal);
-        int minFracDefault, maxFracDefault;
-        if (isCurrency && isStandardNotation)
+        // The digits of the currency only apply when notation is "standard"
+        int minimumFractionDigitsDefault, maximumFractionDigitsDefault;
+        if (isCurrency && string.Equals(notation, "standard", StringComparison.Ordinal))
         {
-            // Only use currency-specific digits for standard notation
-            minFracDefault = maxFracDefault = GetCurrencyDigits(currency!);
-        }
-        else if (isPercent)
-        {
-            minFracDefault = maxFracDefault = 0;
-        }
-        else if (isCompact)
-        {
-            // Compact notation uses 0 fraction digits by default
-            minFracDefault = maxFracDefault = 0;
+            minimumFractionDigitsDefault = maximumFractionDigitsDefault = GetCurrencyDigits(currency!);
         }
         else
         {
-            // Scientific, engineering, and other notations (even with currency style)
-            minFracDefault = 0;
-            maxFracDefault = 3;
+            minimumFractionDigitsDefault = 0;
+            maximumFractionDigitsDefault = string.Equals(style, "percent", StringComparison.Ordinal) ? 0 : 3;
         }
 
-        // Per spec: fractionDigits range is 0-100
-        var minFracDigitsValue = optionsObj.Get("minimumFractionDigits");
-        var maxFracDigitsValue = optionsObj.Get("maximumFractionDigits");
-        var hasFractionDigits = !minFracDigitsValue.IsUndefined() || !maxFracDigitsValue.IsUndefined();
-        var minimumFractionDigits = GetNumberOptionFromValue(minFracDigitsValue, "minimumFractionDigits", 0, 100, minFracDefault);
-        // Per spec: maximumFractionDigits minimum is 0, fallback is max(mnfd, mxfdDefault)
-        var maximumFractionDigits = GetNumberOptionFromValue(maxFracDigitsValue, "maximumFractionDigits", 0, 100, System.Math.Max(minimumFractionDigits, maxFracDefault));
-
-        // Per spec: if mnfd > mxfd, adjust mnfd down to mxfd
-        if (minimumFractionDigits > maximumFractionDigits)
-        {
-            minimumFractionDigits = maximumFractionDigits;
-        }
-
-        // Significant digits options - read in order (must only read each property once)
-        var minSigDigitsValue = optionsObj.Get("minimumSignificantDigits");
-        var maxSigDigitsValue = optionsObj.Get("maximumSignificantDigits");
-
-        int? minimumSignificantDigits = null;
-        int? maximumSignificantDigits = null;
-        var minimumSignificantDigitsExplicit = !minSigDigitsValue.IsUndefined();
-        var maximumSignificantDigitsExplicit = !maxSigDigitsValue.IsUndefined();
-
-        // If either significant digits option is present, use significant digits mode
-        if (!minSigDigitsValue.IsUndefined() || !maxSigDigitsValue.IsUndefined())
-        {
-            minimumSignificantDigits = GetNumberOptionFromValue(minSigDigitsValue, "minimumSignificantDigits", 1, 21, 1);
-            maximumSignificantDigits = GetNumberOptionFromValue(maxSigDigitsValue, "maximumSignificantDigits", minimumSignificantDigits.Value, 21, 21);
-        }
-
-        // Rounding options in spec order
-        var roundingIncrement = GetRoundingIncrementOption(optionsObj);
-        var roundingMode = GetStringOption(optionsObj, "roundingMode", RoundingModeValues, "halfExpand");
-        var roundingPriority = GetStringOption(optionsObj, "roundingPriority", RoundingPriorityValues, "auto");
-        var trailingZeroDisplay = GetStringOption(optionsObj, "trailingZeroDisplay", TrailingZeroDisplayValues, "auto");
+        var digitOptions = NumberFormatDigitOptions.Read(_realm, optionsObj, minimumFractionDigitsDefault, maximumFractionDigitsDefault, notation);
 
         // Remaining options in spec order
         var compactDisplay = GetStringOption(optionsObj, "compactDisplay", CompactDisplayValues, "short");
         var useGrouping = GetUseGroupingOption(optionsObj, notation);
         var signDisplay = GetStringOption(optionsObj, "signDisplay", SignDisplayValues, "auto");
-
-        // https://tc39.es/ecma402/#sec-setnumberformatdigitoptions: compact notation asked for no digit
-        // option at all is the one case that leaves both roundings unconfigured, and the algorithm gives
-        // it a rounding of its own — one to two significant digits, at more-precision against no fraction
-        // digits. That is the rule that writes "1.2K" for 1234 and "12K" for 12345, and the compact lane
-        // now reads it here instead of open-coding a rounding of its own.
-        if (isCompact
-            && !minimumSignificantDigits.HasValue
-            && !maximumSignificantDigits.HasValue
-            && !hasFractionDigits
-            && string.Equals(roundingPriority, "auto", StringComparison.Ordinal))
-        {
-            minimumFractionDigits = 0;
-            maximumFractionDigits = 0;
-            minimumSignificantDigits = 1;
-            maximumSignificantDigits = 2;
-            roundingPriority = "morePrecision";
-        }
-
-        // Validate roundingIncrement constraints
-        if (roundingIncrement > 1)
-        {
-            // roundingIncrement > 1 with roundingPriority != "auto" is TypeError
-            if (!string.Equals(roundingPriority, "auto", StringComparison.Ordinal))
-            {
-                Throw.TypeError(_realm, "roundingIncrement cannot be used with roundingPriority other than 'auto'");
-            }
-
-            // roundingIncrement > 1 with significantDigits is TypeError
-            if (minimumSignificantDigits.HasValue || maximumSignificantDigits.HasValue)
-            {
-                Throw.TypeError(_realm, "roundingIncrement cannot be used with significantDigits");
-            }
-
-            // roundingIncrement > 1 requires min == max fraction digits
-            if (minimumFractionDigits != maximumFractionDigits)
-            {
-                Throw.RangeError(_realm, "roundingIncrement requires minimumFractionDigits to equal maximumFractionDigits");
-            }
-        }
 
         // "code" is the currency code by specification, so it is the one display the provider is not asked about.
         var currencyData = currency is null || currencyDisplay is "code"
@@ -341,17 +245,33 @@ internal sealed partial class NumberFormatConstructor : Constructor
             compactDisplay,
             signDisplay,
             useGrouping,
-            minimumIntegerDigits,
-            minimumFractionDigits,
-            maximumFractionDigits,
-            minimumSignificantDigits,
-            maximumSignificantDigits,
-            minimumSignificantDigitsExplicit,
-            maximumSignificantDigitsExplicit,
-            roundingMode,
-            roundingPriority,
-            roundingIncrement,
-            trailingZeroDisplay);
+            in digitOptions);
+    }
+
+    /// <summary>
+    /// The formatter <c>Intl.PluralRules</c> rounds its numbers with. It is not shown and writes no text, so everything that is
+    /// not about digits has its default.
+    /// </summary>
+    internal JsNumberFormat ConstructForPluralRules(string locale, string notation, string compactDisplay, in NumberFormatDigitOptions digitOptions)
+    {
+        return new JsNumberFormat(
+            _engine,
+            PrototypeObject,
+            locale,
+            Data.ResolvedNumberingSystem.Resolve(_engine, "latn"),
+            Data.NumberSymbolData.Of(locale, "latn"),
+            style: "decimal",
+            currency: null,
+            currencyData: null,
+            currencyDisplay: null,
+            currencySign: null,
+            unit: null,
+            unitDisplay: null,
+            notation,
+            compactDisplay,
+            signDisplay: "auto",
+            useGrouping: "false",
+            in digitOptions);
     }
 
     private bool IsSupportedNumberingSystem(string numberingSystem)
@@ -434,61 +354,6 @@ internal sealed partial class NumberFormatConstructor : Constructor
 
         Throw.RangeError(_realm, $"Invalid value '{stringValue}' for option 'useGrouping'");
         return "auto"; // Never reached
-    }
-
-    private static readonly int[] ValidRoundingIncrements = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000];
-
-    private int GetRoundingIncrementOption(ObjectInstance options)
-    {
-        var value = options.Get("roundingIncrement");
-        if (value.IsUndefined())
-        {
-            return 1;
-        }
-
-        var number = TypeConverter.ToNumber(value);
-        if (!double.IsFinite(number))
-        {
-            Throw.RangeError(_realm, "roundingIncrement must be a finite number");
-        }
-
-        var intValue = (int) System.Math.Floor(number);
-
-        // Must be one of the valid values
-        if (!System.Array.Exists(ValidRoundingIncrements, v => v == intValue))
-        {
-            Throw.RangeError(_realm, $"Invalid roundingIncrement value: {intValue}");
-        }
-
-        return intValue;
-    }
-
-    private int GetNumberOption(ObjectInstance options, string property, int minimum, int maximum, int fallback)
-    {
-        var value = options.Get(property);
-        return GetNumberOptionFromValue(value, property, minimum, maximum, fallback);
-    }
-
-    private int GetNumberOptionFromValue(JsValue value, string property, int minimum, int maximum, int fallback)
-    {
-        if (value.IsUndefined())
-        {
-            return fallback;
-        }
-
-        var number = TypeConverter.ToNumber(value);
-        if (double.IsNaN(number))
-        {
-            Throw.RangeError(_realm, $"Invalid number for option '{property}'");
-        }
-
-        var intValue = (int) System.Math.Floor(number);
-        if (intValue < minimum || intValue > maximum)
-        {
-            Throw.RangeError(_realm, $"Value {intValue} for option '{property}' is out of range [{minimum}, {maximum}]");
-        }
-
-        return intValue;
     }
 
     private static int GetCurrencyDigits(string currency)

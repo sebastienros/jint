@@ -86,17 +86,7 @@ internal sealed class JsNumberFormat : ObjectInstance
         string compactDisplay,
         string signDisplay,
         string useGrouping,
-        int minimumIntegerDigits,
-        int minimumFractionDigits,
-        int maximumFractionDigits,
-        int? minimumSignificantDigits,
-        int? maximumSignificantDigits,
-        bool minimumSignificantDigitsExplicit,
-        bool maximumSignificantDigitsExplicit,
-        string roundingMode,
-        string roundingPriority,
-        int roundingIncrement,
-        string trailingZeroDisplay) : base(engine)
+        in NumberFormatDigitOptions digitOptions) : base(engine)
     {
         _prototype = prototype;
         Locale = locale;
@@ -138,18 +128,15 @@ internal sealed class JsNumberFormat : ObjectInstance
                                ?? (string.Equals(currencySign, "accounting", StringComparison.Ordinal) ? localeData.Patterns.AccountingPattern : localeData.Patterns.CurrencyPattern);
         }
 
-        MinimumIntegerDigits = minimumIntegerDigits;
-        MinimumFractionDigits = minimumFractionDigits;
-        MaximumFractionDigits = maximumFractionDigits;
-        MinimumSignificantDigits = minimumSignificantDigits;
-        MaximumSignificantDigits = maximumSignificantDigits;
-        MinimumSignificantDigitsExplicit = minimumSignificantDigitsExplicit;
-        MaximumSignificantDigitsExplicit = maximumSignificantDigitsExplicit;
-        RoundingMode = roundingMode;
-        RoundingPriority = roundingPriority;
-        RoundingIncrement = roundingIncrement;
-        TrailingZeroDisplay = trailingZeroDisplay;
+        _digitOptions = digitOptions;
     }
+
+    private readonly NumberFormatDigitOptions _digitOptions;
+    private int MinimumIntegerDigits => _digitOptions.MinimumIntegerDigits;
+    private int MinimumFractionDigits => _digitOptions.MinimumFractionDigits.GetValueOrDefault();
+    private int MaximumFractionDigits => _digitOptions.MaximumFractionDigits.GetValueOrDefault();
+    private int RoundingIncrement => _digitOptions.RoundingIncrement;
+    private string RoundingMode => _digitOptions.RoundingMode;
 
     private readonly Data.ResolvedNumberingSystem _numberingSystem;
 
@@ -217,18 +204,7 @@ internal sealed class JsNumberFormat : ObjectInstance
     internal string CompactDisplay { get; }
     internal string SignDisplay { get; }
     internal string UseGrouping { get; }
-    internal int MinimumIntegerDigits { get; }
-
-    internal int MinimumFractionDigits { get; }
-    internal int MaximumFractionDigits { get; }
-    internal int? MinimumSignificantDigits { get; }
-    internal int? MaximumSignificantDigits { get; }
-    internal bool MinimumSignificantDigitsExplicit { get; }
-    internal bool MaximumSignificantDigitsExplicit { get; }
-    internal string RoundingMode { get; }
-    internal string RoundingPriority { get; }
-    internal int RoundingIncrement { get; }
-    internal string TrailingZeroDisplay { get; }
+    internal ref readonly NumberFormatDigitOptions DigitOptions => ref _digitOptions;
 
     /// <summary>
     /// Gets the CLDR provider from engine options.
@@ -428,7 +404,7 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// </remarks>
     private List<NumberFormatPart> PartitionExact(in IntlMathematicalValue value)
     {
-        var body = IsScaled ? FormatScaledToString(in value) : FormatNumericToString(in value);
+        var body = FormatFinite(in value);
         return WritePattern(in body, SignFor(value.Mantissa.Sign < 0, body.IsZero));
     }
 
@@ -638,6 +614,9 @@ internal sealed class JsNumberFormat : ObjectInstance
         /// <summary>Whether every digit written is a zero, which is what <c>signDisplay</c> reads.</summary>
         internal bool IsZero => IsAllZeros(IntegerDigits) && IsAllZeros(FractionDigits);
 
+        /// <summary>Whether the fraction digits, if there are any, are all zeros.</summary>
+        internal bool HasIntegerValue => IsAllZeros(FractionDigits);
+
         private static bool IsAllZeros(string digits)
         {
             foreach (var c in digits)
@@ -684,13 +663,24 @@ internal sealed class JsNumberFormat : ObjectInstance
     }
 
     /// <summary>
-    /// The ASCII integer and fraction digits https://tc39.es/ecma402/#sec-formatnumberstring writes for a finite value, before
-    /// a separator, sign or pattern goes around them: what a plural rule's operands are read from.
+    /// The operands plural rules read from a finite value as https://tc39.es/ecma402/#sec-formatnumberstring writes it, in this
+    /// notation and before a separator, sign or pattern goes around the digits.
     /// </summary>
-    internal (string IntegerDigits, string FractionDigits) FormatDigits(in IntlMathematicalValue value)
+    internal Data.PluralOperands PluralOperandsOf(in IntlMathematicalValue value)
     {
-        var body = FormatNumericToString(in value);
-        return (body.IntegerDigits, body.FractionDigits);
+        var body = FormatFinite(in value);
+        return Data.PluralOperands.OfScaled(body.IntegerDigits, body.FractionDigits, body.Exponent);
+    }
+
+    /// <summary>The digits of a finite value, scaled first where the style or the notation asks for it.</summary>
+    private NumberBody FormatFinite(in IntlMathematicalValue value)
+    {
+        if (!IsScaled || value is { IsExact: false, Number: 0 })
+        {
+            return FormatNumericToString(in value);
+        }
+
+        return value.IsExact ? FormatScaledToString(in value) : FormatScaledToString(ExactlyAsWritten(value.Number));
     }
 
     private NumberBody FormatNumericToString(double value) => FormatNumericToString(IntlMathematicalValue.Of(value));
@@ -707,9 +697,19 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// </remarks>
     private NumberBody FormatNumericToString(in IntlMathematicalValue value)
     {
-        if (string.Equals(RoundingPriority, "auto", StringComparison.Ordinal))
+        var body = RoundedBody(in value);
+
+        // The rounded number decides: 1.999 as $2.00 is an integer too
+        return string.Equals(_digitOptions.TrailingZeroDisplay, "stripIfInteger", StringComparison.Ordinal) && body.HasIntegerValue
+            ? body with { FractionDigits = "" }
+            : body;
+    }
+
+    private NumberBody RoundedBody(in IntlMathematicalValue value)
+    {
+        if (string.Equals(_digitOptions.RoundingPriority, "auto", StringComparison.Ordinal))
         {
-            return MinimumSignificantDigits.HasValue || MaximumSignificantDigits.HasValue
+            return _digitOptions.MinimumSignificantDigits.HasValue
                 ? RawPrecisionBody(in value, out _)
                 : RawFixedBody(in value);
         }
@@ -718,7 +718,7 @@ internal sealed class JsNumberFormat : ObjectInstance
         // ToRawFixed's magnitude is -maximumFractionDigits and ToRawPrecision's is e - p + 1.
         var significant = RawPrecisionBody(in value, out var significantMagnitude);
         var fixedIsMorePrecise = -MaximumFractionDigits < significantMagnitude;
-        var takeFixed = string.Equals(RoundingPriority, "morePrecision", StringComparison.Ordinal)
+        var takeFixed = string.Equals(_digitOptions.RoundingPriority, "morePrecision", StringComparison.Ordinal)
             ? fixedIsMorePrecise
             : !fixedIsMorePrecise;
 
@@ -789,8 +789,8 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// </summary>
     private NumberBody RawPrecisionBody(in IntlMathematicalValue exactOrNumber, out int roundingMagnitude)
     {
-        var minSig = MinimumSignificantDigits ?? 1;
-        var maxSig = MaximumSignificantDigits ?? 21;
+        var minSig = _digitOptions.MinimumSignificantDigits.GetValueOrDefault();
+        var maxSig = _digitOptions.MaximumSignificantDigits.GetValueOrDefault();
         if (exactOrNumber.IsExact)
         {
             return ExactPrecisionBody(in exactOrNumber, minSig, maxSig, out roundingMagnitude);
@@ -985,7 +985,7 @@ internal sealed class JsNumberFormat : ObjectInstance
 
         // negative zero takes the negative pattern too, per https://tc39.es/ecma402/#sec-getnumberformatpattern
         var isNegative = value < 0 || IsNegativeZero(value);
-        var body = IsScaled && value != 0 ? FormatScaledToString(ExactlyAsWritten(value)) : FormatNumericToString(value);
+        var body = FormatFinite(IntlMathematicalValue.Of(value));
         return WritePattern(in body, SignFor(isNegative, body.IsZero));
     }
 

@@ -393,10 +393,7 @@ internal sealed class JsRelativeTimeFormat : ObjectInstance
     /// formatter's NumberFormat writes it: https://tc39.es/ecma402/#sec-PartitionRelativeTimePattern's ResolvePlural.
     /// </summary>
     private string GetPluralForm(double value)
-    {
-        var (integerDigits, fractionDigits) = NumberFormat.FormatDigits(IntlMathematicalValue.Of(value));
-        return Data.PluralRulesData.Select(Locale, ordinal: false, Data.PluralOperands.Of(integerDigits, fractionDigits, 0));
-    }
+        => Data.PluralRulesData.Select(Locale, ordinal: false, NumberFormat.PluralOperandsOf(IntlMathematicalValue.Of(value)));
 
     private string GetUnitName(string unit, bool plural)
     {
