@@ -5,7 +5,12 @@ paths:
   - "tools/devtools-protocol/**"
 ---
 
-You are editing the Chrome DevTools Protocol server. `Jint.DevTools/AGENTS.md` carries the thread rule (a `JsValue` never leaves the engine thread; a transport thread only moves strings), the protocol pin and how to regenerate, and the manifest rule that an unimplemented method is `-32601` before its parameters are read. `Jint.DevTools/Session/AGENTS.md` carries the mailbox a command crosses to reach the engine, targets and sessions, why a target outlives its engine, and the pause-time message loop. `Jint.DevTools/Domains/AGENTS.md` carries what a domain promises about a value a client cannot see.
+Each file below loads when you open something in its directory, and from nowhere else. Read the ones that match the
+change before you edit a file they do not load from: anything under `Jint.Tests.DevTools/` or
+`tools/devtools-protocol/`, and the parts of `Jint.DevTools/` named with their file below.
 
-**Read [`Jint.DevTools/AGENTS.md`](../../Jint.DevTools/AGENTS.md) before you edit, and [`Jint.DevTools/Session/AGENTS.md`](../../Jint.DevTools/Session/AGENTS.md) when what you are editing is a session, a target or the pause loop.** It is not repeated here or in the repository-root
-`AGENTS.md`; that file's index says what each co-located instruction file covers.
+- [`Jint.DevTools/AGENTS.md`](../../Jint.DevTools/AGENTS.md): which thread may touch the engine, the protocol pin and its regeneration, the
+  manifest rule.
+- [`Jint.DevTools/Session/AGENTS.md`](../../Jint.DevTools/Session/AGENTS.md): the mailbox, sessions and targets, and the pause-time message loop. It also
+  governs `Transport/` and the target files beside `DevToolsTarget.cs`.
+- [`Jint.DevTools/Domains/AGENTS.md`](../../Jint.DevTools/Domains/AGENTS.md): what a command, an event or a handle promises a client.

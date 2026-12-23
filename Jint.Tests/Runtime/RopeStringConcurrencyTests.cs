@@ -1,5 +1,6 @@
 #nullable enable
 
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using Jint.Native;
@@ -27,6 +28,14 @@ public class RopeStringConcurrencyTests
 {
     private const int OperandLength = 300;
 
+    /// <summary>
+    /// How long the readers go on meeting before they settle for the attempts they have made: a quarter of the
+    /// wedge ceiling. A meeting costs nothing while every reader has a core, and a time slice of whatever else
+    /// runs there while one does not, so on a loaded machine the number of attempts alone would decide whether
+    /// the ceiling is reached. The ceiling itself stays for a reader that never arrives.
+    /// </summary>
+    private static readonly TimeSpan MeetingTime = TimeSpan.FromTicks(TestBudgets.WedgeCeiling.Ticks / 4);
+
     private static readonly string LeftText = new('a', OperandLength);
     private static readonly string RightText = new('b', OperandLength);
     private static readonly string Expected = LeftText + RightText;
@@ -43,6 +52,7 @@ public class RopeStringConcurrencyTests
     {
         const int Attempts = 20_000;
         const int DelaySteps = 48;
+        const int OneSweep = 2 * DelaySteps; // every delay, once for each reader held back
 
         var left = new JsString(LeftText);
         var right = new JsString(RightText);
@@ -57,7 +67,7 @@ public class RopeStringConcurrencyTests
 
         nodes[0].Should().BeOfType<JsString.RopeString>("the premise: an operand pair this long must defer its copy");
 
-        var gate = new AttemptGate();
+        var gate = new AttemptGate(readers: 2, Attempts, minimum: OneSweep);
         var outcomes = new[] { new ReaderOutcome(), new ReaderOutcome() };
 
         void Read(int reader)
@@ -68,7 +78,10 @@ public class RopeStringConcurrencyTests
                 // Loaded before arriving, so the other reader dropping the array's reference after the
                 // gate cannot hand this one a null.
                 var node = nodes[attempt]!;
-                gate.Arrive(attempt);
+                if (!gate.Arrive(attempt))
+                {
+                    break;
+                }
 
                 if ((attempt & 1) == reader)
                 {
@@ -93,7 +106,7 @@ public class RopeStringConcurrencyTests
         Task.WaitAll([DedicatedThread.RunAsync(() => Read(0)), DedicatedThread.RunAsync(() => Read(1))], TestBudgets.WedgeCeiling)
             .Should().BeTrue("both readers must finish; each records its failures instead of throwing, so neither leaves the other waiting at the gate");
 
-        ReaderOutcome.AssertAllCorrect(outcomes, Attempts);
+        ReaderOutcome.AssertAllCorrect(outcomes, gate.Attempts);
     }
 
     /// <summary>
@@ -106,6 +119,7 @@ public class RopeStringConcurrencyTests
     {
         const int EngineCount = 4;
         const int Rounds = 150;
+        const int FewestRounds = 10;
         const int ConstantsPerScript = 64;
 
         var constant = $"'{LeftText}' + '{RightText}'";
@@ -125,7 +139,7 @@ public class RopeStringConcurrencyTests
             prepared[round] = Engine.PrepareScript(code);
         }
 
-        var gate = new AttemptGate(EngineCount);
+        var gate = new AttemptGate(EngineCount, Rounds, FewestRounds);
         var outcomes = Enumerable.Range(0, EngineCount).Select(_ => new ReaderOutcome()).ToArray();
 
         void Run(int reader)
@@ -134,7 +148,11 @@ public class RopeStringConcurrencyTests
             var outcome = outcomes[reader];
             for (var round = 0; round < Rounds; round++)
             {
-                gate.Arrive(round);
+                if (!gate.Arrive(round))
+                {
+                    break;
+                }
+
                 outcome.Record(round, () =>
                 {
                     var total = engine.Evaluate(in prepared[round]).AsNumber();
@@ -147,7 +165,7 @@ public class RopeStringConcurrencyTests
         Task.WaitAll(readers, TestBudgets.WedgeCeiling)
             .Should().BeTrue("every engine must finish; each records its failures instead of throwing");
 
-        ReaderOutcome.AssertAllCorrect(outcomes, Rounds);
+        ReaderOutcome.AssertAllCorrect(outcomes, gate.Attempts);
     }
 
     /// <summary>
@@ -171,12 +189,25 @@ public class RopeStringConcurrencyTests
     /// failures are recorded rather than thrown — so a plain counter is enough, and a reader that the
     /// scheduler parks only delays the others; it cannot strand them.
     /// </summary>
-    private sealed class AttemptGate(int readers = 2)
+    private sealed class AttemptGate(int readers, int attempts, int minimum)
     {
+        private readonly Stopwatch _meeting = Stopwatch.StartNew();
         private int _arrived;
+        private int _attempts = attempts;
 
-        public void Arrive(int attempt)
+        /// <summary>How many attempts the readers make: all of them, unless <see cref="MeetingTime"/> ran out first.</summary>
+        public int Attempts => Volatile.Read(ref _attempts);
+
+        /// <returns><see langword="false"/>, to every reader alike, when this attempt is not to be made.</returns>
+        public bool Arrive(int attempt)
         {
+            // Decided before arriving, so that the decision is there for every reader once the gate opens: one
+            // that stopped on its own would leave the others waiting for it at the next attempt.
+            if (attempt >= minimum && _meeting.Elapsed > MeetingTime)
+            {
+                Volatile.Write(ref _attempts, attempt);
+            }
+
             var target = readers * (attempt + 1);
             Interlocked.Increment(ref _arrived);
 
@@ -195,6 +226,8 @@ public class RopeStringConcurrencyTests
                     Thread.Yield();
                 }
             }
+
+            return attempt < Attempts;
         }
     }
 

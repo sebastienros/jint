@@ -19,16 +19,16 @@ The native DOM and text cascade are described in
 
 `Accessibility/` computes an accessibility tree over the native DOM and `Extraction/` renders the same
 document as text or CommonMark. Both are pure C# over `Jint.HtmlParser.Document`/`Element`; neither touches an engine, and
-that is why they were built before the page runtime existed. **Two helpers under `Dom/` are read from here and
-neither breaks that**, because both take an `Element` and nothing else: `Dom/Views/CssCascade`, and
+that is why they were built before the page runtime existed. **The helpers under `Dom/` that are read from here do
+not break that**, because each works on native nodes alone. Two matter most: `Dom/Views/CssCascade`, and
 `Dom/AriaElementReferences`, which is the *engine-free half* of ARIA's element reflection — a relationship a
 page made with `el.ariaLabelledByElements` writes the empty string to the content attribute and holds the
 elements by reference, so an accessible name computed from the attribute alone would miss exactly the case a
-page went out of its way to express. What that file must never grow is a realm: `DomRealm.Of(engine)` creates
+page went out of its way to express. What such a helper must never grow is a realm: `DomRealm.Of(engine)` creates
 one if there is none, so asking the binding proper would let a name computation **construct a realm**, and
 `Jint.Tests.Browser/Accessibility/PageFixture` has no engine on purpose. The consumers are the CDP `Accessibility` domain,
-the custom `Jint.getMarkdown`/`getText`/`getAccessibilitySnapshot` domain, the MCP server's `snapshot`, and
-every `Page` target written `role=…`: `AccessibilityTree.Query` is the builder's own element walk — same role,
+the custom `Jint.getMarkdown`/`getText`/`getAccessibilitySnapshot` domain, the content members of `Page` (which the
+MCP server's `snapshot` and the tool's `--dump` call), script's `innerText`, the text waits, and every `Page` target written `role=…`: `AccessibilityTree.Query` is the builder's own element walk — same role,
 name and hidden verdict, no identifiers assigned, a name computed only for a candidate — so **a change to what
 the snapshot prints changes what a role target finds**, and the two must not grow separate walks.
 

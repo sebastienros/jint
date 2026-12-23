@@ -52,9 +52,8 @@ Four consequences that are not negotiable:
 `DevToolsTarget.RunsOffThread(method)` before the enqueue, and a method it names is answered by
 `DevToolsSession.DispatchAsync` on the thread that read it — no clone of the parameters (the caller's
 `JsonDocument` is still open, which is the only reason the mailbox clones), no queue, and no `Abandon`,
-since a command that reaches no engine names no context. The bar for naming one is in
-[`Jint.DevTools/AGENTS.md`](../AGENTS.md#the-thread-rule), and today it is the three `Fetch` commands that
-release a paused request: the page loop can be blocked on the very fetch the pause is about.
+since a command that reaches no engine names no context. The bar for naming one, and the
+`Fetch` commands that meet it today, are in [`Jint.DevTools/AGENTS.md`](../AGENTS.md#the-thread-rule).
 
 The two thread modes are `EngineTargetOptions.ThreadMode`. `HostOwned` (the default) is the host's own loop;
 `EngineTarget.Pump` is a convenience over `engine.Tasks.ProcessTasks()`, not a second mechanism.
@@ -72,10 +71,11 @@ pinned by test, and a different thing from `-32000`.
 Two paths open a conversation, and `Transport/WebSocketServerTransport.cs` decides between them *before* the
 upgrade, so a client that guessed is told rather than left holding a socket:
 
-- `/devtools/browser/<browserId>` is a `BrowserSession`: `Schema`, `Browser`, `Target`. **None of it touches
+- `/devtools/browser/<browserId>` is a `BrowserSession`: `Schema`, `Browser`, `Target`, and what the
+  `ITargetHost` registers. **None of it touches
   an engine**, so it has no gateway and answers on the transport thread.
 - `/devtools/page/<targetId>` is a `TargetSession` on the root node itself — no `sessionId` on any message —
-  carrying `Runtime` and no `Target` domain at all, because one engine has no target tree.
+  carrying the target's own domains and no `Target` domain at all, because one engine has no target tree.
 
 **The browser is also an explicitly discoverable target.** The default Target filter excludes `browser`
 and `tab`, but a discovery filter admitting `browser` must announce the server's `BrowserId`, and an explicit
@@ -102,8 +102,8 @@ Three decisions worth not relitigating:
 
 `DevToolsTarget` is the identity a client keeps addressing; `TargetRuntime` is one engine and everything that
 dies with it. An `EngineTarget` has one runtime for its whole life. A page has one **per navigation**:
-committing a document builds an engine and hands it to `DevToolsTarget.Replace`, which disposes the previous
-runtime, installs the new one, re-installs the bindings and tells every domain through
+committing a document builds an engine and hands it to `DevToolsTarget.Replace`, which installs the new
+runtime, disposes the previous one, re-installs the bindings and tells every domain through
 `ITargetObserver.RuntimeReplaced`.
 
 What is on which side is the whole of the split, and putting something on the wrong one is how a client is
@@ -142,7 +142,8 @@ Four consequences:
 - **Isolated worlds are aliases.** `CreateWorldContext(name)` mints an extra context identifier over the
   *current* realm and announces it with `auxData: { isDefault: false, type: "isolated", frameId }`. There is
   one realm per document, so a world is a name for it and not an isolate; it buys a client its own
-  identifier to address and none of the isolation the name promises, and it lasts until the next navigation.
+  identifier to address and none of the isolation the name promises. The identifier lasts until the next navigation,
+  when `Replace` makes a *named* world again under a fresh one.
 
 **A target may have children, and one kind does.** `DevToolsTarget.Children` is empty for everything but a
 `tab`: modern Chrome puts one between the browser and each page, Puppeteer's browser-level `setAutoAttach`
