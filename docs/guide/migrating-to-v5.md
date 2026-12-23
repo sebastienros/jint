@@ -10553,6 +10553,38 @@ number, as [PartitionNumberPattern](https://tc39.es/ecma402/#sec-partitionnumber
 **What could break:** recorded, compared or parsed numbers that combine a notation with a style, and code that adds the
 symbol, the sign or the unit to such a number itself.
 
+### 4.304 `Temporal.PlainMonthDay.prototype.with` finds the same reference date as `from`
+
+A month-day keeps an ISO date as its reference date: the latest one up to the end of 1972 that has its month and day. In the
+calendars that do not count as `iso8601` does, `with` kept the date in some other year, so its result was not equal to the same
+month-day made with `from`. It also took month codes the calendar does not have, and did not read `era` and `eraYear`:
+
+```js
+const start = Temporal.PlainMonthDay.from({ calendar: "coptic", monthCode: "M01", day: 3 });
+start.with({ year: 1739, monthCode: "M01", day: 1 });     // 4.x / earlier 5.0: 2022-09-11[u-ca=coptic]   5.x: 1972-09-11[u-ca=coptic]
+start.with({ monthCode: "M00", day: 1 });                 // 4.x / earlier 5.0: 1972-09-11[u-ca=coptic]   5.x: RangeError
+start.with({ year: 1739, month: 13 });                    // 4.x / earlier 5.0: TypeError                 5.x: 1972-09-08[u-ca=coptic]
+```
+
+A year among the fields decides which month and day they name, in `from` as well. A leap month the year does not have is now
+the regular month, and the years of `buddhist` and `roc` are no longer taken for ISO years when February has to have a 29th day:
+
+```js
+const from = fields => Temporal.PlainMonthDay.from(fields);
+from({ calendar: "hebrew", year: 5783, monthCode: "M05L", day: 1 });    // 4.x / earlier 5.0: 1970-02-07[u-ca=hebrew]     5.x: 1972-02-16[u-ca=hebrew]
+from({ calendar: "buddhist", year: 2564, monthCode: "M02", day: 29 });  // 4.x / earlier 5.0: 1972-02-29[u-ca=buddhist]   5.x: 1972-02-28[u-ca=buddhist]
+```
+
+The limits of that year are now those of the ISO year it corresponds to: `hebrew` year 279000 is accepted and `coptic` year
+275760 is a `RangeError`. A `month` beside the code of a leap month the year does not have has to be the ordinal of the
+regular month, in `PlainDate`, `PlainDateTime`, `PlainYearMonth` and `ZonedDateTime` too: `hebrew` year 5783 with `month: 5` and
+`monthCode: "M05L"` is a `RangeError`, with `month: 6` it is not. For these, a host's `ICalendarProvider` is given the month code
+and a month of 0, as `CalendarFieldsToIso` documents it.
+
+**What could break:** a script that gives a `month` and a `monthCode` but no year, in any calendar other than `iso8601`: that is
+a `TypeError` in `with`, and in `from` for `gregory`, `japanese`, `buddhist` and `roc` as it was for the others. And stored
+strings of month-days that `with` made: parse them with `from`, which finds the right reference date.
+
 ### 4.305 A time, cancellation or memory limit stops a loop of slow matches or native callbacks ([#4894](https://github.com/sebastienros/jint/issues/4894))
 
 A built-in that runs a regular expression many times (`split`, `match`, `replace`), or calls a native function for each
