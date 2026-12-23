@@ -250,57 +250,11 @@ internal sealed partial class IntrinsicTypedArrayPrototype : Prototype
         var o = taRecord.Object;
         var len = taRecord.TypedArrayLength;
 
-        var relativeTarget = TypeConverter.ToIntegerOrInfinity(target);
+        var targetIndex = (long) TypeConverter.ToClampedIndex(target, len);
+        TypeConverter.ToClampedRange(start, end, len, out var first, out var final);
+        var startIndex = (long) first;
 
-        long targetIndex;
-        if (double.IsNegativeInfinity(relativeTarget))
-        {
-            targetIndex = 0;
-        }
-        else if (relativeTarget < 0)
-        {
-            targetIndex = (long) System.Math.Max(len + relativeTarget, 0);
-        }
-        else
-        {
-            targetIndex = (long) System.Math.Min(relativeTarget, len);
-        }
-
-        var relativeStart = TypeConverter.ToIntegerOrInfinity(start);
-
-        long startIndex;
-        if (double.IsNegativeInfinity(relativeStart))
-        {
-            startIndex = 0;
-        }
-        else if (relativeStart < 0)
-        {
-            startIndex = (long) System.Math.Max(len + relativeStart, 0);
-        }
-        else
-        {
-            startIndex = (long) System.Math.Min(relativeStart, len);
-        }
-
-        var relativeEnd = end.IsUndefined()
-            ? len
-            : TypeConverter.ToIntegerOrInfinity(end);
-
-        long endIndex;
-        if (double.IsNegativeInfinity(relativeEnd))
-        {
-            endIndex = 0;
-        }
-        else if (relativeEnd < 0)
-        {
-            endIndex = (long) System.Math.Max(len + relativeEnd, 0);
-        }
-        else
-        {
-            endIndex = (long) System.Math.Min(relativeEnd, len);
-        }
-
-        var count = System.Math.Min(endIndex - startIndex, len - targetIndex);
+        var count = System.Math.Min((long) final - startIndex, len - targetIndex);
 
         if (count > 0)
         {
@@ -400,35 +354,9 @@ internal sealed partial class IntrinsicTypedArrayPrototype : Prototype
             value = JsNumber.Create(jsValue);
         }
 
-        int k;
-        var relativeStart = TypeConverter.ToIntegerOrInfinity(start);
-        if (double.IsNegativeInfinity(relativeStart))
-        {
-            k = 0;
-        }
-        else if (relativeStart < 0)
-        {
-            k = (int) System.Math.Max(len + relativeStart, 0);
-        }
-        else
-        {
-            k = (int) System.Math.Min(relativeStart, len);
-        }
-
-        uint endIndex;
-        var relativeEnd = end.IsUndefined() ? len : TypeConverter.ToIntegerOrInfinity(end);
-        if (double.IsNegativeInfinity(relativeEnd))
-        {
-            endIndex = 0;
-        }
-        else if (relativeEnd < 0)
-        {
-            endIndex = (uint) System.Math.Max(len + relativeEnd, 0);
-        }
-        else
-        {
-            endIndex = (uint) System.Math.Min(relativeEnd, len);
-        }
+        TypeConverter.ToClampedRange(start, end, len, out var first, out var final);
+        var k = (int) first;
+        var endIndex = (uint) final;
 
         taRecord = MakeTypedArrayWithBufferWitnessRecord(o, ArrayBufferOrder.SeqCst);
         if (taRecord.IsTypedArrayOutOfBounds)
@@ -637,31 +565,7 @@ internal sealed partial class IntrinsicTypedArrayPrototype : Prototype
             return false;
         }
 
-        // Per spec: when fromIndex is undefined treat n as 0 (skip ToIntegerOrInfinity coercion).
-        var n = fromIndex.IsUndefined() ? 0 : TypeConverter.ToIntegerOrInfinity(fromIndex);
-        if (double.IsPositiveInfinity(n))
-        {
-            return JsBoolean.False;
-        }
-        else if (double.IsNegativeInfinity(n))
-        {
-            n = 0;
-        }
-
-        long k;
-        if (n >= 0)
-        {
-            k = (long) n;
-        }
-        else
-        {
-            k = (long) (len + n);
-            if (k < 0)
-            {
-                k = 0;
-            }
-        }
-
+        var k = (long) TypeConverter.ToClampedIndex(fromIndex, len);
         if (TryFastIntegerSearch(o, searchElement, (int) k, (int) len, last: false, out var fastIndex))
         {
             return fastIndex >= 0 ? JsBoolean.True : JsBoolean.False;
@@ -701,30 +605,7 @@ internal sealed partial class IntrinsicTypedArrayPrototype : Prototype
             return JsNumber.IntegerNegativeOne;
         }
 
-        var n = TypeConverter.ToIntegerOrInfinity(fromIndex);
-        if (double.IsPositiveInfinity(n))
-        {
-            return JsNumber.IntegerNegativeOne;
-        }
-        else if (double.IsNegativeInfinity(n))
-        {
-            n = 0;
-        }
-
-        long k;
-        if (n >= 0)
-        {
-            k = (long) n;
-        }
-        else
-        {
-            k = (long) (len + n);
-            if (k < 0)
-            {
-                k = 0;
-            }
-        }
-
+        var k = (long) TypeConverter.ToClampedIndex(fromIndex, len);
         if (TryFastIntegerSearch(o, searchElement, (int) k, (int) len, last: false, out var fastIndex))
         {
             return fastIndex < 0 ? JsNumber.IntegerNegativeOne : JsNumber.Create(fastIndex);
@@ -828,22 +709,10 @@ internal sealed partial class IntrinsicTypedArrayPrototype : Prototype
             return JsNumber.IntegerNegativeOne;
         }
 
-        var fromIndex = arguments.At(1, len - 1);
-        var n = TypeConverter.ToIntegerOrInfinity(fromIndex);
-
-        if (double.IsNegativeInfinity(n))
+        var k = ArrayOperations.StartOfLastIndexOf(arguments, len);
+        if (k < 0)
         {
             return JsNumber.IntegerNegativeOne;
-        }
-
-        long k;
-        if (n >= 0)
-        {
-            k = (long) System.Math.Min(n, len - 1);
-        }
-        else
-        {
-            k = (long) (len + n);
         }
 
         if (TryFastIntegerSearch(o, searchElement, (int) k, (int) len, last: true, out var fastIndex))
@@ -1251,38 +1120,9 @@ internal sealed partial class IntrinsicTypedArrayPrototype : Prototype
         var o = taRecord.Object;
         var len = taRecord.TypedArrayLength;
 
-        var relativeStart = TypeConverter.ToIntegerOrInfinity(start);
-        int startIndex;
-        if (double.IsNegativeInfinity(relativeStart))
-        {
-            startIndex = 0;
-        }
-        else if (relativeStart < 0)
-        {
-            startIndex = (int) System.Math.Max(len + relativeStart, 0);
-        }
-        else
-        {
-            startIndex = (int) System.Math.Min(relativeStart, len);
-        }
-
-        var relativeEnd = end.IsUndefined()
-            ? len
-            : TypeConverter.ToIntegerOrInfinity(end);
-
-        long endIndex;
-        if (double.IsNegativeInfinity(relativeEnd))
-        {
-            endIndex = 0;
-        }
-        else if (relativeEnd < 0)
-        {
-            endIndex = (long) System.Math.Max(len + relativeEnd, 0);
-        }
-        else
-        {
-            endIndex = (long) System.Math.Min(relativeEnd, len);
-        }
+        TypeConverter.ToClampedRange(start, end, len, out var first, out var final);
+        var startIndex = (int) first;
+        var endIndex = (long) final;
 
         var countBytes = System.Math.Max(endIndex - startIndex, 0);
         var a = _realm.Intrinsics.TypedArray.TypedArraySpeciesCreate(o, [countBytes], isWrite: true);
@@ -1445,21 +1285,8 @@ internal sealed partial class IntrinsicTypedArrayPrototype : Prototype
             srcLength = srcRecord.TypedArrayLength;
         }
 
-        var relativeStart = TypeConverter.ToIntegerOrInfinity(start);
-
-        double startIndex;
-        if (double.IsNegativeInfinity(relativeStart))
-        {
-            startIndex = 0;
-        }
-        else if (relativeStart < 0)
-        {
-            startIndex = System.Math.Max(srcLength + relativeStart, 0);
-        }
-        else
-        {
-            startIndex = System.Math.Min(relativeStart, srcLength);
-        }
+        TypeConverter.ToClampedRange(start, end, srcLength, out var first, out var final);
+        var startIndex = (long) first;
 
         var elementSize = o._arrayElementType.GetElementSize();
         var srcByteOffset = o._byteOffset;
@@ -1472,31 +1299,7 @@ internal sealed partial class IntrinsicTypedArrayPrototype : Prototype
         }
         else
         {
-            double relativeEnd;
-            if (end.IsUndefined())
-            {
-                relativeEnd = srcLength;
-            }
-            else
-            {
-                relativeEnd = TypeConverter.ToIntegerOrInfinity(end);
-            }
-
-            double endIndex;
-            if (double.IsNegativeInfinity(relativeEnd))
-            {
-                endIndex = 0;
-            }
-            else if (relativeEnd < 0)
-            {
-                endIndex = System.Math.Max(srcLength + relativeEnd, 0);
-            }
-            else
-            {
-                endIndex = System.Math.Min(relativeEnd, srcLength);
-            }
-
-            var newLength = System.Math.Max(endIndex - startIndex, 0);
+            var newLength = System.Math.Max((long) final - startIndex, 0);
             argumentsList = [buffer, beginByteOffset, newLength];
         }
 

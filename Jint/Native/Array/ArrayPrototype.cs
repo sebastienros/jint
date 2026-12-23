@@ -270,36 +270,7 @@ public sealed partial class ArrayPrototype : ArrayInstance
         var operations = ArrayOperations.For(o, forWrite: true);
         var length = operations.GetLongLength();
 
-        var relativeStart = TypeConverter.ToIntegerOrInfinity(start);
-
-        ulong k;
-        if (double.IsNegativeInfinity(relativeStart))
-        {
-            k = 0;
-        }
-        else if (relativeStart < 0)
-        {
-            k = (ulong) System.Math.Max(length + relativeStart, 0);
-        }
-        else
-        {
-            k = (ulong) System.Math.Min(relativeStart, length);
-        }
-
-        var relativeEnd = end.IsUndefined() ? length : TypeConverter.ToIntegerOrInfinity(end);
-        ulong final;
-        if (double.IsNegativeInfinity(relativeEnd))
-        {
-            final = 0;
-        }
-        else if (relativeEnd < 0)
-        {
-            final = (ulong) System.Math.Max(length + relativeEnd, 0);
-        }
-        else
-        {
-            final = (ulong) System.Math.Min(relativeEnd, length);
-        }
+        TypeConverter.ToClampedRange(start, end, length, out var k, out var final);
 
         // Fast path: fill the dense backing store directly instead of paying a Set (and its
         // property-protocol dispatch) per element. Fill makes every index in the range present, so
@@ -359,45 +330,11 @@ public sealed partial class ArrayPrototype : ArrayInstance
         var operations = ArrayOperations.For(o, forWrite: true);
         var len = operations.GetLongLength();
 
-        var relativeTarget = TypeConverter.ToIntegerOrInfinity(target);
+        var to = (long) TypeConverter.ToClampedIndex(target, len);
+        TypeConverter.ToClampedRange(start, end, len, out var first, out var final);
+        var from = (long) first;
 
-        var to = relativeTarget < 0 ?
-            System.Math.Max(len + relativeTarget, 0) :
-            System.Math.Min(relativeTarget, len);
-
-        var relativeStart = TypeConverter.ToIntegerOrInfinity(start);
-
-        long from;
-        if (double.IsNegativeInfinity(relativeStart))
-        {
-            from = 0;
-        }
-        else if (relativeStart < 0)
-        {
-            from = (long) System.Math.Max(len + relativeStart, 0);
-        }
-        else
-        {
-            from = (long) System.Math.Min(relativeStart, len);
-        }
-
-        var relativeEnd = end.IsUndefined() ? len : TypeConverter.ToIntegerOrInfinity(end);
-
-        long final;
-        if (double.IsNegativeInfinity(relativeEnd))
-        {
-            final = 0;
-        }
-        else if (relativeEnd < 0)
-        {
-            final = (long) System.Math.Max(len + relativeEnd, 0);
-        }
-        else
-        {
-            final = (long) System.Math.Min(relativeEnd, len);
-        }
-
-        var count = (long) System.Math.Min(final - from, len - to);
+        var count = System.Math.Min((long) final - from, (long) len - to);
         var initialCount = count;
 
         // Fast path: move the elements inside the dense backing store with a single Array.Copy, which
@@ -418,7 +355,7 @@ public sealed partial class ArrayPrototype : ArrayInstance
             && fast._dense is { } dense
             && from + count <= dense.Length
             && to + count <= dense.Length
-            && System.Math.Max(from + count, (long) to + count) <= (long) fast.GetLongLength()
+            && System.Math.Max(from + count, to + count) <= (long) fast.GetLongLength()
             && System.Array.IndexOf(dense, null, (int) from, (int) count) < 0)
         {
             System.Array.Copy(dense, (int) from, dense, (int) to, (int) count);
@@ -473,20 +410,8 @@ public sealed partial class ArrayPrototype : ArrayInstance
             return JsNumber.IntegerNegativeOne;
         }
 
-        var n = arguments.Length > 1
-            ? TypeConverter.ToInteger(arguments[1])
-            : len - 1;
-        double k;
-        if (n >= 0)
-        {
-            k = System.Math.Min(n, len - 1); // min
-        }
-        else
-        {
-            k = len - System.Math.Abs(n);
-        }
-
-        if (k < 0 || k > ArrayOperations.MaxArrayLikeLength)
+        var k = ArrayOperations.StartOfLastIndexOf(arguments, len);
+        if (k < 0)
         {
             return JsNumber.IntegerNegativeOne;
         }
@@ -980,42 +905,17 @@ public sealed partial class ArrayPrototype : ArrayInstance
         var searchElement = arg0;
         var fromIndex = arg1;
 
-        long k = 0;
-        var n = TypeConverter.ToIntegerOrInfinity(fromIndex);
-        if (double.IsPositiveInfinity(n))
+        var k = (long) TypeConverter.ToClampedIndex(fromIndex, (ulong) len);
+        if (k == len)
         {
             return JsBoolean.False;
-        }
-        else if (double.IsNegativeInfinity(n))
-        {
-            n = 0;
-        }
-        else if (n >= 0)
-        {
-            // `fromIndex` is an unbounded integral Number: step 8 sets k to it as-is and step 10 loops
-            // `while k < len`, so anything at or past len simply has nothing left to scan. Answering
-            // that *before* narrowing is what makes it safe — an out-of-range double-to-long conversion
-            // saturates to long.MaxValue on .NET Core (and is unspecified on .NET Framework), and the
-            // low 32 bits of that are -1, which the dense scan below would use as an array index.
-            if (n >= len)
-            {
-                return JsBoolean.False;
-            }
-
-            k = (long) n;
-        }
-        else
-        {
-            // step 9 clamps a negative fromIndex to 0, and the same narrowing hazard applies, so the
-            // clamp has to be decided in double arithmetic too
-            k = n <= -len ? 0 : len + (long) n;
         }
 
         // Fast path: dense JsArray scan avoids the per-element virtual call through ArrayOperations.Get.
         if (thisObject is JsArray { CanUseFastAccess: true } fast && fast._dense is { } dense)
         {
             var actualLen = (int) System.Math.Min((uint) dense.Length, (uint) len);
-            for (var i = (int) k; i < actualLen; i++)
+            for (var i = (int) System.Math.Min(k, actualLen); i < actualLen; i++)
             {
                 var v = dense[i];
                 // Holes count as undefined for Includes.
@@ -1114,33 +1014,7 @@ public sealed partial class ArrayPrototype : ArrayInstance
             return -1;
         }
 
-        // An absent fromIndex and an explicit `undefined` both coerce to 0 (step 4 is
-        // ToIntegerOrInfinity, and ToNumber(undefined) is NaN, which it maps to +0), so reading the
-        // argument positionally keeps the answer the branch on arguments.Length gave.
-        var startIndex = TypeConverter.ToIntegerOrInfinity(arg1);
-
-        if (startIndex > ArrayOperations.MaxArrayLikeLength)
-        {
-            return JsNumber.IntegerNegativeOne;
-        }
-
-        ulong k;
-        if (startIndex < 0)
-        {
-            var abs = System.Math.Abs(startIndex);
-            ulong temp = len - (uint) abs;
-            if (abs > len || temp < 0)
-            {
-                temp = 0;
-            }
-
-            k = temp;
-        }
-        else
-        {
-            k = (ulong) startIndex;
-        }
-
+        var k = TypeConverter.ToClampedIndex(arg1, len);
         if (k >= len)
         {
             return -1;
@@ -1158,7 +1032,8 @@ public sealed partial class ArrayPrototype : ArrayInstance
         if (thisObject is JsArray { CanUseFastAccess: true } fast && fast._dense is { } dense)
         {
             var actualLen = (int) System.Math.Min((uint) dense.Length, (uint) len);
-            for (var i = (int) k; i < actualLen; i++)
+            var start = (int) System.Math.Min(k, (ulong) actualLen);
+            for (var i = start; i < actualLen; i++)
             {
                 var v = dense[i];
                 if (v is not null && v.Equals(searchElement))
@@ -1253,57 +1128,41 @@ public sealed partial class ArrayPrototype : ArrayInstance
     }
 
     /// <summary>
+    /// The steps that <c>splice</c> and <c>toSpliced</c> share: where to start, how many elements to skip and which ones to insert.
+    /// </summary>
+    private static JsValue[] ReadSpliceArguments(JsCallArguments arguments, ulong len, out ulong actualStart, out ulong actualSkipCount)
+    {
+        actualStart = TypeConverter.ToClampedIndex(arguments.At(0), len);
+        if (arguments.Length < 2)
+        {
+            actualSkipCount = arguments.Length == 0 ? 0 : len - actualStart;
+            return [];
+        }
+
+        actualSkipCount = TypeConverter.ClampIndex(TypeConverter.ToIntegerOrInfinity(arguments[1]), len - actualStart);
+        if (arguments.Length == 2)
+        {
+            return [];
+        }
+
+        // Copied, not sliced as a span: the arguments can be an array of a subclass of JsValue, of which AsSpan throws.
+        var items = new JsValue[arguments.Length - 2];
+        System.Array.Copy(arguments, 2, items, 0, items.Length);
+        return items;
+    }
+
+    /// <summary>
     /// https://tc39.es/ecma262/#sec-array.prototype.splice
     /// </summary>
     [JsFunction(Length = 2)]
     private JsValue Splice(JsValue thisObject, JsCallArguments arguments)
     {
-        var start = arguments.At(0);
-        var deleteCount = arguments.At(1);
-
         var obj = TypeConverter.ToObject(_realm, thisObject);
         var o = ArrayOperations.For(_realm, obj, forWrite: true);
         var len = o.GetLongLength();
-        var relativeStart = TypeConverter.ToInteger(start);
+        var items = ReadSpliceArguments(arguments, len, out var actualStart, out var actualDeleteCount);
 
-        ulong actualStart;
-        if (relativeStart < 0)
-        {
-            actualStart = (ulong) System.Math.Max(len + relativeStart, 0);
-        }
-        else
-        {
-            actualStart = (ulong) System.Math.Min(relativeStart, len);
-        }
-
-        var items = System.Array.Empty<JsValue>();
-        ulong insertCount;
-        ulong actualDeleteCount;
-        if (arguments.Length == 0)
-        {
-            insertCount = 0;
-            actualDeleteCount = 0;
-        }
-        else if (arguments.Length == 1)
-        {
-            insertCount = 0;
-            actualDeleteCount = len - actualStart;
-        }
-        else
-        {
-            insertCount = (ulong) (arguments.Length - 2);
-            var dc = TypeConverter.ToInteger(deleteCount);
-            actualDeleteCount = (ulong) System.Math.Min(System.Math.Max(dc, 0), len - actualStart);
-
-            items = [];
-            if (arguments.Length > 2)
-            {
-                items = new JsValue[arguments.Length - 2];
-                System.Array.Copy(arguments, 2, items, 0, items.Length);
-            }
-        }
-
-        if (len + insertCount - actualDeleteCount > ArrayOperations.MaxArrayLikeLength)
+        if (len + (ulong) items.Length - actualDeleteCount > ArrayOperations.MaxArrayLikeLength)
         {
             Throw.TypeError(_realm, "Invalid array length");
         }
@@ -1711,36 +1570,7 @@ public sealed partial class ArrayPrototype : ArrayInstance
         var o = ArrayOperations.For(_realm, thisObject, forWrite: false);
         var len = o.GetLongLength();
 
-        // Step 3, k = ? ToClampedIndex(start, len) (https://tc39.es/ecma262/#sec-toclampedindex): start is
-        // converted once, and a non-negative start clamps the value already converted.
-        var relativeStart = TypeConverter.ToInteger(start);
-        ulong k;
-        if (relativeStart < 0)
-        {
-            k = (ulong) System.Math.Max(len + relativeStart, 0);
-        }
-        else
-        {
-            k = (ulong) System.Math.Min(relativeStart, len);
-        }
-
-        ulong final;
-        if (end.IsUndefined())
-        {
-            final = (ulong) TypeConverter.ToNumber(len);
-        }
-        else
-        {
-            double relativeEnd = TypeConverter.ToInteger(end);
-            if (relativeEnd < 0)
-            {
-                final = (ulong) System.Math.Max(len + relativeEnd, 0);
-            }
-            else
-            {
-                final = (ulong) System.Math.Min(relativeEnd, len);
-            }
-        }
+        TypeConverter.ToClampedRange(start, end, len, out var k, out var final);
 
         // Step 9 hands count to ArraySpeciesCreate unchanged; see the note in Map for why the
         // RangeError of https://tc39.es/ecma262/#sec-arraycreate cannot be raised ahead of it.
@@ -2451,55 +2281,11 @@ public sealed partial class ArrayPrototype : ArrayInstance
     [JsFunction(Length = 2)]
     private JsValue ToSpliced(JsValue thisObject, JsCallArguments arguments)
     {
-        var start = arguments.At(0);
-        var deleteCount = arguments.At(1);
-
         var o = ArrayOperations.For(_realm, TypeConverter.ToObject(_realm, thisObject), forWrite: false);
         var len = o.GetLongLength();
-        var relativeStart = TypeConverter.ToIntegerOrInfinity(start);
+        var items = ReadSpliceArguments(arguments, len, out var actualStart, out var actualDeleteCount);
 
-        ulong actualStart;
-        if (double.IsNegativeInfinity(relativeStart))
-        {
-            actualStart = 0;
-        }
-        else if (relativeStart < 0)
-        {
-            actualStart = (ulong) System.Math.Max(len + relativeStart, 0);
-        }
-        else
-        {
-            actualStart = (ulong) System.Math.Min(relativeStart, len);
-        }
-
-        var items = System.Array.Empty<JsValue>();
-        ulong insertCount;
-        ulong actualDeleteCount;
-        if (arguments.Length == 0)
-        {
-            insertCount = 0;
-            actualDeleteCount = 0;
-        }
-        else if (arguments.Length == 1)
-        {
-            insertCount = 0;
-            actualDeleteCount = len - actualStart;
-        }
-        else
-        {
-            insertCount = (ulong) (arguments.Length - 2);
-            var dc = TypeConverter.ToIntegerOrInfinity(deleteCount);
-            actualDeleteCount = (ulong) System.Math.Min(System.Math.Max(dc, 0), len - actualStart);
-
-            items = [];
-            if (arguments.Length > 2)
-            {
-                items = new JsValue[arguments.Length - 2];
-                System.Array.Copy(arguments, 2, items, 0, items.Length);
-            }
-        }
-
-        var newLen = len + insertCount - actualDeleteCount;
+        var newLen = len + (ulong) items.Length - actualDeleteCount;
         if (newLen > ArrayOperations.MaxArrayLikeLength)
         {
             Throw.TypeError(_realm, "Invalid array length");
