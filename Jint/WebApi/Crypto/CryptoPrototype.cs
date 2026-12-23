@@ -170,8 +170,7 @@ internal sealed partial class CryptoPrototype : Prototype
                 $"Failed to execute 'getRandomValues' on 'Crypto': the ArrayBufferView's byte length ({byteLength}) exceeds the {MaxRandomBytes} bytes of entropy this operation provides.");
         }
 
-        var data = buffer.ArrayBufferData;
-        if (byteLength == 0 || data is null)
+        if (byteLength == 0)
         {
             return array;
         }
@@ -182,7 +181,7 @@ internal sealed partial class CryptoPrototype : Prototype
         // orders it: a write that does not happen cannot fail.
         buffer.AssertNotImmutable();
 
-        RandomNumberGenerator.Fill(data.AsSpan(typedArray._byteOffset, (int) byteLength));
+        RandomNumberGenerator.Fill(typedArray.GetViewedBytes());
 
         // Step 7: the very same object, never a copy.
         return array;
