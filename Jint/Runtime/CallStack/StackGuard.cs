@@ -48,8 +48,8 @@ internal sealed class StackGuard
     /// <see cref="TryEnterOnCurrentStack"/> adds it to the call-stack count, so the
     /// <see cref="Options.ConstraintOptions.MaxExecutionStackCount"/> lane counts such an eval as the call it
     /// is. Without it a recursion made only of direct evals (<c>var s = 'eval(s)'; eval(s)</c>) never grew the
-    /// count, so every time the stack ran low the lane hopped to a fresh thread-pool thread, left the one below
-    /// it blocked, and never reached its limit — a host thread per hop, for as long as the process lasted.
+    /// count, so every time the stack ran low the lane hopped to a fresh thread, left the one below it blocked,
+    /// and never reached its limit — a host thread per hop, for as long as the process lasted.
     /// </para>
     /// <para>
     /// The other ways a call expression reaches <c>eval</c> are counted already: the call pushes the
@@ -227,8 +227,14 @@ internal sealed class StackGuard
 
     private static R RunOnEmptyStackCore<R>(Func<object, R> action, object state)
     {
-        // Using default scheduler rather than picking up the current scheduler.
-        Task<R> task = Task.Factory.StartNew((Func<object?, R>) action, state, CancellationToken.None, TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
+        // The scheduler is hidden from the script's host callbacks, so a task one of them starts goes to the thread
+        // pool as it would have without the hop.
+        Task<R> task = Task.Factory.StartNew(
+            (Func<object?, R>) action,
+            state,
+            CancellationToken.None,
+            TaskCreationOptions.DenyChildAttach | TaskCreationOptions.HideScheduler,
+            StackHopScheduler.Instance);
 
         // Avoid AsyncWaitHandle lazy allocation of ManualResetEvent in the rare case we finish quickly.
         if (!task.IsCompleted)
