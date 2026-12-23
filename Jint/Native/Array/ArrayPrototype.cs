@@ -2094,7 +2094,7 @@ public sealed partial class ArrayPrototype : ArrayInstance
         var items = new List<JsValue>(arguments.Length + 1) { o };
         items.AddRange(arguments);
 
-        uint n = 0;
+        ulong n = 0;
         var a = _realm.Intrinsics.Array.ArraySpeciesCreate(TypeConverter.ToObject(_realm, thisObject), 0);
         var aOperations = ArrayOperations.For(a, forWrite: true);
         for (var i = 0; i < items.Count; i++)
@@ -2106,7 +2106,12 @@ public sealed partial class ArrayPrototype : ArrayInstance
                 {
                     // the length is read once, before any element: an inherited getter the copy runs can change it
                     var length = eArray.GetLength();
-                    a2.CopyValues(eArray, 0, n, length);
+                    // past the last index of an array nothing has to be copied: step 6 refuses the length
+                    if (n + length <= ArrayOperations.MaxArrayLength)
+                    {
+                        a2.CopyValues(eArray, 0, (uint) n, length);
+                    }
+
                     n += length;
                 }
                 else
@@ -2119,7 +2124,7 @@ public sealed partial class ArrayPrototype : ArrayInstance
                         Throw.TypeError(_realm, "Invalid array length");
                     }
 
-                    for (uint k = 0; k < len; k++)
+                    for (ulong k = 0; k < len; k++)
                     {
                         if (k > 0 && k % ConstraintCheckInterval == 0)
                         {
@@ -2244,17 +2249,21 @@ public sealed partial class ArrayPrototype : ArrayInstance
                     Throw.TypeError(_realm, "Invalid array length");
                 }
 
-                for (uint k = 0; k < len; k++)
+                for (ulong k = 0; k < len; k++)
                 {
                     if (k > 0 && k % ConstraintCheckInterval == 0)
                     {
                         _engine.Constraints.Check();
                     }
 
-                    // mirrors the generic slow path: absent indices append as undefined
-                    // (TryGetValue surfaces Undefined for them), they do not stay holes
-                    operations.TryGetValue(k, out var subElement);
-                    builder.Add(subElement);
+                    if (operations.TryGetValue(k, out var subElement))
+                    {
+                        builder.Add(subElement);
+                    }
+                    else
+                    {
+                        builder.AddHole();
+                    }
                 }
             }
         }

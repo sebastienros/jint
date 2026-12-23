@@ -235,19 +235,57 @@ public class ArrayTests
         result.Should().Be("[1,10,2,20]");
     }
 
-    [Fact]
-    public void ConcatGenericSpreadableAbsentIndicesBecomeUndefinedProperties()
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-array.prototype.concat step 5.b.iv asks HasProperty for each index and creates no
+    /// property for a missing one, whichever way the result is built: a receiver with a constructor of its own takes the
+    /// generic one.
+    /// </summary>
+    [Theory]
+    [InlineData("{ length: 3, 1: 'x' }", "3:hole,x,hole")]
+    [InlineData("{ length: 2 }", "2:hole,hole")]
+    [InlineData("{ length: 2, 1: undefined }", "2:hole,undefined")]
+    [InlineData("{ length: 3, __proto__: { 2: 'p' } }", "3:hole,hole,p")]
+    [InlineData("Object('ab')", "2:a,b")]
+    [InlineData("new Proxy([1, , 3], {})", "3:1,hole,3")]
+    [InlineData("Object.defineProperty(new Uint8Array([7]), 'length', { value: 3 })", "3:7,hole,hole")]
+    public void ConcatKeepsTheHolesOfASpreadableArrayLike(string arrayLike, string expected)
     {
-        // mirrors the long-standing slow-path deviation: absent indices of a generic
-        // spreadable are written as undefined-valued own properties, not holes
-        var result = _engine.Evaluate("""
-            var obj = { length: 3, 0: 'a', 2: 'c' };
-            obj[Symbol.isConcatSpreadable] = true;
-            var r = [].concat(obj);
-            JSON.stringify([r.length, 1 in r, r[0], r[2]]);
+        var result = _engine.Evaluate($$"""
+            var o = {{arrayLike}};
+            o[Symbol.isConcatSpreadable] = true;
+            var generic = [];
+            generic.constructor = Array;
+            [[], generic].map(function (receiver) {
+              var r = receiver.concat(o);
+              return r.length + ':' + Array.from(r, function (x, i) { return i in r ? String(x) : 'hole'; }).join();
+            }).join(' ');
             """).AsString();
 
-        result.Should().Be("[3,true,\"a\",\"c\"]");
+        result.Should().Be(expected + " " + expected);
+    }
+
+    /// <summary>
+    /// An array has at most 2^32 - 1 elements, and https://tc39.es/ecma262/#sec-arraysetlength refuses more. A count of 32 bits
+    /// started again at 0.
+    /// </summary>
+    [Theory]
+    [InlineData("[].concat(full, 'x')", "RangeError")]
+    [InlineData("[].concat(full, full)", "RangeError")]
+    [InlineData("[].concat(full, [], full, ['x'])", "RangeError")]
+    [InlineData("full.splice(full.length, 0, 'x')", "RangeError")]
+    [InlineData("[].concat(most, ['a', 'b']).length", "4294967292")]
+    [InlineData("Object.keys([].concat(most, ['a', 'b']))", "4294967290,4294967291")]
+    public void AnArrayIsNotMadeLongerThanItCanBe(string expression, string expected)
+    {
+        var result = _engine.Evaluate($$"""
+            var full = [], most = [];
+            full.length = 4294967295;
+            most.length = 4294967290;
+            try { String({{expression}}); } catch (e) { e.name; }
+            """).AsString();
+
+        result.Should().Be(expected);
+        _engine.Evaluate("full.length + ' ' + (0 in full)").AsString().Should().Be("4294967295 false");
     }
 
     [Fact]
@@ -260,7 +298,7 @@ public class ArrayTests
             JSON.stringify([r.length, 2 in r, 5 in r, r[0], r[1], r[3], r[4], r[6], r[7]]);
             """).AsString();
 
-        result.Should().Be("[8,false,true,\"x\",1,3,\"a\",\"c\",\"tail\"]");
+        result.Should().Be("[8,false,false,\"x\",1,3,\"a\",\"c\",\"tail\"]");
     }
 
     [Fact]

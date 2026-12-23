@@ -987,7 +987,17 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal void SetLength(ulong length) => SetLength(JsNumber.Create(length));
+    internal void SetLength(ulong length)
+    {
+        if (length > ArrayOperations.MaxArrayLength)
+        {
+            // https://tc39.es/ecma262/#sec-arraysetlength refuses it with a RangeError
+            Set(CommonProperties.Length, JsNumber.Create(length), true);
+            return;
+        }
+
+        SetLength(JsNumber.Create(length));
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void SetLength(JsNumber length)
