@@ -285,7 +285,7 @@ internal sealed partial class PlainYearMonthConstructor : Constructor
         }
 
         // Range validation: month/monthCode mismatch — must come AFTER required-field checks.
-        month = TemporalHelpers.ValidateMonthAndMonthCode(_realm, calendar, year, month, monthCodeStr, monthFromCode);
+        month = TemporalHelpers.ValidateMonthAndMonthCode(_engine, _realm, calendar, year, month, monthCodeStr, monthFromCode);
 
         // For non-ISO/non-gregory calendars, convert calendar year/month to ISO via CalendarDateToISO
         if (calendar is not "iso8601" and not "gregory")
@@ -412,7 +412,7 @@ internal sealed partial class PlainYearMonthConstructor : Constructor
         }
 
         // Range validation: month/monthCode mismatch — must come AFTER required-field checks.
-        month = TemporalHelpers.ValidateMonthAndMonthCode(_realm, calendar, year, month, monthCodeStr, monthFromCode);
+        month = TemporalHelpers.ValidateMonthAndMonthCode(_engine, _realm, calendar, year, month, monthCodeStr, monthFromCode);
 
         // Note: overflow option is already read in From() method before calling this method, per spec
 

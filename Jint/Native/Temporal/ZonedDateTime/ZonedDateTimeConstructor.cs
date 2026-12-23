@@ -290,7 +290,7 @@ internal sealed partial class ZonedDateTimeConstructor : Constructor
         }
 
         // Range validation: month/monthCode mismatch — must come AFTER required-field checks.
-        month = TemporalHelpers.ValidateMonthAndMonthCode(_realm, calendar, year, month, monthCodeStr, monthFromCode);
+        month = TemporalHelpers.ValidateMonthAndMonthCode(_engine, _realm, calendar, year, month, monthCodeStr, monthFromCode);
 
         // Regulate date (with calendar conversion for non-ISO calendars)
         var date = TemporalHelpers.CalendarDateToISO(_engine, _realm, calendar, year, month, day, overflow, monthCodeStr);

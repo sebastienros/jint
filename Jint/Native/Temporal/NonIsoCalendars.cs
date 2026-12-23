@@ -221,6 +221,7 @@ internal static class NonIsoCalendars
     /// <summary>
     /// Returns true if the calendar is a non-ISO calendar this adapter can convert — the eleven it
     /// implements itself, plus any a host <see cref="ICalendarProvider"/> claims when one is installed.
+    /// A provider that also claims iso8601 or a calendar that counts as it does is not asked about them.
     /// </summary>
     internal static bool IsNonIsoCalendar(string calendar, Engine? engine = null)
     {
@@ -234,6 +235,7 @@ internal static class NonIsoCalendars
         var provider = engine?.Options.Temporal.CalendarProvider;
         return provider is not null
             && !ReferenceEquals(provider, DefaultCalendarProvider.Instance)
+            && !TemporalHelpers.IsGregorianBasedCalendar(calendar)
             && provider.IsSupported(calendar);
     }
 
@@ -1359,44 +1361,24 @@ internal static class NonIsoCalendars
     }
 
     /// <summary>
-    /// Returns true if (month, monthCode) is internally consistent for a given non-ISO calendar
-    /// year — i.e. both refer to the same calendar month. Used for spec-mandated mismatch
-    /// validation that must happen regardless of overflow option.
+    /// Whether <paramref name="month"/> is the ordinal of <paramref name="monthCode"/> in <paramref name="year"/> of a non-ISO
+    /// calendar, one only a host <see cref="ICalendarProvider"/> knows included. A leap month the year does not have is the
+    /// month it is constrained to, whatever the overflow option says.
     /// </summary>
-    internal static bool MonthAndMonthCodeAgree(string calendar, int year, int month, string monthCode)
+    /// <remarks>
+    /// True as well when the calendar cannot place the month code, or places it outside the limits, where no calendar has to
+    /// convert a date back. Refusing that is for the conversion that follows.
+    /// </remarks>
+    internal static bool MonthAndMonthCodeAgree(Engine engine, string calendar, int year, int month, string monthCode)
     {
-        if (month <= 0)
+        var firstDay = CalendarDateToIso(calendar, year, monthCode, month: 0, day: 1, "constrain", engine);
+        if (firstDay is null || !TemporalHelpers.IsIsoYearWithinLimits(firstDay.Value.Year))
         {
             return true;
         }
 
-        Calendar? cal;
-        try
-        {
-            cal = calendar switch
-            {
-                "coptic" or "ethiopic" or "ethioaa" or "indian" => null,
-                "islamic-civil" or "islamic-tbla" => null,
-                _ => GetCalendar(calendar)
-            };
-        }
-        catch (NotSupportedException)
-        {
-            // Calendar not handled here — defer to caller's downstream validation.
-            return true;
-        }
-
-        try
-        {
-            var resolved = MonthCodeToOrdinal(calendar, cal, year, monthCode, "reject");
-            return resolved == month;
-        }
-        catch (InvalidOperationException)
-        {
-            // monthCode out of range or otherwise unresolvable for this year — let the
-            // downstream CalendarDateToIso path produce the appropriate error.
-            return true;
-        }
+        var fields = IsoToCalendarDate(calendar, firstDay.Value, engine);
+        return fields.Year != year || fields.Month == month;
     }
 
     /// <summary>

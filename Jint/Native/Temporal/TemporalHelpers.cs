@@ -1294,6 +1294,9 @@ internal static class TemporalHelpers
             or "halfCeil" or "halfFloor" or "halfExpand" or "halfTrunc" or "halfEven";
     }
 
+    /// <summary>Whether some date of the ISO year is one Temporal can represent.</summary>
+    internal static bool IsIsoYearWithinLimits(int year) => year is >= -271821 and <= 275760;
+
     /// <summary>
     /// Validates that a datetime is within valid ISO limits.
     /// https://tc39.es/proposal-temporal/#sec-temporal-isvalidisodate
@@ -1461,24 +1464,23 @@ internal static class TemporalHelpers
     /// <paramref name="monthCode"/> is non-null, callers MUST pass the parsed ordinal from
     /// <see cref="ParseMonthCode"/> in <paramref name="monthFromCode"/> (the helper does not re-parse).
     /// </summary>
-    /// <returns>The ordinal month to use downstream: monthCode-derived for ISO/gregory when
-    /// monthCode was supplied, else <paramref name="month"/> unchanged (non-ISO uses
-    /// <paramref name="monthCode"/> at conversion time).</returns>
-    internal static int ValidateMonthAndMonthCode(Realm realm, string calendar, int year, int month, string? monthCode, int monthFromCode)
+    /// <returns>The ordinal month to use downstream: <paramref name="month"/> when no monthCode was supplied, else the
+    /// monthCode-derived one for ISO/gregory and 0 for non-ISO, whose conversion reads <paramref name="monthCode"/>.</returns>
+    internal static int ValidateMonthAndMonthCode(Engine engine, Realm realm, string calendar, int year, int month, string? monthCode, int monthFromCode)
     {
         if (monthCode is null)
         {
             return month;
         }
 
-        if (NonIsoCalendars.IsNonIsoCalendar(calendar))
+        if (NonIsoCalendars.IsNonIsoCalendar(calendar, engine))
         {
-            if (month != 0 && !NonIsoCalendars.MonthAndMonthCodeAgree(calendar, year, month, monthCode))
+            if (month != 0 && !NonIsoCalendars.MonthAndMonthCodeAgree(engine, calendar, year, month, monthCode))
             {
                 Throw.RangeError(realm, "Mismatching month/monthCode");
             }
 
-            return month;
+            return 0;
         }
 
         if (month != 0 && month != monthFromCode)
@@ -1800,8 +1802,8 @@ internal static class TemporalHelpers
                 }
             }
 
-            var canonicalYear = FindCalendarReferenceYear(calendar, 1972, calFields.Month, day, monthCode, engine);
-            var anchored = CalendarDateToISO(engine, realm, calendar, canonicalYear, calFields.Month, day, "constrain", monthCode);
+            var canonicalYear = FindCalendarReferenceYear(calendar, 1972, month: 0, day, monthCode, engine);
+            var anchored = CalendarDateToISO(engine, realm, calendar, canonicalYear, month: 0, day, "constrain", monthCode);
             if (anchored is not null)
             {
                 return anchored.Value;
@@ -2004,19 +2006,15 @@ internal static class TemporalHelpers
     /// <param name="realm">Realm for error reporting.</param>
     /// <param name="obj">The fields object — "year" is read here for its observable side effect.</param>
     /// <param name="eraYearDerived">Year previously computed from era/eraYear via <see cref="ReadEraFields"/>, or null.</param>
-    /// <param name="requireYear">When true and neither eraYear nor year is supplied, throws TypeError. When false, returns <paramref name="defaultYear"/>.</param>
-    /// <param name="explicitlyProvided">true when either eraYear or year was user-supplied; false when neither was supplied and <paramref name="defaultYear"/> is returned.</param>
-    /// <param name="defaultYear">Year to return when not supplied and <paramref name="requireYear"/> is false (e.g. PlainMonthDay's reference year 1972).</param>
-    /// <param name="yearDecidesLeapStatusOnly">When true, a "year" past the int range maps through <see cref="ToLeapYearEquivalentIsoYear"/> instead of saturating (an iso8601 PlainMonthDay).</param>
+    /// <param name="requireYear">When true and neither eraYear nor year is supplied, throws TypeError. When false, returns 0.</param>
+    /// <param name="explicitlyProvided">true when either eraYear or year was user-supplied; false when neither was supplied.</param>
     /// <returns>The resolved year value.</returns>
     internal static int ResolveYearFromEraOrYear(
         Realm realm,
         ObjectInstance obj,
         int? eraYearDerived,
         bool requireYear,
-        out bool explicitlyProvided,
-        int defaultYear = 0,
-        bool yearDecidesLeapStatusOnly = false)
+        out bool explicitlyProvided)
     {
         if (eraYearDerived.HasValue)
         {
@@ -2043,13 +2041,11 @@ internal static class TemporalHelpers
             }
 
             explicitlyProvided = false;
-            return defaultYear;
+            return 0;
         }
 
         explicitlyProvided = true;
-        return yearDecidesLeapStatusOnly
-            ? ToLeapYearEquivalentIsoYear(ToIntegerWithTruncation(realm, yearProp))
-            : ToIntegerWithTruncationAsInt(realm, yearProp);
+        return ToIntegerWithTruncationAsInt(realm, yearProp);
     }
 
     /// <summary>
@@ -2086,37 +2082,45 @@ internal static class TemporalHelpers
     /// </summary>
     internal static int? ReadEraFields(Realm realm, ObjectInstance obj, string calendar)
     {
+        var (era, eraYear) = ReadEra(realm, obj, calendar);
+        return YearOfEra(realm, calendar, era, eraYear);
+    }
+
+    /// <summary>
+    /// Reads and converts era and then eraYear, without asking for either: each is null when it was not given, and both
+    /// are unread in a calendar without eras. https://tc39.es/proposal-temporal/#sec-temporal-preparecalendarfields
+    /// </summary>
+    internal static (string? Era, int? EraYear) ReadEra(Realm realm, ObjectInstance obj, string calendar)
+    {
         if (!CalendarUsesEras(calendar))
         {
-            // For calendars that don't use eras, era/eraYear are not read at all
-            return null;
+            return default;
         }
 
         var eraValue = obj.Get("era");
+        var era = eraValue.IsUndefined() ? null : TypeConverter.ToString(eraValue);
         var eraYearValue = obj.Get("eraYear");
+        return (era, eraYearValue.IsUndefined() ? null : ToIntegerWithTruncationAsInt(realm, eraYearValue));
+    }
 
-        var hasEra = !eraValue.IsUndefined();
-        var hasEraYear = !eraYearValue.IsUndefined();
-
-        if (hasEra && hasEraYear)
+    /// <summary>
+    /// The year that <paramref name="era"/> and <paramref name="eraYear"/> name, or null when neither was given. One without
+    /// the other is a TypeError, an era the calendar does not have a RangeError.
+    /// https://tc39.es/proposal-temporal/#sec-temporal-nonisoresolvefields
+    /// </summary>
+    internal static int? YearOfEra(Realm realm, string calendar, string? era, int? eraYear)
+    {
+        if (era is null && eraYear is null)
         {
-            // Convert era to string
-            var era = TypeConverter.ToString(eraValue);
-            // Convert eraYear to integer (this throws RangeError for Infinity/NaN)
-            var eraYear = ToIntegerWithTruncationAsInt(realm, eraYearValue);
-
-            // Compute year from era + eraYear using calendar-specific era mapping
-            return ComputeYearFromEra(realm, calendar, era, eraYear);
+            return null;
         }
 
-        if (hasEra || hasEraYear)
+        if (era is null || eraYear is null)
         {
-            // Only one of era/eraYear is present - this is an error
             Throw.TypeError(realm, "Mismatching era/eraYear");
         }
 
-        // Neither era nor eraYear present
-        return null;
+        return ComputeYearFromEra(realm, calendar, era, eraYear.Value);
     }
 
     /// <summary>

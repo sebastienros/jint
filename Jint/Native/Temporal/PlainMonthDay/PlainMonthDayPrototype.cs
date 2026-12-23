@@ -92,137 +92,24 @@ internal sealed partial class PlainMonthDayPrototype : Prototype
             Throw.TypeError(_realm, "timeZone property not supported");
         }
 
-        // Read and convert properties in strict alphabetical order per spec: day, month, monthCode, year
-        var isNonIso = NonIsoCalendars.IsNonIsoCalendar(md.Calendar, _engine);
-
-        // 1. day
-        var dayProp = obj.Get("day");
-        var day = dayProp.IsUndefined()
-            ? (isNonIso ? TemporalHelpers.CalendarDay(md.Calendar, md.IsoDate, _engine) : md.IsoDate.Day)
-            : TemporalHelpers.ToPositiveIntegerWithTruncation(_realm, dayProp);
-
-        // 2. month
-        var monthProp = obj.Get("month");
-        var month = monthProp.IsUndefined()
-            ? (isNonIso ? TemporalHelpers.CalendarMonth(md.Calendar, md.IsoDate, _engine) : md.IsoDate.Month)
-            : TemporalHelpers.ToPositiveIntegerWithTruncation(_realm, monthProp);
-
-        // 3. monthCode - read but don't validate yet
-        var monthCodeProp = obj.Get("monthCode");
-        string? monthCode = null;
-        if (!monthCodeProp.IsUndefined())
-        {
-            // monthCode must be a string (per spec)
-            // Handle objects specially: call ToPrimitive and ensure result is a string
-            if (monthCodeProp.IsObject())
-            {
-                var primitive = TypeConverter.ToPrimitive(monthCodeProp, Types.String);
-                if (!primitive.IsString())
-                {
-                    Throw.TypeError(_realm, "monthCode must be a string");
-                }
-                monthCode = primitive.ToString();
-            }
-            else if (monthCodeProp.IsString())
-            {
-                monthCode = TypeConverter.ToString(monthCodeProp);
-            }
-            else
-            {
-                // Number, BigInt, Boolean, Null - reject; Symbol throws from ToString
-                if (monthCodeProp.Type != Types.Symbol)
-                {
-                    Throw.TypeError(_realm, "monthCode must be a string");
-                }
-                monthCode = TypeConverter.ToString(monthCodeProp);
-            }
-        }
-
-        // 4. year (read but use reference year for PlainMonthDay)
-        var yearProp = obj.Get("year");
-        // An iso8601 month-day uses the year only for its leap status, so it must not saturate at int.MaxValue.
-        int year;
-        if (yearProp.IsUndefined())
-        {
-            year = md.IsoDate.Year;
-        }
-        else if (string.Equals(md.Calendar, "iso8601", StringComparison.Ordinal))
-        {
-            year = TemporalHelpers.ToLeapYearEquivalentIsoYear(TemporalHelpers.ToIntegerWithTruncation(_realm, yearProp));
-        }
-        else
-        {
-            year = TemporalHelpers.ToIntegerWithTruncationAsInt(_realm, yearProp);
-        }
-
-        // Validate that at least one temporal field was provided (IsPartialTemporalObject)
-        if (dayProp.IsUndefined() && monthProp.IsUndefined() && monthCodeProp.IsUndefined() && yearProp.IsUndefined())
+        var given = _constructor.ReadFields(obj, md.Calendar);
+        if (given == default)
         {
             Throw.TypeError(_realm, "with argument must have at least one temporal property");
         }
 
-        // Read options BEFORE any validation (per spec)
         var overflow = TemporalHelpers.GetOverflowOption(_realm, options);
 
-        // For non-ISO calendars, monthCode is required when month is provided
-        if (!string.Equals(md.Calendar, "iso8601", StringComparison.Ordinal) &&
-            !monthProp.IsUndefined() && monthCodeProp.IsUndefined())
+        // https://tc39.es/proposal-temporal/#sec-temporal-calendarmergefields: a month and a month code replace each other.
+        // The year of the reference date is no field of a month-day, so it is not merged.
+        var hasMonth = given.Month.HasValue || given.MonthCode is not null;
+        var fields = given with
         {
-            Throw.TypeError(_realm, "monthCode is required for non-ISO calendars");
-        }
+            Day = given.Day ?? TemporalHelpers.CalendarDay(md.Calendar, md.IsoDate, _engine),
+            MonthCode = hasMonth ? given.MonthCode : TemporalHelpers.CalendarMonthCode(md.Calendar, md.IsoDate, _engine),
+        };
 
-        // Default monthCode from calendar when not provided and month not explicitly set
-        if (monthCodeProp.IsUndefined() && monthProp.IsUndefined() && isNonIso)
-        {
-            monthCode = TemporalHelpers.CalendarMonthCode(md.Calendar, md.IsoDate, _engine);
-        }
-
-        // NOW validate monthCode (after options are read)
-        int? monthFromCode = null;
-        if (!isNonIso)
-        {
-            // ISO/Gregorian: validate no leap months, month/monthCode consistency
-            monthFromCode = TemporalHelpers.ValidateMonthCodeForNonLeapCalendar(
-                _realm, monthCode, !monthProp.IsUndefined() ? month : null);
-
-            if (monthFromCode.HasValue)
-            {
-                month = monthFromCode.Value;
-            }
-        }
-        else if (monthCode is not null)
-        {
-            monthFromCode = TemporalHelpers.ParseMonthCode(_realm, monthCode);
-        }
-
-        if (isNonIso)
-        {
-            // For non-ISO calendars, use calendar-aware date construction
-            var calYear = isNonIso && yearProp.IsUndefined()
-                ? TemporalHelpers.CalendarYear(md.Calendar, md.IsoDate, _engine)
-                : year;
-            var calDate = TemporalHelpers.CalendarDateToISO(_engine, _realm, md.Calendar, calYear,
-                monthProp.IsUndefined() ? 0 : month, day, overflow, monthCode);
-            if (calDate is null)
-            {
-                Throw.RangeError(_realm, "Invalid month-day");
-            }
-
-            return _constructor.Construct(calDate.Value, md.Calendar);
-        }
-
-        // ISO path: validate using the provided year
-        var skipRangeCheck = string.Equals(md.Calendar, "iso8601", StringComparison.Ordinal);
-        var date = TemporalHelpers.RegulateIsoDate(year, month, day, overflow, skipRangeCheck);
-        if (date is null)
-        {
-            Throw.RangeError(_realm, "Invalid month-day");
-        }
-
-        var referenceYear = 1972;
-        var resultDate = new IsoDate(referenceYear, date.Value.Month, date.Value.Day);
-
-        return _constructor.Construct(resultDate, md.Calendar);
+        return _constructor.FromFields(md.Calendar, in fields, overflow);
     }
 
     /// <summary>

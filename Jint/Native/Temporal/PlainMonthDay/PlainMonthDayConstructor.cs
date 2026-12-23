@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Jint.Native.Function;
 using Jint.Native.Object;
 using Jint.Runtime;
@@ -157,225 +158,173 @@ internal sealed partial class PlainMonthDayConstructor : Constructor
         return Construct(TemporalHelpers.IsoDateForCalendarMonthDay(_engine, _realm, calendar, date.Value), calendar);
     }
 
+    /// <summary>
+    /// The property bag steps of https://tc39.es/proposal-temporal/#sec-temporal-totemporalmonthday.
+    /// </summary>
     private JsPlainMonthDay ToTemporalMonthDayFromFields(ObjectInstance obj, JsValue optionsValue)
     {
-        // Read and process properties in alphabetical order per spec: calendar, day, month, monthCode, year
-        // Each property must be read and converted before moving to the next
-
-        // 1. calendar - read and process immediately
         var calendarValue = obj.Get("calendar");
-        string calendar = "iso8601";
-        if (!calendarValue.IsUndefined())
-        {
-            // Calendar must be a string, not other types
-            // Use ToTemporalCalendarIdentifier for spec-compliant conversion
-            calendar = TemporalHelpers.ToTemporalCalendarIdentifier(_engine, _realm, calendarValue);
-        }
+        var calendar = calendarValue.IsUndefined()
+            ? "iso8601"
+            : TemporalHelpers.ToTemporalCalendarIdentifier(_engine, _realm, calendarValue);
 
-        // 2. day - read and convert immediately
+        var fields = ReadFields(obj, calendar);
+        var overflow = TemporalHelpers.GetOverflowOption(_realm, optionsValue);
+        return FromFields(calendar, in fields, overflow);
+    }
+
+    /// <summary>
+    /// The calendar fields of a month-day, each of them null when it was not given.
+    /// </summary>
+    [StructLayout(LayoutKind.Auto)]
+    internal readonly record struct MonthDayFields(int? Day, string? Era, int? EraYear, int? Month, string? MonthCode, int? Year);
+
+    /// <summary>
+    /// Reads and converts the fields of a month-day in alphabetical order, without asking for any of them.
+    /// https://tc39.es/proposal-temporal/#sec-temporal-preparecalendarfields
+    /// </summary>
+    internal MonthDayFields ReadFields(ObjectInstance obj, string calendar)
+    {
         var dayValue = obj.Get("day");
-        if (dayValue.IsUndefined())
-        {
-            Throw.TypeError(_realm, "Missing day");
-        }
+        int? day = dayValue.IsUndefined() ? null : TemporalHelpers.ToPositiveIntegerWithTruncation(_realm, dayValue);
 
-        var day = TemporalHelpers.ToPositiveIntegerWithTruncation(_realm, dayValue);
+        var (era, eraYear) = TemporalHelpers.ReadEra(_realm, obj, calendar);
 
-        // 2.5. era/eraYear - read for era-supporting calendars (alphabetically between day and month)
-        var eraYear = TemporalHelpers.ReadEraFields(_realm, obj, calendar);
-
-        // 3. month - read and convert immediately
         var monthValue = obj.Get("month");
-        int month = 0;
-        if (!monthValue.IsUndefined())
-        {
-            month = TemporalHelpers.ToPositiveIntegerWithTruncation(_realm, monthValue);
-        }
+        int? month = monthValue.IsUndefined() ? null : TemporalHelpers.ToPositiveIntegerWithTruncation(_realm, monthValue);
 
-        // 4. monthCode - read and convert immediately, validate well-formedness
         var monthCodeValue = obj.Get("monthCode");
-        string? monthCodeStr = null;
-        int monthFromCode = 0;
+        string? monthCode = null;
         if (!monthCodeValue.IsUndefined())
         {
-            // monthCode must be a string (per spec)
-            // Handle objects specially: call ToPrimitive and ensure result is a string
-            if (monthCodeValue.IsObject())
+            var primitive = TypeConverter.ToPrimitive(monthCodeValue, Types.String);
+            if (!primitive.IsString())
             {
-                var primitive = TypeConverter.ToPrimitive(monthCodeValue, Types.String);
-                if (!primitive.IsString())
-                {
-                    Throw.TypeError(_realm, "monthCode must be a string");
-                }
-
-                monthCodeStr = primitive.ToString();
-            }
-            else if (monthCodeValue.IsString())
-            {
-                monthCodeStr = TypeConverter.ToString(monthCodeValue);
-            }
-            else
-            {
-                // Number, BigInt, Boolean, Null - reject; Symbol throws from ToString
-                if (monthCodeValue.Type != Types.Symbol)
-                {
-                    Throw.TypeError(_realm, "monthCode must be a string");
-                }
-
-                monthCodeStr = TypeConverter.ToString(monthCodeValue);
+                Throw.TypeError(_realm, "monthCode must be a string");
             }
 
-            // Validate well-formedness (format) - this happens before year type validation
-            monthFromCode = TemporalHelpers.ParseMonthCode(_realm, monthCodeStr);
+            // Only the format is checked here; whether the calendar has such a month is not known before the year is read
+            monthCode = primitive.ToString();
+            TemporalHelpers.ParseMonthCode(_realm, monthCode);
         }
 
-        // 5. year - use eraYear if computed, otherwise read from property. PMD allows year to
-        // be omitted (uses 1972 as the reference year), so requireYear is false.
-        var year = TemporalHelpers.ResolveYearFromEraOrYear(
-            _realm, obj, eraYear, requireYear: false, out var yearExplicitlyProvided, defaultYear: 1972,
-            yearDecidesLeapStatusOnly: string.Equals(calendar, "iso8601", StringComparison.Ordinal));
-
-        // 6. Read options.overflow AFTER all fields (but BEFORE algorithmic validation)
-        var overflow = optionsValue.IsUndefined() ? "constrain" : TemporalHelpers.GetOverflowOption(_realm, optionsValue);
-
-        // Validate monthCode suitability - only for ISO/Gregorian calendars
-        if (monthCodeStr is not null && TemporalHelpers.IsGregorianBasedCalendar(calendar))
+        var yearValue = obj.Get("year");
+        int? year = null;
+        if (!yearValue.IsUndefined())
         {
-            // For ISO 8601 calendar: validate monthCode is valid (01-12, no leap months)
-            if (monthCodeStr.Length == 4 && monthCodeStr[3] == 'L')
-            {
-                Throw.RangeError(_realm, $"Leap months are not valid for ISO 8601 calendar: {monthCodeStr}");
-            }
-
-            if (monthFromCode < 1 || monthFromCode > 12)
-            {
-                Throw.RangeError(_realm, $"Month {monthFromCode} is not valid for ISO 8601 calendar");
-            }
+            // The year of an iso8601 month-day only decides whether February has a 29th day, so any year will do
+            year = string.Equals(calendar, "iso8601", StringComparison.Ordinal)
+                ? TemporalHelpers.ToLeapYearEquivalentIsoYear(TemporalHelpers.ToIntegerWithTruncation(_realm, yearValue))
+                : TemporalHelpers.ToIntegerWithTruncationAsInt(_realm, yearValue);
         }
 
-        // Required-field checks (TypeError) MUST come before mismatch checks (RangeError).
+        return new MonthDayFields(day, era, eraYear, month, monthCode, year);
+    }
 
-        // For non-ISO calendars, monthCode is required unless year is explicitly provided
-        // (month alone is ambiguous in calendars with leap months)
-        if (!string.Equals(calendar, "iso8601", StringComparison.Ordinal) && monthCodeStr is null && !yearExplicitlyProvided)
+    /// <summary>
+    /// Creates the month-day the fields name, with the reference date it has whatever year they give.
+    /// https://tc39.es/proposal-temporal/#sec-temporal-calendarmonthdayfromfields
+    /// </summary>
+    internal JsPlainMonthDay FromFields(string calendar, in MonthDayFields fields, string overflow)
+    {
+        var isIso8601 = string.Equals(calendar, "iso8601", StringComparison.Ordinal);
+        var monthCode = fields.MonthCode;
+
+        // Required-field checks (TypeError) MUST come before the checks of the values (RangeError).
+        if (fields.Day is not { } day)
         {
-            Throw.TypeError(_realm, "monthCode is required for non-ISO calendars when year is not provided");
+            Throw.TypeError(_realm, "Missing day");
+            return null!;
         }
 
-        // For non-ISO calendars, when an explicit ordinal `month` is supplied, year is needed
-        // because the ordinal-to-monthCode mapping is year-dependent (leap months shift it).
-        if (NonIsoCalendars.IsNonIsoCalendar(calendar, _engine) && month != 0 && !yearExplicitlyProvided)
-        {
-            Throw.TypeError(_realm, "year is required when month is provided for a non-ISO calendar");
-        }
-
-        if (month == 0 && monthCodeStr is null)
+        if (fields.Month is null && monthCode is null)
         {
             Throw.TypeError(_realm, "Missing month/monthCode");
         }
 
-        // Fundamental monthCode validity for non-ISO calendars: out-of-range display number,
-        // or leap variant on a calendar without leap months → RangeError regardless of overflow.
-        if (monthCodeStr is not null && NonIsoCalendars.IsNonIsoCalendar(calendar, _engine)
-            && !NonIsoCalendars.TryValidateMonthCode(calendar, monthCodeStr, out var displayMonth))
+        var yearOfEra = TemporalHelpers.YearOfEra(_realm, calendar, fields.Era, fields.EraYear);
+        var givenYear = fields.Year ?? yearOfEra;
+        var hasYear = givenYear.HasValue;
+
+        // Which month an ordinal names depends on the year, so every calendar but iso8601 needs one with it.
+        if (!isIso8601 && !hasYear && (monthCode is null || fields.Month.HasValue))
         {
-            var max = NonIsoCalendars.MaxDisplayMonth(calendar) ?? 12;
-            Throw.RangeError(_realm, $"Invalid month: {displayMonth}; must be between 1-{max}");
+            Throw.TypeError(_realm, "year is required when month is provided for a non-ISO calendar");
         }
 
-        // Range validation: month/monthCode mismatch — must come AFTER required-field checks.
-        month = TemporalHelpers.ValidateMonthAndMonthCode(_realm, calendar, year, month, monthCodeStr, monthFromCode);
-
-        // Bail out early when an explicit year is outside the Temporal-supported envelope
-        // (year ∈ [-271821, +275760]). Without this, `PlainMonthDay.from({ year: ±999999, ... })`
-        // would silently produce ISO dates that no other Temporal type would accept.
-        // iso8601 PMD doesn't have an "explicit year" notion in the same way and is intentionally
-        // allowed any year value (matches existing skipRangeCheck behaviour for that path).
-        if (yearExplicitlyProvided
-            && !string.Equals(calendar, "iso8601", StringComparison.Ordinal)
-            && (year < -271821 || year > 275760))
+        if (yearOfEra.HasValue && yearOfEra != givenYear)
         {
-            Throw.RangeError(_realm, "year is outside the supported range for PlainMonthDay");
+            Throw.RangeError(_realm, "Mismatching era/eraYear");
         }
+
+        var month = fields.Month ?? 0;
+        var year = givenYear ?? 1972;
+        var monthFromCode = monthCode is null ? 0 : TemporalHelpers.ParseMonthCode(_realm, monthCode);
+
+        // A month code the calendar does not have, or a leap month it does not have, is a RangeError whatever the overflow.
+        if (monthCode is not null)
+        {
+            if (TemporalHelpers.IsGregorianBasedCalendar(calendar))
+            {
+                if (monthCode.Length == 4 || monthFromCode is < 1 or > 12)
+                {
+                    Throw.RangeError(_realm, $"Month {monthCode} is not valid for calendar {calendar}");
+                }
+            }
+            else if (!NonIsoCalendars.TryValidateMonthCode(calendar, monthCode, out var displayMonth))
+            {
+                var max = NonIsoCalendars.MaxDisplayMonth(calendar) ?? 12;
+                Throw.RangeError(_realm, $"Invalid month: {displayMonth}; must be between 1-{max}");
+            }
+        }
+
+        // month and monthCode must name the same month
+        month = TemporalHelpers.ValidateMonthAndMonthCode(_engine, _realm, calendar, year, month, monthCode, monthFromCode);
 
         // For non-ISO calendars, convert calendar year/month/day to ISO.
         if (!TemporalHelpers.IsGregorianBasedCalendar(calendar))
         {
-            // When year IS explicitly provided, the spec uses it for VALIDATION (date must exist
-            // for that year, possibly with overflow), but the STORED reference year is still the
-            // canonical 1972-anchored one (per CalendarMonthDayToISOReferenceDate). We therefore
-            // first round-trip through the user's year to obtain the constrained day, then ask
-            // FindCalendarReferenceYear for the canonical reference year using that constrained
-            // day. Without this re-anchoring, PMD.from({year: 5781, monthCode: "M02", day: 30,
-            // calendar: "hebrew"}) with constrain would store ISO 2020-11-16 instead of 1972-…
-            int actualDay = day;
-            string finalOverflow = overflow;
-            string? effectiveMonthCode = monthCodeStr;
-            if (yearExplicitlyProvided)
+            // A given year decides which month and day the fields name: it constrains or rejects them, and a leap
+            // month the year does not have becomes a regular one. The year itself is not kept; the reference year
+            // is searched for the month code and the day of that date.
+            var finalOverflow = overflow;
+            if (hasYear)
             {
-                var validated = TemporalHelpers.CalendarDateToISO(_engine, _realm, calendar, year, month, day, overflow, monthCodeStr);
+                var validated = TemporalHelpers.CalendarDateToISO(_engine, _realm, calendar, year, month, day, overflow, monthCode);
                 if (validated is null)
                 {
                     Throw.RangeError(_realm, "Invalid month-day");
                 }
 
-                // Extract the constrained day AND monthCode by reading back via the calendar so
-                // the canonical refYear lookup uses the validated/constrained day. Also fills in
-                // monthCode when the user passed numeric month without monthCode (FindCalendar-
-                // ReferenceYear's non-iso path requires monthCode for the lookup).
+                CheckIsoYear(validated.Value.Year);
                 var calendarFields = NonIsoCalendars.IsoToCalendarDate(calendar, validated.Value, _engine);
-                actualDay = calendarFields.Day;
-                effectiveMonthCode ??= calendarFields.MonthCode;
-                // Day already validated and constrained — the second conversion below should
-                // never need to throw on its own.
+                day = calendarFields.Day;
+                month = 0;
+                monthCode = calendarFields.MonthCode;
                 finalOverflow = "constrain";
             }
 
-            // For Chinese/Dangi leap monthCodes that cannot represent the requested day in any
-            // year (e.g. M02L D30 — M02L max ≈29 days everywhere), the spec falls back to the
-            // corresponding REGULAR month. Cases where the regular month also can't represent
-            // the day (e.g. M03L D31 — both M03L and M03 max at 30) BUT the leap month CAN
-            // represent some smaller version still keep the leap monthCode and let the day
-            // constrain within it; the test expects M03L D30, not M03 D30. We detect "leap can
-            // represent some day ≥ regular's max" by comparing max-days of leap vs regular and
-            // the requested day:
-            //   leap max < day  AND  regular max ≥ leap max  → regular month wins (preserves
-            //   more of the requested day, even when also constraining).
-            if (effectiveMonthCode is { Length: 4 } leapMc
-                && leapMc[3] == 'L'
-                && (calendar is "chinese" or "dangi"))
+            // A chinese or dangi leap month that has the day in no year (M02L has 29 days at most) gives way to the
+            // regular month when that one is longer: M02L-30 is M02-30. When neither has the day, as for M03L-31,
+            // the leap month stays and the day is constrained in it.
+            if (monthCode is { Length: 4 } && (calendar is "chinese" or "dangi"))
             {
-                // Use the ORIGINAL day (not actualDay, which may have been constrained by the
-                // explicit-year validation) so the fallback decision considers the user's intent.
-                var fallbackProbeDay = yearExplicitlyProvided ? day : actualDay;
-                var leapMax = NonIsoCalendars.MaxDaysForChineseLeapMonth(calendar, leapMc);
-                if (leapMax < fallbackProbeDay)
+                var leapMax = NonIsoCalendars.MaxDaysForChineseLeapMonth(calendar, monthCode);
+                var regularMonthCode = monthCode.Substring(0, 3);
+                if (leapMax < day && NonIsoCalendars.MaxDaysForChineseRegularMonth(calendar, regularMonthCode) > leapMax)
                 {
-                    var regularMc = leapMc.Substring(0, 3);
-                    var regularMax = NonIsoCalendars.MaxDaysForChineseRegularMonth(calendar, regularMc);
-                    if (regularMax > leapMax)
+                    if (string.Equals(overflow, "reject", StringComparison.Ordinal))
                     {
-                        effectiveMonthCode = regularMc;
-                        // Re-anchor day too: when falling back to the regular month from the
-                        // user's leap monthCode, preserve the user's original day (the
-                        // explicit-year validation may have constrained it).
-                        if (yearExplicitlyProvided && day > actualDay)
-                        {
-                            actualDay = day;
-                        }
-                        if (string.Equals(overflow, "reject", StringComparison.Ordinal))
-                        {
-                            // Per spec, when the user requested a leap monthCode and the day
-                            // cannot fit in that leap month in any year, reject overflow throws.
-                            Throw.RangeError(_realm, "Invalid month-day");
-                        }
+                        Throw.RangeError(_realm, "Invalid month-day");
                     }
+
+                    monthCode = regularMonthCode;
                 }
             }
 
-            var calendarYear = TemporalHelpers.FindCalendarReferenceYear(calendar, 1972, month, actualDay, effectiveMonthCode, _engine);
+            var calendarYear = TemporalHelpers.FindCalendarReferenceYear(calendar, 1972, month, day, monthCode, _engine);
 
-            var calDate = TemporalHelpers.CalendarDateToISO(_engine, _realm, calendar, calendarYear, month, actualDay, finalOverflow, effectiveMonthCode);
+            var calDate = TemporalHelpers.CalendarDateToISO(_engine, _realm, calendar, calendarYear, month, day, finalOverflow, monthCode);
             if (calDate is null)
             {
                 Throw.RangeError(_realm, "Invalid month-day");
@@ -385,17 +334,38 @@ internal sealed partial class PlainMonthDayConstructor : Constructor
             return Construct(calDate.Value, calendar);
         }
 
-        // Use input year for validation, but always use 1972 as reference year in result
-        // Per spec (calendar.html CalendarMonthDayToISOReferenceDate):
-        // "The reference year is always 1972"
-        // For iso8601 calendar, the year is only used for overflow, not range-checked
-        var date = TemporalHelpers.RegulateIsoDate(year, month, day, overflow, skipRangeCheck: true);
+        var isoYear = calendar switch
+        {
+            "buddhist" when hasYear => year - 543,
+            "roc" when hasYear => year + 1911,
+            _ => year,
+        };
+
+        // Any year will do for an iso8601 month-day
+        if (hasYear && !isIso8601)
+        {
+            CheckIsoYear(isoYear);
+        }
+
+        var date = TemporalHelpers.RegulateIsoDate(isoYear, month, day, overflow, skipRangeCheck: true);
         if (date is null)
         {
             Throw.RangeError(_realm, "Invalid month-day");
         }
 
-        // Store with reference year 1972 (the type represents just month+day)
+        // The reference year of these calendars is always 1972, which has every day they have
         return Construct(new IsoDate(1972, date.Value.Month, date.Value.Day), calendar);
+    }
+
+    /// <summary>
+    /// Refuses the year of a month-day when the ISO 8601 year it corresponds to is outside Temporal's limits.
+    /// https://tc39.es/proposal-temporal/#sec-temporal-nonisomonthdaytoisoreferencedate
+    /// </summary>
+    private void CheckIsoYear(int isoYear)
+    {
+        if (!TemporalHelpers.IsIsoYearWithinLimits(isoYear))
+        {
+            Throw.RangeError(_realm, "year is outside the supported range for PlainMonthDay");
+        }
     }
 }

@@ -327,7 +327,7 @@ internal sealed partial class PlainDateTimeConstructor : Constructor
         }
 
         // Range validation: month/monthCode mismatch — must come AFTER required-field checks.
-        month = TemporalHelpers.ValidateMonthAndMonthCode(_realm, calendar, year, month, monthCodeStr, monthFromCode);
+        month = TemporalHelpers.ValidateMonthAndMonthCode(_engine, _realm, calendar, year, month, monthCodeStr, monthFromCode);
 
         // Validate year range for ISO calendars only (non-ISO will validate during conversion)
         if (TemporalHelpers.IsGregorianBasedCalendar(calendar) && (year < -271821 || year > 275760))
