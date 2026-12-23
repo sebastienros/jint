@@ -1,4 +1,3 @@
-using System.Globalization;
 using Jint.Native.Function;
 using Jint.Native.Object;
 using Jint.Runtime;
@@ -125,7 +124,7 @@ internal sealed partial class DurationFormatConstructor : Constructor
         // minutes and seconds, and for the minutes and seconds after a numeric unit; otherwise "auto".
         // A numeric sub-second unit is "fractional" (step 4): it is folded into the unit above it, defaults
         // to "auto", and cannot be "always".
-        (string Style, string Display) GetUnitOptions(string unit, string displayField, string[] stylesList, string defaultStyle, string? prevStyle)
+        DurationUnitOptions GetUnitOptions(string unit, string displayField, string[] stylesList, string defaultStyle, string? prevStyle)
         {
             var styleGiven = TryGetStringOption(optionsObj, unit, stylesList, out var unitStyle);
             if (!styleGiven)
@@ -165,63 +164,69 @@ internal sealed partial class DurationFormatConstructor : Constructor
                 Throw.RangeError(_realm, $"{displayField} cannot be 'always' when {unit} uses the numeric style");
             }
 
-            return (unitStyle, display);
+            // The last step: minutes and seconds that follow a numeric unit have two digits, whichever numeric style was asked for
+            if (isMinutesOrSeconds && prevStyle is not null && IsNumericLike(prevStyle) && IsNumericLike(unitStyle))
+            {
+                unitStyle = "2-digit";
+            }
+
+            return new DurationUnitOptions(unitStyle, display);
         }
 
         // Get unit style options with cascading defaults per spec (GetDurationUnitOptions)
         // Per Table 1: Years/months/weeks/days use baseStyle
-        var (yearsStyle, yearsDisplay) = GetUnitOptions("years", "yearsDisplay", UnitStyleValues, baseStyle, prevStyle: null);
+        var years = GetUnitOptions("years", "yearsDisplay", UnitStyleValues, baseStyle, prevStyle: null);
 
-        var (monthsStyle, monthsDisplay) = GetUnitOptions("months", "monthsDisplay", UnitStyleValues, baseStyle, prevStyle: null);
+        var months = GetUnitOptions("months", "monthsDisplay", UnitStyleValues, baseStyle, prevStyle: null);
 
-        var (weeksStyle, weeksDisplay) = GetUnitOptions("weeks", "weeksDisplay", UnitStyleValues, baseStyle, prevStyle: null);
+        var weeks = GetUnitOptions("weeks", "weeksDisplay", UnitStyleValues, baseStyle, prevStyle: null);
 
-        var (daysStyle, daysDisplay) = GetUnitOptions("days", "daysDisplay", UnitStyleValues, baseStyle, prevStyle: null);
+        var days = GetUnitOptions("days", "daysDisplay", UnitStyleValues, baseStyle, prevStyle: null);
 
         // Per Table 1: Hours/minutes/seconds/sub-seconds use baseTimeStyle
         // Hours can use numeric/2-digit
         var hoursDefault = isDigital ? "numeric" : baseTimeStyle;
-        var (hoursStyle, hoursDisplay) = GetUnitOptions("hours", "hoursDisplay", UnitStyleWithNumericValues, hoursDefault, prevStyle: null);
-        var prevStyle = hoursStyle;
+        var hours = GetUnitOptions("hours", "hoursDisplay", UnitStyleWithNumericValues, hoursDefault, prevStyle: null);
+        var prevStyle = hours.Style;
 
         // Minutes/seconds: default to 2-digit if previous is numeric-like
         // Per spec: if previous is numeric/2-digit, current cannot be long/short/narrow
         var minutesDefault = IsNumericLike(prevStyle) ? "2-digit" : (isDigital ? "numeric" : baseTimeStyle);
-        var (minutesStyle, minutesDisplay) = GetUnitOptions("minutes", "minutesDisplay", UnitStyleWithNumericValues, minutesDefault, prevStyle);
-        if (IsNumericLike(prevStyle) && !IsNumericLike(minutesStyle))
+        var minutes = GetUnitOptions("minutes", "minutesDisplay", UnitStyleWithNumericValues, minutesDefault, prevStyle);
+        if (IsNumericLike(prevStyle) && !IsNumericLike(minutes.Style))
         {
             Throw.RangeError(_realm, "minutes style must be numeric or 2-digit when hours uses numeric or 2-digit");
         }
-        prevStyle = minutesStyle;
+        prevStyle = minutes.Style;
 
         var secondsDefault = IsNumericLike(prevStyle) ? "2-digit" : (isDigital ? "numeric" : baseTimeStyle);
-        var (secondsStyle, secondsDisplay) = GetUnitOptions("seconds", "secondsDisplay", UnitStyleWithNumericValues, secondsDefault, prevStyle);
-        if (IsNumericLike(prevStyle) && !IsNumericLike(secondsStyle))
+        var seconds = GetUnitOptions("seconds", "secondsDisplay", UnitStyleWithNumericValues, secondsDefault, prevStyle);
+        if (IsNumericLike(prevStyle) && !IsNumericLike(seconds.Style))
         {
             Throw.RangeError(_realm, "seconds style must be numeric or 2-digit when minutes uses numeric or 2-digit");
         }
-        prevStyle = secondsStyle;
+        prevStyle = seconds.Style;
 
         // Sub-second units: default to numeric if previous is numeric-like
         var millisecondsDefault = IsNumericLike(prevStyle) ? "numeric" : (isDigital ? "numeric" : baseTimeStyle);
-        var (millisecondsStyle, millisecondsDisplay) = GetUnitOptions("milliseconds", "millisecondsDisplay", SubSecondStyleValues, millisecondsDefault, prevStyle);
-        if (IsNumericLike(prevStyle) && !IsNumericLikeOrFractional(millisecondsStyle))
+        var milliseconds = GetUnitOptions("milliseconds", "millisecondsDisplay", SubSecondStyleValues, millisecondsDefault, prevStyle);
+        if (IsNumericLike(prevStyle) && !IsNumericLikeOrFractional(milliseconds.Style))
         {
             Throw.RangeError(_realm, "milliseconds style must be numeric when seconds uses numeric or 2-digit");
         }
-        prevStyle = millisecondsStyle;
+        prevStyle = milliseconds.Style;
 
         var microsecondsDefault = IsNumericLike(prevStyle) ? "numeric" : (isDigital ? "numeric" : baseTimeStyle);
-        var (microsecondsStyle, microsecondsDisplay) = GetUnitOptions("microseconds", "microsecondsDisplay", SubSecondStyleValues, microsecondsDefault, prevStyle);
-        if (IsNumericLikeOrFractional(prevStyle) && !IsNumericLikeOrFractional(microsecondsStyle))
+        var microseconds = GetUnitOptions("microseconds", "microsecondsDisplay", SubSecondStyleValues, microsecondsDefault, prevStyle);
+        if (IsNumericLikeOrFractional(prevStyle) && !IsNumericLikeOrFractional(microseconds.Style))
         {
             Throw.RangeError(_realm, "microseconds style must be numeric when milliseconds uses numeric");
         }
-        prevStyle = microsecondsStyle;
+        prevStyle = microseconds.Style;
 
         var nanosecondsDefault = IsNumericLike(prevStyle) ? "numeric" : (isDigital ? "numeric" : baseTimeStyle);
-        var (nanosecondsStyle, nanosecondsDisplay) = GetUnitOptions("nanoseconds", "nanosecondsDisplay", SubSecondStyleValues, nanosecondsDefault, prevStyle);
-        if (IsNumericLikeOrFractional(prevStyle) && !IsNumericLikeOrFractional(nanosecondsStyle))
+        var nanoseconds = GetUnitOptions("nanoseconds", "nanosecondsDisplay", SubSecondStyleValues, nanosecondsDefault, prevStyle);
+        if (IsNumericLikeOrFractional(prevStyle) && !IsNumericLikeOrFractional(nanoseconds.Style))
         {
             Throw.RangeError(_realm, "nanoseconds style must be numeric when microseconds uses numeric");
         }
@@ -239,41 +244,13 @@ internal sealed partial class DurationFormatConstructor : Constructor
             fractionalDigits = (int) System.Math.Floor(fd);
         }
 
-        // Get CultureInfo for the locale
-        var culture = IntlUtilities.GetCultureInfo(resolved.Locale) ?? CultureInfo.InvariantCulture;
-
-        // Resolved here, once: a locale CLDR's data carries resolves to itself without maximizing it again
-        var dataLocale = Data.DateTimePatternData.Shared.ResolveLocale(resolved.Locale);
-
         return new JsDurationFormat(
             _engine,
             proto,
             resolvedLocale,
             style,
-            Data.ResolvedNumberingSystem.Resolve(_engine, numberingSystem),
-            Data.NumberSymbolData.Of(dataLocale, numberingSystem),
-            Data.NumberSymbolData.MinimumGroupingDigitsOf(dataLocale),
-            culture,
-            yearsStyle,
-            monthsStyle,
-            weeksStyle,
-            daysStyle,
-            hoursStyle,
-            minutesStyle,
-            secondsStyle,
-            millisecondsStyle,
-            microsecondsStyle,
-            nanosecondsStyle,
-            yearsDisplay,
-            monthsDisplay,
-            weeksDisplay,
-            daysDisplay,
-            hoursDisplay,
-            minutesDisplay,
-            secondsDisplay,
-            millisecondsDisplay,
-            microsecondsDisplay,
-            nanosecondsDisplay,
+            numberingSystem,
+            [years, months, weeks, days, hours, minutes, seconds, milliseconds, microseconds, nanoseconds],
             fractionalDigits);
     }
 

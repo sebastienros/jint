@@ -10269,6 +10269,33 @@ Slovenian, and Russian in Ukraine. Ewe groups from six digits on, the others fro
 **What could break:** recorded, compared or parsed output with a four-digit number in one of these locales.
 `useGrouping: "always"` writes the separator.
 
+### 4.299 `Intl.DurationFormat` writes one text from `format` and `formatToParts`
+
+The two methods were written separately and disagreed wherever a unit has a numeric style. Both now return the
+partition the specification defines, whose numbers come from `Intl.NumberFormat` and whose separators from
+`Intl.ListFormat`:
+
+| Options | Duration | 4.x / earlier 5.0 | 5.x |
+| --- | --- | --- | --- |
+| `{ hours: "numeric" }` | 1 h 2 min 3 s | `1, 02, 03` from the parts | `1:02:03` |
+| `{ milliseconds: "numeric" }` | 5 s 6 ms | `5 sec, 6 milliseconds` | `5.006 sec` |
+| `{ seconds: "numeric" }` | 2 min 3 s | `2 min, 3 seconds` | `2 min, 3` |
+| `{ style: "digital", secondsDisplay: "auto" }` | 1 h | `1:00:00` | `1:00` |
+| `{ style: "long" }` | 1e20 ns | `9,223,372,036,854,775,807 nanoseconds` | `100,000,000,000,000,000,000 nanoseconds` |
+| `{ style: "long" }` in `de` | 1 year 2 months 3 days | `1 year, 2 month, 3 day` | `1 year, 2 months und 3 days` |
+
+- `fractionalDigits` applies to a named unit too, and truncates in every style.
+- `formatToParts` of a duration that displays nothing is empty, as `format` was, instead of `0 sec`.
+- `resolvedOptions()` reports `"2-digit"` for minutes and seconds after a numeric unit.
+- The unit names are still English unless the CLDR provider has the locale's own, so a separator such as `und` can stand
+  between English names. Override `DefaultCldrProvider.GetUnitPatterns` to supply them.
+
+`Intl.NumberFormat` changed with it. A decimal string with more digits than a double holds now follows `roundingMode`
+and `roundingIncrement` and keeps its fraction beside a unit, and a unit's name agrees with the rounded number:
+`1.4` without fraction digits is `1 second`, not `1 seconds`.
+
+**What could break:** recorded or parsed durations with a numeric unit, or in a language other than English.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so

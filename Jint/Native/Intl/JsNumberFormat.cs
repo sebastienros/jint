@@ -400,7 +400,7 @@ internal sealed class JsNumberFormat : ObjectInstance
         }
 
         // Scaling a fraction is the one piece of arithmetic the exact carrier does not do yet.
-        return value.FractionDigits == 0 || Style is not ("currency" or "percent" or "unit");
+        return value.FractionDigits == 0 || Style is not ("currency" or "percent");
     }
 
     /// <summary>
@@ -428,8 +428,8 @@ internal sealed class JsNumberFormat : ObjectInstance
         // https://tc39.es/ecma402/#sec-formatnumberstring, over digits rather than over a double: which
         // of the two roundings applies is the formatter's, not the carrier's.
         var body = MinimumSignificantDigits.HasValue || MaximumSignificantDigits.HasValue
-            ? ExactPrecisionBody(abs, fractionDigits)
-            : ExactBody(abs, fractionDigits);
+            ? ExactPrecisionBody(abs, fractionDigits, isNegative)
+            : ExactBody(RoundFixed(abs, ref fractionDigits, isNegative), fractionDigits);
         var sign = SignFor(isNegative, body.IsZero);
 
         var parts = new List<NumberFormatPart>();
@@ -442,7 +442,7 @@ internal sealed class JsNumberFormat : ObjectInstance
                 AppendPercentParts(parts, in body, sign.ShowNegative, sign.ShowPositive);
                 break;
             case "unit":
-                AppendUnitParts(parts, in body, sign.ShowNegative, sign.ShowPositive, (double) mantissa);
+                AppendUnitParts(parts, in body, sign.ShowNegative, sign.ShowPositive);
                 break;
             default:
                 AppendSignPart(parts, sign.ShowNegative, sign.ShowPositive);
@@ -451,6 +451,58 @@ internal sealed class JsNumberFormat : ObjectInstance
         }
 
         return parts;
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma402/#sec-torawfixed's rounding of an exact value: to a multiple of
+    /// <see cref="RoundingIncrement"/> in the last of <see cref="MaximumFractionDigits"/> digits.
+    /// </summary>
+    private BigInteger RoundFixed(BigInteger absMantissa, ref int fractionDigits, bool isNegative)
+    {
+        var dropped = fractionDigits - MaximumFractionDigits;
+        if (dropped <= 0 && RoundingIncrement == 1)
+        {
+            return absMantissa;
+        }
+
+        if (dropped < 0)
+        {
+            absMantissa *= BigInteger.Pow(10, -dropped);
+            dropped = 0;
+        }
+
+        fractionDigits = MaximumFractionDigits;
+        return DivideRounded(absMantissa, BigInteger.Pow(10, dropped) * RoundingIncrement, isNegative) * RoundingIncrement;
+    }
+
+    /// <summary>
+    /// <paramref name="absMantissa"/> divided by <paramref name="divisor"/>, to the whole number
+    /// https://tc39.es/ecma402/#sec-applyunsignedroundingmode picks for a value of that sign under
+    /// <see cref="RoundingMode"/>.
+    /// </summary>
+    private BigInteger DivideRounded(BigInteger absMantissa, BigInteger divisor, bool isNegative)
+    {
+        var quotient = BigInteger.DivRem(absMantissa, divisor, out var remainder);
+        if (remainder.IsZero)
+        {
+            return quotient;
+        }
+
+        var half = (remainder * 2).CompareTo(divisor);
+        var awayFromZero = RoundingMode switch
+        {
+            "ceil" => !isNegative,
+            "floor" => isNegative,
+            "expand" => true,
+            "trunc" => false,
+            "halfCeil" => half > 0 || (half == 0 && !isNegative),
+            "halfFloor" => half > 0 || (half == 0 && isNegative),
+            "halfTrunc" => half > 0,
+            "halfEven" => half > 0 || (half == 0 && !quotient.IsEven),
+            _ => half >= 0 // halfExpand
+        };
+
+        return awayFromZero ? quotient + 1 : quotient;
     }
 
     /// <summary>
@@ -536,10 +588,9 @@ internal sealed class JsNumberFormat : ObjectInstance
         };
     }
 
-    private static string GetUnitSuffix(string unit, string display, double value)
+    private static string GetUnitSuffix(string unit, string display, bool isPlural)
     {
         // This is a simplified version - full implementation would use CLDR data
-        var isPlural = System.Math.Abs(value) != 1;
         var isLong = string.Equals(display, "long", StringComparison.Ordinal);
         var isNarrow = string.Equals(display, "narrow", StringComparison.Ordinal);
 
@@ -550,8 +601,8 @@ internal sealed class JsNumberFormat : ObjectInstance
             var numerator = unit.Substring(0, perIndex);
             var denominator = unit.Substring(perIndex + 5);
 
-            var numSuffix = GetUnitSuffix(numerator, display, value);
-            var denomSuffix = GetUnitSuffix(denominator, display, 1); // Always singular for denominator
+            var numSuffix = GetUnitSuffix(numerator, display, isPlural);
+            var denomSuffix = GetUnitSuffix(denominator, display, isPlural: false);
 
             if (isLong)
             {
@@ -786,28 +837,22 @@ internal sealed class JsNumberFormat : ObjectInstance
         internal static NumberBody Of(NumberFormatPart nonFinite) => new("", "", nonFinite);
 
         /// <summary>Whether every digit written is a zero, which is what <c>signDisplay</c> reads.</summary>
-        internal bool IsZero
+        internal bool IsZero => IsAllZeros(IntegerDigits) && IsAllZeros(FractionDigits);
+
+        /// <summary>Whether the number written is one, which is what a unit's name agrees with.</summary>
+        internal bool IsOne => IntegerDigits is "1" && IsAllZeros(FractionDigits);
+
+        private static bool IsAllZeros(string digits)
         {
-            get
+            foreach (var c in digits)
             {
-                foreach (var c in IntegerDigits)
+                if (c != '0')
                 {
-                    if (c != '0')
-                    {
-                        return false;
-                    }
+                    return false;
                 }
-
-                foreach (var c in FractionDigits)
-                {
-                    if (c != '0')
-                    {
-                        return false;
-                    }
-                }
-
-                return true;
             }
+
+            return true;
         }
     }
 
@@ -934,7 +979,7 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// https://tc39.es/ecma402/#sec-torawprecision over an exact
     /// <paramref name="absMantissa"/> × 10^-<paramref name="fractionDigits"/>.
     /// </summary>
-    private NumberBody ExactPrecisionBody(BigInteger absMantissa, int fractionDigits)
+    private NumberBody ExactPrecisionBody(BigInteger absMantissa, int fractionDigits, bool isNegative)
     {
         var minSig = MinimumSignificantDigits ?? 1;
         var maxSig = MaximumSignificantDigits ?? 21;
@@ -945,6 +990,13 @@ internal sealed class JsNumberFormat : ObjectInstance
         }
 
         var digits = absMantissa.ToString("R", CultureInfo.InvariantCulture);
+        var dropped = digits.Length - maxSig;
+        if (dropped > 0)
+        {
+            digits = DivideRounded(absMantissa, BigInteger.Pow(10, dropped), isNegative).ToString("R", CultureInfo.InvariantCulture);
+            fractionDigits -= dropped;
+        }
+
         var end = digits.Length;
         while (end > 1 && digits[end - 1] == '0')
         {
@@ -1129,7 +1181,7 @@ internal sealed class JsNumberFormat : ObjectInstance
                 AppendPercentParts(parts, in body, showNegativeSign, showPositiveSign);
                 break;
             case "unit":
-                AppendUnitParts(parts, in body, showNegativeSign, showPositiveSign, value);
+                AppendUnitParts(parts, in body, showNegativeSign, showPositiveSign);
                 break;
             default:
                 AppendSignPart(parts, showNegativeSign, showPositiveSign);
@@ -1478,18 +1530,14 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// <see cref="NumberFormatInfo.NumberGroupSizes"/> carries that as <c>[3, 2]</c> — the sizes apply from
     /// the right, and the last one repeats until a zero ends the grouping. Assuming three is the reason the
     /// parts lane wrote <c>1,234,567</c> where the string lane wrote <c>12,34,567</c>.
+    /// Nothing is grouped when fewer than <see cref="_minimumGroupingDigits"/> digits would stand before the
+    /// rightmost separator, as in ICU's <c>Grouper</c>.
     /// </remarks>
-    private List<int> GroupBoundariesOf(int digitCount) => GroupBoundariesOf(digitCount, NumberFormatInfo.NumberGroupSizes, _minimumGroupingDigits);
-
-    /// <summary>
-    /// Where <paramref name="sizes"/>, a <see cref="NumberFormatInfo.NumberGroupSizes"/>, puts a group separator in an
-    /// integer of <paramref name="digitCount"/> digits, left to right; nowhere when fewer than
-    /// <paramref name="minimumGroupingDigits"/> digits would stand before the rightmost one, as in ICU's <c>Grouper</c>.
-    /// </summary>
-    internal static List<int> GroupBoundariesOf(int digitCount, int[] sizes, int minimumGroupingDigits)
+    private List<int> GroupBoundariesOf(int digitCount)
     {
+        var sizes = NumberFormatInfo.NumberGroupSizes;
         var boundaries = new List<int>();
-        if (sizes.Length == 0 || digitCount - sizes[0] < minimumGroupingDigits)
+        if (sizes.Length == 0 || digitCount - sizes[0] < _minimumGroupingDigits)
         {
             return boundaries;
         }
@@ -1806,7 +1854,7 @@ internal sealed class JsNumberFormat : ObjectInstance
         var body = FormatNumericToString(value);
         var sign = SignFor(isNegative, body.IsZero);
 
-        AppendUnitParts(parts, in body, sign.ShowNegative, sign.ShowPositive, value);
+        AppendUnitParts(parts, in body, sign.ShowNegative, sign.ShowPositive);
 
         return parts;
     }
@@ -1824,10 +1872,9 @@ internal sealed class JsNumberFormat : ObjectInstance
         List<NumberFormatPart> parts,
         in NumberBody body,
         bool showNegativeSign,
-        bool showPositiveSign,
-        double value)
+        bool showPositiveSign)
     {
-        GetUnitAffixes(value, out var beforeNumber, out var afterNumber);
+        GetUnitAffixes(body.IsOne, out var beforeNumber, out var afterNumber);
 
         AddUnitAffixParts(parts, beforeNumber, leading: true);
         AppendSignPart(parts, showNegativeSign, showPositiveSign);
@@ -1836,9 +1883,9 @@ internal sealed class JsNumberFormat : ObjectInstance
     }
 
     /// <summary>
-    /// The two sides of the CLDR unit pattern this formatter writes around a number of the given size.
+    /// The two sides of the CLDR unit pattern this formatter writes around one of the unit, or around any other number.
     /// </summary>
-    private void GetUnitAffixes(double value, out string beforeNumber, out string afterNumber)
+    private void GetUnitAffixes(bool isSingular, out string beforeNumber, out string afterNumber)
     {
         var unitDisplay = UnitDisplay ?? "short";
         var unitStr = Unit ?? "";
@@ -1848,8 +1895,6 @@ internal sealed class JsNumberFormat : ObjectInstance
         if (unitPatterns != null)
         {
             // Extract the two sides of the pattern by removing the {0} placeholder
-            // Select singular or plural pattern based on the absolute value
-            var isSingular = System.Math.Abs(value) == 1;
             var pattern = isSingular ? (unitPatterns.One ?? unitPatterns.Other) : unitPatterns.Other;
             var placeholderIndex = pattern.IndexOf("{0}", StringComparison.Ordinal);
 
@@ -1867,12 +1912,12 @@ internal sealed class JsNumberFormat : ObjectInstance
                         !string.Equals(unitStr, "celsius", StringComparison.Ordinal) &&
                         !string.Equals(unitStr, "fahrenheit", StringComparison.Ordinal);
 
-        afterNumber = (needsSpace ? " " : "") + GetUnitSuffix(unitStr, unitDisplay, value);
+        afterNumber = (needsSpace ? " " : "") + GetUnitSuffix(unitStr, unitDisplay, isPlural: !isSingular);
     }
 
     /// <summary>
     /// Splits one side of a unit pattern into the parts it is made of: the unit name, and the literal
-    /// separating it from the number.
+    /// separating it from the number, which is a no-break space in some locales.
     /// </summary>
     private static void AddUnitAffixParts(List<NumberFormatPart> parts, string affix, bool leading)
     {
@@ -1883,7 +1928,7 @@ internal sealed class JsNumberFormat : ObjectInstance
 
         // the separator sits between the two, so it trails a prefix and leads a suffix
         var separatorIndex = leading ? affix.Length - 1 : 0;
-        var hasSeparator = affix[separatorIndex] == ' ';
+        var hasSeparator = char.IsWhiteSpace(affix[separatorIndex]);
         var unit = hasSeparator
             ? (leading ? affix.Substring(0, separatorIndex) : affix.Substring(1))
             : affix;
@@ -1895,7 +1940,7 @@ internal sealed class JsNumberFormat : ObjectInstance
 
         if (hasSeparator)
         {
-            parts.Add(new NumberFormatPart("literal", " "));
+            parts.Add(new NumberFormatPart("literal", affix.Substring(separatorIndex, 1)));
         }
 
         if (!leading && unit.Length > 0)

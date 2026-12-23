@@ -1,5 +1,7 @@
 ﻿#nullable enable
 
+using Jint.Native.Intl;
+
 namespace Jint.Tests.Runtime;
 
 /// <summary>
@@ -333,6 +335,76 @@ public class IntlNumberFormatPartsTests
         // the root's arab group separator, U+066C, which is the one ICU writes for en in that system
         Join("new Intl.NumberFormat('en', { numberingSystem: 'arab' })", "987654321987654321n")
             .Should().Be("٩٨٧٬٦٥٤٬٣٢١٬٩٨٧٬٦٥٤٬٣٢١");
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma402/#sec-applyunsignedroundingmode rounds a decimal string too long for a double as it rounds
+    /// a short one. The exact lane took every mode for "halfExpand" and had no increment.
+    /// </summary>
+    [TestCase("ceil", "567.3", "567.2", "567.3", "567.2")]
+    [TestCase("floor", "567.2", "567.3", "567.2", "567.3")]
+    [TestCase("expand", "567.3", "567.3", "567.3", "567.3")]
+    [TestCase("trunc", "567.2", "567.2", "567.2", "567.2")]
+    [TestCase("halfCeil", "567.3", "567.2", "567.3", "567.3")]
+    [TestCase("halfFloor", "567.2", "567.3", "567.3", "567.3")]
+    [TestCase("halfExpand", "567.3", "567.3", "567.3", "567.3")]
+    [TestCase("halfTrunc", "567.2", "567.2", "567.3", "567.3")]
+    [TestCase("halfEven", "567.2", "567.2", "567.3", "567.3")]
+    public void AnExactValueFollowsTheRoundingMode(string mode, string tie, string negativeTie, string above, string negativeAbove)
+    {
+        foreach (var digits in new[] { "maximumFractionDigits: 1", "maximumSignificantDigits: 18" })
+        {
+            _engine.Evaluate(
+                $$"""
+                (function () {
+                    var nf = new Intl.NumberFormat('en', { roundingMode: '{{mode}}', {{digits}} });
+                    return ['12345678901234567.25', '-12345678901234567.25', '12345678901234567.26', '-12345678901234567.26']
+                        .map(function (v) { return nf.format(v).slice(-5); }).join();
+                })()
+                """).AsString().Should().Be($"{tie},{negativeTie},{above},{negativeAbove}", digits);
+        }
+    }
+
+    [TestCase("12345678901234567.229", "12,345,678,901,234,567.25")]
+    [TestCase("12345678901234567.22", "12,345,678,901,234,567.20")]
+    [TestCase("12345678901234567.2", "12,345,678,901,234,567.20")]
+    public void AnExactValueRoundsToTheIncrement(string value, string expected)
+    {
+        _engine.Evaluate($"new Intl.NumberFormat('en', {{ roundingIncrement: 5, maximumFractionDigits: 2, minimumFractionDigits: 2 }}).format('{value}')")
+            .AsString().Should().Be(expected);
+    }
+
+    [Test]
+    public void AnExactValueWithAUnitKeepsItsFraction()
+    {
+        const string Formatter = "new Intl.NumberFormat('en', { style: 'unit', unit: 'second', unitDisplay: 'long' })";
+
+        _engine.Evaluate($"{Formatter}.format('12345678901234567.25')").AsString().Should().Be("12,345,678,901,234,567.25 seconds");
+    }
+
+    /// <summary>A unit's name agrees with the number written, not with the one that was rounded.</summary>
+    [TestCase("1.4", "1 second")]
+    [TestCase("0.6", "1 second")]
+    [TestCase("1.6", "2 seconds")]
+    [TestCase("-1.4", "-1 second")]
+    public void AUnitAgreesWithTheRoundedNumber(string value, string expected)
+    {
+        const string Formatter = "new Intl.NumberFormat('en', { style: 'unit', unit: 'second', unitDisplay: 'long', maximumFractionDigits: 0 })";
+
+        _engine.Evaluate($"{Formatter}.format({value})").AsString().Should().Be(expected);
+    }
+
+    /// <summary>French puts a no-break space between a number and its unit, which is a literal part as a space is.</summary>
+    [Test]
+    public void ANoBreakSpaceBeforeAUnitIsALiteralPart()
+    {
+        var engine = new Engine(options => options.Intl.CldrProvider = new NoBreakUnits());
+
+        engine.Evaluate(
+            """
+            new Intl.NumberFormat('fr', { style: 'unit', unit: 'year' }).formatToParts(2)
+                .map(function (p) { return p.type + ':' + p.value; }).join('|')
+            """).AsString().Should().Be("integer:2|literal:\u00a0|unit:ans");
     }
 
     /// <summary>
@@ -1127,4 +1199,10 @@ public class IntlNumberFormatPartsTests
     }
 
     private static string JsArrayOf(string[] values) => "['" + string.Join("', '", values) + "']";
+}
+
+file sealed class NoBreakUnits : DefaultCldrProvider
+{
+    public override UnitPatterns? GetUnitPatterns(string locale, string unit, string style)
+        => new() { DisplayName = unit, One = "{0}\u00a0an", Other = "{0}\u00a0ans" };
 }
