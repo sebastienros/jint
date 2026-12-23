@@ -55,7 +55,9 @@ public partial class EngineTests : IDisposable
 
     public EngineTests(ITestOutputHelper output)
     {
-        _engine = new Engine()
+        // Only a ceiling for a hang: these tests assert what a script computes, and a starved machine has reached the
+        // default ten seconds of wall clock in one of Prism's matches.
+        _engine = new Engine(static options => options.Constraints.RegexTimeout = TimeSpan.FromMinutes(1))
                 .SetValue("log", new Action<object>(o => output.WriteLine(o.ToString())))
                 .SetValue("assert", new Action<bool>(static value => value.Should().BeTrue()))
                 .SetValue("equal", new Action<object, object>(static (expected, actual) =>
