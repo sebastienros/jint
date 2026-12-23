@@ -1458,6 +1458,9 @@ internal sealed partial class StringPrototype : StringInstance
         return JsString.CreateSliced(s, from, span);
     }
 
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-string.prototype.search
+    /// </summary>
     [JsFunction(Length = 1, FastCall = true)]
     [RequireObjectCoercible]
     private JsValue Search(JsValue thisObject, JsValue arg0)
@@ -1473,8 +1476,8 @@ internal sealed partial class StringPrototype : StringInstance
             }
         }
 
-        var rx = _realm.Intrinsics.RegExp.RegExpCreate(regex, JsValue.Undefined);
         var s = TypeConverter.ToJsString(thisObject);
+        var rx = _realm.Intrinsics.RegExp.RegExpCreate(regex, JsValue.Undefined);
         return _engine.Invoke(rx, GlobalSymbolRegistry.Search, [s]);
     }
 
@@ -1642,6 +1645,9 @@ internal sealed partial class StringPrototype : StringInstance
         return result.ToString();
     }
 
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-string.prototype.match
+    /// </summary>
     [JsFunction(Length = 1, FastCall = true)]
     [RequireObjectCoercible]
     private JsValue Match(JsValue thisObject, JsValue arg0)
@@ -1656,12 +1662,14 @@ internal sealed partial class StringPrototype : StringInstance
             }
         }
 
-        var rx = _realm.Intrinsics.RegExp.RegExpCreate(regex, JsValue.Undefined);
-
         var s = TypeConverter.ToJsString(thisObject);
+        var rx = _realm.Intrinsics.RegExp.RegExpCreate(regex, JsValue.Undefined);
         return _engine.Invoke(rx, GlobalSymbolRegistry.Match, [s]);
     }
 
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-string.prototype.matchall
+    /// </summary>
     [JsFunction(Length = 1, FastCall = true)]
     [RequireObjectCoercible]
     private JsValue MatchAll(JsValue thisObject, JsValue arg0)
@@ -1688,7 +1696,7 @@ internal sealed partial class StringPrototype : StringInstance
         }
 
         var s = TypeConverter.ToJsString(thisObject);
-        var rx = (JsRegExp) _realm.Intrinsics.RegExp.Construct([regex, "g"]);
+        var rx = _realm.Intrinsics.RegExp.RegExpCreate(regex, "g");
 
         return _engine.Invoke(rx, GlobalSymbolRegistry.MatchAll, [s]);
     }

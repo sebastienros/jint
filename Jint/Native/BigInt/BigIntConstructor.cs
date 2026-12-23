@@ -112,26 +112,13 @@ internal sealed partial class BigIntConstructor : Constructor
     }
 
     /// <summary>
-    /// https://tc39.es/ecma262/#sec-bigint-constructor-number-value
+    /// https://tc39.es/ecma262/#sec-bigint-constructor-number-value step 1: with a NewTarget it throws, before the value is read.
+    /// It is a constructor all the same, so a class can extend it and it can be a NewTarget.
     /// </summary>
     public override ObjectInstance Construct(JsCallArguments arguments, JsValue newTarget)
     {
-        var value = arguments.Length > 0
-            ? JsBigInt.Create(arguments[0].ToBigInteger(_engine))
-            : JsBigInt.Zero;
-
-        if (newTarget.IsUndefined())
-        {
-            return Construct(value);
-        }
-
-        var o = OrdinaryCreateFromConstructor(
-            newTarget,
-            static intrinsics => intrinsics.BigInt.PrototypeObject,
-            static (engine, realm, state) => new BigIntInstance(engine, state!),
-            value);
-
-        return o;
+        Throw.TypeError(_realm, "BigInt is not a constructor");
+        return null;
     }
 
     public BigIntPrototype PrototypeObject { get; }

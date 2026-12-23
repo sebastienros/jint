@@ -21,7 +21,7 @@ public sealed partial class ObjectConstructor : Constructor
         : base(engine, realm, _name)
     {
         PrototypeObject = new ObjectPrototype(engine, realm, this);
-        _length = PropertyDescriptor.AllForbiddenDescriptor.NumberOne;
+        _length = new PropertyDescriptor(JsNumber.PositiveOne, PropertyFlag.Configurable);
         _prototypeDescriptor = new PropertyDescriptor(PrototypeObject, PropertyFlag.AllForbidden);
     }
 

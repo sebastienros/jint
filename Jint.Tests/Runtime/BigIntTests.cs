@@ -296,4 +296,51 @@ public class BigIntTests
 
         exception.Error.AsObject().Get("message").AsString().Should().Be("boom");
     }
+
+    // https://tc39.es/ecma262/#sec-bigint-constructor-number-value step 1: with a NewTarget it throws, before it looks at the value.
+    [TestCase("new BigInt()")]
+    [TestCase("new BigInt(1n)")]
+    [TestCase("new BigInt('5')")]
+    [TestCase("new BigInt(1.5)")]
+    [TestCase("new BigInt('not a number')")]
+    [TestCase("new BigInt({ valueOf() { throw new RangeError('converted'); } })")]
+    [TestCase("Reflect.construct(BigInt, [1n])")]
+    [TestCase("Reflect.construct(BigInt, [1n], Object)")]
+    [TestCase("new (class X extends BigInt {})(1n)")]
+    [TestCase("new (class X extends BigInt { constructor() { super(1n); } })()")]
+    [TestCase("Reflect.construct(BigInt, [], new Proxy(function () {}, { get() { throw new RangeError('read prototype'); } }))")]
+    public void BigIntIsNotAConstructor(string expression)
+    {
+        ThrownErrorName(expression).Should().Be("TypeError");
+    }
+
+    [Test]
+    public void NewBigIntConvertsNothing()
+    {
+        new Engine().Evaluate("""
+            var log = [];
+            for (var value of [1n, '5', { valueOf() { log.push('valueOf called'); return 1n; } }]) {
+              try {
+                log.push(typeof new BigInt(value));
+              } catch (e) {
+                log.push(e.name);
+              }
+            }
+            log.join();
+            """).AsString().Should().Be("TypeError,TypeError,TypeError");
+    }
+
+    [TestCase("typeof BigInt('5')", "bigint")]
+    [TestCase("typeof Object(1n)", "object")]
+    [TestCase("Object(1n) instanceof BigInt", "true")]
+    [TestCase("Object.getPrototypeOf(Object(1n)) === BigInt.prototype", "true")]
+    [TestCase("Object(1n) + 1n", "2")]
+    [TestCase("(function () { return typeof this; }).call(1n)", "object")]
+    [TestCase("Object.getPrototypeOf(Reflect.construct(Object, [], BigInt)) === BigInt.prototype", "true")]
+    [TestCase("class X extends BigInt {} X.asIntN(8, 255n)", "-1")]
+    [TestCase("class X extends BigInt {} Object.getPrototypeOf(X.prototype) === BigInt.prototype", "true")]
+    public void BigIntStaysAFunctionANewTargetAndASuperclass(string script, string expected)
+    {
+        new Engine().Evaluate(script).ToString().Should().Be(expected);
+    }
 }
