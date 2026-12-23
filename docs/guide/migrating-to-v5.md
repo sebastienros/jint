@@ -10262,10 +10262,10 @@ new Intl.NumberFormat("en", { roundingMode: "ceil", maximumFractionDigits: 0 })
     .format("1.0000000000000001");                        // 4.x / earlier 5.0: "1"                       5.x: "2"
 new Intl.NumberFormat("en", { style: "currency", currency: "USD" })
     .format("9007199254740993.25");                       // 4.x / earlier 5.0: "$9,…,994.00"             5.x: "$9,…,993.25"
+new Intl.NumberFormat("en", { notation: "compact" })
+    .format("1049.9999999999999999");                     // 4.x / earlier 5.0: "1.1K"                    5.x: "1K"
 new Intl.PluralRules("en").select(1n);                    // 4.x / earlier 5.0: TypeError                 5.x: "one"
 ```
-
-The `compact`, `scientific` and `engineering` notations still write such a value from the nearest Number.
 
 A unit is singular when the number written is a one, so `1.2` litres without fraction digits is `1 liter`, not `1 liters`.
 `Intl.PluralRules` also takes up to 100 fraction digits, as `Intl.NumberFormat` does, where it stopped at 20.

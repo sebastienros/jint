@@ -319,12 +319,7 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// </summary>
     internal string Format(in IntlMathematicalValue value)
     {
-        if (!CanPartitionExactly(in value))
-        {
-            return Format(value.Number);
-        }
-
-        return ConcatenateParts(FormatToParts(in value));
+        return value.IsExact ? ConcatenateParts(FormatToParts(in value)) : Format(value.Number);
     }
 
     /// <summary>
@@ -333,28 +328,7 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// </summary>
     internal List<NumberFormatPart> FormatToParts(in IntlMathematicalValue value)
     {
-        if (!CanPartitionExactly(in value))
-        {
-            return FormatToParts(value.Number);
-        }
-
-        return FinishParts(PartitionExact(in value));
-    }
-
-    /// <summary>
-    /// Whether this formatter has a lane that writes <paramref name="value"/> without rounding it to a
-    /// double first. One answer, read by both lanes, so neither can format a value the other approximated.
-    /// </summary>
-    /// <remarks>
-    /// The exact lane covers the standard notation in every style, and only there: a notation writes a
-    /// scaled mantissa or an abbreviation, https://tc39.es/ecma402/#sec-partitionnotationsubpattern picks
-    /// it from the value's own magnitude, and the exact carrier does not do that arithmetic — so a value
-    /// this lane would otherwise keep whole takes the double instead, and gets the exponent the same
-    /// formatter writes for a Number.
-    /// </remarks>
-    private bool CanPartitionExactly(in IntlMathematicalValue value)
-    {
-        return value.IsExact && string.Equals(Notation, "standard", StringComparison.Ordinal);
+        return value.IsExact ? FinishParts(PartitionExact(in value)) : FormatToParts(value.Number);
     }
 
     /// <summary>
@@ -369,7 +343,7 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// </remarks>
     private List<NumberFormatPart> PartitionExact(in IntlMathematicalValue value)
     {
-        var body = FormatNumericToString(string.Equals(Style, "percent", StringComparison.Ordinal) ? value.TimesPowerOfTen(2) : value);
+        var body = IsScaled ? FormatScaledToString(in value) : FormatNumericToString(in value);
         return WritePattern(in body, SignFor(value.Mantissa.Sign < 0, body.IsZero));
     }
 
@@ -949,6 +923,14 @@ internal sealed class JsNumberFormat : ObjectInstance
         exponent = integerLength - 1 - first + written;
     }
 
+    /// <summary>The digits of <c>Number::toString</c> of a finite <paramref name="value"/> other than zero, held exactly.</summary>
+    private static IntlMathematicalValue ExactlyAsWritten(double value)
+    {
+        DecimalDigitsOf(System.Math.Abs(value), out var significand, out var exponent);
+        var mantissa = BigInteger.Parse(significand, CultureInfo.InvariantCulture);
+        return IntlMathematicalValue.Exact(value, value < 0 ? -mantissa : mantissa, significand.Length - 1 - exponent);
+    }
+
     private List<NumberFormatPart> FormatToPartsCore(double value)
     {
         if (!double.IsFinite(value))
@@ -958,8 +940,7 @@ internal sealed class JsNumberFormat : ObjectInstance
 
         // negative zero takes the negative pattern too, per https://tc39.es/ecma402/#sec-getnumberformatpattern
         var isNegative = value < 0 || IsNegativeZero(value);
-        var isScaled = string.Equals(Style, "percent", StringComparison.Ordinal) || !string.Equals(Notation, "standard", StringComparison.Ordinal);
-        var body = isScaled ? FormatScaledToString(value) : FormatNumericToString(value);
+        var body = IsScaled && value != 0 ? FormatScaledToString(ExactlyAsWritten(value)) : FormatNumericToString(value);
         return WritePattern(in body, SignFor(isNegative, body.IsZero));
     }
 
@@ -1111,31 +1092,31 @@ internal sealed class JsNumberFormat : ObjectInstance
     }
 
     /// <summary>
-    /// The digits https://tc39.es/ecma402/#sec-partitionnumberpattern writes for a finite value it scales first: a percentage by
+    /// Whether the digits written are not the value's own, but those of the value <see cref="FormatScaledToString"/> scales it to.
+    /// </summary>
+    private bool IsScaled
+        => string.Equals(Style, "percent", StringComparison.Ordinal) || !string.Equals(Notation, "standard", StringComparison.Ordinal);
+
+    /// <summary>
+    /// The digits https://tc39.es/ecma402/#sec-partitionnumberpattern writes for an exact value it scales first: a percentage by
     /// a hundred, and a number under a notation by the exponent https://tc39.es/ecma402/#sec-computeexponent picks.
     /// </summary>
     /// <remarks>
-    /// Scaling moves the decimal point in the digits of <c>Number::toString</c>. Multiplying and dividing the
-    /// <see cref="double"/> would add digits the value does not have, which a rounding mode such as <c>ceil</c> then rounds up,
-    /// and would overflow near <see cref="double.MaxValue"/>. The value's sign takes part in the rounding that can carry into the
-    /// next magnitude, as in ICU: under <c>ceil</c>, compact notation writes 999999 as <c>1M</c> and -999999 as <c>-999K</c>.
+    /// Scaling moves the decimal point in the digits of the value, which for a Number are those of <c>Number::toString</c>.
+    /// Multiplying and dividing the <see cref="double"/> would add digits the value does not have, which a rounding mode such as
+    /// <c>ceil</c> then rounds up, and would overflow near <see cref="double.MaxValue"/>. The value's sign takes part in the
+    /// rounding that can carry into the next magnitude, as in ICU: under <c>ceil</c>, compact notation writes 999999 as
+    /// <c>1M</c> and -999999 as <c>-999K</c>.
     /// </remarks>
-    private NumberBody FormatScaledToString(double value)
+    private NumberBody FormatScaledToString(in IntlMathematicalValue value)
     {
-        if (value == 0)
+        if (value.Mantissa.IsZero)
         {
-            return FormatNumericToString(value);
+            return FormatNumericToString(in value);
         }
 
-        DecimalDigitsOf(System.Math.Abs(value), out var significand, out var magnitude);
-        var mantissa = BigInteger.Parse(significand, CultureInfo.InvariantCulture);
-        var exact = IntlMathematicalValue.Exact(value, value < 0 ? -mantissa : mantissa, significand.Length - 1 - magnitude);
-        if (string.Equals(Style, "percent", StringComparison.Ordinal))
-        {
-            exact = exact.TimesPowerOfTen(2);
-            magnitude += 2;
-        }
-
+        var exact = string.Equals(Style, "percent", StringComparison.Ordinal) ? value.TimesPowerOfTen(2) : value;
+        var magnitude = exact.Magnitude;
         var exponent = ComputeExponentForMagnitude(magnitude, out var compactSuffix);
         var body = FormatNumericToString(exact.TimesPowerOfTen(-exponent));
         if (!body.IsZero && MagnitudeOf(in body) != magnitude - exponent)
