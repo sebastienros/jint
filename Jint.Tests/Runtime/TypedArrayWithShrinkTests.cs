@@ -147,6 +147,32 @@ public class TypedArrayWithShrinkTests
     }
 
     /// <summary>
+    /// The index is checked against the length after the coercion, not the one it was resolved with. One that growing
+    /// brought into range is valid, and names no element of a copy that has the original length. A negative one is
+    /// resolved with the original length, where V8 takes the new one.
+    /// </summary>
+    [TestCase("3", "1,2")]
+    [TestCase("4", "RangeError")]
+    [TestCase("-3", "RangeError")]
+    [TestCase("-2", "9,2")]
+    public void GrowingDuringCoercionValidatesTheIndexAgainstTheNewLength(string index, string expected)
+    {
+        _engine.Evaluate($$"""
+            (function () {
+                var buffer = new ArrayBuffer(2, { maxByteLength: 4 });
+                var sample = new Uint8Array(buffer);
+                sample[0] = 1;
+                sample[1] = 2;
+                try {
+                    return sample.with({{index}}, { valueOf: function () { buffer.resize(4); return 9; } }).join();
+                } catch (e) {
+                    return e.constructor.name;
+                }
+            })()
+            """).AsString().Should().Be(expected);
+    }
+
+    /// <summary>
     /// A fixed-length view over a buffer that keeps its full length copies every element as before.
     /// </summary>
     [Test]

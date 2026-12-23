@@ -3242,7 +3242,7 @@ new Thrower().ThrowExceptionWithMessage('boom');";
             ");
 
         c.ToString().Should().NotBeNull();
-        c.AsObject().GetLength().Should().Be((uint) 0);
+        c.AsObject().LengthOfArrayLike().Should().Be(0ul);
     }
 
     private class DictionaryWrapper

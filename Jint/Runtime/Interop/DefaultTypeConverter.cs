@@ -715,7 +715,7 @@ public class DefaultTypeConverter : ClrTypeConverter
                      arguments[i].GetCustomAttribute<ParamArrayAttribute>() is not null &&
                      function.Target is Function instance)
             {
-                for (var j = 0; j < instance.GetLength(); j++)
+                for (var j = 0; j < (long) instance.LengthOfArrayLike(); j++)
                 {
                     var returnLabel = Expression.Label(typeof(object));
                     // ArrayLength rather than Expression.Property(param, "Length"), which resolves by name

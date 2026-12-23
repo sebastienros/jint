@@ -393,7 +393,10 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal override uint GetLength() => (uint) GetJsNumberLength()._value;
+    internal uint GetLength() => (uint) GetJsNumberLength()._value;
+
+    // An array's "length" is an own data property that is always an array length, so the read observes nothing.
+    internal sealed override ulong LengthOfArrayLike() => GetLength();
 
     protected sealed override bool TryGetProperty(JsValue property, [NotNullWhen(true)] out PropertyDescriptor? descriptor)
     {

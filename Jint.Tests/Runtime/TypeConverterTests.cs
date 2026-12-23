@@ -78,6 +78,27 @@ public class TypeConverterTests
         TypeConverter.ToUint32(jsval).Should().Be((uint)expectedResult);
     }
 
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-tointegerorinfinity truncates over the reals, where zero has no sign. The bits are
+    /// compared because -0.0 equals 0.0.
+    /// </summary>
+    [TestCase(-0.5, 0.0)]
+    [TestCase(-double.Epsilon, 0.0)]
+    [TestCase(-0.0, 0.0)]
+    [TestCase(0.5, 0.0)]
+    [TestCase(double.NaN, 0.0)]
+    [TestCase(-1.5, -1.0)]
+    [TestCase(1.5, 1.0)]
+    [TestCase(-1e20, -1e20)]
+    [TestCase(double.NegativeInfinity, double.NegativeInfinity)]
+    [TestCase(double.PositiveInfinity, double.PositiveInfinity)]
+    public void ToIntegerOrInfinityNeverAnswersNegativeZero(double value, double expected)
+    {
+        var actual = TypeConverter.ToIntegerOrInfinity(JsNumber.Create(value));
+
+        BitConverter.DoubleToInt64Bits(actual).Should().Be(BitConverter.DoubleToInt64Bits(expected));
+    }
+
     [Test]
     public void ToPrimitiveShouldEvaluateOnlyOnceDuringInExpression()
     {

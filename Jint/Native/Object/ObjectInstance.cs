@@ -2711,16 +2711,6 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
         bool visitUnassigned,
         bool fromEnd = false)
     {
-        ulong GetLength()
-        {
-            var descValue = Get(CommonProperties.Length);
-            var len = TypeConverter.ToNumber(descValue);
-
-            return (ulong) System.Math.Max(
-                0,
-                System.Math.Min(len, ArrayOperations.MaxArrayLikeLength));
-        }
-
         // https://tc39.es/ecma262/#sec-findviapredicate reads every index with Get alone ("Let kValue be ? Get(O, Pk)"),
         // so the find methods (visitUnassigned) never ask HasProperty; some/every skip an absent index, and do.
         bool TryGetValue(ulong idx, out JsValue jsValue)
@@ -2737,7 +2727,7 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
             return kPresent;
         }
 
-        var length = GetLength();
+        var length = LengthOfArrayLike();
         if (length == 0)
         {
             index = 0;
@@ -2845,7 +2835,16 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
 
     internal override bool IsIntegerIndexedArray => false;
 
-    internal virtual uint GetLength() => (uint) TypeConverter.ToLength(Get(CommonProperties.Length));
+    /// <summary>
+    /// The length an algorithm that takes any array-like object reads: <i>ToLength(Get(O, "length"))</i>
+    /// (https://tc39.es/ecma262/#sec-lengthofarraylike), up to 2^53 - 1.
+    /// </summary>
+    /// <remarks>
+    /// An override may only be a cheaper way to the same answer, so an array and <see cref="ArrayLikeObject"/> have one and
+    /// <see cref="JsTypedArray"/> does not: script can give a typed array a <c>length</c> of its own, which this has to read
+    /// (sebastienros/jint#4988).
+    /// </remarks>
+    internal virtual ulong LengthOfArrayLike() => TypeConverter.ToLength(Get(CommonProperties.Length));
 
     /// <summary>
     /// Whether <paramref name="o"/>'s <see cref="_propertiesVersion"/> moves when a property named
