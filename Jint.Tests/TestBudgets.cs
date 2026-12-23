@@ -27,7 +27,7 @@ internal static class TestBudgets
     /// <para>
     /// The counter-example, so the contrast is on the record: a test that asserts a budget <em>is</em>
     /// respected — <c>HostMemoryLimitTests.SynchronousImportDoesNotChargeAsyncLoaderWaitToExecutionTimeout</c>
-    /// with its 200 ms execution timeout, <c>HostModuleImportStateTests</c> with its 300 ms gate,
+    /// with its 200 ms execution timeout,
     /// <c>AsyncModuleLoaderTests.AWarmAnswerServesTheBlockingImportEvenWhereDrainingIsImpossible</c> with
     /// its deliberately short 500 ms — states that budget itself and must never be routed through here.
     /// Ask of every use: would this test still fail if the behaviour it pins regressed? If widening the
