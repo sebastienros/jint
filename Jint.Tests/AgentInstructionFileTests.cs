@@ -44,12 +44,11 @@ namespace Jint.Tests;
 /// <para>
 /// <b>When it fails it reports every file, not the offender.</b> The question at that moment is never "which
 /// file is over" — the author knows, they just wrote it — but "where does this material belong instead", and
-/// that is answered by headroom across the whole set. The three checks beside the budget are what make an
-/// answer to it safe: a relocated file is worth nothing if no route leads to it, and only four of the fourteen
-/// agent ecosystems the root file surveys load a nested <c>AGENTS.md</c> on their own. The rest arrive through
-/// the root index, or — for Claude Code, which does not read <c>AGENTS.md</c> at all — through
-/// <c>.claude/rules/*.md</c> and the one-line <c>CLAUDE.md</c> beside each file, whose whole content is the
-/// import that pulls it in. Both halves are checked, in both directions.
+/// that is answered by headroom across the whole set. The checks beside the budget are what make an answer to
+/// it safe: a relocated file is worth nothing if no route leads to it. An agent that never descends into a
+/// directory arrives through the root index, and Claude Code through the one-line <c>CLAUDE.md</c> beside each
+/// file, whose whole content is the import that pulls it in. Both are checked, and
+/// <c>docs/agent-instruction-files.md</c> says which agent takes which.
 /// </para>
 /// </remarks>
 public class AgentInstructionFileTests
@@ -88,8 +87,8 @@ public class AgentInstructionFileTests
             {offenders}
 
             Do not trim to fit. Relocate the material to the AGENTS.md that governs it, the way #3377 did,
-            and update both halves of the routing map - the root index row and .claude/rules - so the moved
-            rules stay reachable. Here is where there is room:
+            and keep both halves of the routing map - the root index row and the one-line CLAUDE.md beside
+            the file - so the moved rules stay reachable. Here is where there is room:
 
             {AgentInstructionFiles.Report()}
             """);
@@ -151,15 +150,21 @@ public class AgentInstructionFileTests
     }
 
     /// <summary>
-    /// Every co-located instruction file is named by the root index and by a <c>.claude/rules</c> file, and
-    /// neither names one that does not exist.
+    /// Every co-located instruction file is named by the root index, which names none that does not exist, and
+    /// every instruction file has the one-line <c>CLAUDE.md</c> beside it that imports it.
     /// </summary>
     /// <remarks>
-    /// These are the two halves of the routing map, and they serve disjoint audiences: ten of the fourteen
-    /// ecosystems the root file surveys reach a co-located file only because the index names it, while Claude
-    /// Code reads <c>CLAUDE.md</c> and the path-triggered rules and never <c>AGENTS.md</c> at all. A file
-    /// missing from either half is invisible to everyone on that side of the split, which is the same outcome
-    /// as truncation and just as quiet.
+    /// <para>
+    /// These are the two halves of the routing map, and they serve different audiences. An agent that never
+    /// descends into a directory reaches a co-located file only because the index names it. Claude Code loads
+    /// the <c>CLAUDE.md</c> of a directory when it opens a file there, and because the root has one, it reads an
+    /// <c>AGENTS.md</c> only where a <c>CLAUDE.md</c> imports it. A file missing from either half is invisible
+    /// to everyone on that side of the split, which is the same outcome as truncation and just as quiet.
+    /// </para>
+    /// <para>
+    /// A <c>.claude/rules</c> file is not asked for, because one whose paths stay inside the directory repeats
+    /// that load. It is for files elsewhere that the same <c>AGENTS.md</c> governs, and only has to name one.
+    /// </para>
     /// </remarks>
     [Test]
     public void EveryInstructionFileIsReachableFromBothHalvesOfTheRoutingMap()
@@ -169,32 +174,21 @@ public class AgentInstructionFileTests
             StringComparer.Ordinal);
 
         var indexed = AgentInstructionFiles.InstructionFilesNamedBy(AgentInstructionFiles.Root);
-        var ruled = new HashSet<string>(StringComparer.Ordinal);
-        var silentRules = new List<string>();
-
-        foreach (var rule in AgentInstructionFiles.ClaudeRules)
-        {
-            var named = AgentInstructionFiles.InstructionFilesNamedBy(rule);
-            if (named.Count == 0)
-            {
-                silentRules.Add(rule.RelativePath);
-            }
-
-            ruled.UnionWith(named);
-        }
+        var notImported = AgentInstructionFiles.All.Where(file => !AgentInstructionFiles.IsImportedByClaudeFile(file));
+        var silentRules = AgentInstructionFiles.ClaudeRules.Where(rule => AgentInstructionFiles.InstructionFilesNamedBy(rule).Count == 0);
 
         var complaints = new List<string>();
         complaints.AddRange(coLocated.Except(indexed).Select(path => $"  {path} exists but the root index does not name it."));
         complaints.AddRange(indexed.Except(coLocated).Select(path => $"  the root index names {path}, which is not a co-located instruction file."));
-        complaints.AddRange(coLocated.Except(ruled).Select(path => $"  {path} exists but no .claude/rules file points at it."));
-        complaints.AddRange(silentRules.Select(path => $"  {path} is a rule that names no AGENTS.md, so it routes nowhere."));
+        complaints.AddRange(notImported.Select(file => $"  {file.RelativePath} exists but the CLAUDE.md beside it is missing, or is not the single line {AgentInstructionFiles.ClaudeImport}."));
+        complaints.AddRange(silentRules.Select(rule => $"  {rule.RelativePath} is a rule that names no AGENTS.md, so it routes nowhere."));
 
         Assert.That(
             complaints.Count == 0,
             $"""
             The routing map has {complaints.Count} inconsistency(ies). An instruction file is only read because
-            something points at it: the root index for the ecosystems that never descend into a subdirectory,
-            and .claude/rules for Claude Code, which does not read AGENTS.md at all.
+            something points at it: the root index for the agents that never descend into a subdirectory, and
+            the one-line CLAUDE.md beside it for Claude Code, which loads that file and what it imports.
 
             {string.Join(Environment.NewLine, complaints)}
             """);
@@ -279,6 +273,12 @@ internal static class AgentInstructionFiles
         ".git", ".vs", ".idea", "artifacts", "bin", "obj", "node_modules", "packages", "TestResults"
     ];
 
+    /// <summary>
+    /// The whole content of the <c>CLAUDE.md</c> beside an instruction file. Anything more would be a second
+    /// copy of the rules that nothing holds to the first.
+    /// </summary>
+    internal const string ClaudeImport = "@AGENTS.md";
+
     private static readonly Regex LinkTarget = new(@"\]\(([^)\s]+)\)", RegexOptions.Compiled);
 
     private static readonly Dictionary<string, HashSet<string>> SlugCache = new(StringComparer.OrdinalIgnoreCase);
@@ -293,7 +293,7 @@ internal static class AgentInstructionFiles
     internal static InstructionFile Root { get; } = All.Single(file => file.IsRoot);
 
     /// <summary>
-    /// The path-triggered rule files Claude Code reads in place of a nested <c>AGENTS.md</c>.
+    /// The path-triggered rule files that point Claude Code at an <c>AGENTS.md</c> from outside its directory.
     /// </summary>
     internal static IReadOnlyList<InstructionFile> ClaudeRules { get; } = DiscoverClaudeRules();
 
@@ -403,6 +403,15 @@ internal static class AgentInstructionFiles
         }
 
         return named;
+    }
+
+    /// <summary>
+    /// Whether the <c>CLAUDE.md</c> beside an instruction file exists and is <see cref="ClaudeImport"/> alone.
+    /// </summary>
+    internal static bool IsImportedByClaudeFile(InstructionFile file)
+    {
+        var path = Path.Combine(Path.GetDirectoryName(file.FullPath)!, "CLAUDE.md");
+        return File.Exists(path) && File.ReadAllText(path).Trim().Equals(ClaudeImport, StringComparison.Ordinal);
     }
 
     /// <summary>
