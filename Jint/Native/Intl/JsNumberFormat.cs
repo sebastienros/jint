@@ -197,135 +197,6 @@ internal sealed class JsNumberFormat : ObjectInstance
     private static bool IsNegativeZero(double value) => value == 0 && double.IsNegativeInfinity(1 / value);
 
     /// <summary>
-    /// Applies rounding to a value based on the RoundingMode and RoundingIncrement settings.
-    /// </summary>
-    private double ApplyRounding(double value, int decimalPlaces)
-    {
-        if (!double.IsFinite(value))
-        {
-            return value;
-        }
-
-        // A double from 2^53 up carries no fraction at all, so rounding one is the identity — and
-        // scaling it by a power of ten to round it is not, since the product is past what a double
-        // holds exactly: 1e21 came back as 999999999999999900000.
-        if (decimalPlaces > 0 && System.Math.Abs(value) >= 9007199254740992d)
-        {
-            return value;
-        }
-
-        // The same identity, at the other end: rounding at a place below the value's last significant
-        // digit changes nothing, and scaling by 10^decimalPlaces to do it anyway does — 100000 multiplied
-        // by 10^20 and divided back is 100000.00000000001, which maximumFractionDigits: 20 then wrote out.
-        // Where the last digit sits is read from Number::toString, which is where this object's digits come
-        // from everywhere else. A rounding increment is excluded because it is not the identity there:
-        // it rounds to a multiple at that place whether or not the value has a digit in it.
-        if (decimalPlaces > 0 && RoundingIncrement == 1 && value != 0 && IsRoundedAlready(value, decimalPlaces))
-        {
-            return value;
-        }
-
-        var multiplier = System.Math.Pow(10, decimalPlaces);
-        var scaled = value * multiplier;
-
-        // Fix floating point precision issues by rounding to a reasonable number of decimal places
-        // This handles cases like 1.15 * 100 = 114.99999999999999
-        scaled = System.Math.Round(scaled, 10);
-
-        // Apply rounding increment if specified
-        if (RoundingIncrement > 1)
-        {
-            // Round to nearest multiple of RoundingIncrement
-            scaled = scaled / RoundingIncrement;
-            scaled = ApplyRoundingMode(scaled, value >= 0);
-            scaled = scaled * RoundingIncrement;
-        }
-        else
-        {
-            scaled = ApplyRoundingMode(scaled, value >= 0);
-        }
-
-        return scaled / multiplier;
-    }
-
-    /// <summary>
-    /// Whether <paramref name="value"/>'s last significant digit already sits at or above the
-    /// <paramref name="decimalPlaces"/> place, so rounding it there leaves it alone.
-    /// </summary>
-    private static bool IsRoundedAlready(double value, int decimalPlaces)
-    {
-        DecimalDigitsOf(System.Math.Abs(value), out var significand, out var exponent);
-        return exponent - significand.Length + 1 >= -decimalPlaces;
-    }
-
-    private double ApplyRoundingMode(double scaled, bool isPositive)
-    {
-        return RoundingMode switch
-        {
-            "ceil" => System.Math.Ceiling(scaled),
-            "floor" => System.Math.Floor(scaled),
-            "expand" => isPositive ? System.Math.Ceiling(scaled) : System.Math.Floor(scaled),
-            "trunc" => System.Math.Truncate(scaled),
-            "halfCeil" => RoundHalfCeil(scaled),
-            "halfFloor" => RoundHalfFloor(scaled),
-            "halfExpand" => System.Math.Round(scaled, MidpointRounding.AwayFromZero),
-            "halfTrunc" => RoundHalfTrunc(scaled),
-            "halfEven" => System.Math.Round(scaled, MidpointRounding.ToEven),
-            _ => System.Math.Round(scaled, MidpointRounding.AwayFromZero) // Default: halfExpand
-        };
-    }
-
-    private static double RoundHalfCeil(double value)
-    {
-        // halfCeil: ties go toward positive infinity (ceiling)
-        var floor = System.Math.Floor(value);
-        var ceil = System.Math.Ceiling(value);
-        var distToFloor = value - floor;
-        var distToCeil = ceil - value;
-
-        // Round to nearest, with ties going to ceiling
-        if (distToFloor < distToCeil)
-        {
-            return floor;
-        }
-        // distToCeil <= distToFloor means we're at midpoint or closer to ceiling
-        return ceil;
-    }
-
-    private static double RoundHalfFloor(double value)
-    {
-        // halfFloor: ties go toward negative infinity (floor)
-        var floor = System.Math.Floor(value);
-        var ceil = System.Math.Ceiling(value);
-        var distToFloor = value - floor;
-        var distToCeil = ceil - value;
-
-        // Round to nearest, with ties going to floor
-        if (distToCeil < distToFloor)
-        {
-            return ceil;
-        }
-        // distToFloor <= distToCeil means we're at midpoint or closer to floor
-        return floor;
-    }
-
-    private static double RoundHalfTrunc(double value)
-    {
-        var floor = System.Math.Floor(value);
-        var fraction = value - floor;
-        if (fraction > 0.5)
-        {
-            return floor + 1;
-        }
-        if (fraction < 0.5)
-        {
-            return floor;
-        }
-        // fraction == 0.5, round toward zero
-        return value >= 0 ? floor : floor + 1;
-    }
-
-    /// <summary>
     /// https://tc39.es/ecma402/#sec-formatnumber, for a value read as a mathematical value rather than a
     /// double: the concatenation of exactly the parts <see cref="FormatToParts(in IntlMathematicalValue)"/>
     /// returns.
@@ -366,19 +237,8 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// <see cref="MaximumFractionDigits"/>, trimmed of up to
     /// <c>maximumFractionDigits - minimumFractionDigits</c> trailing zeros.
     /// </summary>
-    /// <remarks>
-    /// A double rounded there can still have digits past it, the noise of the division that scaled it back;
-    /// they are rounded off to the nearest.
-    /// </remarks>
     private NumberBody ExactBody(BigInteger absMantissa, int fractionDigits)
     {
-        if (fractionDigits > MaximumFractionDigits)
-        {
-            var divisor = BigInteger.Pow(10, fractionDigits - MaximumFractionDigits);
-            absMantissa = (absMantissa + divisor / 2) / divisor;
-            fractionDigits = MaximumFractionDigits;
-        }
-
         var digits = absMantissa.ToString("R", CultureInfo.InvariantCulture);
 
         string integerStr;
@@ -627,37 +487,6 @@ internal sealed class JsNumberFormat : ObjectInstance
     }
 
     /// <summary>
-    /// The digits https://tc39.es/ecma402/#sec-torawfixed writes for a non-negative value already rounded
-    /// at <see cref="MaximumFractionDigits"/>.
-    /// </summary>
-    /// <remarks>
-    /// The value's digits are read once, from <c>Number::toString</c>, and then split and trimmed by the
-    /// same operation an exactly-read value takes — so a double and a decimal string of the same digits
-    /// cannot be split differently. Splitting a double instead, with <c>Truncate</c> and a fraction scaled
-    /// by 10^maximumFractionDigits, wrote fractions the value does not have: at
-    /// <c>maximumFractionDigits: 20</c> the fraction of 1.0000000000000001 came out
-    /// <c>"00000000000000022204"</c>, which is the binary expansion and not the number.
-    /// </remarks>
-    private NumberBody FiniteBody(double roundedAbsValue)
-    {
-        if (roundedAbsValue == 0)
-        {
-            return ExactBody(BigInteger.Zero, 0);
-        }
-
-        DecimalDigitsOf(roundedAbsValue, out var significand, out var exponent);
-
-        // significand × 10^scale is the value, so a non-negative scale is a whole number written out and a
-        // negative one is that many fraction digits
-        var scale = exponent - significand.Length + 1;
-        var mantissa = BigInteger.Parse(significand, CultureInfo.InvariantCulture);
-
-        return scale >= 0
-            ? ExactBody(mantissa * BigInteger.Pow(10, scale), 0)
-            : ExactBody(mantissa, -scale);
-    }
-
-    /// <summary>
     /// The operands plural rules read from a finite value as https://tc39.es/ecma402/#sec-formatnumberstring writes it, in this
     /// notation and before a separator, sign or pattern goes around the digits.
     /// </summary>
@@ -670,15 +499,9 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// <summary>The digits of a finite value, scaled first where the style or the notation asks for it.</summary>
     private NumberBody FormatFinite(in IntlMathematicalValue value)
     {
-        if (!IsScaled || value is { IsExact: false, Number: 0 })
-        {
-            return FormatNumericToString(in value);
-        }
-
-        return value.IsExact ? FormatScaledToString(in value) : FormatScaledToString(ExactlyAsWritten(value.Number));
+        var exact = value.IsExact ? value : ExactlyAsWritten(value.Number);
+        return IsScaled ? FormatScaledToString(in exact) : FormatNumericToString(in exact);
     }
-
-    private NumberBody FormatNumericToString(double value) => FormatNumericToString(IntlMathematicalValue.Of(value));
 
     /// <summary>
     /// https://tc39.es/ecma402/#sec-formatnumberstring over a finite value: the digits, before any pattern
@@ -725,11 +548,6 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// </summary>
     private NumberBody RawFixedBody(in IntlMathematicalValue value)
     {
-        if (!value.IsExact)
-        {
-            return FiniteBody(System.Math.Abs(ApplyRounding(value.Number, MaximumFractionDigits)));
-        }
-
         var fractionDigits = value.FractionDigits;
         var absMantissa = BigInteger.Abs(value.Mantissa);
         if (fractionDigits <= MaximumFractionDigits && RoundingIncrement == 1)
@@ -760,95 +578,84 @@ internal sealed class JsNumberFormat : ObjectInstance
             return quotient;
         }
 
-        var toHalf = (remainder * 2).CompareTo(unit);
-        var roundsUp = RoundingMode switch
-        {
-            "ceil" => !isNegative,
-            "floor" => isNegative,
-            "expand" => true,
-            "trunc" => false,
-            _ when toHalf != 0 => toHalf > 0,
-            "halfCeil" => !isNegative,
-            "halfFloor" => isNegative,
-            "halfTrunc" => false,
-            "halfEven" => !quotient.IsEven,
-            _ => true // halfExpand
-        };
-
-        return roundsUp ? quotient + BigInteger.One : quotient;
+        return RoundsUp((remainder * 2).CompareTo(unit), quotient.IsEven, isNegative) ? quotient + BigInteger.One : quotient;
     }
+
+    /// <summary>
+    /// The first <paramref name="keep"/> of more <paramref name="digits"/>, rounded as <see cref="DivideRounded"/> does. A
+    /// carry out of the first digit raises <paramref name="exponent"/>, and leaves the zeros it makes to the caller.
+    /// </summary>
+    private string RoundDigits(string digits, int keep, bool isNegative, ref int exponent)
+    {
+        var dropped = digits.AsSpan(keep).TrimEnd('0');
+        if (dropped.IsEmpty)
+        {
+            return digits.Substring(0, keep);
+        }
+
+        var toHalf = dropped[0] == '5' ? dropped.Length - 1 : dropped[0] - '5';
+        var isEven = (digits[keep - 1] - '0') % 2 == 0;
+        if (!RoundsUp(toHalf, isEven, isNegative))
+        {
+            return digits.Substring(0, keep);
+        }
+
+        var last = keep - 1;
+        while (last >= 0 && digits[last] == '9')
+        {
+            last--;
+        }
+
+        if (last < 0)
+        {
+            exponent++;
+            return "1";
+        }
+
+        return digits.Substring(0, last) + (char) (digits[last] + 1);
+    }
+
+    /// <summary>
+    /// Whether the magnitude of a number between two candidates becomes the larger one. <paramref name="toHalf"/> has the sign
+    /// of its distance from the middle, and <paramref name="isEven"/> is about the smaller candidate.
+    /// </summary>
+    private bool RoundsUp(int toHalf, bool isEven, bool isNegative) => RoundingMode switch
+    {
+        "ceil" => !isNegative,
+        "floor" => isNegative,
+        "expand" => true,
+        "trunc" => false,
+        _ when toHalf != 0 => toHalf > 0,
+        "halfCeil" => !isNegative,
+        "halfFloor" => isNegative,
+        "halfTrunc" => false,
+        "halfEven" => !isEven,
+        _ => true // halfExpand
+    };
 
     /// <summary>
     /// https://tc39.es/ecma402/#sec-torawprecision over a finite value, reporting the
     /// <c>[[RoundingMagnitude]]</c> the priority comparison reads.
     /// </summary>
-    private NumberBody RawPrecisionBody(in IntlMathematicalValue exactOrNumber, out int roundingMagnitude)
+    private NumberBody RawPrecisionBody(in IntlMathematicalValue value, out int roundingMagnitude)
     {
         var minSig = _digitOptions.MinimumSignificantDigits.GetValueOrDefault();
         var maxSig = _digitOptions.MaximumSignificantDigits.GetValueOrDefault();
-        if (exactOrNumber.IsExact)
-        {
-            return ExactPrecisionBody(in exactOrNumber, minSig, maxSig, out roundingMagnitude);
-        }
-
-        var value = exactOrNumber.Number;
-        var absValue = System.Math.Abs(value);
-
-        if (absValue != 0)
-        {
-            var magnitude = (int) System.Math.Floor(System.Math.Log10(absValue));
-            var decimalPlaces = maxSig - magnitude - 1;
-
-            double rounded;
-            if (decimalPlaces >= 0)
-            {
-                rounded = ApplyRounding(value, decimalPlaces);
-            }
-            else
-            {
-                var divisor = System.Math.Pow(10, -decimalPlaces);
-                rounded = ApplyRounding(value / divisor, 0) * divisor;
-            }
-
-            absValue = System.Math.Abs(rounded);
-        }
-
-        if (absValue == 0)
-        {
-            roundingMagnitude = 1 - maxSig;
-            return RawPrecision("0", 0, minSig, maxSig);
-        }
-
-        DecimalDigitsOf(absValue, out var significand, out var exponent);
-        roundingMagnitude = exponent - maxSig + 1;
-        return RawPrecision(significand, exponent, minSig, maxSig);
-    }
-
-    /// <summary>
-    /// https://tc39.es/ecma402/#sec-torawprecision over a value read exactly.
-    /// </summary>
-    private NumberBody ExactPrecisionBody(in IntlMathematicalValue value, int minSig, int maxSig, out int roundingMagnitude)
-    {
         if (value.Mantissa.IsZero)
         {
             roundingMagnitude = 1 - maxSig;
             return RawPrecision("0", 0, minSig, maxSig);
         }
 
-        var fractionDigits = value.FractionDigits;
         var digits = BigInteger.Abs(value.Mantissa).ToString("R", CultureInfo.InvariantCulture);
+        var exponent = digits.Length - 1 - value.FractionDigits;
         if (digits.Length > maxSig)
         {
-            var excess = digits.Length - maxSig;
-            digits = DivideRounded(BigInteger.Abs(value.Mantissa), BigInteger.Pow(10, excess), value.Mantissa.Sign < 0)
-                .ToString("R", CultureInfo.InvariantCulture);
-            fractionDigits -= excess;
+            digits = RoundDigits(digits, maxSig, value.Mantissa.Sign < 0, ref exponent);
         }
 
-        // A round up can carry into one digit more, a power of ten; RawPrecision takes the digits without the zeros.
-        var exponent = digits.Length - 1 - fractionDigits;
         roundingMagnitude = exponent - maxSig + 1;
-        return RawPrecision(digits.TrimEnd('0'), exponent, minSig, maxSig);
+        return RawPrecision(digits, exponent, minSig, maxSig);
     }
 
     /// <summary>
@@ -862,9 +669,7 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// </remarks>
     private static NumberBody RawPrecision(string significand, int exponent, int minSig, int maxSig)
     {
-        var m = significand.Length > maxSig
-            ? RoundDigits(significand, maxSig, ref exponent)
-            : significand.PadRight(maxSig, '0');
+        var m = significand.PadRight(maxSig, '0');
 
         string integerStr;
         string fractionStr;
@@ -893,31 +698,6 @@ internal sealed class JsNumberFormat : ObjectInstance
         }
 
         return NumberBody.Finite(integerStr, keep == fractionStr.Length ? fractionStr : fractionStr.Substring(0, keep));
-    }
-
-    /// <summary>Keeps the leading <paramref name="keep"/> digits, rounding half away from zero.</summary>
-    private static string RoundDigits(string digits, int keep, ref int exponent)
-    {
-        var kept = digits.Substring(0, keep).ToCharArray();
-        if (digits[keep] < '5')
-        {
-            return new string(kept);
-        }
-
-        for (var i = keep - 1; i >= 0; i--)
-        {
-            if (kept[i] != '9')
-            {
-                kept[i]++;
-                return new string(kept);
-            }
-
-            kept[i] = '0';
-        }
-
-        // every digit was a nine, so the carry adds one to the magnitude
-        exponent++;
-        return "1".PadRight(keep, '0');
     }
 
     /// <summary>
@@ -963,7 +743,7 @@ internal sealed class JsNumberFormat : ObjectInstance
         exponent = integerLength - 1 - first + written;
     }
 
-    /// <summary>The digits of <c>Number::toString</c> of a finite <paramref name="value"/> other than zero, held exactly.</summary>
+    /// <summary>The digits of <c>Number::toString</c> of a finite <paramref name="value"/>, held exactly.</summary>
     private static IntlMathematicalValue ExactlyAsWritten(double value)
     {
         DecimalDigitsOf(System.Math.Abs(value), out var significand, out var exponent);

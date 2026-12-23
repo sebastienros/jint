@@ -13,7 +13,7 @@ namespace Jint.Native.Intl;
 /// </summary>
 /// <remarks>
 /// <c>Intl.NumberFormat</c> and <c>Intl.PluralRules</c> read every number they are given with <see cref="From"/>.
-/// A Number that is not scaled is formatted as the <see cref="double"/> it is; every other value from its digits.
+/// Each is rounded and written from its decimal digits, which for a Number are those of its <c>Number::toString</c>.
 /// </remarks>
 [StructLayout(LayoutKind.Auto)]
 internal readonly record struct IntlMathematicalValue
