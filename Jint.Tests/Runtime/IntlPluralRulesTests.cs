@@ -63,9 +63,32 @@ public class IntlPluralRulesTests
     [TestCase("ru", "{ minimumFractionDigits: 1 }", 1, "other")]
     [TestCase("fr", "{ notation: 'compact' }", 1200000, "many")]
     [TestCase("fr", "{ notation: 'compact' }", 1200, "other")]
+    [TestCase("en", "{ minimumFractionDigits: 2, trailingZeroDisplay: 'stripIfInteger' }", 1, "one")]
+    [TestCase("en", "{ minimumFractionDigits: 2, trailingZeroDisplay: 'stripIfInteger' }", 1.5, "other")]
     [TestCase("en", "{ minimumFractionDigits: 1 }", 1e30, "other")]
     [TestCase("pl", "{ minimumFractionDigits: 1 }", 1e30, "other")]
     public void ReadsTheOperandsFromTheNumberAsTheDigitOptionsWriteIt(string locale, string options, double value, string expected)
+    {
+        new Engine().Evaluate($"new Intl.PluralRules('{locale}', {options}).select({value.ToString(System.Globalization.CultureInfo.InvariantCulture)})")
+            .AsString().Should().Be(expected);
+    }
+
+    /// <summary>
+    /// Under a notation the operands are those of the number it writes, with its exponent: 999999.9 is "1 M" in French, a
+    /// "many", and 1.04 is "1" in compact notation.
+    /// </summary>
+    [TestCase("fr", "{ notation: 'compact' }", 999999.9, "many")]
+    [TestCase("fr", "{ notation: 'compact' }", 999499, "other")]
+    [TestCase("fr", "{ notation: 'compact', compactDisplay: 'long' }", 1500000, "many")]
+    [TestCase("fr", "{ notation: 'scientific' }", 1234567, "many")]
+    [TestCase("fr", "{ notation: 'engineering' }", 1500000, "many")]
+    [TestCase("fr", "{ notation: 'standard' }", 1500000, "other")]
+    [TestCase("pt", "{ notation: 'compact' }", 999999, "many")]
+    [TestCase("ru", "{ notation: 'compact' }", 1234, "many")]
+    [TestCase("en", "{ notation: 'compact' }", 1000, "other")]
+    [TestCase("en", "{ notation: 'compact' }", 1.04, "one")]
+    [TestCase("en", "{ notation: 'compact', maximumFractionDigits: 2 }", 1.04, "other")]
+    public void ReadsTheOperandsFromTheNumberTheNotationWrites(string locale, string options, double value, string expected)
     {
         new Engine().Evaluate($"new Intl.PluralRules('{locale}', {options}).select({value.ToString(System.Globalization.CultureInfo.InvariantCulture)})")
             .AsString().Should().Be(expected);

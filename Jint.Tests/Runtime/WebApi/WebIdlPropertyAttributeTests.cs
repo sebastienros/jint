@@ -8,6 +8,7 @@ using Jint.Native.Symbol;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
 using Jint.WebApi;
+using Jint.WebApi.Console;
 
 namespace Jint.Tests.Runtime.WebApi;
 
@@ -49,7 +50,8 @@ namespace Jint.Tests.Runtime.WebApi;
 /// | @@iterator / @@asyncIterator                | { w:t, e:f, c:t } | [JsSymbolAlias] (its default)         |
 /// | interface object, on the global             | { w:t, e:f, c:t } | WebApiRegistration.Install(...,       |
 /// |                                             |                   |   PropertyFlag.NonEnumerable)         |
-/// | namespace object or singleton, on the global| { w:t, e:t, c:t } | WebApiRegistration.Install(...,       |
+/// | namespace object, on the global             | { w:t, e:f, c:t } | the same                              |
+/// | singleton, on the global                    | { w:t, e:t, c:t } | WebApiRegistration.Install(...,       |
 /// |                                             |                   |   PropertyFlag.Configurable           |
 /// |                                             |                   |   EnumerableWritable)                 |
 /// | global operation (setTimeout, fetch, ...)   | { w:t, e:t, c:t } | the same, and it is an operation      |
@@ -65,7 +67,8 @@ namespace Jint.Tests.Runtime.WebApi;
 /// https://webidl.spec.whatwg.org/#es-iterator-prototype-object and
 /// https://webidl.spec.whatwg.org/#es-asynchronous-iterator-prototype-object, interface objects
 /// https://webidl.spec.whatwg.org/#es-interfaces, namespace objects
-/// https://webidl.spec.whatwg.org/#es-namespaces.
+/// https://webidl.spec.whatwg.org/#es-namespaces, and the properties that name those two on the global object
+/// https://webidl.spec.whatwg.org/#define-the-global-property-references.
 /// </para>
 /// <para>
 /// <b>A green matrix is not a conformance certificate.</b> It says every member carries the attributes its
@@ -266,6 +269,7 @@ public class WebIdlPropertyAttributeTests
             {
                 IConstructor => MemberKind.InterfaceObject,
                 ICallable => MemberKind.Operation,
+                ConsoleInstance => MemberKind.NamespaceObject,
                 _ => MemberKind.GlobalSingleton,
             };
 
@@ -415,9 +419,13 @@ public class WebIdlPropertyAttributeTests
         // ECMA-262, not WebIDL: https://tc39.es/ecma262/#sec-ecmascript-standard-built-in-objects.
         MemberKind.BuiltinFunctionMetadata => (false, false, true),
 
-        // A namespace object or a platform-object singleton named by the global. WebIDL makes it a
-        // [Replaceable] accessor pair; Jint installs an enumerable data property instead, a simplification
-        // WebApiRegistration documents, and the enumerability is the part the two agree on.
+        // https://webidl.spec.whatwg.org/#define-the-global-property-references — a namespace object on the
+        // global object, console being the only one there is.
+        MemberKind.NamespaceObject => (true, false, true),
+
+        // A platform-object singleton named by the global. WebIDL makes it a [Replaceable] accessor pair;
+        // Jint installs an enumerable data property instead, a simplification WebApiRegistration documents,
+        // and the enumerability is the part the two agree on.
         MemberKind.GlobalSingleton => (true, true, true),
 
         // MemberKind.UnknownSymbol never reaches here: Record fails it outright, because a symbol nobody has
@@ -439,6 +447,7 @@ public class WebIdlPropertyAttributeTests
         InterfaceObject,
         InterfaceObjectPrototype,
         BuiltinFunctionMetadata,
+        NamespaceObject,
         GlobalSingleton,
         UnknownSymbol,
     }

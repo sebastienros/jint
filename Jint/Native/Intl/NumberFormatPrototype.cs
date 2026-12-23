@@ -118,19 +118,7 @@ internal sealed partial class NumberFormatPrototype : Prototype
             result.CreateDataPropertyOrThrow("unitDisplay", numberFormat.UnitDisplay ?? "short");
         }
 
-        result.CreateDataPropertyOrThrow("minimumIntegerDigits", numberFormat.MinimumIntegerDigits);
-        result.CreateDataPropertyOrThrow("minimumFractionDigits", numberFormat.MinimumFractionDigits);
-        result.CreateDataPropertyOrThrow("maximumFractionDigits", numberFormat.MaximumFractionDigits);
-
-        // Include significant digits options if they were specified
-        if (numberFormat.MinimumSignificantDigits.HasValue)
-        {
-            result.CreateDataPropertyOrThrow("minimumSignificantDigits", numberFormat.MinimumSignificantDigits.Value);
-        }
-        if (numberFormat.MaximumSignificantDigits.HasValue)
-        {
-            result.CreateDataPropertyOrThrow("maximumSignificantDigits", numberFormat.MaximumSignificantDigits.Value);
-        }
+        numberFormat.DigitOptions.DefineDigits(result);
 
         // Per spec, useGrouping can be "auto", "always", "min2", or false (boolean)
         if (string.Equals(numberFormat.UseGrouping, "false", StringComparison.Ordinal))
@@ -150,10 +138,7 @@ internal sealed partial class NumberFormatPrototype : Prototype
         }
 
         result.CreateDataPropertyOrThrow("signDisplay", numberFormat.SignDisplay);
-        result.CreateDataPropertyOrThrow("roundingIncrement", numberFormat.RoundingIncrement);
-        result.CreateDataPropertyOrThrow("roundingMode", numberFormat.RoundingMode);
-        result.CreateDataPropertyOrThrow("roundingPriority", numberFormat.RoundingPriority);
-        result.CreateDataPropertyOrThrow("trailingZeroDisplay", numberFormat.TrailingZeroDisplay);
+        numberFormat.DigitOptions.DefineRounding(result);
 
         return result;
     }

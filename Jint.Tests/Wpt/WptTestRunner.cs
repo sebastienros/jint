@@ -1374,12 +1374,6 @@ public class WptTestRunner
         new("web-locks/query.https.any.js", "query() reports different ids for held locks from different contexts", WptDivergence.NeedsASecondClient),
         new("web-locks/query.https.any.js", "query() can observe a deadlock", WptDivergence.NeedsASecondClient),
 
-        // ---------------------------------------------------------------- console
-        // WebIDL §3.8 https://webidl.spec.whatwg.org/#es-namespaces specifies { [[Writable]]: true,
-        // [[Enumerable]]: false, [[Configurable]]: true } for a namespace property on the global object;
-        // WebApiRegistration installs `console` with PropertyFlag.ConfigurableEnumerableWritable.
-        new("console/console-is-a-namespace.any.js", "console has the right property descriptors", WptDivergence.NeedsTriage),
-
         // The three defects this corpus filed — an Error's `cause` was not carried, Blob and File were not
         // serializable at all, and %Object.prototype% was refused — were fixed by
         // https://github.com/sebastienros/jint/issues/3212, and their thirty rows left with them. What

@@ -6406,6 +6406,9 @@ any thread, even while its engine keeps running (see [Thread safety](thread-safe
 - **Copying a string no longer copies its text.** `var t = s`, passing `s` to a function or returning it used to
   copy the whole text of a `+=` result; it now costs nothing, and so does `s += x; t = s` in a loop, which was
   quadratic.
+- **What a right-hand side appends to the same variable is no longer in the result.** In `s += f()`, where `f` runs
+  `s += 'b'`, that `'b'` was kept when an earlier `+=` had built `s`. The left operand is now the text `s` had before
+  `f` ran, as the specification has it, and so it is for `-=`, `*=` and the other compound operators.
 
 ### 4.158 `EventSource` answers a `data:` URL ([#4283](https://github.com/sebastienros/jint/issues/4283))
 
@@ -10716,6 +10719,23 @@ new Intl.NumberFormat("sv", { notation: "scientific" })
 **What could break:** recorded, compared or parsed numbers in these notations in any locale but `en` and `en-US`, and code
 that takes the number out of `formatToParts` by its position.
 
+### 4.311 `console` is not enumerable on the global object
+
+`UseWebApis` and `UseConsole` installed the `console` property of the global object as enumerable. WebIDL makes a
+[namespace](https://webidl.spec.whatwg.org/#define-the-global-property-references) non-enumerable there, as Node does:
+
+```js
+Object.keys(globalThis).includes("console"); // earlier 5.0: true   5.x: false
+```
+
+The property is still writable and configurable, and the methods of `console` are still enumerable. The timers, `fetch`,
+`crypto`, `navigator` and the other enumerable globals do not change, and neither does a `console` the host registers itself
+before Jint installs its own.
+
+**What could break:** code that lists or copies the globals with `Object.keys`, `for...in`, `Object.assign` or a spread no
+longer gets `console`. Name it, or make it enumerable again with
+`engine.Execute("Object.defineProperty(globalThis, 'console', { enumerable: true })")`.
+
 ### 4.312 `Temporal` reads calendar fields the same way everywhere, and refuses the dates outside its limits
 
 Every type that takes an object of fields, in `from`, `with`, `compare`, `equals`, `until`, `since`, `toPlainDate` and
@@ -10751,6 +10771,33 @@ not agree:
 
 **What could break:** a script that relied on a date outside the limits, on a month code its calendar does not have, on fields
 that contradict each other, or on the order in which the fields of an object are read.
+
+### 4.313 `Intl.PluralRules` rounds as `Intl.NumberFormat` does, and `trailingZeroDisplay` works
+
+Both constructors now read the digit options with one implementation of
+[SetNumberFormatDigitOptions](https://tc39.es/ecma402/#sec-setnumberformatdigitoptions), and `select` reads the number that
+`Intl.NumberFormat` would write with the same options:
+
+| Expression | 4.x / earlier 5.0 | 5.x |
+| --- | --- | --- |
+| `new Intl.PluralRules("fr", { notation: "compact" }).select(999999.9)`, written `1 M` | `"other"` | `"many"` |
+| `new Intl.PluralRules("fr", { notation: "scientific" }).select(1234567)`, written `1,235E6` | `"other"` | `"many"` |
+| `new Intl.PluralRules("en", { minimumFractionDigits: 2, trailingZeroDisplay: "stripIfInteger" }).select(1)` | `"one"` in 4.x, `"other"` earlier in 5.0 | `"one"` |
+| `new Intl.NumberFormat("en", { minimumFractionDigits: 2, trailingZeroDisplay: "stripIfInteger" }).format(3)` | `3.00` | `3` |
+| `new Intl.NumberFormat("en", { notation: "compact", minimumFractionDigits: 2 }).format(1234567)` | `1.2M` in 4.x, `1.23M` earlier in 5.0 | `1.235M` |
+| `new Intl.NumberFormat("en", { minimumFractionDigits: 2, maximumFractionDigits: 1 })` | accepted | `RangeError` |
+| `new Intl.NumberFormat("en", { roundingIncrement: 5 })` | `RangeError` | accepted |
+
+`resolvedOptions()` changes with it:
+
+- `minimumFractionDigits` and `maximumFractionDigits` are missing where only significant digits count, as after
+  `{ maximumSignificantDigits: 3 }`. A fraction digit option that does not count is not checked either.
+- `Intl.PluralRules` also reports `roundingIncrement`, `roundingMode`, `roundingPriority` and `trailingZeroDisplay`, and under
+  `notation: "compact"` the digits that notation uses.
+
+**What could break:** a recorded number or plural category of these options, code that reads
+`resolvedOptions().maximumFractionDigits` without checking that it is there, and a `NumberFormat` whose minimum of fraction
+digits is above its maximum.
 
 ## 5. New in v5
 

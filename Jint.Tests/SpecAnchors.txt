@@ -15,7 +15,7 @@
 # resolving here until somebody re-runs that.
 #
 verified: 2026-12-23
-anchors: 1442
+anchors: 1444
 absent: 2
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
@@ -995,6 +995,7 @@ ecma402 sec-datetimeformat-format-record
 ecma402 sec-datetimeformat-range-pattern-format-record
 ecma402 sec-datetimeformat-range-pattern-part-record
 ecma402 sec-datetimeformat-range-pattern-record
+ecma402 sec-defaultnumberoption
 ecma402 sec-durationsign
 ecma402 sec-formatdatetime
 ecma402 sec-formatdatetimepattern
@@ -1089,6 +1090,7 @@ ecma402 sec-properties-of-the-intl-collator-prototype-object
 ecma402 sec-regionpreference
 ecma402 sec-resolvelocale
 ecma402 sec-resolveoptions
+ecma402 sec-resolveplural
 ecma402 sec-runtime-semantics-stringintlmv
 ecma402 sec-segment-iterator-objects
 ecma402 sec-segments-objects
