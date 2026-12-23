@@ -149,8 +149,13 @@ public class TemporalCalendarProviderTests
     {
         var engine = new Engine(options => options.Temporal.CalendarProvider = new WithinTheLimitsOnly());
 
-        engine.Evaluate($"(function () {{ try {{ return String(Temporal.PlainMonthDay.from({{ calendar: 'acme', {fields} }})); }} catch (e) {{ return e.constructor.name; }} }})()")
-            .AsString().Should().Be("RangeError");
+        foreach (var type in new[] { "PlainDate", "PlainDateTime", "PlainYearMonth", "PlainMonthDay" })
+        {
+            engine.Evaluate($"(function () {{ try {{ return String(Temporal.{type}.from({{ calendar: 'acme', {fields} }})); }} catch (e) {{ return e.constructor.name; }} }})()")
+                .AsString().Should().Be("RangeError", type);
+            engine.Evaluate($"(function () {{ try {{ return String(Temporal.{type}.from({{ calendar: 'acme', year: 1445, monthCode: 'M01', day: 1 }}).with({{ {fields.Replace(", day: 1", "")} }})); }} catch (e) {{ return e.constructor.name; }} }})()")
+                .AsString().Should().Be("RangeError", type);
+        }
     }
 
     /// <summary>ISO 8601 and the calendars that count as it does never reach the provider, whatever it says it supports.</summary>

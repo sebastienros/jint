@@ -92,7 +92,7 @@ internal sealed partial class PlainMonthDayPrototype : Prototype
             Throw.TypeError(_realm, "timeZone property not supported");
         }
 
-        var given = _constructor.ReadFields(obj, md.Calendar);
+        var given = CalendarFieldsRecord.Read(_engine, _realm, obj, md.Calendar, CalendarFieldNames.Date);
         if (given == default)
         {
             Throw.TypeError(_realm, "with argument must have at least one temporal property");
@@ -100,15 +100,7 @@ internal sealed partial class PlainMonthDayPrototype : Prototype
 
         var overflow = TemporalHelpers.GetOverflowOption(_realm, options);
 
-        // https://tc39.es/proposal-temporal/#sec-temporal-calendarmergefields: a month and a month code replace each other.
-        // The year of the reference date is no field of a month-day, so it is not merged.
-        var hasMonth = given.Month.HasValue || given.MonthCode is not null;
-        var fields = given with
-        {
-            Day = given.Day ?? TemporalHelpers.CalendarDay(md.Calendar, md.IsoDate, _engine),
-            MonthCode = hasMonth ? given.MonthCode : TemporalHelpers.CalendarMonthCode(md.Calendar, md.IsoDate, _engine),
-        };
-
+        var fields = CalendarFieldsRecord.FromIsoDate(_engine, md.Calendar, md.IsoDate, CalendarFieldNames.MonthDay).Merge(in given);
         return _constructor.FromFields(md.Calendar, in fields, overflow);
     }
 
@@ -119,7 +111,7 @@ internal sealed partial class PlainMonthDayPrototype : Prototype
     private JsBoolean Equals(JsValue thisObject, JsValue other)
     {
         var md = ValidatePlainMonthDay(thisObject);
-        var otherMd = _constructor.ToTemporalMonthDay(other, "constrain");
+        var otherMd = _constructor.ToTemporalMonthDay(other);
 
         return md.IsoDate.Year == otherMd.IsoDate.Year &&
                md.IsoDate.Month == otherMd.IsoDate.Month &&
@@ -237,33 +229,11 @@ internal sealed partial class PlainMonthDayPrototype : Prototype
 
         var obj = item.AsObject();
 
-        // Read era/eraYear for era-supporting calendars (alphabetically before year)
-        var eraYear = TemporalHelpers.ReadEraFields(_realm, obj, md.Calendar);
+        var given = CalendarFieldsRecord.Read(_engine, _realm, obj, md.Calendar, CalendarFieldNames.Year);
+        var fields = CalendarFieldsRecord.FromIsoDate(_engine, md.Calendar, md.IsoDate, CalendarFieldNames.MonthDay).Merge(in given);
+        var date = fields.ToIsoDate(_engine, _realm, md.Calendar, "constrain");
 
-        int year;
-        if (eraYear.HasValue)
-        {
-            year = eraYear.Value;
-            obj.Get("year");
-        }
-        else
-        {
-            var yearProp = obj.Get("year");
-            if (yearProp.IsUndefined())
-            {
-                Throw.TypeError(_realm, "year is required");
-            }
-
-            year = TemporalHelpers.ToIntegerWithTruncationAsInt(_realm, yearProp);
-        }
-
-        var date = TemporalHelpers.RegulateIsoDate(year, md.IsoDate.Month, md.IsoDate.Day, "constrain");
-        if (date is null)
-        {
-            Throw.RangeError(_realm, "Invalid date");
-        }
-
-        return _engine.Realm.Intrinsics.TemporalPlainDate.Construct(date.Value, md.Calendar);
+        return _realm.Intrinsics.TemporalPlainDate.Construct(date, md.Calendar);
     }
 
     private string GetCalendarNameOption(ObjectInstance? options)
