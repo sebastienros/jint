@@ -50,26 +50,35 @@ internal sealed partial class DisplayNamesPrototype : Prototype
     {
         var displayNames = ValidateDisplayNames(thisObject);
 
-        // code argument is required
-        if (code.IsUndefined())
-        {
-            Throw.TypeError(_realm, "Code argument is required");
-        }
-
         var codeString = TypeConverter.ToString(code);
 
-        // Validate code based on type
-        if (!ValidateCode(displayNames.DisplayType, codeString))
+        if (!IsValidCode(displayNames.DisplayType, codeString))
         {
             Throw.RangeError(_realm, $"Invalid code '{codeString}' for type '{displayNames.DisplayType}'");
         }
 
-        var result = displayNames.Of(codeString);
+        var result = displayNames.Of(CanonicalizeCode(displayNames.DisplayType, codeString));
 
         return result != null ? new JsString(result) : JsValue.Undefined;
     }
 
-    private static bool ValidateCode(string type, string code)
+    /// <summary>
+    /// https://tc39.es/ecma402/#sec-canonicalcodefordisplaynames
+    /// The case-regularized form of a code <see cref="IsValidCode"/> accepts; a language tag has its aliases replaced too.
+    /// </summary>
+    private static string CanonicalizeCode(string type, string code)
+    {
+        return type switch
+        {
+            "language" => IntlUtilities.CanonicalizeUnicodeLocaleId(code),
+            "region" or "currency" => code.ToUpperInvariant(),
+            "script" => char.ToUpperInvariant(code[0]) + code.Substring(1).ToLowerInvariant(),
+            "calendar" => code.ToLowerInvariant(),
+            _ => code
+        };
+    }
+
+    private static bool IsValidCode(string type, string code)
     {
         if (string.IsNullOrEmpty(code))
         {
@@ -272,12 +281,12 @@ internal sealed partial class DisplayNamesPrototype : Prototype
         // Region codes: 2 letter codes (US) or 3 digit codes (001)
         if (code.Length == 2)
         {
-            return char.IsLetter(code[0]) && char.IsLetter(code[1]);
+            return char.IsAsciiLetter(code[0]) && char.IsAsciiLetter(code[1]);
         }
 
         if (code.Length == 3)
         {
-            return char.IsDigit(code[0]) && char.IsDigit(code[1]) && char.IsDigit(code[2]);
+            return char.IsAsciiDigit(code[0]) && char.IsAsciiDigit(code[1]) && char.IsAsciiDigit(code[2]);
         }
 
         return false;
@@ -293,7 +302,7 @@ internal sealed partial class DisplayNamesPrototype : Prototype
 
         foreach (var c in code)
         {
-            if (!char.IsLetter(c))
+            if (!char.IsAsciiLetter(c))
             {
                 return false;
             }
@@ -312,7 +321,7 @@ internal sealed partial class DisplayNamesPrototype : Prototype
 
         foreach (var c in code)
         {
-            if (!char.IsLetter(c))
+            if (!char.IsAsciiLetter(c))
             {
                 return false;
             }

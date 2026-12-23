@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Globalization;
 using Jint.Native.Function;
 using Jint.Native.Object;
 using Jint.Runtime;
@@ -99,9 +98,6 @@ internal sealed partial class DisplayNamesConstructor : Constructor
         var availableLocales = IntlUtilities.GetAvailableLocales();
         var resolvedLocale = ResolveDisplayNamesLocale(_engine, availableLocales, requestedLocales, localeMatcher);
 
-        // Get CultureInfo for the locale
-        var culture = IntlUtilities.GetCultureInfo(resolvedLocale) ?? CultureInfo.InvariantCulture;
-
         return new JsDisplayNames(
             _engine,
             proto,
@@ -109,8 +105,7 @@ internal sealed partial class DisplayNamesConstructor : Constructor
             type,
             style,
             fallback,
-            languageDisplay,
-            culture);
+            languageDisplay);
     }
 
     private string GetStringOption(ObjectInstance options, string property, in StringSearchValues values, string fallback)

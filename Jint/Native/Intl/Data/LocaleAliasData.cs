@@ -53,6 +53,13 @@ internal static partial class LocaleAliasData
         return changed;
     }
 
+    /// <summary>
+    /// The region that took the place of <paramref name="region"/>, a deprecated or numeric code in upper case, as
+    /// <see cref="Apply"/> replaces it in a tag that names no language: <c>BU</c> is <c>MM</c>. Null if none did.
+    /// </summary>
+    internal static string? GetReplacementRegion(string region)
+        => TerritoryAliases.TryGetValue(region, out var regions) ? ChooseRegion(AnyLanguage, script: null, regions) : null;
+
     private static bool ApplyLanguageRule(ref string language, ref string? script, ref string? region, List<string> variants)
     {
         foreach (var rule in _rules.Value)

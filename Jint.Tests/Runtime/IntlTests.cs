@@ -1922,18 +1922,30 @@ public class IntlTests
     }
 
     /// <summary>
-    /// <c>Intl.DisplayNames</c> reads the same list, which is what its own comment said it was for: it named
-    /// a calendar exactly when <c>Intl.supportedValuesOf('calendar')</c> did, through a second membership
-    /// scan and a hand-written <c>gregorian</c> special case.
+    /// <c>Intl.DisplayNames</c> has a name for every calendar <c>Intl.supportedValuesOf('calendar')</c> lists.
     /// </summary>
     [Test]
-    public void DisplayNamesOffersANameForExactlyTheAvailableCalendars()
+    public void DisplayNamesOffersANameForEveryAvailableCalendar()
     {
-        _engine.Evaluate("new Intl.DisplayNames('en', { type: 'calendar' }).of('gregory')")
-            .AsString().Should().Be("Gregorian Calendar");
-        _engine.Evaluate("new Intl.DisplayNames('en', { type: 'calendar' }).of('islamicc')")
-            .AsString().Should().Be("Islamic (civil) Calendar");
-        _engine.Evaluate("new Intl.DisplayNames('en', { type: 'calendar' }).of('mayan')")
-            .AsString().Should().Be("mayan");
+        _engine.Evaluate("""
+            const names = new Intl.DisplayNames('en', { type: 'calendar', fallback: 'none' });
+            Intl.supportedValuesOf('calendar').filter(calendar => names.of(calendar) === undefined).join();
+            """).AsString().Should().Be("");
+    }
+
+    /// <summary>
+    /// <c>Intl.supportedValuesOf('currency')</c> lists the currencies <c>Intl.DisplayNames</c> has a name for and no other, on
+    /// every platform: https://tc39.es/ecma402/#sec-availablecanonicalcurrencies.
+    /// </summary>
+    [Test]
+    public void TheSupportedCurrenciesAreThoseWithAName()
+    {
+        _engine.Evaluate("""
+            const names = new Intl.DisplayNames('en', { type: 'currency', fallback: 'none' });
+            const letters = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
+            const named = letters.flatMap(a => letters.flatMap(b => letters.map(c => a + b + c))).filter(code => names.of(code) !== undefined);
+            const listed = Intl.supportedValuesOf('currency');
+            [listed.length, listed.join() === named.join(), listed.includes('EUR'), listed.includes('DEM')].join();
+            """).AsString().Should().Be("307,true,true,true");
     }
 }

@@ -10741,7 +10741,7 @@ thirty currencies. The name and the code stood where .NET puts a symbol. All of 
   dollar, the euro, the pound, the yen and the other symbols CLDR has in English are what they were.
 - `CurrencyData` has `DisplayNameZero`, `DisplayNameOne`, `DisplayNameTwo`, `DisplayNameFew` and `DisplayNameMany` for a
   provider's plural names. One that is null is `DisplayName`, so a provider that sets that alone still works.
-- CLDR's names are embedded as `CurrencyNames.bin`, which adds 545 KB to the assembly.
+- CLDR's names are embedded as `CurrencyNames.bin`, which adds 596 KB to the assembly.
 
 **What could break:** recorded, compared or parsed currency amounts, above all with a name or a code or outside American
 English, and code that takes the currency out of `formatToParts` by its position.
@@ -10847,6 +10847,40 @@ overflowed for the largest ones. It is now rounded as a string of the same digit
 
 **What could break:** a recorded number, amount or plural category, under any `roundingMode`, of a Number with many digits
 after the last one written, or of a large one half way between two results.
+
+### 4.315 `Intl.DisplayNames` answers in the locale's language
+
+`Intl.DisplayNames` had English names for scripts, calendars, date-time fields and currencies, and took those of languages
+and regions from .NET, which often has them in their own language or in English. All of them are now CLDR 48's for the
+locale:
+
+| Locale, type and options | Code | 4.x / earlier 5.0 | 5.x |
+| --- | --- | --- | --- |
+| `de`, `language` | `fr` | `French` | `Französisch` |
+| `ja`, `region` | `DE` | `Deutschland` | `ドイツ` |
+| `ja`, `script` | `Cyrl` | `Cyrillic` | `キリル文字` |
+| `de`, `currency` | `USD` | `USD` | `US-Dollar` |
+| `de`, `calendar` | `buddhist` | `Buddhist Calendar` | `Buddhistischer Kalender` |
+| `ja`, `dateTimeField` | `month` | `month` | `月` |
+| `en`, `language` | `en-GB` | `English (United Kingdom)` | `British English` |
+| `en`, `language`, `languageDisplay: "standard"` | `en-GB` | `English (United Kingdom)` | `English (United Kingdom)` |
+| `en`, `region`, `style: "short"` | `US` | `United States` | `US` |
+| `en`, `dateTimeField`, `style: "short"` | `year` | `year` | `yr.` |
+| `en`, `calendar` | `islamic-civil` | `Islamic (civil) Calendar` | `Hijri Calendar (tabular, civil epoch)` |
+
+- `languageDisplay` and `style` are followed; both were ignored.
+- A code is canonicalized first, as the specification says, and it is the canonical code that comes back where there is no
+  name: `of("xy")` is `"XY"` for a region, and `of("iw")` is `Hebrew`.
+- A language tag has a name if all of its subtags do. .NET made one up for some that do not.
+- `of()` without an argument is a `RangeError`, no longer a `TypeError`.
+- `DefaultCldrProvider.GetCurrencyDisplayName` answers for every locale, no longer for English alone. A provider that
+  overrides it still replaces the name.
+- `Intl.supportedValuesOf("currency")` lists the 307 currencies that have a name, on every platform. It listed those of the
+  regions .NET knows, about 150, without the ones no longer in use.
+- CLDR's names are embedded as `DisplayNames.bin`, which adds 1.2 MB to the assembly.
+
+**What could break:** recorded or compared names, above all outside English, and code that expects a code back as it was
+written.
 
 ## 5. New in v5
 

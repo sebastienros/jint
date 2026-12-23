@@ -72,8 +72,9 @@ internal sealed class Inputs
     internal Dictionary<string, XDocument> ZoneXml { get; }
 
     /// <summary>
-    /// <c>package/main/&lt;locale&gt;/territories.json</c> from cldr-localenames-full, for the countries a time zone's
-    /// generic location name names.
+    /// <c>package/main/&lt;locale&gt;/languages.json</c>, <c>territories.json</c>, <c>scripts.json</c>, <c>variants.json</c> and
+    /// <c>localeDisplayNames.json</c> from cldr-localenames-full, for <c>Intl.DisplayNames</c> and for the countries a time
+    /// zone's generic location name names.
     /// </summary>
     internal Dictionary<string, byte[]> LocaleNameFiles { get; }
 
@@ -144,7 +145,12 @@ internal sealed class Inputs
         var localeNames = pin.Package("cldr-localenames-full");
         var localeNamesTarball = await FetchAsync(http, localeNames.Tarball, Path.Combine(cacheDirectory, localeNames.FileName), bytes => Integrity(bytes) == localeNames.Integrity, "npm integrity " + localeNames.Integrity).ConfigureAwait(false);
         var localeNameFiles = ReadTarball(localeNamesTarball, static name =>
-            name.StartsWith("package/main/", StringComparison.Ordinal) && name.EndsWith("/territories.json", StringComparison.Ordinal));
+            name.StartsWith("package/main/", StringComparison.Ordinal)
+            && (name.EndsWith("/languages.json", StringComparison.Ordinal)
+                || name.EndsWith("/territories.json", StringComparison.Ordinal)
+                || name.EndsWith("/scripts.json", StringComparison.Ordinal)
+                || name.EndsWith("/variants.json", StringComparison.Ordinal)
+                || name.EndsWith("/localeDisplayNames.json", StringComparison.Ordinal)));
 
         var numbers = pin.Package("cldr-numbers-full");
         var numbersTarball = await FetchAsync(http, numbers.Tarball, Path.Combine(cacheDirectory, numbers.FileName), bytes => Integrity(bytes) == numbers.Integrity, "npm integrity " + numbers.Integrity).ConfigureAwait(false);

@@ -114,4 +114,8 @@ names its months. A host provider's month names for a calendar counting months o
 calendar's month number; its era names reach the Gregorian calendar only. A Japanese date before Meiji is written in its
 Gregorian year, and a Hebrew date in `he` or `yi` in the formatter's digits where CLDR writes Hebrew numerals.
 
+`Intl.DisplayNames` names languages, regions, scripts, currencies, calendars and date-time fields with CLDR 48.2's names in
+every locale: in `ja`, `fr` is `フランス語`. A provider's `GetCurrencyDisplayName` takes the place of CLDR's name of a
+currency, and `null` leaves it without one. The other names are not replaceable.
+
 Choose providers before engine construction; the `Options` instance is frozen when an engine consumes it.

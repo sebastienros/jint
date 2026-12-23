@@ -9,7 +9,8 @@ namespace Jint.CldrDates.Generator;
 /// <remarks>
 /// A currency's slot is its values in the order of <see cref="Fields"/>, separated by line feeds and without the empty ones
 /// at the end; it is empty where the locale knows nothing of the currency. What the runtime reads back without a value is
-/// left out: a symbol that is the code, a narrow symbol that is the symbol, and a plural category's name that is other's.
+/// left out: a symbol that is the code, a narrow symbol that is the symbol, and a name, that of a plural category or the one
+/// without a number, that is other's. A few currencies have no name without a number, and are read back with other's.
 /// </remarks>
 internal static class CurrencyNameSlots
 {
@@ -22,7 +23,7 @@ internal static class CurrencyNameSlots
     /// </summary>
     private static readonly string[] Fields =
     [
-        "symbol", "symbol-alt-narrow", "displayName-count-other", "displayName-count-one", "displayName-count-few",
+        "symbol", "symbol-alt-narrow", "displayName-count-other", "displayName", "displayName-count-one", "displayName-count-few",
         "displayName-count-many", "displayName-count-two", "displayName-count-zero", "pattern", "decimal", "group",
     ];
 
@@ -66,9 +67,9 @@ internal static class CurrencyNameSlots
     {
         var values = Fields.Select(field => Text(currency, field)).ToArray();
         var other = values[2];
-        if (other.Length == 0 && Text(currency, "displayName").Length > 0)
+        if (other.Length == 0 && values[3].Length > 0)
         {
-            problems.Add($"{where} has a name and none for the category other");
+            problems.Add($"{where} has a name but none for the category other");
         }
 
         if (values[0] == code)
@@ -94,14 +95,14 @@ internal static class CurrencyNameSlots
             }
         }
 
-        if (values[8].Length > 0)
+        if (values[9].Length > 0)
         {
-            if (GroupSizes.Of(values[8]) != new GroupSizes(3, 3))
+            if (GroupSizes.Of(values[9]) != new GroupSizes(3, 3))
             {
-                problems.Add($"{where}: its own pattern {values[8]} does not group by threes");
+                problems.Add($"{where}: its own pattern {values[9]} does not group by threes");
             }
 
-            values[8] = NumberPatterns.CurrencyPatternOf(values[8], out var problem);
+            values[9] = NumberPatterns.CurrencyPatternOf(values[9], out var problem);
             if (problem is not null)
             {
                 problems.Add($"{where}: its own pattern {problem}");
