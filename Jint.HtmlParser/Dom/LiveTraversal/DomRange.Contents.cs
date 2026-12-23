@@ -110,13 +110,15 @@ public sealed partial class DomRange
     public DocumentFragment ExtractContents() => CopyContents(true);
     /// <summary>Creates a document fragment containing copies of selected data and nodes, without changing this range.</summary>
     public DocumentFragment CloneContents() => CopyContents(false);
-    private sealed class CopyFrame(List<ContentPart> parts, DocumentFragment output, Node? finishTarget)
+    private sealed class CopyFrame(List<ContentPart> parts, Node output)
     {
         internal readonly List<ContentPart> Parts = parts;
-        internal readonly DocumentFragment Output = output;
-        internal readonly Node? FinishTarget = finishTarget;
+        internal readonly Node Output = output;
         internal int Index;
     }
+    // The DOM algorithm fills a fragment per partly selected ancestor and appends it to that ancestor's copy, which
+    // moves everything copied so far once per level. Each node is appended straight to its copied parent instead:
+    // the source changes in the same order, and nothing can observe the copies before this returns.
     private DocumentFragment CopyContents(bool extract)
     {
         using var mutation = new RangeMutationScope(LiveTraversalTracking.DocumentOf(Start.Container));
@@ -133,19 +135,15 @@ public sealed partial class DomRange
         {
             var collapse = CollapsePoint(start, end); Repair(true, collapse); Repair(false, collapse);
         }
-        var frames = new Stack<CopyFrame>(); frames.Push(new(plan, fragment, null));
+        var frames = new Stack<CopyFrame>(); frames.Push(new(plan, fragment));
         while (frames.TryPeek(out var frame))
         {
-            if (frame.Index == frame.Parts.Count)
-            {
-                frames.Pop();
-                frame.FinishTarget?.AppendChild(frame.Output);
-                continue;
-            }
+            if (frame.Index == frame.Parts.Count) { frames.Pop(); continue; }
             var part = frame.Parts[frame.Index++];
             if (!part.Partial)
             {
-                frame.Output.AppendChild(extract ? part.Source : part.Source.CloneNode(true));
+                if (extract) frame.Output.AppendChild(part.Source);
+                else NodeCloner.CloneInto(frame.Output, part.Source);
                 continue;
             }
             var clone = part.Source.CloneNode();
@@ -153,13 +151,13 @@ public sealed partial class DomRange
             {
                 var selected = NativeCharacterData.SubstringData(part.Source, part.Offset, part.Count);
                 NativeCharacterData.ReplaceData(clone, 0, NativeCharacterData.GetLength(clone), selected);
-                frame.Output.AppendChild(clone);
+                frame.Output.AppendClonedChild(clone);
                 if (extract) NativeCharacterData.ReplaceData(part.Source, part.Offset, part.Count, string.Empty);
             }
             else
             {
-                frame.Output.AppendChild(clone);
-                frames.Push(new(part.Children, part.Source.OwnerDocument!.CreateDocumentFragment(), clone));
+                frame.Output.AppendClonedChild(clone);
+                frames.Push(new(part.Children, clone));
             }
         }
         return fragment;

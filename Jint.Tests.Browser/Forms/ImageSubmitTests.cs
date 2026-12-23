@@ -123,6 +123,60 @@ public sealed class ImageSubmitTests
         (await Entries(page)).Should().Be(clicked).And.Be("""[["go.x","12"],["go.y","3"]]""");
     }
 
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/input.html#image-button-state-(type=image) — the coordinate is "relative to
+    /// the edge of the element's image", which starts inside the button's border and padding: a point on either is
+    /// negative, down to their width. A click and a tap at <paramref name="x"/> from the button's outer edge agree.
+    /// </summary>
+    [TestCase("border: 5px solid; padding: 0 7px", 20, 8)]
+    [TestCase("border: 5px solid", 20, 15)]
+    [TestCase("padding: 0 7px", 20, 13)]
+    [TestCase("border: 5px none; padding: 0 7px", 20, 13)]
+    [TestCase("padding: 0 10%", 60, 20)]
+    [TestCase("border-right: 5px solid; padding-right: 7px", 20, 20)]
+    [TestCase("border: 5px solid; padding: 0 7px; box-sizing: border-box", 20, 8)]
+    [TestCase("border: 5px solid; padding: 0 7px", 118, 106)]
+    [TestCase("border: 5px solid; padding: 0 7px", 8, -4)]
+    [TestCase("border: 5px solid; padding: 0 7px", 2.5, -9)]
+    [TestCase("border: 5px solid; padding: 0 7px", 0, -12)]
+    [TestCase("border: 5px solid; padding: 0 7px", 11.5, 0)]
+    public async Task TheCoordinateStartsAtTheEdgeOfTheImageInsideTheBorderAndPadding(string style, double x, int expected)
+    {
+        await using var browser = new global::Jint.Browser.Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync($"<form id=f style='width: 400px'><input id=image type=image name=go style='display: block; width: 100px; {style}' {AvailableImage}></form>");
+        await page.EvaluateAsync("f.onsubmit = e => e.preventDefault()");
+        var entries = $$"""[["go.x","{{expected}}"],["go.y","3"]]""";
+
+        await PointerClick(page, x, 3);
+        (await Entries(page)).Should().Be(entries);
+
+        // A scripted activation selects (0, 0), so what the tap leaves is its own.
+        await page.EvaluateAsync("document.getElementById('image').click()");
+        (await Entries(page)).Should().Be("""[["go.x","0"],["go.y","0"]]""");
+
+        await Tap(page, x, 3);
+        (await Entries(page)).Should().Be(entries);
+        page.Errors.Should().BeEmpty();
+    }
+
+    /// <summary>A click through the public API reuses the hit test that preceded its first event.</summary>
+    [Test]
+    public async Task APageClickMeasuresFromTheEdgeOfTheImage()
+    {
+        await using var browser = new global::Jint.Browser.Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<form id=f><input id=image type=image name=go style='display: block; width: 100px; "
+            + $"border-left: 20px solid; padding-left: 10px' {AvailableImage}></form>");
+        await page.EvaluateAsync("f.onsubmit = e => e.preventDefault()");
+
+        (await page.ClickAsync("#image")).Should().BeTrue();
+
+        // The centre of a 130px box, 30px of which come before the image.
+        (await Entries(page)).Should().Be("""[["go.x","35"],["go.y","8"]]""");
+        page.Errors.Should().BeEmpty();
+    }
+
     [Test]
     public async Task ATapTheDocumentCancelledSelectsNothingBecauseItActivatesNothing()
     {
@@ -501,7 +555,7 @@ public sealed class ImageSubmitTests
         // Page.ClickAsync — which is what the CDP Input domain and the Playwright adapter's
         // ILocator.ClickAsync reach — clicks the centre of the element's box, and the flat box model makes
         // that box a 16 px row the viewport wide whatever the image's own 64 × 32 says. So the coordinate
-        // is in the box model's geometry and can exceed naturalWidth; Dom/divergences.md records it.
+        // is in the box model's geometry and can exceed naturalWidth; Events/AGENTS.md records it.
         await using var fixture = await LoopbackPage.CreateAsync(server => server
             .MapHtml("/form", $"<form id=f action=/echo><input name=a value=1><input id=image type=image name=go {AvailableImage}></form>")
             .Map("/echo", request => LoopbackResponse.Html("<pre>" + System.Net.WebUtility.HtmlEncode(request.Query) + "</pre>")));

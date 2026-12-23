@@ -1597,17 +1597,16 @@ internal static class IntlUtilities
             // Remove Unicode extensions before creating CultureInfo
             var cultureTag = RemoveUnicodeExtensions(locale);
             // Use new CultureInfo() instead of GetCultureInfo() to get correct locale-specific
-            // data. GetCultureInfo returns a cached read-only culture that may have different
-            // NumberFormatInfo patterns (e.g., CurrencyNegativePattern).
+            // data. GetCultureInfo returns a cached read-only culture that may have different patterns.
             // useUserOverride: false ensures consistent behavior regardless of Windows regional settings.
             //
             // Read-only because the instance is cached process-wide and handed to every engine: a write to
             // its DateTimeFormat or NumberFormat would be one engine's setting becoming another engine's
             // formatting, with nothing to report it. useUserOverride:false does not make a CultureInfo
             // read-only - only CultureInfo.ReadOnly does - and wrapping does not undo the line above,
-            // because it marks the instance it is given rather than re-resolving the culture. Both places
-            // that adjust a format (DateTimeFormatConstructor, NumberFormatConstructor) clone first, and a
-            // clone of a read-only culture or format is writable.
+            // because it marks the instance it is given rather than re-resolving the culture. The place
+            // that adjusts a format (DateTimeFormatConstructor) clones first, and a clone of a read-only
+            // culture or format is writable.
             return CultureInfo.ReadOnly(new CultureInfo(cultureTag, false));
         }
         catch (CultureNotFoundException)

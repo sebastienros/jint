@@ -113,105 +113,18 @@ public class DefaultCldrProvider : ICldrProvider
     /// <inheritdoc />
     public virtual CurrencyData? GetCurrencyData(string locale, string currencyCode)
     {
+        // CLDR's names of the locale that serves the tag; a currency it has none for is written as its code.
+        var names = CurrencyNameData.Shared.GetLocale(locale).GetNames(currencyCode);
         return new CurrencyData
         {
-            Symbol = LocaleAwareCurrencySymbol(locale, currencyCode),
-            NarrowSymbol = NarrowCurrencySymbol(currencyCode),
-            DisplayName = CurrencyAmountName(currencyCode)
-        };
-    }
-
-    /// <summary>
-    /// Some locales prefix a foreign currency with its country, so that "$" stays the local currency.
-    /// </summary>
-    private static string LocaleAwareCurrencySymbol(string locale, string currencyCode)
-    {
-        if (string.Equals(currencyCode, "USD", StringComparison.Ordinal))
-        {
-            var parts = locale.Split('-');
-            var language = parts[0];
-            var region = parts.Length > 1 ? parts[parts.Length - 1] : "";
-
-            // Taiwan, Korea and the Chinese locales other than Hong Kong write USD as "US$"
-            if (string.Equals(region, "TW", StringComparison.Ordinal) ||
-                string.Equals(region, "KR", StringComparison.Ordinal) ||
-                (string.Equals(language, "zh", StringComparison.Ordinal) && !string.Equals(region, "HK", StringComparison.Ordinal)))
-            {
-                return "US$";
-            }
-        }
-
-        return CurrencySymbol(currencyCode);
-    }
-
-    private static string CurrencySymbol(string currencyCode)
-    {
-        return currencyCode switch
-        {
-            "USD" => "$",
-            "EUR" => "\u20AC",
-            "GBP" => "\u00A3",
-            "JPY" => "\u00A5",
-            "CNY" => "\u00A5",
-            "KRW" => "\u20A9",
-            "INR" => "\u20B9",
-            "RUB" => "\u20BD",
-            "BRL" => "R$",
-            "CAD" => "CA$",
-            "AUD" => "A$",
-            "CHF" => "CHF",
-            "HKD" => "HK$",
-            "SGD" => "S$",
-            "SEK" => "kr",
-            "NOK" => "kr",
-            "DKK" => "kr",
-            "MXN" => "MX$",
-            "NZD" => "NZ$",
-            "ZAR" => "R",
-            "TWD" => "NT$",
-            "THB" => "\u0E3F",
-            "PLN" => "z\u0142",
-            "TRY" => "\u20BA",
-            "ILS" => "\u20AA",
-            "AED" => "\u062F.\u0625",
-            "SAR" => "\uFDFC",
-            "PHP" => "\u20B1",
-            "MYR" => "RM",
-            "IDR" => "Rp",
-            "CZK" => "K\u010D",
-            "HUF" => "Ft",
-            _ => currencyCode
-        };
-    }
-
-    private static string NarrowCurrencySymbol(string currencyCode)
-    {
-        // Most currencies narrow to their ordinary symbol; the exceptions are the ones whose
-        // ordinary symbol carries a country prefix to disambiguate it from another dollar.
-        return currencyCode switch
-        {
-            "CAD" or "AUD" or "HKD" or "SGD" or "NZD" or "MXN" or "TWD" => "$",
-            _ => CurrencySymbol(currencyCode)
-        };
-    }
-
-    private static string CurrencyAmountName(string currencyCode)
-    {
-        return currencyCode switch
-        {
-            "USD" => "US dollars",
-            "EUR" => "euros",
-            "GBP" => "British pounds",
-            "JPY" => "Japanese yen",
-            "CNY" => "Chinese yuan",
-            "KRW" => "South Korean won",
-            "INR" => "Indian rupees",
-            "RUB" => "Russian rubles",
-            "BRL" => "Brazilian reals",
-            "CAD" => "Canadian dollars",
-            "AUD" => "Australian dollars",
-            "CHF" => "Swiss francs",
-            _ => currencyCode
+            Symbol = names?.Symbol ?? currencyCode,
+            NarrowSymbol = names?.NarrowSymbol,
+            DisplayName = names?.Other ?? currencyCode,
+            DisplayNameZero = names?.Zero,
+            DisplayNameOne = names?.One,
+            DisplayNameTwo = names?.Two,
+            DisplayNameFew = names?.Few,
+            DisplayNameMany = names?.Many,
         };
     }
 

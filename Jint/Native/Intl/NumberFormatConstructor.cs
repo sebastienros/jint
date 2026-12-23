@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Globalization;
 using System.Text;
 using Jint.Native.Function;
 using Jint.Native.Object;
@@ -102,18 +101,21 @@ internal sealed partial class NumberFormatConstructor : Constructor
         // SetNumberFormatUnitOptions - read style, currency, currencyDisplay, currencySign, unit, unitDisplay
         var style = GetStringOption(optionsObj, "style", StyleValues, "decimal");
 
-        // Read currency option (always read, validate if style is currency)
+        // Read currency option: read and validated for every style, but [[Currency]] is set for the currency style alone
+        var isCurrency = string.Equals(style, "currency", StringComparison.Ordinal);
         var currencyValue = optionsObj.Get("currency");
         string? currency = null;
         if (!currencyValue.IsUndefined())
         {
-            currency = TypeConverter.ToString(currencyValue).ToUpperInvariant();
-            if (!IsWellFormedCurrencyCode(currency))
+            var code = TypeConverter.ToString(currencyValue).ToUpperInvariant();
+            if (!IsWellFormedCurrencyCode(code))
             {
-                Throw.RangeError(_realm, $"Invalid currency code: {currency}");
+                Throw.RangeError(_realm, $"Invalid currency code: {code}");
             }
+
+            currency = isCurrency ? code : null;
         }
-        else if (string.Equals(style, "currency", StringComparison.Ordinal))
+        else if (isCurrency)
         {
             Throw.TypeError(_realm, "Currency code is required with currency style");
         }
@@ -148,7 +150,7 @@ internal sealed partial class NumberFormatConstructor : Constructor
 
         // The digits of the currency only apply when notation is "standard"
         int minimumFractionDigitsDefault, maximumFractionDigitsDefault;
-        if (string.Equals(style, "currency", StringComparison.Ordinal) && string.Equals(notation, "standard", StringComparison.Ordinal))
+        if (isCurrency && string.Equals(notation, "standard", StringComparison.Ordinal))
         {
             minimumFractionDigitsDefault = maximumFractionDigitsDefault = GetCurrencyDigits(currency!);
         }
@@ -165,38 +167,10 @@ internal sealed partial class NumberFormatConstructor : Constructor
         var useGrouping = GetUseGroupingOption(optionsObj, notation);
         var signDisplay = GetStringOption(optionsObj, "signDisplay", SignDisplayValues, "auto");
 
-        // Get NumberFormatInfo for the locale
-        // Try the first requested locale first (e.g., "zh-TW") before falling back to resolved locale (e.g., "zh")
-        // This ensures we get locale-specific data like NaN symbols from the exact requested locale
-        CultureInfo culture;
-        if (requestedLocales.Count > 0)
-        {
-            culture = IntlUtilities.GetCultureInfo(requestedLocales[0])
-                      ?? IntlUtilities.GetCultureInfo(resolvedLocale)
-                      ?? CultureInfo.InvariantCulture;
-        }
-        else
-        {
-            culture = IntlUtilities.GetCultureInfo(resolvedLocale) ?? CultureInfo.InvariantCulture;
-        }
-        var numberFormatInfo = (NumberFormatInfo) culture.NumberFormat.Clone();
-
-        // Apply currency symbol based on currencyDisplay option. "code" is the currency code by
-        // specification, so it is the one display the provider is not asked about.
-        if (currency != null)
-        {
-            var currencyData = currencyDisplay is "code"
-                ? null
-                : _engine.Options.Intl.CldrProvider.GetCurrencyData(resolvedLocale, currency);
-
-            numberFormatInfo.CurrencySymbol = currencyDisplay switch
-            {
-                "code" => currency, // e.g., "USD"
-                "narrowSymbol" => currencyData?.NarrowSymbol ?? currencyData?.Symbol ?? currency, // e.g., "$"
-                "name" => currencyData?.DisplayName ?? currency, // e.g., "US dollars"
-                _ => currencyData?.Symbol ?? currency // "symbol": "$", or "US$" depending on locale
-            };
-        }
+        // "code" is the currency code by specification, so it is the one display the provider is not asked about.
+        var currencyData = currency is null || currencyDisplay is "code"
+            ? null
+            : _engine.Options.Intl.CldrProvider.GetCurrencyData(resolvedLocale, currency);
 
         // Resolve numbering system per https://tc39.es/ecma402/#sec-resolvelocale (9.2.7) step 13 for the
         // relevant extension key "nu":
@@ -262,6 +236,7 @@ internal sealed partial class NumberFormatConstructor : Constructor
             Data.NumberSymbolData.Of(resolvedLocale, resolvedNumberingSystem),
             style,
             currency,
+            currencyData,
             currencyDisplay,
             currencySign,
             unit,
@@ -270,9 +245,7 @@ internal sealed partial class NumberFormatConstructor : Constructor
             compactDisplay,
             signDisplay,
             useGrouping,
-            in digitOptions,
-            numberFormatInfo,
-            culture);
+            in digitOptions);
     }
 
     /// <summary>
@@ -289,6 +262,7 @@ internal sealed partial class NumberFormatConstructor : Constructor
             Data.NumberSymbolData.Of(locale, "latn"),
             style: "decimal",
             currency: null,
+            currencyData: null,
             currencyDisplay: null,
             currencySign: null,
             unit: null,
@@ -297,9 +271,7 @@ internal sealed partial class NumberFormatConstructor : Constructor
             compactDisplay,
             signDisplay: "auto",
             useGrouping: "false",
-            in digitOptions,
-            NumberFormatInfo.InvariantInfo,
-            CultureInfo.InvariantCulture);
+            in digitOptions);
     }
 
     private bool IsSupportedNumberingSystem(string numberingSystem)

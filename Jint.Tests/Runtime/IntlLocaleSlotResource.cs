@@ -9,8 +9,8 @@ namespace Jint.Tests.Runtime;
 
 /// <summary>
 /// Decodes a resource of slots per CLDR locale that <c>tools/cldr-dates</c> writes - <c>TimeZoneNames.bin</c>,
-/// <c>RelativeTimePatterns.bin</c>, <c>ListPatterns.bin</c>, <c>UnitPatterns.bin</c>, <c>CompactPatterns.bin</c> -
-/// independently of <c>LocaleSlotData</c>, which reads them in the engine.
+/// <c>RelativeTimePatterns.bin</c>, <c>ListPatterns.bin</c>, <c>UnitPatterns.bin</c>, <c>CompactPatterns.bin</c>,
+/// <c>CurrencyNames.bin</c> - independently of <c>LocaleSlotData</c>, which reads them in the engine.
 /// </summary>
 internal static class IntlLocaleSlotResource
 {

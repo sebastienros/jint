@@ -4,8 +4,8 @@ using System.Text.RegularExpressions;
 using Jint.CldrDates.Generator;
 
 // Regenerates Jint/Native/Intl/Data/DateTimePatterns.bin, DateTimeCalendarPatterns.bin, TimeZoneNames.bin,
-// RelativeTimePatterns.bin, ListPatterns.bin, UnitPatterns.bin and CompactPatterns.bin, their headers, and
-// MetaZoneData.Data.cs, DefaultNumberingSystemData.Data.cs, PluralRulesData.Data.cs, NumberSymbolData.Data.cs,
+// RelativeTimePatterns.bin, ListPatterns.bin, UnitPatterns.bin, CompactPatterns.bin and CurrencyNames.bin, their headers,
+// and MetaZoneData.Data.cs, DefaultNumberingSystemData.Data.cs, PluralRulesData.Data.cs, NumberSymbolData.Data.cs,
 // AvailableLocaleData.Data.cs and LocaleAliasData.Data.cs from the CLDR release pinned in tools/cldr-dates/pin.json. See
 // tools/cldr-dates/README.md. The build never runs this.
 
@@ -49,6 +49,8 @@ var unitBinPath = Path.Combine(dataDirectory, "UnitPatterns.bin");
 var unitCodePath = Path.Combine(dataDirectory, "UnitPatternData.Data.cs");
 var compactBinPath = Path.Combine(dataDirectory, "CompactPatterns.bin");
 var compactCodePath = Path.Combine(dataDirectory, "CompactPatternData.Data.cs");
+var currencyBinPath = Path.Combine(dataDirectory, "CurrencyNames.bin");
+var currencyCodePath = Path.Combine(dataDirectory, "CurrencyNameData.Data.cs");
 var metaZoneCodePath = Path.Combine(dataDirectory, "MetaZoneData.Data.cs");
 var numberingCodePath = Path.Combine(dataDirectory, "DefaultNumberingSystemData.Data.cs");
 var pluralCodePath = Path.Combine(dataDirectory, "PluralRulesData.Data.cs");
@@ -165,6 +167,21 @@ var compactCode = EmitSlotHeaderCode(
     locales.Count,
     compacts,
     compactResult);
+
+var currencies = CurrencyNameSlots.ExtractAll(inputs, ids);
+var currencyResult = SlotFile.Write("JCUR", pin.CldrVersion, currencies, parents);
+SlotFile.VerifyRoundTrip(currencyResult.Bytes, "JCUR", currencies, parents);
+Console.WriteLine($"  currency names: {currencies.SlotNames.Length} slots; round trip: every locale decodes to what was written");
+PrintSlotStatistics("CurrencyNames.bin", currencyResult);
+var currencyCode = EmitSlotHeaderCode(
+    pin,
+    "CurrencyNameData",
+    "CurrencyNames.bin",
+    [$"{pin.Package("cldr-numbers-full").FileName} (currencies.json, numbers.json), npm integrity {pin.Package("cldr-numbers-full").Integrity}"],
+    "the pattern of a number and a currency's name for each plural category, and each currency's symbol, narrow symbol, name for each plural category, and own pattern and separators.",
+    locales.Count,
+    currencies,
+    currencyResult);
 var metaZoneCode = zoneTable.EmitCode(pin);
 
 var numberingSystems = LocaleNumberingSystems.Read(inputs, ids);
@@ -198,6 +215,7 @@ foreach (var (name, path, bytesPath, payload, bytes, text) in new[]
              ("ListPatterns.bin", listCodePath, listBinPath, listResult.PayloadSha256, listResult.Bytes, listCode),
              ("UnitPatterns.bin", unitCodePath, unitBinPath, unitResult.PayloadSha256, unitResult.Bytes, unitCode),
              ("CompactPatterns.bin", compactCodePath, compactBinPath, compactResult.PayloadSha256, compactResult.Bytes, compactCode),
+             ("CurrencyNames.bin", currencyCodePath, currencyBinPath, currencyResult.PayloadSha256, currencyResult.Bytes, currencyCode),
          })
 {
     var committed = File.Exists(path) ? File.ReadAllText(path) : "";

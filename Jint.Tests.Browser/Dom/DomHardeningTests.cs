@@ -8,12 +8,13 @@ public sealed class DomHardeningTests
 {
     /// <summary>
     /// DOM §5.4: <c>Range.cloneContents()</c> and <c>Range.extractContents()</c> spanning two deeply nested
-    /// branches must complete without overflowing the stack.
+    /// branches must complete without overflowing the stack. The time it takes is not asserted, so the script gets the
+    /// wedge ceiling: the default task budget also counts the garbage collections of the tests that run beside this one.
     /// </summary>
     [Test]
     public async Task RangeBetweenDeeplyNestedBranchesIsClonedAndExtracted()
     {
-        await using var browser = new Jint.Browser.Browser();
+        await using var browser = new Jint.Browser.Browser(new Jint.Browser.BrowserOptions { MaxTaskDuration = TestBudgets.WedgeCeiling });
         var page = await browser.NewPageAsync();
         await page.SetContentAsync("<!doctype html><div id='root'></div>");
 
