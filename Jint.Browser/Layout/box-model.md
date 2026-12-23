@@ -159,6 +159,8 @@ resolve, and the percentage in its `min-width` or padding is zero, which leaves 
 and each resolves against the width the row then gets, where a `content` basis is the item's content whatever its
 `width`. An item's `flex-basis`, `width`, `min-width` and `max-width` size its content box under the initial `content-box`, so its
 box adds its horizontal padding and border to them ([CSS Box Sizing 3](https://drafts.csswg.org/css-box-sizing-3/#box-sizing)).
+The UA sheet makes a button, a select, a button-like input and a table `border-box`, and in quirks mode every input but
+an image and a textarea too ([HTML §15.3.10](https://html.spec.whatwg.org/multipage/rendering.html#form-controls)).
 Only a scroll container — either axis `hidden`, `scroll` or `auto` — loses its automatic minimum; `overflow: clip` keeps
 it. An absolutely positioned child is not a flex item
 ([§4.1](https://drafts.csswg.org/css-flexbox/#abspos-items)): it takes no share and no gap, starts at the content

@@ -5,7 +5,9 @@ using Jint.HtmlParser.Css.Values;
 namespace Jint.Browser.Styling;
 
 // HTML Rendering §15.3.1: the supported display rules from the HTML user-agent sheet, §15.3.3's popover rules
-// (https://html.spec.whatwg.org/multipage/rendering.html#flow-content-3), and §15.3.5's bidirectional text rules.
+// (https://html.spec.whatwg.org/multipage/rendering.html#flow-content-3), §15.3.5's bidirectional text rules, and the
+// box-sizing of §15.3.8's tables (https://html.spec.whatwg.org/multipage/rendering.html#tables-2) and §15.3.10's form
+// controls (https://html.spec.whatwg.org/multipage/rendering.html#form-controls).
 // https://html.spec.whatwg.org/multipage/rendering.html#the-css-user-agent-style-sheet-and-presentational-hints
 internal static class NativeCssBrowserDefaults
 {
@@ -17,7 +19,7 @@ internal static class NativeCssBrowserDefaults
         head, base, basefont, link, meta, title, style, script, template, area, datalist,
         param, source, track, noframes { display: none; }
         li { display: list-item; }
-        table { display: table; }
+        table { display: table; box-sizing: border-box; }
         caption { display: table-caption; }
         colgroup { display: table-column-group; }
         col { display: table-column; }
@@ -27,6 +29,8 @@ internal static class NativeCssBrowserDefaults
         tr { display: table-row; }
         td, th { display: table-cell; }
         button, input, select, textarea { display: inline-block; }
+        input:is([type="radio" i], [type="checkbox" i], [type="reset" i], [type="button" i], [type="submit" i],
+        [type="color" i], [type="search" i]), select, button { box-sizing: border-box; }
         input[type="hidden" i], dialog:not([open]), [hidden]:not([hidden="until-found" i]) { display: none; }
         [popover]:not(:popover-open):not(dialog[open]) { display: none; }
         dialog:popover-open { display: block; }
@@ -48,14 +52,27 @@ internal static class NativeCssBrowserDefaults
         bdo, bdo[dir] { unicode-bidi: isolate-override; }
         textarea[dir="auto" i], pre[dir="auto" i] { unicode-bidi: plaintext; }
         """;
-    // The UA stylesheet is read-only, unowned, never exposed to script, and identical for every document.
-    // Materialize its rules once per process so new pages skip parsing and copying all UA declarations.
-    private static readonly NativeCssSheet Shared = CreateShared();
 
-    private static NativeCssSheet CreateShared()
+    // The rule §15.3.10 adds in quirks mode.
+    private const string QuirksSource = Source + """
+
+        input:not([type="image" i]), textarea { box-sizing: border-box; }
+        """;
+
+    // The UA stylesheet is read-only, unowned, never exposed to script, and identical for every document of a mode.
+    // Materialize its rules once per process so new pages skip parsing and copying all UA declarations.
+    private static readonly NativeCssSheet Shared = CreateShared(Source);
+
+    // A class of its own, so that a process with no document in quirks mode never parses it.
+    private static class Quirks
+    {
+        internal static readonly NativeCssSheet Shared = CreateShared(QuirksSource);
+    }
+
+    private static NativeCssSheet CreateShared(string source)
     {
         var work = new CssValueWork(default);
-        var sheet = NativeCssParsing.CreateSheet(Source, work);
+        var sheet = NativeCssParsing.CreateSheet(source, work);
         NativeCssParsing.ReadRules(sheet.Rules, work);
         return new(sheet, NativeCssOrigin.UserAgent, Namespaces.Html);
     }
@@ -63,7 +80,6 @@ internal static class NativeCssBrowserDefaults
     internal static NativeCssSheet Sheet(Document document, CssValueWork work)
     {
         work.Charge(1);
-        return Shared;
+        return document.Mode == DocumentMode.Quirks ? Quirks.Shared : Shared;
     }
-
 }
