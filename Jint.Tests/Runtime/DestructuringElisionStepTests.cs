@@ -260,6 +260,27 @@ public class DestructuringElisionStepTests
         { "AsyncBodyHoleAfterAwaitedSource",
           "(async function () { var [, a] = await iterableOf([1, 2]); log.push('a=' + a); })();",
           "next,done,next,done,value,return,a=2" },
+        { "AsyncBodyResumableDeclarationHole",
+          "(async function () { var [, a = await 0] = iterableOf([1, undefined]); log.push('a=' + a); })();",
+          "next,done,next,done,value,return,a=0" },
+        { "AsyncBodyResumableAssignmentHole",
+          "(async function () { var a; [, a = await 0] = iterableOf([1]); log.push('a=' + a); })();",
+          "next,done,next,done,a=0" },
+        { "AsyncBodyResumableLeadingHoles",
+          "(async function () { var a; [, , a = await 0] = iterableOf([1, 2, undefined]); log.push('a=' + a); })();",
+          "next,done,next,done,next,done,value,return,a=0" },
+        { "AsyncBodyResumableHoleAfterSuspension",
+          "(async function () { var a, b; [a = await 0, , b] = iterableOf([undefined, 2, 3]); log.push('a=' + a + ',b=' + b); })();",
+          "next,done,value,next,done,next,done,value,return,a=0,b=3" },
+        { "AsyncBodyResumableTrailingHole",
+          "(async function () { var a; [a = await 0, ,] = iterableOf([undefined, 2, 3]); log.push('a=' + a); })();",
+          "next,done,value,next,done,return,a=0" },
+        { "AsyncBodyResumableHoleThenRest",
+          "(async function () { var a, r; [a = await 0, , ...r] = iterableOf([undefined, 2, 3, 4]); log.push('a=' + a + ',r=' + r); })();",
+          "next,done,value,next,done,next,done,value,next,done,value,next,done,a=0,r=3,4" },
+        { "AsyncBodyResumableNestedHole",
+          "(async function () { var a; [[, a = await 0]] = iterableOf([iterableOf([1, undefined])]); log.push('a=' + a); })();",
+          "next,done,value,next,done,next,done,value,return,return,a=0" },
         { "AsyncBodyResumableStepThrows",
           "(async function () { try { var a; [, a = await 0] = throwingDone(); } catch (e) { log.push('caught ' + e.message); } })();",
           "next,done,caught boom" },
@@ -269,9 +290,24 @@ public class DestructuringElisionStepTests
         { "GeneratorBodyHole",
           "function* g() { var [,] = iterableOf([1, 2]); yield 1; } g().next();",
           "next,done,return" },
+        { "GeneratorBodyResumableDeclarationHole",
+          "function* g() { var [, a = yield] = iterableOf([1, undefined]); log.push('a=' + a); } var gen = g(); gen.next(); gen.next(9);",
+          "next,done,next,done,value,return,a=9" },
+        { "GeneratorBodyResumableAssignmentHole",
+          "function* g() { var a; [, a = yield] = iterableOf([1]); log.push('a=' + a); } var gen = g(); gen.next(); gen.next(9);",
+          "next,done,next,done,a=9" },
+        { "GeneratorBodyResumableHoleAfterSuspension",
+          "function* g() { var a, b; [a = yield, , b] = iterableOf([undefined, 2, 3]); log.push('a=' + a + ',b=' + b); } var gen = g(); gen.next(); gen.next(9);",
+          "next,done,value,next,done,next,done,value,return,a=9,b=3" },
         { "AsyncGeneratorBodyHole",
           "async function* g() { var [,] = iterableOf([1, 2]); yield 1; } g().next();",
           "next,done,return" },
+        { "AsyncGeneratorBodyResumableDeclarationHole",
+          "async function* g() { var [, a = yield] = iterableOf([1, undefined]); log.push('a=' + a); } var gen = g(); gen.next().then(function () { return gen.next(9); });",
+          "next,done,next,done,value,return,a=9" },
+        { "AsyncGeneratorBodyResumableAwaitHole",
+          "async function* g() { var a; [, a = await 0] = iterableOf([1]); log.push('a=' + a); } g().next();",
+          "next,done,next,done,a=0" },
     };
 
     public static TheoryData<string, string, string> BuiltinRows() => new()
@@ -316,8 +352,8 @@ public class DestructuringElisionStepTests
         => Run(script).Should().Be(expected, name);
 
     /// <summary>
-    /// Patterns in async functions, generators and async generators. 4.x has no resumable-pattern lane, so only the
-    /// rows whose elision steps once are kept here.
+    /// A pattern with an <c>await</c> or a <c>yield</c> in it takes the lane that can park its position and resume;
+    /// its elisions step the same way, and the resume does not step an elision again.
     /// </summary>
     [Theory]
     [MemberData(nameof(SuspendingRows))]

@@ -213,7 +213,7 @@ internal abstract class JintExpression
                 _ => null
             },
             NodeType.MemberExpression => new JintMemberExpression((MemberExpression) expression),
-            NodeType.NewExpression => new JintNewExpression((NewExpression) expression),
+            NodeType.NewExpression => JintNewExpression.Build((NewExpression) expression),
             NodeType.ObjectExpression => JintObjectExpression.Build((ObjectExpression) expression),
             NodeType.SequenceExpression => new JintSequenceExpression((SequenceExpression) expression),
             NodeType.ThisExpression => new JintThisExpression((ThisExpression) expression),
@@ -223,7 +223,7 @@ internal abstract class JintExpression
             NodeType.TemplateLiteral => new JintTemplateLiteralExpression((TemplateLiteral) expression),
             NodeType.TaggedTemplateExpression => new JintTaggedTemplateExpression((TaggedTemplateExpression) expression),
             NodeType.ClassExpression => new JintClassExpression((ClassExpression) expression),
-            NodeType.ImportExpression => new JintImportExpression((ImportExpression) expression),
+            NodeType.ImportExpression => JintImportExpression.Build((ImportExpression) expression),
             NodeType.Super => new JintSuperExpression((Super) expression),
             NodeType.MetaProperty => new JintMetaPropertyExpression((MetaProperty) expression),
             NodeType.ChainExpression => ((ChainExpression) expression).Expression.Type == NodeType.CallExpression

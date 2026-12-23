@@ -1,6 +1,7 @@
 using System.Threading;
 using Jint.Native;
 using Jint.Runtime.Environments;
+using Jint.Runtime.Interpreter.Expressions;
 
 namespace Jint.Runtime.Interpreter.Statements;
 
@@ -21,6 +22,12 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
     private readonly Key[]? _catchSlotNames;
     private DeclarativeEnvironment? _cachedCatchEnv;
 
+    /// <summary>
+    /// Whether the <c>catch</c> parameter is a pattern containing an <c>await</c> or a <c>yield</c> of the
+    /// enclosing frame (<c>catch ({ message = await fallback() })</c>), so that binding it can suspend.
+    /// </summary>
+    private readonly bool _catchParameterMaySuspend;
+
     public JintTryStatement(TryStatement statement) : base(statement)
     {
         _block = new JintBlockStatement(statement.Block);
@@ -35,6 +42,9 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
             _catchSlotNames = new Key[] { catchIdentifier.Name };
             _canPoolCatchEnv = true;
         }
+
+        _catchParameterMaySuspend = statement.Handler?.Param is DestructuringPattern catchPattern
+                                    && MaySuspendVisitor.MaySuspend(catchPattern);
     }
 
     protected override Completion ExecuteInternal(EvaluationContext context)
@@ -50,7 +60,7 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
             if (_statement.Handler is not null && IsNodeInsideRange(suspensionNode, _statement.Handler.Range))
             {
                 // Resuming from inside catch block - execute catch directly
-                return ExecuteCatchResume(context);
+                return ExecuteCatchResume(context, suspensionNode);
             }
             if (_statement.Finalizer is not null && IsNodeInsideRange(suspensionNode, _statement.Finalizer.Range))
             {
@@ -83,7 +93,7 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
         return ExecuteFinalizer(context, b, engine, suspendable);
     }
 
-    private Completion ExecuteCatchResume(EvaluationContext context)
+    private Completion ExecuteCatchResume(EvaluationContext context, Node suspensionNode)
     {
         // Initialize catch block if needed
         if (_catch is null && _statement.Handler is not null)
@@ -102,6 +112,45 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
         if (suspendData?.CatchEnvironment is not null)
         {
             engine.UpdateLexicalEnvironment(suspendData.CatchEnvironment);
+        }
+
+        // The frame suspended while binding the parameter, before the block had started: the binding resumes at
+        // the element that suspended, over the thrown value it parked, and the block runs once it is complete.
+        if (_catchParameterMaySuspend && IsNodeInsideRange(suspensionNode, _statement.Handler!.Param!.Range))
+        {
+            var catchPattern = (DestructuringPattern) _statement.Handler.Param;
+            DestructuringPatternAssignmentExpression.TryGetResumedArgument(context, catchPattern, out var thrownValue);
+
+            Completion? bindingCompletion = null;
+            try
+            {
+                DestructuringPatternAssignmentExpression.ProcessResumablePattern(
+                    context,
+                    catchPattern,
+                    thrownValue ?? JsValue.Undefined,
+                    engine.ExecutionContext.LexicalEnvironment);
+            }
+            catch (Exception ex) when (ex is JintException && JintStatementList.ShouldCatch(ex) && !context.IsSuspended())
+            {
+                // The binding threw after the frame resumed (or a return() arrived at a yield in it): that is the
+                // catch clause's completion, and the finally block runs with it, outside this CLR handler.
+                bindingCompletion = JintStatementList.HandleException(context, ex, this);
+            }
+
+            if (bindingCompletion is { } abrupt)
+            {
+                RestoreOuterEnvironmentAfterCatchResume(engine, suspendData);
+
+                // Cleared before the finalizer, so a finally block that suspends keeps the completion it parks.
+                suspendable?.Data.Clear(this);
+                return ExecuteFinalizer(context, abrupt, engine, suspendable);
+            }
+
+            if (context.IsSuspended())
+            {
+                RestoreOuterEnvironmentAfterCatchResume(engine, suspendData);
+                return new Completion(CompletionType.Normal, JsValue.Undefined, _statement);
+            }
         }
 
         // Execute catch block (it will resume from the saved position)
@@ -222,7 +271,25 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
                 var catchParam = _statement.Handler?.Param;
                 try
                 {
-                    catchParam.BindingInitialization(context, thrownValue, catchEnv);
+                    if (_catchParameterMaySuspend)
+                    {
+                        DestructuringPatternAssignmentExpression.ProcessResumablePattern(context, (DestructuringPattern) catchParam!, thrownValue, catchEnv);
+
+                        // Suspended inside the parameter: the block must not run yet. The resume comes back through
+                        // ExecuteCatchResume, which finds the catch environment here and finishes the binding first.
+                        if (context.IsSuspended())
+                        {
+                            var parameterSuspendData = suspendable!.Data.GetOrCreate<TrySuspendData>(this);
+                            parameterSuspendData.CatchEnvironment = catchEnv;
+                            parameterSuspendData.OuterEnvironment = oldEnv;
+                            engine.UpdateLexicalEnvironment(oldEnv);
+                            return new Completion(CompletionType.Normal, JsValue.Undefined, _statement);
+                        }
+                    }
+                    else
+                    {
+                        catchParam.BindingInitialization(context, thrownValue, catchEnv);
+                    }
                 }
                 catch (Exception ex) when (ex is JintException && JintStatementList.ShouldCatch(ex) && !context.IsSuspended())
                 {

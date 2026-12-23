@@ -479,8 +479,10 @@ internal sealed class HoistingScope
     }
 
     /// <summary>
-    /// Checks if the module has top-level await expressions.
-    /// Only checks at the module level, not inside function bodies.
+    /// [[HasTLA]], which is <c>body Contains await</c> (https://tc39.es/ecma262/#sec-parsemodule, step 11): an await
+    /// expression, a <c>for await</c> or an <c>await using</c> declaration, found outside every function. A class is
+    /// searched as Contains searches a ClassTail (https://tc39.es/ecma262/#sec-static-semantics-contains): its heritage
+    /// and its computed keys, and none of its method bodies, field initializers or static blocks.
     /// </summary>
     public static bool HasTopLevelAwait(AstModule module)
     {
@@ -490,6 +492,18 @@ internal sealed class HoistingScope
     private sealed class HasTopLevelAwaitVisitor
     {
         private bool _hasTopLevelAwait;
+
+        // Visits a part of a class and answers whether the walk has found its await.
+        private readonly Func<Node, bool> _visitClassPart;
+
+        private HasTopLevelAwaitVisitor()
+        {
+            _visitClassPart = node =>
+            {
+                Visit(node);
+                return _hasTopLevelAwait;
+            };
+        }
 
         public static bool Check(AstModule module)
         {
@@ -519,11 +533,28 @@ internal sealed class HoistingScope
                 return;
             }
 
-            // Don't descend into function bodies - those have their own async context
-            if (node.Type is NodeType.FunctionDeclaration or NodeType.FunctionExpression
-                or NodeType.ArrowFunctionExpression or NodeType.ClassDeclaration
-                or NodeType.ClassExpression)
+            // An await using declaration contains the await token, wherever it sits: as a statement, in a block, in a
+            // for header or a for-of head. Its disposal is awaited as the enclosing block or the module body ends, so a
+            // module whose only await it is has top-level await all the same (sebastienros/jint#4367).
+            if (node.Type == NodeType.VariableDeclaration && ((VariableDeclaration) node).Kind == VariableDeclarationKind.AwaitUsing)
             {
+                _hasTopLevelAwait = true;
+                return;
+            }
+
+            // Don't descend into function bodies - those have their own async context
+            if (node.Type is NodeType.FunctionDeclaration or NodeType.FunctionExpression or NodeType.ArrowFunctionExpression)
+            {
+                return;
+            }
+
+            // A class's heritage and computed keys are evaluated in the enclosing frame, so an await in either is the
+            // module's (sebastienros/jint#4395). Everything else in its body is a function of its own. Decorators are
+            // left out: ECMA-262's Contains does not know them, so a module whose only await is in a decorator keeps
+            // being evaluated synchronously. ClassDefinition shares the walk and does count them.
+            if (node.Type is NodeType.ClassDeclaration or NodeType.ClassExpression)
+            {
+                ((IClass) node).AnyPartEvaluatedInEnclosingFrame(decorators: false, _visitClassPart);
                 return;
             }
 
