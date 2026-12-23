@@ -425,6 +425,137 @@ public sealed class FlexLineLayoutTests
     }
 
     /// <summary>
+    /// A box with an aspect ratio takes its rows from its width, so its kept count is coupled as a wrapping row's is, and
+    /// what follows it moves with it: a card's image beside a sidebar that changes its width, the item itself or inside
+    /// it; a grid sibling taking its column; a change beside the containing block of an absolutely positioned one. A box
+    /// without any width when it is counted follows it too, once it gets one. The last three keep an absolutely positioned
+    /// box inside a wrapping row, or inside a box with a ratio, whose own width does not move: the outer count includes
+    /// the inner box's rows, so an unchanged width does not bring it back. Every box is also what a layout made from
+    /// nothing gives, whether the counts were kept by a rectangle or by a point below them.
+    /// </summary>
+    [TestCase("""
+        <div style="display: flex; width: 400px">
+          <div id="sibling" style="flex: 0 0 100px"></div>
+          <div style="flex: 1; min-width: 0"><div style="aspect-ratio: 1/1"></div></div>
+        </div>
+        """, "flexBasis = '300px'", 368, 176, TestName = "{m}(inside a flex item)")]
+    [TestCase("""
+        <div style="display: flex; width: 400px">
+          <div id="sibling" style="flex: 0 0 100px"></div>
+          <div style="flex: 1; min-width: 0; aspect-ratio: 1/1"></div>
+        </div>
+        """, "flexBasis = '300px'", 352, 160, TestName = "{m}(a flex item)")]
+    [TestCase("""
+        <div style="display: flex; width: 400px">
+          <div id="sibling" style="flex: 0 0 400px"></div>
+          <div style="flex: 1; min-width: 0"><div style="aspect-ratio: 1/1"></div></div>
+        </div>
+        """, "flexBasis = '300px'", 80, 176, TestName = "{m}(without a width at first)")]
+    [TestCase("""
+        <div style="display: grid; grid-template-columns: 100px 300px">
+          <div id="sibling"></div>
+          <div><div style="aspect-ratio: 1/1"></div></div>
+        </div>
+        """, "gridColumn = '2'", 368, 192, TestName = "{m}(inside a grid item)")]
+    [TestCase("""
+        <div style="display: flex; width: 400px">
+          <div id="sibling" style="flex: 0 0 100px"></div>
+          <div style="flex: 1; min-width: 0; position: relative">
+            <div style="width: 150px"><div style="position: absolute; left: 0; right: 0; aspect-ratio: 1/1"></div></div>
+          </div>
+        </div>
+        """, "flexBasis = '300px'", 384, 192, TestName = "{m}(absolutely positioned)")]
+    [TestCase("""
+        <div style="display: flex; width: 400px">
+          <div id="sibling" style="flex: 0 0 100px"></div>
+          <div style="flex: 1; min-width: 0; position: relative">
+            <div style="width: 150px"><div style="display: flex; flex-wrap: wrap">
+              <button>a</button><button>b</button><div style="position: absolute; left: 0; right: 0; aspect-ratio: 1/1"></div>
+            </div></div>
+          </div>
+        </div>
+        """, "flexBasis = '300px'", 400, 208, TestName = "{m}(absolutely positioned in a wrapping row)")]
+    [TestCase("""
+        <div style="display: flex; width: 400px">
+          <div id="sibling" style="flex: 0 0 100px"></div>
+          <div style="flex: 1; min-width: 0; position: relative">
+            <div style="width: 150px"><div style="aspect-ratio: 10/1">
+              <div style="position: absolute; left: 0; right: 0; aspect-ratio: 1/1"></div>
+            </div></div>
+          </div>
+        </div>
+        """, "flexBasis = '300px'", 400, 208, TestName = "{m}(absolutely positioned in a box with a ratio)")]
+    [TestCase("""
+        <div style="display: flex; width: 400px">
+          <div id="sibling" style="flex: 0 0 100px"></div>
+          <div style="flex: 1; min-width: 0; position: relative">
+            <div style="width: 150px"><div style="display: flex; flex-wrap: wrap">
+              <button>a</button><button>b</button>
+              <div style="position: absolute; left: 0; right: 0; display: flex; flex-wrap: wrap"><button style="width: 60px">c</button><button style="width: 60px">d</button></div>
+            </div></div>
+          </div>
+        </div>
+        """, "flexBasis = '300px'", 128, 144, TestName = "{m}(an absolutely positioned wrapping row in a wrapping row)")]
+    public async Task RetainedRowsFollowABoxWhoseRowsComeFromItsWidth(string markup, string change, double before, double after)
+    {
+        foreach (var firstRead in new[] { "document.getElementById('after').getBoundingClientRect()", "document.elementFromPoint(1, 899)" })
+        {
+            await using var browser = new global::Jint.Browser.Browser(new BrowserOptions { Viewport = new(400, 900) });
+            var page = await browser.NewPageAsync();
+            await page.SetContentAsync(Reset + markup + "<button id='after'>after</button>");
+            await page.EvaluateAsync(firstRead);
+            (await page.EvaluateAsync<double>("document.getElementById('after').getBoundingClientRect().top")).Should().Be(before, firstRead);
+            await page.EvaluateAsync("document.getElementById('sibling').style." + change);
+            (await page.EvaluateAsync<double>("document.getElementById('after').getBoundingClientRect().top")).Should().Be(after, firstRead);
+            await AssertKeptBoxesAreFreshAsync(page);
+            page.Errors.Should().BeEmpty();
+        }
+    }
+
+    /// <summary>
+    /// A box with an aspect ratio costs a page only the changes that can move its width. A class on its sidebar that no
+    /// rule reads, or a change inside the sidebar or below it, drops no count; one that moves the sidebar's size and not
+    /// its share drops the count, which comes back because the width it followed from has not moved.
+    /// </summary>
+    [TestCase("document.getElementById('side').classList.add('pressed')", false)]
+    [TestCase("document.getElementById('inside').classList.add('pressed')", false)]
+    [TestCase("document.getElementById('after').classList.add('pressed')", false)]
+    [TestCase("document.getElementById('side').style.minWidth = '50px'", true)]
+    public async Task ARetainedAspectRatioIsCheckedAgainstItsWidth(string change, bool takenBack)
+    {
+        await using var browser = new global::Jint.Browser.Browser(new BrowserOptions { Viewport = new(400, 900) });
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync(Reset + """
+            <div style="display: flex; width: 400px">
+              <div id="side" style="flex: 0 0 100px"><span id="inside">side</span></div>
+              <div style="flex: 1; min-width: 0"><div style="aspect-ratio: 1/1"></div></div>
+            </div>
+            <button id="after">after</button>
+            """);
+        // Host code on the loop is an unknown writer and resets measurements, so the counters are read off the object.
+        var diagnostics = await page.RunOnLoopAsync(engine => PageRuntime.Find(engine)!.Layout.Diagnostics = new());
+        await page.EvaluateAsync("document.getElementById('after').getBoundingClientRect()");
+        var retained = diagnostics.RetainedQueries;
+        await page.EvaluateAsync(change);
+        (await page.EvaluateAsync<double>("document.getElementById('after').getBoundingClientRect().top")).Should().Be(368);
+        diagnostics.RetainedQueries.Should().BeGreaterThan(retained, "the change is a tracked write the measurements survive");
+        (diagnostics.WidthCheckedRowHits > 0).Should().Be(takenBack);
+        await AssertKeptBoxesAreFreshAsync(page);
+        page.Errors.Should().BeEmpty();
+    }
+
+    // Every box as the kept measurements answer it, against a layout made from nothing: host code on the loop is an unknown
+    // writer, which discards them.
+    private static async Task AssertKeptBoxesAreFreshAsync(Page page)
+    {
+        const string AllBoxes = "[...document.querySelectorAll('*')].map(e => { const r = e.getBoundingClientRect(); return `${e.tagName}#${e.id} ${r.x},${r.y} ${r.width}x${r.height}`; }).join(';')";
+        var kept = await page.EvaluateAsync<string>(AllBoxes);
+        await page.RunOnLoopAsync(_ => 0);
+        kept.Should().Be(await page.EvaluateAsync<string>(AllBoxes));
+        await PointHitTestTests.Compare(page);
+    }
+
+    /// <summary>
     /// A flex sibling's size comes from the declarations that win for it, and a class can change which win without
     /// changing which rules its layout state matched: one that changes only a custom property its width substitutes — a
     /// design system's sidebar collapse, <c>.collapsed { --sidebar-width: 64px }</c> — one that makes a higher-specificity
