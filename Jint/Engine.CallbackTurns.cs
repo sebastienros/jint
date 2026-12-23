@@ -292,6 +292,10 @@ public partial class Engine
             // As in EnterUnadmittedCallback.
             var spinWait = new SpinWait();
             Task? signal = null;
+
+            // Whatever lets this wait in completes the signal, so there is nothing to poll for but a deadline on a
+            // clock of the host's, which may jump and wakes nobody when it does.
+            var longestWait = WaitsOnHostClock ? DrainPollInterval : MaxSingleWaitInterval;
             while (true)
             {
                 if (!_callbackTurns.InProgressSince(turnsEnded))
@@ -306,7 +310,7 @@ public partial class Engine
                     ThrowWaitCancellation(cancellationToken, in cancellation);
                 }
 
-                if (!TryGetDrainWaitInterval(deadline, out var interval))
+                if (!TryGetDrainWaitInterval(deadline, longestWait, out var interval))
                 {
                     ownership = default;
                     return false;

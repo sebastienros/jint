@@ -585,11 +585,15 @@ public sealed partial class Engine : IDisposable
         {
             if (spinWait.NextSpinWillYield)
             {
+                // The owner lets go and then looks for the event to set, with no full fence in between, because every
+                // host call pays for that path. So one that looked before the event existed may have let go unseen by
+                // the read below, and nothing would ever set the event. By the end of a short wait it is seen.
+                var isNew = Volatile.Read(ref _ownershipReleased) is null;
                 var released = OwnershipReleasedEvent;
                 released.Reset();
                 if (Volatile.Read(ref _ownerThreadId) != 0)
                 {
-                    released.Wait();
+                    released.Wait(isNew ? 1 : Timeout.Infinite);
                 }
             }
             else
@@ -3749,6 +3753,21 @@ public sealed partial class Engine : IDisposable
         }
     }
 
+    /// <summary>
+    /// Whether <see cref="GetWaitTimestamp"/> reads a clock of the host's rather than the system's.
+    /// </summary>
+    private bool WaitsOnHostClock
+    {
+        get
+        {
+#if NET8_0_OR_GREATER
+            return _waitClock is not null;
+#else
+            return false;
+#endif
+        }
+    }
+
 #pragma warning restore CA1822
 
     /// <summary>
@@ -3856,7 +3875,7 @@ public sealed partial class Engine : IDisposable
                     break;
                 }
 
-                if (!TryGetDrainWaitInterval(deadline, out var waitInterval))
+                if (!TryGetDrainWaitInterval(deadline, DrainPollInterval, out var waitInterval))
                 {
                     break;
                 }
@@ -3939,13 +3958,18 @@ public sealed partial class Engine : IDisposable
     }
 
     /// <summary>
-    /// How long a drain may block before it looks at its condition again: the poll interval, or what is left
-    /// until <paramref name="deadline"/> when that is less.
+    /// How often a drain looks at its condition when nothing wakes it.
+    /// </summary>
+    private static readonly TimeSpan DrainPollInterval = TimeSpan.FromMilliseconds(10);
+
+    /// <summary>
+    /// How long a drain may block before it looks at its condition again: <paramref name="longest"/>, or what is
+    /// left until <paramref name="deadline"/> when that is less.
     /// </summary>
     /// <returns><see langword="false"/> when the deadline has passed.</returns>
-    private bool TryGetDrainWaitInterval(long? deadline, out TimeSpan interval)
+    private bool TryGetDrainWaitInterval(long? deadline, TimeSpan longest, out TimeSpan interval)
     {
-        interval = TimeSpan.FromMilliseconds(10);
+        interval = longest;
         if (deadline is not { } end)
         {
             return true;
