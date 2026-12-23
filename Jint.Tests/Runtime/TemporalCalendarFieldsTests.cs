@@ -105,6 +105,7 @@ public class TemporalCalendarFieldsTests
     /// <summary>The first day of a year-month can be outside the limits of a date, its ISO month cannot be outside those of a month.</summary>
     [Theory]
     [InlineData("Temporal.PlainYearMonth.from({ calendar: 'buddhist', year: -271278, month: 4 })", "-271821-04-01[u-ca=buddhist]")]
+    [InlineData("Temporal.PlainYearMonth.from({ calendar: 'chinese', year: -271821, month: 4 })", "-271821-04-01[u-ca=chinese]")]
     [InlineData("Temporal.PlainYearMonth.from({ calendar: 'indian', year: 275682, month: 7 })", "+275760-09-23[u-ca=indian]")]
     [InlineData("Temporal.PlainDate.from('-271821-04-19').withCalendar('buddhist').toPlainYearMonth()", "-271821-04-01[u-ca=buddhist]")]
     [InlineData("Temporal.PlainDate.from('-271821-04-19').withCalendar('indian').toPlainYearMonth()", "RangeError")]
@@ -124,6 +125,11 @@ public class TemporalCalendarFieldsTests
     [InlineData("indian", -271900, "M12", 30, "RangeError")]
     [InlineData("roc", 273849, "M12", 31, "1972-12-31")]
     [InlineData("roc", 273850, "M01", 1, "RangeError")]
+    // .NET's calendar does not have these years, which count as those of iso8601
+    [InlineData("chinese", -271821, "M05", 1, "1972-06-11")]
+    [InlineData("chinese", -271822, "M12", 1, "RangeError")]
+    [InlineData("dangi", 275760, "M05", 1, "1972-06-11")]
+    [InlineData("dangi", 275761, "M01", 1, "RangeError")]
     public void AMonthDayTakesAYearThatHasADateWithinTheLimits(string calendar, int year, string monthCode, int day, string expected)
     {
         var date = expected == "RangeError" ? expected : $"{expected}[u-ca={calendar}]";

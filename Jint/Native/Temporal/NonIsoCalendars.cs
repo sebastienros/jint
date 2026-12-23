@@ -166,7 +166,7 @@ internal static class NonIsoCalendars
                 : (monthCode is not null
                     ? int.Parse(monthCode.AsSpan(1, 2), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture)
                     : 1);
-            return TemporalHelpers.RegulateIsoDate(year, System.Math.Clamp(isoMonth, 1, 12), day, overflow);
+            return TemporalHelpers.RegulateIsoDate(year, System.Math.Clamp(isoMonth, 1, 12), day, overflow, skipRangeCheck: true);
         }
 
         return result;
