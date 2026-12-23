@@ -18,7 +18,9 @@ internal sealed record SymbolSet(
     string CurrencyDecimal,
     string CurrencyGroup,
     string TimeSeparator,
-    string Exponential);
+    string Exponential,
+    string Nan,
+    string Infinity);
 
 /// <summary>
 /// How many digits each locale wants before the first group separator: <c>numbers.json</c>'s
@@ -452,7 +454,7 @@ internal static class NumberSymbols
 
     private const string TimeSeparator = "timeSeparator";
 
-    private static readonly string[] Keys = ["decimal", "group", "percentSign", "plusSign", "minusSign", "currencyDecimal", "currencyGroup", TimeSeparator, "exponential"];
+    private static readonly string[] Keys = ["decimal", "group", "percentSign", "plusSign", "minusSign", "currencyDecimal", "currencyGroup", TimeSeparator, "exponential", "nan", "infinity"];
 
     /// <summary>What every locale resolves, and the entries that reproduce it.</summary>
     internal sealed record Result(
@@ -490,7 +492,7 @@ internal static class NumberSymbols
                     }
                 }
 
-                bySystem[system] = new SymbolSet(values[0]!, values[1]!, values[2]!, values[3]!, values[4]!, values[5] ?? values[0]!, values[6] ?? values[1]!, TimeSeparatorOf(explicitSymbols, chain, system), values[8]!);
+                bySystem[system] = new SymbolSet(values[0]!, values[1]!, values[2]!, values[3]!, values[4]!, values[5] ?? values[0]!, values[6] ?? values[1]!, TimeSeparatorOf(explicitSymbols, chain, system), values[8]!, values[9]!, values[10]!);
             }
 
             resolved.Add(id, bySystem);
@@ -620,7 +622,7 @@ internal static class NumberSymbols
                 var decimalSeparator = Json("decimal", "");
                 var group = Json("group", "");
                 var theirs = new SymbolSet(decimalSeparator, group, Json("percentSign", ""), Json("plusSign", ""), Json("minusSign", ""),
-                    Json("currencyDecimal", decimalSeparator), Json("currencyGroup", group), ours.TimeSeparator, Json("exponential", ""));
+                    Json("currencyDecimal", decimalSeparator), Json("currencyGroup", group), ours.TimeSeparator, Json("exponential", ""), Json("nan", ""), Json("infinity", ""));
                 if (theirs != ours)
                 {
                     problems.Add($"{id}, {system}: cldr-json resolves {theirs}, the XML {ours}");
@@ -650,7 +652,7 @@ internal static class NumberSymbols
         builder.Append(CultureInfo.InvariantCulture, $$"""
             // Generated from CLDR {{pin.CldrVersion}} (https://github.com/unicode-org/cldr/releases/tag/{{pin.CldrReleaseTag}}) by tools/cldr-dates;
             // do not edit. From {{pin.CldrCommon.FileName}}'s common/main/*.xml, checked against {{numbers.FileName}}:
-            // the decimal, group, percent, plus, minus, monetary, time and exponent symbols of each locale's
+            // the decimal, group, percent, plus, minus, monetary, time, exponent, NaN and infinity symbols of each locale's
             // symbols[@numberSystem], resolved as ICU's DecimalFormatSymbols resolves them. Of the {{localeCount}} locales' {{localeCount * result.NumericSystems.Length}} pairs of locale and numeric system,
             // the {{result.Entries.Count}} below differ from what their parent locale gives; a key is the locale for latn and the locale with a
             // -u-nu- extension for any other system. The {{result.Sets.Count}} distinct sets come first, the most used first.
@@ -692,6 +694,16 @@ internal static class NumberSymbols
             if (set.Exponential is not "E")
             {
                 builder.Append(", exponentSeparator: ").Append(Literal(set.Exponential));
+            }
+
+            if (set.Nan is not "NaN")
+            {
+                builder.Append(", nan: ").Append(Literal(set.Nan));
+            }
+
+            if (set.Infinity is not "\u221e")
+            {
+                builder.Append(", infinity: ").Append(Literal(set.Infinity));
             }
 
             builder.Append(");\n");

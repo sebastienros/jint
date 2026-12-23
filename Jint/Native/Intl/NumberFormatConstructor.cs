@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Globalization;
 using System.Text;
 using Jint.Native.Function;
 using Jint.Native.Object;
@@ -262,21 +261,6 @@ internal sealed partial class NumberFormatConstructor : Constructor
             }
         }
 
-        // Get NumberFormatInfo for the locale
-        // Try the first requested locale first (e.g., "zh-TW") before falling back to resolved locale (e.g., "zh")
-        // This ensures we get locale-specific data like NaN symbols from the exact requested locale
-        CultureInfo culture;
-        if (requestedLocales.Count > 0)
-        {
-            culture = IntlUtilities.GetCultureInfo(requestedLocales[0])
-                      ?? IntlUtilities.GetCultureInfo(resolvedLocale)
-                      ?? CultureInfo.InvariantCulture;
-        }
-        else
-        {
-            culture = IntlUtilities.GetCultureInfo(resolvedLocale) ?? CultureInfo.InvariantCulture;
-        }
-
         // "code" is the currency code by specification, so it is the one display the provider is not asked about.
         var currencyData = currency is null || currencyDisplay is "code"
             ? null
@@ -365,8 +349,7 @@ internal sealed partial class NumberFormatConstructor : Constructor
             roundingMode,
             roundingPriority,
             roundingIncrement,
-            trailingZeroDisplay,
-            culture.NumberFormat);
+            trailingZeroDisplay);
     }
 
     private bool IsSupportedNumberingSystem(string numberingSystem)

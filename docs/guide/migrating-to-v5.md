@@ -10076,8 +10076,8 @@ new Intl.DurationFormat("de", { style: "digital" })
 The values on the left are modern .NET's; .NET Framework's differed from them in other locales. The same symbols reach
 `Number.prototype.toLocaleString`, `BigInt.prototype.toLocaleString`, `Intl.RelativeTimeFormat`'s number and
 `Intl.DurationFormat`'s decimal separator, group separator and minus sign. A currency amount takes CLDR's monetary
-separators where a locale has its own (`fr-CH` writes francs with `.`, `de-AT` groups euros with `.`). The text of `NaN`
-and `Infinity` is still .NET's.
+separators where a locale has its own (`fr-CH` writes francs with `.`, `de-AT` groups euros with `.`). `NaN` and
+`Infinity` have CLDR's text for the locale: `በቁጥር ሊገለጽ የማይችል` for `NaN` in Amharic, where .NET has `NaN`.
 
 `formatToParts` reports a sign's bidi controls the way ICU does, as `literal` parts around it: `ar-EG`'s `-1` was a
 `minusSign` of U+061C ARABIC LETTER MARK and `-`, and is now a `literal` U+061C followed by a `minusSign` of `-`. The

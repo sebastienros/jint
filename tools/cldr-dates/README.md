@@ -51,7 +51,8 @@ rules, cardinal and ordinal for every locale, and its plural ranges into
 [`PluralRulesData.Data.cs`](../../Jint/Native/Intl/Data/PluralRulesData.Data.cs): each distinct rule set a method over the
 plural operands, which [`PluralRulesData`](../../Jint/Native/Intl/Data/PluralRulesData.cs) selects by for
 `Intl.PluralRules`, `Intl.RelativeTimeFormat` and the units, abbreviations and currency names of `Intl.NumberFormat`. And it writes the
-symbols a number is written with, each locale's decimal, group, percent, plus, minus, monetary, time and exponent symbols in
+symbols a number is written with, each locale's decimal, group, percent, plus, minus, monetary, time and exponent symbols and
+its texts for NaN and infinity in
 each numbering system, its minimum grouping digits and what its number patterns say, into
 [`NumberSymbolData.Data.cs`](../../Jint/Native/Intl/Data/NumberSymbolData.Data.cs), which
 [`NumberSymbolData`](../../Jint/Native/Intl/Data/NumberSymbolData.cs) looks up for `Intl.NumberFormat` and
@@ -285,9 +286,9 @@ locales it has, with these exceptions:
 
 [`NumberSymbols.cs`](Jint.CldrDates.Generator/NumberSymbols.cs) resolves the symbols ICU's `DecimalFormatSymbols`
 reads for each locale and each of the 78 numeric systems: `decimal`, `group`, `percentSign`, `plusSign`,
-`minusSign`, `currencyDecimal`, `currencyGroup`, `timeSeparator` and `exponential`. It reads them from `common/main/*.xml` as ICU's data build does
-(no alias, no `alt`, no inheritance marker, nothing `unconfirmed` or `provisional`) and resolves each symbol as ICU
-does: in the numbering system's own `<symbols>` through the locale's parents, else in the `latn` ones, and a monetary
+`minusSign`, `currencyDecimal`, `currencyGroup`, `timeSeparator`, `exponential`, `nan` and `infinity`. It reads them from
+`common/main/*.xml` as ICU's data build does (no alias, no `alt`, no inheritance marker, nothing `unconfirmed` or
+`provisional`) and resolves each symbol as ICU does: in the numbering system's own `<symbols>` through the locale's parents, else in the `latn` ones, and a monetary
 separator nobody defines is the ordinary one. The root defines `latn`, `arab` and `arabext` and aliases every other
 system to the locale's `latn` symbols, so `en-u-nu-arab` writes the root's Arabic separators and `de-u-nu-thai`
 German's Latin ones.

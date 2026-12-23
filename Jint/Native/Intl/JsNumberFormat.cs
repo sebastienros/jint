@@ -96,8 +96,7 @@ internal sealed class JsNumberFormat : ObjectInstance
         string roundingMode,
         string roundingPriority,
         int roundingIncrement,
-        string trailingZeroDisplay,
-        NumberFormatInfo numberFormatInfo) : base(engine)
+        string trailingZeroDisplay) : base(engine)
     {
         _prototype = prototype;
         Locale = locale;
@@ -150,7 +149,6 @@ internal sealed class JsNumberFormat : ObjectInstance
         RoundingPriority = roundingPriority;
         RoundingIncrement = roundingIncrement;
         TrailingZeroDisplay = trailingZeroDisplay;
-        NumberFormatInfo = numberFormatInfo;
     }
 
     private readonly Data.ResolvedNumberingSystem _numberingSystem;
@@ -231,9 +229,6 @@ internal sealed class JsNumberFormat : ObjectInstance
     internal string RoundingPriority { get; }
     internal int RoundingIncrement { get; }
     internal string TrailingZeroDisplay { get; }
-
-    /// <summary>What NaN and infinity are written as.</summary>
-    internal NumberFormatInfo NumberFormatInfo { get; }
 
     /// <summary>
     /// Gets the CLDR provider from engine options.
@@ -1108,8 +1103,8 @@ internal sealed class JsNumberFormat : ObjectInstance
     {
         var isNaN = double.IsNaN(value);
         var body = NumberBody.Of(isNaN
-            ? new NumberFormatPart("nan", NumberFormatInfo.NaNSymbol)
-            : new NumberFormatPart("infinity", NumberFormatInfo.PositiveInfinitySymbol));
+            ? new NumberFormatPart("nan", _numberSymbols.NaN)
+            : new NumberFormatPart("infinity", _numberSymbols.Infinity));
 
         var isNegative = double.IsNegativeInfinity(value);
         var showNegativeSign = isNegative && !string.Equals(SignDisplay, "never", StringComparison.Ordinal);

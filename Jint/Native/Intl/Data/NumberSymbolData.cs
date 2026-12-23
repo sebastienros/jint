@@ -5,7 +5,7 @@ namespace Jint.Native.Intl.Data;
 /// <summary>
 /// The symbols a number is written with: CLDR's <c>symbols[@numberSystem]</c> for one locale and one numbering system,
 /// the ILND strings https://tc39.es/ecma402/#sec-partitionnumberpattern writes for its decimal, group, percent, plus and
-/// minus parts.
+/// minus parts, and for NaN and infinity.
 /// </summary>
 /// <remarks>
 /// A sign or the percent sign can carry bidi controls around the character itself — Arabic's minus is U+061C ARABIC
@@ -14,7 +14,7 @@ namespace Jint.Native.Intl.Data;
 /// </remarks>
 internal sealed class NumberSymbols
 {
-    internal NumberSymbols(string decimalSeparator, string group, string percentSign, string plusSign, string minusSign, string? currencyDecimal = null, string? currencyGroup = null, string timeSeparator = ":", string exponentSeparator = "E")
+    internal NumberSymbols(string decimalSeparator, string group, string percentSign, string plusSign, string minusSign, string? currencyDecimal = null, string? currencyGroup = null, string timeSeparator = ":", string exponentSeparator = "E", string nan = "NaN", string infinity = "\u221e")
     {
         Decimal = decimalSeparator;
         Group = group;
@@ -25,6 +25,8 @@ internal sealed class NumberSymbols
         CurrencyGroup = currencyGroup ?? group;
         TimeSeparator = timeSeparator;
         ExponentSeparator = exponentSeparator;
+        NaN = nan;
+        Infinity = infinity;
         HasBidiControls = ContainsBidiControl(percentSign) || ContainsBidiControl(plusSign) || ContainsBidiControl(minusSign);
     }
 
@@ -45,6 +47,12 @@ internal sealed class NumberSymbols
 
     /// <summary>What stands between a number and its power of ten in scientific notation: <c>E</c>, or Swedish's <c>×10^</c>.</summary>
     internal string ExponentSeparator { get; }
+
+    /// <summary>What is written for NaN: <c>NaN</c>, or Russian's <c>не число</c>.</summary>
+    internal string NaN { get; }
+
+    /// <summary>What is written for infinity, without its sign.</summary>
+    internal string Infinity { get; }
 
     /// <summary>Whether a sign or the percent sign carries a bidi control that a part list reports as a literal.</summary>
     internal bool HasBidiControls { get; }
