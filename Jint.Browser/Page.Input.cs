@@ -198,9 +198,7 @@ public sealed partial class Page
             var initialHit = point.ElementFromPoint(x, y);
             if (!InputDispatcher.IsWithin(engine, initialHit, element))
                 return (false, null, false);
-            var initialHitBox = initialHit is null
-                ? (Layout.FlatBox?) null
-                : ReferenceEquals(initialHit, element) ? box : point.ClientBoxOf(initialHit);
+            var initialHitBox = initialHit is null ? null : point.HitBoxOf(initialHit);
 
             // Captured rather than started, for the reason SubmitFormAsync captures: the navigation a click
             // causes is one this caller can be handed instead of one that runs off on its own.

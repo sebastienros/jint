@@ -262,7 +262,8 @@ native input, activation or pointer-target validation.
 (`FlatLayout.BorderWidth`: whole pixels, `medium` when only its style is given). `clientLeft` reports it, `clientWidth`
 and `scrollWidth` leave both borders out, and `offsetLeft` starts at the offset parent's padding edge — at the document's
 edge within the body — without the translation of a positioned box. Popper adds and subtracts these with rectangles, so
-they change together. A top border takes no row: `clientTop` is zero.
+they change together. A mouse event's `offsetX` starts at its target's padding edge too, which the hit test reads with
+the box (`HitBox`) before a listener can move it. A top border takes no row: `clientTop` is zero.
 
 **Native measurement data can outlive a query, not its witnesses.** The first eligible geometry read
 demand-installs a synchronous native dirty sink; parsing alone installs nothing and creates no layout
