@@ -78,6 +78,7 @@ internal sealed class JsNumberFormat : ObjectInstance
         string locale,
         in Data.ResolvedNumberingSystem numberingSystem,
         Data.NumberSymbols symbols,
+        int minimumGroupingDigits,
         string style,
         string? currency,
         string? currencyDisplay,
@@ -116,6 +117,12 @@ internal sealed class JsNumberFormat : ObjectInstance
         CompactDisplay = compactDisplay;
         SignDisplay = signDisplay;
         UseGrouping = useGrouping;
+        _minimumGroupingDigits = useGrouping switch
+        {
+            "auto" => minimumGroupingDigits,
+            "min2" => System.Math.Max(2, minimumGroupingDigits),
+            _ => 1,
+        };
         MinimumIntegerDigits = minimumIntegerDigits;
         MinimumFractionDigits = minimumFractionDigits;
         MaximumFractionDigits = maximumFractionDigits;
@@ -139,6 +146,12 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// </summary>
     private readonly Data.NumberSymbols _numberSymbols;
 
+    /// <summary>
+    /// How many digits the first group separator needs before it, under <c>[[UseGrouping]]</c>: what the locale asks for
+    /// (<see cref="Data.NumberSymbolData.MinimumGroupingDigitsOf"/>) for "auto", at least two for "min2", one for "always".
+    /// </summary>
+    private readonly int _minimumGroupingDigits;
+
     internal string Locale { get; }
     internal string NumberingSystem => _numberingSystem.Name;
 
@@ -154,59 +167,6 @@ internal sealed class JsNumberFormat : ObjectInstance
     internal string UseGrouping { get; }
     internal int MinimumIntegerDigits { get; }
 
-    /// <summary>
-    /// Returns true if grouping should be applied based on UseGrouping setting.
-    /// "false" => no grouping, otherwise apply grouping.
-    /// </summary>
-    private bool ShouldApplyGrouping(int integerDigits = 0)
-    {
-        if (string.Equals(UseGrouping, "false", StringComparison.Ordinal))
-        {
-            return false;
-        }
-        if (string.Equals(UseGrouping, "min2", StringComparison.Ordinal))
-        {
-            // "min2" means use grouping only if there are at least 2 digits in the most significant group
-            return integerDigits >= 5; // e.g., 10,000 not 1,000
-        }
-        if (string.Equals(UseGrouping, "auto", StringComparison.Ordinal))
-        {
-            return GroupsUnderAuto(Locale, integerDigits);
-        }
-        // "always", "true" enable grouping
-        return true;
-    }
-
-    /// <summary>
-    /// Whether "auto", the default of <c>useGrouping</c>, groups an integer of <paramref name="integerDigits"/> digits.
-    /// Per ECMA-402 ES2023 that is locale-dependent: Polish and similar locales behave as "min2", others as "always".
-    /// </summary>
-    internal static bool GroupsUnderAuto(string locale, int integerDigits)
-        => integerDigits >= 5 || !UsesMin2GroupingForAuto(locale);
-
-    /// <summary>
-    /// Determines if a locale uses "min2" grouping behavior for "auto".
-    /// Based on CLDR data and Test262 expectations.
-    /// </summary>
-    private static bool UsesMin2GroupingForAuto(string locale)
-    {
-        if (string.IsNullOrEmpty(locale))
-        {
-            return false;
-        }
-
-        // Extract language code (e.g., "pl" from "pl-PL")
-        var language = locale;
-        var dashIndex = locale.IndexOf('-');
-        if (dashIndex > 0)
-        {
-            language = locale.Substring(0, dashIndex);
-        }
-
-        // Polish and certain other locales use min2 behavior for "auto"
-        // This list is based on CLDR data and Test262 test expectations
-        return language.Equals("pl", StringComparison.OrdinalIgnoreCase);
-    }
     internal int MinimumFractionDigits { get; }
     internal int MaximumFractionDigits { get; }
     internal int? MinimumSignificantDigits { get; }
@@ -1492,7 +1452,7 @@ internal sealed class JsNumberFormat : ObjectInstance
             intStr = intStr.PadLeft(MinimumIntegerDigits, '0');
         }
 
-        if (!ShouldApplyGrouping(intStr.Length))
+        if (string.Equals(UseGrouping, "false", StringComparison.Ordinal))
         {
             parts.Add(new NumberFormatPart("integer", intStr));
             return;
@@ -1519,20 +1479,26 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// the right, and the last one repeats until a zero ends the grouping. Assuming three is the reason the
     /// parts lane wrote <c>1,234,567</c> where the string lane wrote <c>12,34,567</c>.
     /// </remarks>
-    private List<int> GroupBoundariesOf(int digitCount) => GroupBoundariesOf(digitCount, NumberFormatInfo.NumberGroupSizes);
+    private List<int> GroupBoundariesOf(int digitCount) => GroupBoundariesOf(digitCount, NumberFormatInfo.NumberGroupSizes, _minimumGroupingDigits);
 
     /// <summary>
     /// Where <paramref name="sizes"/>, a <see cref="NumberFormatInfo.NumberGroupSizes"/>, puts a group separator in an
-    /// integer of <paramref name="digitCount"/> digits, left to right.
+    /// integer of <paramref name="digitCount"/> digits, left to right; nowhere when fewer than
+    /// <paramref name="minimumGroupingDigits"/> digits would stand before the rightmost one, as in ICU's <c>Grouper</c>.
     /// </summary>
-    internal static List<int> GroupBoundariesOf(int digitCount, int[] sizes)
+    internal static List<int> GroupBoundariesOf(int digitCount, int[] sizes, int minimumGroupingDigits)
     {
         var boundaries = new List<int>();
+        if (sizes.Length == 0 || digitCount - sizes[0] < minimumGroupingDigits)
+        {
+            return boundaries;
+        }
+
         var position = digitCount;
 
         for (var i = 0; position > 0; i++)
         {
-            var size = sizes.Length == 0 ? 0 : sizes[System.Math.Min(i, sizes.Length - 1)];
+            var size = sizes[System.Math.Min(i, sizes.Length - 1)];
             if (size <= 0)
             {
                 break;

@@ -10237,9 +10237,9 @@ Math.LOG10E;                                                                // 4
 ```
 
 - **`Intl.DurationFormat`** ([#4948](https://github.com/sebastienros/jint/issues/4948)) writes the number of a `long`,
-  `short` or `narrow` unit as `Intl.NumberFormat` does, and `formatToParts` reports each separator as a `group` part. In
-  Polish, where `Intl.NumberFormat` groups from five digits on, the date units of the `digital` style now do too. Hours,
-  minutes and seconds of a numeric style stay without separators.
+  `short` or `narrow` unit as `Intl.NumberFormat` does, and `formatToParts` reports each separator as a `group` part. The
+  date units of the `digital` style, which had separators, now follow the locale's minimum too (4.298). Hours, minutes
+  and seconds of a numeric style stay without separators.
 - **`decodeURI` and `decodeURIComponent`** ([#4946](https://github.com/sebastienros/jint/issues/4946)) accepted a three-
   or four-byte encoding of a code point that has a shorter one. They now throw `URIError`, as they did for two bytes.
 - **`Math.LOG10E`** ([#4947](https://github.com/sebastienros/jint/issues/4947)) was one unit in the last place too small,
@@ -10247,6 +10247,27 @@ Math.LOG10E;                                                                // 4
 
 **What could break:** recorded or parsed durations of 1,000 units and more, and input that reaches `decodeURI` or
 `decodeURIComponent` with overlong sequences.
+
+### 4.298 A four-digit number has no group separator in the locales where CLDR asks for more digits
+
+`Intl.NumberFormat` groups by the locale's own preference unless `useGrouping` says otherwise. Jint knew that preference
+for Polish only and grouped from four digits on everywhere else. It now reads CLDR's `minimumGroupingDigits`, as ICU
+does:
+
+```js
+new Intl.NumberFormat("es").format(1234);     // 4.x / earlier 5.0: "1.234"   5.x: "1234"
+new Intl.NumberFormat("es").format(12345);    // "12.345", unchanged
+new Intl.NumberFormat("es-MX").format(1234);  // "1,234", unchanged
+new Intl.NumberFormat("es", { useGrouping: "always" }).format(1234); // "1.234"
+```
+
+This changes Spanish outside the Americas, Italian, European Portuguese and the Portuguese of most regions that follow
+it, Albanian, Armenian, Belarusian, Bulgarian, Estonian, Ewe, Georgian, Hungarian, Interlingua, Interlingue, Latvian,
+Slovenian, and Russian in Ukraine. Ewe groups from six digits on, the others from five. `toLocaleString`,
+`Intl.RelativeTimeFormat` and `Intl.DurationFormat` write their numbers the same way.
+
+**What could break:** recorded, compared or parsed output with a four-digit number in one of these locales.
+`useGrouping: "always"` writes the separator.
 
 ## 5. New in v5
 

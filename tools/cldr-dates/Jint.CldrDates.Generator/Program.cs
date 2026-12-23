@@ -140,7 +140,9 @@ var pluralCode = PluralRules.EmitCode(pin, inputs);
 
 var numberSymbols = NumberSymbols.Build(inputs, ids, parents);
 Console.WriteLine($"  number symbols: {numberSymbols.Entries.Count} entries over {numberSymbols.Sets.Count} distinct sets give all {ids.Count} locales in all {numberSymbols.NumericSystems.Length} numeric systems");
-var symbolsCode = NumberSymbols.EmitCode(pin, ids.Count, numberSymbols);
+var minimumGroupingDigits = MinimumGroupingDigits.Entries(inputs, ids, parents);
+Console.WriteLine($"  minimum grouping digits: {minimumGroupingDigits.Count} locales differ from their parent");
+var symbolsCode = NumberSymbols.EmitCode(pin, ids.Count, numberSymbols, minimumGroupingDigits);
 
 var defaultContent = DefaultContentLocales.Read(inputs, ids);
 Console.WriteLine($"  default content: {defaultContent.Count} locales cldr-json leaves out, each under a locale it carries");

@@ -17,6 +17,7 @@ internal sealed class JsDurationFormat : ObjectInstance
         string style,
         in Data.ResolvedNumberingSystem numberingSystem,
         Data.NumberSymbols symbols,
+        int minimumGroupingDigits,
         CultureInfo cultureInfo,
         string yearsStyle,
         string monthsStyle,
@@ -45,6 +46,7 @@ internal sealed class JsDurationFormat : ObjectInstance
         Style = style;
         _numberingSystem = numberingSystem;
         _numberSymbols = symbols;
+        _minimumGroupingDigits = minimumGroupingDigits;
         CultureInfo = cultureInfo;
 
         YearsStyle = yearsStyle;
@@ -100,13 +102,14 @@ internal sealed class JsDurationFormat : ObjectInstance
     /// </summary>
     private readonly Data.NumberSymbols _numberSymbols;
 
+    private readonly int _minimumGroupingDigits;
+
     /// <summary>
     /// Where the NumberFormat of a unit that is not numeric, which keeps the default <c>useGrouping</c>, puts a group
     /// separator in an integer of <paramref name="digitCount"/> digits, left to right.
     /// </summary>
-    private List<int> GroupBoundariesOf(int digitCount) => JsNumberFormat.GroupsUnderAuto(Locale, digitCount)
-        ? JsNumberFormat.GroupBoundariesOf(digitCount, CultureInfo.NumberFormat.NumberGroupSizes)
-        : [];
+    private List<int> GroupBoundariesOf(int digitCount)
+        => JsNumberFormat.GroupBoundariesOf(digitCount, CultureInfo.NumberFormat.NumberGroupSizes, _minimumGroupingDigits);
 
     /// <summary>
     /// <paramref name="value"/>'s digits, grouped as the locale groups them, with its group separator.

@@ -242,13 +242,17 @@ internal sealed partial class DurationFormatConstructor : Constructor
         // Get CultureInfo for the locale
         var culture = IntlUtilities.GetCultureInfo(resolved.Locale) ?? CultureInfo.InvariantCulture;
 
+        // Resolved here, once: a locale CLDR's data carries resolves to itself without maximizing it again
+        var dataLocale = Data.DateTimePatternData.Shared.ResolveLocale(resolved.Locale);
+
         return new JsDurationFormat(
             _engine,
             proto,
             resolvedLocale,
             style,
             Data.ResolvedNumberingSystem.Resolve(_engine, numberingSystem),
-            Data.NumberSymbolData.Of(resolved.Locale, numberingSystem),
+            Data.NumberSymbolData.Of(dataLocale, numberingSystem),
+            Data.NumberSymbolData.MinimumGroupingDigitsOf(dataLocale),
             culture,
             yearsStyle,
             monthsStyle,

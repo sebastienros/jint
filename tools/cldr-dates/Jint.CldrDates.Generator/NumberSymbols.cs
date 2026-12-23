@@ -19,6 +19,59 @@ internal sealed record SymbolSet(
     string CurrencyGroup);
 
 /// <summary>
+/// How many digits each locale wants before the first group separator: <c>numbers.json</c>'s
+/// <c>minimumGroupingDigits</c>, which cldr-json resolves through the locale's CLDR parents and ICU's <c>Grouper</c> reads
+/// for "auto" grouping. It is the locale's alone, whatever the numbering system.
+/// </summary>
+internal static class MinimumGroupingDigits
+{
+    /// <summary>The locales whose number differs from what their parent locale gives, the root giving 1.</summary>
+    internal static SortedDictionary<string, int> Entries(Inputs inputs, List<string> ids, ParentLocales parents)
+    {
+        var problems = new List<string>();
+        var resolved = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var id in ids)
+        {
+            if (!inputs.NumbersFiles.TryGetValue($"package/main/{id}/numbers.json", out var file))
+            {
+                problems.Add($"cldr-numbers-full has no numbers.json for {id}");
+                continue;
+            }
+
+            using var document = JsonDocument.Parse(file);
+            var text = document.RootElement.GetProperty("main").GetProperty(id).GetProperty("numbers").GetProperty("minimumGroupingDigits").GetString();
+            if (!int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var digits) || digits < 1)
+            {
+                problems.Add($"{id}: its minimumGroupingDigits {text} is not a positive number");
+            }
+
+            resolved.Add(id, digits);
+        }
+
+        if (problems.Count == 0 && resolved[ParentLocales.Root] != 1)
+        {
+            problems.Add($"the root's minimumGroupingDigits is {resolved[ParentLocales.Root]}, and the runtime's lookup ends with 1");
+        }
+
+        if (problems.Count > 0)
+        {
+            throw new InvalidDataException("the minimum grouping digits are not what the generator reads:\n  " + string.Join("\n  ", problems));
+        }
+
+        var entries = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        foreach (var (id, digits) in resolved)
+        {
+            if (parents.ParentOf(id) is { } parent && resolved[parent] != digits)
+            {
+                entries.Add(id, digits);
+            }
+        }
+
+        return entries;
+    }
+}
+
+/// <summary>
 /// Each locale's number symbols for each numbering system, resolved from CLDR's unresolved XML the way ICU's
 /// <c>DecimalFormatSymbols</c> resolves its own data, and checked against cldr-json's resolved <c>numbers.json</c>.
 /// </summary>
@@ -284,8 +337,11 @@ internal static class NumberSymbols
         }
     }
 
-    /// <summary><c>NumberSymbolData.Data.cs</c>: the distinct symbol sets, and the entries that differ from their parent's.</summary>
-    internal static string EmitCode(Pin pin, int localeCount, Result result)
+    /// <summary>
+    /// <c>NumberSymbolData.Data.cs</c>: the distinct symbol sets, the entries that differ from their parent's, and the
+    /// minimum grouping digits that do.
+    /// </summary>
+    internal static string EmitCode(Pin pin, int localeCount, Result result, SortedDictionary<string, int> minimumGroupingDigits)
     {
         var numbers = pin.Package("cldr-numbers-full");
         var names = new Dictionary<SymbolSet, string>();
@@ -302,6 +358,8 @@ internal static class NumberSymbols
             // resolved as ICU's DecimalFormatSymbols resolves them. Of the {{localeCount}} locales' {{localeCount * result.NumericSystems.Length}} pairs of locale and numeric system,
             // the {{result.Entries.Count}} below differ from what their parent locale gives; a key is the locale for latn and the locale with a
             // -u-nu- extension for any other system. The {{result.Sets.Count}} distinct sets come first, the most used first.
+            // Last, the minimumGroupingDigits of {{numbers.FileName}}'s main/<locale>/numbers.json, for the {{minimumGroupingDigits.Count}}
+            // locales where it differs from what the parent locale gives, the root giving 1.
             // Unicode License v3 (CREDITS.txt). The data is CLDR's own: update it from a later release, not entry by entry.
 
             namespace Jint.Native.Intl.Data;
@@ -339,6 +397,18 @@ internal static class NumberSymbols
         foreach (var (key, set) in result.Entries)
         {
             builder.Append("        [\"").Append(key).Append("\"] = ").Append(names[set]).Append(",\n");
+        }
+
+        builder.Append(CultureInfo.InvariantCulture, $$"""
+                };
+
+                private static readonly Dictionary<string, int> MinimumGroupingDigits = new({{minimumGroupingDigits.Count}}, StringComparer.Ordinal)
+                {
+
+            """);
+        foreach (var (locale, digits) in minimumGroupingDigits)
+        {
+            builder.Append(CultureInfo.InvariantCulture, $"        [\"{locale}\"] = {digits},\n");
         }
 
         builder.Append("    };\n}\n");

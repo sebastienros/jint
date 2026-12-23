@@ -169,4 +169,75 @@ public class IntlNumberSymbolTests
         NumberSymbolData.Of("es-MX", "latn").Decimal.Should().Be(".", "es-MX inherits from es-419, not from es");
         NumberSymbolData.Of("xx-unknown", "latn").Decimal.Should().Be(".", "an unknown language is served by the root");
     }
+
+    /// <summary>
+    /// The default grouping, "auto", is the locale's: https://tc39.es/ecma402/#sec-partitionnotationsubpattern. CLDR's
+    /// <c>minimumGroupingDigits</c> says how many digits the first separator needs before it, and a region can differ from
+    /// its language (<c>es-MX</c>, <c>pt-PT</c>, <c>ru-UA</c>). Ewe's is three.
+    /// </summary>
+    [TestCase("es", "1234", "12.345", "123.456")]
+    [TestCase("es-ES", "1234", "12.345", "123.456")]
+    [TestCase("es-MX", "1,234", "12,345", "123,456")]
+    [TestCase("es-PH", "1234", "12.345", "123.456")]
+    [TestCase("it-CH", "1234", "12'345", "123'456")]
+    [TestCase("pt", "1.234", "12.345", "123.456")]
+    [TestCase("pt-PT", "1234", "12\u00a0345", "123\u00a0456")]
+    [TestCase("pt-MZ", "1234", "12\u00a0345", "123\u00a0456")]
+    [TestCase("pt-AO", "1\u00a0234", "12\u00a0345", "123\u00a0456")]
+    [TestCase("pl", "1234", "12\u00a0345", "123\u00a0456")]
+    [TestCase("bg", "1234", "12\u00a0345", "123\u00a0456")]
+    [TestCase("hu", "1234", "12\u00a0345", "123\u00a0456")]
+    [TestCase("lv", "1234", "12\u00a0345", "123\u00a0456")]
+    [TestCase("ru", "1\u00a0234", "12\u00a0345", "123\u00a0456")]
+    [TestCase("ru-UA", "1234", "12\u00a0345", "123\u00a0456")]
+    [TestCase("ee", "1234", "12345", "123,456")]
+    [TestCase("en", "1,234", "12,345", "123,456")]
+    public void AutoGroupsFromTheLocalesMinimumOn(string locale, string four, string five, string six)
+    {
+        var engine = new Engine();
+        engine.Evaluate($"[1234, 12345, 123456].map(function (n) {{ return new Intl.NumberFormat('{locale}').format(n); }}).join('|')")
+            .AsString().Should().Be($"{four}|{five}|{six}");
+    }
+
+    /// <summary>
+    /// "always" groups whatever the locale says, and "min2" asks for two digits, or for the locale's number where that is
+    /// more, as ICU's <c>Grouper</c> does.
+    /// </summary>
+    [TestCase("en", "always", "1,234|12,345|123,456")]
+    [TestCase("en", "min2", "1234|12,345|123,456")]
+    [TestCase("es", "always", "1.234|12.345|123.456")]
+    [TestCase("es", "min2", "1234|12.345|123.456")]
+    [TestCase("ee", "always", "1,234|12,345|123,456")]
+    [TestCase("ee", "min2", "1234|12345|123,456")]
+    [TestCase("en-IN", "min2", "1234|12,345|1,23,456")]
+    public void TheOtherGroupingsCombineWithTheLocalesMinimum(string locale, string useGrouping, string expected)
+    {
+        var engine = new Engine();
+        engine.Evaluate($"[1234, 12345, 123456].map(function (n) {{ return new Intl.NumberFormat('{locale}', {{ useGrouping: '{useGrouping}' }}).format(n); }}).join('|')")
+            .AsString().Should().Be(expected);
+    }
+
+    /// <summary>Everything that writes a number through a NumberFormat follows; padding counts as digits.</summary>
+    [TestCase("new Intl.NumberFormat('es', { style: 'currency', currency: 'EUR' }).format(1234.5)", "1234,50\u00a0\u20ac")]
+    [TestCase("new Intl.NumberFormat('es', { minimumIntegerDigits: 5 }).format(12)", "00.012")]
+    [TestCase("(1234).toLocaleString('es')", "1234")]
+    [TestCase("(1234n).toLocaleString('es')", "1234")]
+    [TestCase("new Intl.RelativeTimeFormat('es').format(1234, 'day')", "dentro de 1234 d\u00edas")]
+    [TestCase("new Intl.NumberFormat('es').formatToParts(1234).map(function (p) { return p.type; }).join()", "integer")]
+    public void EveryNumberOfTheLocaleFollowsItsMinimum(string expression, string expected)
+    {
+        new Engine().Evaluate(expression).AsString().Should().Be(expected);
+    }
+
+    /// <summary>The numbers are the locale's alone and are looked up through its parents, whatever extensions its tag has.</summary>
+    [Test]
+    public void TheMinimumGroupingDigitsWalkTheLocalesParents()
+    {
+        NumberSymbolData.MinimumGroupingDigitsOf("es-ES").Should().Be(2, "es-ES is served by es");
+        NumberSymbolData.MinimumGroupingDigitsOf("es-MX").Should().Be(1, "es-MX inherits from es-419, not from es");
+        NumberSymbolData.MinimumGroupingDigitsOf("pt-MZ").Should().Be(2, "pt-MZ inherits from pt-PT");
+        NumberSymbolData.MinimumGroupingDigitsOf("pt-BR").Should().Be(1, "pt-BR is served by pt");
+        NumberSymbolData.MinimumGroupingDigitsOf("xx-unknown").Should().Be(1, "an unknown language is served by the root");
+        new Engine().Evaluate("new Intl.NumberFormat('es-u-nu-latn').format(1234)").AsString().Should().Be("1234");
+    }
 }

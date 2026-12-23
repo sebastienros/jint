@@ -4,6 +4,8 @@
 // resolved as ICU's DecimalFormatSymbols resolves them. Of the 766 locales' 59748 pairs of locale and numeric system,
 // the 289 below differ from what their parent locale gives; a key is the locale for latn and the locale with a
 // -u-nu- extension for any other system. The 49 distinct sets come first, the most used first.
+// Last, the minimumGroupingDigits of cldr-numbers-full-48.2.0.tgz's main/<locale>/numbers.json, for the 19
+// locales where it differs from what the parent locale gives, the root giving 1.
 // Unicode License v3 (CREDITS.txt). The data is CLDR's own: update it from a later release, not entry by entry.
 
 namespace Jint.Native.Intl.Data;
@@ -353,5 +355,28 @@ internal static partial class NumberSymbolData
         ["zgh"] = S1,
         ["zh-Hant-u-nu-arab"] = S43,
         ["zh-Hant-u-nu-arabext"] = S37,
+    };
+
+    private static readonly Dictionary<string, int> MinimumGroupingDigits = new(19, StringComparer.Ordinal)
+    {
+        ["be"] = 2,
+        ["bg"] = 2,
+        ["ee"] = 3,
+        ["es"] = 2,
+        ["es-419"] = 1,
+        ["et"] = 2,
+        ["hu"] = 2,
+        ["hy"] = 2,
+        ["ia"] = 2,
+        ["ie"] = 2,
+        ["it"] = 2,
+        ["ka"] = 2,
+        ["lv"] = 2,
+        ["pl"] = 2,
+        ["pt-AO"] = 1,
+        ["pt-PT"] = 2,
+        ["ru-UA"] = 2,
+        ["sl"] = 2,
+        ["sq"] = 2,
     };
 }

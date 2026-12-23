@@ -175,15 +175,19 @@ public class IntlDurationFormatTests
     /// A locale whose "auto" grouping needs two digits before the first separator gets that rule from
     /// <c>Intl.NumberFormat</c>, in every style.
     /// </summary>
-    [TestCase("{ style: 'long' }", 1234)]
-    [TestCase("{ style: 'long' }", 12345)]
-    [TestCase("{ style: 'digital' }", 1234)]
-    [TestCase("{ style: 'digital' }", 12345)]
-    public void PolishGroupsAsItsNumberFormatDoes(string options, int days)
+    [TestCase("pl", "{ style: 'long' }", 1234)]
+    [TestCase("pl", "{ style: 'long' }", 12345)]
+    [TestCase("pl", "{ style: 'digital' }", 1234)]
+    [TestCase("pl", "{ style: 'digital' }", 12345)]
+    [TestCase("es", "{ style: 'long' }", 1234)]
+    [TestCase("es", "{ style: 'digital' }", 1234)]
+    [TestCase("es-MX", "{ style: 'long' }", 1234)]
+    [TestCase("pt-PT", "{ style: 'digital' }", 1234)]
+    public void FourDigitsAreGroupedAsTheLocalesNumberFormatDoes(string locale, string options, int days)
     {
-        var number = _engine.Evaluate($"new Intl.NumberFormat('pl').format({days})").AsString();
+        var number = _engine.Evaluate($"new Intl.NumberFormat('{locale}').format({days})").AsString();
 
-        var both = FormatBothWays("pl", options, $"{{ days: {days} }}").Split('|');
+        var both = FormatBothWays(locale, options, $"{{ days: {days} }}").Split('|');
 
         both[0].Should().StartWith(number + " ");
         both[1].Should().Be(both[0]);

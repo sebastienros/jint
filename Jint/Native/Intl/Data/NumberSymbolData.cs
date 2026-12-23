@@ -124,4 +124,23 @@ internal static partial class NumberSymbolData
         // the root's Latin symbols are always an entry
         return Entries[DateTimePatternData.Root];
     }
+
+    /// <summary>
+    /// How many digits the CLDR locale that serves <paramref name="locale"/> wants before the first group separator, CLDR's
+    /// <c>minimumGroupingDigits</c>: 1 in most, 2 in Spanish or Polish, which write 1234 and 12.345. It is what
+    /// <c>useGrouping: "auto"</c> means in that locale: https://tc39.es/ecma402/#sec-partitionnotationsubpattern
+    /// </summary>
+    internal static int MinimumGroupingDigitsOf(string locale)
+    {
+        var data = DateTimePatternData.Shared;
+        for (var current = data.ResolveLocale(locale); current is not null; current = data.GetParentLocale(current))
+        {
+            if (MinimumGroupingDigits.TryGetValue(current, out var digits))
+            {
+                return digits;
+            }
+        }
+
+        return 1;
+    }
 }
