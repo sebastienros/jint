@@ -1,5 +1,7 @@
 #nullable enable
 
+using System.Globalization;
+using System.Numerics;
 using Jint.Native.Temporal;
 
 namespace Jint.Tests.Runtime;
@@ -97,4 +99,166 @@ public class TemporalTimeZoneTransitionTests
         engine.Evaluate("new Intl.DateTimeFormat('en-US', { timeZone: 'America/Ciudad_Juarez', hour: 'numeric', hourCycle: 'h23' }).format(Date.UTC(2026, 6, 15, 12))")
             .AsString().Should().Be("06");
     }
+
+    // .NET has no dates before the year 1, and the provider gives an instant there the offset of the first ones. So the next
+    // transition is the one found from inside the year 1 - whichever it is, as Windows' data and the tz database differ.
+    // .NET itself has the offset of America/Cuiaba or America/Sao_Paulo change in the first hours of that year, as its version goes.
+    [Theory]
+    [InlineData("America/New_York")]
+    [InlineData("America/Cuiaba")]
+    [InlineData("America/Sao_Paulo")]
+    [InlineData("Australia/Sydney")]
+    [InlineData("Europe/Helsinki")]
+    public void TheNextTransitionFromBeforeYearOneIsTheFirstOne(string timeZone)
+    {
+        SkipUnlessKnown(timeZone);
+
+        var first = Transition("0001-01-03T00:00:00Z", timeZone, "next");
+        first.Should().NotBe("null");
+        var offsetBefore = Offset($"Temporal.Instant.from('{first}').subtract({{ microseconds: 1 }})", timeZone);
+
+        foreach (var instant in new[] { "-271821-04-20T00:00:00Z", "-000001-01-01T00:00:00Z", "0000-12-31T23:59:59.999999999Z", "0001-01-01T00:00:00Z", "0001-01-01T12:00:00Z" })
+        {
+            Transition(instant, timeZone, "next").Should().Be(first, "{0} is before the first transition", instant);
+            Transition(instant, timeZone, "previous").Should().Be("null", "nothing is known before {0}", instant);
+            Offset($"Temporal.Instant.from('{instant}')", timeZone).Should().Be(offsetBefore, "nothing changes between {0} and the first transition", instant);
+        }
+
+        Transition(first, timeZone, "previous").Should().Be("null");
+        Offset($"Temporal.Instant.from('{first}')", timeZone).Should().NotBe(offsetBefore);
+    }
+
+    // The other end: the provider gives every instant after 9999 the offset of the last ones .NET has, so the last transition
+    // is the one that led to that offset, also in a zone whose rules would go on. .NET 11 has the offsets of Australia/Sydney
+    // and Pacific/Chatham change in the last hours of 9999, where it is the year 10000 in them.
+    [Theory]
+    [InlineData("America/New_York")]
+    [InlineData("Australia/Sydney")]
+    [InlineData("Europe/Helsinki")]
+    [InlineData("Pacific/Chatham")]
+    public void ThePreviousTransitionFromAfterYear9999IsTheLastOne(string timeZone)
+    {
+        SkipUnlessKnown(timeZone);
+
+        var last = Transition("9999-12-29T00:00:00Z", timeZone, "previous");
+        last.Should().StartWith("9999-");
+        var offsetAfter = Offset($"Temporal.Instant.from('{last}')", timeZone);
+
+        foreach (var instant in new[] { "9999-12-31T14:00:00Z", "9999-12-31T23:59:59.999999999Z", "+010000-01-01T00:00:00Z", "+010000-06-01T00:00:00Z", "+275760-09-13T00:00:00Z" })
+        {
+            Transition(instant, timeZone, "previous").Should().Be(last, "{0} is after the last transition", instant);
+            Transition(instant, timeZone, "next").Should().Be("null", "nothing is known after {0}", instant);
+            Offset($"Temporal.Instant.from('{instant}')", timeZone).Should().Be(offsetAfter, "nothing changes between the last transition and {0}", instant);
+        }
+
+        Transition(last, timeZone, "next").Should().Be("null");
+    }
+
+    [Fact]
+    public void NoZoneOfTheSystemChangesAtTheEndsOfTheRange()
+    {
+        var provider = DefaultTimeZoneProvider.Instance;
+        var firstTick = EpochNanoseconds(DateTime.MinValue);
+        var lastTick = EpochNanoseconds(DateTime.MaxValue);
+        var twoDays = (BigInteger) TimeSpan.FromDays(2).Ticks * 100;
+
+        // The list has Windows zones no IANA name leads to, which the provider does not take.
+        foreach (var id in provider.GetAvailableTimeZones().Where(provider.IsValidTimeZone))
+        {
+            foreach (var instant in new[] { firstTick - twoDays, firstTick })
+            {
+                provider.GetNextTransition(id, instant).Should().Be(provider.GetNextTransition(id, firstTick + twoDays), "{0} has one first transition", id);
+                provider.GetOffsetNanosecondsFor(id, instant).Should().Be(provider.GetOffsetNanosecondsFor(id, firstTick + twoDays), "{0} has one offset before it", id);
+            }
+
+            foreach (var instant in new[] { lastTick, lastTick + twoDays })
+            {
+                provider.GetPreviousTransition(id, instant).Should().Be(provider.GetPreviousTransition(id, lastTick - twoDays), "{0} has one last transition", id);
+                provider.GetOffsetNanosecondsFor(id, instant).Should().Be(provider.GetOffsetNanosecondsFor(id, lastTick - twoDays), "{0} has one offset after it", id);
+            }
+        }
+    }
+
+    // Japan's last change was in 1951, which Windows' data does not have: from any later instant the answer is the same.
+    [Theory]
+    [InlineData("+010000-06-01T00:00:00Z")]
+    [InlineData("+275760-09-13T00:00:00Z")]
+    public void AZoneThatNoLongerChangesKeepsItsLastTransition(string instant)
+    {
+        Transition(instant, "Asia/Tokyo", "previous").Should().Be(Transition("2024-07-01T00:00:00Z", "Asia/Tokyo", "previous"));
+        Transition(instant, "Asia/Tokyo", "next").Should().Be("null");
+    }
+
+    public static MatrixTheoryData<string, string> ZonesThatNeverChangeAtTheEnds => new(
+        ["UTC", "Etc/UTC", "Etc/GMT+5", "+05:30", "-12:00"],
+        ["-271821-04-20T12:00:00Z", "-000001-01-01T00:00:00Z", "0001-01-01T00:00:00Z", "9999-12-31T23:59:59.999999999Z", "+010000-06-01T00:00:00Z", "+275760-09-12T12:00:00Z"]);
+
+    [Theory]
+    [MemberData(nameof(ZonesThatNeverChangeAtTheEnds))]
+    public void AZoneThatNeverChangesHasNoTransitionAtEitherEnd(string timeZone, string instant)
+    {
+        Transition(instant, timeZone, "next").Should().Be("null");
+        Transition(instant, timeZone, "previous").Should().Be("null");
+    }
+
+    // The ends of .NET's range with dates every platform agrees on: a zone built here, an hour ahead of UTC and one more in
+    // its summer, which in the south is on at both ends. The clocks change at 02:00 of the offset before the change.
+    [Theory]
+    [InlineData(4, 10, "0001-04-01T01:00:00", "0001-10-01T00:00:00", "9999-04-01T01:00:00", "9999-10-01T00:00:00")]
+    [InlineData(10, 4, "0001-04-01T00:00:00", "0001-10-01T01:00:00", "9999-04-01T00:00:00", "9999-10-01T01:00:00")]
+    public void TheEndsOfTheRangeAreNoTransitions(int startMonth, int endMonth, string first, string second, string lastButOne, string last)
+    {
+        var rule = TimeZoneInfo.AdjustmentRule.CreateAdjustmentRule(
+            DateTime.MinValue.Date,
+            DateTime.MaxValue.Date,
+            TimeSpan.FromHours(1),
+            TimeZoneInfo.TransitionTime.CreateFixedDateRule(new DateTime(1, 1, 1, 2, 0, 0), startMonth, 1),
+            TimeZoneInfo.TransitionTime.CreateFixedDateRule(new DateTime(1, 1, 1, 2, 0, 0), endMonth, 1));
+        var zone = TimeZoneInfo.CreateCustomTimeZone("Test/Zone", TimeSpan.FromHours(1), "Test", "Test", "Test", [rule]);
+
+        var firstTick = EpochNanoseconds(DateTime.MinValue);
+        var lastTick = EpochNanoseconds(DateTime.MaxValue);
+        var farAway = (BigInteger) TimeSpan.FromDays(200_000).Ticks * 100;
+
+        foreach (var instant in new[] { firstTick - farAway, firstTick - 1, firstTick, firstTick + 1, EpochNanoseconds(first) - 1 })
+        {
+            DefaultTimeZoneProvider.FindTransition(zone, instant, next: true).Should().Be(EpochNanoseconds(first));
+            DefaultTimeZoneProvider.FindTransition(zone, instant, next: false).Should().BeNull();
+        }
+
+        DefaultTimeZoneProvider.FindTransition(zone, EpochNanoseconds(first), next: true).Should().Be(EpochNanoseconds(second));
+        DefaultTimeZoneProvider.FindTransition(zone, EpochNanoseconds(first), next: false).Should().BeNull();
+        DefaultTimeZoneProvider.FindTransition(zone, EpochNanoseconds(first) + 1, next: false).Should().Be(EpochNanoseconds(first));
+
+        // The last tick is 100 nanoseconds long.
+        foreach (var instant in new[] { lastTick + farAway, lastTick + 100, lastTick + 99, lastTick, EpochNanoseconds(last) + 1 })
+        {
+            DefaultTimeZoneProvider.FindTransition(zone, instant, next: false).Should().Be(EpochNanoseconds(last));
+            DefaultTimeZoneProvider.FindTransition(zone, instant, next: true).Should().BeNull();
+        }
+
+        DefaultTimeZoneProvider.FindTransition(zone, EpochNanoseconds(last), next: false).Should().Be(EpochNanoseconds(lastButOne));
+        DefaultTimeZoneProvider.FindTransition(zone, EpochNanoseconds(last), next: true).Should().BeNull();
+        DefaultTimeZoneProvider.FindTransition(zone, EpochNanoseconds(last) - 1, next: true).Should().Be(EpochNanoseconds(last));
+    }
+
+    // .NET Framework's default provider knows neither America/Cuiaba nor Pacific/Chatham.
+    private static void SkipUnlessKnown(string timeZone)
+    {
+        if (!DefaultTimeZoneProvider.Instance.IsValidTimeZone(timeZone))
+        {
+            Assert.Skip($"The default provider does not know {timeZone} on this runtime.");
+        }
+    }
+
+    private static BigInteger EpochNanoseconds(string utc) => EpochNanoseconds(DateTime.ParseExact(utc, "s", CultureInfo.InvariantCulture));
+
+    private static BigInteger EpochNanoseconds(DateTime utc) => ((BigInteger) utc.Ticks - new DateTime(1970, 1, 1).Ticks) * 100;
+
+    /// <summary>The transition as an instant, or "null".</summary>
+    private static string Transition(string instant, string timeZone, string direction)
+        => new Engine().Evaluate($"String(Temporal.Instant.from('{instant}').toZonedDateTimeISO('{timeZone}').getTimeZoneTransition('{direction}')?.toInstant() ?? null)").AsString();
+
+    private static string Offset(string instant, string timeZone)
+        => new Engine().Evaluate($"{instant}.toZonedDateTimeISO('{timeZone}').offset").AsString();
 }

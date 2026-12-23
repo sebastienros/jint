@@ -934,4 +934,104 @@ var big = (s + '|tail').split('|');       // [s, 'tail']: first segment is ~the 
         // Canonically equivalent strings still compare equal around one.
         _engine.Evaluate("'\\u00F6\\uD800'.localeCompare('o\\u0308\\uD800')").AsNumber().Should().Be(0);
     }
+
+    // Each method converts this, then the pattern, then its last argument, but for split, whose limit comes before the separator:
+    // https://tc39.es/ecma262/#sec-string.prototype.match, https://tc39.es/ecma262/#sec-string.prototype.matchall,
+    // https://tc39.es/ecma262/#sec-string.prototype.replace, https://tc39.es/ecma262/#sec-string.prototype.replaceall,
+    // https://tc39.es/ecma262/#sec-string.prototype.search and https://tc39.es/ecma262/#sec-string.prototype.split.
+    [Theory]
+    [InlineData("search", "this,pattern")]
+    [InlineData("match", "this,pattern")]
+    [InlineData("matchAll", "this,pattern")]
+    [InlineData("replace", "this,pattern,argument")]
+    [InlineData("replaceAll", "this,pattern,argument")]
+    [InlineData("split", "this,argument,pattern")]
+    public void PatternMethodsConvertInTheOrderOfTheSpecification(string method, string expected)
+    {
+        _engine.Execute($$"""
+            var log = [];
+            function logged(name, value) {
+              return { [Symbol.toPrimitive]() { log.push(name); if (value instanceof Error) throw value; return value; } };
+            }
+            function run(text, pattern, argument) {
+              log = [];
+              try { String.prototype.{{method}}.call(text, pattern, argument); } catch (e) { log.push('throws ' + e.message); }
+              return log.join();
+            }
+            """);
+
+        _engine.Evaluate("run(logged('this', 'abc'), logged('pattern', 'b'), logged('argument', '1'))").AsString().Should().Be(expected);
+
+        // The first of them to throw is the only one that runs.
+        _engine.Evaluate("run(logged('this', new Error('T')), logged('pattern', new Error('P')), logged('argument', new Error('A')))").AsString()
+            .Should().Be("this,throws T");
+        var second = expected.Split(',')[1];
+        _engine.Evaluate("run(logged('this', 'abc'), logged('pattern', new Error('P')), logged('argument', new Error('A')))").AsString()
+            .Should().Be($"this,{second},throws {(second == "pattern" ? "P" : "A")}");
+    }
+
+    [Theory]
+    [InlineData("search")]
+    [InlineData("match")]
+    [InlineData("matchAll")]
+    public void AnInvalidPatternIsReportedAfterThisIsConverted(string method)
+    {
+        _engine.Evaluate($$"""
+            var log = [];
+            try {
+              String.prototype.{{method}}.call({ toString() { log.push('this'); throw new Error('T'); } }, '(');
+            } catch (e) {
+              log.push(e.message);
+            }
+            log.join();
+            """).AsString().Should().Be("this,T");
+        _engine.Evaluate($"try {{ 'abc'.{method}('('); }} catch (e) {{ e.name }}").AsString().Should().Be("SyntaxError");
+    }
+
+    // The check of the flags is on the pattern as it is given, so it comes before every conversion.
+    [Theory]
+    [InlineData("matchAll")]
+    [InlineData("replaceAll")]
+    public void TheFlagsOfARegExpAreCheckedBeforeThisIsConverted(string method)
+    {
+        _engine.Evaluate($$"""
+            var log = [];
+            var pattern = {
+              get [Symbol.match]() { log.push('@@match'); return true; },
+              get flags() { log.push('flags'); return ''; },
+              toString() { log.push('pattern'); return 'b'; }
+            };
+            try {
+              String.prototype.{{method}}.call({ toString() { log.push('this'); return 'abc'; } }, pattern, 'x');
+            } catch (e) {
+              log.push(e.name);
+            }
+            log.join();
+            """).AsString().Should().Be("@@match,flags,TypeError");
+    }
+
+    // https://tc39.es/ecma262/#sec-string.prototype.matchall step 5 is RegExpCreate, which takes the pattern as a string. new RegExp
+    // would ask it again whether it is a RegExp, and take the source of one.
+    [Fact]
+    public void MatchAllReadsAPatternWithoutMatchAllAsAString()
+    {
+        _engine.Evaluate("""
+            var log = [];
+            var pattern = {
+              get [Symbol.match]() { log.push('@@match'); return true; },
+              get flags() { log.push('flags'); return 'g'; },
+              get source() { log.push('source'); return 'c'; },
+              get [Symbol.matchAll]() { log.push('@@matchAll'); },
+              toString() { log.push('pattern'); return 'b'; }
+            };
+            var matches = Array.from(String.prototype.matchAll.call({ toString() { log.push('this'); return 'abc'; } }, pattern), String);
+            log.join() + ' ' + matches.join();
+            """).AsString().Should().Be("@@match,flags,@@matchAll,this,pattern b");
+
+        _engine.Evaluate("""
+            var regExp = /b/g;
+            regExp[Symbol.matchAll] = undefined;
+            Array.from('ab/b/g'.matchAll(regExp), String).join();
+            """).AsString().Should().Be("/b/g");
+    }
 }
