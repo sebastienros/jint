@@ -231,7 +231,11 @@ public class HostNativeStepConstraintTests
     public async Task ACancellationStopsALoopInTheContinuationOfAnAsyncCall()
     {
         using var cancellation = new CancellationTokenSource();
-        var engine = new Engine(options => options.CancellationToken(cancellation.Token));
+        var engine = new Engine(options =>
+        {
+            options.CancellationToken(cancellation.Token);
+            options.Constraints.PromiseTimeout = TestBudgets.WedgeCeiling;
+        });
         var calls = CountCalls(engine, onLimit: cancellation.Cancel);
         var released = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
         engine.SetValue("released", new Func<Task<int>>(() => released.Task));
@@ -239,7 +243,8 @@ public class HostNativeStepConstraintTests
         var evaluation = engine.EvaluateAsync("(async () => { await released(); [1, 2, 3, 4, 5, 6].map(step); })()");
         released.SetResult(0);
 
-        await Awaiting(() => evaluation).Should().ThrowExactlyAsync<ExecutionCanceledException>();
+        var exception = await Record.ExceptionAsync(() => evaluation);
+        exception.Should().BeOfType<ExecutionCanceledException>("the call ended with {0}", exception?.Message);
         calls().Should().Be(PassesTheLimitAt);
     }
 
