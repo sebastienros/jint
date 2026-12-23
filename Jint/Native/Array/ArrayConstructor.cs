@@ -931,7 +931,7 @@ public sealed partial class ArrayConstructor : Constructor
         // write path enforced MaxArraySize through EnsureCapacity, so keep parity here.
         ValidateElementCount(length);
 
-        if (length < ArrayInstance.MaxDenseArrayLengthInternal)
+        if (length <= ArrayInstance.MaxDenseArrayLengthInternal)
         {
             return new JsArray(this, builder.ToArray());
         }
