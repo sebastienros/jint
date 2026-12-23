@@ -10642,6 +10642,8 @@ The clock now runs only while the engine works. That covers the continuation of 
 in `UnwrapIfPromise`, a top-level `await` in `Modules.Import`, and timers, callbacks and getters that run after the
 engine was left alone. All the work after an entry shares one interval, as it shares one `LimitStatements` allowance,
 until the next entry. In `Jint.Browser` each task of a page or a worker has an interval and an allowance of its own.
+A page's task that is stopped at one of them is always recorded in `Page.Errors`; if `WaitForIdleAsync` was running it,
+`LimitStatements` used to end that wait with an exception.
 
 Script that runs longer than its interval is still stopped, and the checks between the steps of a built-in
 ([4.305](#4-305-a-time-cancellation-or-memory-limit-stops-a-loop-of-slow-matches-or-native-callbacks-4894)) follow the

@@ -380,6 +380,39 @@ public sealed class PageTaskBudgetTests
     }
 
     /// <summary>
+    /// The wait is queued before the request that schedules the tasks has ended, so it is the wait that runs them.
+    /// A task it runs is stopped, recorded and followed by the next one, as in the page's own loop.
+    /// </summary>
+    [TestCase("statements")]
+    [TestCase("time")]
+    [TestCase("profile")]
+    public async Task ATaskStoppedAtItsEntryLimitsDoesNotEndTheWaitThatRunsIt(string limit)
+    {
+        using var waitIsQueued = new ManualResetEventSlim();
+        await using var browser = new global::Jint.Browser.Browser(EntryLimits(limit));
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<p>ready</p>");
+
+        var scheduling = page.RunOnLoopAsync(engine =>
+        {
+            // Posted, because Execute would run the timers itself before it returned.
+            engine.Tasks.Post(() => engine.Execute(
+                $$"""
+                  setTimeout(() => { {{Work(limit)}}; {{Work(limit)}}; globalThis.escaped = true; });
+                  setTimeout(() => { globalThis.next = true; });
+                  """));
+            return waitIsQueued.Wait(Bound);
+        });
+        var idle = page.WaitForIdleAsync(Bound);
+        waitIsQueued.Set();
+
+        (await scheduling).Should().BeTrue();
+        (await idle).Should().BeTrue();
+        page.Errors.Should().ContainSingle();
+        (await page.EvaluateAsync<bool>("next && typeof escaped === 'undefined'")).Should().BeTrue();
+    }
+
+    /// <summary>
     /// <c>document.write</c> runs the script it writes as a turn inside the one that calls it. A script that
     /// got its limits back that way would have none.
     /// </summary>

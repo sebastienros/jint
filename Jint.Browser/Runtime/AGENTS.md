@@ -89,7 +89,8 @@ empty pass, not these potentially nested budget scopes. Four consequences are ea
   is told which budget stopped it (`PageBudget.Describe`), and one awaiting a promise of the stopped turn is
   answered through `IPageObserver.TaskStopped` (#4619).
 - **A request that pumps is posted `bracketed: false`.** `WaitForIdleAsync` is one; the engine brackets each
-  task, so bracketing the wait would charge unrelated tasks and parks to one budget. Page, parser and worker
+  task, so bracketing the wait would charge unrelated tasks and parks to one budget. Timing decides whether it or
+  the loop runs a task, so both report a failed one through `Page.PumpFailed` and go on. Page, parser and worker
   pumps use internal `ProcessTask`, returning after one task and its checkpoint so a busy task source cannot
   hide cancellation or the page mailbox. A `Page` member added later wants the default request bracket.
 - **`ReplaceEngine` closes the outgoing engine's turn and opens one on the incoming engine.** A constraint
