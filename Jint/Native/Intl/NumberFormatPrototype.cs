@@ -380,8 +380,7 @@ internal sealed partial class NumberFormatPrototype : Prototype
     // TODO: read range patterns from CLDR (e.g. via Options.Intl.CldrProvider) instead of
     // hard-coding language detection here. Other locales (fr, ja, …) have their own pattern
     // shapes and will silently fall through to the en-style default until that data path
-    // exists. Tracked in the precision-aware FormatRange work — see
-    // Jint/Native/Intl/Data/CompactPatterns.Data.cs for an analogous CLDR-data stash.
+    // exists. Tracked in the precision-aware FormatRange work.
     private static void GetRangeSeparators(string locale, out string tight, out string loose)
     {
         // Per CLDR, range patterns vary by locale. Pinned to the cases test262 exercises

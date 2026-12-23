@@ -14,7 +14,7 @@ namespace Jint.Native.Intl.Data;
 /// </remarks>
 internal sealed class NumberSymbols
 {
-    internal NumberSymbols(string decimalSeparator, string group, string percentSign, string plusSign, string minusSign, string? currencyDecimal = null, string? currencyGroup = null, string timeSeparator = ":")
+    internal NumberSymbols(string decimalSeparator, string group, string percentSign, string plusSign, string minusSign, string? currencyDecimal = null, string? currencyGroup = null, string timeSeparator = ":", string exponentSeparator = "E")
     {
         Decimal = decimalSeparator;
         Group = group;
@@ -24,6 +24,7 @@ internal sealed class NumberSymbols
         CurrencyDecimal = currencyDecimal ?? decimalSeparator;
         CurrencyGroup = currencyGroup ?? group;
         TimeSeparator = timeSeparator;
+        ExponentSeparator = exponentSeparator;
         HasBidiControls = ContainsBidiControl(percentSign) || ContainsBidiControl(plusSign) || ContainsBidiControl(minusSign);
     }
 
@@ -41,6 +42,9 @@ internal sealed class NumberSymbols
 
     /// <summary>What stands between the hours, the minutes and the seconds of a digital duration: a colon, or Danish's full stop.</summary>
     internal string TimeSeparator { get; }
+
+    /// <summary>What stands between a number and its power of ten in scientific notation: <c>E</c>, or Swedish's <c>×10^</c>.</summary>
+    internal string ExponentSeparator { get; }
 
     /// <summary>Whether a sign or the percent sign carries a bidi control that a part list reports as a literal.</summary>
     internal bool HasBidiControls { get; }
