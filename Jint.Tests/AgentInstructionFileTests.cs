@@ -219,6 +219,59 @@ public class AgentInstructionFileTests
     }
 
     /// <summary>
+    /// A checkout inside the repository is not read, and every other directory still is.
+    /// </summary>
+    /// <remarks>
+    /// Agents keep the worktrees of their sessions inside the main checkout, where each one is a whole copy of
+    /// the repository on another branch. The root of this tree is a worktree too: the suite also runs from one,
+    /// and has to read it.
+    /// </remarks>
+    [Test]
+    public void ACheckoutInsideTheRepositoryIsNotRead()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "jint-instruction-files-" + Guid.NewGuid().ToString("N"));
+        string[] read =
+        [
+            "AGENTS.md",
+            ".alta/plans/plan.md",
+            ".alta/worktrees/notes.md",
+            ".claude/rules/rule.md",
+            "Area/AGENTS.md",
+        ];
+        string[] notRead =
+        [
+            ".alta/worktrees/session/AGENTS.md",
+            ".alta/worktrees/session/Area/AGENTS.md",
+            ".claude/worktrees/session/AGENTS.md",
+            "Clone/Area/AGENTS.md",
+        ];
+
+        try
+        {
+            foreach (var path in read.Concat(notRead).Select(relative => Path.Combine(root, relative)))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path, "text");
+            }
+
+            foreach (var worktree in new[] { "", ".alta/worktrees/session", ".claude/worktrees/session" })
+            {
+                File.WriteAllText(Path.Combine(root, worktree, ".git"), "gitdir: elsewhere");
+            }
+
+            Directory.CreateDirectory(Path.Combine(root, "Clone", ".git"));
+
+            AgentInstructionFiles.MarkdownFilesIn(root)
+                .Select(path => path.Substring(root.Length + 1).Replace('\\', '/'))
+                .Should().BeEquivalentTo(read);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    /// <summary>
     /// The budgets this test enforces are the ones the root file states in prose.
     /// </summary>
     /// <remarks>
@@ -485,6 +538,10 @@ internal static class AgentInstructionFiles
             .ToList();
     }
 
+    /// <summary>
+    /// Every Markdown file below a directory, except in <see cref="NotSourceDirectories"/> and in a checkout
+    /// nested in it. The directory asked about may be a checkout itself, as the repository root is.
+    /// </summary>
     internal static IEnumerable<string> MarkdownFilesIn(string directory)
     {
         foreach (var path in Directory.EnumerateFiles(directory))
@@ -497,7 +554,7 @@ internal static class AgentInstructionFiles
 
         foreach (var child in Directory.GetDirectories(directory))
         {
-            if (!NotSourceDirectories.Contains(Path.GetFileName(child), StringComparer.OrdinalIgnoreCase))
+            if (!NotSourceDirectories.Contains(Path.GetFileName(child), StringComparer.OrdinalIgnoreCase) && !IsCheckout(child))
             {
                 foreach (var path in MarkdownFilesIn(child))
                 {
@@ -505,6 +562,16 @@ internal static class AgentInstructionFiles
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// Whether a directory is the root of a checkout: its <c>.git</c> is a directory in a clone, and a file in
+    /// a worktree or a submodule.
+    /// </summary>
+    private static bool IsCheckout(string directory)
+    {
+        var git = Path.Combine(directory, ".git");
+        return File.Exists(git) || Directory.Exists(git);
     }
 
     private static IReadOnlyList<InstructionFile> DiscoverClaudeRules()
