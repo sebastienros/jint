@@ -1261,7 +1261,7 @@ internal sealed class FlatLayout
         /// its padding and its border, a border counting only when its style draws one (CSS Backgrounds 3: a
         /// <c>none</c> or <c>hidden</c> style computes the width to 0). A card's 1px border and 16px padding put its
         /// copy 17px in from its edge. A percentage in the padding is of the containing block's width
-        /// (<see cref="ContainingWidth"/>), not of the box's own. Vertical padding is not modelled: rows stay rows.
+        /// (<see cref="ContainingWidth(Element, Styling.NativeCssComputedStyle)"/>), not of the box's own. Vertical padding is not modelled: rows stay rows.
         /// </summary>
         private (double Left, double Right) InsetOf(Element element)
         {
@@ -1273,6 +1273,28 @@ internal sealed class FlatLayout
 
             return inset;
         }
+
+        /// <summary>
+        /// Whether <paramref name="element"/>'s box is inline. A replaced element is laid out as a box of its own although
+        /// its display computes to inline, and a flex or grid item, a float and an absolutely positioned box are blocks
+        /// (https://drafts.csswg.org/css-display-3/#transformations).
+        /// </summary>
+        internal bool IsInline(Element element)
+            => cascade?.LayoutOf(element) is { } style && CssCascade.ValueOf(style, "display") == "inline"
+                && element is not { NamespaceUri: Jint.HtmlParser.Namespaces.Html, LocalName: "img" or "iframe" or "video" or "audio" or "canvas" or "embed" or "object" }
+                && (element is not { NamespaceUri: Jint.HtmlParser.Namespaces.Svg, LocalName: "svg" } || element.ParentNode is Element { NamespaceUri: Jint.HtmlParser.Namespaces.Svg })
+                && !IsOutOfFlow(element, cascade)
+                && CssCascade.ValueOf(style, "float") is null or "" or "none"
+                && (element.ParentNode is not Element parent || FlexRow.ArrangementOf(parent, cascade) == FlexRow.Arrangement.Flow);
+
+        /// <summary>
+        /// The width a percentage margin or padding of <paramref name="element"/> is of, or <see langword="null"/> without a
+        /// box that has sides: one not rendered, inline, or replaced by its contents.
+        /// </summary>
+        internal double? ContainingWidth(Element element)
+            => HasBox(element) && !IsInline(element) && cascade?.LayoutOf(element) is { } style && CssCascade.ValueOf(style, "display") != "contents"
+                ? ContainingWidth(element, style)
+                : null;
 
         /// <summary>
         /// The width of <paramref name="element"/>'s containing block (CSS 2 §10.1), which its percentage padding is taken
