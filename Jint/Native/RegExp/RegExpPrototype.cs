@@ -1032,7 +1032,7 @@ internal sealed partial class RegExpPrototype : Prototype
     /// RegExpBuiltinExec step 15.a: a <c>lastIndex</c> strictly past the end of the subject resets the
     /// property and fails the match. <c>lastIndex == length</c> is a legal start (a zero-length match can
     /// still succeed there), and the comparison happens before the narrowing cast so a value above
-    /// <see cref="int.MaxValue"/> cannot wrap into a valid position.
+    /// <see cref="int.MaxValue"/> cannot wrap into a valid position. The start is <see cref="GetInputStart"/>'s.
     /// https://tc39.es/ecma262/#sec-regexpbuiltinexec
     /// </summary>
     private static bool TryGetSearchStart(JsRegExp R, string s, JsNumber numericLastIndex, out int start)
@@ -1045,9 +1045,24 @@ internal sealed partial class RegExpPrototype : Prototype
             return false;
         }
 
-        start = (int) lastIndex;
+        start = GetInputStart(s, (int) lastIndex, R.FullUnicode);
         return true;
     }
+
+    /// <summary>
+    /// The code unit index a match attempt from <paramref name="lastIndex"/> starts at. Under <c>u</c> and <c>v</c> the
+    /// input is a list of code points, so a <c>lastIndex</c> between the two halves of a surrogate pair names the whole
+    /// pair: the match starts, and reports its <c>index</c>, at the pair's first half.
+    /// https://tc39.es/ecma262/#sec-regexpbuiltinexec
+    /// </summary>
+    private static int GetInputStart(string s, int lastIndex, bool fullUnicode)
+        => fullUnicode
+           && lastIndex > 0
+           && lastIndex < s.Length
+           && char.IsLowSurrogate(s[lastIndex])
+           && char.IsHighSurrogate(s[lastIndex - 1])
+            ? lastIndex - 1
+            : lastIndex;
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-regexp.prototype-@@search
@@ -1411,7 +1426,8 @@ internal sealed partial class RegExpPrototype : Prototype
             return Null;
         }
 
-        var startAt = (int) lastIndex;
+        var inputStart = GetInputStart(s, (int) lastIndex, fullUnicode);
+        var startAt = inputStart;
         var iterations = 0;
         while (true)
         {
@@ -1440,7 +1456,7 @@ internal sealed partial class RegExpPrototype : Prototype
             break;
         }
 
-        var success = match.Success && (!sticky || match.Index == (int) lastIndex);
+        var success = match.Success && (!sticky || match.Index == inputStart);
         if (!success)
         {
             R.Set(JsRegExp.PropertyLastIndex, JsNumber.PositiveZero, true);
@@ -1477,8 +1493,9 @@ internal sealed partial class RegExpPrototype : Prototype
             return Null;
         }
 
-        var result = ExecuteWithTimeout(R, customEngine, s, (int) lastIndex);
-        var success = result.Success && (!sticky || result.Index == (int) lastIndex);
+        var inputStart = GetInputStart(s, (int) lastIndex, R.FullUnicode);
+        var result = ExecuteWithTimeout(R, customEngine, s, inputStart);
+        var success = result.Success && (!sticky || result.Index == inputStart);
 
         if (!success)
         {

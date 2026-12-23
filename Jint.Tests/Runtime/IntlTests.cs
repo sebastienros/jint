@@ -1315,6 +1315,25 @@ public class IntlTests
     }
 
     /// <summary>
+    /// The fraction digits go to 100, https://tc39.es/ecma402/#sec-setnumberformatdigitoptions, as <c>Intl.NumberFormat</c>'s do.
+    /// </summary>
+    [Theory]
+    [InlineData("{ maximumFractionDigits: 100 }", "0,100")]
+    [InlineData("{ minimumFractionDigits: 100 }", "100,100")]
+    [InlineData("{ maximumFractionDigits: 101 }", "RangeError")]
+    public void PluralRulesTakesUpToAHundredFractionDigits(string options, string expected)
+    {
+        _engine.Evaluate($$"""
+            (() => {
+                try {
+                    const { minimumFractionDigits, maximumFractionDigits } = new Intl.PluralRules('en', {{options}}).resolvedOptions();
+                    return `${minimumFractionDigits},${maximumFractionDigits}`;
+                } catch (e) { return e.constructor.name; }
+            })()
+            """).AsString().Should().Be(expected);
+    }
+
+    /// <summary>
     /// <see href="https://tc39.es/ecma402/#sec-resolveoptions">ResolveOptions</see> step 3 reads the
     /// <c>localeMatcher</c> option through <c>GetOption</c>, which admits only <c>"lookup"</c> and
     /// <c>"best fit"</c> and raises a <c>RangeError</c> for anything else. <c>Intl.PluralRules</c> left the

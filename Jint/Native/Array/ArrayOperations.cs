@@ -431,7 +431,15 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
             => _target.DeletePropertyOrThrow((uint) index);
 
         public override void CreateDataPropertyOrThrow(ulong index, JsValue value)
-            => _target.SetIndexValue((uint) index, value, updateLength: false);
+        {
+            if (!_target.Extensible && !_target.HasOwnIndexProperty(index))
+            {
+                _target.CreateDataPropertyOrThrow(JsString.Create(index), value);
+                return;
+            }
+
+            _target.SetIndexValue((uint) index, value, updateLength: false);
+        }
 
         public override void Set(ulong index, JsValue value, bool updateLength = false, bool throwOnError = true)
         {
