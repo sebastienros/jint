@@ -374,6 +374,34 @@ public class IntlNumberFormatPartsTests
             .AsString().Should().Be(expected);
     }
 
+    /// <summary>
+    /// https://tc39.es/ecma402/#sec-formatnumberstring computes both roundings under a <c>roundingPriority</c> and keeps the
+    /// one that rounded less, or more; when they round at the same place, <c>morePrecision</c> keeps the significant digits
+    /// and <c>lessPrecision</c> the fraction digits. The last case is a double, which has to follow the same rule.
+    /// </summary>
+    [TestCase("maximumFractionDigits: 2, maximumSignificantDigits: 4", "'12345678901234567.239'", "12,345,678,901,234,567.24", "12,350,000,000,000,000")]
+    [TestCase("maximumFractionDigits: 2, maximumSignificantDigits: 20", "'-12345678901234567.239'", "-12,345,678,901,234,567.239", "-12,345,678,901,234,567.24")]
+    [TestCase("maximumFractionDigits: 2, maximumSignificantDigits: 4", "'0.000012345678901234567'", "0.00001235", "0")]
+    [TestCase("maximumFractionDigits: 2, maximumSignificantDigits: 4, roundingMode: 'trunc'", "'99999999999999999999.996'", "99,999,999,999,999,999,999.99", "99,990,000,000,000,000,000")]
+    [TestCase("maximumFractionDigits: 2, maximumSignificantDigits: 4", "12345678901234567890n", "12,345,678,901,234,567,890", "12,350,000,000,000,000,000")]
+    [TestCase("maximumFractionDigits: 2, maximumSignificantDigits: 4, style: 'percent'", "12345678901234567890n", "1,234,567,890,123,456,789,000%", "1,235,000,000,000,000,000,000%")]
+    [TestCase("minimumFractionDigits: 2, maximumFractionDigits: 2, minimumSignificantDigits: 2, maximumSignificantDigits: 5", "0n", "0.0", "0.00")]
+    [TestCase("minimumFractionDigits: 2, maximumFractionDigits: 2, minimumSignificantDigits: 1, maximumSignificantDigits: 19", "'12345678901234567.2'", "12,345,678,901,234,567.2", "12,345,678,901,234,567.20")]
+    [TestCase("minimumFractionDigits: 2, maximumFractionDigits: 2, minimumSignificantDigits: 1, maximumSignificantDigits: 5", "123.2", "123.2", "123.20")]
+    public void AnExactValueFollowsTheRoundingPriority(string digits, string value, string more, string less)
+    {
+        foreach (var (priority, expected) in new[] { ("morePrecision", more), ("lessPrecision", less) })
+        {
+            _engine.Evaluate(
+                $$"""
+                (function () {
+                    var nf = new Intl.NumberFormat('en', { roundingPriority: '{{priority}}', {{digits}} });
+                    return nf.format({{value}}) + '|' + nf.formatToParts({{value}}).map(function (p) { return p.value; }).join('');
+                })()
+                """).AsString().Should().Be($"{expected}|{expected}", $"{priority} {value}");
+        }
+    }
+
     [Test]
     public void AnExactValueWithAUnitKeepsItsFraction()
     {

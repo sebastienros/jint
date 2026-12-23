@@ -10291,8 +10291,9 @@ partition the specification defines, whose numbers come from `Intl.NumberFormat`
   between English names. Override `DefaultCldrProvider.GetUnitPatterns` to supply them.
 
 `Intl.NumberFormat` changed with it. A decimal string with more digits than a double holds now follows `roundingMode`
-and `roundingIncrement` and keeps its fraction beside a unit, and a unit's name agrees with the rounded number:
-`1.4` without fraction digits is `1 second`, not `1 seconds`.
+and `roundingIncrement` and keeps its fraction beside a unit, and such a string and a `BigInt` follow
+`roundingPriority`. A unit's name agrees with the rounded number: `1.4` without fraction digits is `1 second`, not
+`1 seconds`.
 
 **What could break:** recorded or parsed durations with a numeric unit, or in a language other than English.
 

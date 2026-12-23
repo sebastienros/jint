@@ -425,11 +425,7 @@ internal sealed class JsNumberFormat : ObjectInstance
             abs *= 100;
         }
 
-        // https://tc39.es/ecma402/#sec-formatnumberstring, over digits rather than over a double: which
-        // of the two roundings applies is the formatter's, not the carrier's.
-        var body = MinimumSignificantDigits.HasValue || MaximumSignificantDigits.HasValue
-            ? ExactPrecisionBody(abs, fractionDigits, isNegative)
-            : ExactBody(RoundFixed(abs, ref fractionDigits, isNegative), fractionDigits);
+        var body = FormatExactToString(abs, fractionDigits, isNegative);
         var sign = SignFor(isNegative, body.IsZero);
 
         var parts = new List<NumberFormatPart>();
@@ -454,15 +450,15 @@ internal sealed class JsNumberFormat : ObjectInstance
     }
 
     /// <summary>
-    /// https://tc39.es/ecma402/#sec-torawfixed's rounding of an exact value: to a multiple of
+    /// https://tc39.es/ecma402/#sec-torawfixed over an exact value, which it rounds to a multiple of
     /// <see cref="RoundingIncrement"/> in the last of <see cref="MaximumFractionDigits"/> digits.
     /// </summary>
-    private BigInteger RoundFixed(BigInteger absMantissa, ref int fractionDigits, bool isNegative)
+    private NumberBody ExactFixedBody(BigInteger absMantissa, int fractionDigits, bool isNegative)
     {
         var dropped = fractionDigits - MaximumFractionDigits;
         if (dropped <= 0 && RoundingIncrement == 1)
         {
-            return absMantissa;
+            return ExactBody(absMantissa, fractionDigits);
         }
 
         if (dropped < 0)
@@ -471,8 +467,8 @@ internal sealed class JsNumberFormat : ObjectInstance
             dropped = 0;
         }
 
-        fractionDigits = MaximumFractionDigits;
-        return DivideRounded(absMantissa, BigInteger.Pow(10, dropped) * RoundingIncrement, isNegative) * RoundingIncrement;
+        var rounded = DivideRounded(absMantissa, BigInteger.Pow(10, dropped) * RoundingIncrement, isNegative) * RoundingIncrement;
+        return ExactBody(rounded, MaximumFractionDigits);
     }
 
     /// <summary>
@@ -918,15 +914,36 @@ internal sealed class JsNumberFormat : ObjectInstance
                 : RawFixedBody(value);
         }
 
-        // more-precision and less-precision compute both and keep one, chosen by which rounded further:
-        // ToRawFixed's magnitude is -maximumFractionDigits and ToRawPrecision's is e - p + 1.
         var significant = RawPrecisionBody(value, out var significantMagnitude);
-        var fixedIsMorePrecise = -MaximumFractionDigits < significantMagnitude;
-        var takeFixed = string.Equals(RoundingPriority, "morePrecision", StringComparison.Ordinal)
-            ? fixedIsMorePrecise
-            : !fixedIsMorePrecise;
+        return PriorityTakesFixed(significantMagnitude) ? RawFixedBody(value) : significant;
+    }
 
-        return takeFixed ? RawFixedBody(value) : significant;
+    /// <summary>
+    /// https://tc39.es/ecma402/#sec-formatnumberstring over an exact
+    /// <paramref name="absMantissa"/> × 10^-<paramref name="fractionDigits"/>: which of the two roundings applies is the
+    /// formatter's, not the carrier's.
+    /// </summary>
+    private NumberBody FormatExactToString(BigInteger absMantissa, int fractionDigits, bool isNegative)
+    {
+        if (string.Equals(RoundingPriority, "auto", StringComparison.Ordinal))
+        {
+            return MinimumSignificantDigits.HasValue || MaximumSignificantDigits.HasValue
+                ? ExactPrecisionBody(absMantissa, fractionDigits, isNegative, out _)
+                : ExactFixedBody(absMantissa, fractionDigits, isNegative);
+        }
+
+        var significant = ExactPrecisionBody(absMantissa, fractionDigits, isNegative, out var significantMagnitude);
+        return PriorityTakesFixed(significantMagnitude) ? ExactFixedBody(absMantissa, fractionDigits, isNegative) : significant;
+    }
+
+    /// <summary>
+    /// Whether more-precision or less-precision, which compute both roundings, keep ToRawFixed's. They compare which one
+    /// rounded further: ToRawFixed's magnitude is -maximumFractionDigits and ToRawPrecision's is e - p + 1.
+    /// </summary>
+    private bool PriorityTakesFixed(int significantMagnitude)
+    {
+        var fixedIsMorePrecise = -MaximumFractionDigits < significantMagnitude;
+        return string.Equals(RoundingPriority, "morePrecision", StringComparison.Ordinal) ? fixedIsMorePrecise : !fixedIsMorePrecise;
     }
 
     /// <summary>
@@ -977,15 +994,17 @@ internal sealed class JsNumberFormat : ObjectInstance
 
     /// <summary>
     /// https://tc39.es/ecma402/#sec-torawprecision over an exact
-    /// <paramref name="absMantissa"/> × 10^-<paramref name="fractionDigits"/>.
+    /// <paramref name="absMantissa"/> × 10^-<paramref name="fractionDigits"/>, reporting the
+    /// <c>[[RoundingMagnitude]]</c> the priority comparison reads.
     /// </summary>
-    private NumberBody ExactPrecisionBody(BigInteger absMantissa, int fractionDigits, bool isNegative)
+    private NumberBody ExactPrecisionBody(BigInteger absMantissa, int fractionDigits, bool isNegative, out int roundingMagnitude)
     {
         var minSig = MinimumSignificantDigits ?? 1;
         var maxSig = MaximumSignificantDigits ?? 21;
 
         if (absMantissa.IsZero)
         {
+            roundingMagnitude = 1 - maxSig;
             return RawPrecision("0", 0, minSig, maxSig);
         }
 
@@ -1003,7 +1022,9 @@ internal sealed class JsNumberFormat : ObjectInstance
             end--;
         }
 
-        return RawPrecision(digits.Substring(0, end), digits.Length - 1 - fractionDigits, minSig, maxSig);
+        var exponent = digits.Length - 1 - fractionDigits;
+        roundingMagnitude = exponent - maxSig + 1;
+        return RawPrecision(digits.Substring(0, end), exponent, minSig, maxSig);
     }
 
     /// <summary>
