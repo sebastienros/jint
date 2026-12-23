@@ -87,9 +87,11 @@ puts items on a line while their hypothetical widths — each one's basis clampe
 and one on the second, each at its full width. Each line resolves its lengths on its own, is as tall as its tallest
 item, and starts below the one before (above it under `wrap-reverse`, which also puts each line's cross-start edge at
 its bottom); a stretched item is as tall as its line and `center` or `flex-end` aligns inside it. `row-gap` and
-`align-content` are not modelled: lines touch. **Where the lines break depends on the row's width**, which a change
-outside its subtree — a sibling's basis, an ancestor's sibling hidden — can move without invalidating it, so a
-wrapping row of two or more items is noted when its rows are counted (`SizeMeasurements.NoteWidthDependent`) with its
+`align-content` are not modelled: lines touch. **Where the lines break depends on the row's width**, as the height an
+`aspect-ratio` gives a box depends on that box's, and a change
+outside its subtree — a sibling's basis, an ancestor's sibling hidden — can move the width without invalidating it. So a
+wrapping row of two or more items, and a box with an `aspect-ratio` and an `auto` height (one without any width yet
+included), is noted when its rows are counted (`SizeMeasurements.NoteWidthDependent`) with its
 couplings (`SizeQuery.WidthCouplings`), every place above it through which content outside its subtree reaches its
 width: each flex row that is the parent of an inclusive ancestor, whose items share its width by their hypothetical
 widths — which follow from an item's own style, and from its items when it is a row itself — each grid that is such
@@ -107,9 +109,11 @@ specificity, scope proximity and encapsulation depth it matched with (`NativeCss
 the matched rules that declare a custom property when its layout values substitute a `var()` (`CustomSourcesOf`;
 inherited ones come from the container or above) and whether it has content, which unchanged leave its size where it
 was; else its size, computed again — and drops the counts coupled through the container only if it moved. A class no rule reads on a
-shell's sidebar costs the sidebar's layout state, which its own layout builds anyway. A dropped count is kept with the width its lines followed from — its parent's content width when it sits in a block or
+shell's sidebar costs the sidebar's layout state, which its own layout builds anyway. A dropped count is kept with the width it followed from — its parent's content width when it sits in a block or
 a column, which needs none of its own styles, else its own, an absolutely positioned row's included — for the next count to take back while that width has not
-moved; an invalidation of its subtree or of an ancestor discards it as it would any count. Every other invalidation
+moved; an invalidation of its subtree or of an ancestor discards it as it would any count, and so does dropping the count
+of an absolutely positioned box inside it, or of a row inside such a box, whose containing block can be further out and
+move while the outer row's width stays. Every other invalidation
 leaves it alone: a class toggled outside a Bootstrap `.row` in a block container, or inside the sidebar of a flex app
 shell around it, moves none of the page's rows. A document without one notes nothing.
 
@@ -286,7 +290,7 @@ Native text editing brackets the atomic value/caret commit, not the completed `b
 listener dispatch. Reentrant reads during a native write stay fresh; listeners after the commit can
 reuse proven-unaffected measurements. Event order, trust and cancellation are unchanged.
 
-Only child snapshots, rendered flags and exact row counts cross query boundaries, a wrapping row's count among them
+Only child snapshots, rendered flags and exact row counts cross query boundaries, a count that follows from a width among them
 until an invalidation reaches one of its couplings, and after one only while the width it followed from is unchanged. Widths, stretched heights, sizes, flex lines and placement remain query-owned: flex
 siblings and following-sibling positions are recomputed. Every new query has a fresh cascade, verification callback and budget/token; the retained
 data contains none of those. This is dependency-aware reuse of the flat model, not incremental CSS or

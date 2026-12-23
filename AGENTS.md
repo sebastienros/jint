@@ -140,7 +140,7 @@ narrowest visibility that compiles.
 
 Keep this file under **24 KiB** and every co-located file under **32 KiB**: above that, some agents silently
 receive only the start of a file, so `AgentInstructionFileTests` fails. Anything an agent must obey *before* it
-knows which area it is in has to stay in this file, because most tools reach a co-located file only through the
+knows which area it is in has to stay in this file, because some tools reach a co-located file only through the
 index above. Before you change an instruction file, read
 [`docs/agent-instruction-files.md`](docs/agent-instruction-files.md): which agent loads which file, where the
 caps come from, and what to cut when a file has to shrink.

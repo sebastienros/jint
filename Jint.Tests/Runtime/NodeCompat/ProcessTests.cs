@@ -43,8 +43,8 @@ public class ProcessTests
         (descriptor._flags & PropertyFlag.CustomJsValue).Should().NotBe(PropertyFlag.None);
         descriptor._value.Should().BeNull();
 
-        // An ordinary data property, as `console` is, rather than the non-enumerable interface object a
-        // WebIDL global gets — `process` is neither.
+        // An ordinary enumerable data property, where WebIDL makes an interface object and a namespace object
+        // such as `console` non-enumerable — `process` is neither.
         descriptor.Writable.Should().BeTrue();
         descriptor.Enumerable.Should().BeTrue();
         descriptor.Configurable.Should().BeTrue();
