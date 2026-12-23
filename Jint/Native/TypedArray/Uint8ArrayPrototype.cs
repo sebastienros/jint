@@ -45,15 +45,20 @@ internal sealed partial class Uint8ArrayPrototype : Prototype
         var alphabet = Uint8ArrayConstructor.GetAndValidateAlphabetOption(_engine, opts);
         var lastChunkHandling = Uint8ArrayConstructor.GetAndValidateLastChunkHandling(_engine, opts);
 
-        var taRecord = IntrinsicTypedArrayPrototype.MakeTypedArrayWithBufferWitnessRecord(into, ArrayBufferOrder.SeqCst);
-        if (taRecord.IsTypedArrayOutOfBounds)
-        {
-            Throw.TypeError(_realm, "TypedArray is out of bounds");
-        }
+        var target = GetUint8ArrayBytes(into);
+        var result = Uint8ArrayConstructor.FromBase64(_engine, s.ToString(), alphabet.ToString(), lastChunkHandling.ToString(), (uint) target.Length);
+        return SetUint8ArrayBytes(target, in result);
+    }
 
-        var byteLength = taRecord.TypedArrayLength;
-        var result = Uint8ArrayConstructor.FromBase64(_engine, s.ToString(), alphabet.ToString(), lastChunkHandling.ToString(), byteLength);
-        SetUint8ArrayBytes(into, result.Bytes);
+    /// <summary>
+    /// The end of <c>setFromBase64</c> and <c>setFromHex</c>: the bytes decoded before an error are written, then the error is
+    /// thrown.
+    /// </summary>
+    private JsObject SetUint8ArrayBytes(Span<byte> target, in Uint8ArrayConstructor.FromEncodingResult result)
+    {
+        // FromBase64/FromHex cap their output at the target's length, so the decoded bytes always fit. Uint8 needs
+        // no per-element conversion, so this is a single memcpy rather than N SetValueInBuffer calls.
+        result.Bytes.AsSpan().CopyTo(target);
 
         if (result.Error is not null)
         {
@@ -64,15 +69,6 @@ internal sealed partial class Uint8ArrayPrototype : Prototype
         resultObject.CreateDataPropertyOrThrow("read", result.Read);
         resultObject.CreateDataPropertyOrThrow("written", result.Bytes.Length);
         return resultObject;
-    }
-
-    private static void SetUint8ArrayBytes(JsTypedArray into, byte[] bytes)
-    {
-        // FromBase64/FromHex cap their output at the target's byte length, so the decoded bytes always
-        // fit within the typed array's view — copy them straight into the backing buffer. Uint8 needs
-        // no per-element conversion, so this is a single memcpy rather than N SetValueInBuffer calls.
-        var destination = into._viewedArrayBuffer._arrayBufferData!.AsSpan(into._byteOffset, bytes.Length);
-        bytes.AsSpan().CopyTo(destination);
     }
 
     [JsFunction]
@@ -88,25 +84,9 @@ internal sealed partial class Uint8ArrayPrototype : Prototype
         // Reject an immutable backing buffer before any further processing (https://tc39.es/proposal-immutable-arraybuffer/).
         into._viewedArrayBuffer.AssertNotImmutable();
 
-        var taRecord = IntrinsicTypedArrayPrototype.MakeTypedArrayWithBufferWitnessRecord(into, ArrayBufferOrder.SeqCst);
-        if (taRecord.IsTypedArrayOutOfBounds)
-        {
-            Throw.TypeError(_realm, "TypedArray is out of bounds");
-        }
-
-        var byteLength = taRecord.TypedArrayLength;
-        var result = Uint8ArrayConstructor.FromHex(_engine, s.ToString(), byteLength);
-        SetUint8ArrayBytes(into, result.Bytes);
-
-        if (result.Error is not null)
-        {
-            throw result.Error;
-        }
-
-        var resultObject = OrdinaryObjectCreate(_engine, _realm.Intrinsics.Object.PrototypeObject);
-        resultObject.CreateDataPropertyOrThrow("read", result.Read);
-        resultObject.CreateDataPropertyOrThrow("written", result.Bytes.Length);
-        return resultObject;
+        var target = GetUint8ArrayBytes(into);
+        var result = Uint8ArrayConstructor.FromHex(_engine, s.ToString(), (uint) target.Length);
+        return SetUint8ArrayBytes(target, in result);
     }
 
     [JsFunction(Length = 0)]
@@ -160,16 +140,15 @@ internal sealed partial class Uint8ArrayPrototype : Prototype
         return outString.ToString();
     }
 
-    private ReadOnlySpan<byte> GetUint8ArrayBytes(JsTypedArray ta)
+    private Span<byte> GetUint8ArrayBytes(JsTypedArray ta)
     {
-        var buffer = ta._viewedArrayBuffer;
         var taRecord = IntrinsicTypedArrayPrototype.MakeTypedArrayWithBufferWitnessRecord(ta, ArrayBufferOrder.SeqCst);
         if (taRecord.IsTypedArrayOutOfBounds)
         {
             Throw.TypeError(_realm, "TypedArray is out of bounds");
         }
 
-        return buffer._arrayBufferData!.AsSpan(0, (int) taRecord.TypedArrayLength);
+        return ta.GetViewedBytes();
     }
 
     private JsTypedArray ValidateUint8Array(JsValue ta)
