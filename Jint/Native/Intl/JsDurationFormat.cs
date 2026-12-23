@@ -123,6 +123,25 @@ internal sealed class JsDurationFormat : ObjectInstance
     internal int? FractionalDigits { get; }
 
     /// <summary>
+    /// <paramref name="value"/> as the NumberFormat of a unit that is not numeric, which keeps the default
+    /// <c>useGrouping</c>, writes it: https://tc39.es/ecma402/#sec-partitiondurationformatpattern
+    /// </summary>
+    private string Grouped(long value)
+    {
+        var digits = value.ToString(CultureInfo.InvariantCulture);
+        return JsNumberFormat.GroupsUnderAuto(Locale, digits.Length) ? value.ToString("N0", CultureInfo) : digits;
+    }
+
+    /// <summary>
+    /// <see cref="Grouped(long)"/> for a value with a fraction of up to nine digits, trailing zeros trimmed.
+    /// </summary>
+    private string GroupedWithFraction(double value)
+    {
+        var integerDigits = ((long) value).ToString(CultureInfo.InvariantCulture).Length;
+        return value.ToString(JsNumberFormat.GroupsUnderAuto(Locale, integerDigits) ? "#,##0.#########" : "0.#########", CultureInfo);
+    }
+
+    /// <summary>
     /// Formats a duration object.
     /// </summary>
     internal string Format(DurationRecord duration)
@@ -173,14 +192,14 @@ internal sealed class JsDurationFormat : ObjectInstance
                 var pattern = isPlural ? unitPatterns.Other : (unitPatterns.One ?? unitPatterns.Other);
 
                 // Format the number with grouping using locale's culture
-                var numberWithGrouping = ((long) absValue).ToString("N0", CultureInfo);
+                var numberWithGrouping = Grouped((long) absValue);
                 formatted = pattern.Replace("{0}", $"{prefix}{numberWithGrouping}");
             }
             else
             {
                 // Fallback: use simple formatting with grouping
                 var label = GetUnitLabel(absValue, unitName, "short");
-                var numberWithGrouping = ((long) absValue).ToString("N0", CultureInfo);
+                var numberWithGrouping = Grouped((long) absValue);
                 formatted = $"{prefix}{numberWithGrouping} {label}";
             }
 
@@ -332,7 +351,7 @@ internal sealed class JsDurationFormat : ObjectInstance
                 // Fallback using GetUnitLabel
                 var label = GetUnitLabel(absValue, unitName, unitStyle);
                 var needsSpace = !string.Equals(unitStyle, "narrow", StringComparison.Ordinal);
-                return needsSpace ? $"{prefix}{(long) absValue} {label}" : $"{prefix}{(long) absValue}{label}";
+                return needsSpace ? $"{prefix}{Grouped((long) absValue)} {label}" : $"{prefix}{Grouped((long) absValue)}{label}";
             }
 
             // Choose singular or plural based on value
@@ -340,7 +359,7 @@ internal sealed class JsDurationFormat : ObjectInstance
             var pattern = isPlural ? unitPatterns.Other : (unitPatterns.One ?? unitPatterns.Other);
 
             // Replace {0} with the formatted number
-            return pattern.Replace("{0}", $"{prefix}{(long) absValue}");
+            return pattern.Replace("{0}", $"{prefix}{Grouped((long) absValue)}");
         }
 
         void AddSubSecondUnitIfNeeded(double value, string display, string unitName, string unitStyle)
@@ -631,11 +650,11 @@ internal sealed class JsDurationFormat : ObjectInstance
                     if (fractionalValue > 0)
                     {
                         // Format with up to 9 decimal places, trimming trailing zeros
-                        numStr = totalValue.ToString("0.#########", CultureInfo.InvariantCulture);
+                        numStr = GroupedWithFraction(totalValue);
                     }
                     else
                     {
-                        numStr = ((long) absValue).ToString(CultureInfo.InvariantCulture);
+                        numStr = Grouped((long) absValue);
                     }
 
                     var prefix = displayNegativeSign ? "-" : "";
@@ -654,11 +673,11 @@ internal sealed class JsDurationFormat : ObjectInstance
                     string numStr;
                     if (fractionalValue > 0)
                     {
-                        numStr = totalValue.ToString("0.#########", CultureInfo.InvariantCulture);
+                        numStr = GroupedWithFraction(totalValue);
                     }
                     else
                     {
-                        numStr = ((long) absValue).ToString(CultureInfo.InvariantCulture);
+                        numStr = Grouped((long) absValue);
                     }
 
                     var prefix = displayNegativeSign ? "-" : "";
@@ -851,7 +870,7 @@ internal sealed class JsDurationFormat : ObjectInstance
             }
 
             // Add integer value with grouping
-            AddPart("integer", ((long) value).ToString("N0", CultureInfo), unitName);
+            AddGroupedIntegerParts((long) value, unitName, AddPart);
 
             // Add space separator
             AddPart("literal", " ", unitName);
@@ -1007,23 +1026,19 @@ internal sealed class JsDurationFormat : ObjectInstance
                 AddPart("minusSign", "-", unitName);
             }
 
-            // Add integer part
-            string valueStr;
+            // The numeric styles write a number that is not grouped and has no unit label
             if (string.Equals(unitStyle, "2-digit", StringComparison.Ordinal))
             {
-                valueStr = ((long) absValue).ToString("D2", CultureInfo.InvariantCulture);
+                AddPart("integer", ((long) absValue).ToString("D2", CultureInfo.InvariantCulture), unitName);
+            }
+            else if (string.Equals(unitStyle, "numeric", StringComparison.Ordinal))
+            {
+                AddPart("integer", ((long) absValue).ToString(CultureInfo.InvariantCulture), unitName);
             }
             else
             {
-                valueStr = ((long) absValue).ToString(CultureInfo.InvariantCulture);
-            }
+                AddGroupedIntegerParts((long) absValue, unitName, AddPart);
 
-            AddPart("integer", valueStr, unitName);
-
-            // Add unit label for non-numeric styles
-            if (!string.Equals(unitStyle, "numeric", StringComparison.Ordinal) &&
-                !string.Equals(unitStyle, "2-digit", StringComparison.Ordinal))
-            {
                 // Narrow style: no space between number and unit
                 // Long/short style: space between number and unit
                 if (!string.Equals(unitStyle, "narrow", StringComparison.Ordinal))
@@ -1056,6 +1071,24 @@ internal sealed class JsDurationFormat : ObjectInstance
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// What <see cref="Grouped(long)"/> writes, as parts: each group separator between the integer parts it separates.
+    /// </summary>
+    private void AddGroupedIntegerParts(long value, string unit, Action<string, string, string?> addPart)
+    {
+        var grouped = Grouped(value);
+        var separator = CultureInfo.NumberFormat.NumberGroupSeparator;
+        var start = 0;
+        while (separator.Length > 0 && grouped.IndexOf(separator, start, StringComparison.Ordinal) is var boundary and >= 0)
+        {
+            addPart("integer", grouped.Substring(start, boundary - start), unit);
+            addPart("group", separator, unit);
+            start = boundary + separator.Length;
+        }
+
+        addPart("integer", grouped.Substring(start), unit);
     }
 
     private string GetUnitLabel(double value, string unitName, string style)
