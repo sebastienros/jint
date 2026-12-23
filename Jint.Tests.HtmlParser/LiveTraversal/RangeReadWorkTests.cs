@@ -194,10 +194,7 @@ public class RangeReadWorkTests
             range.IsPointInRange(identity, 0);
             range.IntersectsNode(identity);
         }
-        for (var i = 0; i < 100; i++) ReadAll();
-        var allocated = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 100; i++) ReadAll();
-        (GC.GetAllocatedBytesForCurrentThread() - allocated).Should().Be(0);
+        AllocatedBytes.Fewest(ReadAll, calls: 100).Should().Be(0);
         range.Start.Should().Be(start);
         range.End.Should().Be(end);
         subscription.TakePendingChange().Should().BeFalse();

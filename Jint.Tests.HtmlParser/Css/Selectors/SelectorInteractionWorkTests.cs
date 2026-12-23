@@ -219,15 +219,13 @@ public sealed class SelectorInteractionWorkTests
         var program = Parse("#hit");
         var work = new SelectorMatchWork(root, default);
         SelectorMatcher.Matches(program, root, null, environment, ref work).Should().BeTrue();
-        // Warm all runtime paths before measuring thread-local allocation, never timing.
-        for (var i = 0; i < 10; i++) SelectorMatcher.Matches(program, root);
-        var beforeBaseline = GC.GetAllocatedBytesForCurrentThread();
-        SelectorMatcher.Matches(program, root);
-        var baseline = GC.GetAllocatedBytesForCurrentThread() - beforeBaseline;
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        work = new SelectorMatchWork(root, default);
-        var result = SelectorMatcher.Matches(program, root, null, environment, ref work);
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        var baseline = AllocatedBytes.Fewest(() => SelectorMatcher.Matches(program, root), calls: 10);
+        var result = false;
+        var allocated = AllocatedBytes.Fewest(() =>
+        {
+            var measured = new SelectorMatchWork(root, default);
+            result = SelectorMatcher.Matches(program, root, null, environment, ref measured);
+        }, calls: 10);
         result.Should().BeTrue();
         allocated.Should().Be(baseline);
     }

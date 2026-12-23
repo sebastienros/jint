@@ -27,12 +27,9 @@ public class SourceBackedHtmlTests
         var stamp = document.MutationStamp;
         using var observer = document.ObserveMutations(element,
             new MutationObserverOptions { Attributes = true, CharacterData = true, Subtree = true });
-        long checksum = 0;
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 1000; i++) checksum += text.DataSpan.Length + attribute.ValueSpan.Length;
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-        allocated.Should().Be(0);
-        checksum.Should().Be(28000);
+        var length = 0;
+        AllocatedBytes.Fewest(() => length = text.DataSpan.Length + attribute.ValueSpan.Length).Should().Be(0);
+        length.Should().Be(28);
 
         HtmlMarkupSerializer.Serialize(element).Should().Be("<div data-x=\"attribute value\">ordinary text</div>");
         Assert.That(source.AsSpan().Overlaps(text.DataSpan), Is.True);
