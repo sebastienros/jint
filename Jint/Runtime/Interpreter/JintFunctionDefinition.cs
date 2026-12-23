@@ -317,8 +317,9 @@ internal sealed class JintFunctionDefinition
         {
             result = asyncBody(context);
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
+            var error = ThrowCompletion.ValueOf(e, engine.Realm);
             // Per spec: DisposeResources before rejecting. Use the helper so async-dispose
             // resources are awaited via the state machine instead of sync-blocking. Skip
             // the helper entirely if the env has no disposables — common-case hot path.
@@ -326,13 +327,13 @@ internal sealed class JintFunctionDefinition
             if (!env.HasDisposeResources)
             {
                 asyncInstance._state = AsyncFunctionState.Completed;
-                asyncInstance._capability.Reject(e.Error);
+                asyncInstance._capability.Reject(error);
                 return;
             }
             DisposeResourcesHelper.DisposeAndThen(
                 engine,
                 env,
-                new Completion(CompletionType.Throw, e.Error, null!),
+                new Completion(CompletionType.Throw, error, null!),
                 final =>
                 {
                     asyncInstance._state = AsyncFunctionState.Completed;

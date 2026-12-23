@@ -18,13 +18,19 @@ internal abstract class AsyncIteratorHelper : ObjectInstance
     protected int Counter;
     protected bool Exhausted;
 
+    /// <summary>
+    /// The realm the helper was created in, whose errors its steps raise: they run in promise jobs, with no script on the stack.
+    /// </summary>
+    protected readonly Realm CreationRealm;
+
     protected AsyncIteratorHelper(Engine engine, IteratorInstance.ObjectIterator iterated) : base(engine)
     {
         Iterated = iterated;
         State = GeneratorState.SuspendedStart;
         Counter = 0;
         Exhausted = false;
-        _prototype = engine.Realm.Intrinsics.AsyncIteratorHelperPrototype;
+        CreationRealm = engine.Realm;
+        _prototype = CreationRealm.Intrinsics.AsyncIteratorHelperPrototype;
     }
 
     /// <summary>
@@ -51,7 +57,7 @@ internal abstract class AsyncIteratorHelper : ObjectInstance
         {
             ExecuteStep(promiseCapability);
         }
-        catch (JavaScriptException ex)
+        catch (Exception ex) when (ThrowCompletion.Is(ex))
         {
             State = GeneratorState.Completed;
             if (!Exhausted)
@@ -59,7 +65,7 @@ internal abstract class AsyncIteratorHelper : ObjectInstance
                 Exhausted = true;
                 try { Iterated.Close(CompletionType.Throw); } catch (Exception closeError) when (!Throw.MustPropagateHostException(closeError)) { /* ignore */ }
             }
-            promiseCapability.Reject(ex.Error);
+            promiseCapability.Reject(ThrowCompletion.ValueOf(ex, CreationRealm));
         }
 
         return promiseCapability.PromiseInstance;
@@ -102,9 +108,9 @@ internal abstract class AsyncIteratorHelper : ObjectInstance
                     return promiseCapability.PromiseInstance;
                 }
             }
-            catch (JavaScriptException ex)
+            catch (Exception ex) when (ThrowCompletion.Is(ex))
             {
-                promiseCapability.Reject(ex.Error);
+                promiseCapability.Reject(ThrowCompletion.ValueOf(ex, CreationRealm));
                 return promiseCapability.PromiseInstance;
             }
         }
@@ -224,9 +230,9 @@ internal sealed class AsyncMapIterator : AsyncIteratorHelper
                 {
                     mapped = self._mapper.Call(Undefined, new[] { value, (JsValue) counter });
                 }
-                catch (JavaScriptException ex)
+                catch (Exception ex) when (ThrowCompletion.Is(ex))
                 {
-                    self.RejectWithError(promiseCapability, ex.Error);
+                    self.RejectWithError(promiseCapability, ThrowCompletion.ValueOf(ex, self.CreationRealm));
                     return Undefined;
                 }
 
@@ -248,9 +254,9 @@ internal sealed class AsyncMapIterator : AsyncIteratorHelper
                 PromiseOperations.PerformPromiseThen(self._engine, mappedPromise, onMappedFulfilled, onMappedRejected, null!);
                 return Undefined;
             }
-            catch (JavaScriptException ex)
+            catch (Exception ex) when (ThrowCompletion.Is(ex))
             {
-                self.RejectWithError(promiseCapability, ex.Error);
+                self.RejectWithError(promiseCapability, ThrowCompletion.ValueOf(ex, self.CreationRealm));
                 return Undefined;
             }
         }, 1, PropertyFlag.Configurable);
@@ -314,9 +320,9 @@ internal sealed class AsyncFilterIterator : AsyncIteratorHelper
                 {
                     selected = self._predicate.Call(Undefined, new[] { value, (JsValue) counter });
                 }
-                catch (JavaScriptException ex)
+                catch (Exception ex) when (ThrowCompletion.Is(ex))
                 {
-                    self.RejectWithError(promiseCapability, ex.Error);
+                    self.RejectWithError(promiseCapability, ThrowCompletion.ValueOf(ex, self.CreationRealm));
                     return Undefined;
                 }
 
@@ -332,7 +338,18 @@ internal sealed class AsyncFilterIterator : AsyncIteratorHelper
                     else
                     {
                         // Value didn't pass filter, try the next one
-                        self.FilterNextStep(promiseCapability);
+                        try
+                        {
+                            self.FilterNextStep(promiseCapability);
+                        }
+                        catch (Exception ex) when (ThrowCompletion.Is(ex))
+                        {
+                            // The source's own step failed, so the source is over and is not closed. This runs in a
+                            // promise job, where Next's catch no longer rejects.
+                            self.State = GeneratorState.Completed;
+                            self.Exhausted = true;
+                            promiseCapability.Reject(ThrowCompletion.ValueOf(ex, self.CreationRealm));
+                        }
                     }
                     return Undefined;
                 }, 1, PropertyFlag.Configurable);
@@ -346,9 +363,9 @@ internal sealed class AsyncFilterIterator : AsyncIteratorHelper
                 PromiseOperations.PerformPromiseThen(self._engine, selectedPromise, onSelectedFulfilled, onSelectedRejected, null!);
                 return Undefined;
             }
-            catch (JavaScriptException ex)
+            catch (Exception ex) when (ThrowCompletion.Is(ex))
             {
-                self.RejectWithError(promiseCapability, ex.Error);
+                self.RejectWithError(promiseCapability, ThrowCompletion.ValueOf(ex, self.CreationRealm));
                 return Undefined;
             }
         }, 1, PropertyFlag.Configurable);
@@ -414,9 +431,9 @@ internal sealed class AsyncTakeIterator : AsyncIteratorHelper
                 self.ResolveYield(promiseCapability, value);
                 return Undefined;
             }
-            catch (JavaScriptException ex)
+            catch (Exception ex) when (ThrowCompletion.Is(ex))
             {
-                self.RejectWithError(promiseCapability, ex.Error);
+                self.RejectWithError(promiseCapability, ThrowCompletion.ValueOf(ex, self.CreationRealm));
                 return Undefined;
             }
         }, 1, PropertyFlag.Configurable);
@@ -489,9 +506,9 @@ internal sealed class AsyncDropIterator : AsyncIteratorHelper
                 self.ResolveYield(promiseCapability, value);
                 return Undefined;
             }
-            catch (JavaScriptException ex)
+            catch (Exception ex) when (ThrowCompletion.Is(ex))
             {
-                self.RejectWithError(promiseCapability, ex.Error);
+                self.RejectWithError(promiseCapability, ThrowCompletion.ValueOf(ex, self.CreationRealm));
                 return Undefined;
             }
         }, 1, PropertyFlag.Configurable);
@@ -561,9 +578,9 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
                 }
             }
         }
-        catch (JavaScriptException ex)
+        catch (Exception ex) when (ThrowCompletion.Is(ex))
         {
-            promiseCapability.Reject(ex.Error);
+            promiseCapability.Reject(ThrowCompletion.ValueOf(ex, CreationRealm));
             return promiseCapability.PromiseInstance;
         }
 
@@ -589,7 +606,7 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
             {
                 innerResult = _innerIterator.CallNextMethod();
             }
-            catch (JavaScriptException)
+            catch (Exception e) when (ThrowCompletion.Is(e))
             {
                 // IfAbruptCloseAsyncIterator(innerNextPromise, iterated): whoever catches this closes the outer iterator
                 // and completes the helper. The inner iterator is not closed, then or by a later return().
@@ -624,10 +641,10 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
                     self.ResolveYield(promiseCapability, value);
                     return Undefined;
                 }
-                catch (JavaScriptException ex)
+                catch (Exception ex) when (ThrowCompletion.Is(ex))
                 {
                     self._innerIterator = null;
-                    self.RejectWithError(promiseCapability, ex.Error);
+                    self.RejectWithError(promiseCapability, ThrowCompletion.ValueOf(ex, self.CreationRealm));
                     return Undefined;
                 }
             }, 1, PropertyFlag.Configurable);
@@ -674,9 +691,9 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
                 {
                     mapped = outerSelf._mapper.Call(Undefined, new[] { value, (JsValue) counter });
                 }
-                catch (JavaScriptException ex)
+                catch (Exception ex) when (ThrowCompletion.Is(ex))
                 {
-                    outerSelf.RejectWithError(promiseCapability, ex.Error);
+                    outerSelf.RejectWithError(promiseCapability, ThrowCompletion.ValueOf(ex, outerSelf.CreationRealm));
                     return Undefined;
                 }
 
@@ -730,9 +747,9 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
                         outerSelf.FlatMapStep(promiseCapability);
                         return Undefined;
                     }
-                    catch (JavaScriptException ex)
+                    catch (Exception ex) when (ThrowCompletion.Is(ex))
                     {
-                        outerSelf.RejectWithError(promiseCapability, ex.Error);
+                        outerSelf.RejectWithError(promiseCapability, ThrowCompletion.ValueOf(ex, outerSelf.CreationRealm));
                         return Undefined;
                     }
                 }, 1, PropertyFlag.Configurable);
@@ -746,9 +763,9 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
                 PromiseOperations.PerformPromiseThen(outerSelf._engine, mappedPromise, onMappedFulfilled, onMappedRejected, null!);
                 return Undefined;
             }
-            catch (JavaScriptException ex)
+            catch (Exception ex) when (ThrowCompletion.Is(ex))
             {
-                outerSelf.RejectWithError(promiseCapability, ex.Error);
+                outerSelf.RejectWithError(promiseCapability, ThrowCompletion.ValueOf(ex, outerSelf.CreationRealm));
                 return Undefined;
             }
         }, 1, PropertyFlag.Configurable);

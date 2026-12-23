@@ -1,7 +1,6 @@
 using System.Runtime.CompilerServices;
 using Jint.Collections;
 using Jint.Native;
-using Jint.Native.Error;
 using Jint.Runtime.Environments;
 using Jint.Runtime.Interpreter.Expressions;
 using Jint.Runtime.Interpreter.Statements;
@@ -304,19 +303,8 @@ internal sealed class JintStatementList
     /// </remarks>
     internal static bool ShouldCatch(Exception exception)
         => exception is GeneratorReturnException
-           || BecomesThrowCompletion(exception)
+           || ThrowCompletion.Is(exception)
            || (exception is not JintException && !ExceptionDataHelper.HasJavaScriptLocation(exception));
-
-    /// <summary>
-    /// Whether <see cref="HandleException"/> turns <paramref name="exception"/> into a Throw completion — the
-    /// exceptions a script's <c>catch</c> can see. Asked from exception filters, so it neither allocates nor throws.
-    /// </summary>
-    internal static bool BecomesThrowCompletion(Exception exception) => exception switch
-    {
-        // Keep in lock-step with HandleException's switch below.
-        JavaScriptException or TypeErrorException or RangeErrorException or SyntaxErrorException => true,
-        _ => false,
-    };
 
     internal static Completion HandleException(EvaluationContext context, Exception exception, JintStatement? s)
     {
@@ -331,12 +319,7 @@ internal sealed class JintStatementList
         var completion = exception switch
         {
             JavaScriptException javaScriptException => CreateThrowCompletion(s, javaScriptException),
-            TypeErrorException typeErrorException => CreateThrowCompletion(context.Engine.Realm.Intrinsics.TypeError, typeErrorException, typeErrorException.Node ?? s!._statement),
-            RangeErrorException rangeErrorException => CreateThrowCompletion(context.Engine.Realm.Intrinsics.RangeError, rangeErrorException, s!._statement),
-            SyntaxErrorException syntaxErrorException => CreateThrowCompletion(context.Engine.Realm.Intrinsics.SyntaxError, syntaxErrorException, s!._statement),
-            // Unreachable through the callers, whose filters decline anything this switch cannot map;
-            // kept so the switch stays total and so a future caller without a filter still behaves.
-            _ => throw exception
+            _ => new Completion(CompletionType.Throw, ThrowCompletion.ValueOf(exception, context.Engine.Realm), (exception as TypeErrorException)?.Node ?? s!._statement)
         };
 
         // A throw raised while a return() resumption is on its way out - an iterator's return() failing as the loop
@@ -371,12 +354,6 @@ internal sealed class JintStatementList
         {
             asyncGenerator._returnRequested = false;
         }
-    }
-
-    private static Completion CreateThrowCompletion(ErrorConstructor errorConstructor, Exception e, Node s)
-    {
-        var error = errorConstructor.Construct(e.Message);
-        return new Completion(CompletionType.Throw, error, s);
     }
 
     private static Completion CreateThrowCompletion(JintStatement? s, JavaScriptException v)

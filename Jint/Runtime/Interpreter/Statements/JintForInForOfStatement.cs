@@ -1093,7 +1093,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
     /// </summary>
     private static bool LeavingAsyncLoopAbruptly(ISuspendable? suspendable, Exception exception)
         => suspendable is { IsSuspended: false }
-           && (exception is GeneratorReturnException || JintStatementList.BecomesThrowCompletion(exception));
+           && (exception is GeneratorReturnException || ThrowCompletion.Is(exception));
 
     /// <summary>
     /// The abrupt status of a for-await-of loop that arrived as an exception — from a body that is not a block, a
@@ -1999,7 +1999,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
             {
                 return _body.ExecuteWithoutStatementChecks(context);
             }
-            catch (Exception exception) when (exception is GeneratorReturnException || JintStatementList.BecomesThrowCompletion(exception))
+            catch (Exception exception) when (exception is GeneratorReturnException || ThrowCompletion.Is(exception))
             {
                 // Reported to the debugger here, once, as a statement list reports it; the loop hands the throw on as the
                 // completion it now is.

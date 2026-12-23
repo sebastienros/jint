@@ -82,9 +82,9 @@ internal sealed partial class AsyncDisposableStackPrototype : Prototype
                     }
                 });
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
-            capability.Reject(e.Error);
+            capability.Reject(ThrowCompletion.ValueOf(e, _realm));
         }
         return capability.PromiseInstance;
     }
