@@ -1405,11 +1405,12 @@ internal sealed class JsNumberFormat : ObjectInstance
                     parts.Add(new NumberFormatPart(percentSignType, _numberSymbols.PercentSign));
                     break;
                 case '\u00a4':
-                    var hasDigits = body.NonFinite is null;
+                    // a text for NaN can have digits too: Konkani's in Devanagari is 0/0
+                    var number = body.NonFinite?.Value ?? "0";
                     AppendCurrencySymbol(
                         parts,
-                        followsDigit: hasDigits && i > 0 && pattern[i - 1] == '0',
-                        precedesDigit: hasDigits && i + 1 < pattern.Length && pattern[i + 1] == '0');
+                        followsDigit: i > 0 && pattern[i - 1] == '0' && char.IsDigit(number[number.Length - 1]),
+                        precedesDigit: i + 1 < pattern.Length && pattern[i + 1] == '0' && char.IsDigit(number[0]));
                     break;
                 default:
                     NumberFormatPart.AddLiteral(parts, pattern[i].ToString());

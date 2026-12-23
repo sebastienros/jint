@@ -283,6 +283,10 @@ locales it has, with these exceptions:
 - The name of a currency with a pattern of its own: ICU writes its symbol too, `₺2 Türk lirası`.
 - Burmese, whose pattern is `{1} {0}`: ICU writes the number first.
 - `sr-Cyrl-ME`, which Node writes in Latin script.
+- The form of a name beside a long abbreviation in Lithuanian: ICU takes the category of the number before it is rounded and
+  abbreviated, so 1234561 is `1,2 milijono JAV doleris`. The formatter takes that of 1.2 million, `dolerių`.
+- Two types of `formatToParts`, for the same text: ICU makes a minus sign of the hyphen in Nheengatu's `miliãu-ita`, and an
+  integer of Dzongkha's text for infinity.
 - Fraction digits: ECMA-402 has ISO 4217's, and ICU CLDR's, which are none for the rupiah.
 
 ## Number symbols

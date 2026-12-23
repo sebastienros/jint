@@ -92,6 +92,7 @@ public class IntlCurrencyFormatTests
     [TestCase("en", "USD", Code + ", numberingSystem: 'hanidec'", "5", "USD\u4e94.\u3007\u3007")]
     [TestCase("en", "USD", Code, "NaN", "USDNaN")]
     [TestCase("en", "USD", Code, "Infinity", "USD\u221e")]
+    [TestCase("kok", "USD", Code + ", numberingSystem: 'deva'", "NaN", "USD\u00a00/0")]
     [TestCase("en", "USD", Code + ", notation: 'compact'", "1234", "USD\u00a01.2K")]
     [TestCase("en", "CHF", "notation: 'compact'", "-1234", "-CHF\u00a01.2K")]
     [TestCase("en", "USD", Code + ", notation: 'scientific'", "1234", "USD\u00a01.234E3")]
