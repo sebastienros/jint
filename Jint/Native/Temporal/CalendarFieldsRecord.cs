@@ -238,7 +238,7 @@ internal readonly record struct CalendarFieldsRecord(
             Throw.TypeError(realm, "Missing day");
         }
 
-        var (year, month) = ResolveYearAndMonth(engine, realm, calendar);
+        var year = ResolveYearAndMonth(engine, realm, calendar, out var month);
         var date = TemporalHelpers.CalendarDateToISO(engine, calendar, year, month, Day.Value, overflow, MonthCode);
         if (date is null)
         {
@@ -254,7 +254,7 @@ internal readonly record struct CalendarFieldsRecord(
     /// </summary>
     internal IsoDate ToIsoYearMonth(Engine engine, Realm realm, string calendar, string overflow)
     {
-        var (year, month) = ResolveYearAndMonth(engine, realm, calendar);
+        var year = ResolveYearAndMonth(engine, realm, calendar, out var month);
         var date = TemporalHelpers.CalendarDateToUnlimitedISO(engine, calendar, year, month, day: 1, overflow, MonthCode);
         if (date is null || !TemporalHelpers.ISOYearMonthWithinLimits(date.Value.Year, date.Value.Month))
         {
@@ -284,7 +284,7 @@ internal readonly record struct CalendarFieldsRecord(
     /// The year and the month of a date or a year-month. What is missing is a TypeError, and comes before the RangeError for
     /// what does not fit together. https://tc39.es/proposal-temporal/#sec-temporal-calendarresolvefields
     /// </summary>
-    private (int Year, int Month) ResolveYearAndMonth(Engine engine, Realm realm, string calendar)
+    private int ResolveYearAndMonth(Engine engine, Realm realm, string calendar, out int month)
     {
         if (Month is null && MonthCode is null)
         {
@@ -297,7 +297,8 @@ internal readonly record struct CalendarFieldsRecord(
             Throw.TypeError(realm, "Missing year/era/eraYear");
         }
 
-        return (year.Value, ResolveMonth(engine, realm, calendar, year.Value));
+        month = ResolveMonth(engine, realm, calendar, year.Value);
+        return year.Value;
     }
 
     /// <summary>
