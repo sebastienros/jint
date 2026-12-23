@@ -139,6 +139,7 @@ public class IntlPluralRulesTests
     [TestCase("en", "{ roundingMode: 'ceil', maximumFractionDigits: 0 }", "'1.0000000000000001'", "other")]
     [TestCase("en", "{ roundingMode: 'ceil', maximumFractionDigits: 0 }", "'-1.0000000000000001'", "one")]
     [TestCase("en", "{ roundingMode: 'floor', maximumFractionDigits: 0 }", "'-1.0000000000000001'", "other")]
+    [TestCase("en", "{ roundingMode: 'trunc', maximumFractionDigits: 0 }", "1.99999999999999", "one")]
     [TestCase("en", "{}", "'one'", "other")]
     [TestCase("en", "{}", "'-Infinity'", "other")]
     public void ReadsABigIntAndAStringExactly(string locale, string options, string value, string expected)

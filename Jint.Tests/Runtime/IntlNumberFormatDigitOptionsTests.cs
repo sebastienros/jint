@@ -117,6 +117,49 @@ public class IntlNumberFormatDigitOptionsTests
         engine.Evaluate($"format.formatToParts({value}).map(p => p.value).join('')").AsString().Should().Be(expected);
     }
 
+    /// <summary>
+    /// A Number is rounded by the digits of its <c>Number::toString</c>, as a string of the same digits is, and not by a product
+    /// that a <see cref="double"/> can hold only in part or not at all.
+    /// </summary>
+    [TestCase("{ style: 'currency', currency: 'USD' }", "1100000.005", "$1,100,000.01")]
+    [TestCase("{ maximumFractionDigits: 2 }", "1.00499999999999", "1")]
+    [TestCase("{ roundingMode: 'trunc', maximumFractionDigits: 0 }", "999.9999999999999", "999")]
+    [TestCase("{ roundingMode: 'floor', maximumFractionDigits: 2 }", "0.9999999999999999", "0.99")]
+    [TestCase("{ roundingMode: 'ceil', maximumFractionDigits: 0 }", "1.0000000000000002", "2")]
+    [TestCase("{ roundingMode: 'expand', maximumFractionDigits: 2 }", "-1.0000000000001", "-1.01")]
+    [TestCase("{ roundingMode: 'ceil' }", "5e-324", "0.001")]
+    [TestCase("{ roundingMode: 'floor' }", "-5e-324", "-0.001")]
+    [TestCase("{ roundingMode: 'ceil' }", "-5e-324", "-0")]
+    [TestCase("{ roundingMode: 'ceil', maximumSignificantDigits: 2 }", "1.0000000000001", "1.1")]
+    [TestCase("{ maximumSignificantDigits: 3 }", "999.5", "1,000")]
+    [TestCase("{ maximumSignificantDigits: 3 }", "0.0099951", "0.01")]
+    [TestCase("{ roundingMode: 'halfEven', maximumSignificantDigits: 2 }", "1.25", "1.2")]
+    [TestCase("{ roundingMode: 'halfEven', maximumSignificantDigits: 2 }", "1.35", "1.4")]
+    [TestCase("{ roundingMode: 'halfEven', maximumSignificantDigits: 2 }", "1.2500001", "1.3")]
+    [TestCase("{ roundingMode: 'halfTrunc', maximumSignificantDigits: 2 }", "-1.25", "-1.2")]
+    [TestCase("{ roundingMode: 'halfFloor', maximumSignificantDigits: 2 }", "-1.25", "-1.3")]
+    [TestCase("{ roundingMode: 'halfCeil', maximumSignificantDigits: 2 }", "-1.25", "-1.2")]
+    public void RoundsANumberByItsDecimalDigits(string options, string value, string expected)
+    {
+        var engine = new Engine();
+        engine.Execute($"const format = new Intl.NumberFormat('en', {options})");
+
+        engine.Evaluate($"format.format({value})").AsString().Should().Be(expected);
+        if (!value.Contains("e-"))
+        {
+            engine.Evaluate($"format.format('{value}')").AsString().Should().Be(expected);
+        }
+    }
+
+    [TestCase("maximumSignificantDigits: 3", 180)]
+    [TestCase("maximumSignificantDigits: 3, roundingMode: 'floor'", 179)]
+    [TestCase("maximumSignificantDigits: 1, roundingMode: 'ceil'", 200)]
+    public void RoundsTheLargestNumber(string options, int firstGroup)
+    {
+        new Engine().Evaluate($"new Intl.NumberFormat('en', {{ {options} }}).format(Number.MAX_VALUE)")
+            .AsString().Should().Be(firstGroup + string.Concat(Enumerable.Repeat(",000", 102)));
+    }
+
     [Test]
     public void CompactNotationWithAMinimumOfFractionDigitsKeepsTheDefaultMaximum()
     {

@@ -10743,6 +10743,28 @@ Both constructors now read the digit options with one implementation of
 `resolvedOptions().maximumFractionDigits` without checking that it is there, and a `NumberFormat` whose minimum of fraction
 digits is above its maximum.
 
+### 4.314 `Intl.NumberFormat` rounds a Number by its decimal digits
+
+A Number was multiplied by a power of ten, rounded and divided again, which lost the last digits of long numbers and
+overflowed for the largest ones. It is now rounded as a string of the same digits is, by
+[ToRawFixed](https://tc39.es/ecma402/#sec-torawfixed) and [ToRawPrecision](https://tc39.es/ecma402/#sec-torawprecision):
+
+| Options, in `en` | Value | 4.x / earlier 5.0 | 5.x |
+| --- | --- | --- | --- |
+| `{ style: "currency", currency: "USD" }` | 1100000.005 | `$1,100,000.00` | `$1,100,000.01` |
+| `{ maximumFractionDigits: 2 }` | 1.00499999999999 | `1.01` | `1` |
+| `{ roundingMode: "trunc", maximumFractionDigits: 0 }` | 999.9999999999999 | `1,000` | `999` |
+| `{ roundingMode: "expand", maximumFractionDigits: 2 }` | 1.0000000000001 | `1` | `1.01` |
+| `{ roundingMode: "ceil" }` | 5e-324 | `0` | `0.001` |
+| `{ maximumSignificantDigits: 3 }` | `Number.MAX_VALUE` | `In,g00,000` | `180,000,…` |
+
+`Number.prototype.toLocaleString` changes in the same way, and so does the category of `Intl.PluralRules`:
+`new Intl.PluralRules("en", { maximumFractionDigits: 0, roundingMode: "trunc" }).select(1.99999999999999)` is `"one"` and was
+`"other"`.
+
+**What could break:** a recorded number, amount or plural category, under any `roundingMode`, of a Number with many digits
+after the last one written, or of a large one half way between two results.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so
