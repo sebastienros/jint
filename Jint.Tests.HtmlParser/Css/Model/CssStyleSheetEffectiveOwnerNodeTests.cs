@@ -13,7 +13,6 @@ namespace Jint.Tests.HtmlParser.Css.Model;
 public sealed class CssStyleSheetEffectiveOwnerNodeTests
 {
     private const int Calls = 1000;
-    private const int AllocationWindows = 5;
 
     private static CssValueWork Work() => new(default);
     private static CssImportRule Import(CssStyleSheet sheet, int index = 0) => (CssImportRule) sheet.Rules[index];
@@ -116,9 +115,6 @@ public sealed class CssStyleSheetEffectiveOwnerNodeTests
 
     // The cascade asks about the sheet of every rule it tries: the shared user-agent sheet, an owned sheet from
     // every caller but that one, an imported sheet for each of its rules. None of them may allocate.
-    // The assertion is exact, on the cleanest of a few windows, as in GeneratedNameLookupTests: the window holds
-    // nothing but calls, made from a method compiled straight to optimized code and warmed before any window
-    // opens, and a call that allocates allocates in every window.
     [TestCase("owned chain", 1)]
     [TestCase("owned chain", 2)]
     [TestCase("owned chain", 3)]
@@ -134,17 +130,10 @@ public sealed class CssStyleSheetEffectiveOwnerNodeTests
         var sheet = Build(shape, length, out var owner);
         var work = Work();
         var expected = owner is null ? 0 : Calls;
-        Resolve(sheet, work).Should().Be(expected);
 
-        var fewest = long.MaxValue;
-        for (var window = 0; window < AllocationWindows && fewest != 0; window++)
-        {
-            var before = GC.GetAllocatedBytesForCurrentThread();
-            var found = Resolve(sheet, work);
-            fewest = Math.Min(fewest, GC.GetAllocatedBytesForCurrentThread() - before);
-            found.Should().Be(expected);
-        }
-        fewest.Should().Be(0, "a call that allocates allocates in each of the {0} windows", AllocationWindows);
+        var found = 0;
+        AllocatedBytes.Fewest(() => found = Resolve(sheet, work), calls: 1).Should().Be(0);
+        found.Should().Be(expected);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]

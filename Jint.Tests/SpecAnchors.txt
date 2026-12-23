@@ -15,7 +15,7 @@
 # resolving here until somebody re-runs that.
 #
 verified: 2026-12-23
-anchors: 1435
+anchors: 1445
 absent: 2
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
@@ -1197,6 +1197,7 @@ proposal-import-bytes sec-create-bytes-module
 proposal-import-text sec-create-text-module
 proposal-intl-duration-format sec-Intl.DurationFormat-internal-slots
 proposal-intl-era-monthcode sec-createdatetimeformat
+proposal-intl-era-monthcode sec-temporal-isvalidmonthcodeforcalendar
 proposal-iterator-chunking sec-iterator.prototype.chunks
 proposal-iterator-chunking sec-iterator.prototype.windows
 proposal-iterator-includes sec-iterator.prototype.includes
@@ -1248,10 +1249,15 @@ proposal-temporal sec-temporal-addtimeduration
 proposal-temporal sec-temporal-addzoneddatetime
 proposal-temporal sec-temporal-balanceisoyearmonth
 proposal-temporal sec-temporal-bubblerelativeduration
+proposal-temporal sec-temporal-calendar-fields-records
 proposal-temporal sec-temporal-calendardateadd
+proposal-temporal sec-temporal-calendardatefromfields
+proposal-temporal sec-temporal-calendardatetoiso
 proposal-temporal sec-temporal-calendardateuntil
 proposal-temporal sec-temporal-calendarmergefields
 proposal-temporal sec-temporal-calendarmonthdayfromfields
+proposal-temporal sec-temporal-calendarresolvefields
+proposal-temporal sec-temporal-calendaryearmonthfromfields
 proposal-temporal sec-temporal-canonicalizecalendar
 proposal-temporal sec-temporal-computenudgewindow
 proposal-temporal sec-temporal-datedurationdays
@@ -1278,15 +1284,18 @@ proposal-temporal sec-temporal-getpossibleepochnanoseconds
 proposal-temporal sec-temporal-getroundingincrementoption
 proposal-temporal sec-temporal-getroundingmodeoption
 proposal-temporal sec-temporal-getstartofday
+proposal-temporal sec-temporal-gettemporalcalendarslotvaluewithisodefault
 proposal-temporal sec-temporal-gettemporalrelativetooption
 proposal-temporal sec-temporal-gettemporalunitvaluedoption
 proposal-temporal sec-temporal-instant-objects
 proposal-temporal sec-temporal-internal-duration-records
 proposal-temporal sec-temporal-interpretisodatetimeoffset
+proposal-temporal sec-temporal-interprettemporaldatetimefields
 proposal-temporal sec-temporal-iso-date-records
 proposal-temporal sec-temporal-iso-date-time-records
 proposal-temporal sec-temporal-iso8601grammar
 proposal-temporal sec-temporal-isodatetimewithinlimits
+proposal-temporal sec-temporal-isodatetofields
 proposal-temporal sec-temporal-isoyearmonthwithinlimits
 proposal-temporal sec-temporal-isvalidisodate
 proposal-temporal sec-temporal-maximumtemporaldurationroundingincrement
@@ -1300,6 +1309,7 @@ proposal-temporal sec-temporal-nudgetodayortime
 proposal-temporal sec-temporal-nudgetozonedtime
 proposal-temporal sec-temporal-objects
 proposal-temporal sec-temporal-parseisodatetime
+proposal-temporal sec-temporal-parsemonthcode
 proposal-temporal sec-temporal-parsetemporaltimezonestring
 proposal-temporal sec-temporal-plaindate-objects
 proposal-temporal sec-temporal-plaindatetime-objects

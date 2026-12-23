@@ -10767,6 +10767,42 @@ before Jint installs its own.
 longer gets `console`. Name it, or make it enumerable again with
 `engine.Execute("Object.defineProperty(globalThis, 'console', { enumerable: true })")`.
 
+### 4.312 `Temporal` reads calendar fields the same way everywhere, and refuses the dates outside its limits
+
+Every type that takes an object of fields, in `from`, `with`, `compare`, `equals`, `until`, `since`, `toPlainDate` and
+`relativeTo`, now reads it with one implementation of
+[PrepareCalendarFields](https://tc39.es/proposal-temporal/#sec-temporal-preparecalendarfields). There were seven, which did
+not agree:
+
+| Expression | 4.x / earlier 5.0 | 5.x |
+| --- | --- | --- |
+| `Temporal.PlainDate.from({ calendar: "coptic", year: 276500, monthCode: "M01", day: 1 })` | `+276789-05-04[u-ca=coptic]` | `RangeError` |
+| `Temporal.PlainDate.from({ calendar: "persian", year: 1400, monthCode: "M13", day: 1 })` | `2022-02-20[u-ca=persian]` | `RangeError` |
+| `date.equals({ calendar: "hebrew", year: 5784, monthCode: "M05L", day: 1 })` | `RangeError` | compares the dates |
+| `monthDay.toPlainDate({ year: 2567 })`, of 29 February in `buddhist` | `2567-02-28[u-ca=buddhist]` | `2024-02-29[u-ca=buddhist]` |
+| `Temporal.PlainMonthDay.from(date)`, of `2024-05-05` in `hebrew` | `RangeError` | the month-day in `hebrew` |
+| `zonedDateTime.with({ minute: NaN })` | minute 0 | `RangeError` |
+| `zonedDateTime.with({ hour: -1 })`, and of a `PlainTime` | `RangeError` | hour 0, or a `RangeError` under `overflow: "reject"` |
+| `date.with({ era: "ce", eraYear: 2024, year: 2023 })`, of a date in `gregory` | the year 2024 | `RangeError` |
+| `date.with({ month: 3, monthCode: "M05" })`, of a date in `coptic` | the month 5 | `RangeError` |
+| `plainDateTime.with({ monthCode: 5 })` | `RangeError` | `TypeError` |
+| `date.toPlainYearMonth()`, of `-271821-04-19` in `indian` | a year-month that `from` refuses | `RangeError` |
+
+- The limits are those of an ISO date, and for a `PlainYearMonth` those of an ISO month, in every calendar, one of a host's
+  `ICalendarProvider` included. The year given with a `PlainMonthDay` needs one date within them. A year far outside them used to give a date whose `year` was wrong or never returned, and the
+  first year-month there is was refused in `buddhist`, `roc` and `japanese`.
+- Two fields that name different years or months are a `RangeError` in `compare`, `equals`, `until`, `since`, `relativeTo` and
+  `toPlainDate` as well. They took one of the two.
+- All fields and the options are read before a missing field is reported. `{ calendar: "gregory", era: "ce" }` is still a
+  `TypeError`, but `overflow` has been read by then, and `with` reads `era` and `eraYear` in their alphabetical place.
+- `ICalendarProvider.CalendarFieldsToIso` is given a month of 0 beside a month code by every operation, `with`, `toPlainDate` and
+  the comparisons included.
+- A field beyond what an `int` holds is constrained to the end it lies beyond on every runtime. On .NET Framework and before
+  .NET 9, `day: 1e20` was the first of the month.
+
+**What could break:** a script that relied on a date outside the limits, on a month code its calendar does not have, on fields
+that contradict each other, or on the order in which the fields of an object are read.
+
 ### 4.313 `Intl.PluralRules` rounds as `Intl.NumberFormat` does, and `trailingZeroDisplay` works
 
 Both constructors now read the digit options with one implementation of
@@ -10793,6 +10829,28 @@ Both constructors now read the digit options with one implementation of
 **What could break:** a recorded number or plural category of these options, code that reads
 `resolvedOptions().maximumFractionDigits` without checking that it is there, and a `NumberFormat` whose minimum of fraction
 digits is above its maximum.
+
+### 4.314 `Intl.NumberFormat` rounds a Number by its decimal digits
+
+A Number was multiplied by a power of ten, rounded and divided again, which lost the last digits of long numbers and
+overflowed for the largest ones. It is now rounded as a string of the same digits is, by
+[ToRawFixed](https://tc39.es/ecma402/#sec-torawfixed) and [ToRawPrecision](https://tc39.es/ecma402/#sec-torawprecision):
+
+| Options, in `en` | Value | 4.x / earlier 5.0 | 5.x |
+| --- | --- | --- | --- |
+| `{ style: "currency", currency: "USD" }` | 1100000.005 | `$1,100,000.00` | `$1,100,000.01` |
+| `{ maximumFractionDigits: 2 }` | 1.00499999999999 | `1.01` | `1` |
+| `{ roundingMode: "trunc", maximumFractionDigits: 0 }` | 999.9999999999999 | `1,000` | `999` |
+| `{ roundingMode: "expand", maximumFractionDigits: 2 }` | 1.0000000000001 | `1` | `1.01` |
+| `{ roundingMode: "ceil" }` | 5e-324 | `0` | `0.001` |
+| `{ maximumSignificantDigits: 3 }` | `Number.MAX_VALUE` | `In,fin,ity` in 4.x, `In,g00,000` in earlier 5.0 | `180,000,…` |
+
+`Number.prototype.toLocaleString` changes in the same way, and so does the category of `Intl.PluralRules`:
+`new Intl.PluralRules("en", { maximumFractionDigits: 0, roundingMode: "trunc" }).select(1.99999999999999)` is `"one"` and was
+`"other"`.
+
+**What could break:** a recorded number, amount or plural category, under any `roundingMode`, of a Number with many digits
+after the last one written, or of a large one half way between two results.
 
 ## 5. New in v5
 

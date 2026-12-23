@@ -379,6 +379,31 @@ internal sealed class FlatLayout
         => cascade?.LayoutOf(element) is { } style
             && CssCascade.ValueOf(style, "position") is "absolute" or "fixed";
 
+    /// <summary>
+    /// The used width of a left or right border (https://drafts.csswg.org/css-backgrounds-3/#border-width), given the names
+    /// of its style and its width: none unless its style draws one; <c>thin</c>, <c>medium</c> — what a border given only a
+    /// style has — and <c>thick</c> are the 1, 3 and 5px browsers draw; and a length is
+    /// <see href="https://drafts.csswg.org/css-values-4/#snap-a-length-as-a-border-width">snapped</see> down to whole
+    /// pixels, but never to none.
+    /// </summary>
+    internal static double BorderWidth(Styling.NativeCssComputedStyle style, string drawn, string width, Viewport viewport)
+    {
+        if (CssCascade.ValueOf(style, drawn) is null or "" or "none" or "hidden")
+        {
+            return 0;
+        }
+
+        var text = ResolvedLengths.Resolve(width, style.GetNormalizedProperty(width), style, viewport);
+        var pixels = text.Trim().ToLowerInvariant() switch
+        {
+            "thin" => 1,
+            "" or "medium" => 3,
+            "thick" => 5,
+            _ => ResolvedLengths.NonNegativePixels(text, 0) ?? 0,
+        };
+        return pixels is > 0 and < 1 ? 1 : Math.Floor(pixels);
+    }
+
     private bool Walk(Element root, ElementVisibility visibility, CssCascade.Traversal? cascade)
     {
         var hasFlexRows = false;
@@ -684,9 +709,9 @@ internal sealed class FlatLayout
 
         /// <summary>
         /// The left edge of <paramref name="child"/>: <paramref name="staticX"/>, where the flow puts it, unless it is
-        /// absolutely positioned. CSS 2 §10.3.7: such a box starts its containing block's <c>left</c> from that block's
-        /// left edge, or, with <c>left: auto</c>, ends its <c>right</c> from that block's right edge; with both auto it
-        /// keeps its static position. CSS Transforms 1 §6: a translation then moves it, and nothing else. Popper
+        /// absolutely positioned. CSS 2 §10.3.7: such a box starts its <c>left</c> from its containing block's left edge —
+        /// that of the block's padding box, inside its border (§10.1) — or, with <c>left: auto</c>, ends its <c>right</c>
+        /// from that block's right edge; with both auto it keeps its static position. CSS Transforms 1 §6: a translation then moves it, and nothing else. Popper
         /// places dropdown menus, tooltips and popovers this way — <c>inset: 0 0 auto auto</c> and a
         /// <c>translate()</c> it works out from the offset parent — so a menu wider than its toggle opens back
         /// into the viewport instead of past its edge. Vertically, <see cref="PlacedY"/> places it.
@@ -700,8 +725,8 @@ internal sealed class FlatLayout
             }
 
             var block = ContainingBlock(child, position);
-            var blockX = block is not null && _positions.TryGetValue(block, out var placed) ? placed.X : 0;
-            var blockWidth = block is not null ? WidthOf(block) : ViewportOf().Width;
+            var blockX = block is not null && _positions.TryGetValue(block, out var placed) ? placed.X + BorderLeft(block) : 0;
+            var blockWidth = block is not null ? PaddingWidth(block) : ViewportOf().Width;
             var x = staticX;
             if (OffsetOf(style, "left", blockWidth) is { } left)
             {
@@ -1277,19 +1302,25 @@ internal sealed class FlatLayout
         }
 
         private (double Left, double Right) Borders(Styling.NativeCssComputedStyle style)
-        {
-            return (Border("border-left-style", "border-left-width"), Border("border-right-style", "border-right-width"));
+            => (BorderWidth(style, "border-left-style", "border-left-width", ViewportOf()),
+                BorderWidth(style, "border-right-style", "border-right-width", ViewportOf()));
 
-            double Border(string line, string width)
-                => CssCascade.ValueOf(style, line) is null or "" or "none" or "hidden" ? 0 : LengthOf(style, width, 0) ?? 0;
-        }
+        /// <summary>How wide <paramref name="element"/>'s left border is, which is how far in its padding box starts.</summary>
+        internal double BorderLeft(Element element) => cascade?.LayoutOf(element) is { } style ? Borders(style).Left : 0;
 
-        // The width of element's padding box, which holds the absolutely positioned boxes it contains (CSS 2 §10.1).
-        private double PaddingWidth(Element element)
+        /// <summary>
+        /// The width of <paramref name="element"/>'s padding box, which holds the absolutely positioned boxes it contains
+        /// (CSS 2 §10.1) and which <c>clientWidth</c> reports.
+        /// </summary>
+        internal double PaddingWidth(Element element)
         {
             var (left, right) = cascade?.LayoutOf(element) is { } style ? Borders(style) : (0, 0);
             return Math.Max(0, WidthOf(element) - left - right);
         }
+
+        /// <summary>How far to the right a transform moved <paramref name="element"/>, which only a positioned box is.</summary>
+        internal double TranslationX(Element element)
+            => IsOutOfFlow(element, cascade) && cascade?.LayoutOf(element) is { } style ? TranslationX(style, element) : 0;
 
         /// <summary>
         /// The preferred (max-content) width of a box's content without text measurement: a horizontal flex row's items

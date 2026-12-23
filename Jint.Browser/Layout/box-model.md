@@ -60,8 +60,8 @@ natural width. An `absolute` box with a pixel `height` covers it, up to its pare
 as tall as the editor, so a press below the last line is on them — or less than its row when no box is inside
 it. It is out of flow, so its rows are its content's and nothing else moves: growing its parent would feed back
 into an editor that sizes its layers from its container. Horizontally it is placed in the same block: `left`
-from its left edge, or, with `left: auto`, `right` from its right edge — its border box's edges, since
-`clientLeft` answers zero — then moved by a transform made of one translation (`translate()`, `translateX()`,
+from its left edge, or, with `left: auto`, `right` from its right edge — both inside its border, where `clientLeft`
+says its padding box starts — then moved by a transform made of one translation (`translate()`, `translateX()`,
 `translate3d()`, or a `matrix()` that only translates), and its content moves with it. With both insets `auto`
 it stays where the flow puts it. A menu Popper aligns to the end of a toggle at the viewport's edge opens back
 into the viewport, as in a browser. Vertically it keeps its row. A document with a positioned box takes the
@@ -257,6 +257,12 @@ It does not construct unrelated hit-test boxes; actual pointer hit testing still
 current layout. `offsetTop` and `offsetLeft` place the element and its offset parent — the nearest positioned
 ancestor, the table cell or table around a static element, or the body — through the shared size query, without constructing unrelated hit-test boxes. None of these shortcuts bypasses
 native input, activation or pointer-target validation.
+
+**A left or right border is inside the box and outside what script measures from.** It is as wide as a browser draws it
+(`FlatLayout.BorderWidth`: whole pixels, `medium` when only its style is given). `clientLeft` reports it, `clientWidth`
+and `scrollWidth` leave both borders out, and `offsetLeft` starts at the offset parent's padding edge — at the document's
+edge within the body — without the translation of a positioned box. Popper adds and subtracts these with rectangles, so
+they change together. A top border takes no row: `clientTop` is zero.
 
 **Native measurement data can outlive a query, not its witnesses.** The first eligible geometry read
 demand-installs a synchronous native dirty sink; parsing alone installs nothing and creates no layout

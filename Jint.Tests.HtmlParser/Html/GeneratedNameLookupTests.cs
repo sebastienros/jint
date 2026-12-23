@@ -60,32 +60,14 @@ public class GeneratedNameLookupTests
     }
 
     private const int LookupRounds = 1000;
-    private const int AllocationWindows = 5;
 
     [Test]
     public void RecognitionDoesNotAllocateForHitsOrMisses()
     {
-        // The assertion stays exact: zero bytes. GetAllocatedBytesForCurrentThread counts everything that runs
-        // on this thread, the runtime's own work included - a JIT compile, the on-stack replacement of a tier-0
-        // loop, a call-count transition when a tiering delay expires - and on a busy runner any of those can
-        // fall inside the window. So the window holds nothing but lookups: the loop is its own method, compiled
-        // straight to optimized code and warmed by a first call before any window opens, rather than a loop in
-        // this test method. A one-off event can still land in one window - the lookup's own tier-up happens
-        // wherever its tiering delay expires - so the assertion is on the cleanest of a few windows. That cannot
-        // hide an allocating lookup: each window looks up every name and a miss a thousand times, so a lookup
-        // that allocates does so in every window.
         var expected = HtmlKnownNames.Values.ToArray().Sum(name => name.Length) * LookupRounds;
-        MatchEveryNameAndAMiss().Should().Be(expected);
-
-        var fewest = long.MaxValue;
-        for (var window = 0; window < AllocationWindows && fewest != 0; window++)
-        {
-            var before = GC.GetAllocatedBytesForCurrentThread();
-            var checksum = MatchEveryNameAndAMiss();
-            fewest = Math.Min(fewest, GC.GetAllocatedBytesForCurrentThread() - before);
-            checksum.Should().Be(expected);
-        }
-        fewest.Should().Be(0, "a lookup that allocates allocates in each of the {0} windows", AllocationWindows);
+        var checksum = 0;
+        AllocatedBytes.Fewest(() => checksum = MatchEveryNameAndAMiss(), calls: 1).Should().Be(0);
+        checksum.Should().Be(expected);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]

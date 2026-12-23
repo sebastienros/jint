@@ -94,7 +94,7 @@ public class TemporalPlainMonthDayTests
     [TestCase("hebrew", "year: 5784, month: 6, monthCode: 'M05L', day: 1", "1970-02-07")]
     [TestCase("chinese", "year: 2021, month: 5, monthCode: 'M05L', day: 1", "1972-06-11")]
     [TestCase("chinese", "year: 2020, month: 7, monthCode: 'M06L', day: 1", "1972-07-11")]
-    // The limits are those of the ISO year, whatever number the calendar gives it
+    // The limits are those of ISO dates, whatever number the calendar gives the year
     [TestCase("buddhist", "year: 276303, monthCode: 'M02', day: 29", "1972-02-29")]
     [TestCase("roc", "year: -273732, monthCode: 'M02', day: 29", "1972-02-28")]
     [TestCase("hebrew", "year: 279000, monthCode: 'M01', day: 1", "1972-09-09")]

@@ -170,9 +170,18 @@ internal static class LayoutMembers
         return connected;
     }
 
-    /// <summary>https://drafts.csswg.org/cssom-view/#dom-element-clientwidth.</summary>
+    /// <summary>https://drafts.csswg.org/cssom-view/#dom-element-clientwidth: the padding box, inside the borders.</summary>
     internal static JsValue ClientWidth(DomRealm realm, Element element)
-        => JsNumber.Create(IsScrollingElement(element) ? Viewport(realm, element).Width : Round(Extent(realm, element, horizontal: true)));
+    {
+        if (IsScrollingElement(element))
+        {
+            return JsNumber.Create(Viewport(realm, element).Width);
+        }
+
+        return PageOf(realm, element)?.Layout.MeasureSizes() is { } sizes && sizes.HasBox(element)
+            ? JsNumber.Create(Round(sizes.PaddingWidth(element)))
+            : JsNumber.PositiveZero;
+    }
 
     /// <summary>https://drafts.csswg.org/cssom-view/#dom-element-clientheight.</summary>
     internal static JsValue ClientHeight(DomRealm realm, Element element)
@@ -233,10 +242,22 @@ internal static class LayoutMembers
     }
 
     /// <summary>
-    /// https://drafts.csswg.org/cssom-view/#dom-element-clienttop and <c>clientLeft</c>, both always zero.
+    /// https://drafts.csswg.org/cssom-view/#dom-element-clientleft: the width of the left border, and zero for an element
+    /// whose box is inline.
     /// </summary>
-    /// <remarks>They are the widths of the top and left borders, and nothing here has a border.</remarks>
-    internal static JsValue ClientEdge(DomRealm realm, Element element) => JsNumber.PositiveZero;
+    internal static JsValue ClientLeft(DomRealm realm, Element element)
+        => PageOf(realm, element)?.Layout.MeasureSizes() is { } sizes && sizes.HasBox(element) && !IsInline(element, sizes)
+            ? JsNumber.Create(sizes.BorderLeft(element))
+            : JsNumber.PositiveZero;
+
+    // A replaced element is laid out as a box of its own although its display computes to inline.
+    private static bool IsInline(Element element, FlatLayout.SizeQuery sizes)
+        => sizes.Cascade?.LayoutOf(element) is { } style && CssCascade.ValueOf(style, "display") == "inline"
+            && element is not { NamespaceUri: Jint.HtmlParser.Namespaces.Html, LocalName: "img" or "iframe" or "video" or "audio" or "canvas" or "embed" or "object" };
+
+    /// <summary>https://drafts.csswg.org/cssom-view/#dom-element-clienttop, which is always zero.</summary>
+    /// <remarks>It is the width of the top border, and a vertical border takes no space here: rows stay rows.</remarks>
+    internal static JsValue ClientTop(DomRealm realm, Element element) => JsNumber.PositiveZero;
 
     /// <summary>https://drafts.csswg.org/cssom-view/#dom-element-scrollintoview.</summary>
     /// <remarks>
@@ -259,7 +280,11 @@ internal static class LayoutMembers
     internal static JsValue OffsetHeight(DomRealm realm, Element element)
         => JsNumber.Create(Round(Extent(realm, element, horizontal: false)));
 
-    /// <summary>https://drafts.csswg.org/cssom-view/#dom-htmlelement-offsetleft.</summary>
+    /// <summary>
+    /// https://drafts.csswg.org/cssom-view/#dom-htmlelement-offsetleft — the distance from the left padding edge of the
+    /// offset parent, ignoring transforms. Within the body it is from the document's edge, borders of the body included,
+    /// as browsers measure it.
+    /// </summary>
     internal static JsValue OffsetLeft(DomRealm realm, Element element)
     {
         if (PageOf(realm, element)?.Layout.MeasureSizes() is not { } sizes || !sizes.HasBox(element))
@@ -268,9 +293,14 @@ internal static class LayoutMembers
         }
 
         var parent = OffsetParentOf(element, sizes);
-        var box = sizes.Place(element);
-        var origin = parent is not null ? sizes.Place(parent).X : 0;
-        return JsNumber.Create(Round(box.X - origin));
+        var x = sizes.Place(element).X - sizes.TranslationX(element);
+        if (parent is not null)
+        {
+            // A transform of the parent moves both of them.
+            x -= sizes.Place(parent).X + (IsBody(parent) ? 0 : sizes.BorderLeft(parent));
+        }
+
+        return JsNumber.Create(Round(x));
     }
 
     /// <summary>
@@ -353,8 +383,8 @@ internal static class LayoutMembers
 
     /// <summary>The offset parent of <paramref name="element"/>, which is the body or nothing.</summary>
     // https://drafts.csswg.org/cssom-view/#dom-htmlelement-offsetparent: null for the body, the root and a fixed box;
-    // else the nearest positioned ancestor — the containing block the layout places an absolute box in — then, for a
-    // static element, the nearest td, th or table; else the body.
+    // else the nearest ancestor that is positioned — the containing block the layout places an absolute box in — or, for a
+    // static element, a td, th or table; else the body.
     private static Element? OffsetParentOf(Element element, FlatLayout.SizeQuery? sizes = null)
     {
         var body = element.OwnerDocument is { } owner ? Dom.DomDocumentElements.Body(owner) : null;
@@ -370,14 +400,11 @@ internal static class LayoutMembers
             return null;
         }
 
-        if (sizes?.PositionedAncestor(element) is { } positioned)
-        {
-            return positioned;
-        }
-
+        var positioned = sizes?.PositionedAncestor(element);
         if (position is null or "" or "static")
         {
-            for (var ancestor = element.ParentNode as Element; ancestor is not null && !ReferenceEquals(ancestor, body);
+            for (var ancestor = element.ParentNode as Element;
+                ancestor is not null && !ReferenceEquals(ancestor, body) && !ReferenceEquals(ancestor, positioned);
                 ancestor = ancestor.ParentNode as Element)
             {
                 if (ancestor.NamespaceUri == Jint.HtmlParser.Namespaces.Html && ancestor.LocalName is "td" or "th" or "table")
@@ -387,8 +414,11 @@ internal static class LayoutMembers
             }
         }
 
-        return body;
+        return positioned ?? body;
     }
+
+    private static bool IsBody(Element element)
+        => element.OwnerDocument is { } owner && ReferenceEquals(element, Dom.DomDocumentElements.Body(owner));
 
     /// <summary>The element's viewport-relative box, or the empty one when it has none.</summary>
     private static FlatBox ClientBox(DomRealm realm, Element element)
