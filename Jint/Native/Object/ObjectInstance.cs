@@ -36,7 +36,7 @@ namespace Jint.Native.Object;
 public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
 {
     private protected bool _initialized;
-    private bool _extensible;
+    private protected bool _extensible;
     private readonly ObjectClass _class;
 
     internal PropertyDictionary? _properties;
@@ -1020,7 +1020,8 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
         // own storage, so a read it serves costs no descriptor at all. `false` is an *authoritative* own miss
         // (see the contract on the member), so the read continues up the prototype chain without asking a
         // second time. Covers the reads the interpreter's member lane never sees: computed keys (obj[i]),
-        // Reflect.get, super, built-ins, and the base of a member call. Gated on the derived flag rather than
+        // Reflect.get, super, built-ins, and the base of a member call that is not eligible for the fast call
+        // lane (an optional call or chain, a computed callee). Gated on the derived flag rather than
         // called unconditionally, so every object that does not override the hook — which is every in-box type
         // and every host that never heard of it — pays one test on the already-loaded _type instead of a
         // virtual call that would only turn around and probe GetOwnProperty.
@@ -2570,7 +2571,9 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
             case ObjectClass.RegExp:
                 if (this is JsRegExp regeExpInstance)
                 {
-                    converted = regeExpInstance.Value;
+                    // A host-supplied Regex round-trips as itself; a pattern written in script has no .NET
+                    // equivalent, so it stays the JsRegExp (see ResultConverter, which follows the same rule).
+                    converted = regeExpInstance.HostRegex ?? (object) regeExpInstance;
                 }
                 break;
 

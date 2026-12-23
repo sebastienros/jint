@@ -1,4 +1,4 @@
-﻿using Jint.Tests.Wpt;
+using Jint.Tests.Wpt;
 
 namespace Jint.Tests.Browser.Wpt;
 
@@ -398,6 +398,19 @@ internal static class WptBrowserExclusions
         ("html/semantics/selectors/pseudo-classes/*.window.js", "a .window.js script, whose generated wrapper this lane does not synthesize"),
         ("html/semantics/selectors/pseudo-classes/indeterminate-radio-group.html", "a reftest: it loads no testharness.js and is judged against a reference rendering, which this browser has no way to produce"),
         ("html/semantics/selectors/pseudo-classes/indeterminate-radio-group-ref.html", "the reference of the reftest above"),
+
+        // ============================================================ console, domxpath, domparsing, css/geometry
+        ("console/*.tentative.html", "tests a proposal the specification has not adopted"),
+        ("domxpath/*.tentative.html", "tests a proposal the specification has not adopted"),
+        ("domxpath/*-crash.html", "a crash test: it loads no harness and asserts nothing"),
+        ("domxpath/xml_xpath_runner.html", "reads xhr.responseXML at setup to register its tests; XMLHttpRequest lives in Jint/WebApi and has no responseXML, so the load handler throws a whole-file harness ERROR"),
+        ("domxpath/xml_xpath_tests.xml", "the XML payload of xml_xpath_runner.html above"),
+        ("domparsing/tentative/*", "tests a proposal the specification has not adopted"),
+        ("domparsing/*-crash.html", "a crash test: it loads no harness and asserts nothing"),
+        ("domparsing/*.xhtml", "an XML document; a page here reads XML now, but a <script> in one does not run, so testharness.js never loads"),
+        ("domparsing/*.sub.html", "wptserve substitution into a *second* origin, which this server does not have"),
+        ("domparsing/DOMParser-parseFromString-encoding.html", "asserts inside setup() that <meta charset=\"windows-1252\"> changes document.characterSet, throwing a whole-file harness ERROR before any test runs"),
+        ("css/geometry/*.worker.js", "a classic worker's top-level script: importScripts at file scope"),
     ];
 
     /// <summary>
@@ -891,6 +904,94 @@ internal static class WptBrowserExclusions
         ["html/semantics/selectors/pseudo-classes/required-optional-hidden.html"] = 1,
         ["html/semantics/selectors/pseudo-classes/valid-invalid.html"] = 30,
         ["html/semantics/selectors/pseudo-classes/valid-invalid-fieldset-disconnected.html"] = 2,
+        ["console/console-count-logging.html"] = 1,
+        ["console/console-countReset-logging.html"] = 1,
+        ["console/console-is-a-namespace.any.html"] = 4,
+        ["console/console-label-conversion.any.html"] = 10,
+        ["console/console-log-large-array.any.html"] = 1,
+        ["console/console-log-symbol.any.html"] = 1,
+        ["console/console-namespace-object-class-string.any.html"] = 4,
+        ["console/console-number-format-specifiers-symbol.html"] = 1,
+        ["console/console-tests-historical.any.html"] = 3,
+        ["console/console-timing-logging.html"] = 1,
+        ["css/geometry/DOMMatrix-001.html"] = 138,
+        ["css/geometry/DOMMatrix-002.html"] = 13,
+        ["css/geometry/DOMMatrix-003.html"] = 24,
+        ["css/geometry/DOMMatrix-a-f-alias.html"] = 36,
+        ["css/geometry/DOMMatrix-attributes.html"] = 22,
+        ["css/geometry/DOMMatrix-invert-invertible.html"] = 6,
+        ["css/geometry/DOMMatrix-invert-non-invertible.html"] = 2,
+        ["css/geometry/DOMMatrix-invert-preserves-2d.html"] = 2,
+        ["css/geometry/DOMMatrix-invertSelf.html"] = 4,
+        ["css/geometry/DOMMatrix-newobject.html"] = 30,
+        ["css/geometry/DOMMatrix-stringifier.html"] = 78,
+        ["css/geometry/DOMMatrix2DInit-validate-fixup.html"] = 112,
+        ["css/geometry/DOMMatrixInit-validate-fixup.html"] = 91,
+        ["css/geometry/DOMPoint-001.html"] = 16,
+        ["css/geometry/DOMPoint-002.html"] = 40,
+        ["css/geometry/DOMQuad-001.html"] = 33,
+        ["css/geometry/DOMQuad-002.html"] = 17,
+        ["css/geometry/DOMQuad-nan.html"] = 8,
+        ["css/geometry/DOMRect-001.html"] = 30,
+        ["css/geometry/DOMRect-002.html"] = 32,
+        ["css/geometry/DOMRect-nan.html"] = 8,
+        ["css/geometry/DOMRectList.html"] = 5,
+        ["css/geometry/WebKitCSSMatrix.html"] = 3,
+        ["css/geometry/historical.html"] = 39,
+        ["css/geometry/spec-examples.html"] = 7,
+        ["css/geometry/structured-serialization.html"] = 31,
+        ["domparsing/DOMParser-parseFromString-html.html"] = 10,
+        ["domparsing/DOMParser-parseFromString-stylesheets.html"] = 6,
+        ["domparsing/DOMParser-parseFromString-url-base-pushstate.html"] = 45,
+        ["domparsing/DOMParser-parseFromString-url-base.html"] = 45,
+        ["domparsing/DOMParser-parseFromString-url-moretests.html"] = 21,
+        ["domparsing/DOMParser-parseFromString-url-pushstate.html"] = 45,
+        ["domparsing/DOMParser-parseFromString-url.html"] = 45,
+        ["domparsing/DOMParser-parseFromString-xml-doctype.html"] = 3,
+        ["domparsing/DOMParser-parseFromString-xml-internal-subset.html"] = 1,
+        ["domparsing/DOMParser-parseFromString-xml-parsererror.html"] = 23,
+        ["domparsing/DOMParser-parseFromString-xml-scripting-support-disabled.html"] = 7,
+        ["domparsing/DOMParser-parseFromString-xml.html"] = 20,
+        ["domparsing/XMLSerializer-serializeToString.html"] = 33,
+        ["domparsing/createContextualFragment.html"] = 35,
+        ["domparsing/domparser-spurious-attributes.html"] = 2,
+        ["domparsing/innerhtml-04.html"] = 1,
+        ["domparsing/innerhtml-06.html"] = 1,
+        ["domparsing/innerhtml-07.html"] = 5,
+        ["domparsing/innerhtml-08.html"] = 2,
+        ["domparsing/innerhtml-li-autoclosing.html"] = 7,
+        ["domparsing/insert-adjacent.html"] = 4,
+        ["domparsing/insert_adjacent_html.html"] = 31,
+        ["domparsing/outerhtml-01.html"] = 1,
+        ["domparsing/outerhtml-02.html"] = 5,
+        ["domparsing/style_attribute_html.html"] = 4,
+        ["domparsing/xml-parse-serialize-roundtrip.html"] = 2,
+        ["domparsing/xmldomparser.html"] = 1,
+        ["domxpath/booleans.html"] = 7,
+        ["domxpath/elements-are-parents-of-their-attributes.html"] = 2,
+        ["domxpath/evaluator-constructor.html"] = 2,
+        ["domxpath/fn-concat.html"] = 1,
+        ["domxpath/fn-contains.html"] = 1,
+        ["domxpath/fn-id.html"] = 8,
+        ["domxpath/fn-lang.html"] = 7,
+        ["domxpath/fn-normalize-space.html"] = 2,
+        ["domxpath/fn-starts-with.html"] = 1,
+        ["domxpath/fn-substring-after.html"] = 1,
+        ["domxpath/fn-substring-before.html"] = 1,
+        ["domxpath/fn-substring.html"] = 1,
+        ["domxpath/fn-translate.html"] = 1,
+        ["domxpath/lexical-structure.html"] = 2,
+        ["domxpath/node-set-tree-order.html"] = 1,
+        ["domxpath/node-sets.html"] = 1,
+        ["domxpath/numbers.html"] = 5,
+        ["domxpath/predicates.html"] = 1,
+        ["domxpath/resolver-callback-interface.html"] = 10,
+        ["domxpath/resolver-non-string-result.html"] = 6,
+        ["domxpath/result-iterateNext.html"] = 7,
+        ["domxpath/text-html-attributes.html"] = 15,
+        ["domxpath/text-html-elements.html"] = 11,
+        ["domxpath/xpath-shadow-dom.html"] = 2,
+        ["domxpath/xpathevaluatorbase-creatensresolver.html"] = 4,
     };
 
     // ---------------------------------------------------------------- 7. a bubbling `submit` the file counts as an activation
@@ -1010,8 +1111,6 @@ internal static class WptBrowserExclusions
         new("custom-elements/reactions/Element.html", "insertAdjacentHTML on Element must enqueue a attributeChanged reaction for a newly constructed custom element", WptDivergence.NeedsTriage),
         new("custom-elements/reactions/Element.html", "insertAdjacentHTML on Element must enqueue a connected reaction for a newly constructed custom element", WptDivergence.NeedsTriage),
         new("custom-elements/reactions/HTMLElement.html", "outerText on HTMLElement must enqueue a disconnected reaction", WptDivergence.NeedsTriage),
-        new("custom-elements/reactions/HTMLElement.html", "popover on HTMLElement must enqueue an attributeChanged reaction when adding popover content attribute", WptDivergence.NeedsTriage),
-        new("custom-elements/reactions/HTMLElement.html", "popover on HTMLElement must enqueue an attributeChanged reaction when replacing an existing attribute", WptDivergence.NeedsTriage),
         new("custom-elements/reactions/Node.html", "appendChild on ChildNode must enqueue a disconnected reaction, an adopted reaction, and a connected reaction when the custom element was in another document", WptDivergence.NeedsTriage),
         new("custom-elements/reactions/Node.html", "insertBefore on ChildNode must enqueue a disconnected reaction, an adopted reaction, and a connected reaction when the custom element was in another document", WptDivergence.NeedsTriage),
         new("custom-elements/reactions/Node.html", "replaceChild on ChildNode must enqueue a disconnected reaction, an adopted reaction, and a connected reaction when the custom element was in another document", WptDivergence.NeedsTriage),
@@ -1114,6 +1213,184 @@ internal static class WptBrowserExclusions
         new("html/semantics/selectors/pseudo-classes/invalid-after-clone.html", "Cloned invalid inputs / textareas with interactive changes get their validity state copied correctly", WptDivergence.NeedsTriage),
     ];
 
+    // ---------------------------------------------------------------- console: WebDriver BiDi log subscription
+    private static readonly WptExclusion[] _consoleWebDriverBiDiLogSubscription =
+    [
+        // https://w3c.github.io/webdriver-bidi/#module-log: these four documents subscribe to BiDi's
+        // `log.entryAdded` through testdriver-vendor.js, which deliberately leaves the BiDi surface
+        // unimplemented.
+        new("console/console-count-logging.html", "*", WptDivergence.NeedsTestDriver),
+        new("console/console-countReset-logging.html", "*", WptDivergence.NeedsTestDriver),
+        new("console/console-number-format-specifiers-symbol.html", "*", WptDivergence.NeedsTestDriver),
+        new("console/console-timing-logging.html", "*", WptDivergence.NeedsTestDriver),
+    ];
+
+    // ---------------------------------------------------------------- console: the namespace property on the global object
+    private static readonly WptExclusion[] _consoleNamespacePropertyOnTheGlobalObject =
+    [
+        // WebIDL §3.8 https://webidl.spec.whatwg.org/#es-namespaces makes a namespace property on the
+        // global object { [[Writable]]: true, [[Enumerable]]: false, [[Configurable]]: true };
+        // WebApiRegistration installs `console` enumerable.
+        new("console/console-is-a-namespace.any.html", "console has the right property descriptors", WptDivergence.NeedsTriage),
+    ];
+
+    // ---------------------------------------------------------------- domxpath: HTML case-folding, id() and namespace resolution
+    private static readonly WptExclusion[] _domXPathHtmlCaseFoldingIdAndNamespaceResolution =
+    [
+        // DOM §7 https://dom.spec.whatwg.org/#xpath: HTML local-name/attribute case-folding edge cases,
+        // id() over detached XML roots, XPathResult invalidation on DOM mutation, and XPathNSResolver
+        // coercion / NAMESPACE_ERR ordering.
+        new("domxpath/fn-id.html", "id(\"test1\"): <root><div id=\"test1\">Match</div></root>", WptDivergence.NeedsTriage),
+        new("domxpath/fn-id.html", "id(\"test1 test2\"): <root><div id=\"test1\">First</div><div id=\"test2\">Second</div></root>", WptDivergence.NeedsTriage),
+        new("domxpath/fn-id.html", "id(\"duplicate\"): <root><div id=\"duplicate\">First</div><div id=\"duplicate\">Second</div></root>", WptDivergence.NeedsTriage),
+        new("domxpath/fn-id.html", "id(\"test-1\"): <root><div id=\"test-1\">Match</div></root>", WptDivergence.NeedsTriage),
+        new("domxpath/fn-id.html", "id(\" test1 \"): <root><div id=\"test1\">Match</div></root>", WptDivergence.NeedsTriage),
+        new("domxpath/resolver-callback-interface.html", "callable resolver: abrupt completion from Call", WptDivergence.NeedsTriage),
+        new("domxpath/resolver-callback-interface.html", "object resolver: abrupt completion from Get", WptDivergence.NeedsTriage),
+        new("domxpath/resolver-callback-interface.html", "object resolver: 'lookupNamespaceURI' is thruthy and not callable", WptDivergence.NeedsTriage),
+        new("domxpath/resolver-callback-interface.html", "object resolver: 'lookupNamespaceURI' is falsy and not callable", WptDivergence.NeedsTriage),
+        new("domxpath/resolver-non-string-result.html", "undefined", WptDivergence.NeedsTriage),
+        new("domxpath/resolver-non-string-result.html", "null", WptDivergence.NeedsTriage),
+        new("domxpath/resolver-non-string-result.html", "symbol", WptDivergence.NeedsTriage),
+        new("domxpath/resolver-non-string-result.html", "object coercion (abrupt completion)", WptDivergence.NeedsTriage),
+        new("domxpath/result-iterateNext.html", "Calling iterateNext after having modified the DOM should throw an exception.", WptDivergence.NeedsTriage),
+        new("domxpath/result-iterateNext.html", "Calling iterateNext after having modified the DOM should throw an exception even if the iterator is exhausted.", WptDivergence.NeedsTriage),
+        new("domxpath/text-html-attributes.html", "Select html element based on attribute mixed case", WptDivergence.NeedsTriage),
+        new("domxpath/text-html-attributes.html", "Select HTML element with non-ascii attribute 3", WptDivergence.NeedsTriage),
+        new("domxpath/text-html-attributes.html", "Select both HTML and SVG elements based on mixed case attribute", WptDivergence.NeedsTriage),
+        new("domxpath/text-html-attributes.html", "svg element with XLink attribute", WptDivergence.NeedsTriage),
+        new("domxpath/text-html-elements.html", "HTML elements namespace prefix", WptDivergence.NeedsTriage),
+        new("domxpath/text-html-elements.html", "HTML elements mixed use of prefix", WptDivergence.NeedsTriage),
+        new("domxpath/text-html-elements.html", "SVG elements no namespace prefix", WptDivergence.NeedsTriage),
+        new("domxpath/text-html-elements.html", "SVG elements namespace prefix", WptDivergence.NeedsTriage),
+        new("domxpath/text-html-elements.html", "HTML elements mixed case", WptDivergence.NeedsTriage),
+        new("domxpath/text-html-elements.html", "Non-ascii HTML element3", WptDivergence.NeedsTriage),
+        new("domxpath/text-html-elements.html", "Throw with invalid prefix", WptDivergence.NeedsTriage),
+        new("domxpath/xpathevaluatorbase-creatensresolver.html", "createNSResolver() resultant object should not add support of 'xml' prefix. (HTMLDocument)", WptDivergence.NeedsTriage),
+        new("domxpath/xpathevaluatorbase-creatensresolver.html", "createNSResolver() resultant object should not add support of 'xml' prefix. (XPathEvaluator)", WptDivergence.NeedsTriage),
+    ];
+
+    // ---------------------------------------------------------------- domparsing: a frame's global has no DOMParser
+    private static readonly WptExclusion[] _domParsingAFrameGlobalHasNoDomParser =
+    [
+        // Cross-frame DOMParser URL tests construct `frames[0].DOMParser` / `child.DOMParser`. The frame runs
+        // its script, but `ViewInstaller` defines `DOMParser` on the page's own global only, so the frame's
+        // has none; every same-frame `created normally` and `Parent window` assertion passes.
+        new("domparsing/DOMParser-parseFromString-url-base-pushstate.html", "*: created using *", WptDivergence.NeedsTriage),
+        new("domparsing/DOMParser-parseFromString-url-base.html", "*: created using *", WptDivergence.NeedsTriage),
+        new("domparsing/DOMParser-parseFromString-url-moretests.html", "Child window (*)", WptDivergence.NeedsTriage),
+        new("domparsing/DOMParser-parseFromString-url-moretests.html", "Parent window with child method (*)", WptDivergence.NeedsTriage),
+        new("domparsing/DOMParser-parseFromString-url-moretests.html", "Child window with parent method (*)", WptDivergence.NeedsTriage),
+        new("domparsing/DOMParser-parseFromString-url-moretests.html", "DOMParser: Document's url", WptDivergence.NeedsTriage),
+        new("domparsing/DOMParser-parseFromString-url-pushstate.html", "*: created using *", WptDivergence.NeedsTriage),
+        new("domparsing/DOMParser-parseFromString-url.html", "*: created using *", WptDivergence.NeedsTriage),
+    ];
+
+    // ---------------------------------------------------------------- domparsing: parsererror is not the document element
+    private static readonly WptExclusion[] _domParsingParserErrorIsNotTheDocumentElement =
+    [
+        // HTML https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-domparser-parsefromstring
+        // requires a `parsererror` element in `http://www.mozilla.org/newlayout/xml/parsererror.xml`, appended
+        // to the error document itself, which is what these four rows assert. `JsDomParser.ErrorDocument` has
+        // the namespace but nests the element under `html/body`, so `documentElement` is `html`.
+        new("domparsing/DOMParser-parseFromString-xml.html", "Should return an error document for XML wellformedness errors in type *", WptDivergence.NeedsTriage),
+    ];
+
+    // ---------------------------------------------------------------- domparsing: DOMParser, XMLSerializer and fragment parsing
+    private static readonly WptExclusion[] _domParsingDomParserXmlSerializerAndFragmentParsing =
+    [
+        // HTML §8.5 / DOM Parsing https://w3c.github.io/DOM-Parsing/: Range.createContextualFragment,
+        // ASCII case-insensitive insertAdjacentHTML positions, [LegacyNullToEmptyString] on
+        // innerHTML/outerHTML, DOMParser styleSheets and XMLDocument brand, and XMLSerializer namespace
+        // prefix generation edge cases.
+        new("domparsing/DOMParser-parseFromString-stylesheets.html", "DOMParser-created document should have accessible styleSheets collection with one style element", WptDivergence.NeedsTriage),
+        new("domparsing/DOMParser-parseFromString-stylesheets.html", "DOMParser-created document styleSheets should contain CSSStyleSheet objects", WptDivergence.NeedsTriage),
+        new("domparsing/DOMParser-parseFromString-stylesheets.html", "DOMParser-created document styleSheets should have accessible cssRules", WptDivergence.NeedsTriage),
+        new("domparsing/DOMParser-parseFromString-stylesheets.html", "DOMParser-created document should expose multiple style elements in styleSheets", WptDivergence.NeedsTriage),
+        new("domparsing/DOMParser-parseFromString-stylesheets.html", "DOMParser-created document with full HTML structure should have accessible styleSheets", WptDivergence.NeedsTriage),
+        new("domparsing/DOMParser-parseFromString-xml-parsererror.html", "A lone surrogate is replaced with U+FFFD", WptDivergence.NeedsTriage),
+        new("domparsing/DOMParser-parseFromString-xml-scripting-support-disabled.html", "parseFromString as HTML, append importNode result", WptDivergence.NeedsTriage),
+        new("domparsing/DOMParser-parseFromString-xml-scripting-support-disabled.html", "parseFromString as XML, svg script, appendChild", WptDivergence.NeedsTriage),
+        new("domparsing/DOMParser-parseFromString-xml-scripting-support-disabled.html", "parseFromString as XML, svg script, append importNode result", WptDivergence.NeedsTriage),
+        new("domparsing/DOMParser-parseFromString-xml-scripting-support-disabled.html", "parseFromString as XML, svg script, append importNode result, but with namespace prefix", WptDivergence.NeedsTriage),
+        new("domparsing/DOMParser-parseFromString-xml.html", "XMLDocument interface for *", WptDivergence.NeedsTriage),
+        new("domparsing/XMLSerializer-serializeToString.html", "Drop inconsistent xmlns=\"...\" by matching on local name", WptDivergence.NeedsTriage),
+        new("domparsing/XMLSerializer-serializeToString.html", "Check if an attribute with namespace and no prefix is serialized with the nearest-declared prefix even if the prefix is assigned to another namespace.", WptDivergence.NeedsTriage),
+        new("domparsing/XMLSerializer-serializeToString.html", "Check if the prefix of an attribute is NOT preserved in a case where neither its prefix nor its namespace URI is not already used.", WptDivergence.NeedsTriage),
+        new("domparsing/XMLSerializer-serializeToString.html", "Check if attribute serialization takes into account of the same prefix declared in an ancestor element", WptDivergence.NeedsTriage),
+        new("domparsing/XMLSerializer-serializeToString.html", "Check if \"ns1\" is generated even if the element already has xmlns:ns1.", WptDivergence.NeedsTriage),
+        new("domparsing/XMLSerializer-serializeToString.html", "Check if a prefix bound to an empty namespace URI (\"no namespace\") serialize", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "Must not throw INVALID_STATE_ERR for a detached node.", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "Simple test with paragraphs", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "Don't auto-create <body> when applied to <html>", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "<script>s should be run when appended to the document (but not before)", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "createContextualFragment should work even when the context is <area>", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "createContextualFragment should work even when the context is <base>", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "createContextualFragment should work even when the context is <basefont>", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "createContextualFragment should work even when the context is <bgsound>", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "createContextualFragment should work even when the context is <br>", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "createContextualFragment should work even when the context is <col>", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "createContextualFragment should work even when the context is <embed>", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "createContextualFragment should work even when the context is <frame>", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "createContextualFragment should work even when the context is <hr>", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "createContextualFragment should work even when the context is <img>", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "createContextualFragment should work even when the context is <input>", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "createContextualFragment should work even when the context is <keygen>", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "createContextualFragment should work even when the context is <link>", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "createContextualFragment should work even when the context is <meta>", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "createContextualFragment should work even when the context is <param>", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "createContextualFragment should work even when the context is <source>", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "createContextualFragment should work even when the context is <track>", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "createContextualFragment should work even when the context is <wbr>", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "createContextualFragment should work even when the context is <menuitem>", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "createContextualFragment should work even when the context is <image>", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "<html> and <body> must work the same, 1", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "<html> and <body> must work the same, 2", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "Implicit <body> creation", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "Namespace generally shouldn't matter", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "<html> in a different namespace shouldn't be special", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "SVG namespace shouldn't be special", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "null should be stringified", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "undefined should be stringified", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "Text nodes shouldn't be special", WptDivergence.NeedsTriage),
+        new("domparsing/createContextualFragment.html", "Non-Element parent should not be special", WptDivergence.NeedsTriage),
+        new("domparsing/innerhtml-07.html", "innerHTML and string conversion: null.", WptDivergence.NeedsTriage),
+        new("domparsing/insert_adjacent_html.html", "beforeBegin content without next sibling", WptDivergence.NeedsTriage),
+        new("domparsing/insert_adjacent_html.html", "Afterbegin content without next sibling", WptDivergence.NeedsTriage),
+        new("domparsing/insert_adjacent_html.html", "BeforeEnd content without next sibling", WptDivergence.NeedsTriage),
+        new("domparsing/insert_adjacent_html.html", "beforeBegin content again, with next sibling", WptDivergence.NeedsTriage),
+        new("domparsing/insert_adjacent_html.html", "Afterbegin content again, with next sibling", WptDivergence.NeedsTriage),
+        new("domparsing/insert_adjacent_html.html", "BeforeEnd content again, with next sibling", WptDivergence.NeedsTriage),
+        new("domparsing/insert_adjacent_html.html", "Should throw when inserting with invalid position string", WptDivergence.NeedsTriage),
+        new("domparsing/insert_adjacent_html.html", "Inserting after being and before end should order things correctly", WptDivergence.NeedsTriage),
+        new("domparsing/insert_adjacent_html.html", "beforeBegin child node not in tree but has parent", WptDivergence.NeedsTriage),
+        new("domparsing/insert_adjacent_html.html", "Afterbegin child node not in tree but has parent", WptDivergence.NeedsTriage),
+        new("domparsing/insert_adjacent_html.html", "BeforeEnd child node not in tree but has parent", WptDivergence.NeedsTriage),
+        new("domparsing/insert_adjacent_html.html", "afterend child node not in tree but has parent", WptDivergence.NeedsTriage),
+        new("domparsing/insert_adjacent_html.html", "beforeBegin content2 without next sibling", WptDivergence.NeedsTriage),
+        new("domparsing/insert_adjacent_html.html", "Afterbegin content2 without next sibling", WptDivergence.NeedsTriage),
+        new("domparsing/insert_adjacent_html.html", "BeforeEnd content2 without next sibling", WptDivergence.NeedsTriage),
+        new("domparsing/insert_adjacent_html.html", "beforeBegin content2 test again, now that there's a next sibling", WptDivergence.NeedsTriage),
+        new("domparsing/insert_adjacent_html.html", "Afterbegin content2 test again, now that there's a next sibling", WptDivergence.NeedsTriage),
+        new("domparsing/insert_adjacent_html.html", "BeforeEnd content2 test again, now that there's a next sibling", WptDivergence.NeedsTriage),
+        new("domparsing/insert_adjacent_html.html", "A text node inserted via insertAdjacentHTML should not be merged with a sibling text node.", WptDivergence.NeedsTriage),
+        new("domparsing/outerhtml-02.html", "outerHTML and string conversion: null.", WptDivergence.NeedsTriage),
+        new("domparsing/style_attribute_html.html", "Parsing of invalid style attribute", WptDivergence.NeedsTriage),
+    ];
+
+    // ---------------------------------------------------------------- css/geometry: calc() transforms, DOMRectList and structured clone
+    private static readonly WptExclusion[] _cssGeometryCalcTransformsDomRectListAndStructuredClone =
+    [
+        // Geometry Interfaces 1 https://drafts.fxtf.org/geometry/: calc() inside DOMMatrix CSS transform
+        // strings, legacy DOMRectList exposure, and structured serialization of geometry objects.
+        new("css/geometry/DOMMatrix-001.html", "new DOMMatrix(\"scale(2) translateX(calc(2 \\* 2.5px)) translateY(5px)\")", WptDivergence.NeedsTriage),
+        new("css/geometry/DOMMatrix-001.html", "new DOMMatrixReadOnly(\"scale(2) translateX(calc(2 \\* 2.5px)) translateY(5px)\")", WptDivergence.NeedsTriage),
+        new("css/geometry/DOMRectList.html", "DOMRectList is exposed", WptDivergence.NeedsTriage),
+        new("css/geometry/DOMRectList.html", "DOMRectList is not [LegacyArrayClass]", WptDivergence.NeedsTriage),
+        new("css/geometry/DOMRectList.html", "DOMRectList item()", WptDivergence.NeedsTriage),
+        new("css/geometry/structured-serialization.html", "* clone:*", WptDivergence.NeedsTriage),
+    ];
+
     /// <summary>The causes this corpus found, each one the exclusions that are it.</summary>
     /// <remarks>
     /// A cause was a comment until it became a value a run could count. Its unique name is the hidden key
@@ -1136,6 +1413,13 @@ internal static class WptBrowserExclusions
         new("MutationObserver's records", _mutationObserverSRecords),
         new("one assertion each", _oneAssertionEach),
         new("the pseudo-classes suite: a cloned constraint state", _thePseudoClassesSuiteAClonedConstraintState),
+        new("console: WebDriver BiDi log subscription", _consoleWebDriverBiDiLogSubscription),
+        new("console: the namespace property on the global object", _consoleNamespacePropertyOnTheGlobalObject),
+        new("domxpath: HTML case-folding, id() and namespace resolution", _domXPathHtmlCaseFoldingIdAndNamespaceResolution),
+        new("domparsing: a frame's global has no DOMParser", _domParsingAFrameGlobalHasNoDomParser),
+        new("domparsing: parsererror is not the document element", _domParsingParserErrorIsNotTheDocumentElement),
+        new("domparsing: DOMParser, XMLSerializer and fragment parsing", _domParsingDomParserXmlSerializerAndFragmentParsing),
+        new("css/geometry: calc() transforms, DOMRectList and structured clone", _cssGeometryCalcTransformsDomRectListAndStructuredClone),
     ];
 
     /// <summary>

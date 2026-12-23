@@ -1,7 +1,6 @@
 #if PUBLIC_API_BASELINES
 
 using PublicApiGenerator;
-using VerifyNUnit;
 
 namespace Jint.Tests.Browser.Mcp;
 
@@ -19,7 +18,7 @@ namespace Jint.Tests.Browser.Mcp;
 public class McpPublicApiTest
 {
     [Test]
-    public async Task PublicApiHasNotChangedUnintentionally()
+    public void PublicApiHasNotChangedUnintentionally()
     {
         var options = new ApiGeneratorOptions
         {
@@ -39,10 +38,7 @@ public class McpPublicApiTest
 
         var publicApi = typeof(global::Jint.Browser.Mcp.BrowserAgent).Assembly.GeneratePublicApi(options);
 
-        await Verifier.Verify(publicApi, extension: "txt")
-            .UseDirectory("../Verify")
-            .UseFileName("McpPublicApiTest")
-            .DisableRequireUniquePrefix();
+        Snapshot.Verify("Verify/McpPublicApiTest.txt", publicApi);
     }
 }
 

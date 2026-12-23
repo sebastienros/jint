@@ -11,6 +11,12 @@ internal static partial class SelectorMatcher
         PredicateKind.Open => element is { NamespaceUri: Namespaces.Html, LocalName: "details" or "dialog" }
             && StateAttribute(element, "open", null, ref work) is not null,
         PredicateKind.Closed => MatchesLegacyClosed(element, ref work),
+        // https://html.spec.whatwg.org/multipage/semantics-other.html#selector-popover-open: an HTML element whose
+        // popover attribute is not in the No Popover state and whose popover visibility state is showing. The
+        // state is one field read; the attribute is read only for a showing element, which the host hides when
+        // the attribute goes away.
+        PredicateKind.PopoverOpen => HtmlPopoverState.IsShowing(element)
+            && StateAttribute(element, "popover", null, ref work) is not null,
         PredicateKind.Link or PredicateKind.AnyLink => MatchesHyperlink(element, ref work),
         // Selectors §8.2 permits treating all hyperlinks as unvisited. There is no history model,
         // and selector answers never expose a host's visited history.

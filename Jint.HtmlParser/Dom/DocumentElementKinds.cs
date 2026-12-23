@@ -7,4 +7,5 @@ internal enum DocumentElementKinds : byte
     None = 0,
     SelectedContent = 1,
     Base = 2,
+    Label = 4,
 }

@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using Jint.Native;
 using Jint.Native.Array;
+using Jint.Native.Function;
 using Jint.Native.Object;
 using Jint.Runtime.Descriptors;
 using Jint.Runtime.Environments;
@@ -49,6 +50,22 @@ internal sealed class JintMemberExpression : JintExpression
     // hits across *all* objects of the same layout, not just the previously-seen instance.
     private Shape? _cachedShape;
     private int _cachedShapeSlot;
+
+    // Shape-add transition inline cache for constructor-style property initialization (`this.x = v` on
+    // a ShapeBuilding JsObject where `x` is not yet an own property). Lazily allocated only on sites
+    // that actually add properties to ShapeBuilding objects so read-only member nodes stay compact.
+    private ShapeAddCache? _shapeAddCache;
+
+    private sealed class ShapeAddCache
+    {
+        public Shape FromShape = null!;
+        public Shape ToShape = null!;
+        public int Slot;
+        public ObjectInstance? Proto0;
+        public uint Proto0Version;
+        public ObjectInstance? Proto1;
+        public uint Proto1Version;
+    }
 
     // Prototype-member inline cache: resolves `obj.member` where `member` lives anywhere on obj's prototype
     // chain (arr.push, date.getTime, and — since the chain form below — a getter or method a
@@ -167,7 +184,7 @@ internal sealed class JintMemberExpression : JintExpression
                             && _determinedProperty is JsString
                             && !_memberExpression.Optional
                             && !_objectExpressionCanShortCircuit
-                            && _objectExpression is JintIdentifierExpression or JintThisExpression;
+                            && _objectExpression is not JintSuperExpression;
 
         _stringReceiverCallEligible = _fastCallEligible && !CanBeOwnStringInstanceProperty((JsString) _determinedProperty!);
 
@@ -642,57 +659,26 @@ internal sealed class JintMemberExpression : JintExpression
         {
             var baseValue = _objectExpression.GetValue(context);
 
-            // Unboxed index lane for `arr[i]` where `i` is a slot-stored number: avoids
-            // materializing an unboxed loop counter into a heap JsNumber only to unbox it back
-            // to uint. TryReadNumber is pure, so a miss falls through without double evaluation.
-            if (_computedIndexIdentifier is { } idxId && idxId.TryReadNumber(context, out var rawIdx))
+            if (_determinedProperty is null && baseValue is JsArray unboxedFastArray && unboxedFastArray.CanUseFastAccess)
             {
+                var propVal = _propertyExpression!.EvaluateNumberOrValue(context, out var propNum);
                 context.LastSyntaxElement = _expression;
-
-                if (ArrayInstance.TryGetArrayIndex(rawIdx, out var fastIndex))
+                if (propVal is null)
                 {
-                    if (baseValue is JsArray fastArray
-                        && fastArray.CanUseFastAccess
-                        && fastArray.TryGetValueFast(fastIndex, out var fastValue))
+                    if (propNum >= 0 && propNum < uint.MaxValue)
                     {
-                        return fastValue;
+                        var fastIdx = (uint) propNum;
+                        if (fastIdx == propNum && unboxedFastArray.TryGetValueFast(fastIdx, out var fastVal))
+                        {
+                            return fastVal;
+                        }
                     }
 
-                    if (baseValue is ArrayLikeObject fastArrayLike
-                        && fastArrayLike.ReadIndex(fastIndex, out var arrayLikeValue))
-                    {
-                        return arrayLikeValue;
-                    }
-
-                    if (baseValue is JsString fastStr && fastIndex < (uint) fastStr.Length)
-                    {
-                        return JsString.Create(fastStr[(int) fastIndex]);
-                    }
+                    propVal = JsNumber.Create(propNum);
                 }
 
-                var unboxedRef = engine._referencePool.Rent(baseValue, JsNumber.Create(rawIdx), engine.ExecutionContext.Strict, thisValue: null);
-                return CompleteReadFromReference(context, engine, unboxedRef);
-            }
-
-            if (_hasDeterminedArrayIndex)
-            {
-                context.LastSyntaxElement = _expression;
-
-                if (baseValue is JsArray fastArray
-                    && fastArray.CanUseFastAccess
-                    && fastArray.TryGetValueFast(_determinedArrayIndex, out var fastValue))
-                {
-                    return fastValue;
-                }
-
-                if (baseValue is ArrayLikeObject fastArrayLike
-                    && fastArrayLike.ReadIndex(_determinedArrayIndex, out var arrayLikeValue))
-                {
-                    return arrayLikeValue;
-                }
-
-                var constRef = engine._referencePool.Rent(baseValue, _determinedProperty!, engine.ExecutionContext.Strict, thisValue: null);
-                return CompleteReadFromReference(context, engine, constRef);
+                var unboxedRentedRef = engine._referencePool.Rent(baseValue, propVal, engine.ExecutionContext.Strict, thisValue: null);
+                return CompleteReadFromReference(context, engine, unboxedRentedRef);
             }
 
             var property = _determinedProperty ?? _propertyExpression!.GetValue(context);
@@ -828,24 +814,24 @@ internal sealed class JintMemberExpression : JintExpression
     /// <summary>
     /// Whether this member expression can serve as a call's callee via <see cref="GetCalleeForCall"/>
     /// without renting a <see cref="Reference"/>: a non-computed, non-optional literal-name property
-    /// access on a side-effect-free, never-suspending base (a plain identifier or <c>this</c>). The
-    /// identifier/<c>this</c> restriction guarantees the base evaluates once with no observable side
-    /// effect, so the call's slow-path fallback (taken when the resolved value is not callable) never
-    /// double-evaluates anything observable.
+    /// access on a non-short-circuiting, non-<c>super</c> base. The base is evaluated once; non-object
+    /// misses return <see langword="null"/> so the caller completes via a rented <see cref="Reference"/>
+    /// built from the already-evaluated base without double-evaluating anything.
     /// </summary>
     internal bool IsFastCallEligible => _fastCallEligible;
 
+    /// <summary>The statically known string property name; valid whenever <see cref="IsFastCallEligible"/> is true.</summary>
+    internal JsString DeterminedPropertyString => (JsString) _determinedProperty!;
+
     /// <summary>
-    /// member call when the receiver is an object, reusing the same version-gated own-property inline
-    /// cache as <see cref="GetValue"/> and avoiding a <see cref="Reference"/> rent. <paramref name="thisObject"/>
-    /// is the receiver value, matching the property-reference this-binding the slow path produces
-    /// (<see cref="Reference.ThisValue"/> is the base). A primitive string receiver resolves the method
-    /// prototype-only via the string-method cache when the name was proven at build time to never be an
-    /// own property of a boxed string; other primitive receivers (and denied/missed string lookups)
-    /// return <see cref="JsValue.Undefined"/> so the caller falls through to the Reference path (which
-    /// never forces lazy-string materialization).
+    /// Resolves a member call's callee and receiver (<paramref name="thisObject"/>) without renting a
+    /// <see cref="Reference"/> on the hot object / primitive-string paths. Returns the resolved callee
+    /// (which may be non-callable; the caller rents a <see cref="Reference"/> for error reporting without
+    /// re-evaluating the base), or <see langword="null"/> when the base was a non-object that missed the
+    /// string-method cache (with <paramref name="thisObject"/> holding the already-evaluated base so the
+    /// caller completes via <see cref="Engine.GetValue(Reference, bool)"/> with no double evaluation).
     /// </summary>
-    internal JsValue GetCalleeForCall(EvaluationContext context, out JsValue thisObject)
+    internal JsValue? GetCalleeForCall(EvaluationContext context, out JsValue thisObject)
     {
         var determinedProperty = (JsString) _determinedProperty!;
 
@@ -859,10 +845,11 @@ internal sealed class JintMemberExpression : JintExpression
         context.LastSyntaxElement = _expression;
 
         // Object receivers take the own-property/prototype cache path below; primitive string receivers
-        // take the prototype-only string-method cache further down. Other primitive receivers
-        // (number/boolean/...) return undefined here so the caller falls through to the Reference path.
-        // The identifier/`this` receiver is side-effect-free, so re-evaluating it on that path is
-        // unobservable.
+        // take the prototype-only string-method cache further down. Every other base (undefined, null,
+        // number, boolean, ...) and a string whose method misses that cache falls out of the bottom with
+        // a null callee and the already-evaluated base in thisObject: the caller completes the call through
+        // a Reference it builds from that value, so the base — which may be any expression, a getter
+        // included — is evaluated exactly once and never again on the fallback.
         if (baseValue.IsObject())
         {
             var baseObject = baseValue.AsObjectNoTypeCheck();
@@ -975,8 +962,8 @@ internal sealed class JintMemberExpression : JintExpression
             }
         }
 
-        thisObject = JsValue.Undefined;
-        return JsValue.Undefined;
+        thisObject = baseValue;
+        return null;
     }
 
     /// <summary>
@@ -1493,27 +1480,37 @@ internal sealed class JintMemberExpression : JintExpression
             {
                 // Shape-keyed write: shape-mode properties are always writable data, so a slot match is
                 // an in-place store with no descriptor, no hash, no version bump. An absent own property
-                // falls through to PutValue (add / inherited-setter / CreateDataProperty semantics).
+                // on a ShapeBuilding object uses the cached shape-add transition when the prototype chain
+                // is proved free of setters/non-writable properties, otherwise falls through to PutValue.
                 var shapeObj = Unsafe.As<JsObject>(baseObject);
                 var shape = shapeObj.ShapeOf;
-                int slot;
                 if (ReferenceEquals(shape, _cachedShape))
                 {
-                    slot = _cachedShapeSlot;
+                    shapeObj.SetSlot(_cachedShapeSlot, rval);
+                    result = rval;
+                    return true;
                 }
-                else if (shape.TryGetSlot(determinedProperty.ToString(), out slot))
+
+                var addCache = _shapeAddCache;
+                if (addCache is not null
+                    && ReferenceEquals(shape, addCache.FromShape)
+                    && TryApplyCachedShapeAdd(addCache, shapeObj, rval))
+                {
+                    result = rval;
+                    return true;
+                }
+
+                if (shape.TryGetSlot(determinedProperty.ToString(), out var slot))
                 {
                     _cachedShape = shape;
                     _cachedShapeSlot = slot;
-                }
-                else
-                {
-                    slot = -1;
+                    shapeObj.SetSlot(slot, rval);
+                    result = rval;
+                    return true;
                 }
 
-                if (slot >= 0)
+                if (TryPopulateAndApplyShapeAdd(shapeObj, shape, determinedProperty, rval))
                 {
-                    shapeObj.SetSlot(slot, rval);
                     result = rval;
                     return true;
                 }
@@ -1703,5 +1700,307 @@ internal sealed class JintMemberExpression : JintExpression
         engine._referencePool.Return(reference);
         result = rvalGeneric;
         return true;
+    }
+
+    /// <summary>
+    /// Compound-assignment fast lane for member targets (<c>obj.prop op= rhs</c> and <c>arr[idx] op= rhs</c>)
+    /// in non-suspendable frames without operator overloading: reuses this node's shape/descriptor/dense-array
+    /// caches to read, compute, and store without renting a <see cref="Reference"/> or entering
+    /// <see cref="Engine.GetValue(Reference, bool)"/> / <see cref="Engine.PutValue(Reference, JsValue)"/>.
+    /// Returns <c>false</c> only before evaluating anything; once base/key have been evaluated it always
+    /// completes (falling back to a rented Reference on miss or if the RHS mutated the receiver's shape/array).
+    /// </summary>
+    internal bool TryCompoundAssignFast(
+        EvaluationContext context,
+        JintAssignmentExpression assignment,
+        out JsValue result)
+    {
+        var engine = context.Engine;
+
+        if (_computedReadEligible)
+        {
+            if (!_objectReadKeepsRawEnvironmentWalk && !engine._resolverWatchesValueBase)
+            {
+                return TryCompoundAssignComputedFast(context, engine, assignment, out result);
+            }
+
+            result = JsValue.Undefined;
+            return false;
+        }
+
+        if (_propertyExpression is not null
+            || _determinedProperty is not JsString determinedProperty
+            || _memberExpression.Optional
+            || _objectExpressionCanShortCircuit
+            || _objectExpression is JintSuperExpression
+            || _objectReadKeepsRawEnvironmentWalk
+            || engine._resolverWatchesValueBase)
+        {
+            result = JsValue.Undefined;
+            return false;
+        }
+
+        var baseValue = _objectExpression.GetValue(context);
+        context.LastSyntaxElement = _expression;
+
+        if (baseValue.IsObject())
+        {
+            var baseObject = baseValue.AsObjectNoTypeCheck();
+            if ((baseObject._type & (InternalTypes.ShapeMode | InternalTypes.HasLazySlots)) == InternalTypes.ShapeMode)
+            {
+                var shapeObj = Unsafe.As<JsObject>(baseObject);
+                var shape = shapeObj.ShapeOf;
+                int slot;
+                if (ReferenceEquals(shape, _cachedShape))
+                {
+                    slot = _cachedShapeSlot;
+                }
+                else if (shape.TryGetSlot(determinedProperty.ToString(), out slot))
+                {
+                    _cachedShape = shape;
+                    _cachedShapeSlot = slot;
+                }
+                else
+                {
+                    slot = -1;
+                }
+
+                if (slot >= 0)
+                {
+                    var oldVal = shapeObj.GetSlot(slot);
+                    var rval = assignment.RightExpression.GetValue(context);
+                    var newVal = assignment.ComputeCompoundValue(context, oldVal, rval);
+
+                    if ((shapeObj._type & InternalTypes.ShapeMode) != InternalTypes.Empty
+                        && ReferenceEquals(shapeObj.ShapeOf, shape))
+                    {
+                        shapeObj.SetSlot(slot, newVal);
+                        result = newVal;
+                        return true;
+                    }
+
+                    var mutatedRef = engine._referencePool.Rent(baseValue, determinedProperty, engine.ExecutionContext.Strict, thisValue: null);
+                    engine.PutValue(mutatedRef, newVal);
+                    engine._referencePool.Return(mutatedRef);
+                    result = newVal;
+                    return true;
+                }
+            }
+            else if ((baseObject._type & (InternalTypes.PlainObject | InternalTypes.BuiltinShapeMode)) != InternalTypes.Empty)
+            {
+                PropertyDescriptor? descriptor;
+                if (ReferenceEquals(baseObject, _cachedReadObject)
+                    && baseObject._propertiesVersion == _cachedReadVersion
+                    && _cachedReadDescriptor is not null)
+                {
+                    descriptor = _cachedReadDescriptor;
+                }
+                else
+                {
+                    var ownDescriptor = baseObject.GetOwnProperty(determinedProperty);
+                    if (ReferenceEquals(ownDescriptor, PropertyDescriptor.Undefined))
+                    {
+                        _cachedReadObject = null;
+                        _cachedReadDescriptor = null;
+                        descriptor = null;
+                    }
+                    else
+                    {
+                        _cachedReadObject = baseObject;
+                        _cachedReadVersion = baseObject._propertiesVersion;
+                        _cachedReadDescriptor = ownDescriptor;
+                        descriptor = ownDescriptor;
+                    }
+                }
+
+                const PropertyFlag WritablePlainDataMask =
+                    PropertyFlag.NonData | PropertyFlag.CustomJsValue | PropertyFlag.Writable | PropertyDescriptor.WritesThroughDefineOwnProperty;
+
+                if (descriptor is not null && (descriptor._flags & WritablePlainDataMask) == PropertyFlag.Writable)
+                {
+                    // A host-constructed data descriptor may hold null, which every read turns into undefined.
+                    var oldVal = descriptor._value ?? JsValue.Undefined;
+                    var versionBefore = baseObject._propertiesVersion;
+                    var rval = assignment.RightExpression.GetValue(context);
+                    var newVal = assignment.ComputeCompoundValue(context, oldVal, rval);
+
+                    if (baseObject._propertiesVersion == versionBefore
+                        && (descriptor._flags & WritablePlainDataMask) == PropertyFlag.Writable)
+                    {
+                        descriptor._value = newVal;
+                        result = newVal;
+                        return true;
+                    }
+
+                    var mutatedRef = engine._referencePool.Rent(baseValue, determinedProperty, engine.ExecutionContext.Strict, thisValue: null);
+                    engine.PutValue(mutatedRef, newVal);
+                    engine._referencePool.Return(mutatedRef);
+                    result = newVal;
+                    return true;
+                }
+            }
+        }
+
+        // Fallback: complete via the normal Reference pipeline without re-evaluating base.
+        var reference = engine._referencePool.Rent(baseValue, determinedProperty, engine.ExecutionContext.Strict, thisValue: null);
+        var fallbackOld = engine.GetValue(reference, returnReferenceToPool: false);
+        var fallbackRval = assignment.RightExpression.GetValue(context);
+        var fallbackNew = assignment.ComputeCompoundValue(context, fallbackOld, fallbackRval);
+        engine.PutValue(reference, fallbackNew);
+        engine._referencePool.Return(reference);
+        result = fallbackNew;
+        return true;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryApplyCachedShapeAdd(ShapeAddCache cache, JsObject shapeObj, JsValue value)
+    {
+        if ((shapeObj._type & InternalTypes.ShapeBuilding) == InternalTypes.Empty
+            || !shapeObj.IsOrdinaryExtensible)
+        {
+            return false;
+        }
+
+        var proto0 = cache.Proto0;
+        if (!ReferenceEquals(shapeObj._prototype, proto0))
+        {
+            return false;
+        }
+
+        if (proto0 is not null)
+        {
+            if (proto0._propertiesVersion != cache.Proto0Version)
+            {
+                return false;
+            }
+
+            var proto1 = cache.Proto1;
+            if (!ReferenceEquals(proto0._prototype, proto1))
+            {
+                return false;
+            }
+
+            if (proto1 is not null && (proto1._propertiesVersion != cache.Proto1Version || proto1._prototype is not null))
+            {
+                return false;
+            }
+        }
+
+        shapeObj.ApplyCachedShapeAdd(cache.ToShape, cache.Slot, value);
+        return true;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool TryCompoundAssignComputedFast(
+        EvaluationContext context,
+        Engine engine,
+        JintAssignmentExpression assignment,
+        out JsValue result)
+    {
+        var baseValue = _objectExpression.GetValue(context);
+        var property = _determinedProperty ?? _propertyExpression!.GetValue(context);
+        context.LastSyntaxElement = _expression;
+
+        if (baseValue is JsArray fastArray
+            && fastArray.CanUseFastAccess
+            && property is JsNumber indexNumber
+            && ArrayInstance.IsArrayIndex(indexNumber, out var fastIndex)
+            && fastArray.TryGetValueFast(fastIndex, out var oldVal))
+        {
+            var rval = assignment.RightExpression.GetValue(context);
+            var newVal = assignment.ComputeCompoundValue(context, oldVal, rval);
+
+            if (fastArray.CanUseFastAccess && fastArray.TryWriteExistingDense(fastIndex, newVal))
+            {
+                result = newVal;
+                return true;
+            }
+
+            var mutatedRef = engine._referencePool.Rent(baseValue, property, engine.ExecutionContext.Strict, thisValue: null);
+            engine.PutValue(mutatedRef, newVal);
+            engine._referencePool.Return(mutatedRef);
+            result = newVal;
+            return true;
+        }
+
+        var reference = engine._referencePool.Rent(baseValue, property, engine.ExecutionContext.Strict, thisValue: null);
+        var fallbackOld = engine.GetValue(reference, returnReferenceToPool: false);
+        var fallbackRval = assignment.RightExpression.GetValue(context);
+        var fallbackNew = assignment.ComputeCompoundValue(context, fallbackOld, fallbackRval);
+        engine.PutValue(reference, fallbackNew);
+        engine._referencePool.Return(reference);
+        result = fallbackNew;
+        return true;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool TryPopulateAndApplyShapeAdd(JsObject shapeObj, Shape fromShape, JsString determinedProperty, JsValue value)
+    {
+        if ((shapeObj._type & InternalTypes.ShapeBuilding) == InternalTypes.Empty
+            || !shapeObj.IsOrdinaryExtensible)
+        {
+            return false;
+        }
+
+        var keyName = determinedProperty.ToString();
+        if (Shape.IsIntegerIndexLikeKey(keyName))
+        {
+            return false;
+        }
+
+        var proto0 = shapeObj._prototype;
+        if (proto0?._prototype?._prototype is not null)
+        {
+            return false; // chain too long to cache; don't probe
+        }
+
+        ObjectInstance? proto1 = null;
+        uint proto0Version = 0;
+        uint proto1Version = 0;
+
+        if (proto0 is not null)
+        {
+            if (!CanCacheShapeAddPrototypeLink(proto0, determinedProperty))
+            {
+                return false;
+            }
+
+            proto0Version = proto0._propertiesVersion;
+            proto1 = proto0._prototype;
+            if (proto1 is not null)
+            {
+                if (!CanCacheShapeAddPrototypeLink(proto1, determinedProperty)
+                    || proto1._prototype is not null)
+                {
+                    return false;
+                }
+
+                proto1Version = proto1._propertiesVersion;
+            }
+        }
+
+        Key key = keyName;
+        if (!shapeObj.TryShapeAdd(in key, value))
+        {
+            return false;
+        }
+
+        var cache = _shapeAddCache ??= new ShapeAddCache();
+        cache.FromShape = fromShape;
+        cache.ToShape = shapeObj.ShapeOf;
+        cache.Slot = fromShape.SlotCount;
+        cache.Proto0 = proto0;
+        cache.Proto0Version = proto0Version;
+        cache.Proto1 = proto1;
+        cache.Proto1Version = proto1Version;
+        return true;
+    }
+
+    private static bool CanCacheShapeAddPrototypeLink(ObjectInstance link, JsString property)
+    {
+        return (link is JsObject or Prototype || Function.IsDefaultPrototypeObject(link))
+               && (link._type & (InternalTypes.ExoticGet | InternalTypes.OwnValueHook)) == InternalTypes.Empty
+               && ObjectInstance.VersionWitnessesOwnProperty(link, property)
+               && ReferenceEquals(link.GetOwnProperty(property), PropertyDescriptor.Undefined);
     }
 }

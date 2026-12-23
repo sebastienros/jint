@@ -7,18 +7,21 @@ internal sealed partial class NativeCssQuery
 {
     private void WarmParents(Element element, ref SelectorMatchWork matching)
     {
-        var pending = new Stack<Element>();
+        Stack<Element>? pending = null;
         var parent = InheritanceParent(element);
-        while (parent is not null && !StateFor(parent, "display", ref matching).Computed.ContainsKey("display"))
+        while (parent is not null && StateFor(parent, "display", ref matching, verifyEntry: false).Computed?.ContainsKey("display") != true)
         {
             _work.Charge(1);
-            pending.Push(parent);
+            (pending ??= new Stack<Element>()).Push(parent);
             parent = InheritanceParent(parent);
         }
-        while (pending.TryPop(out parent))
+        if (pending is not null)
         {
-            _work.Charge(1);
-            GetProperty(parent, "display", ref matching);
+            while (pending.TryPop(out parent))
+            {
+                _work.Charge(1);
+                GetProperty(parent, "display", ref matching);
+            }
         }
     }
 

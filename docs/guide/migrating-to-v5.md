@@ -85,6 +85,9 @@ This table is filled by the pull request that removes the member. A member that 
 | `JsonSerializer.Serialize(JsValue, JsValue, JsValue, IBufferWriter<byte>, ResultLimits)` | `new JsonSerializer(engine, limits).Serialize(value, replacer, space, writer)` — see [2.6](#2-6-a-json-serializer-s-limits-are-its-own-not-an-argument-to-every-call) | [#3459](https://github.com/sebastienros/jint/pull/3459) |
 | `ObjectInstance.GetOwnProperties()` → **no longer `virtual`** | nothing to call instead — the method is still there, and still public. What is gone is the ability to *override* it: it is derived from `GetOwnPropertyKeys` + `GetOwnProperty` now. A host that overrode it declares the same properties by overriding `GetOwnPropertyKeys` (and `ProbeOwnProperty` beside it), which is what every script-visible enumeration already read — see [2.6](#2-7-getownproperties-is-derived-not-overridden-3461) | [#3461](https://github.com/sebastienros/jint/pull/3461) |
 | `ICldrProvider.GetSupportedCalendars` (and `DefaultCldrProvider`'s override) | `ICalendarProvider.GetSupportedCalendars`. ECMA-402 has one list of calendars, not two, and defines it as the calendars the implementation can format — which in Jint means the ones it can *convert*, because that is what formatting a non-ISO calendar goes through. A calendar with conversions and no names still formats numerically; one with names and no conversions cannot be formatted at all. Adding a calendar was already three overrides on `ICalendarProvider`, and it now reaches `Intl` as well as `Temporal` | [#3404](https://github.com/sebastienros/jint/issues/3404) |
+| `JsRegExp.Value` (the `System.Text.RegularExpressions.Regex` behind a `RegExp`) | nothing for a pattern written in script: it runs on Jint's own ECMAScript engine, and .NET `Regex` is not one, so there is no equivalent to hand out. A `Regex` the host supplied still round-trips — `ToObject()` on it returns that `Regex` — and a script `RegExp` now converts to the `JsRegExp` itself. See [4.161](#4-161-every-regular-expression-runs-on-one-ecmascript-engine) | [#4300](https://github.com/sebastienros/jint/pull/4300) |
+| `JsRegExp.ParseResult` (Acornima's `RegExpParseResult`) | `JsRegExp.Source` and `JsRegExp.Flags`. The parse result was where the .NET adaptation lived; with the adaptation gone it carried nothing a host could use | [#4300](https://github.com/sebastienros/jint/pull/4300) |
+| `IParsingOptions.CompileRegex`, `ScriptParsingOptions.CompileRegex`, `ModuleParsingOptions.CompileRegex` | nothing. They chose between interpreted and `RegexOptions.Compiled` .NET regexes, and no pattern written in script is a .NET regex any more; compiled patterns are cached process-wide whatever the options say | [#4300](https://github.com/sebastienros/jint/pull/4300) |
 
 ### 2.1 Sealed types
 
@@ -341,6 +344,8 @@ the protocol for a page it is already running, and Playwright attaches to it the
 Chrome you did not launch:
 
 ```csharp
+using Microsoft.Playwright;
+
 // The endpoint: the jint-browser tool, or a DevToolsServer your own process starts.
 //   jint-browser serve --host 127.0.0.1 --port 9222
 using var playwright = await Playwright.CreateAsync();
@@ -348,10 +353,22 @@ await using var browser = await playwright.Chromium.ConnectOverCDPAsync("http://
 
 // connectOverCDP adopts the browser's existing contexts rather than making one.
 var page = await browser.Contexts[0].NewPageAsync();
-
-await page.GotoAsync("https://example.org/");
-await page.Locator("#save").ClickAsync();
-await Assertions.Expect(page.Locator("#saved")).ToBeVisibleAsync();
+try
+{
+    await page.SetContentAsync("""
+        <button id="save" onclick="document.querySelector('#saved').hidden = false">
+          Save
+        </button>
+        <p id="saved" hidden>Saved</p>
+        """);
+    await Assertions.Expect(page.Locator("#saved")).ToBeHiddenAsync();
+    await page.Locator("#save").ClickAsync();
+    await Assertions.Expect(page.Locator("#saved")).ToBeVisibleAsync();
+}
+finally
+{
+    await page.CloseAsync();
+}
 ```
 
 That path is real Playwright throughout — its locators, its waiting, its assertions — and it is the one the
@@ -6438,6 +6455,75 @@ Three changes, each what the [XMLHttpRequest Standard](https://xhr.spec.whatwg.o
   `null` where it used to be whatever the delegate built, and any other media type answers `null` without a
   call. A host that read HTML through `responseXML` sets `responseType = "document"` first.
 
+### 4.161 Every regular expression runs on one ECMAScript engine
+
+Jint used to run a regular expression on one of two engines. Most patterns were translated to a .NET `Regex` by
+Acornima and matched by .NET. Patterns .NET could not match faithfully (`u`/`v`, forward references, some
+case-insensitive and quantified-group shapes) went to a port of QuickJS's libregexp. Both are gone. Every pattern
+written in script now runs on Jint's copy of the [GregsEx](https://github.com/sebastienros/gregsex) ECMAScript
+engine, and the same pattern answers the same way whatever its shape. test262 is unchanged at 0 failures; the
+record of the migration, including what it found in both engines, is
+[`docs/design/regexp-gregsex-migration.md`](../design/regexp-gregsex-migration.md).
+
+**What could break:**
+
+- **A `RegExp` written in script reaches the host as the `JsRegExp`, not as a `Regex`.** `ToObject()` (and every
+  conversion built on it) used to hand back the adapted .NET `Regex`, which for a `u`/`v` pattern was a placeholder
+  matching nothing. Read `JsRegExp.Source` and `JsRegExp.Flags` instead. A `Regex` the host supplied still
+  round-trips as itself. Three consequences follow:
+  - **A script `RegExp` no longer binds to a `Regex`-typed parameter, property or delegate.** `host.Use(/a/)` against
+    `string Use(Regex r)` stops resolving. Take a `JsRegExp` (or the pattern as a `string`) instead.
+  - **`ToObject()` of a graph puts the `JsRegExp` itself where a `Regex` used to be**, so `{ re: /x/ }` becomes an
+    `ExpandoObject` or dictionary holding an object bound to the engine that created it. Do not hand it to another
+    engine, and note that a serializer walking public properties reaches its `Engine`. Convert the pattern to its
+    `Source` and `Flags` before the value leaves the engine.
+  - **To match from C#, call the script method**, which keeps ECMAScript semantics:
+    `regExp.Get("exec").Call(regExp, new JsValue[] { "input" })`. `new Regex(regExp.Source)` also works for many
+    patterns, but .NET reads `\d`, `\w`, `\b`, `$` and `.` differently and has no `u`/`v` modes. `new JsRegExp(engine)`
+    is the empty pattern `/(?:)/`; build any other with `engine.Intrinsics.RegExp.Construct(new JsValue[] { pattern,
+    flags })`.
+- **The legacy statics follow the RegExp Legacy Features proposal.** `RegExp.$1`…`$9`, `lastMatch`, `lastParen`,
+  `leftContext` and `rightContext` now describe the last successful match of every call that matches - `test`, a
+  global `match`, `replace` and `split` as well as `exec` - and `lastParen` is the last capture whether or not it
+  took part (the empty string if not). Whose statics move is decided by the realm of the `exec` function that runs
+  the match (the one `RegExp.prototype.test` and the others call on the regexp): when it is the realm that allocated
+  the regexp they are set, when a subclass of `RegExp` allocated it they are **invalidated** (reading one throws a
+  `TypeError` until the next successful match of a plain `RegExp` sets them again; `RegExp.input` can still be
+  assigned and read), and when another realm allocated it they are left alone. `RegExp.prototype.compile` reads the
+  same two facts instead of looking at the regexp's prototype. V8 applies neither restriction (Node 26 updates the
+  statics after a subclass instance matches), so a script that read `RegExp.$1` after matching with a subclass
+  instance gets a `TypeError` here.
+- **A host `Regex` still matches with .NET semantics by default**, exactly as before. To have it read as an
+  ECMAScript pattern instead, set `options.Interop.RegexConversion = RegexConversionMode.EcmaScript`
+  ([5.42](#5-42-a-host-regex-can-be-read-as-ecmascript)).
+- **A pattern that backtracked catastrophically on .NET may not on this engine**, and the reverse. A test that
+  relied on `^(a+)+$` to provoke a `RegexMatchTimeoutException` now finishes at once. `^(?:a|a)*b` against a long run
+  of `a` followed by `!b` is exponential for any backtracking matcher. The timeout still applies to every match,
+  through the same `Constraints.RegexTimeout` and parsing-options `RegexTimeout`; a `split` on a pattern without
+  groups, a global `match` and a global `replace` with a plain replacement string take their matches 32 at a time,
+  and each batch shares one deadline. Compiling a pattern runs under the same
+  budget (converted to compile work) and throws `RegexMatchTimeoutException` when it runs out.
+- **Exhausting the backtracking storage throws a `RangeError`, as V8 does.** A match whose backtracking needs more
+  than 64 MiB of storage stops with `RangeError: Maximum regular expression backtracking depth exceeded`, a
+  `JavaScriptException` for the host. The QuickJS port threw `RegexMatchTimeoutException` ("backtracking stack
+  overflow") at its own 64 MB stack. Most patterns never reach it: a repeat of a single character or class (`[ab]*`,
+  `.*`, `[^"]*`) is one counted choice, and a small pattern built from literals, classes, groups, alternations,
+  repeats, `^`, `$` and `\b` without the `u` or `v` flag — `/"(?:[^"\\]|\\.)*"/`, `/(a|b)*c/` — runs on a
+  position matcher that saves no choice where the next character decides, so a run of millions of characters
+  matches. Any other alternation inside a repeat — with a lookaround, a backreference or either flag — still
+  saves one or two frames per character: `/"(?:[^"\\]|\\.)*(?=")"/` throws on a string literal of 2,000,000
+  characters, where 4.16.x and V8 match it.
+- **A replacer function sees `undefined` for a group that did not participate**, where the generic path used to
+  pass `""` (`'x'.replace(/x(.)?/g, (m, g) => g)`); the specification requires `undefined`.
+
+```csharp
+var engine = new Engine();
+
+// 4.16.x: System.Text.RegularExpressions.Regex; 5.x: Jint.Native.JsRegExp
+var value = engine.Evaluate("/a(?<x>b)/gi").ToObject();
+var regExp = (JsRegExp) value;   // regExp.Source == "a(?<x>b)", regExp.Flags == "gi"
+```
+
 ### 4.162 `EventSource` answers a `blob:` URL ([#4299](https://github.com/sebastienros/jint/issues/4299))
 
 Earlier previews failed `new EventSource(URL.createObjectURL(blob))` with an `error` event and `CLOSED`, unless
@@ -9647,6 +9733,499 @@ pattern made before asking for the iterator. Arrays, arguments objects, typed ar
 collections never made that read, and spread, `for`-`of`, `Array.from` and parameter patterns never did either. There
 is nothing to switch back.
 
+### 4.271 `Temporal.Now` answers in the zone the engine was given, not the machine's ([#4857](https://github.com/sebastienros/jint/issues/4857))
+
+[SystemTimeZoneIdentifier](https://tc39.es/ecma262/#sec-systemtimezoneidentifier) is the host's zone, and `Date` has
+always read it from `Options.TimeZone` (or `Options.TimeSystem.DefaultTimeZone`). `Temporal.Now` asked the time zone
+provider instead, and `DefaultTimeZoneProvider.GetDefaultTimeZone` answers from `TimeZoneInfo.Local`, so the two
+disagreed whenever a host set a zone:
+
+```c#
+var engine = new Engine(options => options.TimeZone = TimeZoneInfo.Utc);   // on a machine in Helsinki
+engine.Evaluate("new Date().toString()");                     // ... GMT+0000 (Coordinated Universal Time)
+engine.Evaluate("Temporal.Now.zonedDateTimeISO().toString()");
+// 4.x / earlier 5.0: 2026-12-10T08:55:54.726+02:00[EET]
+// 5.x:               2026-12-10T06:55:54.726+00:00[UTC]
+```
+
+`timeZoneId()` and every `*ISO()` form called without a zone now use the engine's zone, named the way the time zone
+provider spells it (`Asia/Tokyo`, `UTC`), as the IANA name of a Windows Id (`Tokyo Standard Time` → `Asia/Tokyo`), or
+by its standard offset when it has neither (a `TimeZoneInfo.CreateCustomTimeZone` zone → `+05:30`). On .NET 8 and later
+on Windows, a machine zone outside `DefaultTimeZoneProvider`'s own table is now named by its IANA name rather than its
+Windows Id, which no `Temporal` constructor accepted.
+
+**What could break:** an engine given a zone no longer answers `Temporal.Now` in the machine's zone, and an
+`ITimeZoneProvider.GetDefaultTimeZone` override is consulted only for an engine left on the default
+`Options.TimeZone`. A script that wants the machine's zone back names it, `Temporal.Now.zonedDateTimeISO("Europe/Helsinki")`;
+a host that wants its provider's default back leaves `Options.TimeZone` alone.
+
+### 4.272 Two time zones are equal when they share a primary identifier, and a Link resolves only within its country
+
+[TimeZoneEquals](https://tc39.es/proposal-temporal/#sec-temporal-timezoneequals) compares primary identifiers, and
+[ECMA-402](https://tc39.es/ecma402/#sec-use-of-iana-time-zone-database) makes every Zone and every `zone.tab` name
+primary, resolves every other Link to a zone of its own country, and every alias of UTC to `"UTC"`.
+`DefaultTimeZoneProvider.GetPrimaryTimeZoneIdentifier` instead asked .NET for the Windows zone of a name and back on
+.NET 8 and later, which answers one city per Windows zone, and resolved nothing on .NET Framework:
+
+```js
+const instant = Temporal.Instant.from("2024-01-15T12:00:00Z");
+instant.toZonedDateTimeISO("Europe/Helsinki").equals(instant.toZonedDateTimeISO("Europe/Kyiv"));
+// 4.x / earlier 5.0 on .NET 8+: true      5.x: false
+instant.toZonedDateTimeISO("Europe/Amsterdam").equals(instant.toZonedDateTimeISO("Europe/Berlin"));
+// 4.x / earlier 5.0 on .NET 8+: true      5.x: false
+instant.toZonedDateTimeISO("Asia/Calcutta").equals(instant.toZonedDateTimeISO("Asia/Kolkata"));
+// 4.x / earlier 5.0 on .NET Framework: false      5.x: true
+```
+
+The answer comes from a table built from CLDR's `timezone.xml` and checked against tzdata, not from the machine, so it
+is the same on every target and operating system. `Temporal.Now.timeZoneId()` for a zone the host gave the engine
+(§4.271) is that primary identifier as well: a host zone named `Asia/Calcutta` reports `Asia/Kolkata`.
+
+**What could break:** code that relied on `ZonedDateTime.prototype.equals` treating two zones of one Windows zone as
+one, or on `GetPrimaryTimeZoneIdentifier` answering the Windows zone's city. A host that wants the old answer derives
+from `DefaultTimeZoneProvider` and overrides `GetPrimaryTimeZoneIdentifier`.
+
+### 4.273 On Windows, a Windows zone is named by its city: `FLE Standard Time` is `Europe/Helsinki`, not `EET`
+
+`DefaultTimeZoneProvider` names a Windows zone through its own table, and took the first name the table listed for it.
+For `FLE Standard Time` - the zone of Finland, the Baltic states and Ukraine - that was `EET`, which tzdata 2024b made a
+Link to `Europe/Athens`; for `W. Europe Standard Time` it was `Antarctica/Troll`, a zone the table maps there only for
+want of a closer one, and whose own rules are UTC+0/+2. It now prefers a city and never names a zone by such an
+approximation, both for the machine's zone (`GetDefaultTimeZone`, so `Temporal.Now.timeZoneId()` on an engine given no
+zone) and for a zone a host gives the engine by its Windows Id:
+
+| Windows zone | Before | After |
+| --- | --- | --- |
+| `FLE Standard Time` | `EET` | `Europe/Helsinki` |
+| `W. Europe Standard Time` | `Antarctica/Troll` | `Europe/Berlin` |
+| `Qyzylorda Standard Time` | `Antarctica/Vostok` | .NET 8 and later: CLDR's name (`Asia/Qyzylorda`); .NET Framework: the Windows Id |
+| `Central Asia Standard Time` | `Asia/Urumqi` | .NET 8 and later: CLDR's name (`Asia/Almaty`); .NET Framework: the Windows Id |
+
+`GetAvailableTimeZones` names the system's zones the same way, so on .NET 8 and later a Windows zone outside the table is
+listed by its CLDR name rather than its Windows Id.
+
+**What could break:** a script or host that compared `Temporal.Now.timeZoneId()` with one of the old names. There is
+nothing to switch back; a host that wants another name for the machine's zone overrides `GetDefaultTimeZone` with a
+primary identifier.
+
+### 4.274 An `Intl.DateTimeFormat` given no `timeZone` formats in, and reports, the engine's zone
+
+[CreateDateTimeFormat](https://tc39.es/ecma402/#sec-createdatetimeformat) gives a formatter without a `timeZone`
+option the host's zone, which for an engine is `Options.TimeZone` (or `Options.TimeSystem.DefaultTimeZone`), the zone
+`Date` and `Temporal.Now` answer in (§4.271). `format`, `formatToParts`, `formatRange` and `formatRangeToParts` turned
+a `Date` or a time value into the machine's local time instead, read the machine's clock for `format()` with no
+argument, and `resolvedOptions().timeZone` reported the machine's zone - on .NET Framework as its Windows Id:
+
+```c#
+var engine = new Engine(options => options.TimeZone = TimeZoneInfo.Utc);   // on a machine in Helsinki
+engine.Evaluate("new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).format(0)");
+// 4.x / earlier 5.0: "02:00"      5.x: "00:00", as new Date(0).toLocaleTimeString() already said
+engine.Evaluate("new Intl.DateTimeFormat().resolvedOptions().timeZone");
+// 4.x / earlier 5.0: "Europe/Kiev" (net472: "FLE Standard Time")      5.x: "UTC"
+```
+
+The zone is reported as `Temporal.Now.timeZoneId()` names it, so the two agree, except when a host overrides
+`ITimeZoneProvider.GetDefaultTimeZone`, which only `Temporal.Now` reads, and on .NET Framework for a machine zone the
+default provider has no IANA name for, which `Temporal.Now` reports by its Windows Id and the formatter by its UTC
+offset. A formatter given a `timeZone` is unchanged.
+
+Both now answer a primary identifier for the machine's zone too, as [SystemTimeZoneIdentifier](https://tc39.es/ecma262/#sec-systemtimezoneidentifier)
+requires: `Temporal.Now.timeZoneId()` on an engine given no zone is `UTC` rather than `Etc/UTC` on a Linux machine set
+to UTC, and a Link name a host's `GetDefaultTimeZone` returns is resolved the way §4.272 resolves any other.
+
+**What could break:** an engine given a zone no longer formats `Intl.DateTimeFormat` output in the machine's zone, and
+code that compared `Temporal.Now.timeZoneId()` with `Etc/UTC` or another Link name sees its primary identifier. A
+script that wants the machine's zone back names it in the `timeZone` option.
+
+### 4.275 `Intl.DateTimeFormat` converts a named `timeZone` through the engine's time zone provider
+
+An `Intl.DateTimeFormat` given a named `timeZone` looked the zone up with `TimeZoneInfo` itself, and a lookup that failed
+- on .NET Framework, which knows no IANA names, nearly every one - left the time unconverted: the formatter showed the
+UTC wall clock under the zone's name. It now takes the zone's offset from `Options.Temporal.TimeZoneProvider`, the
+resolution `Temporal` uses, which maps IANA names to Windows zones on .NET Framework and is the host's own provider
+when one is installed:
+
+```js
+new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Tokyo", hour: "numeric", minute: "numeric", hourCycle: "h23" }).format(0);
+// 4.x / earlier 5.0 on .NET Framework: "00:00"      5.x: "09:00", as on every other target
+```
+
+A zone that provider cannot resolve is refused at construction with a `RangeError`, as `Temporal` refuses it, rather
+than accepted and formatted in UTC.
+
+**What could break:** on .NET Framework, `Intl.DateTimeFormat` (and `Date.prototype.toLocaleString`) with a `timeZone`
+outside `DefaultTimeZoneProvider`'s IANA-to-Windows table - `Europe/Riga`, `Pacific/Apia` - throws a `RangeError`
+instead of formatting the UTC wall clock. A host that needs those zones there installs a provider that knows them
+(`Options.Temporal.TimeZoneProvider`, for example over NodaTime). A host provider's offsets and refusals now apply
+to `Intl.DateTimeFormat` too.
+
+### 4.276 `Intl.supportedValuesOf('timeZone')` lists every available primary identifier
+
+[AvailablePrimaryTimeZoneIdentifiers](https://tc39.es/ecma402/#sec-availableprimarytimezoneidentifiers) is every
+primary identifier the implementation supports, and a `zone.tab` name is primary even where tzdata's default build
+links it to another country's zone (§4.272). `DefaultCldrProvider.GetSupportedTimeZones` answered a hand-kept list of
+tzdata's 337 Zones instead, so `Europe/Amsterdam`, `Atlantic/Reykjavik`, `Europe/Bratislava`, `Arctic/Longyearbyen`,
+`Antarctica/Vostok`, the four POSIX Zones and some hundred more were missing. It now answers the 449 primaries of
+its table (tzdata 2026e), and `Intl.supportedValuesOf` keeps those the engine's time zone provider resolves and
+names by themselves, so every zone it lists is one `Intl.DateTimeFormat` and `Temporal` accept, and no two of them
+are equal:
+
+```js
+Intl.supportedValuesOf("timeZone").includes("Europe/Amsterdam");
+// 4.x / earlier 5.0: false      5.x: true
+```
+
+**What could break:** the list is longer on .NET 8 and later. On .NET Framework, where the default provider resolves
+only the IANA names it maps to Windows zones, it is shorter, about a hundred zones and no `Etc/GMT±N` among them: it no
+longer lists zones `Intl.DateTimeFormat` and `Temporal` refuse there (§4.275). A host's time zone provider decides for
+its zones: one that follows tzdata's merges, as NodaTime's does, names `Africa/Accra` by `Africa/Abidjan`, and the list
+then holds only the latter. A host that relied on the old list installs a CLDR provider of its own.
+
+### 4.277 `Intl.DateTimeFormat` names a zone's standard or summer time by the instant it formats
+
+A `timeZoneName` chose between a zone's standard and daylight name by asking .NET about the local time it was writing as
+if it were a UTC time, so for hours on either side of a change of clocks the name was the other one. A host's time zone
+provider (§4.275), whose offset the time is written in, was not asked at all:
+
+```js
+new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Helsinki", hour: "numeric", minute: "numeric", hourCycle: "h23", timeZoneName: "long" })
+  .format(Date.UTC(2024, 2, 31, 0, 30));
+// 4.x / earlier 5.0: "02:30 Eastern European Summer Time"      5.x: "02:30 Eastern European Standard Time"
+```
+
+The name is now chosen by the instant formatted, as [ToLocalTime](https://tc39.es/ecma402/#sec-tolocaltime)'s
+`[[InDST]]` is, for a `timeZone` and for the engine's own zone (§4.274) alike, the hour a change of clocks repeats
+included. Where the provider's offset at that instant is the one the zone's .NET rules give - always with the default
+provider, and with a provider derived from it that changes no offset - those rules decide. Otherwise the provider's own
+offsets and transitions do: an instant is summer time when its offset exceeds the offsets on both sides of the
+transitions around it and those are under a year apart.
+
+**What could break:** output recorded with the old name for an instant near a change of clocks. With a host's provider
+that writes other offsets than the machine's, the name follows the provider's, and a summer time lasting a year or more
+is named as standard time.
+
+### 4.278 The default time zone provider finds a zone's transitions from its offsets
+
+`DefaultTimeZoneProvider.GetNextTransition` and `GetPreviousTransition` read a .NET adjustment rule's transition time - a
+wall-clock time in the offset before it - as a UTC time, took the first daylight saving time start or end a rule listed
+without checking that the offset changed there, and looked no further back than the year before. So on an engine without
+a host provider, `ZonedDateTime.prototype.getTimeZoneTransition` was hours off or named a day nothing changed on, and
+`startOfDay()` of a day whose midnight a change skips (Chile's in September) fell on the day before:
+
+```js
+Temporal.ZonedDateTime.from("2024-07-01T00:00[America/New_York]").getTimeZoneTransition("next").toInstant().toString();
+// 4.x / earlier 5.0: "2024-11-03T02:00:00Z"      5.x: "2024-11-03T06:00:00Z"
+```
+
+Each day a rule says the offset may change on is now searched for the instant it does, so a transition is the zone's own
+on every target, a change of base offset with no daylight saving time (Volgograd's in 2018 and 2020) included. Nothing
+before a zone's first rule is known, as before; a host provider is unaffected.
+
+**What could break:** code that relied on the old instants from `getTimeZoneTransition` or `startOfDay()`.
+
+### 4.279 A zone's own CLDR names come before its metazone's, and a name CLDR lacks is written as an offset
+
+CLDR names some zones themselves: Europe/London's summer is British Summer Time and Europe/Dublin's Irish Standard
+Time, though their metazone, GMT, has no daylight names. `Intl.DateTimeFormat` knew only metazone names, and had filled
+GMT's daylight ones in with its standard ones, so London and Dublin were Greenwich Mean Time all year; where CLDR has no
+name for a zone in the form asked for, it wrote the system's instead (Indian/Cocos's short name was `Cocos`):
+
+```js
+new Intl.DateTimeFormat("en-US", { timeZone: "Europe/London", hour: "numeric", minute: "numeric", hourCycle: "h23", timeZoneName: "long" })
+  .format(Date.UTC(2024, 6, 15, 12));
+// 4.x / earlier 5.0: "13:00 Greenwich Mean Time"      5.x: "13:00 British Summer Time"
+```
+
+A zone's own names are now looked up before its metazone's, and a zone CLDR names but not in the form asked for is
+written in CLDR's GMT format, as ICU writes it: London's short summer name is `GMT+1`, Indian/Cocos's `GMT+6:30`. A
+system whose data gives Dublin a negative daylight saving time - tzdata's own does - still has Irish Standard Time in
+summer.
+
+**What could break:** output recorded with the old names: Greenwich Mean Time for London and Dublin in summer, `GMT`
+as London's short summer name, or a short name that was the last part of the zone's identifier.
+
+### 4.280 `timeZoneName: "longOffset"` and `"shortOffset"` write the zone's offset
+
+An `Intl.DateTimeFormat` wrote a `longOffset` or `shortOffset` time zone name as the offset of the machine's zone,
+whatever zone it formatted in, and `shortOffset` in the long form:
+
+```js
+new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", timeZoneName: "longOffset" })
+  .format(Date.UTC(2024, 6, 15, 12));
+// 4.x / earlier 5.0 on a machine in Helsinki: "8 AM GMT+03:00"      5.x: "8 AM GMT-04:00"
+```
+
+Both are now the offset of the formatter's zone - or the engine's, given no `timeZone` - at the instant formatted, in
+CLDR's GMT format as ICU 78 writes it: `GMT-04:00` long and `GMT-4` short, `GMT+05:30` and `GMT+5:30` for a half hour,
+`GMT+00:00` and `GMT+0` for UTC.
+
+**What could break:** output that recorded the machine's offset, or `shortOffset` in its long form.
+
+### 4.281 Time zone names are CLDR 48's, in the formatter's locale, looked up as ICU looks them up
+
+`Intl.DateTimeFormat`'s time zone names came from a hand-kept table of English names, whatever the formatter's locale: a
+metazone for each zone, stale for some (America/Chihuahua was Mountain Time, the Kazakhstan zones still split), missing
+for 78 (America/Panama, Europe/Istanbul, most of the Pacific), whose names were then the system's, and short names CLDR
+gives only North American metazones. An offset was written in English's GMT format in every locale:
+
+```js
+new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", timeZoneName: "long" }).format(Date.UTC(2024, 0, 15));
+// 4.x / earlier 5.0: "15.1.2024, Central European Standard Time"      5.x: "15.1.2024, Mitteleuropäische Normalzeit"
+new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Paris", timeZoneName: "short" }).format(Date.UTC(2024, 0, 15));
+// 4.x / earlier 5.0: "1/15/2024, CET"                                  5.x: "1/15/2024, GMT+1"
+```
+
+The names are now every locale's, from CLDR 48.2, which `tools/cldr-dates` generates into `TimeZoneNames.bin`, and they
+are the ones Node (ICU 78) writes, but for a generic name's last resort outside English:
+
+- A zone is named by the metazone it was in at the instant formatted: America/Chihuahua before 30 October 2022 is
+  Mexican Pacific Time.
+- A metazone's names are the locale's, inherited from its CLDR parents: German writes `MEZ`, British English `CET`, and
+  American English the offset (`GMT+1`), CLDR giving it abbreviations for North America only.
+- An offset is written in the locale's GMT format, in its numbering system's digits: `UTC+1` in French, `UTC+5.30` in
+  Finnish, `GMT+01:00` long in English.
+- A `longGeneric` or `shortGeneric` name of a zone with no daylight saving time around the instant is its standard
+  name (America/Phoenix is Mountain Standard Time), else its metazone's generic name, else, in English, the zone's
+  country or, in a country of several zones, its city (`France Time`, `Chihuahua Time`). Another locale writes the
+  offset there (`UTC+1` in French), where ICU writes the location (`heure : France`): every locale's countries and
+  cities would more than double the data Jint carries for a last resort of the generic styles.
+- `Etc/GMT` and `GMT`, which ECMA-402 makes UTC, are named as UTC; a `+00:00` offset as GMT (Greenwich Mean Time).
+- An engine zone known by its Windows identifier is named as CLDR's zone for it, but by no country or city: a Windows
+  zone spans several.
+
+**What could break:** output recorded with the old names: English names in another locale, an offset in English's GMT
+format where the locale's differs, abbreviations CLDR does not give English (`CET`, `CEST`, `JST`, `EAT`, `BRT`), the
+system's names for the zones the table lacked (W. Central Africa Standard Time for Africa/Algiers), the stale metazones, a
+metazone's generic name for a zone without daylight saving time, or Coordinated Universal Time as UTC's generic name (now
+`GMT+00:00`).
+
+### 4.282 A locale's own numbering system is its formatters' default
+
+The shipped `DefaultCldrProvider` answered no default numbering system for any locale, so every formatter wrote Latin
+digits unless a `-u-nu-` extension or the `numberingSystem` option asked otherwise. It now answers CLDR's
+`defaultNumberingSystem`, the default ICU reads, for every locale `tools/cldr-dates` carries:
+
+```js
+new Intl.NumberFormat("ar-EG").format(12);                         // 4.x / earlier 5.0: "12"        5.x: "١٢"
+new Intl.NumberFormat("ar-EG").resolvedOptions().numberingSystem;  // 4.x / earlier 5.0: "latn"      5.x: "arab"
+new Intl.DateTimeFormat("bn-BD", { timeZone: "UTC" }).format(0);   // 4.x / earlier 5.0: "1/1/1970"  5.x: "১/১/১৯৭০"
+```
+
+84 of the 766 locales have another default: Arabic-Indic digits in most Middle Eastern Arabic locales (not `ar` itself,
+nor the Maghreb's), Extended Arabic-Indic in Persian, Pashto and India's Urdu, Bengali, Devanagari in Marathi and
+Nepali, Burmese, Tibetan in Dzongkha, and others. `Intl.NumberFormat`, `Intl.DateTimeFormat`, `Intl.RelativeTimeFormat`
+and `Intl.DurationFormat` report and write it alike.
+
+**What could break:** output recorded, or parsed, with Latin digits in those locales. Ask for `-u-nu-latn` or
+`numberingSystem: "latn"` to keep them, or override `GetDefaultNumberingSystem` in a provider derived from
+`DefaultCldrProvider`, which now answers where it answered null.
+
+### 4.283 `EventSource` sends the configured `Referer`, as `fetch` and `XMLHttpRequest` do ([#4893](https://github.com/sebastienros/jint/pull/4893))
+
+An `EventSource` connection carried no `Referer` whatever `Options.WebApi.Fetch.Referrer` said, while `fetch` and
+`XMLHttpRequest` sent it under `Options.WebApi.Fetch.ReferrerPolicy`. [HTML's `EventSource`
+request](https://html.spec.whatwg.org/multipage/server-sent-events.html#dom-eventsource) keeps the default referrer,
+`"client"`, so every connection and every reconnect now sends the same value the other two lanes do:
+
+```csharp
+options.WebApi.Fetch.Referrer = new Uri("https://example.org/pages/one.html");
+// new EventSource('https://example.org/stream')    ->  Referer: https://example.org/pages/one.html
+// new EventSource('https://other.example/stream')  ->  Referer: https://example.org/
+```
+
+**An engine that sets no `Referrer` is unchanged.** There is no setting that drops it from event streams alone:
+`ReferrerPolicy = ReferrerPolicy.NoReferrer` drops it from all three lanes. A `Jint.Browser` page's streams carry the
+page's own URL, as its fetches do.
+
+### 4.284 `Intl.PluralRules` selects by CLDR's plural rules for every locale
+
+`Intl.PluralRules` knew a hand-written rule for about twenty languages, English's ordinals only, and the rest of the
+world as English; it read the number without its digit options, and a range as its end:
+
+```js
+new Intl.PluralRules("cs").select(2);                                 // 4.x / earlier 5.0: "other"  5.x: "few"
+new Intl.PluralRules("fr", { type: "ordinal" }).select(1);           // 4.x / earlier 5.0: "other"  5.x: "one"
+new Intl.PluralRules("en", { minimumFractionDigits: 2 }).select(1);  // 4.x / earlier 5.0: "one"    5.x: "other"
+new Intl.PluralRules("ru").selectRange(2, 5);                        // 4.x / earlier 5.0: "other"  5.x: "many"
+```
+
+It now selects by CLDR 48's cardinal and ordinal rules for every locale, which `tools/cldr-dates` compiles to code from
+cldr-core, reads the operands from the number as its digit options round it, resolves a range by CLDR's plural ranges,
+and lists `pluralCategories` in CLDR's order - each as Node (ICU 78) answers. `Intl.RelativeTimeFormat` chooses its
+pattern by the same rules.
+
+**What could break:** a category recorded under the old rules: most locales outside Western Europe, every ordinal but
+English's, a number with fraction digits the options write, and every range.
+
+### 4.285 A number's separators and signs are CLDR's, for its numbering system
+
+`Intl.NumberFormat` took its decimal and group separators and its percent, plus and minus signs from .NET's
+`NumberFormatInfo`, which has one set per culture whatever the numbering system, and a different one on .NET Framework
+than on modern .NET. It now writes CLDR's symbols for the formatter's locale and numbering system, as ICU does, on every
+runtime:
+
+```js
+new Intl.NumberFormat("ar").format(1234.5);               // 4.x / earlier 5.0: "1٬234٫5"      5.x: "1,234.5"
+new Intl.NumberFormat("fa-IR-u-nu-latn").format(1234.5);  // 4.x / earlier 5.0: "1٬234٫5"      5.x: "1,234.5"
+new Intl.NumberFormat("en-u-nu-arab").format(1234.5);     // 4.x / earlier 5.0: "١,٢٣٤٫٥"      5.x: "١٬٢٣٤٫٥"
+new Intl.NumberFormat("de-CH").format(1234567.5);         // 4.x / earlier 5.0: "1’234’567.5"  5.x: "1'234'567.5"
+new Intl.DurationFormat("de", { style: "digital" })
+    .format({ hours: 1, minutes: 2, seconds: 3, milliseconds: 456 });  // 4.x / earlier 5.0: "1:02:03.456"  5.x: "1:02:03,456"
+```
+
+The values on the left are modern .NET's; .NET Framework's differed from them in other locales. The same symbols reach
+`Number.prototype.toLocaleString`, `BigInt.prototype.toLocaleString`, `Intl.RelativeTimeFormat`'s number and
+`Intl.DurationFormat`'s decimal separator, group separator and minus sign. A currency amount takes CLDR's monetary
+separators where a locale has its own (`fr-CH` writes francs with `.`, `de-AT` groups euros with `.`). The group sizes,
+the percent and currency patterns and the text of `NaN` and `Infinity` are still .NET's.
+
+`formatToParts` reports a sign's bidi controls the way ICU does, as `literal` parts around it: `ar-EG`'s `-1` was a
+`minusSign` of U+061C ARABIC LETTER MARK and `-`, and is now a `literal` U+061C followed by a `minusSign` of `-`. The
+concatenation, `format`'s result, is unchanged by that split.
+
+**What could break:** output recorded, compared or parsed with .NET's separators, above all in Arabic, Persian, Urdu,
+Hebrew and Swiss locales, and code that read a `minusSign`, `plusSign` or `percentSign` part expecting its bidi mark.
+No option restores .NET's symbols.
+
+### 4.286 `Intl.RelativeTimeFormat` writes CLDR's patterns in every locale
+
+`Intl.RelativeTimeFormat` had patterns for German, English, Spanish and Polish and wrote every other locale in English,
+knew `numeric: "auto"`'s phrases in English only, and wrote a phrase for any value that rounded to one:
+
+```js
+new Intl.RelativeTimeFormat("ar").format(3, "day");                           // 4.x / earlier 5.0: "in 3 days"    5.x: "خلال 3 أيام"
+new Intl.RelativeTimeFormat("pt", { style: "short" }).format(5, "month");       // 4.x / earlier 5.0: "in 5 mo."     5.x: "em 5 meses"
+new Intl.RelativeTimeFormat("en-GB", { style: "short" }).format(-2, "year");   // 4.x / earlier 5.0: "2 yr. ago"    5.x: "2 yr ago"
+new Intl.RelativeTimeFormat("de", { numeric: "auto" }).format(-2, "day");      // 4.x / earlier 5.0: "vor 2 Tagen"  5.x: "vorgestern"
+new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(0.6, "day");     // 4.x / earlier 5.0: "tomorrow"     5.x: "in 0.6 days"
+```
+
+It now writes CLDR 48's patterns for every locale, each unit in each style with a pattern per plural category, which
+`tools/cldr-dates` embeds as `RelativeTimePatterns.bin` (80 KB), and the phrases CLDR has for -2 to 2 in each locale
+("anteayer", "后天"). A phrase is written only for an integer, as
+[PartitionRelativeTimePattern](https://tc39.es/ecma402/#sec-PartitionRelativeTimePattern) looks it up by the value's
+string. Where Jint resolves the same locale as Node (ICU 78), every unit, style and plural category writes what Node
+writes. `DefaultCldrProvider.GetRelativeTimePatterns` and `GetRelativeTimeSpecialPhrase` answer from the same data.
+
+**What could break:** relative times recorded in English for a non-English locale, an English variant that inherits
+from `en-001`, and a fractional value formatted with `numeric: "auto"`.
+
+### 4.287 `Intl` negotiates a locale against the CLDR locales its data serves, not .NET's cultures
+
+Every `Intl` constructor and `supportedLocalesOf` matched a tag against `CultureInfo.GetCultures`, so a locale Jint has
+CLDR data for but the host's .NET has no culture of truncated or fell to the default locale, and the answer depended on
+the platform's ICU or NLS:
+
+```js
+new Intl.RelativeTimeFormat("yue").resolvedOptions().locale;   // 4.x / earlier 5.0: the default locale  5.x: "yue"
+new Intl.DateTimeFormat("en-CZ").resolvedOptions().locale;     // 4.x / earlier 5.0: "en"                5.x: "en-CZ"
+new Intl.DateTimeFormat("sr-RS").resolvedOptions().locale;     // 4.x / earlier 5.0: "sr"                5.x: "sr-RS"
+new Intl.PluralRules("en-US").resolvedOptions().locale;        // 4.x / earlier 5.0: "en-US"             5.x: "en"
+```
+
+A service whose data is CLDR's now negotiates against the locales that data serves, the same on every platform:
+the locales cldr-json carries, CLDR's 355 default-content locales (`en-US`, `zh-Hant-TW`), and each language-script-region locale's
+form without its script (`zh-TW`, `pa-PK`), as V8 builds its locales from ICU's. `Intl.PluralRules` negotiates against
+the locales CLDR gives plural rules, so a region resolves to its language (`af-NA` to `af`). `Intl.Collator` still
+negotiates against .NET's cultures, because it compares with .NET's `CompareInfo`. Of 1,144 tags (those locales and a
+few aliases), Node's (ICU 78) `Intl.DateTimeFormat` supports 959; Jint resolved 851 of them as Node does and now
+resolves 924. The rest are locales ICU does not build, which Node truncates (`az-Arab` to `az`) and Jint writes with
+their CLDR data, and `no`, which Jint still canonicalizes to `nb`. Jint also serves locales Node resolves to its default
+locale (`aa`, `bal`), with their CLDR data, most of which is the root's.
+
+**What could break:** a `resolvedOptions().locale` or `supportedLocalesOf` result recorded on one platform, a tag that
+fell to the default locale and now writes its own locale's data, `Intl.PluralRules`' resolved locale, and a .NET-only
+culture name (`en-029`), which now truncates to the CLDR locale that serves it (`en`).
+
+### 4.288 `Intl.ListFormat` writes CLDR's list patterns in every locale
+
+`Intl.ListFormat` had patterns for German, English, Spanish and Polish and wrote every other locale in English. It kept
+only the text between a pattern's `{0}` and `{1}`, joined every element but the last two with the middle pattern, and
+wrote Spanish "y" and "o" before any word:
+
+```js
+new Intl.ListFormat("fr").format(["a", "b", "c"]);                          // 4.x / earlier 5.0: "a, b, and c"  5.x: "a, b et c"
+new Intl.ListFormat("ja").format(["a", "b", "c"]);                          // 4.x / earlier 5.0: "a, b, and c"  5.x: "a、b、c"
+new Intl.ListFormat("en-GB", { style: "short" }).format(["a", "b", "c"]);   // 4.x / earlier 5.0: "a, b, & c"    5.x: "a, b and c"
+new Intl.ListFormat("mi", { type: "disjunction" }).format(["a", "b", "c"]); // 4.x / earlier 5.0: "a, b, or c"   5.x: "a, b, c rānei"
+new Intl.ListFormat("es").format(["agua", "hielo", "iglesia"]);              // 4.x / earlier 5.0: "agua, hielo y iglesia"  5.x: "agua, hielo e iglesia"
+new Intl.ListFormat("es", { type: "disjunction" }).format(["siete", "ocho"]); // 4.x / earlier 5.0: "siete o ocho"  5.x: "siete u ocho"
+new Intl.ListFormat("he").format(["א", "abc"]);                             // 4.x / earlier 5.0: "א and abc"    5.x: "א ו-abc"
+```
+
+It now writes CLDR 48's start, middle, end and two-element patterns for every locale, each type in each style, which
+`tools/cldr-dates` embeds as `ListPatterns.bin` (10 KB), and composes them as
+[CreatePartsFromList](https://tc39.es/ecma402/#sec-createpartsfromlist) does, text outside the placeholders included.
+Before the last element it writes Spanish "e" for "y" and "u" for "o", and Hebrew "ו-" for "ו", where ICU does. Where Jint
+resolves the same locale as Node (ICU 78), `format` writes what Node writes for every type and style, and
+`formatToParts` does too, except that an empty element is still a part of its own, as the specification says, where
+Node leaves it out. `DefaultCldrProvider.GetListPatterns` answers from the same data, the root's patterns for a tag CLDR
+does not serve where it answered English's. A provider whose `GetListPatterns` answers `null` now gets CLDR's patterns
+for the locale, where the formatter fell back to English separators, or commas outside English.
+
+**What could break:** lists recorded in English for a non-English locale, an English variant that inherits from
+`en-001` ("and" for "&"), Spanish lists before a word starting with "i", "hi", "o", "ho" or "8", and a provider's pattern
+with text before `{0}` or after `{1}`, which is now written.
+
+### 4.289 A tag's aliases are CLDR 48's, applied as UTS #35 applies them
+
+Canonicalization replaced a tag's deprecated subtags from tables older than CLDR 48, and part of them by hand-written
+fallbacks: it mapped `no` to `nb`, which CLDR no longer does, missed CLDR's newer aliases, and knew a territory that split
+into several only by a few scripts:
+
+```js
+Intl.getCanonicalLocales("no");                // 4.x / earlier 5.0: ["nb"]                 5.x: ["no"]
+Intl.getCanonicalLocales("gom");               // 4.x / earlier 5.0: ["gom"]                5.x: ["kok"]
+Intl.getCanonicalLocales("uz-SU");             // 4.x / earlier 5.0: ["uz-RU"]              5.x: ["uz-UZ"]
+Intl.getCanonicalLocales("en-172");            // 4.x / earlier 5.0: ["en-172"]             5.x: ["en-RU"]
+Intl.getCanonicalLocales("de-arevela");        // 4.x / earlier 5.0: ["hy"]                 5.x: ["de"]
+Intl.getCanonicalLocales("sgn-BR-u-nu-latn");  // 4.x / earlier 5.0: ["sgn-BR-u-nu-latn"]    5.x: ["bzs-u-nu-latn"]
+```
+
+The aliases are now `tools/cldr-dates`' output from CLDR 48.2's `supplemental/aliases.json`, and every alias rule
+applies as UTS #35 Annex C applies it. That covers the language aliases and the rules of several fields that legacy and
+grandfathered tags are (`art-lojban`, `sgn-BR`, `und-aaland`, matched within a longer tag too). A territory that split
+into several becomes the one the language and script are likeliest in, else the first. Script and variant aliases follow,
+in `Intl.getCanonicalLocales`, every constructor's locale list, a `-t-` extension's language and `Intl.Locale`, whose
+tag and options are canonicalized alike. Of 5,544 tags built from every alias CLDR has, Jint and Node 26 now differ in
+three: `bh`, `tw` and `sgn-NO`, which CLDR 48.2 maps (to `bho`, `ak` and `nsi`) and Node, whose ICU carries CLDR 48.0,
+does not.
+
+**What could break:** a canonical tag recorded with `nb` for `no` or `nor`, and a tag with a deprecated subtag that used to
+pass through unchanged.
+
+### 4.290 `Number.prototype.toString(radix)` writes the fraction digits that identify the Number, not up to 50
+
+In a radix other than 10 the fraction was written digit by digit until nothing was left or 50 digits were reached. Most
+of those digits were below the precision of the Number, and a Number that needs more than 50 lost its value:
+
+```js
+(0.1).toString(36);     // 4.x / earlier 5.0: "0.3llllllllllqsn8td1p464unmi"   5.x: "0.3lllllllllm"
+(123.456).toString(36); // 4.x / earlier 5.0: "3f.gez4w97ry0a18ymf6qadcxr"     5.x: "3f.gez4w97ry"
+(2 ** -60).toString(2); // 4.x / earlier 5.0: "0." and 50 zeros                5.x: "0." and 59 zeros, then "1"
+```
+
+It now stops where the digits tell the Number from its neighbours and rounds the last one, as radix 10 always did and
+[Number.prototype.toString](https://tc39.es/ecma262/#sec-number.prototype.tostring) recommends. The digits are the ones
+V8 writes. Integer digits are unchanged.
+
+**What could break:** a recorded string of a fraction in another radix, and code that counts on the length of
+`Math.random().toString(36).slice(2)`, which was 25 characters on average and is now about 11, as in Node.
+
+### 4.291 `Date.parse` answers `NaN` for a date whose month does not exist, instead of swapping month and day
+
+A date in the ECMAScript format with a month outside 01 to 12 fell through to .NET's parser, which read it as year, day,
+month when that made a date:
+
+```js
+new Date("2020-13-01").toISOString(); // 4.x / earlier 5.0: "2020-01-13T00:00:00.000Z"   5.x: throws RangeError, an Invalid Date
+Date.parse("2020-13-01");             // 4.x / earlier 5.0: 1578873600000                 5.x: NaN
+```
+
+[Date.parse](https://tc39.es/ecma262/#sec-date.parse) asks for `NaN` when a format element value is out of bounds.
+
+**What could break:** a script that passes year-day-month strings and relied on the swap for days above 12.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so
@@ -10986,6 +11565,25 @@ credential partitioning, lifecycle and disk failure behavior.
 for `serve`, `fetch`, `eval` and `mcp`. `BrowserOptions.ConfigureContext` configures every context, including
 protocol-created contexts; callbacks run on the creating caller's thread after supplied options.
 `BrowserAgentOptions.HttpCache` configures the MCP session's context.
+
+### 5.42 A host `Regex` can be read as ECMAScript
+
+`Options.Interop.RegexConversion` says what a CLR `System.Text.RegularExpressions.Regex` becomes when it crosses
+into script. `RegexConversionMode.DotNet`, the default, keeps today's behaviour: the `RegExp` matches with the
+host's `Regex`, its .NET syntax and its own `MatchTimeout`, and its `source` reads `?[native regex]`.
+`RegexConversionMode.EcmaScript` compiles the regex's pattern text as an ECMAScript pattern instead, with
+`IgnoreCase`, `Multiline` and `Singleline` becoming `i`, `m` and `s` (`ECMAScript`, `Compiled` and `CultureInvariant`
+are accepted and translate to nothing), and the regex's own `MatchTimeout` still applying; from then on it is an
+ordinary `RegExp`. A pattern or option with no ECMAScript meaning (`(?i)…`, `ExplicitCapture`, `RightToLeft`, …) throws
+a `SyntaxError` at the crossing. A pattern valid in both syntaxes is not checked for meaning the same thing, and several
+do not: `\d`, `\w` and `\b` are ASCII-only in ECMAScript, `$` does not match before a final newline, and `.` does not
+match `\r`, U+2028 or U+2029.
+
+```csharp
+var engine = new Engine(options => options.Interop.RegexConversion = RegexConversionMode.EcmaScript);
+engine.SetValue("r", new Regex("^a.c$", RegexOptions.IgnoreCase | RegexOptions.Singleline));
+engine.Evaluate("r.flags");   // "is"
+```
 
 ## 6. AOT and trimming
 

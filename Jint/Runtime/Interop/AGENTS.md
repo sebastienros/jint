@@ -148,8 +148,8 @@ Eight consequences worth knowing before touching any of it.
   `SourceTree`**, which is why these do not use `Jint.SourceGenerators`' `DiagnosticInfo`: that type
   rebuilds its location from a file path through `Location.Create(string, TextSpan, LinePositionSpan)`,
   and the compiler resolves an `.editorconfig` severity *per syntax tree* — a tree-less diagnostic skips
-  that lookup and keeps its default severity whatever the host writes, with no error and nothing in a
-  snapshot to show it, since Verify records the line and column either way. It costs the other generator
+  that lookup and keeps its default severity whatever the host writes, with no error. Only a snapshot shows
+  it, as `(no syntax tree)` where the marked source line would be. It costs the other generator
   nothing, every descriptor there being an error already. A `Location` is not a value, so
   `JsAccessibleGenerator` keeps reporting and emitting as two outputs: the emitting one selects
   `AccessibleTypeDefinition`, which carries no location, and stays on the cached path. A branch that

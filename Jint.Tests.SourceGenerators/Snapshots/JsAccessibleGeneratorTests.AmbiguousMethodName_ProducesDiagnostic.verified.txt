@@ -1,84 +1,15 @@
-﻿{
-  Diagnostics: [
-    {
-      Location: /*
+﻿(16,20)-(16,30): info JINT032: Method 'Overloaded' on 'Model' is reached through reflection: 'Overloaded' is declared more than once on the type or a base type, and choosing between the candidates is what the reflected path exists for
+        public JsValue Overloaded(JsValue value) => value;
+                       ^^^^^^^^^^
 
-    public JsValue Overloaded(JsValue value) => value;
-                   ^^^^^^^^^^
-    public JsValue Overloaded(JsValue first, JsValue second) => first;
-*/
- : (15,19)-(15,29),
-      Message: Method 'Overloaded' on 'Model' is reached through reflection: 'Overloaded' is declared more than once on the type or a base type, and choosing between the candidates is what the reflected path exists for,
-      Severity: Info,
-      WarningLevel: 1,
-      Descriptor: {
-        Id: JINT032,
-        Title: [JsAccessible] method name is not unique,
-        MessageFormat: Method '{0}' on '{1}' is reached through reflection: {2},
-        Category: Jint.SourceGenerators,
-        DefaultSeverity: Info,
-        IsEnabledByDefault: true
-      }
-    },
-    {
-      Location: /*
-    public JsValue Overloaded(JsValue value) => value;
-    public JsValue Overloaded(JsValue first, JsValue second) => first;
-                   ^^^^^^^^^^
+(17,20)-(17,30): info JINT032: Method 'Overloaded' on 'Model' is reached through reflection: 'Overloaded' is declared more than once on the type or a base type, and choosing between the candidates is what the reflected path exists for
+        public JsValue Overloaded(JsValue first, JsValue second) => first;
+                       ^^^^^^^^^^
 
-*/
- : (16,19)-(16,29),
-      Message: Method 'Overloaded' on 'Model' is reached through reflection: 'Overloaded' is declared more than once on the type or a base type, and choosing between the candidates is what the reflected path exists for,
-      Severity: Info,
-      WarningLevel: 1,
-      Descriptor: {
-        Id: JINT032,
-        Title: [JsAccessible] method name is not unique,
-        MessageFormat: Method '{0}' on '{1}' is reached through reflection: {2},
-        Category: Jint.SourceGenerators,
-        DefaultSeverity: Info,
-        IsEnabledByDefault: true
-      }
-    },
-    {
-      Location: /*
+(19,28)-(19,36): info JINT032: Method 'ToString' on 'Model' is reached through reflection: 'ToString' is declared more than once on the type or a base type, and choosing between the candidates is what the reflected path exists for
+        public override string ToString() => "";
+                               ^^^^^^^^
 
-    public override string ToString() => "";
-                           ^^^^^^^^
-
-*/
- : (18,27)-(18,35),
-      Message: Method 'ToString' on 'Model' is reached through reflection: 'ToString' is declared more than once on the type or a base type, and choosing between the candidates is what the reflected path exists for,
-      Severity: Info,
-      WarningLevel: 1,
-      Descriptor: {
-        Id: JINT032,
-        Title: [JsAccessible] method name is not unique,
-        MessageFormat: Method '{0}' on '{1}' is reached through reflection: {2},
-        Category: Jint.SourceGenerators,
-        DefaultSeverity: Info,
-        IsEnabledByDefault: true
-      }
-    },
-    {
-      Location: /*
-
-    public JsValue Describe(JsValue prefix) => prefix;
-                   ^^^^^^^^
-}
-*/
- : (20,19)-(20,27),
-      Message: Method 'Describe' on 'Model' is reached through reflection: 'Sample.INamed' also declares 'Describe', which resolves by name to the same accessor,
-      Severity: Info,
-      WarningLevel: 1,
-      Descriptor: {
-        Id: JINT032,
-        Title: [JsAccessible] method name is not unique,
-        MessageFormat: Method '{0}' on '{1}' is reached through reflection: {2},
-        Category: Jint.SourceGenerators,
-        DefaultSeverity: Info,
-        IsEnabledByDefault: true
-      }
-    }
-  ]
-}
+(21,20)-(21,28): info JINT032: Method 'Describe' on 'Model' is reached through reflection: 'Sample.INamed' also declares 'Describe', which resolves by name to the same accessor
+        public JsValue Describe(JsValue prefix) => prefix;
+                       ^^^^^^^^

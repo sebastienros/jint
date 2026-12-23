@@ -260,12 +260,12 @@ internal sealed class FetchOperation
         state.RegisterFetch(operation);
 
         // https://fetch.spec.whatwg.org/#concept-request-referrer: "client" is resolved here, on the engine
-        // thread, because it names a setting the transport is not allowed to read.
+        // thread, because a browser host answers it from the realm's document, which the transport may not read.
         var referrer = request.ReferrerSource switch
         {
             FetchReferrerSource.NoReferrer => null,
             FetchReferrerSource.Url => request.ReferrerUrl,
-            _ => network.Referrer,
+            _ => state.ClientReferrer(realm),
         };
 
         FetchRequestSnapshot Snapshot(ReadOnlyMemory<byte>? body, HttpContent? content = null) => new()

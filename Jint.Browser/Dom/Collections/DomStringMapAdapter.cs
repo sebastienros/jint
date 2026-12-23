@@ -13,6 +13,7 @@ internal sealed class DomStringMapAdapter : IEnumerable<KeyValuePair<string, str
 
     private readonly DomRealm _realm;
     private readonly Element _element;
+    internal DomNamedMapObject? Wrapper;
 
     internal DomStringMapAdapter(DomRealm realm, Element element)
     {
@@ -24,15 +25,83 @@ internal sealed class DomStringMapAdapter : IEnumerable<KeyValuePair<string, str
     {
         get
         {
-            if (ContainsDashLowercase(name))
+            // Single pass over `name` checks HTML's hyphen-lowercase exclusion and counts ASCII uppercase
+            // characters so reads never allocate a `"data-" + ...` string on the heap.
+            var uppercaseCount = 0;
+            for (var i = 0; i < name.Length; i++)
+            {
+                var c = name[i];
+                if (c == '-' && i + 1 < name.Length && IsAsciiLowercase(name[i + 1]))
+                {
+                    return null;
+                }
+
+                if (IsAsciiUppercase(c))
+                {
+                    uppercaseCount++;
+                }
+            }
+
+            // "data-" and hyphenated lowercase ASCII expansions are always valid attribute characters, so
+            // ToAttributeName(name) is a valid attribute local name iff `name` itself contains no forbidden
+            // attribute characters.
+            if (name.Length > 0 && !DomNames.IsValidAttributeLocalName(name.AsSpan()))
             {
                 return null;
             }
 
-            var attributeName = ToAttributeName(name);
-            return DomNames.IsValidAttributeLocalName(attributeName)
-                ? _element.GetAttribute(attributeName)
-                : null;
+            var attributes = _element.AttributeSpan;
+            if (attributes.IsEmpty)
+            {
+                return null;
+            }
+
+            // https://html.spec.whatwg.org/multipage/dom.html#concept-domstringmap-pairs
+            var targetLength = Prefix.Length + name.Length + uppercaseCount;
+            if (uppercaseCount == 0)
+            {
+                var suffix = name.AsSpan();
+                foreach (var attribute in attributes)
+                {
+                    var attributeName = attribute.Name;
+                    if (attribute.NamespaceUri is null
+                        && attributeName.Length == targetLength
+                        && attributeName.StartsWith(Prefix, StringComparison.Ordinal)
+                        && attributeName.AsSpan(Prefix.Length).SequenceEqual(suffix))
+                    {
+                        return attribute.Value;
+                    }
+                }
+
+                return null;
+            }
+
+            Span<char> buffer = targetLength <= 128 ? stackalloc char[targetLength] : new char[targetLength];
+            Prefix.AsSpan().CopyTo(buffer);
+            var write = Prefix.Length;
+            foreach (var character in name)
+            {
+                if (IsAsciiUppercase(character))
+                {
+                    buffer[write++] = '-';
+                    buffer[write++] = (char) (character + ('a' - 'A'));
+                }
+                else
+                {
+                    buffer[write++] = character;
+                }
+            }
+
+            ReadOnlySpan<char> target = buffer;
+            foreach (var attribute in attributes)
+            {
+                if (attribute.NamespaceUri is null && attribute.Name.AsSpan().SequenceEqual(target))
+                {
+                    return attribute.Value;
+                }
+            }
+
+            return null;
         }
         set
         {

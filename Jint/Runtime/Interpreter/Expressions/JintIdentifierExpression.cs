@@ -132,6 +132,70 @@ internal sealed class JintIdentifierExpression : JintExpression
         return false;
     }
 
+    internal override JsValue? EvaluateNumberOrValue(EvaluationContext context, out double number)
+    {
+        var identifier = Identifier;
+        if (identifier.CalculatedValue is { } calculated)
+        {
+            if (calculated.IsNumber())
+            {
+                number = Unsafe.As<JsNumber>(calculated)._value;
+                return null;
+            }
+
+            number = 0;
+            return calculated;
+        }
+
+        var engine = context.Engine;
+        var env = engine.ExecutionContext.LexicalEnvironment;
+
+        var cachedSlotEnv = _cachedSlotEnv;
+        if (cachedSlotEnv is not null
+            && ReferenceEquals(cachedSlotEnv._engine, engine)
+            && (ReferenceEquals(env, cachedSlotEnv) || SlotLocationCache.MemoPins(_slotChainMemo, engine, env, cachedSlotEnv)))
+        {
+            var slots = cachedSlotEnv._slots;
+            var idx = _cachedSlotIndex;
+            if (slots is not null && (uint) idx < (uint) slots.Length)
+            {
+                ref var binding = ref slots[idx];
+                if (binding.IsUnboxedNumber)
+                {
+                    number = binding.UnboxedNumber;
+                    return null;
+                }
+
+                var val = binding.PeekValue;
+                if (val is not null)
+                {
+                    if (val.IsNumber())
+                    {
+                        number = Unsafe.As<JsNumber>(val)._value;
+                        return null;
+                    }
+
+                    number = 0;
+                    return HandOn(val);
+                }
+            }
+        }
+        else if (_numberSlotCache.TryResolve(engine, env, _identifier, out var slotEnv, out var slotIndex)
+                 && slotEnv.TryGetNumberSlotForRead(slotIndex, out number))
+        {
+            return null;
+        }
+
+        if (_cachedGlobalEnv is not null
+            && TryGetValidatedGlobalDescriptor(engine, env) is { _value: JsNumber globalNumber })
+        {
+            number = globalNumber._value;
+            return null;
+        }
+
+        return base.EvaluateNumberOrValue(context, out number);
+    }
+
     public bool HasEvalOrArguments
     {
         get

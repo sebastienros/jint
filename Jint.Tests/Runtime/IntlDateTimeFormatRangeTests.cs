@@ -322,7 +322,8 @@ public class IntlDateTimeFormatRangeTests
     public void TemporalValuesAreWrittenWithTheirOwnRangePatterns(string values, string expected)
     {
         var engine = new Engine();
-        engine.Evaluate($"new Intl.DateTimeFormat('en-US', {{ timeZone: 'Pacific/Apia' }}).formatRange({values})").AsString().Should().Be(expected);
+        // A zone far from UTC that the Plain values must ignore, and one every target's time zone provider resolves.
+        engine.Evaluate($"new Intl.DateTimeFormat('en-US', {{ timeZone: 'Pacific/Auckland' }}).formatRange({values})").AsString().Should().Be(expected);
     }
 
     /// <summary>

@@ -114,9 +114,10 @@ internal static partial class SelectorMatcher
         cell.ScopeDependencies ??= new();
         if (!cell.ScopeDependencies.TryGetValue(filter, out var usesScope))
         {
-            var pending = new Stack<CompiledSelector>();
-            pending.Push(filter);
-            while (pending.TryPop(out var program))
+            Stack<CompiledSelector>? pending = null;
+            HashSet<CompiledSelector>? visited = null;
+            var program = filter;
+            while (!usesScope)
             {
                 foreach (var branch in program.Branches)
                 {
@@ -125,10 +126,36 @@ internal static partial class SelectorMatcher
                         foreach (var part in compound.Predicates)
                         {
                             work.Step();
-                            if (part.Kind == CompiledSelector.PredicateKind.Scope || part.IsNestingReference) usesScope = true;
-                            if (part.Arguments is { } nested) pending.Push(nested);
+                            if (part.Kind == CompiledSelector.PredicateKind.Scope || part.IsNestingReference)
+                            {
+                                usesScope = true;
+                                break;
+                            }
+
+                            if (part.Arguments is { } nested)
+                            {
+                                if (visited is null)
+                                {
+                                    visited = new HashSet<CompiledSelector>(ReferenceEqualityComparer.Instance) { filter };
+                                    pending = new Stack<CompiledSelector>();
+                                }
+
+                                if (visited.Add(nested))
+                                {
+                                    pending!.Push(nested);
+                                }
+                            }
                         }
+
+                        if (usesScope) break;
                     }
+
+                    if (usesScope) break;
+                }
+
+                if (usesScope || pending is null || !pending.TryPop(out program!))
+                {
+                    break;
                 }
             }
             cell.ScopeDependencies.Add(filter, usesScope);

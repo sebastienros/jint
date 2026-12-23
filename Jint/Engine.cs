@@ -50,6 +50,8 @@ public sealed partial class Engine : IDisposable
     internal ParsingConstraints? _parsingConstraintsOverride;
     internal ParserOptions? _parserOptionsOverride;
     private ParserOptions? _defaultModuleParserOptions; // cache default ParserOptions for ModuleBuilder instances
+    internal object? _browserPageRuntime;
+    internal object? _browserDomRealm;
 
     private readonly ExecutionContextStack _executionContexts;
 
@@ -1393,7 +1395,7 @@ public sealed partial class Engine : IDisposable
         {
             // First evaluation on this engine (fresh-engine-per-op hosts only ever hit this):
             // build fresh and cache nothing, byte-identical to the historical path.
-            return new JintStatementList(null, script.Body);
+            return new JintStatementList(null, script.Body, CompletionValueObservability.Inherit);
         }
 
         var cache = _scriptStatementLists ??= new Dictionary<Script, JintStatementList>();
@@ -1406,7 +1408,7 @@ public sealed partial class Engine : IDisposable
                 cache.Clear();
             }
 
-            cache[script] = list = new JintStatementList(null, script.Body);
+            cache[script] = list = new JintStatementList(null, script.Body, CompletionValueObservability.Inherit);
         }
 
         return list;
@@ -2843,7 +2845,7 @@ public sealed partial class Engine : IDisposable
     /// </summary>
     /// <exception cref="InvalidOperationException">A top-level entry is attempted after retirement.</exception>
     public JsValue Evaluate(in Prepared<Script> preparedScript)
-        => ExecuteForCompletion(in preparedScript);
+        => ExecuteForCompletion(in preparedScript, completionValueObservable: true);
 
     /// <summary>
     /// Executes code into engine and returns the engine instance (useful for chaining).
@@ -2869,7 +2871,7 @@ public sealed partial class Engine : IDisposable
     /// <exception cref="InvalidOperationException">A top-level entry is attempted after retirement.</exception>
     public Engine Execute(in Prepared<Script> preparedScript)
     {
-        ExecuteForCompletion(in preparedScript);
+        ExecuteForCompletion(in preparedScript, completionValueObservable: false);
         return this;
     }
 
@@ -2906,7 +2908,7 @@ public sealed partial class Engine : IDisposable
     /// Returns the script's completion value directly (a per-frame local), so a re-entrant drain
     /// during <see cref="RunAvailableContinuations"/> cannot clobber it via shared engine state.
     /// </summary>
-    private JsValue ExecuteForCompletion(in Prepared<Script> preparedScript)
+    private JsValue ExecuteForCompletion(in Prepared<Script> preparedScript, bool completionValueObservable)
     {
         if (!preparedScript.IsValid)
         {
@@ -2921,7 +2923,7 @@ public sealed partial class Engine : IDisposable
         return ExecuteWithConstraints(
             strict,
             default,
-            new ScriptEvaluationState(this, script, parserOptions, parsingConstraints),
+            new ScriptEvaluationState(this, script, parserOptions, parsingConstraints, completionValueObservable),
             static (_, state) =>
             {
                 var constraints = state.ParsingConstraints;
@@ -2933,7 +2935,8 @@ public sealed partial class Engine : IDisposable
                         constraints,
                         state.ParserOptions),
                     state.ParserOptions,
-                    in constraints);
+                    in constraints,
+                    state.CompletionValueObservable);
             });
     }
 
@@ -2942,7 +2945,8 @@ public sealed partial class Engine : IDisposable
         Engine Engine,
         Script Script,
         ParserOptions ParserOptions,
-        ParsingConstraints ParsingConstraints);
+        ParsingConstraints ParsingConstraints,
+        bool CompletionValueObservable);
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-runtime-semantics-scriptevaluation
@@ -2950,7 +2954,8 @@ public sealed partial class Engine : IDisposable
     private JsValue ScriptEvaluation(
         ScriptRecord scriptRecord,
         ParserOptions parserOptions,
-        in ParsingConstraints parsingConstraints)
+        in ParsingConstraints parsingConstraints,
+        bool completionValueObservable)
     {
         // Reading Debugger creates the handler (and claims the engine) on first use. Only a host that already
         // touched it can have subscribed to BeforeEvaluate; debug mode still creates it here, so its initial
@@ -3010,6 +3015,8 @@ public sealed partial class Engine : IDisposable
             // never pins a dropped engine through the shared prepared AST).
             var list = GetOrBuildScriptStatementList(script, reEvaluation);
 
+            var oldCompletionValuesObservable = _evaluationContext.CompletionValuesObservable;
+            _evaluationContext.CompletionValuesObservable = completionValueObservable;
             Completion result;
             try
             {
@@ -3023,6 +3030,10 @@ public sealed partial class Engine : IDisposable
                 // unhandled exception
                 CallStack.TrimTo(callStackDepthOnEntry);
                 throw;
+            }
+            finally
+            {
+                _evaluationContext.CompletionValuesObservable = oldCompletionValuesObservable;
             }
 
             if (result.Type == CompletionType.Throw)
@@ -5094,8 +5105,10 @@ public sealed partial class Engine : IDisposable
         var arguments = canInitializeParametersOnDeclaration ? argumentsList : null;
         env.InitializeParameters(parameterNames, hasDuplicates, arguments);
 
+        // The debugger can name an arguments object that the source does not, so it gets one built too - but only
+        // where the function has one at all, or an arrow would hide the outer function's behind its own.
         JsArguments? ao = null;
-        if (configuration.ArgumentsObjectNeeded || _isDebugMode)
+        if (configuration.ArgumentsObjectNeeded || (_isDebugMode && configuration.ArgumentsObjectReachable))
         {
             if (strict || !simpleParameterList)
             {
@@ -5109,11 +5122,12 @@ public sealed partial class Engine : IDisposable
                 ao = CreateMappedArgumentsObject(function, parameterNames, argumentsList, env);
             }
 
-            if (configuration.ArgumentsMayOutliveCall)
+            if (configuration.ArgumentsMayOutliveCall || _isDebugMode)
             {
                 // An arrow (or what a direct eval leaves behind) can read this binding after the call returns,
                 // which is too late for that read to keep the caller's argument array or the pooled object, so
-                // copy the values now and keep the object out of the pool.
+                // copy the values now and keep the object out of the pool. A debugger can read it that late
+                // whatever the source says: from a closure's scope, or from a resumed generator or async body.
                 ao.Materialize();
             }
 
