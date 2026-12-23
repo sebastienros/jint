@@ -110,6 +110,37 @@ public sealed class FlexItemSizeTests
     }
 
     /// <summary>
+    /// https://drafts.csswg.org/css-box-sizing-3/#box-sizing: a <c>border-box</c> box holds its padding and border however
+    /// small the length it specifies, since its content is never narrower than zero. An item starts from there when it
+    /// grows, and gives up only its content when it shrinks (https://drafts.csswg.org/css-flexbox/#resolve-flexible-lengths).
+    /// </summary>
+    [TestCase("<div style='display:flex;width:400px'><div id=x style='%width:40px'></div><div id=y style='flex:1'></div></div>", "x:0,64 y:64,336", TestName = "{m}(width)")]
+    [TestCase("<div style='display:flex;width:400px'><div id=x style='%flex:0 0 40px'></div><div id=y style='flex:1'></div></div>", "x:0,64 y:64,336", TestName = "{m}(flex-basis)")]
+    [TestCase("<div style='display:flex;width:400px'><div id=x style='%flex:1;max-width:40px'></div><div id=y style='flex:1'></div></div>", "x:0,64 y:64,336", TestName = "{m}(max-width)")]
+    [TestCase("<div style='display:flex;width:400px'><div id=x style='%flex:none;width:10px;min-width:40px'></div><div id=y style='flex:1'></div></div>", "x:0,64 y:64,336", TestName = "{m}(min-width)")]
+    [TestCase("<div style='display:flex;width:400px'><div id=x style='box-sizing:border-box;padding:0 10%;flex:0 0 40px'></div><div id=y style='flex:1'></div></div>", "x:0,80 y:80,320", TestName = "{m}(percentage padding)")]
+    [TestCase("<div style='display:flex;width:400px'><div id=x style='box-sizing:border-box;padding:0 10px;flex:1'></div><div id=y style='flex:1'></div></div>", "x:0,210 y:210,190", TestName = "{m}(grows from its padding)")]
+    [TestCase("<div style='display:flex;width:400px'><div id=x style='box-sizing:border-box;padding:0 10px;flex:1 1 100px'></div><div id=y style='flex:1 1 100px'></div></div>", "x:0,200 y:200,200", TestName = "{m}(grows from a wider basis)")]
+    [TestCase("<div style='display:flex;width:50px'><div id=x style='%flex:0 1 100px;min-width:0'></div><div id=y></div></div>", "x:0,64 y:64,0", TestName = "{m}(shrinks)")]
+    [TestCase("<div style='display:flex;width:50px'><div id=x style='padding:0 30px;flex:0 1 100px;min-width:0'></div><div id=y></div></div>", "x:0,60 y:60,0", TestName = "{m}(content-box shrinks)")]
+    // Edge rounds these to its 1/64px: 78.58 and 121.42.
+    [TestCase("<div style='display:flex;width:200px'><div id=x style='%flex:0 1 100px;min-width:0'></div><div id=y style='flex:0 1 300px;min-width:0'></div></div>", "x:0,78.57 y:78.57,121.43", TestName = "{m}(shrinks by its content)")]
+    [TestCase("<div style='display:flex;flex-wrap:wrap;width:120px'><div id=x style='%flex:0 0 40px'></div><div id=y style='%flex:0 0 40px'></div></div>", "x:0,64 y:0,64", TestName = "{m}(wraps)")]
+    [TestCase("<div style='display:flex;width:400px'><div id=x style='display:flex'><div style='%width:40px'></div></div><div id=y style='flex:1'></div></div>", "x:0,64 y:64,336", TestName = "{m}(in a content-sized row)")]
+    [TestCase("<div style='display:flex;width:70px'><div id=x style='display:flex'><div style='%width:40px'></div></div><div id=y style='flex:0 0 40px'></div></div>", "x:0,64 y:64,40", TestName = "{m}(in a content-sized row that must shrink)")]
+    [TestCase("<div style='%width:40px' id=x><div id=y></div></div>", "x:0,64 y:32,0", TestName = "{m}(a block's width)")]
+    [TestCase("<div style='width:400px'><div id=x style='%max-width:40px'></div><div id=y style='%width:10%'></div></div>", "x:0,64 y:0,64", TestName = "{m}(a block's max-width and percentage width)")]
+    [TestCase("<div style='width:40px'><div id=x style='min-width:0;padding:0 30px'></div><div id=y style='%width:70px'></div></div>", "x:0,60 y:0,70", TestName = "{m}(a block in a narrower parent)")]
+    [TestCase("<div style='display:flex;flex-direction:column;width:400px'><div id=x style='%width:40px'></div><div id=y></div></div>", "x:0,64 y:0,400", TestName = "{m}(an item of a column)")]
+    public async Task ABoxIsNeverNarrowerThanItsPaddingAndBorder(string markup, string expected)
+    {
+        await using var browser = NewBrowser();
+        var page = await PageWithAsync(browser, markup.Replace("'%", "'box-sizing:border-box;padding:0 30px;border:2px solid;", StringComparison.Ordinal));
+        (await Boxes(page, "x", "y")).Should().Be(expected);
+        page.Errors.Should().BeEmpty();
+    }
+
+    /// <summary>
     /// https://drafts.csswg.org/css-flexbox/#min-size-auto: only a scroll container's automatic minimum is zero. Overflow
     /// <c>clip</c> makes no scroll container, so a clipped item keeps its content; one whose other axis is hidden is
     /// one, since its visible axis then computes to <c>auto</c> (https://drafts.csswg.org/css-overflow-3/#overflow-properties).
