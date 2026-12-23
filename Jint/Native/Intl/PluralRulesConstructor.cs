@@ -113,10 +113,10 @@ internal sealed partial class PluralRulesConstructor : Constructor
         else
         {
             // Use fraction digits - validate them now
-            var minFrac = hasMinFrac ? GetNumberOptionFromValue(minFracValue, "minimumFractionDigits", 0, 20, 0) : 0;
+            var minFrac = hasMinFrac ? GetNumberOptionFromValue(minFracValue, "minimumFractionDigits", 0, 100, 0) : 0;
             minimumFractionDigits = minFrac;
             var maxFracDefault = System.Math.Max(minFrac, 3);
-            maximumFractionDigits = hasMaxFrac ? GetNumberOptionFromValue(maxFracValue, "maximumFractionDigits", minFrac, 20, maxFracDefault) : maxFracDefault;
+            maximumFractionDigits = hasMaxFrac ? GetNumberOptionFromValue(maxFracValue, "maximumFractionDigits", minFrac, 100, maxFracDefault) : maxFracDefault;
         }
 
         // Rounding options (in spec order)
