@@ -433,7 +433,7 @@ internal sealed partial class AtomicsInstance : BuiltinShapeObject
             replacement = TypeConverter.ToIntegerOrInfinity(replacementValue);
         }
 
-        ta._viewedArrayBuffer.AssertNotDetached();
+        RevalidateAtomicAccess(ta, byteIndexInBuffer);
 
         return DoAtomicCompareExchange(ta, byteIndexInBuffer, expected, replacement);
     }
@@ -476,7 +476,7 @@ internal sealed partial class AtomicsInstance : BuiltinShapeObject
         var taRecord = ValidateIntegerTypedArray(typedArray);
         var byteIndexInBuffer = ValidateAtomicAccess(taRecord, index);
         var ta = taRecord.Object;
-        ta._viewedArrayBuffer.AssertNotDetached();
+        RevalidateAtomicAccess(ta, byteIndexInBuffer);
 
         return DoAtomicLoad(ta, byteIndexInBuffer);
     }
@@ -592,7 +592,7 @@ internal sealed partial class AtomicsInstance : BuiltinShapeObject
             v = TypeConverter.ToIntegerOrInfinity(value);
         }
 
-        ta._viewedArrayBuffer.AssertNotDetached();
+        RevalidateAtomicAccess(ta, byteIndexInBuffer);
 
         DoAtomicStore(ta, byteIndexInBuffer, v);
 
@@ -919,6 +919,28 @@ internal sealed partial class AtomicsInstance : BuiltinShapeObject
         return (int) (accessIndex * elementSize + offset);
     }
 
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-revalidateatomicaccess
+    /// </summary>
+    /// <remarks>
+    /// Coercing an argument can run script that detaches or shrinks the buffer, so an access validated before the
+    /// coercion is validated again after it.
+    /// </remarks>
+    private void RevalidateAtomicAccess(JsTypedArray ta, int byteIndexInBuffer)
+    {
+        var taRecord = IntrinsicTypedArrayPrototype.MakeTypedArrayWithBufferWitnessRecord(ta, ArrayBufferOrder.Unordered);
+        if (taRecord.IsTypedArrayOutOfBounds)
+        {
+            Throw.TypeError(_realm, "TypedArray is out of bounds");
+        }
+
+        var elementLastByteIndex = byteIndexInBuffer + ta._arrayElementType.GetElementSize() - 1;
+        if (elementLastByteIndex >= taRecord.CachedBufferByteLength)
+        {
+            Throw.RangeError(_realm, "Invalid atomic access index");
+        }
+    }
+
     private static bool IsIntegerTypedArray(TypedArrayElementType type)
     {
         return type switch
@@ -964,7 +986,7 @@ internal sealed partial class AtomicsInstance : BuiltinShapeObject
             v = TypeConverter.ToIntegerOrInfinity(value);
         }
 
-        ta._viewedArrayBuffer.AssertNotDetached();
+        RevalidateAtomicAccess(ta, byteIndexInBuffer);
 
         return DoAtomicOperation(ta, byteIndexInBuffer, v, op);
     }

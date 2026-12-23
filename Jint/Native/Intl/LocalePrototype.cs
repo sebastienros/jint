@@ -316,18 +316,46 @@ internal sealed partial class LocalePrototype : Prototype
     }
 
     /// <summary>
-    /// https://tc39.es/ecma402/#sec-Intl.Locale.prototype.getNumberingSystems
+    /// https://tc39.es/ecma402/#sec-numberingsystemsoflocale
     /// </summary>
+    /// <remarks>
+    /// The numbering system a formatter defaults to in the locale comes first, and the locale's native one follows where
+    /// that is another. ECMA-402 lists the default alone until https://github.com/tc39/ecma402/pull/1074 lands, and
+    /// test262 already expects both.
+    /// </remarks>
     [JsFunction]
     private JsArray GetNumberingSystems(JsValue thisObject)
     {
         var locale = ValidateLocale(thisObject);
 
-        // Return array of numbering systems
-        // Most locales use "latn" (Latin digits 0-9)
-        var result = new JsArray(Engine, 1);
-        result.SetIndexValue(0, locale.NumberingSystem ?? "latn", updateLength: true);
-        return result;
+        // 1. If loc.[[NumberingSystem]] is not undefined, return CreateArrayFromList(« loc.[[NumberingSystem]] »).
+        if (locale.NumberingSystem is not null)
+        {
+            return CreateArrayOfOne(locale.NumberingSystem);
+        }
+
+        // 2. Let match be LookupMatchingLocaleByPrefix(%Intl.NumberFormat%.[[AvailableLocales]], « loc.[[Locale]] »).
+        var foundLocale = IntlUtilities.BestAvailableLocale(
+            IntlUtilities.GetAvailableLocales(),
+            UnicodeExtension.RemoveSequence(locale.Locale));
+
+        // 4. Else, let list be « "latn" ».
+        if (foundLocale is null)
+        {
+            return CreateArrayOfOne("latn");
+        }
+
+        // 3. If match is not undefined, the numbering systems of foundLocale.
+        var preferred = IntlUtilities.GetLocaleDefaultNumberingSystem(Engine, foundLocale) ?? "latn";
+        var native = DefaultNumberingSystemData.NativeOf(foundLocale);
+        if (native is null
+            || string.Equals(native, preferred, StringComparison.Ordinal)
+            || !IntlUtilities.IsSupportedNumberingSystem(Engine, native))
+        {
+            return CreateArrayOfOne(preferred);
+        }
+
+        return new JsArray(Engine, [JsString.Create(preferred), JsString.Create(native)]);
     }
 
     /// <summary>

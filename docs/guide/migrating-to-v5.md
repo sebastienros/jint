@@ -2207,13 +2207,13 @@ new Intl.DateTimeFormat('en', { calendar: 'mayan', year: 'numeric', timeZone: 'U
 ```
 
 `islamic` and `islamic-rgsa` are the one place the two services still part, and they part because the two
-specifications ask for different things: [CreateDateTimeFormat](https://tc39.es/ecma402/#sec-createdatetimeformat)
-step 9 requires a formatter asking for one to resolve to another available calendar, and `Temporal` refuses
-them outright. That is now stated once, beside the list, instead of being an accident of two switches
-disagreeing.
+specifications ask for different things: `Temporal` refuses both unless a host's provider claims them, while
+[CreateDateTimeFormat](https://tc39.es/proposal-intl-era-monthcode/#sec-createdatetimeformat) resolves `islamic`
+to `islamic-tbla` and ignores `islamic-rgsa`, which leaves the locale's own calendar. In 4.x a formatter resolved
+both to `islamic-civil`, one day apart from `islamic-tbla`; ask for `islamic-civil` by name to keep it.
 
-Nothing an unconfigured engine does changes: the sixteen, the two deprecated identifiers and the aliases all
-behave exactly as the four tables made them behave.
+Nothing else an unconfigured engine does changes: the sixteen and the aliases behave exactly as the four tables
+made them behave.
 
 **What could break:** a host overriding `ICldrProvider.GetSupportedCalendars`. See [2. Removed API](#2-removed-api).
 ### 4.39 A host object's `Symbol.dispose`, `Symbol.asyncDispose` and `toJSON` belong to its own realm ([#3365](https://github.com/sebastienros/jint/issues/3365))
@@ -10226,6 +10226,168 @@ Date.parse("2020-13-01");             // 4.x / earlier 5.0: 1578873600000       
 
 **What could break:** a script that passes year-day-month strings and relied on the swap for days above 12.
 
+### 4.293 `Intl` reads numeric strings exactly, and rounds them as the options say
+
+[ToIntlMathematicalValue](https://tc39.es/ecma402/#sec-tointlmathematicalvalue) keeps every digit of a string and of a
+BigInt. `Intl.NumberFormat` did so for some long decimal strings only, and rounded those and every BigInt half up whatever
+`roundingMode`, `roundingIncrement` and `roundingPriority` said. `Intl.PluralRules` converted to a Number first, so a
+BigInt was a `TypeError`:
+
+```js
+new Intl.NumberFormat("en").format("9007199254740993");   // 4.x / earlier 5.0: "9,007,199,254,740,992"   5.x: "9,007,199,254,740,993"
+new Intl.NumberFormat("en").format("1" + "0".repeat(400)); // 4.x / earlier 5.0: "10,000,…"                5.x: "∞"
+new Intl.NumberFormat("en", { roundingMode: "ceil", maximumFractionDigits: 0 })
+    .format("1.0000000000000001");                        // 4.x / earlier 5.0: "1"                       5.x: "2"
+new Intl.NumberFormat("en", { style: "currency", currency: "USD" })
+    .format("9007199254740993.25");                       // 4.x / earlier 5.0: "$9,…,994.00"             5.x: "$9,…,993.25"
+new Intl.PluralRules("en").select(1n);                    // 4.x / earlier 5.0: TypeError                 5.x: "one"
+```
+
+The `compact`, `scientific` and `engineering` notations still write such a value from the nearest Number.
+
+A unit is singular when the number written is a one, so `1.2` litres without fraction digits is `1 liter`, not `1 liters`.
+`Intl.PluralRules` also takes up to 100 fraction digits, as `Intl.NumberFormat` does, where it stopped at 20.
+
+**What could break:** a recorded string of such a value. A decimal string that rounds to an infinite Number is now
+infinity; pass a BigInt to format an integer of any size.
+
+### 4.294 `Temporal` checks its strings whole, and `islamic` is not one of its calendars
+
+`Temporal` types that ignore a string's time zone annotation did not look at it. They now parse it as
+[the grammar](https://tc39.es/proposal-temporal/#sec-temporal-iso8601grammar) says, and it has to be the first annotation.
+`islamic` and `islamic-rgsa` are identifiers for `Intl.DateTimeFormat` alone
+([4.38](#4-38-one-list-of-calendars-and-icalendarprovider-owns-it-3404)), but only property bags refused them:
+
+```js
+Temporal.PlainDate.from("2025-01-01[Europe/]");              // 4.x / earlier 5.0: 2025-01-01   5.x: RangeError
+Temporal.PlainDate.from("2025-01-01[u-ca=iso8601][UTC]");    // 4.x / earlier 5.0: 2025-01-01   5.x: RangeError
+Temporal.PlainDate.from("2025-01-01[u-ca=islamic]");         // 4.x / earlier 5.0: accepted     5.x: RangeError
+new Temporal.PlainDate(2025, 1, 1, "islamic");               // 4.x / earlier 5.0: accepted     5.x: RangeError
+```
+
+`Temporal.PlainDateTime.from` had two faults of its own: it refused a date with an annotation and no time, and it read a
+calendar it did not know as `iso8601`:
+
+```js
+Temporal.PlainDateTime.from("2025-01-01[u-ca=gregory]");     // 4.x / earlier 5.0: RangeError            5.x: 2025-01-01T00:00:00[u-ca=gregory]
+Temporal.PlainDateTime.from("2025-01-01T10:00[u-ca=mayan]"); // 4.x / earlier 5.0: 2025-01-01T10:00:00   5.x: RangeError
+```
+
+`Temporal.ZonedDateTime` and a `relativeTo` string looked only for the time zone and the calendar when the string had no time.
+They now check every annotation, with a time or without one, and read the time zone and the calendar before the options:
+
+```js
+Temporal.ZonedDateTime.from("2025-01-01[UTC][!foo=bar]");                 // 4.x / earlier 5.0: accepted                  5.x: RangeError
+Temporal.ZonedDateTime.from("2025-01-01[UTC][Asia/Tokyo]");               // 4.x / earlier 5.0: midnight in Tokyo         5.x: RangeError
+Temporal.ZonedDateTime.from("2025-01-01T00:00Z[u-ca=iso8601][UTC]");      // 4.x / earlier 5.0: accepted                  5.x: RangeError
+Temporal.ZonedDateTime.from("2025-01-01[UTC][u-ca=gregory][u-ca=roc]");   // 4.x / earlier 5.0: the last calendar, roc    5.x: the first, gregory
+```
+
+A string that stands for a time zone or a calendar was only searched for one. It is now checked whole, so what is no ISO string
+is a `RangeError`, and one that is may also be a time or have an offset. A Temporal type that reads a time or an instant checks
+what stands around it too:
+
+```js
+const zone = s => Temporal.Now.zonedDateTimeISO(s).timeZoneId;
+zone("2025-01-01[u-ca=iso8601][UTC]");                                         // 4.x / earlier 5.0: -01:00       5.x: RangeError
+zone("garbage[UTC]");                                                          // 4.x / earlier 5.0: UTC          5.x: RangeError
+zone("2025-01-01T00:00[!UTC]");                                                // 4.x / earlier 5.0: RangeError   5.x: UTC
+zone("T10:00+01:00");                                                          // 4.x / earlier 5.0: RangeError   5.x: +01:00
+zone("-00:00");                                                                // 4.x / earlier 5.0: -00:00       5.x: +00:00
+Temporal.PlainDate.from("2025-01-01").withCalendar("2025-99-99");              // 4.x / earlier 5.0: iso8601      5.x: RangeError
+Temporal.PlainDate.from("2025-01-01").withCalendar("2025-01[u-ca=gregory]");   // 4.x / earlier 5.0: gregory      5.x: RangeError
+Temporal.PlainTime.from("garbageT10:00");                                      // 4.x / earlier 5.0: 10:00:00     5.x: RangeError
+Temporal.PlainTime.from("12-34-56");                                           // 4.x / earlier 5.0: 12:34:56     5.x: RangeError
+Temporal.PlainTime.from("13-14");                                              // 4.x / earlier 5.0: 13:14:00     5.x: 13:00:00, at offset -14
+Temporal.PlainTime.from("T10:60");                                             // 4.x / earlier 5.0: 10:59:00     5.x: RangeError
+Temporal.Instant.from("2025-0101T00:00Z");                                     // 4.x / earlier 5.0: accepted     5.x: RangeError
+```
+
+The types that need no time read a string's time and offset with looser rules of their own, or not at all. They now ask of it what the
+other types do, and a year-month or a month-day stands alone, without a time. In a calendar other than `iso8601`,
+`Temporal.PlainYearMonth` keeps the first day of the calendar's month, and `Temporal.PlainMonthDay` finds the calendar's day:
+
+```js
+Temporal.PlainDate.from("2025-01-01T12:34+24:00");           // 4.x / earlier 5.0: 2025-01-01              5.x: RangeError
+Temporal.PlainDateTime.from("2025-01-01T12:34+01:60");       // 4.x / earlier 5.0: 2025-01-01T12:34:00     5.x: RangeError
+Temporal.PlainDateTime.from("2025-01-01T12-34");             // 4.x / earlier 5.0: 2025-01-01T12:00:00     5.x: RangeError
+Temporal.PlainYearMonth.from("2025-01T10:00");               // 4.x / earlier 5.0: 2025-01                 5.x: RangeError
+Temporal.PlainYearMonth.from("20250-01");                    // 4.x / earlier 5.0: +020250-01              5.x: RangeError
+Temporal.PlainYearMonth.from("+0020250101");                 // 4.x / earlier 5.0: +202501-01              5.x: 2025-01
+Temporal.PlainYearMonth.from("2023-01-15[u-ca=hebrew]");     // 4.x / earlier 5.0: 2023-01-15[u-ca=hebrew]   5.x: 2022-12-25[u-ca=hebrew]
+Temporal.PlainMonthDay.from("2025-01-01T10:00+24:00");       // 4.x / earlier 5.0: 01-01                   5.x: RangeError
+Temporal.PlainMonthDay.from("+999999-01-01T00:00");          // 4.x / earlier 5.0: RangeError              5.x: 01-01
+Temporal.PlainMonthDay.from("2025-01-15[u-ca=gregory]");     // 4.x / earlier 5.0: NotSupportedException   5.x: 1972-01-15[u-ca=gregory]
+Temporal.PlainMonthDay.from("2023-01-15T00:00[u-ca=hebrew]"); // 4.x / earlier 5.0: 1972-01-15[u-ca=hebrew]   5.x: 1972-12-27[u-ca=hebrew]
+```
+
+For a calendar that only the host's `ICalendarProvider` has, `Temporal.PlainDate.prototype.toPlainYearMonth` and the arithmetic of
+`Temporal.PlainYearMonth` took the first day of the ISO month. They now ask the provider for the first day of the calendar's month.
+
+The constructors take a name alone. `Temporal.ZonedDateTime` took an ISO string with a time zone annotation as its time zone, and
+`Temporal.PlainDate`, `Temporal.PlainYearMonth` and `Temporal.PlainMonthDay` took a `Temporal` object as their calendar:
+
+```js
+new Temporal.ZonedDateTime(0n, "2025-01-01T00:00Z[UTC]");             // 4.x / earlier 5.0: accepted   5.x: RangeError
+new Temporal.PlainDate(2025, 1, 1, Temporal.PlainDate.from("2025-01-01[u-ca=gregory]")); // 4.x / earlier 5.0: gregory   5.x: TypeError
+```
+
+On every type, the key and the value of an annotation follow the grammar (`[1foo=bar]` and `[foo=]` do not), and so do the digits.
+`Temporal.PlainDate.from("٢٠٢٥-01-01")` ended the run with a `FormatException`. A string may no longer end with a
+newline.
+
+Annotations with nothing before them, as in `Temporal.PlainDate.from("[UTC]")`, are a `RangeError` too. They ended the run with
+an `ArgumentOutOfRangeException`.
+
+`from` reads its options before it checks a string's date against the limits, so `null` as options is a `TypeError` for a date
+outside them as well. In the `coptic`, `ethiopic` and `ethioaa` calendars, the month-day `M04-22` has 1972-12-31 as its
+reference date, the later of the two in 1972. It had 1972-01-01.
+
+**What could break:** a script that passes such a string: name the time zone or the calendar itself, `zonedDateTime.timeZoneId`
+or `date.calendarId` where there is an object. And a script that uses `islamic`. Name `islamic-civil`, `islamic-tbla` or
+`islamic-umalqura` instead, or register an `ICalendarProvider` that claims `islamic`, which property bags now accept too.
+
+### 4.295 An array that is not extensible gains no elements from `push`, `unshift`, `splice` or `shift`
+
+The dense paths of these four methods added the element. Each now throws the `TypeError` that
+[a refused `Set`](https://tc39.es/ecma262/#sec-ordinarysetwithowndescriptor) asks for, as V8 does, and leaves the array as it was:
+
+```js
+const array = Object.preventExtensions([1, 2, 3]);
+array.push(4);         // 4.x / earlier 5.0: 4, and the array grew   5.x: TypeError
+array.unshift(0);      // 4.x / earlier 5.0: 4, and the array grew   5.x: TypeError
+array.splice(1, 0, 9); // 4.x / earlier 5.0: [], and the array grew  5.x: TypeError
+```
+
+Moving an element into a hole creates a property as well, so `shift` and `splice` throw for that on an array with holes.
+`slice`, `splice` and `concat` throw when the array that `Symbol.species` supplies for their result is not extensible; they
+filled it.
+
+**What could break:** a script that adds to an array after `Object.preventExtensions`.
+
+### 4.296 `Intl.Locale.prototype.getNumberingSystems` answers for the locale, not always `latn`
+
+It answered `["latn"]` for every locale that named no numbering system itself. It now lists the one a formatter defaults to in
+that locale, then CLDR's native one where that is another:
+
+```js
+new Intl.Locale("ar-SA").getNumberingSystems(); // 4.x / earlier 5.0: ["latn"]   5.x: ["arab"]
+new Intl.Locale("hi").getNumberingSystems();    // 4.x / earlier 5.0: ["latn"]   5.x: ["latn", "deva"]
+```
+
+**What could break:** code that reads the answer as one element. The first element is still the default.
+
+### 4.297 Smaller corrections from test262
+
+- **`Atomics`** validates an access again after it converts the value. When the conversion shrank or detached the buffer, the
+  access is a `RangeError` or a `TypeError` ([RevalidateAtomicAccess](https://tc39.es/ecma262/#sec-revalidateatomicaccess));
+  a shrunk buffer could raise a CLR `IndexOutOfRangeException` out of `Evaluate`.
+- **An iterator helper** suspended at a value is running while its `return` closes the underlying iterator, so calling the
+  helper from inside that close is a `TypeError`; it answered `{ done: true }`. The same holds while it closes the iterator
+  because its callback threw. A `flatMap` helper also closes the outer iterator when closing the inner one throws.
+- **A sticky RegExp** with the `u` or `v` flag and a `lastIndex` inside a surrogate pair starts at the pair. It did not match.
+- **`Intl.Collator`** keeps `-u-kn-false` and `-u-kf-false` in `resolvedOptions().locale`. It dropped them.
+
 ### 4.300 On Windows, `Temporal` no longer accepts `Asia/Mumbai`, which is not a time zone name
 
 India's zone is `Asia/Kolkata` in the tz database, and `Asia/Calcutta` is its Link; there is no `Asia/Mumbai`.
@@ -10829,6 +10991,7 @@ host loop; it holds the thread for as long as `Options.WebApi.Fetch.Timeout` and
 fires only when the loop gets a turn and never inside a long-running one — which is what
 `xhr/xhr-timeout-longtask.any.js` requires of it. An engine nobody pumps therefore never fires
 one; `Options.WebApi.Fetch.Timeout` stays CLR-side and is what bounds such an engine's socket.
+The request's own `timeout` is measured on `Options.WebApi.Timers.TimeProvider`, as every timer is.
 
 `Options.WebApi.Xhr.DocumentParser` is the one new options group: a
 `Func<Engine, string, string, JsValue?>` handed the engine, the decoded body and the final MIME

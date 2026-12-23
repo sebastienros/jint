@@ -184,19 +184,9 @@ public sealed class IcuCldrProvider : ICldrProvider
         }
     }
 
+    // ICU4N is ICU 60, whose CLDR data predates defaults CLDR has changed since: it still answers arab for ar.
     public string? GetDefaultNumberingSystem(string locale)
-    {
-        try
-        {
-            var culture = new UCultureInfo(locale);
-            var ns = NumberingSystem.GetInstance(culture);
-            return ns?.Name;
-        }
-        catch
-        {
-            return _fallback.GetDefaultNumberingSystem(locale);
-        }
-    }
+        => _fallback.GetDefaultNumberingSystem(locale);
 
     public Jint.Native.Intl.CurrencyData? GetCurrencyData(string locale, string currencyCode)
         => _fallback.GetCurrencyData(locale, currencyCode);

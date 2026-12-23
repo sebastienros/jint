@@ -422,7 +422,7 @@ internal sealed class LocaleConstructor : Constructor
 
     /// <summary>
     /// https://tc39.es/ecma402/#sec-Intl.Locale steps 22-24 — the <c>firstDayOfWeek</c> option is read
-    /// with <c>GetOption(options, "firstDayOfWeek", string, empty, undefined)</c>, so every value is
+    /// with <c>GetStringOption(options, "firstDayOfWeek", coerce, any, undefined)</c>, so every value is
     /// coerced with ToString before anything inspects it; the result is mapped by
     /// https://tc39.es/ecma402/#sec-weekdaytouvalue and then checked against the <c>type</c>
     /// Unicode locale nonterminal.

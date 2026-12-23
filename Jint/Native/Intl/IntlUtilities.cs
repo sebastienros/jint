@@ -1660,7 +1660,8 @@ internal static class IntlUtilities
     }
 
     /// <summary>
-    /// https://tc39.es/ecma402/#sec-getoption
+    /// https://tc39.es/ecma262/#sec-getstringoption and https://tc39.es/ecma262/#sec-getbooleanoption in one:
+    /// <paramref name="type"/> says which, and a value of another type is coerced.
     /// </summary>
     internal static JsValue GetOption(
         Engine engine,
@@ -1711,7 +1712,7 @@ internal static class IntlUtilities
     }
 
     /// <summary>
-    /// https://tc39.es/ecma402/#sec-getoption
+    /// https://tc39.es/ecma262/#sec-getbooleanoption
     /// </summary>
     internal static bool GetBooleanOption(Engine engine, JsValue options, string property, bool fallback)
     {

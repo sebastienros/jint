@@ -1,4 +1,3 @@
-using System.Globalization;
 using Jint.Native.Function;
 using Jint.Native.Object;
 using Jint.Runtime;
@@ -14,7 +13,6 @@ namespace Jint.Native.Temporal;
 internal sealed partial class PlainMonthDayConstructor : Constructor
 {
     private static readonly JsString _functionName = new("PlainMonthDay");
-    private static readonly char[] TimeSuffixChars = { 'T', ' ', '[' };
 
     internal PlainMonthDayConstructor(
         Engine engine,
@@ -51,18 +49,9 @@ internal sealed partial class PlainMonthDayConstructor : Constructor
             return ToTemporalMonthDay(item, "constrain");
         }
 
-        // For strings, parse first (fail fast if invalid), then read options
         if (item.IsString())
         {
-            // Parse string first - this will throw if string is invalid
-            var result = ToTemporalMonthDay(item, "constrain");
-            // Only read options if parsing succeeded
-            if (!optionsValue.IsUndefined())
-            {
-                TemporalHelpers.GetOverflowOption(_realm, optionsValue);
-            }
-
-            return result;
+            return ToTemporalMonthDayFromString(item.ToString(), optionsValue);
         }
 
         // For objects, read fields first, then options (order matters for observable side effects)
@@ -92,27 +81,7 @@ internal sealed partial class PlainMonthDayConstructor : Constructor
         var calendarArg = arguments.At(2);
         var referenceYear = arguments.At(3);
 
-        string calendar;
-        if (calendarArg.IsUndefined())
-        {
-            calendar = "iso8601";
-        }
-        else
-        {
-            // Calendar argument must be a calendar ID, not an ISO string
-            // Check the original input before canonicalization
-            if (calendarArg.IsString())
-            {
-                var calendarStr = calendarArg.ToString();
-                if (TemporalHelpers.LooksLikeIsoDateString(calendarStr))
-                {
-                    Throw.RangeError(_realm, $"Unsupported calendar: {calendarStr}");
-                }
-            }
-
-            // Use ToTemporalCalendarIdentifier for spec-compliant conversion
-            calendar = TemporalHelpers.ToTemporalCalendarIdentifier(_engine, _realm, calendarArg);
-        }
+        var calendar = TemporalHelpers.ToConstructorCalendar(_engine, _realm, calendarArg);
 
         // Use a reference year - 1972 is a leap year so Feb 29 is valid
         var year = referenceYear.IsUndefined() ? 1972 : TemporalHelpers.ToIntegerWithTruncationAsInt(_realm, referenceYear);
@@ -149,14 +118,7 @@ internal sealed partial class PlainMonthDayConstructor : Constructor
 
         if (item.IsString())
         {
-            var str = item.ToString();
-            var parsed = ParseMonthDayString(str, out var parsedCalendar, _engine);
-            if (parsed is null)
-            {
-                Throw.RangeError(_realm, "Invalid month-day string");
-            }
-
-            return Construct(parsed.Value, parsedCalendar);
+            return ToTemporalMonthDayFromString(item.ToString(), Undefined);
         }
 
         if (item.IsObject())
@@ -168,6 +130,31 @@ internal sealed partial class PlainMonthDayConstructor : Constructor
 
         Throw.TypeError(_realm, "Invalid month-day");
         return null!;
+    }
+
+    /// <summary>
+    /// The string steps of https://tc39.es/proposal-temporal/#sec-temporal-totemporalmonthday.
+    /// The options are read once the string is known to be valid, and before its date is checked against the limits.
+    /// </summary>
+    private JsPlainMonthDay ToTemporalMonthDayFromString(string item, JsValue options)
+    {
+        var parts = TemporalHelpers.ParsePlainString(_engine, _realm, item, out var calendar);
+        var date = parts.Date ?? parts.MonthDay;
+        if (date is null)
+        {
+            Throw.RangeError(_realm, "Invalid month-day string");
+        }
+
+        TemporalHelpers.GetOverflowOption(_realm, options);
+
+        // The iso8601 calendar does not use the year, so there any year will do
+        if (!string.Equals(calendar, "iso8601", StringComparison.Ordinal)
+            && !TemporalHelpers.IsValidIsoDateTime(date.Value.Year, date.Value.Month, date.Value.Day))
+        {
+            Throw.RangeError(_realm, "Date is outside valid range");
+        }
+
+        return Construct(TemporalHelpers.IsoDateForCalendarMonthDay(_engine, _realm, calendar, date.Value), calendar);
     }
 
     private JsPlainMonthDay ToTemporalMonthDayFromFields(ObjectInstance obj, JsValue optionsValue)
@@ -184,8 +171,6 @@ internal sealed partial class PlainMonthDayConstructor : Constructor
             // Use ToTemporalCalendarIdentifier for spec-compliant conversion
             calendar = TemporalHelpers.ToTemporalCalendarIdentifier(_engine, _realm, calendarValue);
         }
-
-        TemporalHelpers.RejectTemporalUnsupportedCalendar(_engine, _realm, calendar);
 
         // 2. day - read and convert immediately
         var dayValue = obj.Get("day");
@@ -412,233 +397,5 @@ internal sealed partial class PlainMonthDayConstructor : Constructor
 
         // Store with reference year 1972 (the type represents just month+day)
         return Construct(new IsoDate(1972, date.Value.Month, date.Value.Day), calendar);
-    }
-
-    private static IsoDate? ParseMonthDayString(string input, out string parsedCalendar, Engine? engine = null)
-    {
-        parsedCalendar = "iso8601";
-
-        // Empty strings are invalid
-        if (string.IsNullOrEmpty(input))
-        {
-            return null;
-        }
-
-        // Strip annotations and extract calendar if present
-        var error = TemporalHelpers.StripAnnotations(engine, input, out var coreString, out var calendar);
-        if (error is not null)
-        {
-            // Annotation parsing error
-            return null;
-        }
-        // Canonicalize calendar annotation if present
-        var hasNonIsoCalendar = false;
-        if (calendar is not null)
-        {
-            var canonical = TemporalHelpers.CanonicalizeCalendar(engine, calendar);
-            if (canonical is null)
-            {
-                return null; // Invalid calendar
-            }
-            parsedCalendar = canonical;
-            hasNonIsoCalendar = !string.Equals(canonical, "iso8601", StringComparison.Ordinal);
-        }
-
-        // PlainMonthDay cannot have UTC designator
-        if (coreString.Contains('Z'))
-        {
-            return null;
-        }
-
-        // Check if there's a UTC offset or Z without a time component
-        // UTC offsets are only valid when there's a time component (T, t, or space)
-        var hasTimeSeparator = coreString.Contains('T') || coreString.Contains('t') || coreString.Contains(' ');
-        if (!hasTimeSeparator)
-        {
-            // Check for Z or offset after initial portion (position 2+ for --MM-DD or MM-DD formats)
-            for (var i = 2; i < coreString.Length; i++)
-            {
-                var c = coreString[i];
-                if (c == 'Z' || c == 'z' || c == '+')
-                {
-                    // Found Z or + offset without time component - invalid
-                    return null;
-                }
-            }
-        }
-
-        // Try parsing as --MM-DD or --MMDD format (ISO 8601 month-day)
-        if (coreString.Length >= 6 && coreString.StartsWith("--", StringComparison.Ordinal))
-        {
-            var rest = coreString.Substring(2);
-            var dashIndex = rest.IndexOf('-');
-            if (dashIndex >= 0)
-            {
-                var monthStr = rest.Substring(0, dashIndex);
-                var dayStr = rest.Substring(dashIndex + 1);
-
-                // Remove any suffix
-                var suffixIndex = dayStr.IndexOfAny(TimeSuffixChars);
-                if (suffixIndex >= 0)
-                {
-                    dayStr = dayStr.Substring(0, suffixIndex);
-                }
-
-                if (int.TryParse(monthStr, NumberStyles.Integer,
-                        CultureInfo.InvariantCulture, out var month) &&
-                    int.TryParse(dayStr, NumberStyles.Integer,
-                        CultureInfo.InvariantCulture, out var day))
-                {
-                    // Use 1972 as reference year (leap year)
-                    var date = TemporalHelpers.RegulateIsoDate(1972, month, day, "reject");
-                    if (date is not null)
-                    {
-                        if (hasNonIsoCalendar) return null;
-                        return date.Value;
-                    }
-                }
-            }
-
-            // Try parsing as --MMDD format (compact ISO month-day)
-            if (dashIndex < 0 && rest.Length == 4 && int.TryParse(rest, NumberStyles.Integer, CultureInfo.InvariantCulture, out var compactValue))
-            {
-                var month = compactValue / 100;
-                var day = compactValue % 100;
-                var date = TemporalHelpers.RegulateIsoDate(1972, month, day, "reject");
-                if (date is not null)
-                {
-                    if (hasNonIsoCalendar) return null;
-                    return date.Value;
-                }
-            }
-        }
-
-        // Try parsing as MMDD format (4-digit compact month-day without dashes)
-        if (coreString.Length == 4 && !coreString.Contains('-') && !hasTimeSeparator &&
-            int.TryParse(coreString, NumberStyles.Integer, CultureInfo.InvariantCulture, out var mmdd))
-        {
-            var month = mmdd / 100;
-            var day = mmdd % 100;
-            var date = TemporalHelpers.RegulateIsoDate(1972, month, day, "reject");
-            if (date is not null)
-            {
-                if (hasNonIsoCalendar) return null;
-                return date.Value;
-            }
-        }
-
-        // Try parsing as MM-DD format (but not full dates like YYYY-MM-DD)
-        if (coreString.Length >= 5 && coreString.Length <= 10)
-        {
-            var dashIndex = coreString.IndexOf('-');
-            if (dashIndex == 2)
-            {
-                var monthStr = coreString.Substring(0, dashIndex);
-                var rest = coreString.Substring(dashIndex + 1);
-
-                // Check if this looks like a month-day (not a full date)
-                var nextDash = rest.IndexOf('-');
-                if (nextDash < 0)
-                {
-                    var dayStr = rest;
-                    var suffixIndex = dayStr.IndexOfAny(TimeSuffixChars);
-                    if (suffixIndex >= 0)
-                    {
-                        dayStr = dayStr.Substring(0, suffixIndex);
-                    }
-
-                    if (int.TryParse(monthStr, NumberStyles.Integer,
-                            CultureInfo.InvariantCulture, out var month) &&
-                        int.TryParse(dayStr, NumberStyles.Integer,
-                            CultureInfo.InvariantCulture, out var day))
-                    {
-                        var date = TemporalHelpers.RegulateIsoDate(1972, month, day, "reject");
-                        if (date is not null)
-                        {
-                            if (hasNonIsoCalendar) return null;
-                            return date.Value;
-                        }
-                    }
-                }
-            }
-        }
-
-        // Try parsing as full date and extract month-day
-        return TryParseFullDateAsMonthDay(coreString, hasNonIsoCalendar, hasNonIsoCalendar ? parsedCalendar : null, engine);
-    }
-
-    private static IsoDate? TryParseFullDateAsMonthDay(string input, bool hasNonIsoCalendar, string? calendar = null, Engine? engine = null)
-    {
-        var parsed = TemporalHelpers.ParseIsoDate(input);
-        if (parsed is not null)
-        {
-            // For non-iso8601 calendars, the parsed year is used for calendar conversion
-            // so it must be within valid ISO limits
-            if (hasNonIsoCalendar && !TemporalHelpers.IsValidIsoDateTime(parsed.Value.Year, parsed.Value.Month, parsed.Value.Day))
-            {
-                return null;
-            }
-
-            if (hasNonIsoCalendar && calendar is not null)
-            {
-                // For non-ISO calendars, the parsed (calendarYear, monthCode, day) — derived
-                // from the parsed ISO date — is what determines the PMD's identity. Re-anchor
-                // by finding a canonical reference year (≈1972) where the same monthCode+day
-                // round-trip back. Otherwise we'd lose the year info: e.g. ISO 2023-01-01 in
-                // hebrew is M04 D08 (Tevet 8 of 5783), but ISO 1972-01-01 in hebrew is M04 D14
-                // (Tevet 14 of 5732), so simply replacing the year flips the calendar day.
-                var calFields = NonIsoCalendars.IsoToCalendarDate(calendar, parsed.Value, engine);
-                var canonicalYear = TemporalHelpers.FindCalendarReferenceYear(calendar, 1972, calFields.Month, calFields.Day, calFields.MonthCode);
-                var anchored = TemporalHelpers.CalendarDateToISO(null, null!, calendar, canonicalYear, calFields.Month, calFields.Day, "constrain", calFields.MonthCode);
-                if (anchored is not null)
-                {
-                    return anchored.Value;
-                }
-                // Fallback: keep the parsed ISO date as-is.
-                return parsed.Value;
-            }
-
-            // For PlainMonthDay, we only extract month and day — year range validation is not needed for iso8601
-            // Use 1972 as reference year (leap year, so Feb 29 is valid)
-            return new IsoDate(1972, parsed.Value.Month, parsed.Value.Day);
-        }
-
-        // Try parsing date-time string
-        var tIndex = input.IndexOf('T');
-        if (tIndex < 0)
-        {
-            tIndex = input.IndexOf('t');
-        }
-
-        if (tIndex < 0)
-        {
-            tIndex = input.IndexOf(' ');
-        }
-
-        if (tIndex > 0)
-        {
-            var dateString = input.Substring(0, tIndex);
-            parsed = TemporalHelpers.ParseIsoDate(dateString);
-            if (parsed is not null)
-            {
-                // Validate that the time component (after T) is well-formed
-                // Extract everything after the date: time, offset, etc.
-                var timeAndOffset = input.Substring(tIndex + 1);
-                if (!TemporalHelpers.IsValidTimeWithOffset(timeAndOffset))
-                {
-                    return null;
-                }
-
-                // Validate the original date is within limits
-                if (!TemporalHelpers.IsValidIsoDateTime(parsed.Value.Year, parsed.Value.Month, parsed.Value.Day))
-                {
-                    return null;
-                }
-
-                return new IsoDate(1972, parsed.Value.Month, parsed.Value.Day);
-            }
-        }
-
-        return null;
     }
 }

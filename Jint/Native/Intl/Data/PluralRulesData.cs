@@ -20,19 +20,30 @@ internal readonly record struct PluralOperands(decimal N, decimal I, decimal V, 
     internal static PluralOperands Of(string integerDigits, string fractionDigits, int exponent)
     {
         var trimmed = fractionDigits.TrimEnd('0');
-        var n = fractionDigits.Length == 0
-            ? Parse(integerDigits)
-            : decimal.Parse(integerDigits + "." + fractionDigits, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture);
-        return new PluralOperands(n, Parse(integerDigits), fractionDigits.Length, trimmed.Length, Parse(fractionDigits), Parse(trimmed), exponent);
+        var i = Parse(integerDigits);
+
+        // Every rule compares n, or its remainder, with whole numbers, so one half stands for any fraction. A decimal
+        // cannot hold all the digits: it overflows on the integer ones and rounds the fraction ones, 1.00...01 to 1.
+        var n = trimmed.Length == 0 ? i : i + 0.5m;
+        return new PluralOperands(n, i, fractionDigits.Length, trimmed.Length, Parse(fractionDigits), Parse(trimmed), exponent);
     }
 
     /// <summary>A relation's <c>a..b</c>: the value is an integer from <paramref name="low"/> to <paramref name="high"/>.</summary>
     internal static bool InRange(decimal value, decimal low, decimal high)
         => value == decimal.Truncate(value) && value >= low && value <= high;
 
-    // More digits than a decimal holds keep their last 27, which is all a rule's modulus reads.
+    // More digits than a decimal holds keep their last 27, which is all a rule's modulus, a power of ten, reads. The one
+    // before them keeps the number larger than any a rule names: 10^27 + 1 is not 1.
     private static decimal Parse(string digits)
-        => digits.Length == 0 ? 0 : decimal.Parse(digits.Length > 27 ? digits.Substring(digits.Length - 27) : digits, NumberStyles.None, CultureInfo.InvariantCulture);
+    {
+        digits = digits.TrimStart('0');
+        if (digits.Length > 27)
+        {
+            digits = string.Concat("1".AsSpan(), digits.AsSpan(digits.Length - 27));
+        }
+
+        return digits.Length == 0 ? 0 : decimal.Parse(digits, NumberStyles.None, CultureInfo.InvariantCulture);
+    }
 }
 
 /// <summary>
