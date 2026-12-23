@@ -75,8 +75,8 @@ its content keeps its rows, since an editor that sizes its layers from its conta
 An absolute box with both `top` and `bottom` set and an `auto` height covers its parent's box.
 
 **A block-level or inline-block box takes its own width.** Its `width`, else its containing block's, clamped by
-`min-width` and `max-width` (CSS 2 §10.3.3), resolved as `getComputedStyle` resolves them, with a percentage of the
-containing block's content width. Math that mixes the two — `calc(100% - 200px)`, `min(100%, 40rem)` — is text in a
+`min-width` and `max-width` and never less than its own padding and border (CSS 2 §10.3.3), resolved as
+`getComputedStyle` resolves them, with a percentage of the containing block's content width. Math that mixes the two — `calc(100% - 200px)`, `min(100%, 40rem)` — is text in a
 computed value, and `ResolvedLengths.Pixels`, which every length layout reads goes through, finishes it, no longer
 than a browser lays out (2²⁵px). A percentage padding is of the containing block's width as well, not of the box's own
 (CSS 2 §8.4): of a grid item's area, and of the positioned ancestor's padding box for an absolutely positioned box.
@@ -161,6 +161,8 @@ resolve, and the percentage in its `min-width` or padding is zero, which leaves 
 and each resolves against the width the row then gets, where a `content` basis is the item's content whatever its
 `width`. An item's `flex-basis`, `width`, `min-width` and `max-width` size its content box under the initial `content-box`, so its
 box adds its horizontal padding and border to them ([CSS Box Sizing 3](https://drafts.csswg.org/css-box-sizing-3/#box-sizing)).
+Under `border-box` they size the box, which is still no narrower than its padding and border: a `flex: 1` item starts
+from its padding, not from zero, and shrinks by its content alone.
 The UA sheet makes a button, a select, a button-like input and a table `border-box`, and in quirks mode every input but
 an image and a textarea too ([HTML §15.3.10](https://html.spec.whatwg.org/multipage/rendering.html#form-controls)).
 Only a scroll container — either axis `hidden`, `scroll` or `auto` — loses its automatic minimum; `overflow: clip` keeps

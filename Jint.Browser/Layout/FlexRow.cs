@@ -147,10 +147,12 @@ internal static class FlexRow
     /// <summary>
     /// What the flex layout algorithm needs of one item (https://drafts.csswg.org/css-flexbox/#algo-main-item): its
     /// flex base size, its used min and max main sizes, its hypothetical main size — the base size clamped by them,
-    /// which lines are collected with and a content-sized container counts — and its flex factors.
+    /// which lines are collected with and a content-sized container counts — its flex factors, and its horizontal
+    /// padding and border, which every one of the sizes includes and shrinking leaves alone. The last is zero for an
+    /// item that specifies no length, whose padding is not read.
     /// </summary>
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
-    internal readonly record struct Item(double Base, double Hypothetical, double Minimum, double Maximum, double Grow, double Shrink);
+    internal readonly record struct Item(double Base, double Hypothetical, double Minimum, double Maximum, double Grow, double Shrink, double Edges);
 
     /// <summary>
     /// The inner width of a row that is being sized from its items (https://drafts.csswg.org/css-flexbox/#algo-main-item,
@@ -170,8 +172,9 @@ internal static class FlexRow
     /// step 3.E), and its growth and shrinkage. A <c>content</c> basis skips the width (§9.2 step 3.E), except while a
     /// row is sized from its items (<see cref="Indefinite"/>): then an item whose basis is no length counts its width,
     /// as Edge's does. Under the initial <c>box-sizing: content-box</c> a specified length sizes the content box, and
-    /// the item's border box, which every width here is, adds its horizontal padding and border
-    /// (https://drafts.csswg.org/css-box-sizing-3/#box-sizing): read only for an item that specifies one.
+    /// the item's border box, which every width here is, adds its horizontal padding and border; under
+    /// <c>border-box</c> it sizes the border box, which is still no narrower than those
+    /// (https://drafts.csswg.org/css-box-sizing-3/#box-sizing). They are read only for an item that specifies a length.
     /// </summary>
     /// <param name="child">The item.</param>
     /// <param name="available">The container's inner width, which percentages resolve against, or <see cref="Indefinite"/>.</param>
@@ -181,18 +184,19 @@ internal static class FlexRow
     internal static Item ItemOf(Element child, double available, CssCascade.Traversal? cascade, Func<Element, double>? autoBasis, Func<Element, double>? autoMinimum)
     {
         var style = cascade?.LayoutOf(child);
-        var extra = double.NaN;
+        double? edges = null;
         var flexBasis = ResolvedText(style, "flex-basis", cascade);
-        var basis = ResolvedLengths.NonNegativePixels(flexBasis, available) is { } length ? length + Extra()
-            : (flexBasis != "content" || double.IsNaN(available)) && Resolved(style, "width", available, cascade) is { } width ? width + Extra()
+        var basis = ResolvedLengths.NonNegativePixels(flexBasis, available) is { } length ? BorderBox(length)
+            : (flexBasis != "content" || double.IsNaN(available)) && Resolved(style, "width", available, cascade) is { } width ? BorderBox(width)
             : autoBasis?.Invoke(child) ?? FlatLayout.RowHeight;
-        var maximum = Resolved(style, "max-width", available, cascade) is { } max ? max + Extra() : double.PositiveInfinity;
-        var minimum = Resolved(style, "min-width", CyclicBasis(available), cascade) is { } min ? min + Extra() : AutomaticMinimum();
+        var maximum = Resolved(style, "max-width", available, cascade) is { } max ? BorderBox(max) : double.PositiveInfinity;
+        var minimum = Resolved(style, "min-width", CyclicBasis(available), cascade) is { } min ? BorderBox(min) : AutomaticMinimum();
+        minimum = Math.Max(minimum, edges ?? 0);
         var grow = Number(style is null ? null : CssCascade.ValueOf(style, "flex-grow")) ?? 0;
         var shrink = Number(style is null ? null : CssCascade.ValueOf(style, "flex-shrink")) ?? 1;
-        return new Item(basis, Math.Max(Math.Min(basis, maximum), minimum), minimum, maximum, grow, shrink);
+        return new Item(basis, Math.Max(Math.Min(basis, maximum), minimum), minimum, maximum, grow, shrink, edges ?? 0);
 
-        double Extra() => double.IsNaN(extra) ? extra = ContentBoxExtra(style, available, cascade) : extra;
+        double BorderBox(double specified) => BorderBoxWidth(style!, specified, edges ??= HorizontalEdges(style!, available, cascade));
 
         // https://drafts.csswg.org/css-flexbox/#min-size-auto: an item that is not a scroll container does not shrink
         // below its content's minimum width. There is no text measurement here, so content is taken to be at least one
@@ -209,7 +213,7 @@ internal static class FlexRow
             }
 
             var content = autoMinimum?.Invoke(child) ?? FlatLayout.RowHeight;
-            var specified = Resolved(style, "width", available, cascade) is { } width ? width + Extra() : double.PositiveInfinity;
+            var specified = Resolved(style, "width", available, cascade) is { } width ? BorderBox(width) : double.PositiveInfinity;
             return Math.Min(Math.Min(specified, content), maximum);
         }
     }
@@ -226,17 +230,15 @@ internal static class FlexRow
         static bool Scrolls(string? overflow) => overflow is "hidden" or "scroll" or "auto" or "overlay";
     }
 
-    /// <summary>
-    /// What a <c>content-box</c> item's border box adds to a length it specifies: its horizontal padding, a percentage
-    /// of <paramref name="available"/>, and its border where its style draws one. Nothing under <c>border-box</c>.
-    /// </summary>
-    private static double ContentBoxExtra(Styling.NativeCssComputedStyle? style, double available, CssCascade.Traversal? cascade)
-    {
-        if (style is null || CssCascade.ValueOf(style, "box-sizing") == "border-box")
-        {
-            return 0;
-        }
+    // The border box a specified length gives an item whose horizontal padding and border are edges.
+    private static double BorderBoxWidth(Styling.NativeCssComputedStyle style, double specified, double edges)
+        => CssCascade.ValueOf(style, "box-sizing") == "border-box" ? Math.Max(specified, edges) : specified + edges;
 
+    /// <summary>
+    /// An item's horizontal padding, a percentage of <paramref name="available"/>, and its border where its style draws one.
+    /// </summary>
+    private static double HorizontalEdges(Styling.NativeCssComputedStyle style, double available, CssCascade.Traversal? cascade)
+    {
         var basis = CyclicBasis(available);
         var viewport = ViewportOf(cascade);
         return (Resolved(style, "padding-left", basis, cascade) ?? 0) + (Resolved(style, "padding-right", basis, cascade) ?? 0)
@@ -254,7 +256,7 @@ internal static class FlexRow
     {
         var style = cascade?.LayoutOf(child);
         var size = HasContent(child) ? autoMinimum?.Invoke(child) ?? FlatLayout.RowHeight : 0;
-        size = Math.Max(size, Resolved(style, "width", available, cascade) is { } width ? width + ContentBoxExtra(style, available, cascade) : 0);
+        size = Math.Max(size, Resolved(style, "width", available, cascade) is { } width ? BorderBoxWidth(style!, width, item.Edges) : 0);
         if (item.Grow == 0) size = Math.Min(size, item.Base);
         if (item.Shrink == 0) size = Math.Max(size, item.Base);
         return Math.Max(Math.Min(size, item.Maximum), item.Minimum);
@@ -312,7 +314,7 @@ internal static class FlexRow
                 unfrozen = true;
                 remaining -= items[i].Base;
                 factors += growing ? items[i].Grow : items[i].Shrink;
-                scaledShrink += items[i].Shrink * items[i].Base;
+                scaledShrink += items[i].Shrink * InnerBase(items[i]);
             }
 
             if (!unfrozen)
@@ -340,7 +342,7 @@ internal static class FlexRow
                 {
                     target += growing
                         ? remaining * item.Grow / factors
-                        : scaledShrink > 0 ? remaining * item.Shrink * item.Base / scaledShrink : 0;
+                        : scaledShrink > 0 ? remaining * item.Shrink * InnerBase(item) / scaledShrink : 0;
 
                     // Factors large enough to overflow share nothing, rather than leaving a width no step can settle.
                     if (!double.IsFinite(target))
@@ -364,6 +366,9 @@ internal static class FlexRow
                 }
             }
         }
+
+        // Step 4.c scales a shrink factor by the inner flex base size: the wider content gives up more, padding nothing.
+        static double InnerBase(in Item item) => Math.Max(0, item.Base - item.Edges);
     }
 
     /// <summary>

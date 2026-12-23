@@ -1235,24 +1235,15 @@ internal sealed class FlatLayout
             }
 
             // CSS Box Sizing 3: under the initial content-box, width, min-width and max-width size the content, and the
-            // box is that plus its own horizontal padding and border; under border-box they size the box itself.
-            var extra = ContentBoxExtra(element, style, available);
+            // box is that plus its own horizontal padding and border; under border-box they size the box itself,
+            // which its padding and border still have to fit in.
+            var (left, right) = Inset(style, available);
+            var edges = left + right;
+            var extra = CssCascade.ValueOf(style, "box-sizing") is "border-box" ? 0 : edges;
             var width = authored is { } own ? own + extra : available;
             if (maximum is { } max) width = Math.Min(width, max + extra);
             if (minimum is { } min) width = Math.Max(width, min + extra);
-            return width;
-        }
-
-        // What content-box sizing adds to an authored width: the box's own left and right padding and border.
-        private double ContentBoxExtra(Element element, Styling.NativeCssComputedStyle style, double available)
-        {
-            if (CssCascade.ValueOf(style, "box-sizing") is "border-box")
-            {
-                return 0;
-            }
-
-            var (left, right) = Inset(style, available);
-            return left + right;
+            return Math.Max(width, edges);
         }
 
         /// <summary>
