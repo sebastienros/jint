@@ -45,4 +45,19 @@ public class CalleeReferencePoolingTests
 
         engine._referencePool.CreatedCount.Should().BeLessThanOrEqualTo(MaxCreations);
     }
+
+    [Test]
+    public void ATaggedTemplateWhoseTagIsNotCallableReturnsTheReferenceAndTheArguments()
+    {
+        var engine = new Engine();
+        const string Run = "try { o.missing`${1}`; } catch { }";
+
+        engine.Execute("var o = {}; " + Run);
+        var pooledArrays = engine._jsValueArrayPool.PooledArrayCount;
+        engine.Execute($"for (var i = 0; i < {Iterations}; i++) {{ {Run} }}");
+
+        engine._referencePool.CreatedCount.Should().BeLessThanOrEqualTo(MaxCreations);
+        pooledArrays.Should().BeGreaterThan(0);
+        engine._jsValueArrayPool.PooledArrayCount.Should().BeGreaterThanOrEqualTo(pooledArrays);
+    }
 }

@@ -332,4 +332,63 @@ public class DestructuringTests
         Describe("function h({ a = () => {} } = {}) { return a; } describe(h())").Should().Be("fn:a");
         Describe("function i({ a = () => {} } = {}) { return a; } describe(i({ a: 1 }))").Should().Be("number:1");
     }
+
+    /// <summary>
+    /// The default is a NamedEvaluation of the class, so the name is there before the static elements run, whatever
+    /// the target is, declared or not (https://tc39.es/ecma262/#sec-runtime-semantics-keyeddestructuringassignmentevaluation).
+    /// </summary>
+    [TestCase("[K = #CLASS#] = []; show(K)")]
+    [TestCase("({ K = #CLASS# } = {}); show(K)")]
+    [TestCase("({ a: K = #CLASS# } = {}); show(K)")]
+    [TestCase("[[K = #CLASS#] = []] = []; show(K)")]
+    [TestCase("for ([K = #CLASS#] of [[]]) ; show(K)")]
+    [TestCase("for ({ K = #CLASS# } of [{}]) ; show(K)")]
+    [TestCase("for ([, K = #CLASS#] in { a: 1 }) ; show(K)")]
+    [TestCase("with ({}) { [K = #CLASS#] = []; } show(K)")]
+    [TestCase("(function () { eval('[K = #CLASS#] = []'); return show(K); })()")]
+    [TestCase("var K; [K = #CLASS#] = []; show(K)")]
+    [TestCase("var K; ({ K = #CLASS# } = {}); show(K)")]
+    [TestCase("let [K = #CLASS#] = []; show(K)")]
+    [TestCase("const { a: K = #CLASS# } = {}; show(K)")]
+    [TestCase("var { a: K = #CLASS# } = {}; show(K)")]
+    [TestCase("(function (K = #CLASS#) { return show(K); })()")]
+    [TestCase("(function ({ K = #CLASS# }) { return show(K); })({})")]
+    [TestCase("(({ a: K = #CLASS# }) => show(K))({})")]
+    [TestCase("(([K = #CLASS#]) => show(K))([])")]
+    [TestCase("(([K = #CLASS#]) => show(K))(new Set())")]
+    [TestCase("var r; for (let [K = #CLASS#] of [[]]) r = show(K); r")]
+    [TestCase("var r; try { throw []; } catch ([K = #CLASS#]) { r = show(K); } r")]
+    public void AClassDefaultHasItsNameBeforeItsStaticElementsRun(string source)
+    {
+        new Engine().Evaluate("function show(c) { return c.x + ',' + c.name; }" + source.Replace("#CLASS#", "class { static x = this.name; }"))
+            .AsString().Should().Be("K,K");
+    }
+
+    [TestCase("[f = () => {}] = []; f.name", "f")]
+    [TestCase("({ f = () => {} } = {}); f.name", "f")]
+    [TestCase("({ a: f = () => {} } = {}); f.name", "f")]
+    [TestCase("for ([f = () => {}] of [[]]) ; f.name", "f")]
+    [TestCase("[f = class { static name = ''; }] = []; f.name", "")]
+    [TestCase("({ f = class { static name = ''; } } = {}); f.name", "")]
+    [TestCase("(function (f = class { static name = ''; }) { return f.name; })()", "")]
+    [TestCase("[(f) = () => {}] = []; f.name", "")]
+    [TestCase("({ a: (f) = () => {} } = {}); f.name", "")]
+    [TestCase("[(f) = class { static x = this.name; }] = []; f.x + f.name", "")]
+    [TestCase("({ a: (f) = class { static x = this.name; } } = {}); f.x + f.name", "")]
+    public void ADefaultIsNamedOnlyAfterAnIdentifierReference(string source, string expected)
+    {
+        new Engine().Evaluate(source).AsString().Should().Be(expected);
+    }
+
+    [Test]
+    public void StrictCodeNamesTheClassDefaultAndThenRefusesTheUndeclaredTarget()
+    {
+        new Engine().Evaluate("""
+            'use strict';
+            var log = [];
+            try { [K = class { static { log.push(this.name); } }] = []; } catch (e) { log.push(e.name); }
+            try { ({ L = class { static { log.push(this.name); } } } = {}); } catch (e) { log.push(e.name); }
+            log.join();
+            """).AsString().Should().Be("K,ReferenceError,L,ReferenceError");
+    }
 }

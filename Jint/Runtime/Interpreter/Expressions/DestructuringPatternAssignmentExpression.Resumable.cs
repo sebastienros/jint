@@ -1,7 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using Jint.Native;
 using Jint.Native.Array;
-using Jint.Native.Function;
 using Jint.Native.Iterator;
 using Jint.Native.Object;
 using Environment = Jint.Runtime.Environments.Environment;
@@ -249,7 +248,6 @@ internal sealed partial class DestructuringPatternAssignmentExpression
                     }
 
                     JsValue value;
-                    var initializerEvaluated = false;
                     if (pendingValueIsFinal)
                     {
                         // The initializer had already run; the nested pattern on the left is what suspended.
@@ -260,8 +258,7 @@ internal sealed partial class DestructuringPatternAssignmentExpression
                         value = pendingValue ?? StepValue(iterator, ref done);
                         if (value.IsUndefined())
                         {
-                            initializerEvaluated = true;
-                            value = engine.GetOrBuildPropertyKeyExpression(assignmentPattern.Right).GetValue(context);
+                            value = EvaluateInitializer(context, assignmentPattern, property: null, engine.GetOrBuildPropertyKeyExpression(assignmentPattern.Right));
                             if (context.IsSuspended())
                             {
                                 close = false;
@@ -276,11 +273,6 @@ internal sealed partial class DestructuringPatternAssignmentExpression
                     }
                     else if (assignmentPattern.Left is Identifier leftIdentifier)
                     {
-                        if (initializerEvaluated && assignmentPattern.Right.IsAnonymousFunctionDefinition())
-                        {
-                            ((Function) value).SetFunctionName(leftIdentifier.Name);
-                        }
-
                         AssignToIdentifier(engine, leftIdentifier.Name, value, environment, checkReference);
                     }
                     else if (assignmentPattern.Left is DestructuringPattern defaultPattern)
@@ -414,7 +406,6 @@ internal sealed partial class DestructuringPatternAssignmentExpression
                         }
 
                         JsValue value;
-                        var initializerEvaluated = false;
                         if (pendingValueIsFinal)
                         {
                             // The initializer had already run; the nested pattern on the left is what suspended.
@@ -425,8 +416,7 @@ internal sealed partial class DestructuringPatternAssignmentExpression
                             value = pendingValue ?? source.Get(sourceKey);
                             if (value.IsUndefined())
                             {
-                                initializerEvaluated = true;
-                                value = engine.GetOrBuildPropertyKeyExpression(assignmentPattern.Right).GetValue(context);
+                                value = EvaluateInitializer(context, assignmentPattern, p, engine.GetOrBuildPropertyKeyExpression(assignmentPattern.Right));
                                 if (context.IsSuspended())
                                 {
                                     return Suspended(suspendable!, pattern, argument, iterator: null, done: false, source, processedProperties, i, sourceKey, JsValue.Undefined, valueIsFinal: false, memberReference ?? bindingRef);
@@ -449,11 +439,6 @@ internal sealed partial class DestructuringPatternAssignmentExpression
                         else
                         {
                             var target = assignmentPattern.Left as Identifier ?? identifier;
-                            if (initializerEvaluated && assignmentPattern.Right.IsAnonymousFunctionDefinition())
-                            {
-                                ((Function) value).SetFunctionName(target!.Name);
-                            }
-
                             if (bindingRef is not null)
                             {
                                 InitializeOrPut(engine, bindingRef, value, environment, checkReference);
