@@ -38,7 +38,7 @@ Three modes, selected by `JINT_BENCH_MODE`:
 | Mode | What it adds | Use it for |
 | --- | --- | --- |
 | `stable` (default) | machine-idle check, affinity, fixed-clock plan, blocking GC | day-to-day development |
-| `gate` | the above plus `LaunchCount=3` and launch-variance analysis | **any number quoted in a PR** |
+| `gate` | the above plus `LaunchCount=3` and launch-variance analysis | **an absolute number quoted in a PR**; a before/after comparison goes through `measure-paired.ps1`, which sets `stable` itself |
 | `legacy` | nothing — bare `DefaultJob` | measuring the old environment for comparison |
 
 The machine-specific pieces all fail safe. The **affinity mask is derived, never hard-coded** (`BenchmarkTopology`): it picks the last-level-cache domain containing CPU 0 and drops physical core 0, falling back to no pinning on non-Windows, on multi-group machines and on anything too small to pin. On the gating 5950X that is CPU 2–15 — one 32 MB L3 domain, so a thread cannot migrate across the CCD boundary and lose its last-level working set.

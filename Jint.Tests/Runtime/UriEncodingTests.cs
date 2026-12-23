@@ -84,4 +84,42 @@ public class UriEncodingTests
 
         result.Should().Be(0);
     }
+
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-decode throws for octets that are not a valid UTF-8 encoding of a code point, and an
+    /// overlong one is not: a script that looks for <c>/</c> or <c>..</c> in the encoded text would miss it.
+    /// </summary>
+    [TestCase("%C0%AF")]
+    [TestCase("%C1%BF")]
+    [TestCase("%E0%80%AF")]
+    [TestCase("%E0%80%AE")]
+    [TestCase("%E0%9F%BF")]
+    [TestCase("%F0%80%80%AF")]
+    [TestCase("%F0%8F%BF%BF")]
+    [TestCase("ok%E0%80%AFok")]
+    public void AnOverlongEncodingIsAUriError(string encoded)
+    {
+        foreach (var function in new[] { "decodeURI", "decodeURIComponent" })
+        {
+            _engine.Evaluate($"(function () {{ try {{ return {function}('{encoded}'); }} catch (e) {{ return e.name; }} }})()")
+                .AsString().Should().Be("URIError", function);
+        }
+    }
+
+    /// <summary>The first and last code point of each encoded length, on either side of what the overlong check rejects.</summary>
+    [TestCase("%C2%80", 0x80)]
+    [TestCase("%DF%BF", 0x7FF)]
+    [TestCase("%E0%A0%80", 0x800)]
+    [TestCase("%ED%9F%BF", 0xD7FF)]
+    [TestCase("%EE%80%80", 0xE000)]
+    [TestCase("%EF%BF%BF", 0xFFFF)]
+    [TestCase("%F0%90%80%80", 0x10000)]
+    [TestCase("%F4%8F%BF%BF", 0x10FFFF)]
+    public void TheShortestEncodingOfABoundaryCodePointDecodes(string encoded, int codePoint)
+    {
+        foreach (var function in new[] { "decodeURI", "decodeURIComponent" })
+        {
+            _engine.Evaluate($"{function}('{encoded}') === String.fromCodePoint({codePoint})").AsBoolean().Should().BeTrue(function);
+        }
+    }
 }

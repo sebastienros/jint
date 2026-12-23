@@ -13,9 +13,9 @@ Selected proposals are also available before they receive an edition number. Pro
 specifications evolve.
 
 Current proposal-stage features include decorators, explicit resource management, immutable `ArrayBuffer`,
-import bytes, iterator chunking and sequencing, JSON parse source text access, `Math.sumPrecise`, `ShadowRealm`,
-`Temporal`, `Uint8Array` base64 conversion, and upsert operations. Jint follows each proposal's current
-specification rather than treating proposal behavior as a frozen contract.
+import bytes, iterator chunking and sequencing, JSON parse source text access, `Math.sumPrecise`, RegExp buffer
+boundaries (`\A`, `\z`, `\Z`), `ShadowRealm`, `Temporal`, `Uint8Array` base64 conversion, and upsert operations. Jint
+follows each proposal's current specification rather than treating proposal behavior as a frozen contract.
 
 ## Runtime differences
 
@@ -27,8 +27,8 @@ ECMAScript does not define browser or Node.js globals. Jint therefore installs n
 
 ## Measured conformance
 
-At the pinned test262 commit, Jint passes **102,585 of 102,692 generated cases (99.9%)**. The run covers
-`annexB`, `built-ins`, `intl402`, `language`, and `staging`; 107 generated cases are skipped.
+At the pinned test262 commit, Jint passes **103,664 of 103,750 generated cases (99.9%)**. The run covers
+`annexB`, `built-ins`, `intl402`, `language`, and `staging`; 86 generated cases are skipped.
 
 This percentage describes the configured corpus, not every file in test262. The active pin and the reasons for
 each exclusion are recorded in

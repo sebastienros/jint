@@ -128,8 +128,8 @@ Six things about the emitted code are decisions rather than accidents:
   command a `protected virtual` so the surface is discoverable — or an object naming the commands and
   events to generate, which generates **those and nothing else**, types included, and leaves the rest to
   the dispatch base's `default` case. That answers the same `-32601` a generated-but-unimplemented command
-  answered, so the choice is about what is checked in rather than about what a client is told: nine domains
-  name their members today and it took 30% off the generated tree, `Audits` from 143 KB to 4 KB. A domain
+  answered, so the choice is about what is checked in rather than about what a client is told: several domains
+  name their members, and it took 30% off the generated tree, `Audits` from 143 KB to 4 KB. A domain
   whose surface is being filled in stays whole.
 - `implementedMethods` — the commands that get a `case` in the generated dispatch. **Everything else is
   `-32601` and never a silent success**, and — the part that is easy to get wrong — it is `-32601` *before
@@ -191,7 +191,7 @@ than being rewritten to start with `Gets`; that rule governs the *public* surfac
 ### Visibility, and what is public
 
 **The public surface is the host's door and nothing else**: `DevToolsServer`, `DevToolsServerOptions`,
-`EngineTarget`, `EngineTargetOptions`, `ThreadMode`, and the `UseDevTools` extension with its
+`EngineTarget` and its base `DevToolsTarget` (which has no public members), `EngineTargetOptions`, `ThreadMode`, and the `UseDevTools` extension with its
 `DevToolsEngineOptions`. Everything else — every protocol type, every dispatch base, every session class —
 is `internal`, and the baseline in `Jint.Tests.DevTools/Verify/` is the diff somebody reads when that
 changes; see
@@ -304,9 +304,9 @@ everything it tests is `internal`.
 - **`Clients/PuppeteerSharpTests.cs` is the only test that can claim client compatibility.** Everything
   else asserts what this server answers; that one asserts a library nobody here wrote is satisfied by it.
   It launches no browser — `ConnectAsync` speaks to an endpoint that already exists.
-- **`Protocol/HandshakeReplayTests.cs` replays the recordings** in
-  `tools/devtools-protocol/handshakes/`: every method a real client was seen sending is sent here, a manifest
-  method must be answered, and every other must be *exactly* `-32601`. Its `Absent` table is what keeps that
+- **`Protocol/HandshakeReplayTests.cs` replays the PuppeteerSharp and DevTools front-end recordings** in
+  `tools/devtools-protocol/handshakes/`: every method they hold is sent here, a manifest method an engine
+  target implements must be answered, and every other must be *exactly* `-32601`. Its `Absent` table is what keeps that
   tolerance a decision, and
   [`Domains/AGENTS.md`](Domains/AGENTS.md#the-absent-table-and-how-a-command-leaves-it) says what an entry
   means and how one is retired.

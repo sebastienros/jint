@@ -1,7 +1,5 @@
 ﻿using System.Globalization;
-using System.Numerics;
 using System.Runtime.InteropServices;
-using Jint.Native.BigInt;
 using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
@@ -74,50 +72,7 @@ internal sealed partial class NumberFormatPrototype : Prototype
     private ClrFunction CreateBoundFormat(JsNumberFormat numberFormat)
     {
         return new ClrFunction(Engine, _realm, "", (_, args) =>
-            numberFormat.Format(ToIntlMathematicalValue(args.At(0))), 1, PropertyFlag.Configurable);
-    }
-
-    /// <summary>
-    /// https://tc39.es/ecma402/#sec-tointlmathematicalvalue, which is what all four of
-    /// <c>format</c>, <c>formatToParts</c>, <c>formatRange</c> and <c>formatRangeToParts</c> read their
-    /// arguments with.
-    /// </summary>
-    /// <remarks>
-    /// It is <em>not</em> <c>ToNumber</c>: a BigInt and a decimal string carry more digits than a
-    /// <see cref="double"/> holds, and the specification keeps them, so that a value one lane writes
-    /// exactly is a value the other lane writes exactly.
-    /// </remarks>
-    private static IntlMathematicalValue ToIntlMathematicalValue(JsValue value)
-    {
-        if (value is JsBigInt bigInt)
-        {
-            return IntlMathematicalValue.Exact(bigInt._value, 0);
-        }
-
-        if (value is BigIntInstance bigIntInstance)
-        {
-            return IntlMathematicalValue.Exact(bigIntInstance.BigIntData._value, 0);
-        }
-
-        // When a string represents an integer that exceeds Number.MAX_SAFE_INTEGER precision, route
-        // through the BigInteger path so significant digits are preserved exactly.
-        if (value is JsString jsStr)
-        {
-            var s = jsStr.ToString();
-            if (TryParseLargeInteger(s, out var bigValue))
-            {
-                return IntlMathematicalValue.Exact(bigValue, 0);
-            }
-            // Fractional decimal strings whose precision exceeds what double can represent
-            // (16+ significant digits): carry the (mantissa, fractionDigits) pair instead, so no
-            // trailing digit is lost to TypeConverter.ToNumber.
-            if (TryParseHighPrecisionDecimal(s, out var mantissa, out var fractionDigits))
-            {
-                return IntlMathematicalValue.Exact(mantissa, fractionDigits);
-            }
-        }
-
-        return IntlMathematicalValue.Of(TypeConverter.ToNumber(value));
+            numberFormat.Format(IntlMathematicalValue.From(args.At(0))), 1, PropertyFlag.Configurable);
     }
 
     /// <summary>
@@ -126,106 +81,13 @@ internal sealed partial class NumberFormatPrototype : Prototype
     /// </summary>
     private IntlMathematicalValue ToRangeValue(JsValue value)
     {
-        var converted = ToIntlMathematicalValue(value);
-        if (!converted.IsExact && double.IsNaN(converted.Number))
+        var converted = IntlMathematicalValue.From(value);
+        if (converted.IsNaN)
         {
             Throw.RangeError(_realm, "Invalid number value");
         }
 
         return converted;
-    }
-
-    /// <summary>
-    /// Parses a decimal-string with a fraction part (e.g. "1.0000000000000001") into a
-    /// BigInteger mantissa plus a fraction-digit count, when the total precision exceeds
-    /// what an IEEE-754 double can represent (16 significant digits is the conservative
-    /// boundary). Returns false otherwise so existing inputs stay on the double path.
-    /// </summary>
-    private static bool TryParseHighPrecisionDecimal(string s, out BigInteger mantissa, out int fractionDigits)
-    {
-        mantissa = default;
-        fractionDigits = 0;
-        if (string.IsNullOrEmpty(s))
-            return false;
-
-        var i = 0;
-        var negative = false;
-        if (s[0] == '+' || s[0] == '-')
-        {
-            negative = s[0] == '-';
-            i = 1;
-        }
-
-        var dotPos = -1;
-        for (var j = i; j < s.Length; j++)
-        {
-            if (s[j] == '.')
-            {
-                if (dotPos != -1) return false;
-                dotPos = j;
-            }
-            else if (!char.IsAsciiDigit(s[j]))
-            {
-                return false;
-            }
-        }
-
-        if (dotPos == -1) return false;
-        if (dotPos == i || dotPos == s.Length - 1) return false; // need digits on both sides
-
-        fractionDigits = s.Length - dotPos - 1;
-        var totalDigits = (dotPos - i) + fractionDigits;
-
-        // Stay on the double path when precision fits — preserves existing per-locale behavior
-        // (signDisplay, percent/currency style, etc. that the BigInteger path doesn't replicate).
-        if (totalDigits < 16)
-            return false;
-
-        // Build mantissa from concatenated integer + fraction digits.
-        var sb = new System.Text.StringBuilder(totalDigits);
-        sb.Append(s, i, dotPos - i);
-        sb.Append(s, dotPos + 1, fractionDigits);
-        if (!BigInteger.TryParse(sb.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out mantissa))
-            return false;
-        if (negative) mantissa = -mantissa;
-        return true;
-    }
-
-    /// <summary>
-    /// Returns true when the input string is a decimal integer literal whose magnitude
-    /// requires more precision than IEEE 754 double can represent (≥17 digits).
-    /// Smaller integers stay on the double path so we don't perturb existing formatting.
-    /// </summary>
-    private static bool TryParseLargeInteger(string s, out BigInteger value)
-    {
-        value = default;
-        if (string.IsNullOrEmpty(s))
-            return false;
-
-        var i = 0;
-        var negative = false;
-        if (s[0] == '+' || s[0] == '-')
-        {
-            negative = s[0] == '-';
-            i = 1;
-        }
-
-        // Must be all digits, at least 17 of them (the precision boundary for double).
-        if (s.Length - i < 17)
-            return false;
-
-        for (var j = i; j < s.Length; j++)
-        {
-            if (!char.IsAsciiDigit(s[j]))
-                return false;
-        }
-
-        if (!BigInteger.TryParse(s.AsSpan(i), NumberStyles.None, CultureInfo.InvariantCulture, out value))
-            return false;
-
-        if (negative)
-            value = -value;
-        return true;
     }
 
     /// <summary>
@@ -304,7 +166,7 @@ internal sealed partial class NumberFormatPrototype : Prototype
     {
         var numberFormat = ValidateNumberFormat(thisObject);
 
-        var parts = numberFormat.FormatToParts(ToIntlMathematicalValue(value));
+        var parts = numberFormat.FormatToParts(IntlMathematicalValue.From(value));
 
         // Convert to JsArray of objects
         var result = new JsArray(Engine, (uint) parts.Count);

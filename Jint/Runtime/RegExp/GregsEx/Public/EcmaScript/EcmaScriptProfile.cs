@@ -25,11 +25,22 @@ internal enum EcmaScriptFlags
     Sticky = 128
 }
 
+/// <summary>ECMAScript proposals that extend the edition 16 pattern grammar. None is admitted unless selected.</summary>
+[Flags]
+internal enum EcmaScriptProposals
+{
+    /// <summary>The edition 16 grammar only.</summary>
+    None = 0,
+    /// <summary>The assertions \A, \z and \Z under u or v (https://github.com/tc39/proposal-regexp-buffer-boundaries).</summary>
+    BufferBoundaries = 1
+}
+
 /// <summary>Immutable edition/data descriptor. A descriptor does not implement parsing or matching.</summary>
 internal sealed class EcmaScriptProfile : RegexProfile
 {
-    /// <summary>Pinned grammar and builtin matching identity.</summary>
-    public override string Id => "EcmaScript2025";
+    /// <summary>Pinned grammar and builtin matching identity, naming the selected proposals.</summary>
+    public override string Id => (Proposals & EcmaScriptProposals.BufferBoundaries) == 0
+        ? "EcmaScript2025" : "EcmaScript2025+BufferBoundaries";
     /// <summary>Pinned classification, case and string-property data identity.</summary>
     public override string DataId => UnicodeVersion == UnicodeVersion.Unicode16_0
         ? "Unicode-16.0.0+Emoji-16.0" : "Unicode-17.0.0+Emoji-17.0";
@@ -37,6 +48,8 @@ internal sealed class EcmaScriptProfile : RegexProfile
     public UnicodeVersion UnicodeVersion { get; }
     /// <summary>Normalized validated flags.</summary>
     public EcmaScriptFlags Flags { get; }
+    /// <summary>The selected proposals; <see cref="EcmaScriptProposals.None"/> unless given to the constructor.</summary>
+    public EcmaScriptProposals Proposals { get; }
     /// <summary>Whether u or v selects code-point consumption, including lone surrogates.</summary>
     public bool IsUnicodeAware => (Flags & (EcmaScriptFlags.Unicode | EcmaScriptFlags.UnicodeSets)) != 0;
     /// <summary>Annex B pattern grammar is enabled exactly in legacy mode.</summary>
@@ -47,7 +60,10 @@ internal sealed class EcmaScriptProfile : RegexProfile
 
     /// <summary>Creates a descriptor with validated flags and an explicit, supported Unicode dataset.</summary>
     public EcmaScriptProfile(EcmaScriptFlags flags = EcmaScriptFlags.None,
-        UnicodeVersion unicodeVersion = UnicodeVersion.Unicode17_0)
+        UnicodeVersion unicodeVersion = UnicodeVersion.Unicode17_0) : this(flags, unicodeVersion, EcmaScriptProposals.None) { }
+
+    /// <summary>Creates a descriptor that also admits the selected proposals; undefined bits are argument errors.</summary>
+    public EcmaScriptProfile(EcmaScriptFlags flags, UnicodeVersion unicodeVersion, EcmaScriptProposals proposals)
     {
         UnicodeVersionPolicy.Validate(unicodeVersion);
         if ((flags & ~(EcmaScriptFlags)255) != 0 ||
@@ -56,9 +72,14 @@ internal sealed class EcmaScriptProfile : RegexProfile
         {
             throw new ArgumentOutOfRangeException(nameof(flags));
         }
+        if ((proposals & ~EcmaScriptProposals.BufferBoundaries) != 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(proposals));
+        }
 
         Flags = flags;
         UnicodeVersion = unicodeVersion;
+        Proposals = proposals;
     }
 
     /// <summary>Only the complete UTF-16 string domain is admitted by this profile.</summary>

@@ -14,8 +14,8 @@
 # The 'verified' date is the only thing bounding anchor rot: a clause renamed upstream keeps
 # resolving here until somebody re-runs that.
 #
-verified: 2026-12-03
-anchors: 1406
+verified: 2026-12-23
+anchors: 1430
 absent: 2
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
@@ -27,6 +27,7 @@ ecma262 graphloadingstate-record
 ecma262 importentry-record
 ecma262 prod-ModuleExportName
 ecma262 prod-ModuleItem
+ecma262 prod-StringNumericLiteral
 ecma262 sec-%arrayiteratorprototype%-object
 ecma262 sec-%arrayiteratorprototype%.next
 ecma262 sec-%asyncfromsynciteratorprototype%-object
@@ -275,6 +276,7 @@ ecma262 sec-date.prototype.toutcstring
 ecma262 sec-date.utc
 ecma262 sec-datestring
 ecma262 sec-declarative-environment-records
+ecma262 sec-decode
 ecma262 sec-decodeuricomponent-encodeduricomponent
 ecma262 sec-definefield
 ecma262 sec-definemethodproperty
@@ -365,6 +367,7 @@ ecma262 sec-get-sharedarraybuffer.prototype.growable
 ecma262 sec-get-sharedarraybuffer.prototype.maxbytelength
 ecma262 sec-getactivescriptormodule
 ecma262 sec-getarraybuffermaxbytelengthoption
+ecma262 sec-getbooleanoption
 ecma262 sec-getdisposemethod
 ecma262 sec-getexportednames
 ecma262 sec-getfunctionrealm
@@ -380,6 +383,7 @@ ecma262 sec-getoptionsobject
 ecma262 sec-getownpropertykeys
 ecma262 sec-getpromiseresolve
 ecma262 sec-getprototypefromconstructor
+ecma262 sec-getstringoption
 ecma262 sec-getsubstitution
 ecma262 sec-getsuperconstructor
 ecma262 sec-gettemplateobject
@@ -404,6 +408,7 @@ ecma262 sec-hostensurecancompilestrings
 ecma262 sec-hostfinalizeimportmeta
 ecma262 sec-hostgetimportmetaproperties
 ecma262 sec-hostmakejobcallback
+ecma262 sec-ifabruptcloseiterator
 ecma262 sec-ifabruptcloseiterators
 ecma262 sec-initializeboundname
 ecma262 sec-initializehostdefinedrealm
@@ -710,6 +715,7 @@ ecma262 sec-resolvebinding
 ecma262 sec-resolveexport
 ecma262 sec-resolvethisbinding
 ecma262 sec-return-statement-runtime-semantics-evaluation
+ecma262 sec-revalidateatomicaccess
 ecma262 sec-runtime-semantics-argumentlistevaluation
 ecma262 sec-runtime-semantics-arrayaccumulation
 ecma262 sec-runtime-semantics-bindingclassdeclarationevaluation
@@ -889,6 +895,7 @@ ecma262 sec-validateatomicaccess
 ecma262 sec-validateintegertypedarray
 ecma262 sec-value-properties-of-the-global-object-infinity
 ecma262 sec-value-properties-of-the-global-object-nan
+ecma262 sec-value-properties-of-the-math-object
 ecma262 sec-variable-statement-runtime-semantics-evaluation
 ecma262 sec-waiterlist-records
 ecma262 sec-weak-ref-constructor
@@ -945,7 +952,6 @@ ecma402 sec-Intl.Locale.prototype.firstDayOfWeek
 ecma402 sec-Intl.Locale.prototype.getCalendars
 ecma402 sec-Intl.Locale.prototype.getCollations
 ecma402 sec-Intl.Locale.prototype.getHourCycles
-ecma402 sec-Intl.Locale.prototype.getNumberingSystems
 ecma402 sec-Intl.Locale.prototype.getTextInfo
 ecma402 sec-Intl.Locale.prototype.getTimeZones
 ecma402 sec-Intl.Locale.prototype.getWeekInfo
@@ -958,6 +964,7 @@ ecma402 sec-Intl.RelativeTimeFormat.prototype.format
 ecma402 sec-Intl.RelativeTimeFormat.prototype.formatToParts
 ecma402 sec-Intl.RelativeTimeFormat.supportedLocalesOf
 ecma402 sec-PartitionRelativeTimePattern
+ecma402 sec-applyunsignedroundingmode
 ecma402 sec-availablecalendars
 ecma402 sec-availablecanonicalcollations
 ecma402 sec-availableprimarytimezoneidentifiers
@@ -976,6 +983,7 @@ ecma402 sec-collapsenumberrange
 ecma402 sec-collationsoflocale
 ecma402 sec-computeexponent
 ecma402 sec-computeexponentformagnitude
+ecma402 sec-computefractionaldigits
 ecma402 sec-createdatetimeformat
 ecma402 sec-createpartsfromlist
 ecma402 sec-createsegmentdataobject
@@ -987,6 +995,7 @@ ecma402 sec-datetimeformat-format-record
 ecma402 sec-datetimeformat-range-pattern-format-record
 ecma402 sec-datetimeformat-range-pattern-part-record
 ecma402 sec-datetimeformat-range-pattern-record
+ecma402 sec-durationsign
 ecma402 sec-formatdatetime
 ecma402 sec-formatdatetimepattern
 ecma402 sec-formatdatetimerange
@@ -1002,12 +1011,13 @@ ecma402 sec-formatnumericminutes
 ecma402 sec-formatnumericrange
 ecma402 sec-formatnumericrangetoparts
 ecma402 sec-formatnumericseconds
+ecma402 sec-formatnumericunits
 ecma402 sec-getbooleanorstringnumberformatoption
 ecma402 sec-getdurationunitoptions
 ecma402 sec-getlocaleregion
 ecma402 sec-getlocalescript
 ecma402 sec-getnumberformatpattern
-ecma402 sec-getoption
+ecma402 sec-getunsignedroundingmode
 ecma402 sec-hourcyclesoflocale
 ecma402 sec-initializecollator
 ecma402 sec-initializedatetimeformat
@@ -1053,9 +1063,13 @@ ecma402 sec-intl.segmenter.prototype.resolvedoptions
 ecma402 sec-intl.segmenter.prototype.segment
 ecma402 sec-intl.segmenter.supportedlocalesof
 ecma402 sec-intl.supportedvaluesof
+ecma402 sec-issanctionedsingleunitidentifier
 ecma402 sec-isstructurallyvalidlanguagetag
+ecma402 sec-listformatparts
 ecma402 sec-lookupmatcher
 ecma402 sec-makelocalerecord
+ecma402 sec-nextunitfractional
+ecma402 sec-numberingsystemsoflocale
 ecma402 sec-partitiondatetimerangepattern
 ecma402 sec-partitiondurationformatpattern
 ecma402 sec-partitionnotationsubpattern
@@ -1064,6 +1078,7 @@ ecma402 sec-partitionnumberrangepattern
 ecma402 sec-partitionpattern
 ecma402 sec-properties-of-intl-datetimeformat-prototype-object
 ecma402 sec-properties-of-intl-displaynames-prototype-object
+ecma402 sec-properties-of-intl-durationformat-instances
 ecma402 sec-properties-of-intl-listformat-prototype-object
 ecma402 sec-properties-of-intl-locale-prototype-object
 ecma402 sec-properties-of-intl-numberformat-prototype-object
@@ -1074,6 +1089,7 @@ ecma402 sec-properties-of-the-intl-collator-prototype-object
 ecma402 sec-regionpreference
 ecma402 sec-resolvelocale
 ecma402 sec-resolveoptions
+ecma402 sec-runtime-semantics-stringintlmv
 ecma402 sec-segment-iterator-objects
 ecma402 sec-segments-objects
 ecma402 sec-setnumberformatdigitoptions
@@ -1098,13 +1114,15 @@ ecma402 sup-string.prototype.tolocalelowercase
 ecma402 sup-string.prototype.tolocaleuppercase
 ecma402 table-datetimeformat-components
 ecma402 table-numbering-system-digits
+ecma402 table-sanctioned-single-unit-identifiers
 proposal-array-grouping sec-map.groupby
 proposal-array-grouping sec-object.groupby
 proposal-arraybuffer-transfer sec-arraybuffer.prototype.transfer
 proposal-arraybuffer-transfer sec-arraybuffer.prototype.transfertofixedlength
 proposal-async-context async-context-mapping
+proposal-async-context sec-AsyncContextMappingUpdate
 proposal-async-context sec-agents
-proposal-async-context sec-asynccontext-mapping-record-specification-type
+proposal-async-context sec-asynccontext-mapping-specification-type
 proposal-async-context sec-asynccontext-object
 proposal-async-context sec-asynccontext-snapshot
 proposal-async-context sec-asynccontext-snapshot.prototype.run
@@ -1175,6 +1193,7 @@ proposal-import-attributes sec-ModuleRequestsEqual
 proposal-import-bytes sec-create-bytes-module
 proposal-import-text sec-create-text-module
 proposal-intl-duration-format sec-Intl.DurationFormat-internal-slots
+proposal-intl-era-monthcode sec-createdatetimeformat
 proposal-iterator-chunking sec-iterator.prototype.chunks
 proposal-iterator-chunking sec-iterator.prototype.windows
 proposal-iterator-includes sec-iterator.prototype.includes
@@ -1228,6 +1247,7 @@ proposal-temporal sec-temporal-balanceisoyearmonth
 proposal-temporal sec-temporal-bubblerelativeduration
 proposal-temporal sec-temporal-calendardateadd
 proposal-temporal sec-temporal-calendardateuntil
+proposal-temporal sec-temporal-calendarmonthdayfromfields
 proposal-temporal sec-temporal-canonicalizecalendar
 proposal-temporal sec-temporal-computenudgewindow
 proposal-temporal sec-temporal-datedurationdays
@@ -1246,6 +1266,7 @@ proposal-temporal sec-temporal-differencezoneddatetimewithrounding
 proposal-temporal sec-temporal-differencezoneddatetimewithtotal
 proposal-temporal sec-temporal-disambiguatepossibleepochnanoseconds
 proposal-temporal sec-temporal-duration-objects
+proposal-temporal sec-temporal-formatoffsettimezoneidentifier
 proposal-temporal sec-temporal-getdifferencesettings
 proposal-temporal sec-temporal-getepochnanosecondsfor
 proposal-temporal sec-temporal-getnamedtimezonenexttransition
@@ -1260,17 +1281,20 @@ proposal-temporal sec-temporal-internal-duration-records
 proposal-temporal sec-temporal-interpretisodatetimeoffset
 proposal-temporal sec-temporal-iso-date-records
 proposal-temporal sec-temporal-iso-date-time-records
+proposal-temporal sec-temporal-iso8601grammar
 proposal-temporal sec-temporal-isodatetimewithinlimits
 proposal-temporal sec-temporal-isoyearmonthwithinlimits
 proposal-temporal sec-temporal-isvalidisodate
 proposal-temporal sec-temporal-maximumtemporaldurationroundingincrement
 proposal-temporal sec-temporal-nonisocalendarisotodate
 proposal-temporal sec-temporal-nonisodateadd
+proposal-temporal sec-temporal-nonisomonthdaytoisoreferencedate
 proposal-temporal sec-temporal-now-object
 proposal-temporal sec-temporal-nudgetocalendarunit
 proposal-temporal sec-temporal-nudgetodayortime
 proposal-temporal sec-temporal-nudgetozonedtime
 proposal-temporal sec-temporal-objects
+proposal-temporal sec-temporal-parseisodatetime
 proposal-temporal sec-temporal-parsetemporaltimezonestring
 proposal-temporal sec-temporal-plaindate-objects
 proposal-temporal sec-temporal-plaindatetime-objects

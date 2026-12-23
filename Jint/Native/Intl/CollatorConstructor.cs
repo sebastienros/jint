@@ -252,17 +252,16 @@ internal sealed partial class CollatorConstructor : Constructor
             extensions.Add("co-" + collation);
         }
 
-        // Add kn (numeric) extension if extension was present and final value matches extension value
-        // Per spec: canonical form is just "kn" for true, don't include for false (default)
-        if (uNumeric.HasValue && numeric == uNumeric.Value && numeric)
+        // Add kn (numeric) extension if extension was present and final value matches extension value.
+        // The canonical form of "true" is the bare key; "false" is a value like any other.
+        if (uNumeric.HasValue && numeric == uNumeric.Value)
         {
-            extensions.Add("kn");
+            extensions.Add(numeric ? "kn" : "kn-false");
         }
 
         // Add kf (caseFirst) extension if extension was present and final value matches
         if (uCaseFirst != null &&
-            string.Equals(caseFirst, uCaseFirst, StringComparison.Ordinal) &&
-            !string.Equals(caseFirst, "false", StringComparison.Ordinal))
+            string.Equals(caseFirst, uCaseFirst, StringComparison.Ordinal))
         {
             extensions.Add("kf-" + caseFirst);
         }

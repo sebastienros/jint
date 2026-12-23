@@ -63,6 +63,13 @@ are upstream since [sebastienros/gregsex#2](https://github.com/sebastienros/greg
   `EcmaAccelerator` repeats it: a global alias would shadow Jint's own `StringSearchValues` (`Jint/Native/Intl`).
 - `ValueStringBuilder` guards the APIs `net472` lacks.
 
+One change in `jint.patch` is a feature waiting for upstream, not a difference to keep:
+
+- `EcmaScriptProposals.BufferBoundaries`, in `Public/EcmaScript/EcmaScriptProfile.cs` and
+  `Flavors/EcmaScript/Parsing/EcmaCompiler.cs`, admits the assertions `\A`, `\z` and `\Z`
+  ([proposal](https://github.com/tc39/proposal-regexp-buffer-boundaries)), which test262 covers. Both files carry
+  upstream's proposed change as it is, so drop these hunks when a sync brings it in.
+
 Jint-owned files the tool never touches: `.editorconfig`, this `README.md` and `IR/SourceRange.cs` (the one type of upstream's `IR/SemanticProgram.cs` the flavor needs). Other downlevel gaps
 (`ThrowIfNull`, `ThrowIfNegative[OrZero]`, generic `Enum.IsDefined`, `span.Contains(char)`,
 `IndexOfAny(SearchValues<char>)`, `LastIndexOfAny[Except](SearchValues<char>)`) are polyfilled in `Jint/Extensions/Polyfills.cs`, not here.

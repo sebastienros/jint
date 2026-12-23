@@ -50,10 +50,39 @@ public class TemporalTimeZonePrimaryIdentifierTests
         DefaultTimeZoneProvider.Instance.GetPrimaryTimeZoneIdentifier(timeZone).Should().Be(primary);
     }
 
-    [Test]
-    public void TheDefaultProviderAnswersNothingForANameNoSystemHas()
+    [TestCase("Mars/Olympus_Mons")]
+    [TestCase("Asia/Mumbai")]    // India's zone is Asia/Kolkata; the tz database has no Mumbai
+    public void TheDefaultProviderAnswersNothingForANameTheTzDatabaseDoesNotHave(string timeZone)
     {
-        DefaultTimeZoneProvider.Instance.GetPrimaryTimeZoneIdentifier("Mars/Olympus_Mons").Should().BeNull();
+        DefaultTimeZoneProvider.Instance.IsValidTimeZone(timeZone).Should().BeFalse();
+        DefaultTimeZoneProvider.Instance.CanonicalizeTimeZone(timeZone).Should().BeNull();
+        DefaultTimeZoneProvider.Instance.GetPrimaryTimeZoneIdentifier(timeZone).Should().BeNull();
+    }
+
+    // The table resolves a name on Windows only, so one the tz database lacks is a time zone there and nowhere else.
+    [Test]
+    public void EveryNameOfTheWindowsTableIsInTheTzDatabase()
+    {
+        DefaultTimeZoneProvider.IanaToWindows.Keys.Should().BeSubsetOf(TimeZoneData.GetAllTimeZones());
+    }
+
+    [TestCase("asia/kolkata", "+05:30 Asia/Kolkata", "Asia/Kolkata")]
+    [TestCase("asia/calcutta", "+05:30 Asia/Calcutta", "Asia/Calcutta")]
+    [TestCase("Asia/Mumbai", "RangeError", "RangeError")]
+    public void TemporalAndIntlAgreeOnTheNamesOfIndiasZone(string timeZone, string temporal, string intl)
+    {
+        var engine = new Engine();
+        engine.SetValue("timeZone", timeZone);
+        engine.Execute("function answer(read) { try { return read(); } catch (e) { return e.name; } }");
+
+        engine.Evaluate("""
+            answer(() => {
+                const epoch = new Temporal.ZonedDateTime(0n, timeZone);
+                return `${epoch.offset} ${epoch.timeZoneId}`;
+            })
+            """).AsString().Should().Be(temporal);
+        engine.Evaluate("answer(() => new Intl.DateTimeFormat('en', { timeZone }).resolvedOptions().timeZone)")
+            .AsString().Should().Be(intl);
     }
 
     [Test]

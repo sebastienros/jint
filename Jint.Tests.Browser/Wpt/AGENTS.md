@@ -197,30 +197,30 @@ never a document deleted, and never one left in to hang the lane.
   `WaitForIdleAsync` in short slices until the completion callback has fired, and a slice that comes back idle
   waits off the page's own thread rather than spinning on it.
 
-### The exclusion table, the five categories, and where a divergence goes
+### The exclusion table, its categories, and where a divergence goes
 
 The rule is the engine lane's, unchanged: **an entry must match at least one failing test and no passing one**,
 so a fix, a rename or a corpus bump makes the run fail until the table is brought back in line, and a `*` glob
-can never widen into a blanket. `WptBrowserExclusions` holds all three tables — what is not vendored, the
-minimum-test counts, and the exclusions — because the runner is a driver and those are an inventory.
+can never widen into a blanket. `WptBrowserExclusions` holds all five tables — what is not vendored, the
+frame bodies, the touch documents, the minimum-test counts, and the exclusions — because the runner is a driver and those are an inventory.
 
-The vocabulary is `WptDivergence`, shared. Six of its members exist for this lane, and the first four say so on
-themselves: `NeedsLayout`, `NeedsIframeScripting`, `NeedsIndexedDb`, `NeedsTestDriver`, `NeedsXmlDocuments` and
-`NeedsMoreEventInterfaces` — the last of which is a shape rather than `NeedsTriage`'s, its rows naming what
-would move them rather than a fix somebody owes. **`NeedsXmlDocuments` has no entries any more**: XML
+The vocabulary is `WptDivergence`, shared. These members exist for this lane: `NeedsLayout`,
+`NeedsComputedCssValues` (which no row uses), `NeedsIframeScripting`, `NeedsIndexedDb`, `NeedsTestDriver`,
+`NeedsTouchEmulation`, `NeedsXmlDocuments` and `NeedsMoreEventInterfaces`. The last is empty today and is not
+`NeedsTriage`'s shape: a row under it names the interface that would move it rather than a fix somebody owes. **`NeedsXmlDocuments` has no entries any more**: XML
 documents, `createDocument` and their metadata became this package's own, and the last thing left — that
 `application/xhtml+xml` reached the HTML parser — is gone too, because a page chooses its own parser from the
 response's content type (`Jint.Browser/Runtime/Parsing/AGENTS.md`). Its 244 rows pass; its own exclusion group
 had already gone, and `README.md` says what the rest of its rows turned out to be. The member stays for the
-one thing an XML document here still cannot do, which is run a script. **`NeedsTestDriver` has no
-entries any more**: campaign item C4 mapped `testdriver.js` onto the same `InputDispatcher` the protocol's
+one thing an XML document here still cannot do, which is run a script. **`NeedsTestDriver` holds only the
+`console/` documents that subscribe to WebDriver BiDi's `log.entryAdded`**: campaign item C4 mapped `testdriver.js` onto the same `InputDispatcher` the protocol's
 `Input` domain reaches, and the seven documents that were waiting for it were re-examined one at a time —
 five are cases now, and the two that still cannot report are `NotVendored` rows naming what each really needs
-(a rendering, and a pseudo-element model) rather than the driver. The member stays, because the rest of
-`test_driver` is deliberately still upstream's rejections and the next suite this lane vendors may need it.
-**`NeedsTouchEmulation` is the same shape and for the same reason**: its six rows were
+(a rendering, and a pseudo-element model) rather than the driver. The rest of
+`test_driver` is deliberately still upstream's rejections.
+**`NeedsTouchEmulation` has no entries any more**: its six rows were
 `Document-createEvent.https.html`'s, and that document is opened as a touch device now (the environment table
-above), so they run and pass. The member stays for a document whose subject needs an environment this browser
+below), so they run and pass. The member stays for a document whose subject needs an environment this browser
 has no way to give it. `NeedsTriage` means what it means
 everywhere: **a genuine defect the corpus found, recorded rather than fixed so that the change which
 first runs a suite is not also the change that moves the engine.** A non-zero count there is a list somebody
@@ -229,7 +229,7 @@ owes a fix for, and `README.md` names each one.
 **Where a divergence goes is decided by whether the document can produce a report at all.** The driver's unit
 is a test, so a document that produces none — a harness `ERROR` or `TIMEOUT`, a page the driver's own deadline
 had to end — is a harness error covering the whole file and belongs in `NotVendored` with its reason, never in
-the exclusion table. That is the ninth rule of the other lane's file, and it decides more here than it does
+the exclusion table. That is the seventh rule of the other lane's file, and it decides more here than it does
 there: a document is a whole environment, and the ways one can fail to report — a frame that had to run script,
 a navigation the page really performed, a `javascript:` URL, a document that replaced itself — have no analogue
 in a file handed to an engine.

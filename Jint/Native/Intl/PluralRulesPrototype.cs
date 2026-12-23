@@ -49,8 +49,7 @@ internal sealed partial class PluralRulesPrototype : Prototype
     private JsValue Select(JsValue thisObject, JsValue n)
     {
         var pluralRules = ValidatePluralRules(thisObject);
-        var x = TypeConverter.ToNumber(n);
-        return pluralRules.Select(x);
+        return pluralRules.Select(IntlMathematicalValue.From(n));
     }
 
     /// <summary>
@@ -71,15 +70,15 @@ internal sealed partial class PluralRulesPrototype : Prototype
             Throw.TypeError(_realm, "end is undefined");
         }
 
-        var x = TypeConverter.ToNumber(start);
-        var y = TypeConverter.ToNumber(end);
+        var x = IntlMathematicalValue.From(start);
+        var y = IntlMathematicalValue.From(end);
 
-        if (double.IsNaN(x) || double.IsNaN(y))
+        if (x.IsNaN || y.IsNaN)
         {
             Throw.RangeError(_realm, "Invalid number");
         }
 
-        return pluralRules.SelectRange(x, y);
+        return pluralRules.SelectRange(in x, in y);
     }
 
     /// <summary>

@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Jint.Native.Function;
+using Jint.Native.RegExp;
 
 namespace Jint;
 
@@ -66,7 +67,7 @@ public partial class Engine
             // In the course of parsing, we only validate the pattern (early errors are parse-time errors) and
             // defer compilation until execution (see JintLiteralExpression.ResolveValue).
 
-            ctx.Validate();
+            RegExpValidator.Validate(in ctx);
 
             return RegExpParseResult.ForSuccess(additionalData: this);
         }
