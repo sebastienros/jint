@@ -82,8 +82,9 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
     /// <summary>The bound <see cref="TimeZoneCacheCount"/> can never exceed for long.</summary>
     internal static int TimeZoneCacheBound => TimeZoneCacheCapacity;
 
-    // Common IANA to Windows mappings (subset for common cases)
-    private static readonly Dictionary<string, string> IanaToWindows = new(StringComparer.OrdinalIgnoreCase)
+    // Common IANA to Windows mappings (subset for common cases). A name here must be one Intl.Data.TimeZoneData lists:
+    // the row makes it a time zone on Windows, and only that list gives it its spelling and makes it one for Intl.
+    internal static readonly Dictionary<string, string> IanaToWindows = new(StringComparer.OrdinalIgnoreCase)
     {
         ["America/New_York"] = "Eastern Standard Time",
         ["America/Chicago"] = "Central Standard Time",
@@ -137,7 +138,6 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
         ["Asia/Singapore"] = "Singapore Standard Time",
         ["Asia/Kolkata"] = "India Standard Time",
         ["Asia/Calcutta"] = "India Standard Time",
-        ["Asia/Mumbai"] = "India Standard Time",
         ["Asia/Dubai"] = "Arabian Standard Time",
         ["Asia/Bangkok"] = "SE Asia Standard Time",
         ["Asia/Jakarta"] = "SE Asia Standard Time",
@@ -169,12 +169,6 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
     {
         "Antarctica/Troll", "Antarctica/Vostok", "Asia/Urumqi", "Asia/Kashgar",
     };
-
-    // Case-insensitive lookup mapping the IANA IDs of IanaToWindows to their canonical casing. The system's own
-    // zones stay out: Windows lists them by Windows ID, which CreateTimeZone declines before this is read, and
-    // listing them here would have the first use of this class read the whole tz database on Linux and macOS.
-    private static readonly Dictionary<string, string> IanaCanonicalCasing =
-        IanaToWindows.Keys.ToDictionary(static id => id, StringComparer.OrdinalIgnoreCase);
 
     // Reverse lookup: Windows timezone ID → first IANA name. Avoids O(n) scans of IanaToWindows.
     private static readonly Dictionary<string, string> WindowsToIana = BuildWindowsToIanaDict();
@@ -637,14 +631,7 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
             return tz.Id;
         }
 
-        // On Windows, try to find IANA ID
-        // First check if input was already IANA (case-insensitive match)
-        if (IanaCanonicalCasing.TryGetValue(timeZoneId, out var canonicalIana))
-        {
-            return canonicalIana;
-        }
-
-        // Try reverse lookup via cached dictionary
+        // On Windows, try to find IANA ID by reverse lookup via cached dictionary
         if (WindowsToIana.TryGetValue(tz.Id, out var ianaId))
         {
             return ianaId;
