@@ -1294,6 +1294,9 @@ internal static class TemporalHelpers
             or "halfCeil" or "halfFloor" or "halfExpand" or "halfTrunc" or "halfEven";
     }
 
+    /// <summary>Whether some date of the ISO year is one Temporal can represent.</summary>
+    internal static bool IsIsoYearWithinLimits(int year) => year is >= -271821 and <= 275760;
+
     /// <summary>
     /// Validates that a datetime is within valid ISO limits.
     /// https://tc39.es/proposal-temporal/#sec-temporal-isvalidisodate
@@ -1799,8 +1802,8 @@ internal static class TemporalHelpers
                 }
             }
 
-            var canonicalYear = FindCalendarReferenceYear(calendar, 1972, calFields.Month, day, monthCode, engine);
-            var anchored = CalendarDateToISO(engine, realm, calendar, canonicalYear, calFields.Month, day, "constrain", monthCode);
+            var canonicalYear = FindCalendarReferenceYear(calendar, 1972, month: 0, day, monthCode, engine);
+            var anchored = CalendarDateToISO(engine, realm, calendar, canonicalYear, month: 0, day, "constrain", monthCode);
             if (anchored is not null)
             {
                 return anchored.Value;

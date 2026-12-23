@@ -299,6 +299,7 @@ internal sealed partial class PlainMonthDayConstructor : Constructor
                 CheckIsoYear(validated.Value.Year);
                 var calendarFields = NonIsoCalendars.IsoToCalendarDate(calendar, validated.Value, _engine);
                 day = calendarFields.Day;
+                month = 0;
                 monthCode = calendarFields.MonthCode;
                 finalOverflow = "constrain";
             }
@@ -362,7 +363,7 @@ internal sealed partial class PlainMonthDayConstructor : Constructor
     /// </summary>
     private void CheckIsoYear(int isoYear)
     {
-        if (isoYear is < -271821 or > 275760)
+        if (!TemporalHelpers.IsIsoYearWithinLimits(isoYear))
         {
             Throw.RangeError(_realm, "year is outside the supported range for PlainMonthDay");
         }

@@ -139,6 +139,12 @@ public class TemporalPlainMonthDayTests
     [TestCase("buddhist", "year: -271821, monthCode: 'M02', day: 29", "RangeError")]
     [TestCase("coptic", "year: 275760, monthCode: 'M01', day: 1", "RangeError")]
     [TestCase("coptic", "year: 2147483647, monthCode: 'M01', day: 1", "RangeError")]
+    [TestCase("coptic", "year: 2147483647, month: 1, monthCode: 'M01', day: 1", "RangeError")]
+    [TestCase("ethioaa", "year: 2147483647, month: 1, monthCode: 'M01', day: 1", "RangeError")]
+    [TestCase("hebrew", "year: 2147483647, month: 1, monthCode: 'M01', day: 1", "RangeError")]
+    [TestCase("persian", "year: 2147483647, month: 1, monthCode: 'M01', day: 1", "RangeError")]
+    [TestCase("persian", "year: 2146000000, month: 1, monthCode: 'M01', day: 1", "RangeError")]
+    [TestCase("persian", "year: -2147483648, month: 1, monthCode: 'M01', day: 1", "RangeError")]
     public void FieldsThatNameNoMonthAndDayAreRefused(string calendar, string fields, string expected)
     {
         var engine = new Engine();
