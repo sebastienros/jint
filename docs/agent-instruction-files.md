@@ -2,12 +2,13 @@
 
 The root `AGENTS.md` keeps itself under 24 KiB and every co-located `AGENTS.md` under 32 KiB, and
 `Jint.Tests/AgentInstructionFileTests.cs` fails the build when either is crossed. This page holds the evidence
-those two numbers rest on, verified 2026-08-23, so the root file does not have to carry it.
+those two numbers rest on, verified 2026-08-23 (the Claude Code row 2026-12-23), so the root file does not have
+to carry it.
 
 | Agent | Root file it loads | Loads a nested `AGENTS.md`? |
 | --- | --- | --- |
 | OpenAI Codex | `AGENTS.override.md`, then `AGENTS.md` | No — never below the working directory |
-| Claude Code | `CLAUDE.md`, which imports this file; it does **not** read `AGENTS.md` | Yes, indirectly — it loads a directory's `CLAUDE.md` when it reads a file there, and each of those is one line importing the `AGENTS.md` beside it; `.claude/rules/*.md` with `paths:` routes to the same files |
+| Claude Code | `CLAUDE.md`, which imports `AGENTS.md`; it reads `AGENTS.md` itself only where no `CLAUDE.md` is found in the working directory or above it | Yes — opening a file loads the `CLAUDE.md` of its directory and of each directory above it, and each of those imports the `AGENTS.md` beside it; a `.claude/rules/*.md` whose `paths:` match loads at the same moment |
 | Copilot cloud agent | `AGENTS.md` (since 2025-08-28) *and* `.github/copilot-instructions.md`; both are supplied | Yes, `**/AGENTS.md`, nearest in the tree wins |
 | Copilot code review | `AGENTS.md` (since 2026-06-18) | No — root only |
 | Copilot CLI | `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md` | Upward only, cwd → git root |
@@ -23,15 +24,20 @@ those two numbers rest on, verified 2026-08-23, so the root file does not have t
 A one-line `CLAUDE.md` — the single import `@AGENTS.md` — sits beside every co-located `AGENTS.md`, mirroring
 the repository root. It carries no content of its own on purpose: the substance is in the `AGENTS.md`, and a
 `CLAUDE.md` that grew any would be a second copy nothing holds it to the first. What it buys is a route into
-a nested file for the ecosystems the last column says have none — Claude Code above all, which does not read
-`AGENTS.md` at any depth, and Copilot CLI, whose walk is upward from the working directory. Amp and Cursor
+a nested file for Claude Code, and for Copilot CLI, whose walk is upward from the working directory. Amp and Cursor
 already descend and simply arrive at the same file by a second path; nothing is duplicated either way,
 because the pointer is an import rather than a copy.
+
+A `.claude/rules` file adds a route where that one does not reach: a test project, or a partial class in another
+directory, governed by an `AGENTS.md` that is not above it. So each rule says from where its file does not load,
+and never asks for a file that is already loaded to be read again, because that puts a second full copy in the
+context. A rule whose `paths:` stay inside the directory adds no route, and exists because
+`AgentInstructionFileTests` asks for one per co-located file. Keep the substance out of all of them.
 
 A recipe too long to sit in the `AGENTS.md` that governs it moves instead to a plain markdown file beside
 the same code — `Jint/Native/Object/host-object-shapes.md` was the first, and `Jint/WebApi/Events/event-dispatch.md`
 and `Jint.Browser/Layout/box-model.md` followed it — and is reached only by a pointer from that `AGENTS.md`,
-from the `.claude/rules` file for the area, and from the root index row when that row named the material. No agent
+and from the root index row when that row named the material. No agent
 loads such a file on its own, which is the point: what an agent breaks *before* it knows which file to open
 has to stay in the file it loads, while the recipe for what to do instead is only actionable once that area
 is open anyway. `AgentInstructionFileTests` does not weigh these files — nothing truncates a document no
@@ -48,7 +54,17 @@ root-to-cwd chain rather than a per-file allowance, so a fat root file starves a
 silent mid-file byte truncation whose only signal is a log line below the level `codex exec` prints at. The
 Devin CLI caps an always-on rule file at the same 32 KiB, truncating with a pointer to the source. Devin
 Desktop documents 12,000 characters per workspace rule file; whether that applies to an `AGENTS.md` its rules
-engine processes is undocumented, so treat it as the tightest plausible budget.
+engine processes is undocumented, so treat it as the tightest plausible budget. Claude Code gives only the start
+of a file it loads on demand past 40,000 characters in a 200K context window, which 32 KiB stays under.
+
+## What to cut when a file has to shrink
+
+**When the root file is the one, the cut is a trap/remedy split, not a trim.** A gotcha states what an agent
+breaks before it knows which file to open; the recipe for what to do instead is only actionable once that file is
+open, so it belongs there with a pointer back. That is how the constraints gotcha in the root file was split, and
+it is the first thing to try before anything is shortened or the caps are touched — raising a cap makes Codex's
+truncation worse, not better. The index keeps its trigger column for the same reason: for a tool that never
+descends, the row is the only thing that says when to open a file.
 
 ## What makes the budget fail rather than merely be stated
 

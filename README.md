@@ -132,7 +132,7 @@ entire web platform.
 
 | Surface | Result | Measured scope |
 | --- | ---: | --- |
-| ECMAScript and ECMA-402 | **99.9%** (102,585 / 102,692) | Generated test262 cases from `annexB`, `built-ins`, `intl402`, `language`, and `staging`; 107 cases are skipped |
+| ECMAScript and ECMA-402 | **99.9%** (103,664 / 103,750) | Generated test262 cases from `annexB`, `built-ins`, `intl402`, `language`, and `staging`; 86 cases are skipped |
 | WinterTC Minimum Common API | **79.5%** (62 / 78) | 59 members present and 3 correctly absent for Jint's global shape; the remaining 16 are WebAssembly, which Jint declines by design |
 | Jint runtime Web APIs | **92.9%** (38,649 / 41,581) | Assertions in the vendored `.any.js` WPT corpus across 44 suite directories |
 | Jint.Browser | **84.0%** (9,691 / 11,541) | Tests in the gated in-process browser WPT corpus |

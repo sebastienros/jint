@@ -2207,13 +2207,13 @@ new Intl.DateTimeFormat('en', { calendar: 'mayan', year: 'numeric', timeZone: 'U
 ```
 
 `islamic` and `islamic-rgsa` are the one place the two services still part, and they part because the two
-specifications ask for different things: [CreateDateTimeFormat](https://tc39.es/ecma402/#sec-createdatetimeformat)
-step 9 requires a formatter asking for one to resolve to another available calendar, and `Temporal` refuses
-them outright. That is now stated once, beside the list, instead of being an accident of two switches
-disagreeing.
+specifications ask for different things: `Temporal` refuses both unless a host's provider claims them, while
+[CreateDateTimeFormat](https://tc39.es/proposal-intl-era-monthcode/#sec-createdatetimeformat) resolves `islamic`
+to `islamic-tbla` and ignores `islamic-rgsa`, which leaves the locale's own calendar. In 4.x a formatter resolved
+both to `islamic-civil`, one day apart from `islamic-tbla`; ask for `islamic-civil` by name to keep it.
 
-Nothing an unconfigured engine does changes: the sixteen, the two deprecated identifiers and the aliases all
-behave exactly as the four tables made them behave.
+Nothing else an unconfigured engine does changes: the sixteen and the aliases behave exactly as the four tables
+made them behave.
 
 **What could break:** a host overriding `ICldrProvider.GetSupportedCalendars`. See [2. Removed API](#2-removed-api).
 ### 4.39 A host object's `Symbol.dispose`, `Symbol.asyncDispose` and `toJSON` belong to its own realm ([#3365](https://github.com/sebastienros/jint/issues/3365))
@@ -4031,7 +4031,7 @@ There is no CLDR abbreviation past a trillion, so the answer is the mantissa wri
 
 ```js
 const c = new Intl.NumberFormat('en-US', { notation: 'compact' });
-c.format(1e300);  // 5.0: "9223372036854775807T"   5.x: "1" followed by 288 zeros, then "T"
+c.format(1e300);  // 5.0: "9223372036854775807T"   5.x: "1" followed by 288 zeros in groups of three, then "T"
 ```
 
 **No notation read the significant-digit options.**
@@ -10076,8 +10076,8 @@ new Intl.DurationFormat("de", { style: "digital" })
 The values on the left are modern .NET's; .NET Framework's differed from them in other locales. The same symbols reach
 `Number.prototype.toLocaleString`, `BigInt.prototype.toLocaleString`, `Intl.RelativeTimeFormat`'s number and
 `Intl.DurationFormat`'s decimal separator, group separator and minus sign. A currency amount takes CLDR's monetary
-separators where a locale has its own (`fr-CH` writes francs with `.`, `de-AT` groups euros with `.`). The group sizes,
-the percent and currency patterns and the text of `NaN` and `Infinity` are still .NET's.
+separators where a locale has its own (`fr-CH` writes francs with `.`, `de-AT` groups euros with `.`). The currency
+patterns and the text of `NaN` and `Infinity` are still .NET's.
 
 `formatToParts` reports a sign's bidi controls the way ICU does, as `literal` parts around it: `ar-EG`'s `-1` was a
 `minusSign` of U+061C ARABIC LETTER MARK and `-`, and is now a `literal` U+061C followed by a `minusSign` of `-`. The
@@ -10225,6 +10225,332 @@ Date.parse("2020-13-01");             // 4.x / earlier 5.0: 1578873600000       
 [Date.parse](https://tc39.es/ecma262/#sec-date.parse) asks for `NaN` when a format element value is out of bounds.
 
 **What could break:** a script that passes year-day-month strings and relied on the swap for days above 12.
+
+### 4.292 `Intl.DurationFormat` groups its digits, `decodeURI` refuses overlong UTF-8, and `Math.LOG10E` is the nearest double
+
+Three corrections, each to what the specification asks for and other engines do:
+
+```js
+new Intl.DurationFormat("en", { style: "long" }).format({ days: 1234567 }); // 4.x / earlier 5.0: "1234567 days"        5.x: "1,234,567 days"
+decodeURIComponent("%E0%80%AF");                                            // 4.x / earlier 5.0: "/"                   5.x: throws URIError
+Math.LOG10E;                                                                // 4.x / earlier 5.0: 0.43429448190325176   5.x: 0.4342944819032518
+```
+
+- **`Intl.DurationFormat`** ([#4948](https://github.com/sebastienros/jint/issues/4948)) writes the number of a `long`,
+  `short` or `narrow` unit as `Intl.NumberFormat` does, and `formatToParts` reports each separator as a `group` part. The
+  date units of the `digital` style, which had separators, now follow the locale's minimum too (4.298). Hours, minutes
+  and seconds of a numeric style stay without separators.
+- **`decodeURI` and `decodeURIComponent`** ([#4946](https://github.com/sebastienros/jint/issues/4946)) accepted a three-
+  or four-byte encoding of a code point that has a shorter one. They now throw `URIError`, as they did for two bytes.
+- **`Math.LOG10E`** ([#4947](https://github.com/sebastienros/jint/issues/4947)) was one unit in the last place too small,
+  so `Math.log(1000) * Math.LOG10E` was below 3.
+
+**What could break:** recorded or parsed durations of 1,000 units and more, and input that reaches `decodeURI` or
+`decodeURIComponent` with overlong sequences.
+
+### 4.293 `Intl` reads numeric strings exactly, and rounds them as the options say
+
+[ToIntlMathematicalValue](https://tc39.es/ecma402/#sec-tointlmathematicalvalue) keeps every digit of a string and of a
+BigInt. `Intl.NumberFormat` did so for some long decimal strings only, and rounded those and every BigInt half up whatever
+`roundingMode`, `roundingIncrement` and `roundingPriority` said. `Intl.PluralRules` converted to a Number first, so a
+BigInt was a `TypeError`:
+
+```js
+new Intl.NumberFormat("en").format("9007199254740993");   // 4.x / earlier 5.0: "9,007,199,254,740,992"   5.x: "9,007,199,254,740,993"
+new Intl.NumberFormat("en").format("1" + "0".repeat(400)); // 4.x / earlier 5.0: "10,000,…"                5.x: "∞"
+new Intl.NumberFormat("en", { roundingMode: "ceil", maximumFractionDigits: 0 })
+    .format("1.0000000000000001");                        // 4.x / earlier 5.0: "1"                       5.x: "2"
+new Intl.NumberFormat("en", { style: "currency", currency: "USD" })
+    .format("9007199254740993.25");                       // 4.x / earlier 5.0: "$9,…,994.00"             5.x: "$9,…,993.25"
+new Intl.PluralRules("en").select(1n);                    // 4.x / earlier 5.0: TypeError                 5.x: "one"
+```
+
+The `compact`, `scientific` and `engineering` notations still write such a value from the nearest Number.
+
+A unit is singular when the number written is a one, so `1.2` litres without fraction digits is `1 liter`, not `1 liters`.
+`Intl.PluralRules` also takes up to 100 fraction digits, as `Intl.NumberFormat` does, where it stopped at 20.
+
+**What could break:** a recorded string of such a value. A decimal string that rounds to an infinite Number is now
+infinity; pass a BigInt to format an integer of any size.
+
+### 4.294 `Temporal` checks its strings whole, and `islamic` is not one of its calendars
+
+`Temporal` types that ignore a string's time zone annotation did not look at it. They now parse it as
+[the grammar](https://tc39.es/proposal-temporal/#sec-temporal-iso8601grammar) says, and it has to be the first annotation.
+`islamic` and `islamic-rgsa` are identifiers for `Intl.DateTimeFormat` alone
+([4.38](#4-38-one-list-of-calendars-and-icalendarprovider-owns-it-3404)), but only property bags refused them:
+
+```js
+Temporal.PlainDate.from("2025-01-01[Europe/]");              // 4.x / earlier 5.0: 2025-01-01   5.x: RangeError
+Temporal.PlainDate.from("2025-01-01[u-ca=iso8601][UTC]");    // 4.x / earlier 5.0: 2025-01-01   5.x: RangeError
+Temporal.PlainDate.from("2025-01-01[u-ca=islamic]");         // 4.x / earlier 5.0: accepted     5.x: RangeError
+new Temporal.PlainDate(2025, 1, 1, "islamic");               // 4.x / earlier 5.0: accepted     5.x: RangeError
+```
+
+`Temporal.PlainDateTime.from` had two faults of its own: it refused a date with an annotation and no time, and it read a
+calendar it did not know as `iso8601`:
+
+```js
+Temporal.PlainDateTime.from("2025-01-01[u-ca=gregory]");     // 4.x / earlier 5.0: RangeError            5.x: 2025-01-01T00:00:00[u-ca=gregory]
+Temporal.PlainDateTime.from("2025-01-01T10:00[u-ca=mayan]"); // 4.x / earlier 5.0: 2025-01-01T10:00:00   5.x: RangeError
+```
+
+`Temporal.ZonedDateTime` and a `relativeTo` string looked only for the time zone and the calendar when the string had no time.
+They now check every annotation, with a time or without one, and read the time zone and the calendar before the options:
+
+```js
+Temporal.ZonedDateTime.from("2025-01-01[UTC][!foo=bar]");                 // 4.x / earlier 5.0: accepted                  5.x: RangeError
+Temporal.ZonedDateTime.from("2025-01-01[UTC][Asia/Tokyo]");               // 4.x / earlier 5.0: midnight in Tokyo         5.x: RangeError
+Temporal.ZonedDateTime.from("2025-01-01T00:00Z[u-ca=iso8601][UTC]");      // 4.x / earlier 5.0: accepted                  5.x: RangeError
+Temporal.ZonedDateTime.from("2025-01-01[UTC][u-ca=gregory][u-ca=roc]");   // 4.x / earlier 5.0: the last calendar, roc    5.x: the first, gregory
+```
+
+A string that stands for a time zone or a calendar was only searched for one. It is now checked whole, so what is no ISO string
+is a `RangeError`, and one that is may also be a time or have an offset. A Temporal type that reads a time or an instant checks
+what stands around it too:
+
+```js
+const zone = s => Temporal.Now.zonedDateTimeISO(s).timeZoneId;
+zone("2025-01-01[u-ca=iso8601][UTC]");                                         // 4.x / earlier 5.0: -01:00       5.x: RangeError
+zone("garbage[UTC]");                                                          // 4.x / earlier 5.0: UTC          5.x: RangeError
+zone("2025-01-01T00:00[!UTC]");                                                // 4.x / earlier 5.0: RangeError   5.x: UTC
+zone("T10:00+01:00");                                                          // 4.x / earlier 5.0: RangeError   5.x: +01:00
+zone("-00:00");                                                                // 4.x / earlier 5.0: -00:00       5.x: +00:00
+Temporal.PlainDate.from("2025-01-01").withCalendar("2025-99-99");              // 4.x / earlier 5.0: iso8601      5.x: RangeError
+Temporal.PlainDate.from("2025-01-01").withCalendar("2025-01[u-ca=gregory]");   // 4.x / earlier 5.0: gregory      5.x: RangeError
+Temporal.PlainTime.from("garbageT10:00");                                      // 4.x / earlier 5.0: 10:00:00     5.x: RangeError
+Temporal.PlainTime.from("12-34-56");                                           // 4.x / earlier 5.0: 12:34:56     5.x: RangeError
+Temporal.PlainTime.from("13-14");                                              // 4.x / earlier 5.0: 13:14:00     5.x: 13:00:00, at offset -14
+Temporal.PlainTime.from("T10:60");                                             // 4.x / earlier 5.0: 10:59:00     5.x: RangeError
+Temporal.Instant.from("2025-0101T00:00Z");                                     // 4.x / earlier 5.0: accepted     5.x: RangeError
+```
+
+The types that need no time read a string's time and offset with looser rules of their own, or not at all. They now ask of it what the
+other types do, and a year-month or a month-day stands alone, without a time. In a calendar other than `iso8601`,
+`Temporal.PlainYearMonth` keeps the first day of the calendar's month, and `Temporal.PlainMonthDay` finds the calendar's day:
+
+```js
+Temporal.PlainDate.from("2025-01-01T12:34+24:00");           // 4.x / earlier 5.0: 2025-01-01              5.x: RangeError
+Temporal.PlainDateTime.from("2025-01-01T12:34+01:60");       // 4.x / earlier 5.0: 2025-01-01T12:34:00     5.x: RangeError
+Temporal.PlainDateTime.from("2025-01-01T12-34");             // 4.x / earlier 5.0: 2025-01-01T12:00:00     5.x: RangeError
+Temporal.PlainYearMonth.from("2025-01T10:00");               // 4.x / earlier 5.0: 2025-01                 5.x: RangeError
+Temporal.PlainYearMonth.from("20250-01");                    // 4.x / earlier 5.0: +020250-01              5.x: RangeError
+Temporal.PlainYearMonth.from("+0020250101");                 // 4.x / earlier 5.0: +202501-01              5.x: 2025-01
+Temporal.PlainYearMonth.from("2023-01-15[u-ca=hebrew]");     // 4.x / earlier 5.0: 2023-01-15[u-ca=hebrew]   5.x: 2022-12-25[u-ca=hebrew]
+Temporal.PlainMonthDay.from("2025-01-01T10:00+24:00");       // 4.x / earlier 5.0: 01-01                   5.x: RangeError
+Temporal.PlainMonthDay.from("+999999-01-01T00:00");          // 4.x / earlier 5.0: RangeError              5.x: 01-01
+Temporal.PlainMonthDay.from("2025-01-15[u-ca=gregory]");     // 4.x / earlier 5.0: NotSupportedException   5.x: 1972-01-15[u-ca=gregory]
+Temporal.PlainMonthDay.from("2023-01-15T00:00[u-ca=hebrew]"); // 4.x / earlier 5.0: 1972-01-15[u-ca=hebrew]   5.x: 1972-12-27[u-ca=hebrew]
+```
+
+For a calendar that only the host's `ICalendarProvider` has, `Temporal.PlainDate.prototype.toPlainYearMonth` and the arithmetic of
+`Temporal.PlainYearMonth` took the first day of the ISO month. They now ask the provider for the first day of the calendar's month.
+
+The constructors take a name alone. `Temporal.ZonedDateTime` took an ISO string with a time zone annotation as its time zone, and
+`Temporal.PlainDate`, `Temporal.PlainYearMonth` and `Temporal.PlainMonthDay` took a `Temporal` object as their calendar:
+
+```js
+new Temporal.ZonedDateTime(0n, "2025-01-01T00:00Z[UTC]");             // 4.x / earlier 5.0: accepted   5.x: RangeError
+new Temporal.PlainDate(2025, 1, 1, Temporal.PlainDate.from("2025-01-01[u-ca=gregory]")); // 4.x / earlier 5.0: gregory   5.x: TypeError
+```
+
+On every type, the key and the value of an annotation follow the grammar (`[1foo=bar]` and `[foo=]` do not), and so do the digits.
+`Temporal.PlainDate.from("٢٠٢٥-01-01")` ended the run with a `FormatException`. A string may no longer end with a
+newline.
+
+Annotations with nothing before them, as in `Temporal.PlainDate.from("[UTC]")`, are a `RangeError` too. They ended the run with
+an `ArgumentOutOfRangeException`.
+
+`from` reads its options before it checks a string's date against the limits, so `null` as options is a `TypeError` for a date
+outside them as well. In the `coptic`, `ethiopic` and `ethioaa` calendars, the month-day `M04-22` has 1972-12-31 as its
+reference date, the later of the two in 1972. It had 1972-01-01.
+
+**What could break:** a script that passes such a string: name the time zone or the calendar itself, `zonedDateTime.timeZoneId`
+or `date.calendarId` where there is an object. And a script that uses `islamic`. Name `islamic-civil`, `islamic-tbla` or
+`islamic-umalqura` instead, or register an `ICalendarProvider` that claims `islamic`, which property bags now accept too.
+
+### 4.295 An array that is not extensible gains no elements from `push`, `unshift`, `splice` or `shift`
+
+The dense paths of these four methods added the element. Each now throws the `TypeError` that
+[a refused `Set`](https://tc39.es/ecma262/#sec-ordinarysetwithowndescriptor) asks for, as V8 does, and leaves the array as it was:
+
+```js
+const array = Object.preventExtensions([1, 2, 3]);
+array.push(4);         // 4.x / earlier 5.0: 4, and the array grew   5.x: TypeError
+array.unshift(0);      // 4.x / earlier 5.0: 4, and the array grew   5.x: TypeError
+array.splice(1, 0, 9); // 4.x / earlier 5.0: [], and the array grew  5.x: TypeError
+```
+
+Moving an element into a hole creates a property as well, so `shift` and `splice` throw for that on an array with holes.
+`slice`, `splice` and `concat` throw when the array that `Symbol.species` supplies for their result is not extensible; they
+filled it.
+
+**What could break:** a script that adds to an array after `Object.preventExtensions`.
+
+### 4.296 `Intl.Locale.prototype.getNumberingSystems` answers for the locale, not always `latn`
+
+It answered `["latn"]` for every locale that named no numbering system itself. It now lists the one a formatter defaults to in
+that locale, then CLDR's native one where that is another:
+
+```js
+new Intl.Locale("ar-SA").getNumberingSystems(); // 4.x / earlier 5.0: ["latn"]   5.x: ["arab"]
+new Intl.Locale("hi").getNumberingSystems();    // 4.x / earlier 5.0: ["latn"]   5.x: ["latn", "deva"]
+```
+
+**What could break:** code that reads the answer as one element. The first element is still the default.
+
+### 4.297 Smaller corrections from test262
+
+- **`Atomics`** validates an access again after it converts the value. When the conversion shrank or detached the buffer, the
+  access is a `RangeError` or a `TypeError` ([RevalidateAtomicAccess](https://tc39.es/ecma262/#sec-revalidateatomicaccess));
+  a shrunk buffer could raise a CLR `IndexOutOfRangeException` out of `Evaluate`.
+- **An iterator helper** suspended at a value is running while its `return` closes the underlying iterator, so calling the
+  helper from inside that close is a `TypeError`; it answered `{ done: true }`. The same holds while it closes the iterator
+  because its callback threw. A `flatMap` helper also closes the outer iterator when closing the inner one throws.
+- **A sticky RegExp** with the `u` or `v` flag and a `lastIndex` inside a surrogate pair starts at the pair. It did not match.
+- **`Intl.Collator`** keeps `-u-kn-false` and `-u-kf-false` in `resolvedOptions().locale`. It dropped them.
+
+### 4.298 A four-digit number has no group separator in the locales where CLDR asks for more digits
+
+`Intl.NumberFormat` groups by the locale's own preference unless `useGrouping` says otherwise. Jint knew that preference
+for Polish only and grouped from four digits on everywhere else. It now reads CLDR's `minimumGroupingDigits`, as ICU
+does:
+
+```js
+new Intl.NumberFormat("es").format(1234);     // 4.x / earlier 5.0: "1.234"   5.x: "1234"
+new Intl.NumberFormat("es").format(12345);    // "12.345", unchanged
+new Intl.NumberFormat("es-MX").format(1234);  // "1,234", unchanged
+new Intl.NumberFormat("es", { useGrouping: "always" }).format(1234); // "1.234"
+```
+
+This changes Spanish outside the Americas, Italian, European Portuguese and the Portuguese of most regions that follow
+it, Albanian, Armenian, Belarusian, Bulgarian, Estonian, Ewe, Georgian, Hungarian, Interlingua, Interlingue, Latvian,
+Slovenian, and Russian in Ukraine. Ewe groups from six digits on, the others from five. `toLocaleString`,
+`Intl.RelativeTimeFormat` and `Intl.DurationFormat` write their numbers the same way.
+
+**What could break:** recorded, compared or parsed output with a four-digit number in one of these locales.
+`useGrouping: "always"` writes the separator.
+
+### 4.299 `Intl.DurationFormat` writes one text from `format` and `formatToParts`
+
+The two methods were written separately and disagreed wherever a unit has a numeric style. Both now return the
+partition the specification defines, whose numbers come from `Intl.NumberFormat` and whose separators from
+`Intl.ListFormat`:
+
+| Options | Duration | 4.x / earlier 5.0 | 5.x |
+| --- | --- | --- | --- |
+| `{ hours: "numeric" }` | 1 h 2 min 3 s | `1, 02, 03` from the parts | `1:02:03` |
+| `{ milliseconds: "numeric" }` | 5 s 6 ms | `5 sec, 6 milliseconds` | `5.006 sec` |
+| `{ seconds: "numeric" }` | 2 min 3 s | `2 min, 3 seconds` | `2 min, 3` |
+| `{ style: "digital", secondsDisplay: "auto" }` | 1 h | `1:00:00` | `1:00` |
+| `{ style: "long" }` | 1e20 ns | `9,223,372,036,854,775,807 nanoseconds` | `100,000,000,000,000,000,000 nanoseconds` |
+| `{ style: "long" }` in `de` | 1 year 2 months 3 days | `1 year, 2 month, 3 day` | `1 Jahr, 2 Monate und 3 Tage` |
+
+- `fractionalDigits` applies to a named unit too, and truncates in every style.
+- `formatToParts` of a duration that displays nothing is empty, as `format` was, instead of `0 sec`.
+- `resolvedOptions()` reports `"2-digit"` for minutes and seconds after a numeric unit.
+- The unit names and the separator of a digital duration are the locale's ([4.302](#4-302-a-unit-is-written-in-the-locale-s-language)).
+
+**What could break:** recorded or parsed durations with a numeric unit, or in a language other than English.
+
+### 4.300 On Windows, `Temporal` no longer accepts `Asia/Mumbai`, which is not a time zone name
+
+India's zone is `Asia/Kolkata` in the tz database, and `Asia/Calcutta` is its Link; there is no `Asia/Mumbai`.
+`DefaultTimeZoneProvider`'s table of Windows zones listed it all the same, so on Windows `Temporal` accepted a name that
+it refused on Linux and macOS, and that `Intl.DateTimeFormat` refused everywhere:
+
+```js
+new Temporal.ZonedDateTime(0n, "Asia/Mumbai").timeZoneId;
+// 4.x / earlier 5.0 on Windows: "Asia/Mumbai"      5.x: RangeError, on every system
+```
+
+**What could break:** a script or stored data that names the zone `Asia/Mumbai`, on Windows. Use `Asia/Kolkata`, which
+has the same offset at every instant. A host that must keep reading the old name derives from `DefaultTimeZoneProvider`
+and translates it in the members it overrides.
+
+### 4.301 A number's groups are as wide as CLDR's pattern says
+
+How many digits `Intl.NumberFormat` puts between two separators came from .NET's `NumberGroupSizes`: one answer per
+culture, and three digits for a locale .NET has no data for. It now comes from the CLDR pattern the number is written
+with, as in ICU, the same on every runtime:
+
+```js
+new Intl.NumberFormat("kok").format(1234567);              // 4.x / earlier 5.0: "1,234,567"   5.x: "12,34,567"
+new Intl.NumberFormat("kok").format(12345);                // "12,345", unchanged
+new Intl.NumberFormat("mr-u-nu-latn", { style: "percent" })
+    .format(12345.67);                                     // 4.x / earlier 5.0: "12,34,567%"  5.x: "1,234,567%"
+new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", currencySign: "accounting" })
+    .format(-1234567);                                     // earlier 5.0: "(₹12,34,567.00)"   4.x / 5.x: "(₹1,234,567.00)"
+```
+
+- Konkani, Kuvi and Kangri group a plain number by twos after the first three digits, and Toki Pona by twos throughout.
+- A locale's decimal, percent, currency and accounting patterns need not agree. Percentages are now grouped by threes in
+  Bengali, Chakma, Malayalam, Marathi, Odia and Telugu, currency amounts in Malayalam, Marathi and Odia, and accounting
+  amounts in those three, Assamese, Bodo, Punjabi, Sanskrit, Tamil, Telugu and English in India.
+- The numbering system counts too: `hi-u-nu-arab` groups a percentage by threes and `hi` does not.
+
+`toLocaleString`, `Intl.RelativeTimeFormat` and `Intl.DurationFormat` write their numbers the same way.
+
+**What could break:** recorded, compared or parsed numbers of these locales, from six digits on (three in Toki Pona).
+
+### 4.302 A unit is written in the locale's language
+
+`Intl.NumberFormat` named a unit in English in every locale, `kilometer-per-hour` in four languages aside, and
+`Intl.DurationFormat` with it. Both now write CLDR 48's pattern for the locale, the unit and the plural category of the
+number, which `tools/cldr-dates` embeds as `UnitPatterns.bin` (134 KB):
+
+```js
+const long = { style: "unit", unitDisplay: "long" };
+new Intl.NumberFormat("es", { ...long, unit: "year" }).format(5);         // 4.x / earlier 5.0: "5 years"     5.x: "5 años"
+new Intl.NumberFormat("ru", { ...long, unit: "day" }).format(3);          // 4.x / earlier 5.0: "3 days"      5.x: "3 дня"
+new Intl.NumberFormat("ar", { ...long, unit: "year" }).format(1);         // 4.x / earlier 5.0: "1 year"      5.x: "سنة"
+new Intl.NumberFormat("en", { style: "unit", unit: "month" }).format(2);  // 4.x / earlier 5.0: "2 mo"        5.x: "2 mths"
+new Intl.NumberFormat("en", { ...long, unit: "second", minimumFractionDigits: 1 })
+    .format(1);                                                           // 4.x / earlier 5.0: "1.0 second"  5.x: "1.0 seconds"
+new Intl.DurationFormat("da", { style: "digital" })
+    .format({ hours: 1, minutes: 2, seconds: 3 });                        // 4.x / earlier 5.0: "1:02:03"     5.x: "1.02.03"
+```
+
+- English changed too. More than one `month`, `week` or `year` is `mths`, `wks` or `yrs` in short form. Fifteen units that
+  were written as their identifier have a name (`2 fluid ounces`, `2 ha`, `2 TB`). The narrow month, foot, inch and pound are
+  `2m`, `2′`, `2″` and `2#`.
+- A digital duration has the locale's separator: a full stop in Danish, Finnish and Indonesian.
+- The percent sign stands where CLDR's pattern puts it on every runtime, in `style: "percent"` and beside
+  `unit: "percent"`: `-%5` in Turkish, `5%` in Latin American Spanish.
+- `DefaultCldrProvider.GetUnitPatterns` answers from the same data: for every locale, and `null` for a unit ECMA-402 does
+  not sanction, which it used to name in English.
+- A provider's own patterns are used for every plural category they have, where only `One` and `Other` were read.
+  Where a provider answers `null`, CLDR's pattern is written instead of an English one.
+
+**What could break:** recorded, compared or parsed units and durations, in English as well, and a provider that relied on
+only `One` and `Other` being read.
+
+### 4.303 A currency, a percentage and a unit are written in compact, scientific and engineering notation too
+
+`Intl.NumberFormat` ignored `style` under every `notation` but `"standard"`: the symbol, the percent sign and the unit were
+missing, and a percentage was not multiplied by 100. The number of a notation now stands where the style's pattern has its
+number, as [PartitionNumberPattern](https://tc39.es/ecma402/#sec-partitionnumberpattern) defines it:
+
+| Options, in `en` | Value | 4.x / earlier 5.0 | 5.x |
+| --- | --- | --- | --- |
+| `{ notation: "compact", style: "currency", currency: "USD" }` | 1234 | `1.2K` | `$1.2K` |
+| `{ notation: "compact", style: "percent" }` | 1234 | `1.2K` | `123K%` |
+| `{ notation: "compact", style: "unit", unit: "meter" }` | 1234567 | `1.2M` | `1.2M m` |
+| `{ notation: "scientific", style: "currency", currency: "USD" }` | 1234 | `1.234E3` | `$1.234E3` |
+| `{ notation: "compact" }` | 1e16 | `10000T` | `10,000T` |
+| `{ notation: "compact", roundingMode: "ceil" }` | -1250 | `-1.3K` | `-1.2K` |
+
+- The digits before an abbreviation or an exponent are grouped like any other number. Compact notation has
+  `useGrouping: "min2"` by default, so 1e15 stays `1000T`.
+- A unit agrees with the whole number: `1K meters`, `1E1 seconds`.
+- As in ICU, an abbreviated amount beside a currency's symbol or code has the short form even under
+  `compactDisplay: "long"`, and a minus sign even under `currencySign: "accounting"`: `-$1.2K`, but `($12)`.
+- A negative number under a notation follows `roundingMode` by its sign.
+- A percentage is scaled in decimal, in standard notation as well: 0.07 with `maximumFractionDigits: 20` is `7%` and not
+  `7.000000000000001%`, and one above the largest double is written instead of failing with a .NET `FormatException`.
+
+**What could break:** recorded, compared or parsed numbers that combine a notation with a style, and code that adds the
+symbol, the sign or the unit to such a number itself.
 
 ## 5. New in v5
 
@@ -10814,6 +11140,7 @@ host loop; it holds the thread for as long as `Options.WebApi.Fetch.Timeout` and
 fires only when the loop gets a turn and never inside a long-running one — which is what
 `xhr/xhr-timeout-longtask.any.js` requires of it. An engine nobody pumps therefore never fires
 one; `Options.WebApi.Fetch.Timeout` stays CLR-side and is what bounds such an engine's socket.
+The request's own `timeout` is measured on `Options.WebApi.Timers.TimeProvider`, as every timer is.
 
 `Options.WebApi.Xhr.DocumentParser` is the one new options group: a
 `Func<Engine, string, string, JsValue?>` handed the engine, the decoded body and the final MIME

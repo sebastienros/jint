@@ -15,7 +15,7 @@ internal sealed partial class MathInstance : BuiltinShapeObject
     [JsProperty(Name = "E", Flags = PropertyFlag.AllForbidden)] private static readonly JsNumber EValue = new(System.Math.E);
     [JsProperty(Name = "LN10", Flags = PropertyFlag.AllForbidden)] private static readonly JsNumber LN10Value = new(System.Math.Log(10));
     [JsProperty(Name = "LN2", Flags = PropertyFlag.AllForbidden)] private static readonly JsNumber LN2Value = new(System.Math.Log(2));
-    [JsProperty(Name = "LOG10E", Flags = PropertyFlag.AllForbidden)] private static readonly JsNumber LOG10EValue = new(System.Math.Log(System.Math.E, 10));
+    [JsProperty(Name = "LOG10E", Flags = PropertyFlag.AllForbidden)] private static readonly JsNumber LOG10EValue = new(0.4342944819032518);
     [JsProperty(Name = "LOG2E", Flags = PropertyFlag.AllForbidden)] private static readonly JsNumber LOG2EValue = new(System.Math.Log(System.Math.E, 2));
     [JsProperty(Name = "PI", Flags = PropertyFlag.AllForbidden)] private static readonly JsNumber PIValue = JsNumber.PI;
     [JsProperty(Name = "SQRT1_2", Flags = PropertyFlag.AllForbidden)] private static readonly JsNumber SQRT1_2Value = new(System.Math.Sqrt(0.5));

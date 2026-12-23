@@ -11,9 +11,7 @@
 
 **The native parser and JavaScript run on the page loop.** `ParserDriver.Load` creates a native `Document`,
 associates a `DomBrowsingContext`, and drives `HtmlParserSession` synchronously through
-`ParserDriver.NativeSession.cs`. There is no dedicated HTML-parser thread. `PageResourceLoader`,
-`PageScriptingService`, `PageStylingService`, `PageDocumentFactory` and their external service registrations
-are not the integration model.
+`ParserDriver.NativeSession.cs`. There is no dedicated HTML-parser thread.
 
 `ParserBaton` remains the resource-wait pump. Its older cross-thread handshake methods are not the native
 session's parsing path; do not infer current scheduling from those methods' historical comments.

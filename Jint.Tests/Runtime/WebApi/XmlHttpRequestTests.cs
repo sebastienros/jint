@@ -36,6 +36,23 @@ public class XmlHttpRequestTests
     private static readonly TimeSpan TransportSignalCeiling = TimeSpan.FromMinutes(2);
 
     /// <summary>
+    /// A clock that only moves when a test moves it, so an asynchronous request's <c>timeout</c> comes due when
+    /// the test says and not when a slow machine gets there first.
+    /// </summary>
+    private sealed class ManualClock : TimeProvider
+    {
+        private long _timestamp;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => Volatile.Read(ref _timestamp);
+
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch.AddTicks(Volatile.Read(ref _timestamp));
+
+        internal void Advance(long milliseconds) => Volatile.Write(ref _timestamp, Volatile.Read(ref _timestamp) + (milliseconds * TimeSpan.TicksPerMillisecond));
+    }
+
+    /// <summary>
     /// What one request looked like when the transport sent it — a snapshot rather than the
     /// <see cref="HttpRequestMessage"/>, because <see cref="HttpClient"/> re-serializes a parsed header on
     /// its way to the socket and the message is disposed once the response is in hand.
@@ -115,13 +132,21 @@ public class XmlHttpRequestTests
     /// An engine with the interface and a network grant, which is the ordinary shape: a host
     /// <see cref="HttpClient"/> is one of the two things that grant it.
     /// </summary>
-    private static Engine XhrEngine(HttpMessageHandler handler, Action<Options.FetchOptions>? configure = null)
+    private static Engine XhrEngine(HttpMessageHandler handler, Action<Options.FetchOptions>? configure = null, TimeProvider? clock = null)
     {
-        return new Engine(options => options.UseXmlHttpRequest(fetch =>
+        return new Engine(options =>
         {
-            fetch.HttpClient = new HttpClient(handler);
-            configure?.Invoke(fetch);
-        }));
+            options.UseXmlHttpRequest(fetch =>
+            {
+                fetch.HttpClient = new HttpClient(handler);
+                configure?.Invoke(fetch);
+            });
+
+            if (clock is not null)
+            {
+                options.WebApi.Timers.TimeProvider = clock;
+            }
+        });
     }
 
     private static void Pump(Engine engine, Func<bool> until, string expectation)
@@ -1125,16 +1150,19 @@ public class XmlHttpRequestTests
     /// <remarks>
     /// This is what web-platform-tests' <c>xhr/xhr-timeout-longtask.any.js</c> asserts, written so that it
     /// cannot depend on the machine — which is why that file itself stays out of the vendored corpus. The
-    /// transport is gated rather than delayed, and nothing pumps the engine for four times the deadline: a
-    /// wall-clock deadline on a cancellation token terminates the request in that window, and a task on the
-    /// timer queue is still sitting behind the response when the loop next runs.
+    /// transport is gated rather than delayed, and the timer queue's clock stands still until <c>Execute</c>
+    /// has returned: <c>Execute</c> runs what is due before it returns, so on the system clock a script slower
+    /// than the deadline would time out in there. Nothing then pumps the engine for four times the deadline,
+    /// on both clocks: a wall-clock deadline on a cancellation token terminates the request in that window,
+    /// and a task on the timer queue is still sitting behind the response when the loop next runs.
     /// </remarks>
     [Test]
     public Task ADeadlineComingDueWhileNothingPumpsDoesNotTerminateTheRequest() => DedicatedThread.RunAsync(() =>
     {
         var handler = new StubHandler { Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) };
 
-        var engine = XhrEngine(handler);
+        var clock = new ManualClock();
+        var engine = XhrEngine(handler, clock: clock);
         engine.Execute($@"
             var log = [];
             var xhr = new XMLHttpRequest();
@@ -1144,6 +1172,7 @@ public class XmlHttpRequestTests
             xhr.send();");
 
         // Four times the deadline with the loop stopped, which is what a long task looks like from here.
+        clock.Advance(200);
         Thread.Sleep(200);
         handler.Release();
 
@@ -1157,6 +1186,35 @@ public class XmlHttpRequestTests
         engine.Evaluate("log.join('|')").AsString().Should().Be("load|loadend");
         engine.Evaluate("xhr.responseText").AsString().Should().Be("ok");
     });
+
+    /// <summary>
+    /// https://xhr.spec.whatwg.org/#dom-xmlhttprequest-timeout — a <c>timeout</c> assigned while the request is
+    /// in flight is "measured relative to the start of fetching", on the clock the timer queue runs on.
+    /// </summary>
+    [Test]
+    public void ATimeoutAssignedInFlightIsMeasuredFromTheStartOfTheRequest()
+    {
+        var clock = new ManualClock();
+        var engine = XhrEngine(new StubHandler { Gate = new TaskCompletionSource() }, clock: clock);
+        engine.Execute($@"
+            var log = [];
+            var xhr = new XMLHttpRequest();
+            for (const t of ['timeout', 'error', 'load', 'loadend']) xhr.addEventListener(t, () => log.push(t));
+            xhr.open('GET', '{Url}');
+            xhr.timeout = 5000;
+            xhr.send();");
+
+        clock.Advance(600);
+        engine.Execute("xhr.timeout = 1000;");
+
+        clock.Advance(399);
+        engine.Tasks.ProcessTasks();
+        engine.Evaluate("log.join('|')").AsString().Should().BeEmpty();
+
+        clock.Advance(1);
+        engine.Tasks.ProcessTasks();
+        engine.Evaluate("log.join('|')").AsString().Should().Be("timeout|loadend");
+    }
 
     /// <summary>
     /// <c>withCredentials</c> is remembered, is refused once the request is in flight, and selects the

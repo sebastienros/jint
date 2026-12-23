@@ -100,7 +100,7 @@ empty pass, not these potentially nested budget scopes. Four consequences are ea
 - **A nested turn re-arms the deadline and hands the enclosing turn a full budget back**, so a document with
   many scripts is not failed for having many, while each script is bounded. The *allocation* budget is not
   re-armed: `MemoryLimitConstraint.Begin` refuses to start while the engine is executing, which is exactly
-  where the parser driver will open a nested turn from.
+  where the parser driver opens a nested turn from.
 
 A worker's pump takes the same bracket over its own engine's constraints, which it has because
 `WorkerRequest.CreateDefaultOptions` replays the parent's constraint **factories**. What that replay does
@@ -133,7 +133,7 @@ one its own task/checkpoint budget too.
 construction callback, so the profile is expanded before the engine builds anything and re-expanded over the
 host's `ConfigureEngine` callbacks. It registers the same two constraints, which is why `PageBudget` *finds*
 them on the engine rather than creating them: one code path arms a turn under either profile. Two things it
-costs a page and both are deliberate — there is no module loader (a page has none anyway; a worker's is
+costs a page and both are deliberate — there is no module loader (the profile replaces the page's own, so its module scripts do not run; a worker's is
 installed by the provider afterwards and is untouched) and `RetainFunctionSourceText` is off, so a recorded
 stack names less.
 
@@ -190,9 +190,7 @@ the engine** (`WindowInstaller.Operation`), and only an operation that needs not
 
 Some members are own properties of their object rather than accessors on a shaped prototype. **`document` is no
 longer one of them**: its eight runtime-answered members are getter hooks on `Document.prototype` (and
-`Node.prototype`, for `baseURI`), so `Object.getOwnPropertyNames(document)` is empty as a browser's is. Left: the four touch handler attributes on `document` under emulation; `submit` and
-`requestSubmit` on a **form wrapper**, installed by `DomHostHooks.WrapperCreated` and routed to Browser's
-validation/event/navigation sequence rather than a native DOM submission method; and **`Location`**, which
+`Node.prototype`, for `baseURI`), so `Object.getOwnPropertyNames(document)` is empty as a browser's is. Left: the four touch handler attributes on `document` under emulation; and **`Location`**, which
 `Runtime/LocationInstaller` owns outright and where own properties are the *correct* answer, every member of
 `Location` being `[LegacyUnforgeable]`. **Such a member shadows the prototype and is visible to
 `Object.getOwnPropertyNames`**: the right tool for one object and the wrong one for a class, since a shaped
@@ -233,8 +231,9 @@ submission whose first half is `Events/FormSubmission`, cut where HTML cuts it.
 ### The expression wait, and why it is not a pump
 
 `Page.WaitForAsync(expression, timeout)` is the general form of `Page.Input.cs`'s two other waits, and it
-is built the same way rather than the obvious way: the page is looked at from **off** the loop, every
-`WaitPoll`, through one mailbox request per look. Holding the loop and pumping inside a single request —
+is built the same way rather than the obvious way: the page is looked at from **off** the loop, after
+each turn of it and at least every `WaitPoll`, through one `PostReentrantAsync` read per look, which a parse
+waiting for a script answers too. Holding the loop and pumping inside a single request —
 which is what `WaitForIdleAsync` does — would be a wait for something the page could never do, because the
 loop it is holding is the one a navigation commits on and the one a mailbox request runs on. One wait
 mechanism, every native `WaitFor*` member over it. **A caller's `Regex` or predicate runs off the loop**,

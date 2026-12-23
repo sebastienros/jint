@@ -82,8 +82,9 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
     /// <summary>The bound <see cref="TimeZoneCacheCount"/> can never exceed for long.</summary>
     internal static int TimeZoneCacheBound => TimeZoneCacheCapacity;
 
-    // Common IANA to Windows mappings (subset for common cases)
-    private static readonly Dictionary<string, string> IanaToWindows = new(StringComparer.OrdinalIgnoreCase)
+    // Common IANA to Windows mappings (subset for common cases). A name here must be one Intl.Data.TimeZoneData lists:
+    // the row makes it a time zone on Windows, and only that list gives it its spelling and makes it one for Intl.
+    internal static readonly Dictionary<string, string> IanaToWindows = new(StringComparer.OrdinalIgnoreCase)
     {
         ["America/New_York"] = "Eastern Standard Time",
         ["America/Chicago"] = "Central Standard Time",
@@ -137,7 +138,6 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
         ["Asia/Singapore"] = "Singapore Standard Time",
         ["Asia/Kolkata"] = "India Standard Time",
         ["Asia/Calcutta"] = "India Standard Time",
-        ["Asia/Mumbai"] = "India Standard Time",
         ["Asia/Dubai"] = "Arabian Standard Time",
         ["Asia/Bangkok"] = "SE Asia Standard Time",
         ["Asia/Jakarta"] = "SE Asia Standard Time",
@@ -169,10 +169,6 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
     {
         "Antarctica/Troll", "Antarctica/Vostok", "Asia/Urumqi", "Asia/Kashgar",
     };
-
-    // Case-insensitive lookup mapping IANA IDs to their canonical casing.
-    // Built from IanaToWindows keys at static init time.
-    private static readonly Dictionary<string, string> IanaCanonicalCasing = BuildCanonicalCasingDict();
 
     // Reverse lookup: Windows timezone ID → first IANA name. Avoids O(n) scans of IanaToWindows.
     private static readonly Dictionary<string, string> WindowsToIana = BuildWindowsToIanaDict();
@@ -635,14 +631,7 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
             return tz.Id;
         }
 
-        // On Windows, try to find IANA ID
-        // First check if input was already IANA (case-insensitive match)
-        if (IanaCanonicalCasing.TryGetValue(timeZoneId, out var canonicalIana))
-        {
-            return canonicalIana;
-        }
-
-        // Try reverse lookup via cached dictionary
+        // On Windows, try to find IANA ID by reverse lookup via cached dictionary
         if (WindowsToIana.TryGetValue(tz.Id, out var ianaId))
         {
             return ianaId;
@@ -973,28 +962,6 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
 
         result.Add("UTC");
         return result.OrderBy(x => x, StringComparer.Ordinal).ToList();
-    }
-
-    private static Dictionary<string, string> BuildCanonicalCasingDict()
-    {
-        var dict = new Dictionary<string, string>(IanaToWindows.Count, StringComparer.OrdinalIgnoreCase);
-        foreach (var key in IanaToWindows.Keys)
-        {
-            dict[key] = key;
-        }
-
-#if NET8_0_OR_GREATER
-        // Also add system timezone IDs (from .NET 6 onwards these include IANA IDs)
-        foreach (var tz in TimeZoneInfo.GetSystemTimeZones())
-        {
-            if (!dict.ContainsKey(tz.Id))
-            {
-                dict[tz.Id] = tz.Id;
-            }
-        }
-#endif
-
-        return dict;
     }
 
     private static long DaysSinceEpoch(int year, int month, int day)

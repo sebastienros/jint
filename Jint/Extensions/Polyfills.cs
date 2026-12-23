@@ -96,6 +96,10 @@ internal static class Polyfills
     // pointer-based overload that net472 and netstandard2.0 do have, so none of them allocates -- the
     // obvious `Append(value.ToString())` shape would, on paths that exist to avoid exactly that.
 
+    // CollectionExtensions.GetValueOrDefault arrived in .NET Core 2.0 / netstandard2.1, on IReadOnlyDictionary<,>.
+    internal static TValue? GetValueOrDefault<TKey, TValue>(this IReadOnlyDictionary<TKey, TValue> dictionary, TKey key)
+        => dictionary.TryGetValue(key, out var value) ? value : default;
+
     // Dictionary<,>.TryAdd arrived in .NET Core 2.0 / netstandard2.1. Jint's own HybridDictionary and
     // StringDictionarySlim already expose TryAdd unconditionally, so without this the codebase
     // contradicts itself about whether the method exists.

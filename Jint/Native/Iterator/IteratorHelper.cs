@@ -60,8 +60,6 @@ internal abstract class IteratorHelper : ObjectInstance
         }
         catch
         {
-            State = GeneratorState.Completed;
-
             // IfAbruptCloseIterator covers the mapper/predicate call, not the step that fed it, and
             // only applies while the underlying record is still open. Exhausted says it is not: the
             // step reported DONE, the step itself completed abruptly (which marks the record done and
@@ -69,10 +67,18 @@ internal abstract class IteratorHelper : ObjectInstance
             // `Return ? IteratorClose(iterated, ReturnCompletion(undefined))` for a spent limit.
             // Closing again would invoke "return" where the spec invokes nothing, or a second time,
             // swallowing whatever the first invocation raised.
-            if (!Exhausted)
+            // The helper is still executing during that close, and completed only afterwards.
+            try
             {
-                Exhausted = true;
-                CloseIterator(CompletionType.Throw);
+                if (!Exhausted)
+                {
+                    Exhausted = true;
+                    CloseIterator(CompletionType.Throw);
+                }
+            }
+            finally
+            {
+                State = GeneratorState.Completed;
             }
 
             throw;
@@ -84,7 +90,7 @@ internal abstract class IteratorHelper : ObjectInstance
     /// https://tc39.es/ecma262/#sec-%iteratorhelperprototype%.return
     /// </summary>
     /// <remarks>
-    /// The three reachable [[GeneratorState]]s answer differently, and each difference is observable:
+    /// The four [[GeneratorState]]s answer differently, and each difference is observable:
     /// <list type="bullet">
     /// <item>executing - step 6 hands the helper to GeneratorResumeAbrupt, whose GeneratorValidate rejects a
     /// running generator. That is a return re-entering the helper from inside its own mapper or predicate;
@@ -94,12 +100,11 @@ internal abstract class IteratorHelper : ObjectInstance
     /// body, so nothing is left to close. This is not the same question as <see cref="Exhausted"/>, which is
     /// about the underlying record: a flatMap whose inner iterator stepped abruptly is completed while still
     /// holding that inner iterator, and closing it here is precisely what the spec does not do.</item>
-    /// <item>suspended-start / suspended-yield - close, which is step 4c for the former and the body's own
-    /// IfAbruptCloseIterator for the latter. Both are an IteratorClose with a non-throw completion, so the
-    /// difference between the spec's normal and return completions is not observable here.</item>
+    /// <item>suspended-start - step 4 marks the helper completed and then closes, so a call that re-enters from
+    /// inside the underlying iterator's own "return" gets a done result.</item>
+    /// <item>suspended-yield - GeneratorResumeAbrupt resumes the body, which closes and only then completes. The
+    /// helper is executing during that close, so the same re-entrant call is a TypeError.</item>
     /// </list>
-    /// The state moves to completed <em>before</em> the close, so a return that re-enters from inside the
-    /// underlying iterator's own "return" lands in the completed arm rather than the executing one.
     /// </remarks>
     public ObjectInstance Return()
     {
@@ -108,10 +113,22 @@ internal abstract class IteratorHelper : ObjectInstance
             Throw.TypeError(_engine.Realm, "Generator is already executing");
         }
 
-        if (State != GeneratorState.Completed)
+        if (State == GeneratorState.SuspendedStart)
         {
             State = GeneratorState.Completed;
             CloseOnReturn();
+        }
+        else if (State == GeneratorState.SuspendedYield)
+        {
+            State = GeneratorState.Executing;
+            try
+            {
+                CloseOnReturn();
+            }
+            finally
+            {
+                State = GeneratorState.Completed;
+            }
         }
 
         return CreateIteratorResult(Undefined, done: true);
@@ -521,15 +538,24 @@ internal sealed class FlatMapIterator : IteratorHelper
     }
 
     /// <summary>
-    /// A flatMap suspended inside an inner iterator holds two open records, and the body's
-    /// IfAbruptCloseIterator closes the inner one before the outer.
+    /// A flatMap suspended inside an inner iterator holds two open records, and its body closes the inner one before
+    /// the outer. An inner close that throws still closes the outer, by IfAbruptCloseIterator, and its error wins.
     /// </summary>
     protected override void CloseOnReturn()
     {
         if (_innerIterator is not null && !_innerIteratorClosed)
         {
             _innerIteratorClosed = true;
-            _innerIterator.Close(CompletionType.Return);
+            try
+            {
+                _innerIterator.Close(CompletionType.Return);
+            }
+            catch when (!Exhausted)
+            {
+                Exhausted = true;
+                CloseIterator(CompletionType.Throw);
+                throw;
+            }
         }
 
         base.CloseOnReturn();

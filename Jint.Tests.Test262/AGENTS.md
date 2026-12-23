@@ -11,6 +11,8 @@
 
 Test sources live in `..\test262\test`, which you may always read, and the harness scripts a test `includes` in `..\test262\harness` — including `harness/sm/` for the staged SpiderMonkey ports. Failure output contains the failing script — strip the line numbers to reproduce.
 
+A failing test is answered in the engine, never by editing the test. When the test itself is wrong, or asks for something the specification does not require, it gets an `ExcludedFiles` entry under the banner that says so ([below](#updating-the-test262-suite)).
+
 ### Updating the test262 suite
 
 Bump `SuiteGitSha` in `Jint.Tests.Test262/Test262Harness.settings.json` to the new upstream commit. The next build notices the settings-file hash changed, wipes `Generated/` and regenerates it (`dotnet tool restore && dotnet test262 generate`); `Generated/` is gitignored.

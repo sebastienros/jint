@@ -394,7 +394,7 @@ internal sealed class JsRelativeTimeFormat : ObjectInstance
     /// </summary>
     private string GetPluralForm(double value)
     {
-        var (integerDigits, fractionDigits) = NumberFormat.FormatDigits(value);
+        var (integerDigits, fractionDigits) = NumberFormat.FormatDigits(IntlMathematicalValue.Of(value));
         return Data.PluralRulesData.Select(Locale, ordinal: false, Data.PluralOperands.Of(integerDigits, fractionDigits, 0));
     }
 
