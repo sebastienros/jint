@@ -785,6 +785,10 @@ internal sealed class FlatLayout
         // fixed box and one without such an ancestor.
         private Element? ContainingBlock(Element element, string position) => position == "absolute" ? PositionedAncestor(element) : null;
 
+        // The width of that containing block. An ancestor's is known when a box asks: WidthOf goes from the root down.
+        private double PositioningWidth(Element element, string position)
+            => ContainingBlock(element, position) is { } block ? PaddingWidth(block) : ViewportOf().Width;
+
         /// <summary>
         /// https://drafts.csswg.org/cssom-view/#dom-htmlelement-offsetparent: the nearest ancestor that is positioned —
         /// whose <c>position</c> is not <c>static</c> — below the body, or <see langword="null"/>. It is both the
@@ -912,26 +916,6 @@ internal sealed class FlatLayout
         internal double Height(Element target)
             => !HasBox(target) ? 0 : IsOutOfFlow(target, cascade) ? Place(target).Height : HeightOf(target);
 
-        // CSS2 §10.1: ordinary inline/contents ancestors do not establish the normal-flow
-        // containing block. Its available width is the same synthetic (including flex-assigned)
-        // width used by rectangles, never an authored width or a viewport fallback.
-        internal double? ContainingInlineWidth(Element target)
-        {
-            token.ThrowIfCancellationRequested();
-            checkpoint?.Invoke();
-            if (!HasBox(target)) return null;
-            if (ReferenceEquals(target, document?.DocumentElement)) return viewportWidth;
-            for (var parent = target.ParentNode as Element; parent is not null; parent = parent.ParentNode as Element)
-            {
-                Step();
-                var display = cascade?.Of(parent).GetPropertyValue("display");
-                if (display is "inline" or "contents") continue;
-                if (display is null or "none" || parent.NamespaceUri != Namespaces.Html) return null;
-                return HasBox(parent) ? WidthOf(parent) : null;
-            }
-            return null;
-        }
-
         internal bool HasBox(Element target)
         {
             var ancestors = _unresolvedAncestors;
@@ -1052,8 +1036,7 @@ internal sealed class FlatLayout
                 return null;
             }
 
-            // An ancestor's width is known here: WidthOf goes from the root down.
-            var available = ContainingBlock(element, position) is { } block ? PaddingWidth(block) : ViewportOf().Width;
+            var available = PositioningWidth(element, position);
             var (leftEdge, rightEdge) = Inset(style, available);
             var edges = leftEdge + rightEdge;
             var extra = CssCascade.ValueOf(style, "box-sizing") is "border-box" ? 0 : edges;
@@ -1282,17 +1265,43 @@ internal sealed class FlatLayout
         /// How far <paramref name="element"/>'s content box is inset from its border box on the left and the right:
         /// its padding and its border, a border counting only when its style draws one (CSS Backgrounds 3: a
         /// <c>none</c> or <c>hidden</c> style computes the width to 0). A card's 1px border and 16px padding put its
-        /// copy 17px in from its edge. Vertical padding is not modelled: rows stay rows.
+        /// copy 17px in from its edge. A percentage in the padding is of the containing block's width
+        /// (<see cref="ContainingWidth"/>), not of the box's own. Vertical padding is not modelled: rows stay rows.
         /// </summary>
         private (double Left, double Right) InsetOf(Element element)
         {
             if (!_insets.TryGetValue(element, out var inset))
             {
-                inset = cascade?.LayoutOf(element) is { } style ? Inset(style, WidthOf(element)) : (0, 0);
+                inset = cascade?.LayoutOf(element) is { } style ? Inset(style, ContainingWidth(element, style)) : (0, 0);
                 _insets.Add(element, inset);
             }
 
             return inset;
+        }
+
+        /// <summary>
+        /// The width of <paramref name="element"/>'s containing block (CSS 2 §10.1), which its percentage padding is taken
+        /// of (§8.4): its parent's content width; for a grid item the width of its area
+        /// (https://drafts.csswg.org/css-grid-2/#grid-items); for an absolutely positioned box the padding box of its
+        /// positioned ancestor, or the viewport, which also contains the root.
+        /// </summary>
+        private double ContainingWidth(Element element, Styling.NativeCssComputedStyle style)
+        {
+            // Goes from the root down and leaves the inset of every ancestor known, so that ContentWidth below, which
+            // reads the parent's, does not recurse up the tree.
+            WidthOf(element);
+            if (CssCascade.ValueOf(style, "position") is { } position and ("absolute" or "fixed"))
+            {
+                return PositioningWidth(element, position);
+            }
+
+            if (ReferenceEquals(element, document?.DocumentElement) || element.ParentNode is not Element parent)
+            {
+                return viewportWidth;
+            }
+
+            var width = ContentWidth(parent);
+            return FlexRow.ArrangementOf(parent, cascade) == FlexRow.Arrangement.Grid ? GridItemWidth(element, parent, width) ?? width : width;
         }
 
         private (double Left, double Right) Inset(Styling.NativeCssComputedStyle style, double basis)
@@ -1488,6 +1497,19 @@ internal sealed class FlatLayout
             return left + right;
         }
 
+        // The content sizes of an item of a row available wide, for its automatic basis and minimum. The percentages in
+        // its padding are cyclic only while the row is sized from its items: here the row has its width, and they count.
+        private (Func<Element, double> Basis, Func<Element, double> Minimum) AutomaticSizes(double available)
+            => (item => ContentBasis(item, 0) + PercentagePadding(item, available), item => MinContent(item, 0) + PercentagePadding(item, available));
+
+        private double PercentagePadding(Element item, double available)
+        {
+            return cascade?.LayoutOf(item) is { } style ? Percentage(style, "padding-left") + Percentage(style, "padding-right") : 0;
+
+            double Percentage(Styling.NativeCssComputedStyle style, string name)
+                => CssCascade.ValueOf(style, name)?.Contains('%') == true ? (LengthOf(style, name, available) ?? 0) - (LengthOf(style, name, 0) ?? 0) : 0;
+        }
+
         /// <summary>
         /// A flex row's <c>column-gap</c> in pixels, a percentage of its inner width
         /// (https://drafts.csswg.org/css-align-3/#column-row-gap); <c>normal</c> is zero in a flex container.
@@ -1527,8 +1549,7 @@ internal sealed class FlatLayout
             }
 
             var sizes = new FlexRow.Item[items.Count];
-            Func<Element, double> basis = item => ContentBasis(item, 0);
-            Func<Element, double> minimum = item => MinContent(item, 0);
+            var (basis, minimum) = AutomaticSizes(available);
             for (var i = 0; i < sizes.Length; i++)
             {
                 Step();
@@ -1681,15 +1702,21 @@ internal sealed class FlatLayout
         /// changed while its count is kept, so that width is its parent's, which every box in the same parent shares and
         /// which needs none of their styles. A box whose width also depends on its siblings — a flex or grid item — or
         /// follows from a containing block that need not be its parent — an absolutely positioned one, which
-        /// <paramref name="couplings"/> then starts with — answers its own, which a ratio divides and which decides the
-        /// content width lines are broken in (<see cref="InsetOf"/>).
+        /// <paramref name="couplings"/> then starts with — answers its own two: the one a ratio divides, and the content
+        /// width lines are broken in, which a percentage padding moves alone when the box has a width of its own.
         /// </summary>
-        private double WidthBasis(Element element, SizeMeasurements.WidthCoupling[] couplings)
-            => element.ParentNode is Element parent && !ReferenceEquals(element, document?.DocumentElement)
+        private SizeMeasurements.WidthBasis WidthBasis(Element element, SizeMeasurements.WidthCoupling[] couplings)
+        {
+            if (element.ParentNode is Element parent && !ReferenceEquals(element, document?.DocumentElement)
                 && !(couplings.Length > 0 && ReferenceEquals(couplings[0].Point, element))
-                && FlexRow.ArrangementOf(parent, cascade) is FlexRow.Arrangement.Flow or FlexRow.Arrangement.Column
-                    ? ContentWidth(parent)
-                    : WidthOf(element);
+                && FlexRow.ArrangementOf(parent, cascade) is FlexRow.Arrangement.Flow or FlexRow.Arrangement.Column)
+            {
+                var available = ContentWidth(parent);
+                return new(available, available);
+            }
+
+            return new(WidthOf(element), ContentWidth(element));
+        }
 
         /// <summary>
         /// Where above <paramref name="element"/> a change outside its own subtree can move its width
@@ -1738,10 +1765,10 @@ internal sealed class FlatLayout
             NoteWidthDependent(element, WidthBasis(element, couplings), couplings);
         }
 
-        // Notes a count as following from width and couplings, and describes each container once per query.
-        private void NoteWidthDependent(Element element, double width, SizeMeasurements.WidthCoupling[] couplings)
+        // Notes a count as following from basis and couplings, and describes each container once per query.
+        private void NoteWidthDependent(Element element, SizeMeasurements.WidthBasis basis, SizeMeasurements.WidthCoupling[] couplings)
         {
-            Measurements.NoteWidthDependent(element, width, couplings);
+            Measurements.NoteWidthDependent(element, basis, couplings);
             foreach (var coupling in couplings)
             {
                 Describe(coupling);
@@ -1856,8 +1883,9 @@ internal sealed class FlatLayout
             }
 
             var available = coupling.Available;
+            var (basis, minimum) = AutomaticSizes(available);
             return HasBox(item) && !IsOutOfFlow(item, cascade)
-                && FlexRow.ItemOf(item, available, cascade, nested => ContentBasis(nested, 0), nested => MinContent(nested, 0)) == coupling.Sizes![index];
+                && FlexRow.ItemOf(item, available, cascade, basis, minimum) == coupling.Sizes![index];
         }
 
         // The in-flow items of flex row container that are rows themselves, whose intrinsic widths count their own items:
@@ -2198,11 +2226,11 @@ internal sealed class FlatLayout
                         // while that width has not moved: what is inside the box and its own style have not. Tested
                         // inline first, so a page with nothing kept, one without such a count included, makes no call.
                         if (Measurements.WidthChecked is { Count: > 0 }
-                            && Measurements.TryTakeWidthChecked(element, out var checkedRows, out var checkedWidth, out var checkedCouplings)
-                            && WidthBasis(element, checkedCouplings) == checkedWidth)
+                            && Measurements.TryTakeWidthChecked(element, out var checkedRows, out var checkedBasis, out var checkedCouplings)
+                            && WidthBasis(element, checkedCouplings) == checkedBasis)
                         {
                             _rows.Add(element, checkedRows);
-                            NoteWidthDependent(element, checkedWidth, checkedCouplings);
+                            NoteWidthDependent(element, checkedBasis, checkedCouplings);
                             diagnostics?.WidthCheckedRowUsed();
                             continue;
                         }

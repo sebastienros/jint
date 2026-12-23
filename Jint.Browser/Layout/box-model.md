@@ -78,7 +78,9 @@ An absolute box with both `top` and `bottom` set and an `auto` height covers its
 `min-width` and `max-width` (CSS 2 §10.3.3), resolved as `getComputedStyle` resolves them, with a percentage of the
 containing block's content width. Math that mixes the two — `calc(100% - 200px)`, `min(100%, 40rem)` — is text in a
 computed value, and `ResolvedLengths.Pixels`, which every length layout reads goes through, finishes it, no longer
-than a browser lays out (2²⁵px). The box's margins are not applied, so it stays at its parent's left edge. An inline box keeps its parent's width: `width` does not apply
+than a browser lays out (2²⁵px). A percentage padding is of the containing block's width as well, not of the box's own
+(CSS 2 §8.4): of a grid item's area, and of the positioned ancestor's padding box for an absolutely positioned box.
+The box's margins are not applied, so it stays at its parent's left edge. An inline box keeps its parent's width: `width` does not apply
 to it, and there is no inline flow to place it in.
 
 **A wrapping flex row is collected into lines.** [CSS Flexbox §9.3](https://drafts.csswg.org/css-flexbox/#algo-line-break)

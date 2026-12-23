@@ -496,6 +496,14 @@ public sealed class FlexLineLayoutTests
           </div>
         </div>
         """, "flexBasis = '300px'", 128, 144, TestName = "{m}(an absolutely positioned wrapping row in a wrapping row)")]
+    [TestCase("""
+        <div style="display: flex; width: 400px">
+          <div id="sibling" style="flex: 0 0 100px"></div>
+          <div style="flex: 1; min-width: 0; display: flex">
+            <div style="box-sizing: border-box; flex: 0 0 200px; padding: 0 20%; display: flex; flex-wrap: wrap"><button style="width: 60px">a</button><button style="width: 60px">b</button></div>
+          </div>
+        </div>
+        """, "flexBasis = '300px'", 112, 96, TestName = "{m}(a wrapping row whose percentage padding moves and whose width does not)")]
     public async Task RetainedRowsFollowABoxWhoseRowsComeFromItsWidth(string markup, string change, double before, double after)
     {
         foreach (var firstRead in new[] { "document.getElementById('after').getBoundingClientRect()", "document.elementFromPoint(1, 899)" })
