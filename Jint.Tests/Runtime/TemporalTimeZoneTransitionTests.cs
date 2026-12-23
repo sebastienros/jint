@@ -82,4 +82,19 @@ public class TemporalTimeZoneTransitionTests
         engine.Evaluate("t.subtract({ nanoseconds: 1 }).offset").AsString().Should().Be(offsetBefore);
     }
 #endif
+
+    // Ciudad Juárez has kept the clocks of El Paso, across the border, since the tz database made it a zone of its own (2022).
+    // Windows' data can be older than that, and the default provider then maps the name to a Windows zone itself.
+    [Fact]
+    public void CiudadJuarezHasASummerTime()
+    {
+        var engine = new Engine();
+        engine.Execute("const offsetOn = date => Temporal.ZonedDateTime.from(`${date}T12:00[America/Ciudad_Juarez]`).offset;");
+
+        engine.Evaluate("offsetOn('2026-01-15')").AsString().Should().Be("-07:00");
+        engine.Evaluate("offsetOn('2026-07-15')").AsString().Should().Be("-06:00");
+
+        engine.Evaluate("new Intl.DateTimeFormat('en-US', { timeZone: 'America/Ciudad_Juarez', hour: 'numeric', hourCycle: 'h23' }).format(Date.UTC(2026, 6, 15, 12))")
+            .AsString().Should().Be("06");
+    }
 }
