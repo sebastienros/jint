@@ -132,8 +132,8 @@ public class HostRegexTimeoutTests
     }
 
     /// <summary>
-    /// The regex timeout bounds the work a compile may do as well, and a refusal is the refusing engine's alone:
-    /// it leaves nothing behind for a roomier engine to trip over, which compiles the pattern under its own budget.
+    /// The regex timeout also bounds the work a compile may do. A refusal is the refusing engine's alone: an engine
+    /// with a larger budget compiles the same pattern afterwards.
     /// </summary>
     /// <remarks>
     /// That the tight engine is served the matcher once roomier ones have cached it is pinned by
