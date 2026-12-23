@@ -34,9 +34,6 @@ internal sealed class JintMemberExpression : JintExpression
     private readonly JsValue? _determinedProperty;
     private readonly bool _objectExpressionCanShortCircuit;
     private readonly bool _computedReadEligible;
-    private readonly JintIdentifierExpression? _computedIndexIdentifier;
-    private readonly bool _hasDeterminedArrayIndex;
-    private readonly uint _determinedArrayIndex;
     // Not readonly: a call or a tagged template whose callee this is clears it at build time (see
     // HandsOnBaseAsReceiver).
     private bool _objectReadKeepsRawEnvironmentWalk;
@@ -163,21 +160,10 @@ internal sealed class JintMemberExpression : JintExpression
         {
             _propertyExpression = Build(_memberExpression.Property);
             _determinedProperty = null;
-            if (_computedReadEligible && _propertyExpression is JintIdentifierExpression computedIndexIdentifier)
-            {
-                _computedIndexIdentifier = computedIndexIdentifier;
-            }
         }
         else
         {
             _determinedProperty = determined;
-            if (_computedReadEligible
-                && determined is JsNumber determinedNumber
-                && ArrayInstance.IsArrayIndex(determinedNumber, out var determinedArrayIndex))
-            {
-                _hasDeterminedArrayIndex = true;
-                _determinedArrayIndex = determinedArrayIndex;
-            }
         }
 
         _fastCallEligible = _propertyExpression is null
@@ -684,25 +670,25 @@ internal sealed class JintMemberExpression : JintExpression
             var property = _determinedProperty ?? _propertyExpression!.GetValue(context);
             context.LastSyntaxElement = _expression;
 
-            if (baseValue is JsArray genericArray
-                && genericArray.CanUseFastAccess
+            if (baseValue is JsArray fastArray
+                && fastArray.CanUseFastAccess
                 && property is JsNumber fastIndexNumber
-                && ArrayInstance.IsArrayIndex(fastIndexNumber, out var genericIndex)
-                && genericArray.TryGetValueFast(genericIndex, out var genericValue))
+                && ArrayInstance.IsArrayIndex(fastIndexNumber, out var fastIndex)
+                && fastArray.TryGetValueFast(fastIndex, out var fastValue))
             {
-                return genericValue;
+                return fastValue;
             }
 
             // Same lane for a host array-like: one virtual TryGetIndex, no Reference and no key object. Sits
             // after the JsArray hit so array traffic is untouched. A false is an authoritative own miss and
             // falls through to the Reference path below, which keeps prototype-resolved indices and
             // out-of-range reads on the full pipeline.
-            if (baseValue is ArrayLikeObject genericArrayLike
+            if (baseValue is ArrayLikeObject fastArrayLike
                 && property is JsNumber arrayLikeIndexNumber
                 && ArrayInstance.IsArrayIndex(arrayLikeIndexNumber, out var arrayLikeIndex)
-                && genericArrayLike.ReadIndex(arrayLikeIndex, out var genericArrayLikeValue))
+                && fastArrayLike.ReadIndex(arrayLikeIndex, out var arrayLikeValue))
             {
-                return genericArrayLikeValue;
+                return arrayLikeValue;
             }
 
             var rentedReference = engine._referencePool.Rent(baseValue, property, engine.ExecutionContext.Strict, thisValue: null);
@@ -1428,10 +1414,9 @@ internal sealed class JintMemberExpression : JintExpression
     {
         var engine = context.Engine;
 
-        // Computed dense-array write lane (`arr[i] = rhs`, `arr[0] = rhs`, `arr[expr] = rhs`):
-        // avoids Reference rent/return, JintMemberExpression.EvaluateInternal, and boxing an
-        // unboxed loop counter when the index is a number-slot identifier.
-        if (_computedReadEligible)
+        // Computed writes (`arr[i] = rhs`, `arr[0] = rhs`, `o[key] = rhs`). A literal string key names a property
+        // just as `obj.prop` does, so `o["x"] = rhs` stays on the cached lane below.
+        if (_computedReadEligible && (_propertyExpression is not null || _determinedProperty is JsNumber))
         {
             if (!_objectReadKeepsRawEnvironmentWalk && engine.ExecutionContext.Suspendable is null)
             {
@@ -1621,6 +1606,13 @@ internal sealed class JintMemberExpression : JintExpression
         return true;
     }
 
+    /// <summary>
+    /// <c>base[key] = rhs</c> without renting a <see cref="Reference"/> for a dense array store, and without boxing
+    /// the numeric key that store consumes. Base, key and right-hand side are evaluated once each, in that order;
+    /// whatever the dense store does not take completes through <see cref="Engine.PutValue"/>, which is where a
+    /// nullish base throws and the key is converted.
+    /// https://tc39.es/ecma262/#sec-assignment-operators-runtime-semantics-evaluation
+    /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private bool TryAssignComputedFast(
         EvaluationContext context,
@@ -1631,74 +1623,39 @@ internal sealed class JintMemberExpression : JintExpression
     {
         var baseValue = _objectExpression.GetValue(context);
 
-        if (_computedIndexIdentifier is { } idxId && idxId.TryReadNumber(context, out var rawIdx))
+        // A null key stands for a Number, held unboxed in `number`.
+        JsValue? key = null;
+        double number;
+        if (_determinedProperty is JsNumber constantKey)
         {
-            var rval = rightSumOfProducts is not null && rightSumOfProducts.TryEvaluate(context, out var sum)
-                ? JsNumber.Create(sum)
-                : right.GetValue(context);
-
-            context.LastSyntaxElement = _expression;
-
-            if (baseValue is JsArray fastArray
-                && fastArray.CanUseFastAccess
-                && ArrayInstance.TryGetArrayIndex(rawIdx, out var fastIndex)
-                && (fastArray.TryWriteExistingDense(fastIndex, rval) || fastArray.TryAppendDense(fastIndex, rval)))
-            {
-                result = rval;
-                return true;
-            }
-
-            var fallbackRef = engine._referencePool.Rent(baseValue, JsNumber.Create(rawIdx), engine.ExecutionContext.Strict, thisValue: null);
-            engine.PutValue(fallbackRef, rval);
-            engine._referencePool.Return(fallbackRef);
-            result = rval;
-            return true;
+            number = constantKey._value;
+        }
+        else
+        {
+            key = _propertyExpression!.EvaluateNumberOrValue(context, out number);
         }
 
-        if (_hasDeterminedArrayIndex)
-        {
-            var rval = rightSumOfProducts is not null && rightSumOfProducts.TryEvaluate(context, out var sum)
-                ? JsNumber.Create(sum)
-                : right.GetValue(context);
-
-            context.LastSyntaxElement = _expression;
-
-            if (baseValue is JsArray fastArray
-                && fastArray.CanUseFastAccess
-                && (fastArray.TryWriteExistingDense(_determinedArrayIndex, rval) || fastArray.TryAppendDense(_determinedArrayIndex, rval)))
-            {
-                result = rval;
-                return true;
-            }
-
-            var fallbackRef = engine._referencePool.Rent(baseValue, _determinedProperty!, engine.ExecutionContext.Strict, thisValue: null);
-            engine.PutValue(fallbackRef, rval);
-            engine._referencePool.Return(fallbackRef);
-            result = rval;
-            return true;
-        }
-
-        var property = _determinedProperty ?? _propertyExpression!.GetValue(context);
-        var rvalGeneric = rightSumOfProducts is not null && rightSumOfProducts.TryEvaluate(context, out var sumGeneric)
-            ? JsNumber.Create(sumGeneric)
+        var rval = rightSumOfProducts is not null && rightSumOfProducts.TryEvaluate(context, out var sum)
+            ? JsNumber.Create(sum)
             : right.GetValue(context);
 
         context.LastSyntaxElement = _expression;
 
-        if (baseValue is JsArray genericArray
-            && genericArray.CanUseFastAccess
-            && property is JsNumber indexNumber
-            && ArrayInstance.IsArrayIndex(indexNumber, out var arrayIndex)
-            && (genericArray.TryWriteExistingDense(arrayIndex, rvalGeneric) || genericArray.TryAppendDense(arrayIndex, rvalGeneric)))
+        // CanUseFastAccess is read only now: the right-hand side may have changed the array or its prototypes.
+        if (key is null
+            && baseValue is JsArray array
+            && array.CanUseFastAccess
+            && ArrayInstance.TryGetArrayIndex(number, out var index)
+            && (array.TryWriteExistingDense(index, rval) || array.TryAppendDense(index, rval)))
         {
-            result = rvalGeneric;
+            result = rval;
             return true;
         }
 
-        var reference = engine._referencePool.Rent(baseValue, property, engine.ExecutionContext.Strict, thisValue: null);
-        engine.PutValue(reference, rvalGeneric);
+        var reference = engine._referencePool.Rent(baseValue, key ?? _determinedProperty ?? JsNumber.Create(number), engine.ExecutionContext.Strict, thisValue: null);
+        engine.PutValue(reference, rval);
         engine._referencePool.Return(reference);
-        result = rvalGeneric;
+        result = rval;
         return true;
     }
 
