@@ -60,30 +60,9 @@ internal sealed partial class SharedArrayBufferPrototype : Prototype
         o.AssertNotDetached();
 
         var len = o.ArrayBufferByteLength;
-        var relativeStart = TypeConverter.ToIntegerOrInfinity(start);
-        var first = relativeStart switch
-        {
-            double.NegativeInfinity => 0,
-            < 0 => (int) System.Math.Max(len + relativeStart, 0),
-            _ => (int) System.Math.Min(relativeStart, len)
-        };
-
-        double relativeEnd;
-        if (end.IsUndefined())
-        {
-            relativeEnd = len;
-        }
-        else
-        {
-            relativeEnd = TypeConverter.ToIntegerOrInfinity(end);
-        }
-
-        var final = relativeEnd switch
-        {
-            double.NegativeInfinity => 0,
-            < 0 => (int) System.Math.Max(len + relativeEnd, 0),
-            _ => (int) System.Math.Min(relativeEnd, len)
-        };
+        TypeConverter.ToClampedRange(start, end, (uint) len, out var from, out var to);
+        var first = (int) from;
+        var final = (int) to;
 
         var newLen = System.Math.Max(final - first, 0);
         var ctor = SpeciesConstructor(o, _realm.Intrinsics.SharedArrayBuffer);
