@@ -8,7 +8,41 @@ namespace Jint.Native.Intl;
 /// <summary>
 /// Represents a part of a formatted number for formatToParts.
 /// </summary>
-internal readonly record struct NumberFormatPart(string Type, string Value);
+internal readonly record struct NumberFormatPart(string Type, string Value)
+{
+    /// <summary>
+    /// Adds what a CLDR pattern writes on one side of its number: <paramref name="text"/> as a part of
+    /// <paramref name="type"/>, and the spaces and bidi controls at its ends as literals, which is how ICU reports them.
+    /// </summary>
+    internal static void AddAffix(List<NumberFormatPart> parts, string type, string text)
+    {
+        var start = 0;
+        while (start < text.Length && IsSeparator(text[start]))
+        {
+            start++;
+        }
+
+        var end = text.Length;
+        while (end > start && IsSeparator(text[end - 1]))
+        {
+            end--;
+        }
+
+        Add("literal", 0, start);
+        Add(type, start, end);
+        Add("literal", end, text.Length);
+
+        void Add(string partType, int from, int to)
+        {
+            if (from < to)
+            {
+                parts.Add(new NumberFormatPart(partType, text.Substring(from, to - from)));
+            }
+        }
+    }
+
+    private static bool IsSeparator(char c) => char.IsWhiteSpace(c) || Data.NumberSymbols.IsBidiControl(c);
+}
 
 /// <summary>
 /// https://tc39.es/ecma402/#numberformat-objects
@@ -113,6 +147,9 @@ internal sealed class JsNumberFormat : ObjectInstance
 
     /// <summary>The patterns of <c>[[Unit]]</c> in <c>[[UnitDisplay]]</c>, resolved when the first number is written.</summary>
     private UnitAffixes? _unitAffixes;
+
+    /// <summary>What compact notation abbreviates with, resolved when the first number is written.</summary>
+    private Data.CompactPatterns? _compactPatterns;
 
     internal string Locale { get; }
     internal string NumberingSystem => _numberingSystem.Name;
@@ -575,7 +612,7 @@ internal sealed class JsNumberFormat : ObjectInstance
     /// not a <c>long</c>. <see cref="FractionDigits"/> is empty when ToRawFixed's last two steps removed
     /// every one of them, which is what decides whether a decimal separator is written at all: neither
     /// lane writes a separator with nothing after it. Under a notation the digits are the scaled number's, and
-    /// <see cref="Exponent"/> and <see cref="CompactSuffix"/> say what was scaled away.
+    /// <see cref="Exponent"/> and <see cref="Compact"/> say what was scaled away.
     /// </remarks>
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
     private readonly record struct NumberBody(string IntegerDigits, string FractionDigits, NumberFormatPart? NonFinite)
@@ -587,8 +624,11 @@ internal sealed class JsNumberFormat : ObjectInstance
         /// <summary>The power of ten the digits are scaled down by, https://tc39.es/ecma402/#sec-computeexponent's.</summary>
         internal int Exponent { get; init; }
 
-        /// <summary>The abbreviation compact notation writes for <see cref="Exponent"/>, or empty.</summary>
-        internal string CompactSuffix { get; init; } = "";
+        /// <summary>The pattern compact notation abbreviates the number with, or null where it is written out.</summary>
+        internal Data.CompactPattern? Compact { get; init; }
+
+        /// <summary>The sign, if it is <see cref="Compact"/>'s to write (<see cref="Data.CompactPattern.HasSign"/>).</summary>
+        internal SignDecision CompactSign { get; init; }
 
         /// <summary>Whether every digit written is a zero, which is what <c>signDisplay</c> reads.</summary>
         internal bool IsZero => IsAllZeros(IntegerDigits) && IsAllZeros(FractionDigits);
@@ -946,11 +986,18 @@ internal sealed class JsNumberFormat : ObjectInstance
 
     /// <summary>
     /// Walks the pattern https://tc39.es/ecma402/#sec-getnumberformatpattern selects for this style around
-    /// <paramref name="body"/>, whatever number that is: an ordinary one, one under a notation, NaN or an infinity.
+    /// <paramref name="number"/>, whatever it is: an ordinary one, one under a notation, NaN or an infinity.
     /// </summary>
-    private List<NumberFormatPart> WritePattern(in NumberBody body, SignDecision sign)
+    private List<NumberFormatPart> WritePattern(in NumberBody number, SignDecision sign)
     {
         var parts = new List<NumberFormatPart>();
+        var body = number;
+        if (body.Compact is { HasSign: true })
+        {
+            body = body with { CompactSign = sign };
+            sign = default;
+        }
+
         switch (Style)
         {
             case "currency":
@@ -968,7 +1015,28 @@ internal sealed class JsNumberFormat : ObjectInstance
                 break;
         }
 
+        if (body.Compact is not null)
+        {
+            MergeLiterals(parts);
+        }
+
         return parts;
+    }
+
+    /// <summary>
+    /// Joins the literals two patterns wrote side by side: Hebrew's <c>1.2K</c> ends with a bidi control, and a space separates
+    /// it from its unit.
+    /// </summary>
+    private static void MergeLiterals(List<NumberFormatPart> parts)
+    {
+        for (var i = parts.Count - 1; i > 0; i--)
+        {
+            if (parts[i].Type is "literal" && parts[i - 1].Type is "literal")
+            {
+                parts[i - 1] = new NumberFormatPart("literal", parts[i - 1].Value + parts[i].Value);
+                parts.RemoveAt(i);
+            }
+        }
     }
 
     /// <summary>
@@ -1063,9 +1131,29 @@ internal sealed class JsNumberFormat : ObjectInstance
         if (body.NonFinite is { } nonFinite)
         {
             parts.Add(nonFinite);
-            return;
         }
+        else if (body.Compact is { } compact)
+        {
+            AddCompactParts(parts, compact, in body, groupSeparator, decimalSeparator);
+        }
+        else
+        {
+            AddDigitParts(parts, in body, groupSeparator, decimalSeparator);
+            if (Notation is "scientific" or "engineering")
+            {
+                parts.Add(new NumberFormatPart("exponentSeparator", _numberSymbols.ExponentSeparator));
+                if (body.Exponent < 0)
+                {
+                    parts.Add(new NumberFormatPart("exponentMinusSign", _numberSymbols.MinusSign));
+                }
 
+                parts.Add(new NumberFormatPart("exponentInteger", System.Math.Abs(body.Exponent).ToString(CultureInfo.InvariantCulture)));
+            }
+        }
+    }
+
+    private void AddDigitParts(List<NumberFormatPart> parts, in NumberBody body, string groupSeparator, string decimalSeparator)
+    {
         FormatIntegerToParts(parts, body.IntegerDigits, groupSeparator);
 
         if (body.FractionDigits.Length > 0)
@@ -1073,23 +1161,50 @@ internal sealed class JsNumberFormat : ObjectInstance
             parts.Add(new NumberFormatPart("decimal", decimalSeparator));
             parts.Add(new NumberFormatPart("fraction", body.FractionDigits));
         }
+    }
 
-        switch (Notation)
+    /// <summary>
+    /// Walks CLDR's compact pattern around the scaled number, writing the <c>compactSymbol</c> or <c>compactName</c> of
+    /// https://tc39.es/ecma402/#sec-partitionnotationsubpattern, which can stand on either side of it or for it, and the
+    /// currency where the pattern has one.
+    /// </summary>
+    private void AddCompactParts(List<NumberFormatPart> parts, Data.CompactPattern compact, in NumberBody body, string groupSeparator, string decimalSeparator)
+    {
+        var patternParts = compact.Parts;
+        for (var i = 0; i < patternParts.Length; i++)
         {
-            case "compact":
-                AppendCompactSuffix(parts, body.CompactSuffix);
-                break;
-            case "scientific" or "engineering":
-                parts.Add(new NumberFormatPart("exponentSeparator", "E"));
-                if (body.Exponent < 0)
-                {
-                    parts.Add(new NumberFormatPart("exponentMinusSign", _numberSymbols.MinusSign));
-                }
+            switch (patternParts[i].Type)
+            {
+                case Data.CompactPattern.Number:
+                    AddDigitParts(parts, in body, groupSeparator, decimalSeparator);
+                    break;
+                case Data.CompactPattern.Sign:
+                    AppendSignPart(parts, body.CompactSign.ShowNegative, body.CompactSign.ShowPositive);
+                    break;
+                case Data.CompactPattern.Currency:
+                    // https://www.unicode.org/reports/tr35/tr35-numbers.html#Currencies: every locale's currencySpacing puts a
+                    // no-break space between a digit and a currency whose character next to it is no symbol, US$1K but USD 1K
+                    var symbol = NumberFormatInfo.CurrencySymbol;
+                    if (i > 0 && patternParts[i - 1].Type is Data.CompactPattern.Number && symbol.Length > 0 && !IsSymbolOrSeparator(symbol[0]))
+                    {
+                        parts.Add(new NumberFormatPart("literal", "\u00a0"));
+                    }
 
-                parts.Add(new NumberFormatPart("exponentInteger", System.Math.Abs(body.Exponent).ToString(CultureInfo.InvariantCulture)));
-                break;
+                    parts.Add(new NumberFormatPart("currency", symbol));
+                    if (i + 1 < patternParts.Length && patternParts[i + 1].Type is Data.CompactPattern.Number && symbol.Length > 0 && !IsSymbolOrSeparator(symbol[symbol.Length - 1]))
+                    {
+                        parts.Add(new NumberFormatPart("literal", "\u00a0"));
+                    }
+
+                    break;
+                default:
+                    parts.Add(patternParts[i]);
+                    break;
+            }
         }
     }
+
+    private static bool IsSymbolOrSeparator(char c) => char.IsSymbol(c) || char.IsSeparator(c);
 
     /// <summary>
     /// Whether the digits written are not the value's own, but those of the value <see cref="FormatScaledToString"/> scales it to.
@@ -1117,12 +1232,13 @@ internal sealed class JsNumberFormat : ObjectInstance
 
         var exact = string.Equals(Style, "percent", StringComparison.Ordinal) ? value.TimesPowerOfTen(2) : value;
         var magnitude = exact.Magnitude;
-        var exponent = ComputeExponentForMagnitude(magnitude, out var compactSuffix);
+        var exponent = ComputeExponentForMagnitude(magnitude);
         var body = FormatNumericToString(exact.TimesPowerOfTen(-exponent));
         if (!body.IsZero && MagnitudeOf(in body) != magnitude - exponent)
         {
             // rounding carried into the next magnitude, which can have an exponent of its own: 999999 is 1M, not 1000K
-            var carriedExponent = ComputeExponentForMagnitude(magnitude + 1, out compactSuffix);
+            magnitude++;
+            var carriedExponent = ComputeExponentForMagnitude(magnitude);
             if (carriedExponent != exponent)
             {
                 exponent = carriedExponent;
@@ -1130,37 +1246,38 @@ internal sealed class JsNumberFormat : ObjectInstance
             }
         }
 
-        return body with { Exponent = exponent, CompactSuffix = compactSuffix };
-    }
-
-    /// <summary>
-    /// https://tc39.es/ecma402/#sec-computeexponentformagnitude, whose compact branch is the locale's own
-    /// datum and comes from <see cref="Data.CompactPatterns"/>.
-    /// </summary>
-    private int ComputeExponentForMagnitude(int magnitude, out string compactSuffix)
-    {
-        compactSuffix = string.Empty;
-
-        switch (Notation)
+        if (exponent == 0 || !string.Equals(Notation, "compact", StringComparison.Ordinal))
         {
-            case "scientific":
-                return magnitude;
-            case "engineering":
-                return (int) (System.Math.Floor(magnitude / 3.0) * 3);
-            case "compact":
-                return Data.CompactPatterns.GetPatterns(Locale).CompactExponent(magnitude, IsLongCompact, out compactSuffix);
-            default:
-                return 0;
+            return body with { Exponent = exponent };
         }
+
+        var compact = CompactPatterns.PatternOf(magnitude, Locale, isNegative: value.Mantissa.Sign < 0, body.IntegerDigits, body.FractionDigits);
+
+        // Venetian writes 2000 as "2 mila" but has 1000 written out, which only its plural category tells
+        return compact is null ? FormatNumericToString(in exact) : body with { Exponent = exponent, Compact = compact };
     }
 
     /// <summary>
-    /// Whether compact notation writes its long form. CLDR has none beside a currency's symbol or code, so the short one is
-    /// written there, as in ICU: <c>$1.2K</c>, but <c>1.2 thousand US dollars</c>.
+    /// https://tc39.es/ecma402/#sec-computeexponentformagnitude, whose compact branch is the locale's own datum.
     /// </summary>
-    private bool IsLongCompact
-        => string.Equals(CompactDisplay, "long", StringComparison.Ordinal)
-            && (!string.Equals(Style, "currency", StringComparison.Ordinal) || string.Equals(CurrencyDisplay, "name", StringComparison.Ordinal));
+    private int ComputeExponentForMagnitude(int magnitude) => Notation switch
+    {
+        "scientific" => magnitude,
+        "engineering" => (int) (System.Math.Floor(magnitude / 3.0) * 3),
+        "compact" => CompactPatterns.ExponentOf(magnitude),
+        _ => 0,
+    };
+
+    /// <summary>
+    /// CLDR's compact patterns for this formatter. They have the currency in them beside its symbol or code, where CLDR has
+    /// no long form, so the short one is written, as in ICU: <c>$1.2K</c>, but <c>1.2 thousand US dollars</c>.
+    /// </summary>
+    private Data.CompactPatterns CompactPatterns => _compactPatterns ??= Data.CompactPatternData.Shared.GetPatterns(
+        Locale,
+        NumberingSystem,
+        string.Equals(Style, "currency", StringComparison.Ordinal) && !string.Equals(CurrencyDisplay, "name", StringComparison.Ordinal) ? Data.CompactForm.Currency
+            : string.Equals(CompactDisplay, "long", StringComparison.Ordinal) ? Data.CompactForm.Long
+            : Data.CompactForm.Short);
 
     /// <summary>The power of ten of the first digit these digits carry.</summary>
     private static int MagnitudeOf(in NumberBody body)
@@ -1181,29 +1298,6 @@ internal sealed class JsNumberFormat : ObjectInstance
         }
 
         return 0;
-    }
-
-    /// <summary>
-    /// Writes the <c>compactSymbol</c> or <c>compactName</c> https://tc39.es/ecma402/#sec-partitionnotationsubpattern
-    /// puts after the number, and the literal the locale separates it with.
-    /// </summary>
-    private void AppendCompactSuffix(List<NumberFormatPart> parts, string compactSuffix)
-    {
-        if (compactSuffix.Length == 0)
-        {
-            return;
-        }
-
-        var patterns = Data.CompactPatterns.GetPatterns(Locale);
-        var isLong = IsLongCompact;
-
-        if (isLong ? patterns.LongSpace : patterns.ShortSpace)
-        {
-            // a short abbreviation is separated by a non-breaking space, per CLDR
-            parts.Add(new NumberFormatPart("literal", isLong ? " " : "\u00a0"));
-        }
-
-        parts.Add(new NumberFormatPart("compact", compactSuffix));
     }
 
     /// <summary>
@@ -1266,10 +1360,17 @@ internal sealed class JsNumberFormat : ObjectInstance
         var currencySymbol = NumberFormatInfo.CurrencySymbol;
         var pattern = NumberFormatInfo.CurrencyPositivePattern;
 
-        // CLDR's compact currency patterns have no accounting form, so an abbreviated amount has the sign, as in ICU
+        if (body.Compact is { HasCurrency: true })
+        {
+            AppendSignPart(parts, showNegativeSign, showPositiveSign);
+            AddCurrencyNumberParts(parts, in body);
+            return;
+        }
+
+        // CLDR's compact patterns have no accounting form, so an abbreviated amount has the sign, as in ICU
         if (showNegativeSign
             && string.Equals(CurrencySign, "accounting", StringComparison.Ordinal)
-            && body.CompactSuffix.Length == 0)
+            && body.Compact is null)
         {
             // Use CLDR-based accounting format (parentheses for most locales)
             BuildAccountingCurrencyNegativeParts(parts, currencySymbol, in body);
@@ -1563,40 +1664,12 @@ internal sealed class JsNumberFormat : ObjectInstance
                 : new UnitAffix(PartsOf(pattern.Substring(0, number)), PartsOf(pattern.Substring(number + 3)), HasNumber: true);
         }
 
-        /// <summary>
-        /// The unit's name and, as the literals ICU reports them as, the spaces and bidi controls at its ends: a no-break space
-        /// between the number and the name in some locales.
-        /// </summary>
         private static NumberFormatPart[] PartsOf(string text)
         {
-            var start = 0;
-            while (start < text.Length && IsSeparator(text[start]))
-            {
-                start++;
-            }
-
-            var end = text.Length;
-            while (end > start && IsSeparator(text[end - 1]))
-            {
-                end--;
-            }
-
             var parts = new List<NumberFormatPart>(3);
-            Add("literal", 0, start);
-            Add("unit", start, end);
-            Add("literal", end, text.Length);
+            NumberFormatPart.AddAffix(parts, "unit", text);
             return parts.ToArray();
-
-            void Add(string type, int from, int to)
-            {
-                if (from < to)
-                {
-                    parts.Add(new NumberFormatPart(type, text.Substring(from, to - from)));
-                }
-            }
         }
-
-        private static bool IsSeparator(char c) => char.IsWhiteSpace(c) || Data.NumberSymbols.IsBidiControl(c);
     }
 
     /// <summary>The patterns of a unit by the plural category of the number they are written around.</summary>

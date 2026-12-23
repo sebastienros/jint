@@ -73,6 +73,28 @@ public class IntlNumberSymbolTests
     }
 
     /// <summary>
+    /// What https://tc39.es/ecma402/#sec-partitionnotationsubpattern writes between a number and its exponent is the locale's
+    /// too, and its numbering system's: CLDR's <c>exponential</c>, <c>E</c> in most. Ukrainian's is a Cyrillic letter.
+    /// </summary>
+    [TestCase("en", 1234d, "1.234E3")]
+    [TestCase("sv", 1234d, "1,234\u00d710^3")]
+    [TestCase("sv", 0.00012, "1,2\u00d710^\u22124")]
+    [TestCase("se", 1234d, "1,234\u00b710^3")]
+    [TestCase("sl", 1234d, "1,234e3")]
+    [TestCase("uk", 1234d, "1,234\u04153")]
+    [TestCase("ar", 1234d, "1.234E3")]
+    [TestCase("ar-EG", 1234d, "\u0661\u066b\u0662\u0663\u0664\u0623\u0633\u0663")]
+    [TestCase("en-u-nu-arab", 1234d, "\u0661\u066b\u0662\u0663\u0664\u0627\u0633\u0663")]
+    [TestCase("fa", 1234d, "\u06f1\u066b\u06f2\u06f3\u06f4\u00d7\u06f1\u06f0^\u06f3")]
+    [TestCase("sv-u-nu-thai", 1234d, "\u0e51,\u0e52\u0e53\u0e54\u00d710^\u0e53")]
+    public void TheExponentSignIsTheLocalesAndTheNumberingSystems(string locale, double value, string expected)
+    {
+        var engine = new Engine();
+        engine.SetValue("value", value);
+        engine.Evaluate($"new Intl.NumberFormat('{locale}', {{ notation: 'scientific' }}).format(value)").AsString().Should().Be(expected);
+    }
+
+    /// <summary>
     /// The percent sign stands where CLDR's pattern puts it, on the side, at the distance and beyond the number's sign as the
     /// locale has it. The values are Node 26's.
     /// </summary>
