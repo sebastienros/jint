@@ -104,6 +104,36 @@ public sealed class MouseEventCoordinateTests
             """)).Should().Be("7|3");
     }
 
+    /// <summary>
+    /// The padding edge is inside the left border, whatever else is in the box: an event 20px from the outer edge of its
+    /// target. Every value is Edge's.
+    /// </summary>
+    [TestCase("<div id=target style='width: 100px; border: 5px solid'></div>", 15)]
+    [TestCase("<div id=target style='width: 100px; border-left: 9px solid; border-right: 3px solid'></div>", 11)]
+    [TestCase("<div id=target style='width: 100px; border-right: 9px solid'></div>", 20)]
+    [TestCase("<div id=target style='width: 100px; border: 5px solid; padding: 0 7px'></div>", 15)]
+    [TestCase("<div id=target style='width: 100px; border: solid'></div>", 17)]
+    [TestCase("<div id=target style='width: 100px; border: 5px none'></div>", 20)]
+    [TestCase("<div style='display: flex'><div style='width: 30px'></div><div id=target style='width: 100px; border: 5px solid'></div></div>", 15)]
+    [TestCase("<div style='position: relative; border: 4px solid'><div id=target style='position: absolute; left: 10px; width: 100px; border: 5px solid'></div></div>", 15)]
+    [TestCase("<span id=target style='border-left: 6px solid'>text</span>", 14)]
+    public async Task OffsetXStartsInsideTheTargetsBorder(string markup, double expected)
+    {
+        await using var browser = new Browser();
+        var page = await PageAsync(browser, markup);
+
+        (await page.EvaluateAsync<double>("""
+            (() => {
+              const target = document.getElementById('target');
+              let seen;
+              target.addEventListener('click', e => { seen = e.offsetX; });
+              target.dispatchEvent(new MouseEvent('click', { clientX: target.getBoundingClientRect().x + 20 }));
+              return seen;
+            })()
+            """)).Should().Be(expected);
+        page.Errors.Should().BeEmpty();
+    }
+
     [Test]
     public async Task RedispatchMeasuresTheNewTargetBeforeItsListener()
     {

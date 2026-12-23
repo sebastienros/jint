@@ -327,6 +327,10 @@ internal sealed class FlatLayout
             return box with { Y = box.Y - scrollY };
         }
 
+        /// <summary>The client box of an element a pointer hit, with what an event at it measures from.</summary>
+        internal HitBox? HitBoxOf(Element element)
+            => ClientBoxOf(element) is { } box ? new(box, box.X + sizes.BorderLeft(element)) : null;
+
         internal Element? ElementFromPoint(double x, double y)
             => double.IsNaN(x) || double.IsNaN(y) || x < 0 || y < 0 || x >= width || y >= height
                 ? null : sizes.ElementFromPoint(x, y + scrollY);
@@ -2283,6 +2287,15 @@ internal sealed class FlatLayout
 
     }
 }
+
+/// <summary>
+/// The box of an element a pointer hit, in client coordinates, as the hit test found it: a listener can move the element
+/// before the event that measures from it is dispatched.
+/// </summary>
+/// <param name="Box">Its rectangle, which an image button's selected coordinate is measured from.</param>
+/// <param name="PaddingLeft">The left edge of its padding box, inside its border, which <c>offsetX</c> is measured from.</param>
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
+internal readonly record struct HitBox(FlatBox Box, double PaddingLeft);
 
 /// <summary>One element's rectangle, in whichever coordinate space the caller asked for.</summary>
 /// <param name="X">The left edge, including a flex item's horizontal offset.</param>

@@ -116,7 +116,7 @@ internal static partial class InputDispatcher
         in MouseInput input,
         Element? expectedClickTarget = null,
         Element? knownHit = null,
-        FlatBox? knownHitBox = null,
+        HitBox? knownHitBox = null,
         in PageLayout.BoxSnapshot knownSnapshot = default)
     {
         if (runtime.Document is not { } document)
@@ -128,7 +128,7 @@ internal static partial class InputDispatcher
         var events = BrowserEventRealm.Of(dom.Engine);
 
         Element? hit;
-        FlatBox? hitBox;
+        HitBox? hitBox;
         PageLayout.BoxSnapshot boxSnapshot;
         FlatLayout.PointQuery? layout = null;
 
@@ -147,14 +147,14 @@ internal static partial class InputDispatcher
             {
                 return false;
             }
-            hitBox = point.ClientBoxOf(hit);
+            hitBox = point.HitBoxOf(hit);
             boxSnapshot = hitBox.HasValue ? runtime.Layout.CaptureBoxSnapshot() : default;
         }
 
         var target = dom.WrapNode(hit);
         var options = input.ToClickOptions();
         var imagePoint = input.Kind == MouseInputKind.Released
-            ? ImagePointOf(hit, input.X, input.Y, hitBox, layout, runtime.Layout)
+            ? ImagePointOf(hit, input.X, input.Y, hitBox?.Box, layout, runtime.Layout)
             : null;
 
         // https://html.spec.whatwg.org/multipage/semantics-other.html#selector-hover — every mouse event
@@ -245,7 +245,7 @@ internal static partial class InputDispatcher
         Element hit,
         in ClickOptions options,
         in MouseInput input,
-        FlatBox? hitBox,
+        HitBox? hitBox,
         in PageLayout.BoxSnapshot boxSnapshot,
         Element? expectedClickTarget)
     {
@@ -376,7 +376,7 @@ internal static partial class InputDispatcher
         return distance >= int.MaxValue ? int.MaxValue : (int) distance;
     }
 
-    private static void DispatchClickEvent(DomNodeObject target, in ClickOptions options, bool trusted, FlatBox? targetBox = null)
+    private static void DispatchClickEvent(DomNodeObject target, in ClickOptions options, bool trusted, HitBox? targetBox = null)
     {
         var click = PointerEvent(target, "click", options, cancelable: true);
         click.IsTrusted = trusted;
@@ -385,7 +385,7 @@ internal static partial class InputDispatcher
     }
 
     /// <summary>Dispatches one <c>PointerEvent</c>, answering whether nothing cancelled it.</summary>
-    private static bool Pointer(DomNodeObject target, string type, in ClickOptions options, bool cancelable, FlatBox? targetBox)
+    private static bool Pointer(DomNodeObject target, string type, in ClickOptions options, bool cancelable, HitBox? targetBox)
     {
         var ev = PointerEvent(target, type, options, cancelable);
         PrepareOffsets(ev, targetBox);
@@ -393,7 +393,7 @@ internal static partial class InputDispatcher
     }
 
     /// <summary>Dispatches one <c>MouseEvent</c>, answering whether nothing cancelled it.</summary>
-    private static bool Mouse(DomNodeObject target, string type, in ClickOptions options, bool cancelable, FlatBox? targetBox = null)
+    private static bool Mouse(DomNodeObject target, string type, in ClickOptions options, bool cancelable, HitBox? targetBox = null)
     {
         var realm = BrowserEventRealm.Of(target.DomRealm.Engine);
         var ev = new JsMouseEvent(
@@ -413,7 +413,7 @@ internal static partial class InputDispatcher
     }
 
     /// <summary>Dispatches one <c>WheelEvent</c>, answering whether nothing cancelled it.</summary>
-    private static bool Wheel(DomNodeObject target, in ClickOptions options, double deltaX, double deltaY, FlatBox? targetBox)
+    private static bool Wheel(DomNodeObject target, in ClickOptions options, double deltaX, double deltaY, HitBox? targetBox)
     {
         var realm = BrowserEventRealm.Of(target.DomRealm.Engine);
         var ev = new JsWheelEvent(
@@ -438,14 +438,14 @@ internal static partial class InputDispatcher
         return target.DispatchEvent(ev);
     }
 
-    private static void PrepareOffsets(JsMouseEvent ev, FlatBox? targetBox)
+    private static void PrepareOffsets(JsMouseEvent ev, HitBox? targetBox)
     {
         // The box is the hit-test query's, read before any listener ran and before :hover moved. Only the
         // first event uses it: a pointer listener can move the target before the following mouse/click
         // event begins. Keeping just these numbers adds no layout walk and retains no query across a callback.
-        if (targetBox is { } box)
+        if (targetBox is { } hit)
         {
-            ev.PrepareOffsets(ev.ClientX - box.X, ev.ClientY - box.Y);
+            ev.PrepareOffsets(ev.ClientX - hit.PaddingLeft, ev.ClientY - hit.Box.Y);
         }
     }
 
