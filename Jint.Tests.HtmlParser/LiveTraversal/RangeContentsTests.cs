@@ -1,4 +1,5 @@
 #nullable enable
+using System.Globalization;
 using Jint.HtmlParser;
 
 namespace Jint.Tests.HtmlParser.LiveTraversal;
@@ -100,4 +101,101 @@ public class RangeContentsTests
         range.ExtractContents().ChildCount.Should().Be(1); text.Data.Should().Be("ab"); range.Collapsed.Should().BeTrue();
     }
 
+    // DOM §5.5: every level is copied once. The count is of nodes looked at for options, so it says what the
+    // copy costs on any machine: twice the depth is twice the work.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void CopyLooksAtEveryPartlySelectedLevelOnce(bool extract)
+    {
+        var shallow = SelectWorkOfCopy(500, extract);
+        var deep = SelectWorkOfCopy(1000, extract);
+        deep.Should().BeLessThan(3 * shallow + 100);
+    }
+
+    // Nobody can observe the copies yet, so none of their ancestors is asked for observers.
+    [Test]
+    public void CloneAsksNoAncestorOfACopyForObservers()
+    {
+        var (document, range) = DeepBranches(500);
+        using var subscription = document.ObserveMutations(document.CreateElement("p"), new MutationObserverOptions { ChildList = true });
+        var visits = 0;
+        document.MutationAncestorVisited = () => visits++;
+        range.CloneContents();
+        visits.Should().BeLessThan(10);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void CopyKeepsTheOrderOfPartlyAndFullySelectedNodes(bool extract)
+    {
+        var (_, range) = DeepBranches(2);
+        MarkupSerializer.ToHtmlChildren(CopyOf(range, extract)).Should().Be(
+            "<div><div><div>ft</div><p id=\"1\"></p></div><p id=\"0\"></p></div>" +
+            "<div><p id=\"0\"></p><div><p id=\"1\"></p><div>ri</div></div></div>");
+    }
+
+    // The last option is copied after the ones before it left the source, where it is then the only one to select.
+    [TestCase(false, 2)]
+    [TestCase(true, 3)]
+    public void PartlyCopiedSelectHasTheOptionSelectedWhenItWasCopied(bool extract, int selected)
+    {
+        var document = Document.CreateHtml();
+        var root = document.CreateElement("div");
+        root.AppendChild(document.CreateTextNode("before"));
+        var select = document.CreateElement("select"); root.AppendChild(select);
+        var options = new Element[4];
+        for (var i = 0; i < options.Length; i++)
+        {
+            options[i] = document.CreateElement("option");
+            options[i].AppendChild(document.CreateTextNode("option"));
+            select.AppendChild(options[i]);
+        }
+        options[2].GetHtmlState()!.Option!.SetSelected(true, default);
+        var range = new DomRange(document);
+        range.SetStart(new(root.FirstChild!), 3); range.SetEnd(new(options[3].FirstChild!), 2);
+
+        var copied = (Element) CopyOf(range, extract).LastChild!;
+
+        MarkupSerializer.ToHtmlChildren(copied).Should().Be(
+            "<option>option</option><option>option</option><option>option</option><option>op</option>");
+        copied.GetHtmlState()!.Select!.GetSelectedIndex(default).Should().Be(selected);
+    }
+
+    private static long SelectWorkOfCopy(int depth, bool extract)
+    {
+        // Moving a paragraph with contents looks at its new ancestors, copying one does not.
+        var (document, range) = DeepBranches(depth, filled: !extract);
+        var probe = new HtmlSelectWorkProbe(); document.SelectWorkProbe = probe;
+        CopyOf(range, extract);
+        return probe.Units;
+    }
+
+    private static DocumentFragment CopyOf(DomRange range, bool extract) => extract ? range.ExtractContents() : range.CloneContents();
+
+    /// <summary>Two branches with one selected paragraph per level, and a range from the text at the bottom of the first to that of the second.</summary>
+    private static (Document Document, DomRange Range) DeepBranches(int depth, bool filled = false)
+    {
+        var document = Document.CreateHtml();
+        var root = document.CreateElement("div");
+        var ends = new Text[2];
+        for (var side = 0; side < 2; side++)
+        {
+            var node = root;
+            for (var level = -1; level < depth; level++)
+            {
+                var child = document.CreateElement("div");
+                var paragraph = document.CreateElement("p"); paragraph.SetAttribute("id", level.ToString(CultureInfo.InvariantCulture));
+                if (level >= 0 && side == 1) node.AppendParsedChild(paragraph);
+                node.AppendParsedChild(child);
+                if (level >= 0 && side == 0) node.AppendParsedChild(paragraph);
+                if (filled) paragraph.AppendParsedChild(document.CreateTextNode("text"));
+                node = child;
+            }
+            ends[side] = document.CreateTextNode(side == 0 ? "left" : "right");
+            node.AppendParsedChild(ends[side]);
+        }
+        var range = new DomRange(document);
+        range.SetStart(new(ends[0]), 2); range.SetEnd(new(ends[1]), 2);
+        return (document, range);
+    }
 }
