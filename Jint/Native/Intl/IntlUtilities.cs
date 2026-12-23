@@ -198,8 +198,8 @@ internal static class IntlUtilities
             o = TypeConverter.ToObject(engine.Realm, locales);
         }
 
-        // 4. Let len be ? ToLength(? Get(O, "length")).
-        var len = TypeConverter.ToLength(o.Get(CommonProperties.Length));
+        // 4. Let len be ? LengthOfArrayLike(O).
+        var len = o.LengthOfArrayLike();
 
         // 5. For each integer k from 0 to len, do
         for (ulong k = 0; k < len; k++)

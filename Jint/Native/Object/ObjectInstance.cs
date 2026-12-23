@@ -2711,16 +2711,6 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
         bool visitUnassigned,
         bool fromEnd = false)
     {
-        ulong GetLength()
-        {
-            var descValue = Get(CommonProperties.Length);
-            var len = TypeConverter.ToNumber(descValue);
-
-            return (ulong) System.Math.Max(
-                0,
-                System.Math.Min(len, ArrayOperations.MaxArrayLikeLength));
-        }
-
         // https://tc39.es/ecma262/#sec-findviapredicate reads every index with Get alone ("Let kValue be ? Get(O, Pk)"),
         // so the find methods (visitUnassigned) never ask HasProperty; some/every skip an absent index, and do.
         bool TryGetValue(ulong idx, out JsValue jsValue)
@@ -2737,7 +2727,7 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
             return kPresent;
         }
 
-        var length = GetLength();
+        var length = LengthOfArrayLike();
         if (length == 0)
         {
             index = 0;

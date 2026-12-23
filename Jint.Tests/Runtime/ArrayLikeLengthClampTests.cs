@@ -342,6 +342,26 @@ public class ArrayLikeLengthClampTests
         Assert.That(result, Is.EqualTo(",,a,a,a,b,c,b,a,,,,,,a,"));
     }
 
+    /// <summary>
+    /// The five built-ins that take one relative index agree on which element it names: a negative one counts from the
+    /// end, and one outside the range is undefined for <c>at</c> and a RangeError for <c>with</c>.
+    /// </summary>
+    [TestCase("function (i) { return ['a', 'b', 'c'].at(i); }", ",,a,a,a,b,c,b,a,,,,,,a,")]
+    [TestCase("function (i) { return 'abc'.at(i); }", ",,a,a,a,b,c,b,a,,,,,,a,")]
+    [TestCase("function (i) { return new Uint8Array([1, 2, 3]).at(i); }", ",,1,1,1,2,3,2,1,,,,,,1,")]
+    [TestCase("function (i) { return replaced(['a', 'b', 'c'].with(i, 'X'), 'X'); }", "R,R,0,0,0,1,2,1,0,R,R,R,R,R,0,R")]
+    [TestCase("function (i) { return replaced(new Uint8Array([1, 2, 3]).with(i, 9), 9); }", "R,R,0,0,0,1,2,1,0,R,R,R,R,R,0,R")]
+    public void EveryRelativeIndexResolvesAlike(string builtIn, string expected)
+    {
+        var result = Run(
+            "function replaced(a, value) { return a.length === 3 ? a.indexOf(value) : 'length ' + a.length; }" +
+            "var builtIn = " + builtIn + ";" +
+            "return [Infinity, -Infinity, NaN, -0, -0.5, 1.9, -1.9, '1', undefined, 1e20, -1e20, 4294967296, -4294967295, 3, -3, -4]" +
+            ".map(function (index) { try { return builtIn(index); } catch (e) { return e instanceof RangeError ? 'R' : String(e); } }).join();");
+
+        Assert.That(result, Is.EqualTo(expected));
+    }
+
     /// <summary>ToObject, then the length, then the index, then one [[Get]] and no [[HasProperty]].</summary>
     [Test]
     public void AtReadsTheLengthBeforeTheIndex()
@@ -413,26 +433,48 @@ public class ArrayLikeLengthClampTests
     }
 
     /// <summary>
+    /// <c>split</c> counts the captures as <c>replace</c> does, and its limit ends the loop that adds them. An
+    /// <c>int</c> count kept the low 32 bits: 1 capture for a length of 2^32 + 2, and none for Infinity.
+    /// </summary>
+    [TestCase("4294967298", "5", "[\"\",\"a\",\"b\",\"c\",null]")]
+    [TestCase("Infinity", "3", "[\"\",\"a\",\"b\"]")]
+    [TestCase("3", "undefined", "[\"\",\"a\",\"b\",\"yz\"]")]
+    [TestCase("1", "undefined", "[\"\",\"yz\"]")]
+    [TestCase("0", "undefined", "[\"\",\"yz\"]")]
+    [TestCase("-5", "undefined", "[\"\",\"yz\"]")]
+    public void RegExpSplitAddsTheCapturesTheResultsLengthCounts(string length, string limit, string expected)
+    {
+        var result = Run(
+            "function Splitter() { this.exec = function () { this.lastIndex = 1; return { length: " + length + ", index: 0, 1: 'a', 2: 'b', 3: 'c' }; }; }" +
+            "var r = /x/; r.constructor = {}; r.constructor[Symbol.species] = Splitter;" +
+            "return JSON.stringify('xyz'.split(r, " + limit + "));");
+
+        Assert.That(result, Is.EqualTo(expected));
+    }
+
+    /// <summary>
     /// A capture count is script's to choose, so the loop that reads the captures checks the constraints as the one
     /// around it does. The getter is the test's own stop: without the check the loop would run on.
     /// </summary>
-    [Test]
-    public void RegExpReplaceChecksTheConstraintsWhileItReadsCaptures()
+    [TestCase("'xyz'.replace(r, '')")]
+    [TestCase("'xyz'.split(r)")]
+    public void ReadingTheCapturesChecksTheConstraints(string call)
     {
         var constraint = new CountingConstraint();
         var engine = new Engine(options => options.AddConstraint(constraint));
-        const string Script = """
+        var script = """
             var r = /./, result = { index: 0, 0: 'x', length: LENGTH };
             Object.defineProperty(result, LENGTH - 1, { get: function () { throw 'stop'; } });
-            r.exec = function () { return result; };
-            try { 'xyz'.replace(r, ''); } catch (e) { e; }
-            """;
+            r.exec = function () { this.lastIndex = 1; return result; };
+            r.constructor = {}; r.constructor[Symbol.species] = function () { return r; };
+            try { CALL; } catch (e) { e; }
+            """.Replace("CALL", call);
 
-        engine.Evaluate(Script.Replace("LENGTH", "3")).AsString().Should().Be("stop");
+        engine.Evaluate(script.Replace("LENGTH", "3")).AsString().Should().Be("stop");
         var baseline = constraint.Count;
 
         constraint.Count = 0;
-        engine.Evaluate(Script.Replace("LENGTH", "30001")).AsString().Should().Be("stop");
+        engine.Evaluate(script.Replace("LENGTH", "30001")).AsString().Should().Be("stop");
 
         (constraint.Count - baseline).Should().BeGreaterThanOrEqualTo(2);
     }
@@ -445,6 +487,28 @@ public class ArrayLikeLengthClampTests
 
         public override void Reset()
         {
+        }
+    }
+
+    /// <summary>
+    /// The methods that take a predicate read the length of an array-like as every other one does: what is not a number, or
+    /// is below 1, leaves nothing to visit.
+    /// </summary>
+    [TestCase("find")]
+    [TestCase("findIndex")]
+    [TestCase("findLast")]
+    [TestCase("findLastIndex")]
+    [TestCase("some")]
+    [TestCase("every")]
+    public void APredicateIsNotCalledForALengthThatIsNotANumber(string method)
+    {
+        foreach (var length in new[] { "NaN", "undefined", "'x'", "-1", "-Infinity", "0.9" })
+        {
+            var result = Run(
+                "try { Array.prototype." + method + ".call({ length: " + length + ", 0: 'a' }, function (v, i) { throw 'called at ' + i; }); return 'not called'; }" +
+                "catch (e) { return String(e); }");
+
+            Assert.That(result, Is.EqualTo("not called"), length);
         }
     }
 

@@ -666,7 +666,7 @@ public abstract class ArrayLikeObject : ObjectInstance, INamedProjection
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal ulong GetLongLength()
-        => TryReadLength(out var length) ? length : TypeConverter.ToLength(Get(CommonProperties.Length));
+        => TryReadLength(out var length) ? length : base.LengthOfArrayLike();
 
     /// <summary>
     /// <see cref="Length"/>, when reading it is indistinguishable from <c>[[Get]]("length")</c> - or

@@ -481,9 +481,7 @@ internal sealed partial class RegExpPrototype : Prototype
             }
 
             var result = results[i];
-            // Step 14.a-b: a script's own exec chooses this number, up to 2^53 - 1.
-            var resultLength = result.LengthOfArrayLike();
-            var nCaptures = resultLength > 0 ? resultLength - 1 : 0;
+            var nCaptures = NumberOfCaptures(result);
             var matched = TypeConverter.ToString(result.Get(0));
             var matchLength = matched.Length;
             // Step 14.e: clamp the reported index between 0 and lengthS. The clamp is what establishes
@@ -1654,6 +1652,16 @@ internal sealed partial class RegExpPrototype : Prototype
         return count;
     }
 
+    /// <summary>
+    /// The captures of a match result: its length less one for the match itself, "max(resultLength - 1, 0)". A script's own
+    /// <c>exec</c> can make the result, so this goes up to 2^53 - 2, and a loop over it has to check the constraints.
+    /// </summary>
+    private static ulong NumberOfCaptures(ObjectInstance result)
+    {
+        var length = result.LengthOfArrayLike();
+        return length > 0 ? length - 1 : 0;
+    }
+
     private JsArray SplitSlow(string s, ObjectInstance splitter, bool unicodeMatching, long lim)
     {
         var builder = new JsValueListBuilder(16);
@@ -1693,11 +1701,15 @@ internal sealed partial class RegExpPrototype : Prototype
                 }
 
                 previousStringIndex = endIndex;
-                var numberOfCaptures = (int) TypeConverter.ToLength(z.Get(CommonProperties.Length));
-                numberOfCaptures = System.Math.Max(numberOfCaptures - 1, 0);
-                var i = 1;
+                var numberOfCaptures = NumberOfCaptures((ObjectInstance) z);
+                ulong i = 1;
                 while (i <= numberOfCaptures)
                 {
+                    if (i % ConstraintCheckInterval == 0)
+                    {
+                        _engine.Constraints.Check();
+                    }
+
                     var nextCapture = z.Get(i);
                     builder.Add(nextCapture);
                     i++;

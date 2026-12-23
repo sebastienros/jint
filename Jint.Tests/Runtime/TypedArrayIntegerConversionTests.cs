@@ -107,6 +107,19 @@ public class TypedArrayIntegerConversionTests
             """).Should().Be("1661992960,1661992960,-1661992960,0;0,0");
     }
 
+    // Atomics.store (https://tc39.es/ecma262/#sec-atomics.store) returns the ToIntegerOrInfinity of its value, which
+    // has no negative zero.
+    [TestCase("-0.5", "0")]
+    [TestCase("-0", "0")]
+    [TestCase("-1.5", "-1")]
+    public void AtomicsStoreReturnsTheConvertedValue(string value, string expected)
+    {
+        Evaluate($$"""
+            const stored = Atomics.store(new Int32Array(1), 0, {{value}});
+            Object.is(stored, -0) ? '-0' : String(stored);
+            """).Should().Be(expected);
+    }
+
     // ToUint16 (https://tc39.es/ecma262/#sec-touint16) behind String.fromCharCode, the same modulo-2^16 reduction.
     [Test]
     public void FromCharCodeWrapsModulo2To16()

@@ -1391,26 +1391,14 @@ internal sealed partial class StringPrototype : StringInstance
 
         // Step 2 is ToString(O), which rejects a Symbol receiver and honours a user-defined toString.
         var o = TypeConverter.ToString(thisObject);
-        long len = o.Length;
+        var k = TypeConverter.ToAbsoluteIndex(start, (ulong) o.Length);
 
-        var relativeIndex = TypeConverter.ToInteger(start);
-        int k;
-
-        if (relativeIndex < 0)
-        {
-            k = (int) (len + relativeIndex);
-        }
-        else
-        {
-            k = (int) relativeIndex;
-        }
-
-        if (k < 0 || k >= len)
+        if (k < 0 || k >= o.Length)
         {
             return Undefined;
         }
 
-        return o[k];
+        return o[(int) k];
     }
 
     /// <summary>
