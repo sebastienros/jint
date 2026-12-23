@@ -100,6 +100,31 @@ public class TemporalTimeZoneTransitionTests
             .AsString().Should().Be("06");
     }
 
+    public static MatrixTheoryData<string, string> ZonesAndInstants => new(
+        ["America/New_York", "Australia/Sydney", "Europe/Helsinki", "Europe/London"],
+        ["1968-11-26T00:00:00Z", "1969-12-31T00:00:00Z", "1972-01-01T00:00:00Z", "2024-07-01T00:00:00Z"]);
+
+    // The offset changes at the transition and not before it, however close the instant is: .NET reads it in ticks of 100
+    // nanoseconds, and before 1970, where an instant is negative, the last 99 of them took the tick of the transition. The
+    // transitions are whichever the platform has, as Windows' data and the tz database differ.
+    [Theory]
+    [MemberData(nameof(ZonesAndInstants))]
+    public void TheOffsetBeforeATransitionHoldsToTheLastNanosecond(string timeZone, string instant)
+    {
+        var transition = Transition(instant, timeZone, "previous");
+        var offsetAfter = Offset($"Temporal.Instant.from('{transition}')", timeZone);
+        var offsetBefore = Offset($"Temporal.Instant.from('{transition}').subtract({{ seconds: 1 }})", timeZone);
+        offsetBefore.Should().NotBe(offsetAfter);
+
+        foreach (var nanoseconds in new[] { 1, 99, 100, 101 })
+        {
+            Offset($"Temporal.Instant.from('{transition}').subtract({{ nanoseconds: {nanoseconds} }})", timeZone)
+                .Should().Be(offsetBefore, "{0} ns before {1} is before it", nanoseconds, transition);
+            Offset($"Temporal.Instant.from('{transition}').add({{ nanoseconds: {nanoseconds} }})", timeZone)
+                .Should().Be(offsetAfter, "{0} ns after {1} is after it", nanoseconds, transition);
+        }
+    }
+
     // .NET has no dates before the year 1, and the provider gives an instant there the offset of the first ones. So the next
     // transition is the one found from inside the year 1 - whichever it is, as Windows' data and the tz database differ.
     // .NET itself has the offset of America/Cuiaba or America/Sao_Paulo change in the first hours of that year, as its version goes.

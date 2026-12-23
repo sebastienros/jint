@@ -30,7 +30,7 @@ public sealed class DefaultTimeZoneProvider : ITimeZoneProvider
 #endif
     }
 
-    private static readonly BigInteger NanosecondsPerTick = 100;
+    private const long NanosecondsPerTick = 100;
     private static readonly BigInteger NanosecondsPerMillisecond = 1_000_000;
     private static readonly BigInteger NanosecondsPerSecond = 1_000_000_000;
 
@@ -199,21 +199,21 @@ public sealed class DefaultTimeZoneProvider : ITimeZoneProvider
             throw new ArgumentException($"Unknown time zone: {timeZoneId}", nameof(timeZoneId));
         }
 
-        var bigTicks = epochNanoseconds / NanosecondsPerTick + UnixEpochTicks;
-
-        // Clamp to the range .NET's offsets are good in (using BigInteger comparison to avoid overflow)
-        long epochTicks;
-        if (bigTicks < FirstOffsetTicks)
-            epochTicks = FirstOffsetTicks;
-        else if (bigTicks > LastOffsetTicks)
-            epochTicks = LastOffsetTicks;
-        else
-            epochTicks = (long) bigTicks;
-
-        var utcDateTime = new DateTime(epochTicks, DateTimeKind.Utc);
+        var utcDateTime = new DateTime(OffsetTicks(epochNanoseconds), DateTimeKind.Utc);
         var offset = tz.GetUtcOffset(utcDateTime);
 
         return (long) offset.TotalMilliseconds * 1_000_000L;
+    }
+
+    /// <summary>
+    /// The tick the offset of an instant is read at: the one the instant falls in, or the nearest one .NET's offsets are good
+    /// at. It is rounded down, as an instant before 1970 is negative and would be given the tick after it otherwise, which can
+    /// be the one a transition is on.
+    /// </summary>
+    private static long OffsetTicks(BigInteger epochNanoseconds)
+    {
+        var ticks = TemporalHelpers.FloorDivide(epochNanoseconds, NanosecondsPerTick) + UnixEpochTicks;
+        return ticks < FirstOffsetTicks ? FirstOffsetTicks : ticks > LastOffsetTicks ? LastOffsetTicks : (long) ticks;
     }
 
     /// <inheritdoc />
@@ -335,18 +335,10 @@ public sealed class DefaultTimeZoneProvider : ITimeZoneProvider
             return null;
         }
 
-        // The tick the instant falls in. A transition is on a whole tick, so comparing it with the instant in nanoseconds
-        // decides "strictly after" and "strictly before" exactly.
-        var ticks = BigInteger.Divide(epochNanoseconds, NanosecondsPerTick);
-        if (epochNanoseconds.Sign < 0 && ticks * NanosecondsPerTick != epochNanoseconds)
-        {
-            ticks -= 1;
-        }
-
-        ticks += UnixEpochTicks;
-
-        // No offset changes outside these bounds, so from an instant out there the search starts at the nearest one.
-        var instant = ticks < FirstOffsetTicks ? FirstOffsetTicks : ticks > LastOffsetTicks ? LastOffsetTicks : (long) ticks;
+        // No offset changes outside the bounds this keeps to, so from an instant out there the search starts at the nearest one.
+        // A transition is on a whole tick, so comparing it with the instant in nanoseconds, below, decides "strictly after" and
+        // "strictly before" exactly.
+        var instant = OffsetTicks(epochNanoseconds);
         foreach (var day in CandidateTransitionDays(rules, new DateTime(instant), next))
         {
             // A candidate day is a local or a UTC date; the instant a change falls on is within a day of it either way.
