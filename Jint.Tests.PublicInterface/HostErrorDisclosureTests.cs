@@ -131,6 +131,36 @@ public class HostErrorDisclosureTests
         engine.Evaluate("try { fail(); } catch (e) { e.message }").AsString().Should().Be(Secret);
     }
 
+    // TypeConverter has no engine to make an error with, so what it throws is not a JavaScriptException, but script gets the
+    // same kind of error from it. The message is as hidden as that of any other exception: it can quote a value of the host.
+    [TestCase("toNumber(Symbol())", "TypeError", "Cannot convert a Symbol value to a number")]
+    [TestCase("toBigInt('x')", "SyntaxError", "Cannot convert x to a BigInt")]
+    [TestCase("throwTypeError()", "TypeError", "of the host")]
+    public void AJavaScriptErrorFromAHostFunctionKeepsItsKind(string call, string kind, string message)
+    {
+        Engine Create(Action<Options> configure)
+        {
+            var engine = new Engine(configure);
+            engine.SetValue("toNumber", new Func<JsValue, double>(TypeConverter.ToNumber));
+            engine.SetValue("toBigInt", new Action<JsValue>(value => TypeConverter.ToBigInt(value)));
+            engine.SetValue("throwTypeError", new Action(() => throw new JavaScriptException(engine.Intrinsics.TypeError, message)));
+            return engine;
+        }
+
+        string Caught(Engine engine)
+            => engine.Evaluate($"try {{ {call}; }} catch (e) {{ [e.constructor === {kind}, e.name, e.message].join() }}").AsString();
+
+        var catching = Create(options => options.CatchClrExceptions());
+
+        Caught(Create(_ => { })).Should().Be($"true,{kind},{message}");
+        Caught(catching).Should().Be($"true,{kind},A host operation failed.");
+        Caught(Create(options => options.CatchClrExceptions().ExposeDetailedErrors())).Should().Be($"true,{kind},{message}");
+
+        var exception = Invoking(() => catching.Evaluate(call)).Should().Throw<JavaScriptException>().Which;
+        JintException.TryGetClrException(exception, out var original).Should().BeTrue();
+        original!.Message.Should().Be(message);
+    }
+
     [Test]
     public void NullJavaScriptExceptionMessageUsesTheSafeDefault()
     {

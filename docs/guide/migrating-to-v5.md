@@ -1344,6 +1344,10 @@ Narrower opt-ins: `Interop.ExposeDetailedExceptionMessages`, `Interop.ExposeDeta
 (which already existed and already defaulted to `false`), `Modules.ExposeDetailedLoadErrors`. See
 [Errors and diagnostics](errors.md).
 
+Under `CatchClrExceptions`, a JavaScript error raised in host code now keeps its kind: a `TypeError` thrown as a
+`JavaScriptException`, or by a conversion such as `TypeConverter.ToNumber`, is a `TypeError` for the script too.
+4.x made a plain `Error` of it.
+
 ### 4.10 `*Async` entries have one deterministic failure channel ([#3252](https://github.com/sebastienros/jint/pull/3252))
 
 `EvaluateAsync` and `InvokeAsync` used to report parse errors, script throws and constraint failures
