@@ -260,8 +260,8 @@ internal static partial class InputDispatcher
         }
 
         var dom = runtime.Dom;
-        var layout = runtime.Layout.Current();
-        var hit = layout.ElementFromPoint(released.ClientX, released.ClientY) ?? document.DocumentElement;
+        var point = runtime.Layout.ReadPoint();
+        var hit = point.ElementFromPoint(released.ClientX, released.ClientY) ?? document.DocumentElement;
 
         if (hit is null)
         {
@@ -280,7 +280,7 @@ internal static partial class InputDispatcher
             modifiers);
 
         var events = BrowserEventRealm.Of(dom.Engine);
-        events.PendingImagePoint = ImagePointOf(hit, released.ClientX, released.ClientY, layout.ClientBoxOf);
+        events.PendingImagePoint = ImagePointOf(hit, released.ClientX, released.ClientY, point, runtime.Layout);
 
         try
         {

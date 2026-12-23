@@ -187,7 +187,7 @@ internal sealed class BrowserEventRealm
     internal TouchSequence? Touches { get; set; }
 
     /// <summary>
-    /// The image button a pointer release landed inside, and where inside its box, measured from the
+    /// The image button a pointer release landed inside, and where relative to its image, measured from the
     /// hit-test geometry before any listener of that release could run.
     /// </summary>
     /// <remarks>

@@ -78,7 +78,7 @@ internal static partial class InputDispatcher
     /// <param name="input">Where, which button, and how many clicks.</param>
     /// <param name="expectedClickTarget">When supplied, restricts a successful result to clicks within this element.</param>
     /// <param name="knownHit">Optional precomputed hit-test element at <paramref name="input"/>'s coordinates.</param>
-    /// <param name="knownHitBox">Optional client box of <paramref name="knownHit"/>.</param>
+    /// <param name="knownHitBox">Optional start of <paramref name="knownHit"/>'s box, which its events measure from.</param>
     /// <param name="knownSnapshot">Box snapshot captured when <paramref name="knownHit"/> was resolved.</param>
     /// <returns>Whether a primary click was dispatched within the expected target, if supplied.</returns>
     /// <remarks>
@@ -154,7 +154,7 @@ internal static partial class InputDispatcher
         var target = dom.WrapNode(hit);
         var options = input.ToClickOptions();
         var imagePoint = input.Kind == MouseInputKind.Released
-            ? ImagePointOf(hit, input.X, input.Y, hitBox?.Box, layout, runtime.Layout)
+            ? ImagePointOf(hit, input.X, input.Y, layout, runtime.Layout)
             : null;
 
         // https://html.spec.whatwg.org/multipage/semantics-other.html#selector-hover — every mouse event
@@ -298,16 +298,17 @@ internal static partial class InputDispatcher
     }
 
     /// <summary>
-    /// The image button <paramref name="hit"/> lies in, if any, and where in that button's own box the
-    /// pointer was — <a href="https://html.spec.whatwg.org/multipage/input.html#image-button-state-(type=image)">
-    /// HTML §4.10.5.1.20</a>'s selected coordinate, "the position of the pointer relative to the image".
+    /// The image button <paramref name="hit"/> lies in, if any, and where the pointer was relative to its image:
+    /// <a href="https://html.spec.whatwg.org/multipage/input.html#image-button-state-(type=image)">HTML</a>'s selected
+    /// coordinate, "the position relative to the edge of the element's image".
     /// </summary>
     /// <remarks>
     /// <para>
     /// The inclusive ancestors are walked rather than the hit element alone because a click inside an image
-    /// button activates the button, and the coordinate is relative to <i>its</i> edge. The component is the
-    /// distance truncated to an integer, which HTML's "valid integer" is, and never negative: a descendant's
-    /// box is inside its ancestor's in the flat box model, so a point inside one is inside the other.
+    /// button activates the button, and the coordinate is relative to <i>its</i> image. That starts inside the
+    /// button's border and padding, so a point on either is negative, which HTML allows. Firefox measures it so;
+    /// Chromium and WebKit submit <c>offsetX</c>, which starts inside the border alone. HTML's "valid integer" is the
+    /// distance truncated towards zero.
     /// </para>
     /// <para>
     /// It takes the two coordinates rather than a <see cref="MouseInput"/> because a <b>tap</b> selects one
@@ -316,64 +317,19 @@ internal static partial class InputDispatcher
     /// mouse events are dispatched at.
     /// </para>
     /// </remarks>
-    private static (Element Image, int X, int Y)? ImagePointOf(
-        Element hit,
-        double x,
-        double y,
-        FlatBox? hitBox,
-        FlatLayout.PointQuery? point,
-        PageLayout pageLayout)
+    private static (Element Image, int X, int Y)? ImagePointOf(Element hit, double x, double y, FlatLayout.PointQuery? point, PageLayout layout)
     {
-        for (var element = hit; element is not null; element = (element.ParentNode as Element))
+        for (var element = hit; element is not null; element = element.ParentNode as Element)
         {
-            if (element is not { NamespaceUri: Namespaces.Html, LocalName: "input" } image || !ActivationBehaviors.IsType(image, "image"))
+            if (element is { NamespaceUri: Namespaces.Html, LocalName: "input" } && ActivationBehaviors.IsType(element, "image"))
             {
-                continue;
+                return (point ?? layout.ReadPoint()).ContentCornerOf(element) is { } corner
+                    ? (element, (int) (x - corner.X), (int) (y - corner.Y))
+                    : null;
             }
-
-            var resolved = ReferenceEquals(image, hit)
-                ? hitBox
-                : (point ?? pageLayout.ReadPoint()).ClientBoxOf(image);
-            if (resolved is not { } box)
-            {
-                return null;
-            }
-
-            return (image, Component(x - box.X), Component(y - box.Y));
         }
 
         return null;
-    }
-
-    private static (Element Image, int X, int Y)? ImagePointOf(Element hit, double x, double y, Func<Element, FlatBox?> clientBox)
-    {
-        for (var element = hit; element is not null; element = (element.ParentNode as Element))
-        {
-            if (element is not { NamespaceUri: Namespaces.Html, LocalName: "input" } image || !ActivationBehaviors.IsType(image, "image"))
-            {
-                continue;
-            }
-
-            if (clientBox(image) is not { } box)
-            {
-                return null;
-            }
-
-            return (image, Component(x - box.X), Component(y - box.Y));
-        }
-
-        return null;
-    }
-
-    /// <summary>One component of a selected coordinate, truncated and clamped to a non-negative integer.</summary>
-    private static int Component(double distance)
-    {
-        if (double.IsNaN(distance) || distance <= 0)
-        {
-            return 0;
-        }
-
-        return distance >= int.MaxValue ? int.MaxValue : (int) distance;
     }
 
     private static void DispatchClickEvent(DomNodeObject target, in ClickOptions options, bool trusted, HitBox? targetBox = null)
@@ -445,7 +401,7 @@ internal static partial class InputDispatcher
         // event begins. Keeping just these numbers adds no layout walk and retains no query across a callback.
         if (targetBox is { } hit)
         {
-            ev.PrepareOffsets(ev.ClientX - hit.PaddingLeft, ev.ClientY - hit.Box.Y);
+            ev.PrepareOffsets(ev.ClientX - hit.PaddingLeft, ev.ClientY - hit.Top);
         }
     }
 

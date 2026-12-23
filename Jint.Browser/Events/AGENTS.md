@@ -140,10 +140,11 @@ with the other. The result lives on the *element* — a weak table on `BrowserEv
 mouse press target — rather than on the event, because `new FormData(form, submitter)` reads it arbitrarily
 long afterwards. `Runtime/FormSubmitter` appends x then y, with a name prefix only when nonempty. Its
 inventory is submittable controls, not `form.elements`, which excludes image inputs: native tree traversal
-and `HtmlFormOwner` supply tree order and external association. **The position is in the flat
-box model's geometry** and so can exceed the image's own `naturalWidth`; [`../Dom/divergences.md`](../Dom/divergences.md)
-records why clamping it to the image would be a second geometry disagreeing with the one every box, hit test
-and `offsetX` already answers from.
+and `HtmlFormOwner` supply tree order and external association. **The position starts at the
+edge of the image, inside the button's border and padding**, so a click on either is negative, as in HTML and
+Firefox; Chromium and WebKit submit `offsetX`, which starts inside the border alone. It is in the flat box model's
+geometry and so can exceed the image's own `naturalWidth`: clamping it to the image would be a second geometry
+disagreeing with the one every box, hit test and `offsetX` already answers from.
 
 ### Touch: a gesture outlives the command
 
