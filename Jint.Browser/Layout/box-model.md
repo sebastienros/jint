@@ -200,16 +200,12 @@ dimensions. The supported inline replaced-element classification uses synthetic 
 image or font measurements. Width queries do not measure height or place boxes; height queries request
 width only if the existing flex algorithm needs it. Authored inline and rule declarations stay unchanged.
 
-Margin/padding shorthands serialize their resolved sides with canonical one-to-four-value compression,
-sharing one invocation, computed query, work/token, witnesses and lazy size query. Authored declarations
-and native computed shorthands retain their existing values. Absolute computed margin/padding lengths
-request no sizes. Percentage and percentage-bearing math edges use the normal-flow containing block's available inline width from the same size query, including
-flex-assigned widths; all four sides use that basis. Inline and contents ancestors are skipped. Only the
-root uses the initial containing block's viewport width; an unavailable other containing block is a named
-dependency. Padding clamps to zero; margins may be negative. Normal-flow auto margins resolve to zero
-under the existing margin-free policy. Flex/grid/positioned auto margins, positioned percentage bases,
-SVG edges and authored pending writing modes remain explicit metric dependencies. This read adapter
-introduces no margin/padding placement, box expansion, renderer or second geometry cache.
+**A percentage margin or padding resolves to pixels where the element has a box**, on all four sides of the
+containing block's width that layout takes its padding of (`SizeQuery.ContainingWidth`), and so do the two
+shorthands. Padding clamps to zero; margins may be negative. An `auto` margin resolves to zero: margins move no box
+here, so a centred block stays at its parent's left edge, where a browser answers half the space beside it. Absolute
+lengths request no sizes. An inline element, `display: contents`, an SVG shape and anything not rendered have no
+sides of their own and keep the computed value, as in Chromium; so does a pseudo-element, which has no box here.
 
 [CSS Sizing 3 §3.1](https://drafts.csswg.org/css-sizing-3/#min-width) auto minima resolve to zero for
 ordinary represented CSS2 boxes with the initial auto aspect ratio, and for elements with no box.

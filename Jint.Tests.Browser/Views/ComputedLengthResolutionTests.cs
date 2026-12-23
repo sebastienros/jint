@@ -2,6 +2,7 @@
 
 namespace Jint.Tests.Browser.Views;
 
+using Jint.Browser.Runtime;
 using Browser = global::Jint.Browser.Browser;
 
 /// <summary>
@@ -192,5 +193,108 @@ public sealed class ComputedLengthResolutionTests
             (() => { const s = getComputedStyle(document.getElementById('v')); return [s.marginLeft, s.marginTop, s.paddingLeft, s.paddingTop].join(' | '); })()
             """)).Should().Be("40px | 30px | 40px | 30px");
         page.Errors.Should().BeEmpty();
+    }
+
+    private const string Sides = "padding:5% 10%;margin:5% 10%";
+
+    /// <summary>
+    /// CSSOM §9: a margin or padding is its used value where the element has a box, so its percentages are pixels of the
+    /// containing block's width, on all four sides (CSS 2 §8.3, §8.4). In a 400px parent, as headless Edge answers.
+    /// </summary>
+    [TestCase("<div id=x style='SIDES'></div>", "20px 40px")]
+    [TestCase("<div style='width:200px;padding:0 20px'><div id=x style='SIDES'></div></div>", "10px 20px")]
+    [TestCase("<div style='display:contents'><div id=x style='SIDES'></div></div>", "20px 40px")]
+    [TestCase("<div id=x style='visibility:hidden;SIDES'></div>", "20px 40px")]
+    [TestCase("<span id=x style='display:inline-block;SIDES'>a</span>", "20px 40px")]
+    [TestCase("<img id=x style='SIDES'>", "20px 40px")]
+    [TestCase("<canvas id=x style='SIDES'></canvas>", "20px 40px")]
+    [TestCase("<svg id=x style='SIDES'></svg>", "20px 40px")]
+    [TestCase("<button id=x style='SIDES'>a</button>", "20px 40px")]
+    [TestCase("<input id=x style='SIDES'>", "20px 40px")]
+    [TestCase("<div style='display:flex'><div id=x style='flex:0 0 100px;SIDES'></div></div>", "20px 40px")]
+    [TestCase("<div style='display:grid;grid-template-columns:100px 300px'><div></div><div id=x style='SIDES'></div></div>", "15px 30px")]
+    [TestCase("<div style='position:relative;width:200px;padding:0 25px'><div id=x style='position:absolute;SIDES'></div></div>", "12.5px 25px")]
+    public async Task PercentageMarginsAndPaddingsAreOfTheContainingBlocksWidth(string markup, string expected)
+        => await AssertSides(markup.Replace("SIDES", Sides, StringComparison.Ordinal), expected);
+
+    /// <summary>
+    /// CSS Display 3 §2.7: an inline element that is a flex or grid item, a float or absolutely positioned is a block, and
+    /// so has sides, and a border <c>clientLeft</c> reports. As headless Edge answers.
+    /// </summary>
+    [TestCase("<div style='display:flex'><span id=x style='SIDES'>a</span></div>", "20px 40px")]
+    [TestCase("<div style='display:grid'><span id=x style='SIDES'>a</span></div>", "20px 40px")]
+    [TestCase("<span id=x style='float:left;SIDES'>a</span>", "20px 40px")]
+    [TestCase("<div style='position:relative;width:200px'><span id=x style='position:absolute;SIDES'>a</span></div>", "10px 20px")]
+    public async Task ABlockifiedInlineElementHasSidesAndABorder(string markup, string expected)
+    {
+        markup = markup.Replace("SIDES", Sides + ";border:0 solid;border-left-width:5px", StringComparison.Ordinal);
+        await AssertSides(markup, expected);
+        (await Read("", markup, "String(document.getElementById('x').clientLeft)")).Should().Be("5");
+    }
+
+    /// <summary>What has no sides of its own keeps the computed value, <c>auto</c> included. As headless Edge answers.</summary>
+    [TestCase("<span id=x style='SIDES'>a</span>")]
+    [TestCase("<span id=x style='position:relative;SIDES'>a</span>")]
+    [TestCase("<a id=x href=y style='SIDES'>a</a>")]
+    [TestCase("<div id=x style='display:none;SIDES'></div>")]
+    [TestCase("<div style='display:none'><div id=x style='SIDES'></div></div>")]
+    [TestCase("<div id=x style='display:contents;SIDES'></div>")]
+    [TestCase("<svg><rect id=x style='SIDES'></rect></svg>")]
+    [TestCase("<svg><svg id=x style='SIDES'></svg></svg>")]
+    public async Task WithoutABoxOfItsOwnAPercentageStays(string markup)
+    {
+        await AssertSides(markup.Replace("SIDES", Sides, StringComparison.Ordinal), "5% 10%");
+        (await Read("", markup.Replace("SIDES", "margin:0 auto", StringComparison.Ordinal),
+            "(() => { const s = getComputedStyle(document.getElementById('x')); return [s.margin, s.marginLeft].join(' | '); })()")).Should().Be("0px auto | auto");
+    }
+
+    /// <summary>One side at a time and the shorthand they make up. As headless Edge answers.</summary>
+    [TestCase("padding-left:calc(10% + 1px)", "paddingLeft", "41px")]
+    [TestCase("padding-left:calc(1% - 50px)", "paddingLeft", "0px")]
+    [TestCase("margin-left:calc(10% - 50px)", "marginLeft", "-10px")]
+    [TestCase("margin-right:-10%", "marginRight", "-40px")]
+    [TestCase("padding:min(10%, 30px) max(1%, 7px)", "padding", "30px 7px")]
+    [TestCase("padding:1em 10% 2px 0", "padding", "16px 40px 2px 0px")]
+    [TestCase("padding:0%", "padding", "0px")]
+    [TestCase("margin:auto", "margin", "0px")]
+    [TestCase("width:100px;margin:auto 0", "marginTop", "0px")]
+    [TestCase("margin:0 auto 5%", "margin", "0px 0px 20px")]
+    public async Task ASideResolvesItsMathItsSignAndAuto(string declarations, string property, string expected)
+        => (await Read("", $"<div style='width:400px'><div id=x style='{declarations}'></div></div>",
+            $"getComputedStyle(document.getElementById('x')).{property}")).Should().Be(expected);
+
+    /// <summary>
+    /// A browser centres this block and answers 150px. No margin moves a box here, so the space it leaves is not a margin's,
+    /// and <c>0px</c> is what goes with where <c>getBoundingClientRect</c> puts it.
+    /// </summary>
+    [Test]
+    public async Task AnAutoMarginOfABlockThatIsNotCentredHereIsZero()
+        => (await Read("", "<div style='width:400px'><div id=x style='width:100px;margin:0 auto'></div></div>", """
+            (() => { const e = document.getElementById('x'); return [getComputedStyle(e).margin, e.getBoundingClientRect().left].join(' | '); })()
+            """)).Should().Be("0px | 0");
+
+    [Test]
+    public async Task OnlyASideThatNeedsTheContainingBlockAsksForTheLayout()
+    {
+        await using var browser = new Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<!doctype html><div id=x style='padding:1em 2px;margin:3px calc(1px + 1em);padding-top:10%'></div>");
+        var diagnostics = await page.RunOnLoopAsync(engine => PageRuntime.Find(engine)!.Layout.Diagnostics = new());
+        await page.EvaluateAsync("(() => { const s = getComputedStyle(document.getElementById('x')); return [s.margin, s.marginLeft, s.paddingLeft, s.paddingBottom].join(); })()");
+        diagnostics.SizeQueryRequests.Should().Be(0);
+        await page.EvaluateAsync("getComputedStyle(document.getElementById('x')).paddingTop");
+        diagnostics.SizeQueryRequests.Should().Be(1);
+    }
+
+    private static async Task AssertSides(string markup, string expected)
+    {
+        var sides = expected.Split(' ');
+        (await Read("", $"<div style='width:400px'>{markup}</div>", """
+            (() => {
+                const s = getComputedStyle(document.getElementById('x'));
+                return [s.padding, s.paddingTop, s.paddingRight, s.paddingBottom, s.paddingLeft,
+                    s.margin, s.marginTop, s.marginRight, s.marginBottom, s.marginLeft].join(' | ');
+            })()
+            """)).Should().Be(string.Join(" | ", Enumerable.Repeat($"{expected} | {sides[0]} | {sides[1]} | {sides[0]} | {sides[1]}", 2)));
     }
 }

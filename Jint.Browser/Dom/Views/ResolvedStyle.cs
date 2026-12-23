@@ -9,8 +9,9 @@ namespace Jint.Browser.Dom.Views;
 
 internal static class ResolvedStyle
 {
-    // Renderless CSSOM: width/height, grid column tracks and transform/perspective origins use synthetic geometry,
-    // colors (also in gradients) resolve to sRGB, and lengths are absolutized; other values stay text.
+    // Renderless CSSOM: width/height, percentage margins and paddings, grid column tracks and transform/perspective
+    // origins use synthetic geometry, colors (also in gradients) resolve to sRGB, and lengths are absolutized; other
+    // values stay text.
     internal static string ValueOf(string propertyName, NativeCssComputedStyle style, Element element, PageRuntime? runtime)
     {
         style.VerifyRead();
@@ -30,23 +31,25 @@ internal static class ResolvedStyle
             style.VerifyRead();
             return value;
         }
-        // A pseudo-element has no box in the flat model, so its width, height and tracks stay computed values.
         if ((name is "width" or "height" || name == "grid-template-columns" && ResolvedValueText.IsGridContainer(style)) &&
-            runtime is not null && style.Pseudo is null && ReferenceEquals(runtime.Document, element.OwnerDocument))
+            SizesOf(style, element, runtime) is { } sizes && sizes.HasBox(element))
         {
-            var sizes = style.ReadContext is { } context ? runtime.Layout.MeasureSizes(context) : runtime.Layout.MeasureSizes();
-            if (sizes.HasBox(element))
-            {
-                value = name == "grid-template-columns"
-                    ? ResolvedValueText.GridColumns(ResolvedLengths.Resolve(name, property, style, viewport), style, sizes.Width(element),
-                        () => ResolvedLengths.Resolve("column-gap", style.GetNormalizedProperty("column-gap"), style, viewport))
-                    : ResolvedLengths.Serialize(name == "width" ? sizes.Width(element) : sizes.Height(element)) + "px";
-                style.VerifyRead();
-                return value;
-            }
+            value = name == "grid-template-columns"
+                ? ResolvedValueText.GridColumns(ResolvedLengths.Resolve(name, property, style, viewport), style, sizes.Width(element),
+                    () => ResolvedLengths.Resolve("column-gap", style.GetNormalizedProperty("column-gap"), style, viewport))
+                : ResolvedLengths.Serialize(name == "width" ? sizes.Width(element) : sizes.Height(element)) + "px";
+            style.VerifyRead();
+            return value;
         }
         // CSSOM §9: a computed value holds absolute lengths and reduced math (CSS Values 4 §6, §10.13).
         value = ResolvedLengths.Resolve(name, property, style, viewport);
+        // CSSOM §9: a margin or padding is its used value where there is a box. Only one that depends on it asks for it.
+        if ((name.StartsWith("margin", StringComparison.Ordinal) || name.StartsWith("padding", StringComparison.Ordinal)) &&
+            (value.Contains('%') || value.Contains("auto", StringComparison.OrdinalIgnoreCase)) &&
+            SizesOf(style, element, runtime)?.ContainingWidth(element) is { } containingWidth)
+        {
+            value = ResolvedLengths.Resolve(name, property, style, viewport, containingWidth);
+        }
         if (name == "grid-template-rows" && style.Pseudo is null)
         {
             value = ResolvedValueText.GridRows(value, style);
@@ -64,6 +67,14 @@ internal static class ResolvedStyle
         style.VerifyRead();
         return value;
     }
+
+    /// <summary>
+    /// The layout's sizes for an element of the page's document. A pseudo-element has no box in the flat model, so what
+    /// depends on one stays its computed value.
+    /// </summary>
+    internal static Layout.FlatLayout.SizeQuery? SizesOf(NativeCssComputedStyle style, Element element, PageRuntime? runtime)
+        => runtime is null || style.Pseudo is not null || !ReferenceEquals(runtime.Document, element.OwnerDocument) ? null
+            : style.ReadContext is { } context ? runtime.Layout.MeasureSizes(context) : runtime.Layout.MeasureSizes();
 
     /// <summary>
     /// A settled property's resolved value where it needs no box: absolute lengths and reduced math, a color

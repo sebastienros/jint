@@ -229,9 +229,10 @@ The resolved value, and DevTools' computed style, absolutize lengths ([CSS Value
 once `var()` is substituted, clamping at zero for properties that refuse negatives. Fonts are not measured, so
 `ex`/`ch` take the 0.5em fallback where Chromium measures the font (Times: `1ex` ≈ 0.45em), container units
 take their small-viewport fallback, and `lh`, `cap`, angles and times keep their text. A percentage stays a
-percentage (Chromium resolves `padding`/`margin` ones against a box) except in `font-size` and `line-height`, where it
-is relative to a font size, and a sum mixing one with a length keeps its `calc()` text with its units
-absolutized, for layout to resolve against the box it is of. An inherited value is absolutized where it was
+percentage, and a sum mixing one with a length keeps its `calc()` text with its units absolutized, for layout to
+resolve against the box it is of. The exceptions are `font-size` and `line-height`, where it is relative to a font
+size, and in the resolved value the margins and paddings of an element with a box, which
+[the box model](../Layout/box-model.md) states. An inherited value is absolutized where it was
 declared; the catalog marks only some properties inherited. `font-size`'s absolute keywords use Chromium's table; `monospace`'s
 13px default is not modeled. `transform-origin`/`perspective-origin` resolve keywords and percentages against the
 synthetic box (`Dom/Views/ResolvedOrigin`); a pseudo-element, which has no box, uses its own absolute

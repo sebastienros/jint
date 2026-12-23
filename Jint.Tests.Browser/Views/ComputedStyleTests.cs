@@ -369,7 +369,7 @@ public sealed class ComputedStyleTests
         var page = await browser.NewPageAsync();
         foreach (var (property, expected) in new[]
         {
-            ("width", "1280px"), ("height", "16px"), ("margin-left", "auto"),
+            ("width", "1280px"), ("height", "16px"), ("margin-left", "0px"),
             ("min-width", "auto"), ("padding-left", "0px"), ("font-size", "16px")
         })
         {

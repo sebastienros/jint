@@ -69,18 +69,15 @@ internal static class ResolvedOrigin
 
         bool TryDimension(bool width, out double size)
         {
-            if (runtime is not null && style.Pseudo is null && ReferenceEquals(runtime.Document, element.OwnerDocument))
+            if (!measured)
             {
-                if (!measured)
-                {
-                    sizes = style.ReadContext is { } context ? runtime.Layout.MeasureSizes(context) : runtime.Layout.MeasureSizes();
-                    measured = true;
-                }
-                if (sizes is { } query && query.HasBox(element))
-                {
-                    size = width ? query.Width(element) : query.Height(element);
-                    return true;
-                }
+                sizes = ResolvedStyle.SizesOf(style, element, runtime);
+                measured = true;
+            }
+            if (sizes is { } query && query.HasBox(element))
+            {
+                size = width ? query.Width(element) : query.Height(element);
+                return true;
             }
             var dimension = width ? "width" : "height";
             var computed = ResolvedLengths.Resolve(dimension, style.GetNormalizedProperty(dimension), style, viewport);

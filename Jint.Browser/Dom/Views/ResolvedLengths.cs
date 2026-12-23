@@ -31,7 +31,7 @@ internal static class ResolvedLengths
 
     // The lengths one computed value resolves against, computed only when a unit needs them. A percentage
     // resolves only where it is relative to a font size (font-size's own, line-height's) or once layout knows the
-    // size it is of (Pixels); otherwise it stays.
+    // size it is of (Pixels, a containing width); otherwise it stays.
     private sealed class Basis(NativeCssComputedStyle? style, Viewport viewport, double? em = null,
         PercentOf percentOf = PercentOf.None, bool nonNegative = false, double size = 0)
     {
@@ -58,12 +58,15 @@ internal static class ResolvedLengths
 
     /// <summary>
     /// The resolved value of a longhand or of a shorthand recomposed from its longhands; the property's text
-    /// unchanged when nothing in it needs resolving.
+    /// unchanged when nothing in it needs resolving. A margin or padding whose <paramref name="containingWidth"/> is
+    /// known is its used value: percentages are of that width, and <c>auto</c> is zero, since margins move no box.
     /// </summary>
-    internal static string Resolve(string name, NativeCssProperty property, NativeCssComputedStyle style, Viewport viewport)
+    internal static string Resolve(string name, NativeCssProperty property, NativeCssComputedStyle style, Viewport viewport,
+        double? containingWidth = null)
     {
         var text = property.Text;
         if (name == "font-size") return Serialize(FontSizeOf(style, viewport)) + "px";
+        if (containingWidth is not null && text.Equals("auto", StringComparison.OrdinalIgnoreCase)) return "0px";
         // font's size and line height are relative to the parent's font, not this element's: it keeps its text.
         if (name.StartsWith("--", StringComparison.Ordinal) || name is "content" or "font" or "font-family" or "quotes" or
             "grid-template-areas" || !HasDigit(text)) return text;
@@ -75,7 +78,7 @@ internal static class ResolvedLengths
             {
                 style.Work.Charge(1);
                 var longhand = style.GetNormalizedProperty(shorthand.Longhands[i]);
-                var value = Resolve(longhand.Name, longhand, style, viewport);
+                var value = Resolve(longhand.Name, longhand, style, viewport, containingWidth);
                 changed |= !string.Equals(value, longhand.Text, StringComparison.Ordinal);
                 entries[i] = new(longhand.Name, value, false, default);
             }
@@ -91,7 +94,8 @@ internal static class ResolvedLengths
         }
         // CSS Inline 3 §4.3: a line-height percentage computes against the element's own font-size.
         return Absolutize(property.Text, new Basis(declaring, viewport,
-            percentOf: name == "line-height" ? PercentOf.Em : PercentOf.None, nonNegative: IsNonNegative(name)));
+            percentOf: name == "line-height" ? PercentOf.Em : containingWidth is null ? PercentOf.None : PercentOf.Size,
+            nonNegative: IsNonNegative(name), size: containingWidth ?? 0));
     }
 
     // CSS Variables 1 §3.1: an inherited property invalid at computed-value time inherits, like an unset one.
