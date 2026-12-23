@@ -938,7 +938,7 @@ AppendEscapedNewLine:
     /// <summary>
     /// https://tc39.es/ecma262/#sec-regexpcreate
     /// RegExpCreate(P, F) - creates a new RegExp without calling IsRegExp on the pattern.
-    /// Used by String.prototype.match/search/split per spec.
+    /// Used by String.prototype.match/matchAll/search per spec.
     /// </summary>
     internal JsRegExp RegExpCreate(JsValue pattern, JsValue flags)
     {

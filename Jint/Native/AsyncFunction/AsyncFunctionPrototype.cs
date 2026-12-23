@@ -10,7 +10,7 @@ namespace Jint.Native.AsyncFunction;
 [JsObject(UseShape = true)]
 internal sealed partial class AsyncFunctionPrototype : Prototype
 {
-    [JsProperty(Name = "constructor", Flags = PropertyFlag.NonEnumerable)]
+    [JsProperty(Name = "constructor", Flags = PropertyFlag.Configurable)]
     private readonly AsyncFunctionConstructor _constructor;
 
     [JsSymbol("ToStringTag", Flags = PropertyFlag.Configurable)]

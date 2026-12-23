@@ -182,6 +182,14 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
     /// </summary>
     public static DefaultTimeZoneProvider Instance { get; } = new();
 
+    // The first and the last instant an offset is read at: .NET's dates, the years 1 to 9999, but for a day at each end. An
+    // instant outside has the offset of the nearest one inside, so no offset changes out there. The day is for the hours in
+    // which the zone's own time is outside those years, at most the 14 hours an offset may have, where .NET 11 can take the
+    // offset of the other half of the year: Australia/Sydney's +11:00 falls to +10:00 at 9999-12-31T13:00Z, in its summer. .NET 10
+    // and .NET Framework can end a summer from before the year 1 there, as America/Cuiaba's at 0001-01-01T03:00Z.
+    private static readonly long FirstOffsetTicks = DateTime.MinValue.Ticks + TimeSpan.TicksPerDay;
+    private static readonly long LastOffsetTicks = DateTime.MaxValue.Ticks - TimeSpan.TicksPerDay;
+
     /// <inheritdoc />
     public virtual long GetOffsetNanosecondsFor(string timeZoneId, BigInteger epochNanoseconds)
     {
@@ -207,12 +215,12 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
 
         var bigTicks = epochNanoseconds / NanosecondsPerTick + UnixEpochTicks;
 
-        // Clamp to valid .NET DateTime range (using BigInteger comparison to avoid overflow)
+        // Clamp to the range .NET's offsets are good in (using BigInteger comparison to avoid overflow)
         long epochTicks;
-        if (bigTicks < DateTime.MinValue.Ticks)
-            epochTicks = DateTime.MinValue.Ticks;
-        else if (bigTicks > DateTime.MaxValue.Ticks)
-            epochTicks = DateTime.MaxValue.Ticks;
+        if (bigTicks < FirstOffsetTicks)
+            epochTicks = FirstOffsetTicks;
+        else if (bigTicks > LastOffsetTicks)
+            epochTicks = LastOffsetTicks;
         else
             epochTicks = (long) bigTicks;
 
@@ -310,7 +318,8 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
     /// <see cref="TimeZoneInfo.TransitionTime"/> is a wall-clock time in the offset in force before it, and a rule's base
     /// offset can differ from the zone's. So each candidate day is searched, by halving, for the instant
     /// <see cref="TimeZoneInfo.GetUtcOffset(DateTime)"/> changes; a day on which it does not is no transition. Nothing
-    /// past the last rule changes, and nothing before the first one is known.
+    /// past the last rule changes, and nothing before the first one is known. .NET has no dates outside the years 1 to 9999,
+    /// so no transition falls there, although a rule that never ends would go on having them.
     /// </remarks>
     public virtual BigInteger? GetNextTransition(string timeZoneId, BigInteger epochNanoseconds)
         => FindTransition(timeZoneId, epochNanoseconds, next: true);
@@ -329,11 +338,11 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
         }
 
         var tz = ResolveTimeZone(timeZoneId);
-        if (tz is null)
-        {
-            return null;
-        }
+        return tz is null ? null : FindTransition(tz, epochNanoseconds, next);
+    }
 
+    internal static BigInteger? FindTransition(TimeZoneInfo tz, BigInteger epochNanoseconds, bool next)
+    {
         var rules = tz.GetAdjustmentRules();
         if (rules.Length == 0)
         {
@@ -349,17 +358,14 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
         }
 
         ticks += UnixEpochTicks;
-        if (ticks < DateTime.MinValue.Ticks || ticks > DateTime.MaxValue.Ticks)
-        {
-            return null;
-        }
 
-        var instant = (long) ticks;
+        // No offset changes outside these bounds, so from an instant out there the search starts at the nearest one.
+        var instant = ticks < FirstOffsetTicks ? FirstOffsetTicks : ticks > LastOffsetTicks ? LastOffsetTicks : (long) ticks;
         foreach (var day in CandidateTransitionDays(rules, new DateTime(instant), next))
         {
             // A candidate day is a local or a UTC date; the instant a change falls on is within a day of it either way.
-            var from = System.Math.Max(day.Ticks - TimeSpan.TicksPerDay, DateTime.MinValue.Ticks);
-            var to = System.Math.Min(day.Ticks + 2 * TimeSpan.TicksPerDay, DateTime.MaxValue.Ticks);
+            var from = System.Math.Max(day.Ticks - TimeSpan.TicksPerDay, FirstOffsetTicks);
+            var to = System.Math.Min(day.Ticks + 2 * TimeSpan.TicksPerDay, LastOffsetTicks);
             if (next)
             {
                 from = System.Math.Max(from, instant);

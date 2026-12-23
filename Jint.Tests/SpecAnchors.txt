@@ -15,7 +15,7 @@
 # resolving here until somebody re-runs that.
 #
 verified: 2026-12-23
-anchors: 1444
+anchors: 1454
 absent: 2
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
@@ -48,6 +48,7 @@ ecma262 sec-%setiteratorprototype%-object
 ecma262 sec-%setiteratorprototype%.next
 ecma262 sec-%stringiteratorprototype%-object
 ecma262 sec-%stringiteratorprototype%.next
+ecma262 sec-%throwtypeerror%
 ecma262 sec-%typedarray%-intrinsic-object
 ecma262 sec-%typedarray%.from
 ecma262 sec-%typedarray%.of
@@ -150,6 +151,7 @@ ecma262 sec-assignment-operators-runtime-semantics-evaluation
 ecma262 sec-async-from-sync-iterator-objects
 ecma262 sec-async-function-constructor
 ecma262 sec-async-function-prototype-properties
+ecma262 sec-async-function-prototype-properties-constructor
 ecma262 sec-async-functions-abstract-operations-async-function-start
 ecma262 sec-async-module-execution-fulfilled
 ecma262 sec-async-module-execution-rejected
@@ -158,6 +160,7 @@ ecma262 sec-asyncdisposablestack.prototype.disposeAsync
 ecma262 sec-asyncdisposablestack.prototype.move
 ecma262 sec-asyncfromsynciteratorcontinuation
 ecma262 sec-asyncgenerator-objects
+ecma262 sec-asyncgenerator-prototype-constructor
 ecma262 sec-asyncgenerator-prototype-next
 ecma262 sec-asyncgenerator-prototype-return
 ecma262 sec-asyncgenerator-prototype-throw
@@ -166,6 +169,7 @@ ecma262 sec-asyncgeneratorcompletestep
 ecma262 sec-asyncgeneratordrainqueue
 ecma262 sec-asyncgeneratorenqueue
 ecma262 sec-asyncgeneratorfunction-constructor
+ecma262 sec-asyncgeneratorfunction-prototype-constructor
 ecma262 sec-asyncgeneratorresume
 ecma262 sec-asyncgeneratorstart
 ecma262 sec-asyncgeneratorunwrapyieldresumption
@@ -332,10 +336,12 @@ ecma262 sec-functiondeclarationinstantiation
 ecma262 sec-gather-available-ancestors
 ecma262 sec-generator-function-definitions-runtime-semantics-evaluation
 ecma262 sec-generator-objects
+ecma262 sec-generator.prototype.constructor
 ecma262 sec-generator.prototype.next
 ecma262 sec-generator.prototype.return
 ecma262 sec-generator.prototype.throw
 ecma262 sec-generatorfunction-constructor
+ecma262 sec-generatorfunction.prototype.constructor
 ecma262 sec-generatorresume
 ecma262 sec-generatorresumeabrupt
 ecma262 sec-generatorstart
@@ -450,6 +456,7 @@ ecma262 sec-iterator-helper-objects
 ecma262 sec-iterator-records
 ecma262 sec-iterator.from
 ecma262 sec-iterator.prototype-%symbol.iterator%
+ecma262 sec-iterator.prototype.constructor
 ecma262 sec-iterator.prototype.drop
 ecma262 sec-iterator.prototype.every
 ecma262 sec-iterator.prototype.filter
@@ -814,12 +821,15 @@ ecma262 sec-string.prototype.includes
 ecma262 sec-string.prototype.indexof
 ecma262 sec-string.prototype.lastindexof
 ecma262 sec-string.prototype.localecompare
+ecma262 sec-string.prototype.match
+ecma262 sec-string.prototype.matchall
 ecma262 sec-string.prototype.normalize
 ecma262 sec-string.prototype.padend
 ecma262 sec-string.prototype.padstart
 ecma262 sec-string.prototype.repeat
 ecma262 sec-string.prototype.replace
 ecma262 sec-string.prototype.replaceall
+ecma262 sec-string.prototype.search
 ecma262 sec-string.prototype.slice
 ecma262 sec-string.prototype.split
 ecma262 sec-string.prototype.startswith
