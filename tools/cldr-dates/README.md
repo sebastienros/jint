@@ -309,8 +309,8 @@ compare this symbol with cldr-json's; it equals Node 26's in its 637 locales in 
 `superscriptingExponent` is not here, since ICU writes it only before an exponent in superscript, which `Intl` has no
 option for.
 
-`NumberSymbolData.Data.cs` keeps a symbol set only where it differs from what the locale's parent gives: 310 entries
-over 74 distinct sets stand for all 766 × 78 pairs, and the generator checks that the runtime's lookup reproduces every
+`NumberSymbolData.Data.cs` keeps a symbol set only where it differs from what the locale's parent gives: 346 entries
+over 109 distinct sets stand for all 766 × 78 pairs, and the generator checks that the runtime's lookup reproduces every
 one of them. A key is the locale for `latn` and the locale with a `-u-nu-` extension for any other system.
 
 The same file has each locale's `minimumGroupingDigits`, how many digits the first group separator needs before it under
@@ -331,8 +331,8 @@ and Node 26 groups alike in its 637 locales in 14 numbering systems.
 The same entry has the percent pattern itself, as that of a negative number with one digit: `-0%`, `-0 %` with a no-break
 space, Turkish's `-%0`, Anii's `% -0`. The run fails on one with anything but a number, a sign, a percent sign and spaces.
 It has the currency and the accounting pattern too, with `0` for the digits and the negative subpattern where there is one:
-`¤0`, `¤0;(¤0)`, Dutch's `¤ 0;¤ -0`. 473 entries over 62 distinct sets stand
-for the sizes and the patterns of all 766 × 78 pairs.
+`¤0`, `¤0;(¤0)`, Dutch's `¤ 0;¤ -0`. 473 entries over 62 distinct sets stand for the sizes and the patterns of all
+766 × 78 pairs.
 
 ## Aliases
 
