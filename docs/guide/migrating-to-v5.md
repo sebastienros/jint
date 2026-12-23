@@ -10296,6 +10296,21 @@ and `roundingIncrement` and keeps its fraction beside a unit, and such a string 
 
 **What could break:** recorded or parsed durations with a numeric unit, or in a language other than English.
 
+### 4.300 On Windows, `Temporal` no longer accepts `Asia/Mumbai`, which is not a time zone name
+
+India's zone is `Asia/Kolkata` in the tz database, and `Asia/Calcutta` is its Link; there is no `Asia/Mumbai`.
+`DefaultTimeZoneProvider`'s table of Windows zones listed it all the same, so on Windows `Temporal` accepted a name that
+it refused on Linux and macOS, and that `Intl.DateTimeFormat` refused everywhere:
+
+```js
+new Temporal.ZonedDateTime(0n, "Asia/Mumbai").timeZoneId;
+// 4.x / earlier 5.0 on Windows: "Asia/Mumbai"      5.x: RangeError, on every system
+```
+
+**What could break:** a script or stored data that names the zone `Asia/Mumbai`, on Windows. Use `Asia/Kolkata`, which
+has the same offset at every instant. A host that must keep reading the old name derives from `DefaultTimeZoneProvider`
+and translates it in the members it overrides.
+
 ### 4.301 A number's groups are as wide as CLDR's pattern says
 
 How many digits `Intl.NumberFormat` puts between two separators came from .NET's `NumberGroupSizes`: one answer per
