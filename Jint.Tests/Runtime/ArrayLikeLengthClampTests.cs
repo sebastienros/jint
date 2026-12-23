@@ -271,8 +271,8 @@ public class ArrayLikeLengthClampTests
     }
 
     /// <summary>
-    /// <see href="https://tc39.es/ecma262/#sec-array.prototype.at">at</see> touches one index, so it is cheap at any
-    /// length. It read the length into 32 bits (sebastienros/jint#4988). Index -1 is the last element, at length - 1.
+    /// <c>Array.prototype.at</c> touches one index, so it is cheap at any length. It read the length into 32 bits
+    /// (sebastienros/jint#4988). Index -1 is the last element, at length - 1.
     /// </summary>
     [Theory]
     [InlineData("4294967296", "4294967295")]
@@ -358,6 +358,27 @@ public class ArrayLikeLengthClampTests
         Assert.Equal(",,a,a,a,b,c,b,a,,,,,,a,", result);
     }
 
+    /// <summary>
+    /// The five built-ins that take one relative index agree on which element it names: a negative one counts from the
+    /// end, and one outside the range is undefined for <c>at</c> and a RangeError for <c>with</c>.
+    /// </summary>
+    [Theory]
+    [InlineData("function (i) { return ['a', 'b', 'c'].at(i); }", ",,a,a,a,b,c,b,a,,,,,,a,")]
+    [InlineData("function (i) { return 'abc'.at(i); }", ",,a,a,a,b,c,b,a,,,,,,a,")]
+    [InlineData("function (i) { return new Uint8Array([1, 2, 3]).at(i); }", ",,1,1,1,2,3,2,1,,,,,,1,")]
+    [InlineData("function (i) { return replaced(['a', 'b', 'c'].with(i, 'X'), 'X'); }", "R,R,0,0,0,1,2,1,0,R,R,R,R,R,0,R")]
+    [InlineData("function (i) { return replaced(new Uint8Array([1, 2, 3]).with(i, 9), 9); }", "R,R,0,0,0,1,2,1,0,R,R,R,R,R,0,R")]
+    public void EveryRelativeIndexResolvesAlike(string builtIn, string expected)
+    {
+        var result = Run(
+            "function replaced(a, value) { return a.length === 3 ? a.indexOf(value) : 'length ' + a.length; }" +
+            "var builtIn = " + builtIn + ";" +
+            "return [Infinity, -Infinity, NaN, -0, -0.5, 1.9, -1.9, '1', undefined, 1e20, -1e20, 4294967296, -4294967295, 3, -3, -4]" +
+            ".map(function (index) { try { return builtIn(index); } catch (e) { return e instanceof RangeError ? 'R' : String(e); } }).join();");
+
+        Assert.Equal(expected, result);
+    }
+
     /// <summary>ToObject, then the length, then the index, then one [[Get]] and no [[HasProperty]].</summary>
     [Fact]
     public void AtReadsTheLengthBeforeTheIndex()
@@ -431,26 +452,50 @@ public class ArrayLikeLengthClampTests
     }
 
     /// <summary>
+    /// <c>split</c> counts the captures as <c>replace</c> does, and its limit ends the loop that adds them. An
+    /// <c>int</c> count kept the low 32 bits: 1 capture for a length of 2^32 + 2, and none for Infinity.
+    /// </summary>
+    [Theory]
+    [InlineData("4294967298", "5", "[\"\",\"a\",\"b\",\"c\",null]")]
+    [InlineData("Infinity", "3", "[\"\",\"a\",\"b\"]")]
+    [InlineData("3", "undefined", "[\"\",\"a\",\"b\",\"yz\"]")]
+    [InlineData("1", "undefined", "[\"\",\"yz\"]")]
+    [InlineData("0", "undefined", "[\"\",\"yz\"]")]
+    [InlineData("-5", "undefined", "[\"\",\"yz\"]")]
+    public void RegExpSplitAddsTheCapturesTheResultsLengthCounts(string length, string limit, string expected)
+    {
+        var result = Run(
+            "function Splitter() { this.exec = function () { this.lastIndex = 1; return { length: " + length + ", index: 0, 1: 'a', 2: 'b', 3: 'c' }; }; }" +
+            "var r = /x/; r.constructor = {}; r.constructor[Symbol.species] = Splitter;" +
+            "return JSON.stringify('xyz'.split(r, " + limit + "));");
+
+        Assert.Equal(expected, result);
+    }
+
+    /// <summary>
     /// A capture count is script's to choose, so the loop that reads the captures checks the constraints as the one
     /// around it does. The getter is the test's own stop: without the check the loop would run on.
     /// </summary>
-    [Fact]
-    public void RegExpReplaceChecksTheConstraintsWhileItReadsCaptures()
+    [Theory]
+    [InlineData("'xyz'.replace(r, '')")]
+    [InlineData("'xyz'.split(r)")]
+    public void ReadingTheCapturesChecksTheConstraints(string call)
     {
         var constraint = new CountingConstraint();
         var engine = new Engine(options => options.Constraint(constraint));
-        const string Script = """
+        var script = """
             var r = /./, result = { index: 0, 0: 'x', length: LENGTH };
             Object.defineProperty(result, LENGTH - 1, { get: function () { throw 'stop'; } });
-            r.exec = function () { return result; };
-            try { 'xyz'.replace(r, ''); } catch (e) { e; }
-            """;
+            r.exec = function () { this.lastIndex = 1; return result; };
+            r.constructor = {}; r.constructor[Symbol.species] = function () { return r; };
+            try { CALL; } catch (e) { e; }
+            """.Replace("CALL", call);
 
-        engine.Evaluate(Script.Replace("LENGTH", "3")).AsString().Should().Be("stop");
+        engine.Evaluate(script.Replace("LENGTH", "3")).AsString().Should().Be("stop");
         var baseline = constraint.Count;
 
         constraint.Count = 0;
-        engine.Evaluate(Script.Replace("LENGTH", "30001")).AsString().Should().Be("stop");
+        engine.Evaluate(script.Replace("LENGTH", "30001")).AsString().Should().Be("stop");
 
         (constraint.Count - baseline).Should().BeGreaterThanOrEqualTo(2);
     }
@@ -463,6 +508,29 @@ public class ArrayLikeLengthClampTests
 
         public override void Reset()
         {
+        }
+    }
+
+    /// <summary>
+    /// The methods that take a predicate read the length of an array-like as every other one does: what is not a number, or
+    /// is below 1, leaves nothing to visit.
+    /// </summary>
+    [Theory]
+    [InlineData("find")]
+    [InlineData("findIndex")]
+    [InlineData("findLast")]
+    [InlineData("findLastIndex")]
+    [InlineData("some")]
+    [InlineData("every")]
+    public void APredicateIsNotCalledForALengthThatIsNotANumber(string method)
+    {
+        foreach (var length in new[] { "NaN", "undefined", "'x'", "-1", "-Infinity", "0.9" })
+        {
+            var result = Run(
+                "try { Array.prototype." + method + ".call({ length: " + length + ", 0: 'a' }, function (v, i) { throw 'called at ' + i; }); return 'not called'; }" +
+                "catch (e) { return String(e); }");
+
+            result.Should().Be("not called", "for {0}", length);
         }
     }
 

@@ -1231,24 +1231,14 @@ internal sealed partial class IntrinsicTypedArrayPrototype : Prototype
         var o = taRecord.Object;
         var len = taRecord.TypedArrayLength;
 
-        var relativeStart = TypeConverter.ToInteger(start);
-        int k;
-
-        if (relativeStart < 0)
-        {
-            k = (int) (len + relativeStart);
-        }
-        else
-        {
-            k = (int) relativeStart;
-        }
+        var k = TypeConverter.ToAbsoluteIndex(start, len);
 
         if (k < 0 || k >= len)
         {
             return Undefined;
         }
 
-        return o.Get(k);
+        return o.Get((int) k);
     }
 
     /// <summary>
@@ -1646,17 +1636,8 @@ internal sealed partial class IntrinsicTypedArrayPrototype : Prototype
         var o = taRecord.Object;
         var len = taRecord.TypedArrayLength;
 
-        var relativeIndex = TypeConverter.ToIntegerOrInfinity(indexArg);
-
-        long actualIndex;
-        if (relativeIndex >= 0)
-        {
-            actualIndex = (long) relativeIndex;
-        }
-        else
-        {
-            actualIndex = (long) (len + relativeIndex);
-        }
+        // Checked after the conversion below, against the length of that moment.
+        var actualIndex = TypeConverter.ToAbsoluteIndex(indexArg, len);
 
         value = o._contentType == TypedArrayContentType.BigInt
             ? TypeConverter.ToJsBigInt(value)

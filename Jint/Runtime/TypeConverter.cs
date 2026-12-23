@@ -362,7 +362,22 @@ public static class TypeConverter
         // a large negative index there and a positive one here, from the same source. Math.Truncate is
         // exact at any magnitude and is the same round-toward-zero this open-coded abs/floor/negate was
         // spelling out for the in-range case.
-        return Math.Truncate(number);
+        // The zero of the reals has no sign, but Math.Truncate(-0.5) is -0.0; adding +0.0 makes that +0.0 and changes
+        // no other value.
+        return Math.Truncate(number) + 0.0;
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-toabsoluteindex
+    /// </summary>
+    /// <remarks>
+    /// The answer can be out of range, or infinite, so compare it before casting it. A length is at most 2^53 - 1, which
+    /// makes every answer that is in range exact.
+    /// </remarks>
+    internal static double ToAbsoluteIndex(JsValue value, ulong length)
+    {
+        var integer = ToIntegerOrInfinity(value);
+        return integer < 0 ? (long) length + integer : integer;
     }
 
     /// <summary>

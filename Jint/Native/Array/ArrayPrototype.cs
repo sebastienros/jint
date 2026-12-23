@@ -192,23 +192,15 @@ public sealed partial class ArrayPrototype : ArrayInstance
     {
         var o = ArrayOperations.For(TypeConverter.ToObject(_realm, thisObject), forWrite: false);
         var len = o.GetLongLength();
-        var relativeIndex = TypeConverter.ToIntegerOrInfinity(arguments.At(0));
+        var absoluteIndex = TypeConverter.ToAbsoluteIndex(arguments.At(0), len);
         var value = arguments.At(1);
 
-        long actualIndex;
-        if (relativeIndex >= 0)
-        {
-            actualIndex = (long) relativeIndex;
-        }
-        else
-        {
-            actualIndex = (long) (len + relativeIndex);
-        }
-
-        if (actualIndex >= (long) len || actualIndex < 0)
+        if (absoluteIndex < 0 || absoluteIndex >= (long) len)
         {
             Throw.RangeError(_realm, "Invalid start index");
         }
+
+        var actualIndex = (long) absoluteIndex;
 
         var a = CreateBackingArray(len);
 
@@ -1249,26 +1241,15 @@ public sealed partial class ArrayPrototype : ArrayInstance
     private JsValue At(JsValue thisObject, JsValue arg0)
     {
         var target = TypeConverter.ToObject(_realm, thisObject);
-        // At most 2^53 - 1, so signed and exact in the double arithmetic below.
-        var len = (long) target.LengthOfArrayLike();
-        var relativeIndex = TypeConverter.ToInteger(arg0);
+        var len = target.LengthOfArrayLike();
+        var k = TypeConverter.ToAbsoluteIndex(arg0, len);
 
-        long actualIndex;
-        if (relativeIndex < 0)
-        {
-            actualIndex = (long) (len + relativeIndex);
-        }
-        else
-        {
-            actualIndex = (long) relativeIndex;
-        }
-
-        if (actualIndex < 0 || actualIndex >= len)
+        if (k < 0 || k >= (long) len)
         {
             return Undefined;
         }
 
-        return target.Get((ulong) actualIndex);
+        return target.Get((ulong) k);
     }
 
     /// <summary>

@@ -514,7 +514,7 @@ public sealed partial class ArrayConstructor : Constructor
             var arrayLike = TypeConverter.ToObject(_realm, asyncItems);
 
             // iii. Let len be ? LengthOfArrayLike(arrayLike).
-            var longLen = TypeConverter.ToLength(arrayLike.Get(CommonProperties.Length));
+            var longLen = arrayLike.LengthOfArrayLike();
 
             // iv. If IsConstructor(C) is true, then
             //     1. Let A be ? Construct(C, « 𝔽(len) »).
