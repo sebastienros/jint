@@ -156,7 +156,7 @@ internal static class NonIsoCalendars
             // Don't fall back for fundamentally-invalid monthCodes (out-of-range display number,
             // or leap variant on a calendar that doesn't support it / a different leap month).
             // The Hebrew M02L → ISO 5779-02 fallback was masking spec-mandated RangeErrors.
-            if (monthCode is not null && !TryValidateMonthCode(calendar, monthCode, out var validatedDisplayMonth))
+            if (monthCode is not null && !IsValidMonthCode(calendar, monthCode))
             {
                 return null;
             }
@@ -612,7 +612,7 @@ internal static class NonIsoCalendars
     /// Used when constraining a leap-month date into a year that doesn't have that leap month.
     /// chinese/dangi: M0NL → M0N (same display number, drop the 'L' suffix).
     /// hebrew: M05L (Adar I) → M06 (Adar). M05L is Hebrew's only valid leap monthCode
-    /// (validated upstream by <see cref="TryValidateMonthCode"/>); in non-leap years its sole
+    /// (validated upstream by <see cref="IsValidMonthCode"/>); in non-leap years its sole
     /// non-leap equivalent is M06 (the regular Adar).
     /// Non-leap monthCodes are returned unchanged.
     /// </summary>
@@ -713,7 +713,7 @@ internal static class NonIsoCalendars
     /// regardless of overflow option. Returns null for ISO/Gregorian calendars (which use the
     /// standard 12-month rule via different validation paths).
     /// </summary>
-    internal static int? MaxDisplayMonth(string calendar)
+    private static int? MaxDisplayMonth(string calendar)
     {
         return calendar switch
         {
@@ -726,96 +726,52 @@ internal static class NonIsoCalendars
     }
 
     /// <summary>
-    /// Validates a monthCode's display-month part against a calendar's range and leap-month
-    /// support. Returns true and emits the parsed display month if the monthCode is fundamentally
-    /// valid for the calendar (display number in [1, MaxDisplayMonth] and, for leap variants
-    /// ("M##L"), the calendar supports leap months). Returns false otherwise. The display month
-    /// is also emitted on the false path when the structure parsed successfully (so callers can
-    /// build precise error messages) — only structurally malformed monthCodes leave it at 0.
-    /// This validation is overflow-independent per spec.
+    /// Whether a calendar has a well-formed <paramref name="monthCode"/> in some year. True for a calendar only a host
+    /// <see cref="ICalendarProvider"/> knows, which answers for itself when it converts the date.
+    /// https://tc39.es/proposal-intl-era-monthcode/#sec-temporal-isvalidmonthcodeforcalendar
     /// </summary>
-    internal static bool TryValidateMonthCode(string calendar, string monthCode, out int displayMonth)
+    internal static bool IsValidMonthCode(string calendar, string monthCode)
     {
-        displayMonth = 0;
-
-        if (monthCode.Length < 3 || monthCode[0] != 'M')
-        {
-            return false;
-        }
-
-        if (!int.TryParse(monthCode.AsSpan(1, 2), NumberStyles.None, CultureInfo.InvariantCulture, out displayMonth))
-        {
-            return false;
-        }
-
         var max = MaxDisplayMonth(calendar);
         if (max is null)
         {
-            return true; // Unknown calendar — defer to caller
+            return true;
         }
 
-        if (displayMonth < 1 || displayMonth > max.Value)
+        var month = int.Parse(monthCode.AsSpan(1, 2), NumberStyles.None, CultureInfo.InvariantCulture);
+        if (month < 1 || month > max.Value)
         {
             return false;
         }
 
-        var isLeap = monthCode.Length == 4 && monthCode[3] == 'L';
-        if (isLeap)
+        // chinese and dangi can have any month twice, hebrew only Adar, and the others none
+        return monthCode.Length == 3 || calendar switch
         {
-            // chinese / dangi support leap variants of any month (M01L–M12L can occur)
-            // hebrew has exactly one leap monthCode: M05L (Adar I). M01L, M02L, …, M04L,
-            //   M06L, …, M12L are fundamentally invalid.
-            // Other non-ISO calendars don't support leap months at all.
-            return calendar switch
-            {
-                "chinese" or "dangi" => true,
-                "hebrew" => displayMonth == 5,
-                _ => false,
-            };
-        }
-
-        return true;
+            "chinese" or "dangi" => true,
+            "hebrew" => month == 5,
+            _ => false,
+        };
     }
 
     /// <summary>
-    /// Returns true if (month, monthCode) is internally consistent for a given non-ISO calendar
-    /// year — i.e. both refer to the same calendar month. Used for spec-mandated mismatch
-    /// validation that must happen regardless of overflow option.
+    /// Whether <paramref name="month"/> is the ordinal of <paramref name="monthCode"/> in <paramref name="year"/> of a non-ISO
+    /// calendar, one only a host <see cref="ICalendarProvider"/> knows included. A leap month the year does not have is the
+    /// month it is constrained to, whatever the overflow option says.
     /// </summary>
-    internal static bool MonthAndMonthCodeAgree(string calendar, int year, int month, string monthCode)
+    /// <remarks>
+    /// True as well when the calendar cannot place the month code, or when no date of the year is within the limits, where no
+    /// calendar has to convert a date back. Refusing that is for the conversion that follows.
+    /// </remarks>
+    internal static bool MonthAndMonthCodeAgree(Engine engine, string calendar, int year, int month, string monthCode)
     {
-        if (month <= 0)
+        var firstDay = CalendarDateToIso(calendar, year, monthCode, month: 0, day: 1, "constrain", engine);
+        if (firstDay is null || !TemporalHelpers.IsCalendarYearWithinLimits(engine, calendar, year))
         {
             return true;
         }
 
-        Calendar? cal;
-        try
-        {
-            cal = calendar switch
-            {
-                "coptic" or "ethiopic" or "ethioaa" or "indian" => null,
-                "islamic-civil" or "islamic-tbla" => null,
-                _ => GetCalendar(calendar)
-            };
-        }
-        catch (NotSupportedException)
-        {
-            // Calendar not handled here — defer to caller's downstream validation.
-            return true;
-        }
-
-        try
-        {
-            var resolved = MonthCodeToOrdinal(calendar, cal, year, monthCode, "reject");
-            return resolved == month;
-        }
-        catch (InvalidOperationException)
-        {
-            // monthCode out of range or otherwise unresolvable for this year — let the
-            // downstream CalendarDateToIso path produce the appropriate error.
-            return true;
-        }
+        var fields = IsoToCalendarDate(calendar, firstDay.Value, engine);
+        return fields.Year != year || fields.Month == month;
     }
 
     /// <summary>
