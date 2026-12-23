@@ -77,7 +77,7 @@ This table is filled by the pull request that removes the member. A member that 
 | `ICldrProvider.SelectPluralCategory` (and `DefaultCldrProvider`'s override) | nothing. It took a `double`, which cannot carry the CLDR plural operands — `1` and `1.00` are different categories in most languages and the same `double` — so it could not implement plural selection correctly even if the engine had asked. `Intl.PluralRules`, `Intl.NumberFormat`, `Intl.RelativeTimeFormat` and `Intl.DurationFormat` all use the engine's own operand-aware rules | [#3336](https://github.com/sebastienros/jint/issues/3336) |
 | `ICldrProvider.GetLikelySubtags` (and `DefaultCldrProvider`'s override) | nothing. It expressed only the *maximize* half of the Unicode Add/Remove Likely Subtags algorithm, and `Intl.Locale.prototype.minimize` needs both halves plus subtag-level lookups the signature has no room for. The table is a Unicode constant, not a locale opinion | [#3336](https://github.com/sebastienros/jint/issues/3336) |
 | `WeekInfo.MinimalDays` | nothing. ECMA-402 removed `minimalDays` from `getWeekInfo()`'s result, and test262 asserts the keys are exactly `firstDay` and `weekend`, so no caller could ever have reached it | [#3336](https://github.com/sebastienros/jint/issues/3336) |
-| `ICldrProvider.GetCompactPatterns` and the `CompactPatterns` type (with `DefaultCldrProvider`'s override) | nothing. `CompactPatterns` is a magnitude-to-pattern map with no plural dimension and no digit count, so it cannot express what compact notation actually needs: CLDR keys these patterns by plural category as well as by power of ten (`ru` long is `0 тысяча` / `0 тысячи` / `0 тысяч`), and the zero count in a CLDR pattern (`00 Tsd.`) is the rounding. Compact suffixes come from the engine's embedded table | [#3354](https://github.com/sebastienros/jint/issues/3354) |
+| `ICldrProvider.GetCompactPatterns` and the `CompactPatterns` type (with `DefaultCldrProvider`'s override) | nothing. `CompactPatterns` is a magnitude-to-pattern map with no plural dimension and no digit count, so it cannot express what compact notation actually needs: CLDR keys these patterns by plural category as well as by power of ten (`ru` long is `0 тысяча` / `0 тысячи` / `0 тысяч`), and the zero count in a CLDR pattern (`00 Tsd.`) is the rounding. Compact abbreviations come from the CLDR patterns embedded in the engine ([4.309](#4-309-compact-and-scientific-notation-are-the-locale-s-in-every-language)) | [#3354](https://github.com/sebastienros/jint/issues/3354) |
 | `ICldrProvider.GetDateTimePatterns` and the `DateTimePatterns` type (with `DefaultCldrProvider`'s override) | nothing. It never had an implementation — the only one in the tree returned `null` unconditionally — so the syntax of its three pattern strings was never fixed, and .NET custom format strings and LDML skeletons disagree on the letters that matter (`yyyy` vs `y`, `tt` vs `a`, `ddd` vs `E`). Wiring it would have meant inventing that contract, and for the `dateStyle`/`timeStyle` pair alone: ECMA-402 resolves both out of the same `availableFormats` skeleton data the component options use, which three strings cannot carry | [#3354](https://github.com/sebastienros/jint/issues/3354) |
 | `JsonSerializer.SerializeWithLimits(JsValue, ResultLimits)` | `new JsonSerializer(engine, limits).Serialize(value)` — the limits are the serializer's, the way `JsonParser`'s depth already was. See [2.6](#2-6-a-json-serializer-s-limits-are-its-own-not-an-argument-to-every-call) | [#3459](https://github.com/sebastienros/jint/pull/3459) |
 | `JsonSerializer.Serialize(JsValue, JsValue, JsValue, ResultLimits)` | `new JsonSerializer(engine, limits).Serialize(value, replacer, space)` — see [2.6](#2-6-a-json-serializer-s-limits-are-its-own-not-an-argument-to-every-call) | [#3459](https://github.com/sebastienros/jint/pull/3459) |
@@ -10688,6 +10688,33 @@ same rule.
   cancellation token.
 - A host that calls `engine.Constraints.Check()` between two entries. It no longer fails because time has passed since
   the last one. `engine.Constraints.Reset()` still starts the clock at once.
+
+### 4.309 Compact and scientific notation are the locale's in every language
+
+`notation: "compact"` knew the abbreviations of twelve languages, one form of each, and wrote English ones in all others.
+It now writes the CLDR 48 pattern for the locale, the magnitude and the plural category of the number, which
+`tools/cldr-dates` embeds as `CompactPatterns.bin` (28 KB):
+
+```js
+const short = { notation: "compact" }, long = { notation: "compact", compactDisplay: "long" };
+new Intl.NumberFormat("sv", short).format(1234567);     // 4.x / earlier 5.0: "1,2M"         5.x: "1,2 mn"
+new Intl.NumberFormat("en-IN", short).format(1234567);  // 4.x / earlier 5.0: "1.2M"         5.x: "12L"
+new Intl.NumberFormat("en-GB", short).format(1234567);  // 4.x / earlier 5.0: "1.2M"         5.x: "1.2m"
+new Intl.NumberFormat("es", short).format(1234);        // 4.x / earlier 5.0: "1,2 k"        5.x: "1,2 mil"
+new Intl.NumberFormat("de", long).format(1000000);      // 4.x / earlier 5.0: "1 Millionen"  5.x: "1 Million"
+new Intl.NumberFormat("fr", long).format(1000);         // 4.x / earlier 5.0: "1 millier"    5.x: "mille"
+new Intl.NumberFormat("sv", { notation: "scientific" })
+    .format(1234);                                      // 4.x / earlier 5.0: "1,234E3"      5.x: "1,234×10^3"
+```
+
+- American English is unchanged. English elsewhere can differ: lakhs and crores in India, a small `m` in Britain.
+- An abbreviation can stand before the number (`elfu 1.2` in Swahili) or be all there is (`mille`), so `formatToParts` can
+  have its `compact` part first, or no `integer` part.
+- The sign before an exponent is CLDR's `exponential`, for `"scientific"` and `"engineering"`: `×10^` in Swedish, `e` in
+  Slovenian, still `E` in most languages.
+
+**What could break:** recorded, compared or parsed numbers in these notations in any locale but `en` and `en-US`, and code
+that takes the number out of `formatToParts` by its position.
 
 ## 5. New in v5
 

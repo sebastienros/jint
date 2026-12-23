@@ -4,10 +4,10 @@ using System.Text.RegularExpressions;
 using Jint.CldrDates.Generator;
 
 // Regenerates Jint/Native/Intl/Data/DateTimePatterns.bin, DateTimeCalendarPatterns.bin, TimeZoneNames.bin,
-// RelativeTimePatterns.bin, ListPatterns.bin and UnitPatterns.bin, their headers, and MetaZoneData.Data.cs,
-// DefaultNumberingSystemData.Data.cs, PluralRulesData.Data.cs, NumberSymbolData.Data.cs, AvailableLocaleData.Data.cs and
-// LocaleAliasData.Data.cs from the CLDR release pinned in tools/cldr-dates/pin.json. See tools/cldr-dates/README.md.
-// The build never runs this.
+// RelativeTimePatterns.bin, ListPatterns.bin, UnitPatterns.bin and CompactPatterns.bin, their headers, and
+// MetaZoneData.Data.cs, DefaultNumberingSystemData.Data.cs, PluralRulesData.Data.cs, NumberSymbolData.Data.cs,
+// AvailableLocaleData.Data.cs and LocaleAliasData.Data.cs from the CLDR release pinned in tools/cldr-dates/pin.json. See
+// tools/cldr-dates/README.md. The build never runs this.
 
 string? cacheDirectory = null;
 string? repository = null;
@@ -47,6 +47,8 @@ var listBinPath = Path.Combine(dataDirectory, "ListPatterns.bin");
 var listCodePath = Path.Combine(dataDirectory, "ListPatternData.Data.cs");
 var unitBinPath = Path.Combine(dataDirectory, "UnitPatterns.bin");
 var unitCodePath = Path.Combine(dataDirectory, "UnitPatternData.Data.cs");
+var compactBinPath = Path.Combine(dataDirectory, "CompactPatterns.bin");
+var compactCodePath = Path.Combine(dataDirectory, "CompactPatternData.Data.cs");
 var metaZoneCodePath = Path.Combine(dataDirectory, "MetaZoneData.Data.cs");
 var numberingCodePath = Path.Combine(dataDirectory, "DefaultNumberingSystemData.Data.cs");
 var pluralCodePath = Path.Combine(dataDirectory, "PluralRulesData.Data.cs");
@@ -148,6 +150,21 @@ var unitCode = EmitSlotHeaderCode(
     locales.Count,
     units,
     unitResult);
+
+var compacts = CompactPatternSlots.ExtractAll(inputs, ids);
+var compactResult = SlotFile.Write("JCPT", pin.CldrVersion, compacts, parents);
+SlotFile.VerifyRoundTrip(compactResult.Bytes, "JCPT", compacts, parents);
+Console.WriteLine($"  compact patterns: {compacts.SlotNames.Length} slots; round trip: every locale decodes to what was written");
+PrintSlotStatistics("CompactPatterns.bin", compactResult);
+var compactCode = EmitSlotHeaderCode(
+    pin,
+    "CompactPatternData",
+    "CompactPatterns.bin",
+    [$"{pin.Package("cldr-numbers-full").FileName} (numbers.json), npm integrity {pin.Package("cldr-numbers-full").Integrity}"],
+    "the short and long decimal and the short currency pattern of each power of ten and plural category, those of a numbering system other than latn only where they differ from latn's.",
+    locales.Count,
+    compacts,
+    compactResult);
 var metaZoneCode = zoneTable.EmitCode(pin);
 
 var numberingSystems = LocaleNumberingSystems.Read(inputs, ids);
@@ -180,6 +197,7 @@ foreach (var (name, path, bytesPath, payload, bytes, text) in new[]
              ("RelativeTimePatterns.bin", relativeTimeCodePath, relativeTimeBinPath, relativeTimeResult.PayloadSha256, relativeTimeResult.Bytes, relativeTimeCode),
              ("ListPatterns.bin", listCodePath, listBinPath, listResult.PayloadSha256, listResult.Bytes, listCode),
              ("UnitPatterns.bin", unitCodePath, unitBinPath, unitResult.PayloadSha256, unitResult.Bytes, unitCode),
+             ("CompactPatterns.bin", compactCodePath, compactBinPath, compactResult.PayloadSha256, compactResult.Bytes, compactCode),
          })
 {
     var committed = File.Exists(path) ? File.ReadAllText(path) : "";
