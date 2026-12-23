@@ -439,7 +439,11 @@ public class HostMemoryLimitTests
     {
         var allocations = new List<byte[]>();
         var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var engine = new Engine(options => options.LimitMemory(SingleAllocationBudget));
+        var engine = new Engine(options =>
+        {
+            options.LimitMemory(SingleAllocationBudget);
+            options.Constraints.PromiseTimeout = TestBudgets.WedgeCeiling;
+        });
         engine.SetValue("gate", new Func<Task>(() => gate.Task));
         engine.SetValue("allocate", new Action(() => allocations.Add(new byte[AllocationSize])));
 
@@ -930,7 +934,11 @@ public class HostMemoryLimitTests
 
     private static Engine CreateEngine(List<byte[]> allocations)
     {
-        var engine = new Engine(options => options.LimitMemory(SingleAllocationBudget));
+        var engine = new Engine(options =>
+        {
+            options.LimitMemory(SingleAllocationBudget);
+            options.Constraints.PromiseTimeout = TestBudgets.WedgeCeiling;
+        });
         engine.SetValue("allocate", new Action(() => allocations.Add(new byte[AllocationSize])));
         return engine;
     }

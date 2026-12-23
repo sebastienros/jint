@@ -187,7 +187,7 @@ public class HostManualPromiseSettlementTests
     [Test]
     public async Task TheDocumentedHostPromiseRecipeWorksEndToEnd()
     {
-        using var engine = new Engine();
+        using var engine = new Engine(options => options.Constraints.PromiseTimeout = TestBudgets.WedgeCeiling);
 
         engine.SetValue("getJSON", new Func<string, JsValue>(url =>
         {

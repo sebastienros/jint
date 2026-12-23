@@ -986,7 +986,11 @@ public class SchedulerTests
     [Test]
     public async Task AnAsynchronousEvaluationRunsTheWholeChain()
     {
-        var engine = new Engine(options => options.UseWebApis());
+        var engine = new Engine(options =>
+        {
+            options.UseWebApis();
+            options.Constraints.PromiseTimeout = TestBudgets.WedgeCeiling;
+        });
 
         var result = await engine.EvaluateAsync("""
             (async () => {

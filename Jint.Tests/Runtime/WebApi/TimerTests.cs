@@ -550,7 +550,11 @@ public class TimerTests
     [Test]
     public async Task AnAsynchronousUnwrapWaitsOutARealTimer()
     {
-        var engine = new Engine(options => options.UseWebApis());
+        var engine = new Engine(options =>
+        {
+            options.UseWebApis();
+            options.Constraints.PromiseTimeout = TestBudgets.WedgeCeiling;
+        });
 
         var result = await engine.EvaluateAsync("(async () => { await new Promise(r => setTimeout(r, 100)); return 42; })()");
 
