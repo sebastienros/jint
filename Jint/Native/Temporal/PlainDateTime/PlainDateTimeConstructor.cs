@@ -49,18 +49,9 @@ internal sealed partial class PlainDateTimeConstructor : Constructor
             return ToTemporalDateTime(item, "constrain");
         }
 
-        // For strings, parse first (fail fast if invalid), then read options
         if (item.IsString())
         {
-            // Parse string first - this will throw if string is invalid
-            var result = ToTemporalDateTime(item, "constrain");
-            // Only read options if parsing succeeded
-            if (!optionsValue.IsUndefined())
-            {
-                TemporalHelpers.GetOverflowOption(_realm, optionsValue);
-            }
-
-            return result;
+            return ToTemporalDateTimeFromString(item.ToString(), optionsValue);
         }
 
         // For objects, read fields first, then options (order matters for observable side effects)
@@ -172,20 +163,7 @@ internal sealed partial class PlainDateTimeConstructor : Constructor
 
         if (item.IsString())
         {
-            var parts = TemporalHelpers.ParsePlainString(_engine, _realm, item.ToString(), out var calendar);
-            if (parts.Date is null)
-            {
-                Throw.RangeError(_realm, "Invalid date-time string");
-            }
-
-            var date = parts.Date.Value;
-            var time = parts.Time ?? new IsoTime(0, 0, 0, 0, 0, 0);
-            if (!TemporalHelpers.IsValidIsoDateTime(date.Year, date.Month, date.Day, time.Hour, time.Minute, time.Second, time.Millisecond, time.Microsecond, time.Nanosecond))
-            {
-                Throw.RangeError(_realm, "Date-time is outside valid range");
-            }
-
-            return Construct(new IsoDateTime(date, time), calendar);
+            return ToTemporalDateTimeFromString(item.ToString(), Undefined);
         }
 
         if (item.IsObject())
@@ -197,6 +175,30 @@ internal sealed partial class PlainDateTimeConstructor : Constructor
 
         Throw.TypeError(_realm, "Invalid date-time");
         return null!;
+    }
+
+    /// <summary>
+    /// The string steps of https://tc39.es/proposal-temporal/#sec-temporal-totemporaldatetime.
+    /// The options are read once the string is known to be valid, and before its date is checked against the limits.
+    /// </summary>
+    private JsPlainDateTime ToTemporalDateTimeFromString(string item, JsValue options)
+    {
+        var parts = TemporalHelpers.ParsePlainString(_engine, _realm, item, out var calendar);
+        if (parts.Date is null)
+        {
+            Throw.RangeError(_realm, "Invalid date-time string");
+        }
+
+        TemporalHelpers.GetOverflowOption(_realm, options);
+
+        var date = parts.Date.Value;
+        var time = parts.Time ?? new IsoTime(0, 0, 0, 0, 0, 0);
+        if (!TemporalHelpers.IsValidIsoDateTime(date.Year, date.Month, date.Day, time.Hour, time.Minute, time.Second, time.Millisecond, time.Microsecond, time.Nanosecond))
+        {
+            Throw.RangeError(_realm, "Date-time is outside valid range");
+        }
+
+        return Construct(new IsoDateTime(date, time), calendar);
     }
 
     private JsPlainDateTime ToTemporalDateTimeFromFields(ObjectInstance obj, JsValue optionsValue)

@@ -10339,6 +10339,10 @@ newline.
 Annotations with nothing before them, as in `Temporal.PlainDate.from("[UTC]")`, are a `RangeError` too. They ended the run with
 an `ArgumentOutOfRangeException`.
 
+`from` reads its options before it checks a string's date against the limits, so `null` as options is a `TypeError` for a date
+outside them as well. In the `coptic`, `ethiopic` and `ethioaa` calendars, the month-day `M04-22` has 1972-12-31 as its
+reference date, the later of the two in 1972. It had 1972-01-01.
+
 **What could break:** a script that passes such a string: name the time zone or the calendar itself, `zonedDateTime.timeZoneId`
 or `date.calendarId` where there is an object. And a script that uses `islamic`. Name `islamic-civil`, `islamic-tbla` or
 `islamic-umalqura` instead, or register an `ICalendarProvider` that claims `islamic`, which property bags now accept too.

@@ -51,18 +51,9 @@ internal sealed partial class PlainYearMonthConstructor : Constructor
             return ToTemporalYearMonth(item, "constrain");
         }
 
-        // For strings, parse first (fail fast if invalid), then read options
         if (item.IsString())
         {
-            // Parse string first - this will throw if string is invalid
-            var result = ToTemporalYearMonth(item, "constrain");
-            // Only read options if parsing succeeded
-            if (!optionsValue.IsUndefined())
-            {
-                TemporalHelpers.GetOverflowOption(_realm, optionsValue);
-            }
-
-            return result;
+            return ToTemporalYearMonthFromString(item.ToString(), optionsValue);
         }
 
         // For objects, pass options value and let ToTemporalYearMonthFromFields read it after fields
@@ -156,27 +147,7 @@ internal sealed partial class PlainYearMonthConstructor : Constructor
 
         if (item.IsString())
         {
-            var parts = TemporalHelpers.ParsePlainString(_engine, _realm, item.ToString(), out var calendar);
-            var date = parts.Date ?? parts.YearMonth;
-            if (date is null)
-            {
-                Throw.RangeError(_realm, "Invalid year-month string");
-            }
-
-            // A calendar is asked only about dates Temporal can represent
-            if (!TemporalHelpers.ISOYearMonthWithinLimits(date.Value.Year, date.Value.Month))
-            {
-                Throw.RangeError(_realm, "Year-month is outside the representable range");
-            }
-
-            // The reference day is the first of the month in the calendar, which can be in the ISO month before
-            var isoDate = TemporalHelpers.IsoDateForCalendarFirstOfMonth(calendar, date.Value, _engine);
-            if (!TemporalHelpers.ISOYearMonthWithinLimits(isoDate.Year, isoDate.Month))
-            {
-                Throw.RangeError(_realm, "Year-month is outside the representable range");
-            }
-
-            return Construct(isoDate, calendar);
+            return ToTemporalYearMonthFromString(item.ToString(), Undefined);
         }
 
         if (item.IsObject())
@@ -187,6 +158,37 @@ internal sealed partial class PlainYearMonthConstructor : Constructor
 
         Throw.TypeError(_realm, "Invalid year-month");
         return null!;
+    }
+
+    /// <summary>
+    /// The string steps of https://tc39.es/proposal-temporal/#sec-temporal-totemporalyearmonth.
+    /// The options are read once the string is known to be valid, and before its date is checked against the limits.
+    /// </summary>
+    private JsPlainYearMonth ToTemporalYearMonthFromString(string item, JsValue options)
+    {
+        var parts = TemporalHelpers.ParsePlainString(_engine, _realm, item, out var calendar);
+        var date = parts.Date ?? parts.YearMonth;
+        if (date is null)
+        {
+            Throw.RangeError(_realm, "Invalid year-month string");
+        }
+
+        TemporalHelpers.GetOverflowOption(_realm, options);
+
+        // A calendar is asked only about dates Temporal can represent
+        if (!TemporalHelpers.ISOYearMonthWithinLimits(date.Value.Year, date.Value.Month))
+        {
+            Throw.RangeError(_realm, "Year-month is outside the representable range");
+        }
+
+        // The reference day is the first of the month in the calendar, which can be in the ISO month before
+        var isoDate = TemporalHelpers.IsoDateForCalendarFirstOfMonth(calendar, date.Value, _engine);
+        if (!TemporalHelpers.ISOYearMonthWithinLimits(isoDate.Year, isoDate.Month))
+        {
+            Throw.RangeError(_realm, "Year-month is outside the representable range");
+        }
+
+        return Construct(isoDate, calendar);
     }
 
     private JsPlainYearMonth ToTemporalYearMonthFromObjectWithOptions(ObjectInstance obj, JsValue options)

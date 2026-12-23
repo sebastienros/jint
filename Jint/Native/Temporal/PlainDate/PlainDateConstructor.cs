@@ -52,18 +52,9 @@ internal sealed partial class PlainDateConstructor : Constructor
             return ToTemporalDate(item, "constrain");
         }
 
-        // For strings, parse first (fail fast if invalid), then read options
         if (item.IsString())
         {
-            // Parse string first - this will throw if string is invalid
-            var result = ToTemporalDate(item, "constrain");
-            // Only read options if parsing succeeded
-            if (!optionsValue.IsUndefined())
-            {
-                TemporalHelpers.GetOverflowOption(_realm, optionsValue);
-            }
-
-            return result;
+            return ToTemporalDateFromString(item.ToString(), optionsValue);
         }
 
         // For object, read fields first, then options (per spec order)
@@ -265,18 +256,7 @@ internal sealed partial class PlainDateConstructor : Constructor
 
         if (item.IsString())
         {
-            var date = TemporalHelpers.ParsePlainString(_engine, _realm, item.ToString(), out var calendar).Date;
-            if (date is null)
-            {
-                Throw.RangeError(_realm, "Invalid date string");
-            }
-
-            if (!TemporalHelpers.IsValidIsoDateTime(date.Value.Year, date.Value.Month, date.Value.Day))
-            {
-                Throw.RangeError(_realm, "Date is outside valid range");
-            }
-
-            return Construct(date.Value, calendar);
+            return ToTemporalDateFromString(item.ToString(), Undefined);
         }
 
         if (item.IsObject())
@@ -287,6 +267,28 @@ internal sealed partial class PlainDateConstructor : Constructor
 
         Throw.TypeError(_realm, "Invalid date");
         return null!;
+    }
+
+    /// <summary>
+    /// The string steps of https://tc39.es/proposal-temporal/#sec-temporal-totemporaldate.
+    /// The options are read once the string is known to be valid, and before its date is checked against the limits.
+    /// </summary>
+    private JsPlainDate ToTemporalDateFromString(string item, JsValue options)
+    {
+        var date = TemporalHelpers.ParsePlainString(_engine, _realm, item, out var calendar).Date;
+        if (date is null)
+        {
+            Throw.RangeError(_realm, "Invalid date string");
+        }
+
+        TemporalHelpers.GetOverflowOption(_realm, options);
+
+        if (!TemporalHelpers.IsValidIsoDateTime(date.Value.Year, date.Value.Month, date.Value.Day))
+        {
+            Throw.RangeError(_realm, "Date is outside valid range");
+        }
+
+        return Construct(date.Value, calendar);
     }
 
     private JsPlainDate ToTemporalDateFromFields(ObjectInstance obj, string overflow)

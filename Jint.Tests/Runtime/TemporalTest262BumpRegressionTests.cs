@@ -578,4 +578,66 @@ public class TemporalTest262BumpRegressionTests
     }
 
     private static string JsonString(string value) => "'" + value.Replace("\n", "\\n") + "'";
+
+    /// <summary>
+    /// The options of <c>from</c> are read between the string and the limits, as
+    /// https://tc39.es/proposal-temporal/#sec-temporal-totemporaldate orders them: a string that is no date at all is
+    /// refused without reading them, and one outside the limits only after it.
+    /// </summary>
+    [TestCase("PlainDate", "+999999-01-01")]
+    [TestCase("PlainDateTime", "-999999-01-01T00:00")]
+    [TestCase("PlainYearMonth", "+999999-01")]
+    [TestCase("PlainMonthDay", "+999999-01-01[u-ca=gregory]")]
+    [TestCase("ZonedDateTime", "+999999-01-01[UTC]")]
+    public void OptionsAreReadBeforeAStringIsCheckedAgainstTheLimits(string type, string outside)
+    {
+        const string Overflow = "{ get overflow() { log.push('read'); return 'reject'; } }";
+        Outcome(outside, Overflow).Should().Be("read,RangeError");
+        Outcome(outside, "null").Should().Be("TypeError");
+        Outcome("nonsense", Overflow).Should().Be("RangeError");
+        Outcome("2025-01-01[UTC][u-ca=nope]", Overflow).Should().Be("RangeError");
+        Outcome("2025-01-01[UTC]", Overflow).Should().Be("read,ok");
+
+        string Outcome(string text, string options)
+        {
+            var engine = new Engine();
+            return engine.Evaluate($$"""
+                (() => {
+                    const log = [];
+                    try { Temporal.{{type}}.from('{{text}}', {{options}}); log.push('ok'); } catch (e) { log.push(e.constructor.name); }
+                    return log.join();
+                })()
+                """).AsString();
+        }
+    }
+
+    /// <summary>
+    /// The reference date of a month and day is the latest one up to the end of 1972
+    /// (https://tc39.es/proposal-temporal/#sec-temporal-nonisomonthdaytoisoreferencedate). 1972 has 366 days, so a calendar
+    /// year of 365 leaves one date that falls in it twice. The expected values are V8's.
+    /// </summary>
+    [TestCase("M04", 21, "1972-12-30")]
+    [TestCase("M04", 22, "1972-12-31")]
+    [TestCase("M04", 23, "1972-01-02")]
+    [TestCase("M01", 31, "1972-10-10")]
+    [TestCase("M13", 5, "1972-09-10")]
+    [TestCase("M13", 6, "1971-09-11")]
+    [TestCase("M13", 7, "1971-09-11")]
+    public void AFixedEpochMonthDayTakesItsLatestReferenceDate(string monthCode, int day, string expected)
+    {
+        foreach (var calendar in new[] { "coptic", "ethiopic", "ethioaa" })
+        {
+            var engine = new Engine();
+            engine.Evaluate($"Temporal.PlainMonthDay.from({{ monthCode: '{monthCode}', day: {day}, calendar: '{calendar}' }}).toString()")
+                .AsString().Should().Be($"{expected}[u-ca={calendar}]");
+        }
+    }
+
+    [Test]
+    public void AFixedEpochMonthDayStringTakesItsLatestReferenceDate()
+    {
+        var engine = new Engine();
+        engine.Evaluate("Temporal.PlainMonthDay.from('1972-01-01[u-ca=coptic]').toString()").AsString().Should().Be("1972-12-31[u-ca=coptic]");
+        engine.Evaluate("Temporal.PlainDate.from('2024-12-31[u-ca=coptic]').toPlainMonthDay().toString()").AsString().Should().Be("1972-12-31[u-ca=coptic]");
+    }
 }

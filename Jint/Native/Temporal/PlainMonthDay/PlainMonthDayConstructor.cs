@@ -49,18 +49,9 @@ internal sealed partial class PlainMonthDayConstructor : Constructor
             return ToTemporalMonthDay(item, "constrain");
         }
 
-        // For strings, parse first (fail fast if invalid), then read options
         if (item.IsString())
         {
-            // Parse string first - this will throw if string is invalid
-            var result = ToTemporalMonthDay(item, "constrain");
-            // Only read options if parsing succeeded
-            if (!optionsValue.IsUndefined())
-            {
-                TemporalHelpers.GetOverflowOption(_realm, optionsValue);
-            }
-
-            return result;
+            return ToTemporalMonthDayFromString(item.ToString(), optionsValue);
         }
 
         // For objects, read fields first, then options (order matters for observable side effects)
@@ -127,21 +118,7 @@ internal sealed partial class PlainMonthDayConstructor : Constructor
 
         if (item.IsString())
         {
-            var parts = TemporalHelpers.ParsePlainString(_engine, _realm, item.ToString(), out var calendar);
-            var date = parts.Date ?? parts.MonthDay;
-            if (date is null)
-            {
-                Throw.RangeError(_realm, "Invalid month-day string");
-            }
-
-            // The iso8601 calendar does not use the year, so there any year will do
-            if (!string.Equals(calendar, "iso8601", StringComparison.Ordinal)
-                && !TemporalHelpers.IsValidIsoDateTime(date.Value.Year, date.Value.Month, date.Value.Day))
-            {
-                Throw.RangeError(_realm, "Date is outside valid range");
-            }
-
-            return Construct(TemporalHelpers.IsoDateForCalendarMonthDay(_engine, _realm, calendar, date.Value), calendar);
+            return ToTemporalMonthDayFromString(item.ToString(), Undefined);
         }
 
         if (item.IsObject())
@@ -153,6 +130,31 @@ internal sealed partial class PlainMonthDayConstructor : Constructor
 
         Throw.TypeError(_realm, "Invalid month-day");
         return null!;
+    }
+
+    /// <summary>
+    /// The string steps of https://tc39.es/proposal-temporal/#sec-temporal-totemporalmonthday.
+    /// The options are read once the string is known to be valid, and before its date is checked against the limits.
+    /// </summary>
+    private JsPlainMonthDay ToTemporalMonthDayFromString(string item, JsValue options)
+    {
+        var parts = TemporalHelpers.ParsePlainString(_engine, _realm, item, out var calendar);
+        var date = parts.Date ?? parts.MonthDay;
+        if (date is null)
+        {
+            Throw.RangeError(_realm, "Invalid month-day string");
+        }
+
+        TemporalHelpers.GetOverflowOption(_realm, options);
+
+        // The iso8601 calendar does not use the year, so there any year will do
+        if (!string.Equals(calendar, "iso8601", StringComparison.Ordinal)
+            && !TemporalHelpers.IsValidIsoDateTime(date.Value.Year, date.Value.Month, date.Value.Day))
+        {
+            Throw.RangeError(_realm, "Date is outside valid range");
+        }
+
+        return Construct(TemporalHelpers.IsoDateForCalendarMonthDay(_engine, _realm, calendar, date.Value), calendar);
     }
 
     private JsPlainMonthDay ToTemporalMonthDayFromFields(ObjectInstance obj, JsValue optionsValue)
