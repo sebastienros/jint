@@ -1,4 +1,5 @@
 ﻿using Jint.Native;
+using Jint.Native.Array;
 using Jint.Runtime;
 using Jint.Runtime.Interop;
 
@@ -1280,5 +1281,34 @@ return get + '' === ""length,0,1,2,3"";";
         list.Should().HaveCount(2);
         list[0].Should().Be(1);
         list[1].Should().Be(2);
+    }
+
+    // The dense store doubles as it fills. From 2^23 elements on the doubled size is past the limit of the store, which must
+    // not make a dictionary of an array that is still within it.
+    [TestCase("a[a.length] = 1")]
+    [TestCase("a.push(1)")]
+    public void AnArrayStaysDenseUpToTheLimitOfItsStore(string grow)
+    {
+        var engine = new Engine();
+        var array = new JsArray(engine, new JsValue[1 << 23]);
+        engine.SetValue("a", array);
+
+        engine.Execute(grow);
+
+        array.Length.Should().Be((1 << 23) + 1);
+        array._dense.Should().NotBeNull();
+        array._dense!.Length.Should().Be(ArrayInstance.MaxDenseArrayLengthInternal);
+    }
+
+    [TestCase("a[a.length] = 1")]
+    [TestCase("a.push(1)")]
+    [TestCase("a.unshift(1)")]
+    public void AnArrayGrowsElementByElementUpToMaxArraySize(string grow)
+    {
+        var engine = new Engine(options => options.Constraints.MaxArraySize = 1000);
+
+        engine.Evaluate($"var a = []; for (var i = 0; i < 1000; i++) {{ {grow}; }} a.length").AsNumber().Should().Be(1000);
+
+        Invoking(() => engine.Execute(grow)).Should().ThrowExactly<MemoryLimitExceededException>();
     }
 }
