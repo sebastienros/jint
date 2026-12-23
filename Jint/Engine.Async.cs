@@ -298,16 +298,6 @@ public partial class Engine
     }
 
     /// <summary>
-    /// Core async unwrap: if the result is a JsPromise, awaits its settlement
-    /// without blocking any thread. For non-promise values, returns synchronously.
-    /// </summary>
-    internal Task<JsValue> UnwrapResultAsync(JsValue result, CancellationToken cancellationToken)
-    {
-        var owner = ReserveAsyncHostOperation(entryToken: cancellationToken);
-        return RunOnReservationAsync(owner, result, static (_, value) => value, cancellationToken);
-    }
-
-    /// <summary>
     /// The body every script-running <c>*Async</c> entry shares, run on the reservation its public method
     /// took with <c>entryToken: cancellationToken</c>.
     /// </summary>
@@ -328,7 +318,8 @@ public partial class Engine
         object owner,
         TState state,
         Func<Engine, TState, JsValue> run,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TimeSpan waited = default)
     {
         try
         {
@@ -337,7 +328,7 @@ public partial class Engine
             Task<JsValue> task;
             using (EnterHostCall(owner))
             {
-                task = UnwrapResultAsync(run(this, state), owner, cancellationToken);
+                task = UnwrapResultAsync(run(this, state), owner, cancellationToken, waited);
             }
 
             return await task.ConfigureAwait(false);
@@ -354,7 +345,15 @@ public partial class Engine
         return this;
     }
 
-    internal Task<JsValue> UnwrapResultAsync(JsValue result, object owner, CancellationToken cancellationToken)
+    /// <param name="result">What to unwrap.</param>
+    /// <param name="owner">The reservation the wait runs on.</param>
+    /// <param name="cancellationToken">The entry's token.</param>
+    /// <param name="waited">How much of <c>PromiseTimeout</c> the entry has spent already.</param>
+    internal Task<JsValue> UnwrapResultAsync(
+        JsValue result,
+        object owner,
+        CancellationToken cancellationToken,
+        TimeSpan waited = default)
     {
         if (result is not JsPromise promise)
         {
@@ -377,7 +376,7 @@ public partial class Engine
         // Slow path: promise is pending, use truly async waiting.
         // No thread is consumed during the wait — the event loop wake signal
         // will resume execution when new work arrives (e.g., from Task.ContinueWith).
-        return AwaitPromiseSettlementAsync(promise, owner, cancellationToken);
+        return AwaitPromiseSettlementAsync(promise, owner, waited, cancellationToken);
     }
 
     /// <summary>
@@ -387,11 +386,16 @@ public partial class Engine
     /// to resume on a thread pool thread, process the JS continuation, and either complete
     /// or go back to sleep if another await is hit.
     /// </summary>
-    private async Task<JsValue> AwaitPromiseSettlementAsync(JsPromise promise, object owner, CancellationToken cancellationToken)
+    private async Task<JsValue> AwaitPromiseSettlementAsync(
+        JsPromise promise,
+        object owner,
+        TimeSpan waited,
+        CancellationToken cancellationToken)
     {
         var eventLoop = _eventLoop;
         var timeout = Options.Constraints.PromiseTimeout;
         var hasTimeout = timeout > TimeSpan.Zero;
+        var remainingTimeout = waited < timeout ? timeout - waited : TimeSpan.Zero;
 
         // Build an effective CancellationToken that respects both user cancellation
         // and the PromiseTimeout constraint. This ensures WaitForEventAsync wakes up
@@ -402,12 +406,12 @@ public partial class Engine
         if (hasTimeout && cancellationToken.CanBeCanceled)
         {
             ownedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            ownedCts.CancelAfter(timeout);
+            ownedCts.CancelAfter(remainingTimeout);
             effectiveCt = ownedCts.Token;
         }
         else if (hasTimeout)
         {
-            ownedCts = new CancellationTokenSource(timeout);
+            ownedCts = new CancellationTokenSource(remainingTimeout);
             effectiveCt = ownedCts.Token;
         }
         else
@@ -444,17 +448,27 @@ public partial class Engine
                     // web-API timer — is the one thing that can make this loop's condition advance without
                     // anything being enqueued, so the wait has to be bounded by its due time.
                     var untilNextWork = TimeUntilNextPumpScheduledWork();
+                    var wake = Task.CompletedTask;
                     if (untilNextWork is not { } untilDue)
                     {
-                        await eventLoop.WaitForEventAsync(effectiveCt).ConfigureAwait(false);
+                        wake = eventLoop.WaitForEventAsync(effectiveCt);
                     }
                     else if (untilDue > TimeSpan.Zero)
                     {
-                        await eventLoop.WaitForEventAsync(untilDue, effectiveCt).ConfigureAwait(false);
+                        wake = eventLoop.WaitForEventAsync(untilDue, effectiveCt);
                     }
                     else if (eventLoop.IsRunningJob)
                     {
-                        await eventLoop.WaitForEventAsync(effectiveCt).ConfigureAwait(false);
+                        wake = eventLoop.WaitForEventAsync(effectiveCt);
+                    }
+
+                    // Read again now that the wait is registered. An admitted callback settles the promise on
+                    // its own thread and signals the loop when it is done (ReleaseHostCallbackAdmission); a
+                    // signal that came before the registration woke nobody. The abandoned wait costs what a
+                    // stale one always does, see the bounded WaitForEventAsync.
+                    if (promise.State == PromiseState.Pending)
+                    {
+                        await wake.ConfigureAwait(false);
                     }
                 }
                 catch (OperationCanceledException) when (effectiveCt.IsCancellationRequested)

@@ -430,27 +430,38 @@ public partial class Engine
     /// the reservation is an unreserved engine, which is what an unrelated caller is refused by.
     /// </para>
     /// <para>
-    /// Both are keyed on the scope that <em>claimed</em> the engine, deliberately not on
-    /// <see cref="_ownerDepth"/> (see <see cref="ReleaseEntryReservationIfHeld"/> for what that mistake costs).
-    /// A pump reached from inside a running evaluation — host code the script itself invoked — has undertaken
-    /// nothing: the thread is in the middle of somebody else's script, and admitting a callback there would
-    /// interleave its turn into the middle of that evaluation. Such a park keeps refusing, exactly as it did.
+    /// Both are for a thread that was outside the engine when it called. A pump reached from inside a running
+    /// evaluation — host code the script itself invoked — has undertaken nothing: the thread is in the middle
+    /// of somebody else's script, and admitting a callback there would interleave its turn into the middle of
+    /// that evaluation. Such a park keeps refusing, exactly as it did.
+    /// </para>
+    /// <para>
+    /// A top-level park is therefore a drain as <c>Engine.CallbackTurns.cs</c> means it: it waits for a
+    /// callback that already has the engine, out of <paramref name="timeout"/>.
     /// </para>
     /// </remarks>
     internal bool WaitForScheduledWork(TimeSpan timeout, CancellationToken cancellationToken)
     {
-        using var ownership = EnterHostCall();
-        if (IsRetired)
+        var start = Stopwatch.GetTimestamp();
+        var infinite = timeout == Timeout.InfiniteTimeSpan;
+
+        DrainScope park;
+        var isTopLevelPark = !IsInsideEngine();
+        if (!isTopLevelPark)
         {
-            if (ownership.IsEntryRoot)
-            {
-                FinishRetirement();
-            }
+            park = new DrainScope(this, EnterHostCall(), admission: default, isTopLevel: false);
+        }
+        else if (!TryEnterTopLevelDrain(static _ => false, this, infinite ? null : GetWaitTimestampAfter(timeout), cancellationToken, out park))
+        {
             return false;
         }
 
-        var isTopLevelPark = ownership.IsEntryRoot;
-        using var admission = isTopLevelPark ? OpenHostCallbackAdmissionWindow() : default;
+        // A retired engine finishes its retirement as the claim is let go.
+        using var ownership = park;
+        if (IsRetired)
+        {
+            return false;
+        }
 
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -460,7 +471,6 @@ public partial class Engine
             return true;
         }
 
-        var infinite = timeout == Timeout.InfiniteTimeSpan;
         if (!infinite && timeout <= TimeSpan.Zero)
         {
             return false;
@@ -469,7 +479,6 @@ public partial class Engine
         var waitToken = BuildPumpWaitToken(cancellationToken, out var cancellation, out var linkedTokenSource);
         try
         {
-            var start = Stopwatch.GetTimestamp();
             while (true)
             {
                 var remaining = infinite ? (TimeSpan?) null : timeout - ElapsedSince(start);
@@ -484,10 +493,7 @@ public partial class Engine
                     // taking one of its own — the shape DrainEventLoopUntil's per-iteration suspension has. A
                     // callback admitted here holds the engine until it finishes, and the resume below waits
                     // for it, which is why the ceiling bounds this wait and not the call around it.
-                    using (SuspendHostCallForCallbacks(yieldForCallbacks: isTopLevelPark))
-                    {
-                        _eventLoop.WaitForWork(completedEvent: null, interval, waitToken);
-                    }
+                    WaitForWork(completedEvent: null, interval, yieldForCallbacks: isTopLevelPark, waitToken);
                 }
                 catch (OperationCanceledException)
                 {
@@ -496,10 +502,6 @@ public partial class Engine
 
                 if (IsRetired)
                 {
-                    if (ownership.IsEntryRoot)
-                    {
-                        FinishRetirement();
-                    }
                     return false;
                 }
                 state = InspectScheduledWork();
@@ -516,17 +518,17 @@ public partial class Engine
     }
 
     /// <summary>
-    /// The body of <see cref="TaskOperations.WaitForScheduledWorkAsync"/>. The reservation is taken by the
-    /// caller — synchronously, so an engine already in use refuses before a <see cref="Task"/> exists — and
-    /// released here, because everything after the first <c>await</c> belongs to this method.
+    /// The body of <see cref="TaskOperations.WaitForScheduledWorkAsync"/>. The reservation is taken by
+    /// <see cref="StartDrainAsync"/> and released here, because everything after the first <c>await</c> belongs
+    /// to this method.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The discipline is the one every async host entry uses: <see cref="ReserveAsyncHostOperation"/> holds the
-    /// engine across every await, since no thread stays claimed over one, and each moment that actually reads
-    /// engine state re-claims the resuming thread with <see cref="EnterTransferredHostCall"/> — which is what
-    /// makes the timer and atomics heaps <see cref="TimeUntilNextPumpScheduledWork"/> walks safe to read from
-    /// whichever thread the continuation lands on. Deliberately <em>not</em> mirrored from
+    /// The discipline is the one every async host entry uses: the reservation holds the engine across every
+    /// await, since no thread stays claimed over one, and each moment that actually reads engine state
+    /// re-claims the resuming thread with <see cref="EnterTransferredHostCall"/> — which is what makes the
+    /// timer and atomics heaps <see cref="TimeUntilNextPumpScheduledWork"/> walks safe to read from whichever
+    /// thread the continuation lands on. Deliberately <em>not</em> mirrored from
     /// <see cref="AwaitPromiseSettlementAsync"/>: its <c>_hostCallbackAdmission</c> bracket around the await
     /// exists to keep a converted host callback admissible while script is suspended, and this wait runs no
     /// script at all. It also leaves <c>_pendingAsyncOperations</c> alone for the same reason — that counter
@@ -536,9 +538,9 @@ public partial class Engine
     /// What it does share with the synchronous form is the reservation's <em>identity</em>: the anonymous
     /// wildcard rather than a token of its own. Running no script is exactly why — a fresh token can only ever
     /// be carried by a callback converted under the frame that minted it, and this frame converts none, so
-    /// such a token matches nothing at all rather than matching narrowly. There is no claiming-scope guard
-    /// here because there is nothing for one to do: the reservation is taken synchronously and refuses an
-    /// engine any thread already owns, so this form can never be reached from inside a running evaluation.
+    /// such a token matches nothing at all rather than matching narrowly. There is no top-level check here
+    /// because there is nothing for one to do: the call is refused on a thread that is inside the engine, so
+    /// this form can never be reached from inside a running evaluation.
     /// </para>
     /// </remarks>
     private async Task<bool> WaitForScheduledWorkCoreAsync(object owner, TimeSpan timeout, CancellationToken cancellationToken)
@@ -751,7 +753,8 @@ public partial class Engine
         /// is what wakes the wait.
         /// </para>
         /// <para>
-        /// <b>Authorized callbacks are admitted, and one of them can outlast the ceiling.</b> A park is one of
+        /// <b>Callbacks are let in, and one of them can outlast the ceiling.</b> One that already has the engine
+        /// when this is called is let finish first, within <paramref name="timeout"/>. After that, a park is one of
         /// the engine's callback-admission windows (docs/guide/thread-safety.md lists them all): a
         /// JavaScript callback the host was handed and converted to a CLR delegate may be dispatched here from
         /// another thread and will wait for its turn rather than being refused, which is the point of parking
@@ -784,7 +787,9 @@ public partial class Engine
         /// <returns>Whether there is (probably) work for <see cref="TaskOperations.ProcessTasks"/> to run.</returns>
         /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
         /// <exception cref="ExecutionCanceledException">A registered cancellation constraint fired.</exception>
-        /// <exception cref="InvalidOperationException">Another thread is using this engine.</exception>
+        /// <exception cref="InvalidOperationException">
+        /// Another thread is using this engine for something other than a callback.
+        /// </exception>
         /// <example>
         /// One thread per engine — the shape this exists for:
         /// <code>
@@ -823,10 +828,10 @@ public partial class Engine
         /// <b>Ownership spans the whole await.</b> No thread stays claimed across an <c>await</c>, so this
         /// reserves the engine the way every other asynchronous host entry does: the reservation is taken
         /// <em>synchronously</em>, so an engine already in use is refused with the admission
-        /// <see cref="InvalidOperationException"/> before a <see cref="Task"/> exists, and it is held until the
-        /// returned task completes. While it is held the engine refuses every unrelated guarded entry from
-        /// every thread, this one included — so <see cref="TaskOperations.ProcessTasks"/> belongs after the <c>await</c>,
-        /// never beside it.
+        /// <see cref="InvalidOperationException"/> before a <see cref="Task"/> exists, unless a callback is what
+        /// uses it, which is awaited. It is held until the returned task completes. While it is held the engine
+        /// refuses every unrelated guarded entry from every thread, this one included — so
+        /// <see cref="TaskOperations.ProcessTasks"/> belongs after the <c>await</c>, never beside it.
         /// The continuation resumes on whichever thread the runtime hands it, which is why the engine is
         /// re-claimed for each look at its schedule.
         /// </para>
@@ -845,23 +850,23 @@ public partial class Engine
         /// <exception cref="InvalidOperationException">This engine is already in use.</exception>
         public Task<bool> WaitForScheduledWorkAsync(TimeSpan timeout, CancellationToken cancellationToken = default)
         {
-            // Taken here rather than inside the async body so that the admission failure is reported to the
-            // caller synchronously, exactly as EvaluateAsync and its siblings report it; the body owns the
-            // release, because everything after its first await belongs to it.
-            //
-            // Under the engine's anonymous wildcard rather than a token of this operation's own: a park runs
-            // no script, so nothing can ever be converted under it and carry that token, and reserving under
-            // one refuses every authorized callback instead of admitting the ones this frame issued. Nothing
-            // is in force to keep here either — the reservation requires an unowned engine, and an unowned
-            // engine has no operation token.
-            //
-            // And with no entry token: a park runs no script, so there is nothing for the interpreter to observe
-            // it in, and the wait below observes the caller's token itself.
-            var owner = _engine.ReserveAsyncHostOperation(
-                _engine.OwnershipReleasedEvent,
-                allowRetired: true,
-                entryToken: CancellationToken.None);
-            return _engine.WaitForScheduledWorkCoreAsync(owner, timeout, cancellationToken);
+            // With no entry token installed: a park runs no script, so there is nothing for the interpreter to
+            // observe it in, and the wait observes the caller's token itself.
+            return _engine.StartDrainAsync(
+                timeout,
+                static (engine, reservation, timeout, waited, cancellationToken) =>
+                {
+                    var remaining = timeout;
+                    if (timeout > TimeSpan.Zero)
+                    {
+                        remaining = waited < timeout ? timeout - waited : TimeSpan.Zero;
+                    }
+
+                    return engine.WaitForScheduledWorkCoreAsync(reservation, remaining, cancellationToken);
+                },
+                timeout,
+                static _ => false,
+                cancellationToken);
         }
     }
 }

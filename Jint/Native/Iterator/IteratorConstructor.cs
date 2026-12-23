@@ -53,6 +53,8 @@ internal sealed partial class IteratorConstructor : Constructor
         // 2. For each element item of items, do
         foreach (var item in arguments)
         {
+            _engine.CheckConstraintsPeriodically();
+
             // a. If item is not an Object, throw a TypeError exception.
             if (item is not ObjectInstance obj)
             {
@@ -248,38 +250,20 @@ internal sealed partial class IteratorConstructor : Constructor
         // Per spec: iterate and call GetIteratorFlattenable for each element immediately
         var iters = new List<IteratorInstance.ObjectIterator>();
         var iterablesIterator = iterablesObj.GetIterator(_realm);
-        var inputIterClosed = false;
 
         try
         {
-            while (iterablesIterator.TryIteratorStep(out var result))
+            while (iterablesIterator.TryIteratorStepValue(out var value))
             {
-                var value = result.Get(CommonProperties.Value);
-
                 // GetIteratorFlattenable handles non-objects by throwing TypeError
-                try
-                {
-                    var iterator = GetIteratorFlattenable(value, StringHandlingType.RejectStrings, out _);
-                    iters.Add(iterator);
-                }
-                catch
-                {
-                    // IfAbruptCloseIterators: close (inputIter + iters) in reverse
-                    // Per spec, reverse order of [inputIter, ...iters] = iters in reverse, then inputIter
-                    inputIterClosed = true;
-                    CloseIteratorsReverse(iters);
-                    iterablesIterator.Close(CompletionType.Throw);
-                    throw;
-                }
+                iters.Add(GetIteratorFlattenable(value, StringHandlingType.RejectStrings, out _));
             }
         }
         catch
         {
-            // If iterablesIterator step throws, close collected iterators
-            if (!inputIterClosed)
-            {
-                CloseIteratorsReverse(iters);
-            }
+            // IfAbruptCloseIterators over [inputIter, ...iters], in reverse. A step that threw left inputIter done.
+            CloseIteratorsReverse(iters);
+            iterablesIterator.CloseIfNotDone(CompletionType.Throw);
             throw;
         }
 
@@ -317,51 +301,23 @@ internal sealed partial class IteratorConstructor : Constructor
         if (paddingIterator != null)
         {
             paddingValues = new JsValue[iters.Count];
-            var usingIterator = true;
-
             try
             {
-                for (var i = 0; i < iters.Count; i++)
+                for (var i = 0; i < paddingValues.Length; i++)
                 {
-                    if (usingIterator)
-                    {
-                        if (paddingIterator.TryIteratorStep(out var paddingResult))
-                        {
-                            paddingValues[i] = paddingResult.Get(CommonProperties.Value);
-                        }
-                        else
-                        {
-                            // Padding iterator exhausted
-                            usingIterator = false;
-                            paddingValues[i] = Undefined;
-                        }
-                    }
-                    else
-                    {
-                        paddingValues[i] = Undefined;
-                    }
+                    paddingValues[i] = !paddingIterator.Done && paddingIterator.TryIteratorStepValue(out var padding)
+                        ? padding
+                        : Undefined;
                 }
+
+                // If padding iterator wasn't exhausted, close it
+                paddingIterator.CloseIfNotDone(CompletionType.Normal);
             }
             catch
             {
-                // If IteratorStepValue throws, close all collected iters
+                // Whether a step or the close threw, close all collected iters
                 CloseIteratorsReverse(iters);
                 throw;
-            }
-
-            // If padding iterator wasn't exhausted, close it
-            if (usingIterator)
-            {
-                try
-                {
-                    paddingIterator.Close(CompletionType.Normal);
-                }
-                catch
-                {
-                    // If closing padding iterator throws, close all collected iters
-                    CloseIteratorsReverse(iters);
-                    throw;
-                }
             }
         }
 
@@ -458,6 +414,7 @@ internal sealed partial class IteratorConstructor : Constructor
             OwnPropertyProbe probe;
             try
             {
+                _engine.CheckConstraintsPeriodically();
                 probe = iterablesObj.ProbeOwnPropertyChecked(key);
             }
             catch
@@ -511,6 +468,7 @@ internal sealed partial class IteratorConstructor : Constructor
             {
                 for (var i = 0; i < keysList.Count; i++)
                 {
+                    _engine.CheckConstraintsPeriodically();
                     var key = keysList[i];
                     paddingValues[i] = paddingObj.Get(key);
                 }

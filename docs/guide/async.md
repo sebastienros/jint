@@ -70,6 +70,8 @@ A non-promise is returned immediately. A rejected promise produces `PromiseRejec
 Parsing errors, script errors, rejected promises, and execution-limit failures arrive through the returned
 `Task`; put the `try`/`catch` around `await`. Only usage errors throw before a task represents the operation:
 null or invalid prepared arguments, or an `InvalidOperationException` because the engine is already in use.
+`UnwrapIfPromiseAsync` may first have to [wait for a callback](./thread-safety.md#waiting-while-a-callback-runs);
+if it finds the engine in use after that, the `InvalidOperationException` arrives through the task.
 
 Always await an async entry before returning an engine to a pool or disposing it.
 

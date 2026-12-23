@@ -789,12 +789,12 @@ public sealed partial class Page : IAsyncDisposable
                 engine.Tasks.ProcessTask();
                 PageRuntime.Find(engine)?.UpdateRendering();
             }
-            catch (Exception exception) when (PageBudget.IsBudgetFailure(exception))
+            catch (Exception exception)
             {
-                // A job that ran out of budget ends; the wait does not, because the next drain gets a budget
-                // of its own and the caller's own ceiling is what bounds this loop.
-                _recorder.Add(PageErrorKind.BudgetExceeded, exception.Message, "PageLoop");
-                _observer?.TaskStopped(exception);
+                // A task that fails ends; the wait does not, because the next one has limits of its own and the
+                // caller's ceiling is what bounds this loop. Timing alone decides whether a task runs here or in
+                // the page's own loop, so its failure is reported the same way in both.
+                PumpFailed(exception);
             }
 
             if (engine.Tasks.TimeUntilNextScheduledWork is not { } next)

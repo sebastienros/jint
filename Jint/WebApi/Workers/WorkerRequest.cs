@@ -206,9 +206,9 @@ public sealed class WorkerRequest
     /// <para>
     /// <b>What a replayed constraint is actually worth on an engine that is only ever pumped.</b>
     /// <c>ProcessTasks</c> runs jobs raw rather than through <c>ExecuteWithConstraints</c>, so nothing calls
-    /// <c>ResetConstraints()</c> between them: a replayed <c>TimeoutInterval</c> <b>never fires</b> (its
-    /// deadline stays at the unarmed sentinel) and <c>MaxStatements</c> becomes a <i>lifetime</i> budget that
-    /// eventually throws forever rather than a per-run one. <b>Memory is the exception</b>: every event-loop
+    /// <c>ResetConstraints()</c> between them: once the worker's script has started, a replayed
+    /// <c>TimeoutInterval</c> (which counts only while a turn runs) and <c>MaxStatements</c> are <i>lifetime</i>
+    /// budgets that eventually throw forever rather than per-run ones. <b>Memory is the exception</b>: every event-loop
     /// job runs inside an allocation segment and is checked as it completes, carrying the operation state
     /// captured when the job was registered across continuations and thread hops, so a replayed
     /// <c>LimitMemory</c> genuinely bounds each job chain on a pumped worker. The worker budget is therefore a

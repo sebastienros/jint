@@ -82,15 +82,8 @@ internal sealed class WeakSetConstructor : Constructor
             try
             {
                 var args = new JsValue[1];
-                var iterations = 0;
                 do
                 {
-                    // Check constraints periodically so a huge (or native-backed) iterable cannot run uninterrupted.
-                    if (++iterations % Engine.ConstraintCheckInterval == 0)
-                    {
-                        _engine.Constraints.Check();
-                    }
-
                     if (!iterable.TryIteratorStepValue(out var nextValue))
                     {
                         return set;
@@ -98,6 +91,7 @@ internal sealed class WeakSetConstructor : Constructor
 
                     args[0] = nextValue;
                     adder.Call(set, args);
+                    _engine.CheckAmortizedConstraintsAfterNativeStep();
                 } while (true);
             }
             catch

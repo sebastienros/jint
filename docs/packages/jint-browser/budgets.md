@@ -29,7 +29,9 @@ Important defaults:
 | `MaxImageRequests` | 1,000 | Image requests started per document; `0` fetches none |
 | `MaxRedirects` | 20 | One redirect chain |
 
-A turn is one posted page call, one event-loop drain, or one inline script. A host call exceeding its turn budget faults with `TimeoutException`; a runaway script or queued callback becomes a `PageErrorKind.BudgetExceeded`, and the page remains usable.
+A turn is one posted page call, one task with its microtasks (such as a timer callback), or one inline script. A host call exceeding its turn budget faults with `TimeoutException`; a runaway script or queued callback becomes a `PageErrorKind.BudgetExceeded`, and the page remains usable.
+
+The engine limits that `ForUntrustedContent` or `ConfigureEngine` set, `LimitStatements` and `LimitExecutionTime`, start again for each turn and for each call into the engine.
 
 `NavigationOptions.Timeout` separately bounds a whole navigation. `WaitForIdleAsync` and `WaitForNetworkIdleAsync` also take caller-supplied ceilings.
 

@@ -134,9 +134,17 @@ internal abstract partial class IteratorInstance : ObjectInstance
     /// on failure should step through this and close through <see cref="CloseIfNotDone"/>, so that
     /// "abrupt while stepping" and "abrupt while processing" cannot be confused — and so that the
     /// distinction is re-established on every iteration rather than only on the first.
+    /// <para>
+    /// It makes the periodic constraint check of such a loop as well (<see cref="Engine.CountBuiltInStep"/>).
+    /// </para>
     /// </summary>
     internal bool TryIteratorStepValue([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out JsValue? value)
     {
+        if (_engine.CountBuiltInStep())
+        {
+            CheckConstraintsBetweenSteps();
+        }
+
         try
         {
             if (!TryStepValue(out value))
@@ -165,6 +173,11 @@ internal abstract partial class IteratorInstance : ObjectInstance
     /// </summary>
     internal bool TryIteratorStepWithoutValue()
     {
+        if (_engine.CountBuiltInStep())
+        {
+            CheckConstraintsBetweenSteps();
+        }
+
         try
         {
             if (!TryStepWithoutValue())
@@ -181,6 +194,25 @@ internal abstract partial class IteratorInstance : ObjectInstance
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Checks the constraints before a step, and closes the iterator when one fails, as a <c>for</c>-<c>of</c> does.
+    /// Not every consumer has something to close it with; one that has finds the record done.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void CheckConstraintsBetweenSteps()
+    {
+        try
+        {
+            _engine.Constraints.Check();
+        }
+        catch
+        {
+            Done = true;
+            Close(CompletionType.Throw);
+            throw;
+        }
     }
 
     /// <summary>
@@ -592,6 +624,11 @@ internal abstract partial class IteratorInstance : ObjectInstance
             var jsValue = value is not null
                 ? _nextMethod.Call(_target, [value])
                 : _nextMethod.Call(_target, Arguments.Empty);
+
+            // Both next and the callback a consumer ran since the last step may be native, and then this is the
+            // only place the loop over them is sure to pass.
+            _target.Engine.CheckAmortizedConstraintsAfterNativeStep();
+
             var instance = jsValue as ObjectInstance;
             if (instance is null)
             {

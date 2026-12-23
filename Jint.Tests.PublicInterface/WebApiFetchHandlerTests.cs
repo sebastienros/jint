@@ -845,7 +845,7 @@ public class WebApiFetchHandlerTests
     /// It is a pin for every constraint kind and not only for itself. The engine resets constraints in one
     /// loop over all of them, and each built-in's per-run state is established by nothing but its own
     /// <see cref="Constraint.Reset"/> — <c>MaxStatementsConstraint</c> zeroes its counter there and
-    /// <c>TimeConstraint</c> captures its deadline there. So the cadence this observes is exactly the cadence
+    /// <c>TimeConstraint</c> starts its interval there. So the cadence this observes is exactly the cadence
     /// at which a statement allowance is refilled and a wall-clock deadline re-armed.
     /// <para>
     /// That indirection is what the <i>timeout</i> half of the property is pinned through: watching a deadline
@@ -1162,9 +1162,9 @@ public class WebApiFetchHandlerTests
                 options.Constraints.TimeProvider = clock;
             });
 
-        // Time the host spent between requests is the host's, not the script's. Entering the engine is what
-        // arms the wall-clock budget — a TimeConstraint otherwise measures from the moment the previous entry
-        // returned — so a request arriving long afterwards still gets its whole allowance. The dispatch is
+        // Time the host spent between requests is the host's, not the script's. The clock of a
+        // TimeConstraint stands still between entries and starts with the whole interval when the engine is
+        // entered, so a request arriving long afterwards still gets its whole allowance. The dispatch is
         // bracketed in exactly what Engine.Call brackets the registered-handler route in, which is what makes
         // that true here as well. The constraint's clock is the test's own and stands still while the script
         // runs, so only the host's time can spend the allowance, and a loaded machine cannot.
