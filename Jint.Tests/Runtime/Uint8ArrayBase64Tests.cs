@@ -83,4 +83,37 @@ public class Uint8ArrayBase64Tests
         Invoking(() => _engine.Evaluate($"Uint8Array.fromBase64({input}, {options})"))
             .Should().Throw<Jint.Runtime.JavaScriptException>();
     }
+
+    /// <summary>
+    /// Both methods answer with <i>OrdinaryObjectCreate(%Object.prototype%)</i>
+    /// (https://tc39.es/ecma262/#sec-uint8array.prototype.setfrombase64,
+    /// https://tc39.es/ecma262/#sec-uint8array.prototype.setfromhex). The Object constructor stood there instead, so the
+    /// result was an object that inherited <c>keys</c> and <c>assign</c> (sebastienros/jint#4982).
+    /// </summary>
+    [Theory]
+    [InlineData("setFromBase64('Zm9v')", """{"read":4,"written":3}""")]
+    [InlineData("setFromHex('666f6f')", """{"read":6,"written":3}""")]
+    public void TheResultIsAnOrdinaryObject(string call, string json)
+    {
+        _engine.Execute("var result = new Uint8Array(3)." + call + ";");
+
+        _engine.Evaluate("Object.getPrototypeOf(result) === Object.prototype").AsBoolean().Should().BeTrue();
+        _engine.Evaluate("[String(result), result instanceof Object, result.constructor === Object, typeof result.keys, typeof result.name].join()").AsString()
+            .Should().Be("[object Object],true,true,undefined,undefined");
+        _engine.Evaluate("JSON.stringify(result)").AsString().Should().Be(json);
+        _engine.Evaluate("Reflect.ownKeys(result).join()").AsString().Should().Be("read,written");
+        _engine.Evaluate("Object.values(Object.getOwnPropertyDescriptors(result)).every(d => d.writable && d.enumerable && d.configurable)").AsBoolean().Should().BeTrue();
+        _engine.Evaluate("Object.isExtensible(result)").AsBoolean().Should().BeTrue();
+    }
+
+    /// <summary>The prototype comes from the realm of the function, not of its caller.</summary>
+    [Theory]
+    [InlineData("setFromBase64", "Zm9v")]
+    [InlineData("setFromHex", "666f6f")]
+    public void TheResultsPrototypeIsOfTheFunctionsRealm(string method, string input)
+    {
+        _engine.Evaluate($$"""
+            new ShadowRealm().evaluate("Object.getPrototypeOf(new Uint8Array(3).{{method}}('{{input}}')) === Object.prototype");
+            """).AsBoolean().Should().BeTrue();
+    }
 }

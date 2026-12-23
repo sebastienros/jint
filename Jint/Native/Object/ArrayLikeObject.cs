@@ -393,7 +393,7 @@ public abstract class ArrayLikeObject : ObjectInstance
         return base.DefineOwnProperty(property, desc);
     }
 
-    internal sealed override uint GetLength() => Length;
+    internal sealed override ulong LengthOfArrayLike() => Length;
 
     // Identity-compare the resolved @@iterator against the realm's captured %Array.prototype.values%, exactly as
     // ArrayInstance does: a host that wired the original array iterator gets the destructuring fast path, one

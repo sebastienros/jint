@@ -296,37 +296,12 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
         {
         }
 
-        private double GetIntegerLength()
-        {
-            var descValue = _target.Get(CommonProperties.Length);
-            if (descValue is not null)
-            {
-                return TypeConverter.ToInteger(descValue);
-            }
-
-            return 0;
-        }
-
         public override ulong GetSmallestIndex(ulong length)
         {
             return _target.GetSmallestIndex(length);
         }
 
-        /// <summary>
-        /// The only <see cref="ArrayOperations"/> whose length is not bounded by the array index range: an
-        /// arbitrary array-like carries whatever <c>ToLength</c> made of its own <c>"length"</c>, so the clamp
-        /// at <see cref="MaxArrayLikeLength"/> is what keeps the conversion in range on every target framework.
-        /// </summary>
-        public override ulong GetLongLength()
-        {
-            var integerLength = GetIntegerLength();
-            if (integerLength <= 0)
-            {
-                return 0;
-            }
-
-            return (ulong) System.Math.Min(integerLength, MaxArrayLikeLength);
-        }
+        public override ulong GetLongLength() => _target.LengthOfArrayLike();
 
         public override void SetLength(ulong length)
             => _target.Set(CommonProperties.Length, length, true);
@@ -480,39 +455,10 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
 
         public override ulong GetSmallestIndex(ulong length) => 0;
 
-        // This lane serves the *array-like* algorithms -- the Array.prototype generics a typed array can be
-        // the receiver of, Array.from, apply-spreading -- and every one of them says
-        // "Let len be ? LengthOfArrayLike(O)", which is ToLength(? Get(O, "length"))
-        // (https://tc39.es/ecma262/#sec-lengthofarraylike). Usually that resolves to the accessor on
-        // %TypedArray%.prototype and agrees with the intrinsic length, but not when the object carries an
-        // own "length" of its own: "length" is not a canonical numeric index string, so
-        // Object.defineProperty(ta, "length", ...) installs an ordinary own property that shadows the
-        // accessor, and Array.prototype.sort.call(ta) must then sort only that many elements.
-        // %TypedArray%.prototype's own methods do not come through here -- they read the intrinsic length
-        // directly -- so nothing that must ignore an own "length" is affected. The clamp is ToLength's own
-        // 2^53-1, not the array index range: a shadowing own "length" is an ordinary property and nothing
-        // narrows what LengthOfArrayLike makes of it.
+        // The two differ when script gives the typed array a "length" of its own: the array-like algorithms, which are
+        // the usual callers, have to read that one. See ForIntrinsicLength for the others.
         public override ulong GetLongLength()
-        {
-            if (_useIntrinsicLength)
-            {
-                return _target.GetLength();
-            }
-
-            var descValue = _target.Get(CommonProperties.Length);
-            if (descValue is not null)
-            {
-                var length = TypeConverter.ToInteger(descValue);
-                if (length <= 0)
-                {
-                    return 0;
-                }
-
-                return (ulong) System.Math.Min(length, MaxArrayLikeLength);
-            }
-
-            return 0;
-        }
+            => _useIntrinsicLength ? _target.GetLength() : _target.LengthOfArrayLike();
 
         // Every caller of this is a spec step spelled "Perform ? Set(O, "length", len, true)" -- Array.from,
         // Array.fromAsync and the Array.prototype generics that a typed array can be the receiver of. A typed

@@ -60,7 +60,7 @@ internal sealed partial class Uint8ArrayPrototype : Prototype
             throw result.Error;
         }
 
-        var resultObject = OrdinaryObjectCreate(_engine, _engine.Intrinsics.Object);
+        var resultObject = OrdinaryObjectCreate(_engine, _realm.Intrinsics.Object.PrototypeObject);
         resultObject.CreateDataPropertyOrThrow("read", result.Read);
         resultObject.CreateDataPropertyOrThrow("written", result.Bytes.Length);
         return resultObject;
@@ -103,7 +103,7 @@ internal sealed partial class Uint8ArrayPrototype : Prototype
             throw result.Error;
         }
 
-        var resultObject = OrdinaryObjectCreate(_engine, _engine.Intrinsics.Object);
+        var resultObject = OrdinaryObjectCreate(_engine, _realm.Intrinsics.Object.PrototypeObject);
         resultObject.CreateDataPropertyOrThrow("read", result.Read);
         resultObject.CreateDataPropertyOrThrow("written", result.Bytes.Length);
         return resultObject;

@@ -269,4 +269,318 @@ public class ArrayLikeLengthClampTests
 
         Assert.Equal("RangeError", result);
     }
+
+    /// <summary>
+    /// <c>Array.prototype.at</c> touches one index, so it is cheap at any length. It read the length into 32 bits
+    /// (sebastienros/jint#4988). Index -1 is the last element, at length - 1.
+    /// </summary>
+    [Theory]
+    [InlineData("4294967296", "4294967295")]
+    [InlineData("4294967298", "4294967297")]
+    [InlineData("9007199254740991", "9007199254740990")]
+    [InlineData("9007199254740992", "9007199254740990")]
+    [InlineData("Infinity", "9007199254740990")]
+    public void AtReadsTheLastElementOfAnArrayLikeAboveTheIndexRange(string length, string last)
+    {
+        var result = Run(
+            "var o = {length: " + length + ", 0: 'zero', 1: 'one', '" + last + "': 'last'};" +
+            "var at = function (index) { return Array.prototype.at.call(o, index); };" +
+            "return [at(-1), at(" + last + "), at(0), at(1), at(-" + last + "), at(-" + last + " - 1), at(-" + last + " - 2), at(" + last + " + 1)].join();");
+
+        // The two indexes that count from the end land on 1 and on 0, and the two after them are out of range.
+        Assert.Equal("last,last,zero,one,one,zero,,", result);
+    }
+
+    [Theory]
+    [InlineData("-5")]
+    [InlineData("NaN")]
+    [InlineData("-Infinity")]
+    [InlineData("0")]
+    [InlineData("undefined")]
+    public void AtReadsNothingForALengthThatClampsToZero(string length)
+    {
+        var result = Run(
+            "var o = {length: " + length + ", get 0() { throw 'read'; }, get '-1'() { throw 'read'; }};" +
+            "return [Array.prototype.at.call(o, 0), Array.prototype.at.call(o, -1)].join();");
+
+        Assert.Equal(",", result);
+    }
+
+    /// <summary>
+    /// The length of a typed array is <i>Get(O, "length")</i> as well: an own property shadows the prototype's accessor.
+    /// <c>at</c> asked the buffer instead, where every other generic read the property (sebastienros/jint#4988).
+    /// </summary>
+    [Theory]
+    [InlineData("2", "20,,10,")]
+    [InlineData("4294967298", ",,10,")]
+    [InlineData("0", ",,,")]
+    public void AtReadsTheOwnLengthOfATypedArray(string length, string expected)
+    {
+        var result = Run(
+            "var b = new Uint8Array([10, 20, 30, 40]);" +
+            "Object.defineProperty(b, 'length', { value: " + length + " });" +
+            "var at = function (index) { return Array.prototype.at.call(b, index); };" +
+            "return [at(-1), at(" + length + " - 1 + 1), at(0), at(-5)].join();");
+
+        Assert.Equal(expected, result);
+    }
+
+    [Fact]
+    public void AtFollowsALengthTrackingTypedArray()
+    {
+        var result = Run(
+            "var buffer = new ArrayBuffer(4, { maxByteLength: 8 });" +
+            "var b = new Uint8Array(buffer), fixed = new Uint8Array(buffer, 2, 2);" +
+            "var at = function (o, index) { return String(Array.prototype.at.call(o, index)); };" +
+            "b[3] = 9; var seen = [at(b, -1), at(fixed, -1)];" +
+            "buffer.resize(8); b[7] = 7; seen.push(at(b, -1), at(fixed, -1));" +
+            "buffer.resize(2); seen.push(at(b, -1), at(fixed, -1), at(fixed, 0));" +
+            "seen.push(at(b, { valueOf: function () { buffer.resize(1); return -1; } }));" +
+            "buffer.transfer(); seen.push(at(b, 0));" +
+            "return seen.join();");
+
+        Assert.Equal("9,9,7,9,0,undefined,undefined,undefined,undefined", result);
+    }
+
+    [Theory]
+    [InlineData("['a', 'b', 'c']")]
+    [InlineData("Object.freeze(['a', 'b', 'c'])")]
+    [InlineData("{ length: 3, 0: 'a', 1: 'b', 2: 'c' }")]
+    [InlineData("new Proxy(['a', 'b', 'c'], {})")]
+    [InlineData("'abc'")]
+    public void AtTakesEveryIndexTheSpecificationDoes(string receiver)
+    {
+        var result = Run(
+            "var o = " + receiver + ";" +
+            "return [Infinity, -Infinity, NaN, -0, -0.5, 1.9, -1.9, '1', undefined, 1e20, -1e20, 4294967296, -4294967295, 3, -3, -4]" +
+            ".map(function (index) { return Array.prototype.at.call(o, index); }).join();");
+
+        Assert.Equal(",,a,a,a,b,c,b,a,,,,,,a,", result);
+    }
+
+    /// <summary>
+    /// The five built-ins that take one relative index agree on which element it names: a negative one counts from the
+    /// end, and one outside the range is undefined for <c>at</c> and a RangeError for <c>with</c>.
+    /// </summary>
+    [Theory]
+    [InlineData("function (i) { return ['a', 'b', 'c'].at(i); }", ",,a,a,a,b,c,b,a,,,,,,a,")]
+    [InlineData("function (i) { return 'abc'.at(i); }", ",,a,a,a,b,c,b,a,,,,,,a,")]
+    [InlineData("function (i) { return new Uint8Array([1, 2, 3]).at(i); }", ",,1,1,1,2,3,2,1,,,,,,1,")]
+    [InlineData("function (i) { return replaced(['a', 'b', 'c'].with(i, 'X'), 'X'); }", "R,R,0,0,0,1,2,1,0,R,R,R,R,R,0,R")]
+    [InlineData("function (i) { return replaced(new Uint8Array([1, 2, 3]).with(i, 9), 9); }", "R,R,0,0,0,1,2,1,0,R,R,R,R,R,0,R")]
+    public void EveryRelativeIndexResolvesAlike(string builtIn, string expected)
+    {
+        var result = Run(
+            "function replaced(a, value) { return a.length === 3 ? a.indexOf(value) : 'length ' + a.length; }" +
+            "var builtIn = " + builtIn + ";" +
+            "return [Infinity, -Infinity, NaN, -0, -0.5, 1.9, -1.9, '1', undefined, 1e20, -1e20, 4294967296, -4294967295, 3, -3, -4]" +
+            ".map(function (index) { try { return builtIn(index); } catch (e) { return e instanceof RangeError ? 'R' : String(e); } }).join();");
+
+        Assert.Equal(expected, result);
+    }
+
+    /// <summary>ToObject, then the length, then the index, then one [[Get]] and no [[HasProperty]].</summary>
+    [Fact]
+    public void AtReadsTheLengthBeforeTheIndex()
+    {
+        Assert.Equal("string length,index,string 2,x", Run(
+            "var log = [];" +
+            "var o = new Proxy({ length: 3, 2: 'x' }, {" +
+            "  get: function (t, k) { log.push(typeof k + ' ' + k); return t[k]; }," +
+            "  has: function (t, k) { log.push('has ' + k); return k in t; } });" +
+            "log.push(Array.prototype.at.call(o, { valueOf: function () { log.push('index'); return -1; } }));" +
+            "return log.join();"));
+
+        Assert.Equal("TypeError", Run("try { Array.prototype.at.call(null, { valueOf: function () { throw 'index'; } }); } catch (e) { return e.name; }"));
+        Assert.Equal("length", Run("try { Array.prototype.at.call({ get length() { throw 'length'; } }, { valueOf: function () { throw 'index'; } }); } catch (e) { return e; }"));
+        Assert.Equal("undefined", Run("var a = [1, 2, 3]; return String(a.at({ valueOf: function () { a.length = 1; return -1; } }));"));
+        Assert.Equal("3", Run("var a = [1, 2, 3]; return String(a.at({ valueOf: function () { a.push(4); return -1; } }));"));
+    }
+
+    /// <summary>
+    /// The nested array is flattened over its own <i>LengthOfArrayLike</i>
+    /// (https://tc39.es/ecma262/#sec-flattenintoarray). At 2^32 a truncated length is 0 and nothing is asked for.
+    /// </summary>
+    [Theory]
+    [InlineData("[nested].flat()")]
+    [InlineData("[0].flatMap(function () { return nested; })")]
+    [InlineData("Array.prototype.flat.call({ length: 1, 0: nested })")]
+    [InlineData("withSpecies([nested]).flat()")]
+    public void FlatAsksForElementZeroOfANestedArrayAboveTheIndexRange(string call)
+    {
+        var result = Run(
+            "function withSpecies(a) { a.constructor = {}; a.constructor[Symbol.species] = function () { return []; }; return a; }" +
+            "var nested = new Proxy([], {" +
+            "  get: function (t, k) { return k === 'length' ? 4294967296 : t[k]; }," +
+            "  has: function (t, k) { throw 'asked for ' + k; } });" +
+            "try { return 'length ' + " + call + ".length; } catch (e) { return String(e); }");
+
+        Assert.Equal("asked for 0", result);
+    }
+
+    /// <summary>
+    /// The number of captures is the result's <i>LengthOfArrayLike</i> less one
+    /// (https://tc39.es/ecma262/#sec-regexp.prototype-@@replace), and a script's own <c>exec</c> returns the result.
+    /// </summary>
+    [Theory]
+    [InlineData("1", "[x]yz")]
+    [InlineData("0", "[x]yz")]
+    [InlineData("-3", "[x]yz")]
+    [InlineData("2", "asked for 1")]
+    [InlineData("2147483653", "asked for 1")] // 2^31 + 5 -- an int length went negative
+    [InlineData("4294967297", "asked for 1")] // 2^32 + 1 -- 32 bits kept 1, so no capture
+    [InlineData("Infinity", "asked for 1")]
+    public void RegExpReplaceReadsTheCapturesTheResultsLengthCounts(string length, string expected)
+    {
+        var result = Run(
+            "var r = /./; r.exec = function () { return { length: " + length + ", 0: 'x', index: 0, get 1() { throw 'asked for 1'; } }; };" +
+            "try { return 'xyz'.replace(r, '[$&]'); } catch (e) { return String(e); }");
+
+        Assert.Equal(expected, result);
+    }
+
+    [Fact]
+    public void RegExpReplaceReadsTheOwnLengthOfATypedArrayResult()
+    {
+        var result = Run(
+            "var b = new Uint8Array([10, 20, 30, 40]); b.index = 0; Object.defineProperty(b, 'length', { value: 2 });" +
+            "var r = /./; r.exec = function () { return b; };" +
+            "return 'xyz'.replace(r, function () { return Array.prototype.join.call(arguments, '|'); });");
+
+        // "10" is two characters long, so the match covers "xy".
+        Assert.Equal("10|20|0|xyzz", result);
+    }
+
+    /// <summary>
+    /// <c>split</c> counts the captures as <c>replace</c> does, and its limit ends the loop that adds them. An
+    /// <c>int</c> count kept the low 32 bits: 1 capture for a length of 2^32 + 2, and none for Infinity.
+    /// </summary>
+    [Theory]
+    [InlineData("4294967298", "5", "[\"\",\"a\",\"b\",\"c\",null]")]
+    [InlineData("Infinity", "3", "[\"\",\"a\",\"b\"]")]
+    [InlineData("3", "undefined", "[\"\",\"a\",\"b\",\"yz\"]")]
+    [InlineData("1", "undefined", "[\"\",\"yz\"]")]
+    [InlineData("0", "undefined", "[\"\",\"yz\"]")]
+    [InlineData("-5", "undefined", "[\"\",\"yz\"]")]
+    public void RegExpSplitAddsTheCapturesTheResultsLengthCounts(string length, string limit, string expected)
+    {
+        var result = Run(
+            "function Splitter() { this.exec = function () { this.lastIndex = 1; return { length: " + length + ", index: 0, 1: 'a', 2: 'b', 3: 'c' }; }; }" +
+            "var r = /x/; r.constructor = {}; r.constructor[Symbol.species] = Splitter;" +
+            "return JSON.stringify('xyz'.split(r, " + limit + "));");
+
+        Assert.Equal(expected, result);
+    }
+
+    /// <summary>
+    /// A capture count is script's to choose, so the loop that reads the captures checks the constraints as the one
+    /// around it does. The getter is the test's own stop: without the check the loop would run on.
+    /// </summary>
+    [Theory]
+    [InlineData("'xyz'.replace(r, '')")]
+    [InlineData("'xyz'.split(r)")]
+    public void ReadingTheCapturesChecksTheConstraints(string call)
+    {
+        var constraint = new CountingConstraint();
+        var engine = new Engine(options => options.Constraint(constraint));
+        var script = """
+            var r = /./, result = { index: 0, 0: 'x', length: LENGTH };
+            Object.defineProperty(result, LENGTH - 1, { get: function () { throw 'stop'; } });
+            r.exec = function () { this.lastIndex = 1; return result; };
+            r.constructor = {}; r.constructor[Symbol.species] = function () { return r; };
+            try { CALL; } catch (e) { e; }
+            """.Replace("CALL", call);
+
+        engine.Evaluate(script.Replace("LENGTH", "3")).AsString().Should().Be("stop");
+        var baseline = constraint.Count;
+
+        constraint.Count = 0;
+        engine.Evaluate(script.Replace("LENGTH", "30001")).AsString().Should().Be("stop");
+
+        (constraint.Count - baseline).Should().BeGreaterThanOrEqualTo(2);
+    }
+
+    private sealed class CountingConstraint : Constraint
+    {
+        public int Count;
+
+        public override void Check() => Count++;
+
+        public override void Reset()
+        {
+        }
+    }
+
+    /// <summary>
+    /// The methods that take a predicate read the length of an array-like as every other one does: what is not a number, or
+    /// is below 1, leaves nothing to visit.
+    /// </summary>
+    [Theory]
+    [InlineData("find")]
+    [InlineData("findIndex")]
+    [InlineData("findLast")]
+    [InlineData("findLastIndex")]
+    [InlineData("some")]
+    [InlineData("every")]
+    public void APredicateIsNotCalledForALengthThatIsNotANumber(string method)
+    {
+        foreach (var length in new[] { "NaN", "undefined", "'x'", "-1", "-Infinity", "0.9" })
+        {
+            var result = Run(
+                "try { Array.prototype." + method + ".call({ length: " + length + ", 0: 'a' }, function (v, i) { throw 'called at ' + i; }); return 'not called'; }" +
+                "catch (e) { return String(e); }");
+
+            result.Should().Be("not called", "for {0}", length);
+        }
+    }
+
+    /// <summary>
+    /// The array-like branch of <see href="https://tc39.es/ecma262/#sec-%typedarray%.from">%TypedArray%.from</see>
+    /// hands the constructor the clamped length.
+    /// </summary>
+    [Theory]
+    [InlineData("4294967295", "4294967295")]
+    [InlineData("4294967296", "4294967296")]
+    [InlineData("4294967297", "4294967297")]
+    [InlineData("Infinity", "9007199254740991")]
+    [InlineData("-1", "0")]
+    public void TypedArrayFromHandsTheConstructorTheClampedLength(string length, string expected)
+    {
+        var result = Run(
+            "function C(n) { throw String(n); }" +
+            "try { return 'no throw ' + Uint8Array.from.call(C, { length: " + length + " }); } catch (e) { return String(e); }");
+
+        Assert.Equal(expected, result);
+    }
+
+    [Fact]
+    public void TypedArrayFromReadsTheOwnLengthOfATypedArray()
+    {
+        var result = Run(
+            "var b = new Uint8Array([10, 20, 30, 40]);" +
+            "Object.defineProperty(b, 'length', { value: 2 });" +
+            "Object.defineProperty(b, Symbol.iterator, { value: undefined });" +
+            "return Uint8Array.from(b).join();");
+
+        Assert.Equal("10,20", result);
+    }
+
+    /// <summary>
+    /// The property list of a replacer array is read over its <i>LengthOfArrayLike</i>
+    /// (https://tc39.es/ecma262/#sec-json.stringify step 5.b.ii).
+    /// </summary>
+    [Theory]
+    [InlineData("4294967296", "asked for 0")]
+    [InlineData("Infinity", "asked for 0")]
+    [InlineData("1", "asked for 0")]
+    [InlineData("0", "{}")]
+    [InlineData("-1", "{}")]
+    public void JsonStringifyReadsTheReplacerArrayOverItsClampedLength(string length, string expected)
+    {
+        var result = Run(
+            "var replacer = new Proxy([], { get: function (t, k) { if (k === 'length') return " + length + "; throw 'asked for ' + k; } });" +
+            "try { return JSON.stringify({ a: 1 }, replacer); } catch (e) { return String(e); }");
+
+        Assert.Equal(expected, result);
+    }
 }

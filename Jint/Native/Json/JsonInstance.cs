@@ -131,7 +131,7 @@ internal sealed partial class JsonInstance : BuiltinShapeObject
             if (obj.IsArray())
             {
                 var i = 0UL;
-                var len = TypeConverter.ToLength(obj.Get(CommonProperties.Length));
+                var len = obj.LengthOfArrayLike();
                 var elements = parseNode?.Elements;
                 while (i < len)
                 {

@@ -641,7 +641,7 @@ public class DefaultTypeConverter : ITypeConverter
                      arguments[i].GetCustomAttribute<ParamArrayAttribute>() is not null &&
                      function.Target is Function instance)
             {
-                for (var j = 0; j < instance.GetLength(); j++)
+                for (var j = 0; j < (long) instance.LengthOfArrayLike(); j++)
                 {
                     var returnLabel = Expression.Label(typeof(object));
                     var checkIndex = Expression.GreaterThanOrEqual(Expression.Property(param, nameof(Array.Length)), Expression.Constant(j));
