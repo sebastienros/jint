@@ -1,4 +1,5 @@
 #nullable enable
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Jint.Native;
 using Jint.Native.Atomics;
@@ -116,8 +117,11 @@ public class AtomicsWaiterRegistryTests
 
         engine.Evaluate("notified").AsNumber().Should().Be(1);
 
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
-        while (DateTime.UtcNow < deadline && engine.Evaluate("outcome").AsString() == "pending")
+        // A wedge ceiling: the assertion is what the wait settled with, never how many pumps it took. A wait
+        // the notify missed stays "pending" for its own three minutes, which no budget short of that could
+        // mistake for a slow runner.
+        var elapsed = Stopwatch.StartNew();
+        while (elapsed.Elapsed < TestBudgets.WedgeCeiling && engine.Evaluate("outcome").AsString() == "pending")
         {
             engine.Advanced.ProcessTasks();
             Thread.Sleep(5);
