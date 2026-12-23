@@ -86,7 +86,7 @@ public sealed class DefaultTimeZoneProvider : ITimeZoneProvider
         ["EET"] = "FLE Standard Time", // Eastern European Time (UTC+2)
         ["MET"] = "Romance Standard Time", // Middle European Time (UTC+1)
         ["WET"] = "GMT Standard Time", // Western European Time (UTC+0)
-        ["America/Ciudad_Juarez"] = "US Mountain Standard Time", // Added in TZDB 2022g
+        ["America/Ciudad_Juarez"] = "Mountain Standard Time", // Added in TZDB 2022g
         ["Antarctica/Troll"] = "W. Europe Standard Time", // UTC+0/+2 (approximation)
         ["Antarctica/Vostok"] = "Qyzylorda Standard Time", // UTC+5 (since Dec 2023)
         ["Asia/Urumqi"] = "Central Asia Standard Time", // UTC+6
