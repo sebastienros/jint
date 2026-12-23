@@ -10886,6 +10886,75 @@ locale:
 **What could break:** recorded or compared names, above all outside English, and code that expects a code back as it was
 written.
 
+### 4.316 Names, conversions and errors of more built-ins are the specification's
+
+Twelve reported differences are gone, with their relatives. What a script can see:
+
+| Script | 4.x / earlier 5.0 | 5.x |
+| --- | --- | --- |
+| `f = () => {}; f.name`, with `f` undeclared, in sloppy code | `""` | `"f"` |
+| ``tag`${log()}` `` with a `tag` that is not callable | `TypeError`, `log` is not called | `log` is called, then the `TypeError` |
+| `Array.prototype.length = 0` | the elements stay | they are deleted, as from any array |
+| `Array.prototype.at.call(o, -1)` for a typed array with a `length` of its own, or a length from 2^32 | another element, or `undefined` | the element at `length - 1` |
+| `new Uint8Array(3).setFromHex("666f6f")`, also `setFromBase64` | inherits from the `Object` function | an ordinary object |
+| `new Uint8Array(buffer, 2).toHex()`, also `toBase64` and a `subarray` | the bytes from the start of `buffer` | the bytes of the view |
+| `"abc".startsWith("abc", Infinity)`, also a position from 2^32 | `true`, the position wraps around | `false`, it is the end of the string |
+| `"abc".endsWith("abc", Infinity)`, also a position from 2^32 | `false`, the position wraps around | `true`, it is the end of the string |
+| `new Uint8Array([7]).indexOf(7, 2 ** 31)`, also `includes` | found | `-1`, there is nothing left to search |
+| `[].concat({ length: 2, 1: "x", [Symbol.isConcatSpreadable]: true })` | `undefined` at index 0 | a hole at index 0 |
+| `[].concat(a, a)` with an `a.length` of 4e9 | an array of the wrong length | `RangeError` |
+| `new BigInt(1)`, `Reflect.construct(BigInt, [1])` | a wrapper object | `TypeError`, before the value is converted |
+| `Object.getOwnPropertyDescriptor(Object, "length").configurable` | `false` | `true` |
+| `(async () => {}).constructor = 1` in strict code | assigned | `TypeError`, as the inherited `constructor` is read-only |
+| `String.prototype.search.call(a, b)`, also `match` | converts `b`, then `a` | converts `a`, then `b` |
+| `import(Symbol())`, `Promise.resolve(Symbol()).then(Math.abs)` | throws, out of the job queue in the second case | a rejected promise |
+| `JSON.stringify([1], null, new Proxy(new Number(2), {}))` | `TypeError` | `[1]`, the proxy is no number |
+| `JSON.stringify` of an object that contains itself | reads its keys or `length` again, then throws | throws first |
+| `getTimeZoneTransition("next")` before the year 1, `("previous")` after 9999 | `null` | the first or the last transition .NET's data has |
+
+- A class that is the default of a parameter or of a destructuring target has its name while its static fields and blocks run.
+  The default of a parenthesized target, `[(f) = () => {}] = []`, is no longer named.
+- `matchAll` takes a regular expression whose `Symbol.matchAll` is `undefined` as a string, `/b/g`, and not as its source.
+- The number of captures that `Symbol.replace` and `Symbol.split` read from a script's own `exec`, and the lengths
+  `%TypedArray%.from`, `flat` and `JSON.stringify` read, are no longer cut to 32 bits. `JSON.stringify` writes `[]` for a
+  proxied array with a negative length.
+- `includes` and `indexOf` of a sparse array answer for a start past its last element. They ended in an
+  `IndexOutOfRangeException` of .NET, which a script cannot catch.
+- `slice` and `substring` of a string take an end from 2^31 on as the end of the string on .NET Framework too, where they gave
+  `""`.
+- The last 99 nanoseconds before a time zone transition earlier than 1970 have the offset before it.
+
+A host can see this:
+
+- **Errors of callbacks.** A timer, event listener, `queueMicrotask`, `requestIdleCallback` or `PerformanceObserver` callback
+  that is a built-in and fails in a conversion, such as `setTimeout(Math.abs, 0, Symbol())`, is reported to the
+  `DiagnosticsSink`, and the queue goes on. Such an error came out of the call that pumped the queue. Without a sink it still
+  does. In a promise job it is a rejection now, and an unhandled one is reported as such.
+- **`ResultLimits`.** `JsonSerializer` and `JSON.stringify` check a container's depth, then for a cycle, and only then the number
+  of properties, as `Engine.ConvertResult` does. `ConvertResult` refuses a proxied array of 2^32 elements or more with
+  `ResultLimit.PropertyCount`, where it returned an empty array.
+- **Host array-likes.** For a cycle, `Length` and `GetOwnPropertyKeys` are called once less.
+- **Host objects that are equal.** `JSON.stringify`, `join` and `toLocaleString` find a cycle of CLR objects by reference. An
+  object inside another that its `Equals` takes for equal, such as two entities with the same id, was refused as a cycle, or
+  left out by the last two.
+- **`MaxArraySize`.** An array that grows element by element, as with `push`, reaches the limit. It was refused as soon as its store,
+  which doubles, would have passed it: at the 513th element with a limit of 1000.
+- **`TypeConverter.ToIntegerOrInfinity`** gives 0 for a number between -1 and 0, where it gave -0. So does `Atomics.store`.
+- **Time zones.** `DefaultTimeZoneProvider` reads offsets no closer than a day to the ends of .NET's range. Offsets on 0001-01-01
+  and 9999-12-31, and beyond, can differ: `Australia/Sydney` keeps `+11:00` to the end of 9999 on .NET 11. A provider of your
+  own is not affected.
+
+**What could break:** a script that calls `new BigInt(x)` and needs the wrapper object (use `Object(BigInt(x))`), one that tests a
+function's `name` for `""`, a test that recorded the order of conversions or of Proxy traps, and a host that catches the error of
+a callback around `ProcessTasks` although it has a `DiagnosticsSink`.
+
+([#5002](https://github.com/sebastienros/jint/pull/5002), [#5003](https://github.com/sebastienros/jint/pull/5003),
+[#5004](https://github.com/sebastienros/jint/pull/5004), [#5007](https://github.com/sebastienros/jint/pull/5007),
+[#5009](https://github.com/sebastienros/jint/pull/5009), [#5022](https://github.com/sebastienros/jint/pull/5022),
+[#5028](https://github.com/sebastienros/jint/pull/5028), [#5031](https://github.com/sebastienros/jint/pull/5031),
+[#5036](https://github.com/sebastienros/jint/pull/5036), [#5037](https://github.com/sebastienros/jint/pull/5037),
+[#5038](https://github.com/sebastienros/jint/pull/5038), [#5042](https://github.com/sebastienros/jint/pull/5042))
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so
