@@ -221,6 +221,19 @@ public class TemporalCalendarFieldsTests
         engine.Evaluate("outcome(() => Temporal.Duration.from({ days: 1 }).total({ unit: 'days', relativeTo: all }))").AsString().Should().Be("RangeError");
     }
 
+    /// <summary><c>relativeTo</c> passed such a code on to the calendar: <c>M5</c> ended in a CLR exception in <c>hebrew</c>.</summary>
+    [Theory]
+    [MemberData(nameof(Calendars))]
+    public void AnIllFormedMonthCodeIsRefusedInRelativeTo(string calendar)
+    {
+        var engine = EngineWithPrelude();
+        foreach (var monthCode in new[] { "", "M", "M5", "M05X", "X05" })
+        {
+            engine.Evaluate($"outcome(() => Temporal.Duration.from({{ days: 40 }}).total({{ unit: 'months', relativeTo: {{ calendar: '{calendar}', year: 5784, monthCode: '{monthCode}', day: 1 }} }}))")
+                .AsString().Should().Be("RangeError", monthCode);
+        }
+    }
+
     [Theory]
     [InlineData("{ era: 'ce' }")]
     [InlineData("{ eraYear: 2024 }")]
