@@ -44,12 +44,6 @@ public class ProtocolCitationTests
         RegexOptions.Compiled,
         TimeSpan.FromSeconds(5));
 
-    /// <summary>Directories a checkout carries that are not the repository's own sources.</summary>
-    private static readonly string[] _notSourceDirectories =
-    [
-        ".git", ".vs", "artifacts", "bin", "obj", "node_modules", "packages"
-    ];
-
     [Test]
     public void EveryProtocolCitationNamesSomethingTheVendoredDescriptionHas()
     {
@@ -104,13 +98,8 @@ public class ProtocolCitationTests
         var scanned = new HashSet<string>(ScannedFiles().Select(ProjectOf), StringComparer.Ordinal);
         var owners = new SortedSet<string>(StringComparer.Ordinal);
 
-        foreach (var file in Directory.EnumerateFiles(RepositoryPaths.Root, "*.cs", SearchOption.AllDirectories))
+        foreach (var file in RepositoryFiles.Below(RepositoryPaths.Root).Where(IsCSharp))
         {
-            if (!IsSource(file))
-            {
-                continue;
-            }
-
             foreach (var text in File.ReadLines(file))
             {
                 if (_domainDeclaration.IsMatch(text))
@@ -140,7 +129,7 @@ public class ProtocolCitationTests
 
     /// <summary>Every C# file in the checkout the citation check reads.</summary>
     private static IEnumerable<string> ScannedFiles()
-        => Directory.EnumerateFiles(RepositoryPaths.Root, "*.cs", SearchOption.AllDirectories).Where(IsSource);
+        => RepositoryFiles.Below(RepositoryPaths.Root).Where(IsCSharp);
 
     private static string? Resolve(global::Jint.DevTools.ProtocolGenerator.Protocol protocol, Match match)
     {
@@ -170,19 +159,8 @@ public class ProtocolCitationTests
         };
     }
 
-    /// <summary>Whether a file is one of the repository's own sources rather than build output.</summary>
-    private static bool IsSource(string path)
-    {
-        foreach (var segment in Relative(path).Split('/'))
-        {
-            if (Array.IndexOf(_notSourceDirectories, segment) >= 0)
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
+    private static bool IsCSharp(string path)
+        => Path.GetExtension(path).Equals(".cs", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The top-level directory a file belongs to, which here is its project.</summary>
     private static string ProjectOf(string path) => Relative(path).Split('/')[0];
