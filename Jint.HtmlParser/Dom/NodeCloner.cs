@@ -8,6 +8,11 @@ internal static class NodeCloner
     internal static Node Clone(Node source, Document document, bool deep, CustomElementRegistryIdentity? fallbackRegistry = null, CancellationToken cancellationToken = default)
         => CloneWithWork(source, document, deep, fallbackRegistry, (HtmlSelectWorkContext?) null, cancellationToken);
     internal static Node CloneWithWork(Node source, Document document, bool deep, CustomElementRegistryIdentity? fallbackRegistry, HtmlSelectWorkContext? context, CancellationToken cancellationToken = default)
+        => Copy(null, source, document, deep, fallbackRegistry, context, cancellationToken);
+    // The deep copy enters its parent, a copy itself, before it is filled: no insertion walks the ancestors for its contents.
+    internal static void CloneInto(Node parent, Node source)
+        => Copy(parent, source, parent.OwnerDocument!, true, null, null, default);
+    private static Node Copy(Node? parent, Node source, Document document, bool deep, CustomElementRegistryIdentity? fallbackRegistry, HtmlSelectWorkContext? context, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var selectWork = new HtmlSelectWork(document.SelectWorkProbe, context, cancellationToken);
@@ -17,6 +22,7 @@ internal static class NodeCloner
         }
 
         var root = CopySingleWithWork(source, document, fallbackRegistry, context, cancellationToken);
+        parent?.AppendClonedChild(root, context, cancellationToken);
         var pending = new Stack<Frame>();
         pending.Push(new Frame(source, root, deep, fallbackRegistry));
         while (pending.TryPop(out var frame))
