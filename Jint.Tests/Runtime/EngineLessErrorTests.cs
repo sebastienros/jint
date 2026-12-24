@@ -380,7 +380,7 @@ public class EngineLessErrorTests
         engine.Evaluate("outcome").AsString().Should().Be("pending");
     }
 
-    private sealed class CapturingHooks : JobCallbackHooks
+    internal sealed class CapturingHooks : JobCallbackHooks
     {
         protected internal override object? Capture(Engine engine) => this;
 

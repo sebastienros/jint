@@ -108,5 +108,6 @@ A built-in that acts on an abrupt completion itself (IfAbruptRejectPromise, a re
 `catch (Exception e) when (ThrowCompletion.Is(e))` and takes `ThrowCompletion.ValueOf(e, realm)`. A `Throw.*NoEngine`,
 `ToNumber` of a symbol for one, raises an internal exception that only a statement converts, and a callback, a getter or
 a conversion that is a built-in's too has no statement around it: `import(Symbol())` threw instead of rejecting, and a
-built-in `then` handler ended the run ([#4986](https://github.com/sebastienros/jint/issues/4986)). In a promise job
-`engine.Realm` is the pump's, so the realm there is the callback's `CreationRealm`.
+built-in `then` handler ended the run ([#4986](https://github.com/sebastienros/jint/issues/4986)). A promise job
+runs in the realm of its handler or `then` (`PromiseOperations.EnterJobRealm`), so `engine.Realm` is right there. An
+`IPromiseContinuation` starts in the pump's instead, and enters its own with a `RealmScope` before it creates anything.
