@@ -226,14 +226,14 @@ public class IntlNumberFormatPartsTests
         // A shared symbol with no shared sign is ambiguous collapsed, so it is not collapsed.
         ShouldCollapseAlike("en-US", "{ style: 'currency', currency: 'USD', maximumFractionDigits: 0 }", "3, 5", "$3 – $5");
 
-        // A suffix-currency locale sharing the trailing symbol: written once at the back, loose separator.
+        // A suffix-currency locale sharing the trailing symbol and its space: written once at the back, with the locale's separator.
         ShouldCollapseAlike("pt-PT", "{ style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }", "3, 5", "3 - 5 €");
         ShouldCollapseAlike("pt-PT", "{ style: 'currency', currency: 'EUR', signDisplay: 'always' }", "2.9, 3.1", "+2,90 - 3,10 €");
-        ShouldCollapseAlike("de-DE", "{ style: 'currency', currency: 'USD' }", "1, 5", "1,00 – 5,00 $");
+        ShouldCollapseAlike("de-DE", "{ style: 'currency', currency: 'USD' }", "1, 5", "1,00–5,00 $");
     }
 
     /// <summary>
-    /// A collapsed range still reports which end every surviving part came from.
+    /// A collapsed range still reports which end a part came from, and that what is written once belongs to both.
     /// </summary>
     [Test]
     public void ACollapsedRangeStillNamesEachPartsSource()
@@ -246,7 +246,7 @@ public class IntlNumberFormatPartsTests
 
         parts.Should().Be(
             """
-            [{"type":"plusSign","value":"+","source":"startRange"},{"type":"currency","value":"$","source":"startRange"},{"type":"integer","value":"2","source":"startRange"},{"type":"decimal","value":".","source":"startRange"},{"type":"fraction","value":"90","source":"startRange"},{"type":"literal","value":"–","source":"shared"},{"type":"integer","value":"3","source":"endRange"},{"type":"decimal","value":".","source":"endRange"},{"type":"fraction","value":"10","source":"endRange"}]
+            [{"type":"plusSign","value":"+","source":"shared"},{"type":"currency","value":"$","source":"shared"},{"type":"integer","value":"2","source":"startRange"},{"type":"decimal","value":".","source":"startRange"},{"type":"fraction","value":"90","source":"startRange"},{"type":"literal","value":"–","source":"shared"},{"type":"integer","value":"3","source":"endRange"},{"type":"decimal","value":".","source":"endRange"},{"type":"fraction","value":"10","source":"endRange"}]
             """);
     }
 
