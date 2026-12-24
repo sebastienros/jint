@@ -207,11 +207,12 @@ internal abstract partial class IteratorInstance
 
     /// <summary>
     /// The reaction to the Await of <see cref="AsyncIteratorClose(CompletionType, Action{JsValue})"/>: releases the native
-    /// state now that the answer has settled, then takes steps 5 to 8. The <c>TypeError</c> of step 7 is created in the
-    /// realm that was running when the close started. A host's <c>Dispose</c> can throw out of the release only when no
-    /// throw is leaving the close, and its exception is then what the close raises, converted as
-    /// <see cref="TryConvertHostException"/> converts one; this reaction has no capability that would take it otherwise.
-    /// Declined by the engine's interop exception handler, it propagates as it is.
+    /// state now that the answer has settled, then takes steps 5 to 8. It runs in the realm that was running when the
+    /// close started: the <c>TypeError</c> of step 7 belongs to it, and so does what the caller creates once the close is
+    /// over. A host's <c>Dispose</c> can throw out of the release only when no throw is leaving the close, and its
+    /// exception is then what the close raises, converted as <see cref="TryConvertHostException"/> converts one; this
+    /// reaction has no capability that would take it otherwise. Declined by the engine's interop exception handler, it
+    /// propagates as it is.
     /// </summary>
     private sealed class AsyncCloseContinuation : IPromiseContinuation
     {
@@ -230,6 +231,7 @@ internal abstract partial class IteratorInstance
 
         public void Invoke(Engine engine, JsValue value, ReactionType type)
         {
+            using var realm = new RealmScope(engine, _realm);
             var error = AsyncIteratorCloseError(_realm, _completion, value, type == ReactionType.Reject);
             try
             {

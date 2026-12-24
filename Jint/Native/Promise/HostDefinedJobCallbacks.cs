@@ -94,6 +94,7 @@ internal sealed class HostDefinedReactionHandlers : IPromiseContinuation
             return;
         }
 
+        using var realm = PromiseOperations.EnterJobRealm(engine, handler);
         try
         {
             JsValue result;
