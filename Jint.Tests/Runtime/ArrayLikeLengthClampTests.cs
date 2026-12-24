@@ -325,6 +325,26 @@ public class ArrayLikeLengthClampTests
         Assert.Equal(expected, result);
     }
 
+    /// <summary>
+    /// A typed array has no element at an index past 2^32, which its own length lets a generic reach: a read answers
+    /// <c>undefined</c>, and a write converts the value and stores nothing. The index wrapped to one of the first elements.
+    /// </summary>
+    [Theory]
+    [InlineData("Array.prototype.fill.call(b, value, 4294967296)", "10,20,30,40|2")]
+    [InlineData("Array.prototype.includes.call(b, 10, 4294967296)", "10,20,30,40|0|false")]
+    public void AnIndexPastTheRangeOfATypedArrayReachesNoElement(string call, string expected)
+    {
+        var result = Run(
+            "var b = new Uint8Array([10, 20, 30, 40]), conversions = 0;" +
+            "var value = { valueOf: function () { conversions++; return 9; } };" +
+            "Object.defineProperty(b, 'length', { value: 4294967298 });" +
+            "var answer = " + call + ";" +
+            "var elements = [b[0], b[1], b[2], b[3]].join() + '|' + conversions;" +
+            "return answer === b ? elements : elements + '|' + answer;");
+
+        Assert.Equal(expected, result);
+    }
+
     [Fact]
     public void AtFollowsALengthTrackingTypedArray()
     {
