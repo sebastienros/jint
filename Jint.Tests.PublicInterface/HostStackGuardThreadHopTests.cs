@@ -9,9 +9,10 @@ namespace Jint.Tests.PublicInterface;
 
 /// <summary>
 /// <see cref="Options.ConstraintOptions.MaxExecutionStackCount"/> selects a lane that continues a deep call
-/// chain on a fresh thread-pool thread while the calling thread blocks. These pin that the hop is invisible
-/// to the host: engine ownership travels with it, so a host callback reached across it may re-enter the
-/// engine, and the memory-limit segment is charged on whichever thread is actually allocating.
+/// chain on a fresh thread while the calling thread blocks. These pin that the hop is invisible to the host:
+/// engine ownership travels with it, so a host callback reached across it may re-enter the engine, the
+/// memory-limit segment is charged on whichever thread is actually allocating, and the thread it takes is
+/// none of the host's thread pool.
 /// <para>
 /// Every test here runs on a deliberately small stack and asserts that the hop <em>happened</em> — that some
 /// engine work ran on a thread other than the one that entered. Without that assertion a machine with a
@@ -139,6 +140,50 @@ public class HostStackGuardThreadHopTests
                     entryThread,
                     "the deep call has to actually cross the guard's thread hop, or this test pins nothing");
                 failures.Should().BeEmpty("the host is single-threaded and the engine is running its script");
+            },
+            maxStackSize: SmallStack);
+    }
+
+    /// <summary>
+    /// A hop holds its thread until everything above it has returned, and the thread below waits for it. On a
+    /// thread-pool thread that is a worker the host is short of, and worse, a wait the pool may never end: the
+    /// continuation of a second hop is queued by the very worker that then blocks, in that worker's own queue,
+    /// which the others only look into once the shared one is empty. A host that kept the pool busy therefore
+    /// stopped its own deep script for minutes.
+    /// </summary>
+    [Test]
+    public void TheHopTakesNoThreadFromTheHostsThreadPool()
+    {
+        DedicatedThread.Run(
+            () =>
+            {
+                var engine = new Engine(options => options.Constraints.MaxExecutionStackCount = UnreachedStackCount);
+                var entryThread = Environment.CurrentManagedThreadId;
+                var ambient = new AsyncLocal<string>();
+                var probeThread = 0;
+                bool? onThePool = null;
+                TaskScheduler? scheduler = null;
+                string? flowed = null;
+
+                engine.SetValue("probe", new Func<int, int>(depth =>
+                {
+                    probeThread = Environment.CurrentManagedThreadId;
+                    onThePool = Thread.CurrentThread.IsThreadPoolThread;
+                    scheduler = TaskScheduler.Current;
+                    flowed = ambient.Value;
+                    return depth;
+                }));
+
+                ambient.Value = "the host's";
+                engine.Execute(RecurseThenProbe);
+                engine.Evaluate($"recurse({DeepEnoughToHop})");
+
+                probeThread.Should().NotBe(entryThread, "the probe has to run on the far side of the hop");
+                onThePool.Should().BeFalse("a worker blocked for the length of a hop is one the host cannot use");
+                scheduler.Should().BeSameAs(
+                    TaskScheduler.Default,
+                    "a task the host starts from a callback belongs on the pool, not on the thread of the hop");
+                flowed.Should().Be("the host's", "the host's ambient state crosses the hop with the script");
             },
             maxStackSize: SmallStack);
     }

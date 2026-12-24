@@ -1809,7 +1809,7 @@ limit or bracket the parse in a `MemoryLimitConstraint.Begin`/`End` window of it
 ### 4.26 A deep recursion no longer refuses the host that started it ([#3343](https://github.com/sebastienros/jint/issues/3343))
 
 `Options.Constraints.MaxExecutionStackCount` selects a lane that continues a deep call chain on a fresh
-thread-pool thread while the calling thread blocks. That hop did not transfer engine ownership, so
+thread while the calling thread blocks. That hop did not transfer engine ownership, so
 `Engine._ownerThreadId` went on naming the thread parked below it and every public entry made from the far
 side took the wrong-owner path:
 
