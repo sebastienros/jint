@@ -9,7 +9,7 @@ namespace Jint.Tests.Runtime;
 
 /// <summary>
 /// The threads <c>MaxExecutionStackCount</c>'s lane continues a deep recursion on. What the hop promises a host is
-/// pinned from outside in <c>HostStackGuardThreadHopTests</c>; these are the two properties of the threads
+/// pinned from outside in <c>HostNativeRecursionGuardTests</c>; these are the two properties of the threads
 /// themselves, which no script can observe.
 /// </summary>
 public class StackHopSchedulerTests
