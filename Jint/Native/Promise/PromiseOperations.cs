@@ -51,6 +51,7 @@ internal static class PromiseOperations
         }
         else if (reaction.Handler is ICallable handler)
         {
+            using var realm = EnterJobRealm(engine, handler);
             try
             {
                 var result = handler.Call(JsValue.Undefined, value);
@@ -107,6 +108,7 @@ internal static class PromiseOperations
         {
             return () =>
             {
+                using var realm = EnterJobRealm(engine, thenMethod);
                 var (resolve, reject) = promise.CreateResolvingFunctions();
 
                 JsValue? error = null;
@@ -136,6 +138,7 @@ internal static class PromiseOperations
 
         return () =>
         {
+            using var realm = EnterJobRealm(engine, thenMethod);
             var (resolve, reject) = promise.CreateResolvingFunctions();
 
             try
@@ -148,6 +151,17 @@ internal static class PromiseOperations
             }
         };
     }
+
+    /// <summary>
+    /// Makes the realm of <paramref name="callback"/> the running one for its job, as
+    /// https://tc39.es/ecma262/#sec-hostenqueuepromisejob does with the realm that
+    /// https://tc39.es/ecma262/#sec-newpromisereactionjob and https://tc39.es/ecma262/#sec-newpromiseresolvethenablejob
+    /// return with the job. A job starts with no script on the stack, so a built-in callback, which enters no realm of its
+    /// own when called, would otherwise create its errors and its results in the engine's. An engine with a single realm
+    /// has nothing to enter.
+    /// </summary>
+    internal static RealmScope EnterJobRealm(Engine engine, ICallable callback)
+        => new(engine, ThrowCompletion.RealmOf(engine, callback));
 
     // https://tc39.es/ecma262/#sec-triggerpromisereactions
     //
