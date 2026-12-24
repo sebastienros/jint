@@ -181,4 +181,56 @@ public class CrossRealmAttributionTests
     {
         Evaluate("classify(() => " + call + ")").Should().Be(expected);
     }
+
+    /// <summary>
+    /// A promise job runs in the realm of its callback (https://tc39.es/ecma262/#sec-newpromisereactionjob step 3,
+    /// https://tc39.es/ecma262/#sec-newpromiseresolvethenablejob step 2), so what a built-in creates in one belongs to the
+    /// realm the built-in is of: a result object, an array, or an error. A job starts with no script on the stack, and the
+    /// built-ins used to take the engine's realm there. Everything here happens inside one <c>ShadowRealm</c>, whose
+    /// boundary therefore hides nothing. The hooks take the bodies a host's job callbacks give the two jobs.
+    /// </summary>
+    [Theory]
+    [InlineData("Promise.resolve(1).then(Array.of)")]
+    [InlineData("Promise.resolve().then(isNaN.bind(null, Symbol()))")]
+    [InlineData("new Promise(r => { Promise.resolve({ then(resolve) { r([resolve]); } }); }).then(a => a[0])")]
+    [InlineData("Array.fromAsync(source([1]))")]
+    [InlineData("AsyncIterator.from([1]).next()")]
+    [InlineData("P.map.call(source([1]), x => x).next()")]
+    [InlineData("P.filter.call(source([1]), x => true).next()")]
+    [InlineData("P.take.call(source([1]), 1).next()")]
+    [InlineData("P.drop.call(source([1]), 0).next()")]
+    [InlineData("P.flatMap.call(source([1]), x => [x]).next()")]
+    [InlineData("P.toArray.call(source([1]))")]
+    [InlineData("P.map.call(notAnObject, x => x).next()")]
+    [InlineData("P.forEach.call(notAnObject, x => x)")]
+    [InlineData("P.reduce.call(source([]), x => x)")]
+    [InlineData("P.flatMap.call(source([1]), x => 5).next()")]
+    [InlineData("P.flatMap.call(source([1]), x => notAnObject).next()")]
+    public void WhatABuiltInCreatesInAPromiseJobBelongsToItsRealm(string script)
+    {
+        RealmOfOutcome(new Engine(), script).Should().Be("own");
+        RealmOfOutcome(new Engine(options => options.Host.JobCallbacks = new EngineLessErrorTests.CapturingHooks()), script).Should().Be("own");
+    }
+
+    private static string RealmOfOutcome(Engine engine, string script)
+    {
+        engine.Execute("var shadow = new ShadowRealm();");
+        engine.Evaluate($$"""
+            shadow.evaluate(`
+                var P = AsyncIterator.prototype;
+                var source = items => ({
+                    i: 0,
+                    [Symbol.asyncIterator]() { return this; },
+                    next() { return Promise.resolve({ value: items[this.i], done: this.i++ >= items.length }); },
+                    return() { return Promise.resolve({}); }
+                });
+                var notAnObject = { [Symbol.asyncIterator]() { return this; }, next: () => Promise.resolve(5) };
+                var outcome = 'pending';
+                var settle = v => { outcome = v instanceof Object ? 'own' : 'foreign'; };
+                {{script}}.then(settle, settle);
+                0`)
+            """);
+
+        return engine.Evaluate("shadow.evaluate('outcome')").AsString();
+    }
 }

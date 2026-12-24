@@ -68,7 +68,7 @@ internal sealed class JsPromise : ObjectInstance
     internal ResolvingFunctions CreateResolvingFunctions()
     {
         var alreadyResolved = false;
-        var resolve = new ClrFunction(_engine, "", (thisObj, args) =>
+        var resolve = new ClrFunction(_engine, _engine.Realm, "", (thisObj, args) =>
         {
             if (alreadyResolved)
             {
@@ -79,7 +79,7 @@ internal sealed class JsPromise : ObjectInstance
             return Resolve(thisObj, args);
         }, 1, PropertyFlag.Configurable);
 
-        var reject = new ClrFunction(_engine, "", (thisObj, args) =>
+        var reject = new ClrFunction(_engine, _engine.Realm, "", (thisObj, args) =>
         {
             if (alreadyResolved)
             {

@@ -369,10 +369,6 @@ public class EngineLessErrorTests
     /// A job runs with no script on the stack, so the realm of the error is the handler's own:
     /// https://tc39.es/ecma262/#sec-newpromisereactionjob step 3, https://tc39.es/ecma262/#sec-getfunctionrealm.
     /// </summary>
-    /// <remarks>
-    /// Not so for a <c>then</c> getter that throws as a job resolves its promise with the object: a promise keeps no realm
-    /// here, so that error is one of the running realm, which in a job is the engine's own.
-    /// </remarks>
     [Theory]
     [InlineData("Promise.resolve().then(boom)")]
     [InlineData("Promise.resolve({ then: boom })")]
@@ -382,6 +378,7 @@ public class EngineLessErrorTests
     [InlineData("import(Symbol())")]
     [InlineData("(async (x) => (await null, +x))(Symbol())")]
     [InlineData("Array.fromAsync([1], boom)")]
+    [InlineData("Promise.resolve().then(() => Object.defineProperty({}, 'then', { get: boom }))")]
     [InlineData("AsyncIterator.from({ next: () => ({ value: 1 }) }).map(boom).next()")]
     public void TheErrorBelongsToTheRealmOfTheFunctionThatThrewIt(string script)
     {
@@ -456,7 +453,7 @@ public class EngineLessErrorTests
         engine.Evaluate("outcome").AsString().Should().Be("pending");
     }
 
-    private sealed class CapturingHooks : JobCallbackHooks
+    internal sealed class CapturingHooks : JobCallbackHooks
     {
         protected internal override object? Capture(Engine engine) => this;
 
