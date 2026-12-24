@@ -570,8 +570,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
             shouldStop: (resolved, value, cap) =>
             {
                 if (!TypeConverter.ToBoolean(resolved)) return false;
-                try { iterated.Close(CompletionType.Normal); } catch (Exception closeError) when (!Throw.MustPropagateHostException(closeError)) { /* ignore */ }
-                cap.Resolve(JsBoolean.True);
+                iterated.AsyncIteratorClose(JsBoolean.True, cap, _realm);
                 return true;
             });
 
@@ -590,8 +589,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
             shouldStop: (resolved, value, cap) =>
             {
                 if (TypeConverter.ToBoolean(resolved)) return false;
-                try { iterated.Close(CompletionType.Normal); } catch (Exception closeError) when (!Throw.MustPropagateHostException(closeError)) { /* ignore */ }
-                cap.Resolve(JsBoolean.False);
+                iterated.AsyncIteratorClose(JsBoolean.False, cap, _realm);
                 return true;
             });
 
@@ -610,8 +608,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
             shouldStop: (resolved, value, cap) =>
             {
                 if (!TypeConverter.ToBoolean(resolved)) return false;
-                try { iterated.Close(CompletionType.Normal); } catch (Exception closeError) when (!Throw.MustPropagateHostException(closeError)) { /* ignore */ }
-                cap.Resolve(value);
+                iterated.AsyncIteratorClose(value, cap, _realm);
                 return true;
             });
 
