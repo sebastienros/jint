@@ -709,6 +709,51 @@ public class HostNativeRecursionGuardTests
     }
 
     /// <summary>
+    /// A hop holds its thread until everything above it has returned, and the thread below waits for it. On a
+    /// thread-pool thread that is a worker the host is short of, and worse, a wait the pool may never end: the
+    /// continuation of a second hop is queued by the very worker that then blocks, in that worker's own queue,
+    /// which the others only look into once the shared one is empty. A host that kept the pool busy therefore
+    /// stopped its own deep script for minutes, as a loaded runner did to the direct eval row above.
+    /// </summary>
+    [Fact]
+    public void OnTheExecutionStackCountLaneTheHopTakesNoThreadFromTheHostsThreadPool()
+    {
+        DedicatedThread.Run(
+            () =>
+            {
+                using var engine = new Engine(options => options.Constraints.MaxExecutionStackCount = 100_000);
+                var entryThread = Environment.CurrentManagedThreadId;
+                var ambient = new AsyncLocal<string>();
+                var probeThread = 0;
+                bool? onThePool = null;
+                TaskScheduler? scheduler = null;
+                string? flowed = null;
+
+                engine.SetValue("probe", new Func<int, int>(depth =>
+                {
+                    probeThread = Environment.CurrentManagedThreadId;
+                    onThePool = Thread.CurrentThread.IsThreadPoolThread;
+                    scheduler = TaskScheduler.Current;
+                    flowed = ambient.Value;
+                    return depth;
+                }));
+
+                ambient.Value = "the host's";
+                engine.Evaluate("function recurse(n) { return n === 0 ? probe(n) : recurse(n - 1) + 0; } recurse(20000);");
+
+                probeThread.Should().NotBe(entryThread, "the probe has to run on the far side of the hop");
+                onThePool.Should().BeFalse("a worker blocked for the length of a hop is one the host cannot use");
+                scheduler.Should().BeSameAs(
+                    TaskScheduler.Default,
+                    "a task the host starts from a callback belongs on the pool, not on the thread of the hop");
+                flowed.Should().Be("the host's", "the host's ambient state crosses the hop with the script");
+            },
+            joinTimeout: WedgeCeiling,
+            timeoutMessage: $"the recursion did not return within {WedgeCeiling}",
+            maxStackSize: SmallStack);
+    }
+
+    /// <summary>
     /// The ceiling for a body whose failure mode is never returning; it is never what passes a test.
     /// </summary>
     private static readonly TimeSpan WedgeCeiling = TimeSpan.FromMinutes(2);
