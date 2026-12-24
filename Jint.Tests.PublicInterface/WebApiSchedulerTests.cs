@@ -180,7 +180,11 @@ public class WebApiSchedulerTests
     [Test]
     public async Task APostedTaskCanBeAwaitedThroughEvaluateAsync()
     {
-        var engine = new Engine(options => options.UseWebApis());
+        var engine = new Engine(options =>
+        {
+            options.UseWebApis();
+            options.Constraints.PromiseTimeout = TestBudgets.WedgeCeiling;
+        });
 
         var result = await engine.EvaluateAsync("""
             (async () => {

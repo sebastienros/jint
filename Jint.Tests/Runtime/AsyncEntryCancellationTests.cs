@@ -477,7 +477,7 @@ public class AsyncEntryCancellationTests
     public async Task AHostCancellationRaisedWhileAwaitingKeepsItsOwnIdentity()
     {
         using var cts = new CancellationTokenSource();
-        var engine = new Engine();
+        var engine = new Engine(options => options.Constraints.PromiseTimeout = TestBudgets.WedgeCeiling);
         var io = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
         var hostOwn = new OperationCanceledException("the host's own");
         engine.SetValue("io", new Func<Task<int>>(() => io.Task));
@@ -539,7 +539,7 @@ public class AsyncEntryCancellationTests
     // host code returns, and this has to be the interpreter's own cadence noticing the cancel.
     private static Engine CreateEngineWithCancel(CancellationTokenSource cts)
     {
-        var engine = new Engine();
+        var engine = new Engine(options => options.Constraints.PromiseTimeout = TestBudgets.WedgeCeiling);
         engine.SetValue("cancel", new ClrFunction(engine, "cancel", (_, _) =>
         {
             cts.Cancel();
