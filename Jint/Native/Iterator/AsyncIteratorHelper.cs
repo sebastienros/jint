@@ -400,8 +400,7 @@ internal sealed class AsyncTakeIterator : AsyncIteratorHelper
         {
             State = GeneratorState.Completed;
             Exhausted = true;
-            try { Iterated.Close(CompletionType.Normal); } catch (Exception closeError) when (!Throw.MustPropagateHostException(closeError)) { /* ignore */ }
-            promiseCapability.Resolve(CreateIteratorResult(Undefined, done: true));
+            Iterated.AsyncIteratorClose(CreateIteratorResult(Undefined, done: true), promiseCapability, CreationRealm);
             return;
         }
 

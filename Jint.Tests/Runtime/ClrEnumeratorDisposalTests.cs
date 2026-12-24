@@ -127,7 +127,8 @@ public class ClrEnumeratorDisposalTests
     private const string ScriptReturnHarness = """
         // Ways of leaving the CLR iterator `it` (or one `items` hands out) early: the sync closes, yield* handed a throw()
         // it has no `throw` for, a for await whose @@asyncIterator answers `it`, a for await over `items` itself, which
-        // goes through the CreateAsyncFromSyncIterator wrapper, and Array.fromAsync whose mapping function throws.
+        // goes through the CreateAsyncFromSyncIterator wrapper, Array.fromAsync whose mapping function throws, and the
+        // async iterator helpers that finish early over `it`: take at its limit and some.
         const leaveEarly = {
             forOfBreak: function () { for (const x of it) { break; } return 'done'; },
             forOfThrow: function () { try { for (const x of it) { throw 'E'; } } catch (e) { if (e !== 'E') { throw e; } return 'caught:E'; } },
@@ -143,7 +144,9 @@ public class ClrEnumeratorDisposalTests
                 const g = (async function* () { yield* { [Symbol.asyncIterator]() { return it; } }; })();
                 await g.next();
                 await g.throw('T');
-            }
+            },
+            helperTakeAtLimit: async function () { await AsyncIterator.prototype.take.call(it, 0).next(); return 'done'; },
+            helperSomeStops: async function () { return String(await AsyncIterator.prototype.some.call(it, () => true)); }
         };
         """;
 
@@ -189,6 +192,16 @@ public class ClrEnumeratorDisposalTests
     [InlineData("fromAsyncMapperThrows", "prototype", "ok", "threw:M", 1)]
     [InlineData("fromAsyncMapperThrows", "null", "ok", "threw:M", 0)]
     [InlineData("asyncYieldStarThrow", "own", "ok", "threw:TypeError", 1)]
+    [InlineData("helperTakeAtLimit", "own", "ok", "done", 1)]
+    [InlineData("helperTakeAtLimit", "own", "throws", "threw:R", 1)]
+    [InlineData("helperTakeAtLimit", "own", "nonObject", "threw:TypeError", 1)]
+    [InlineData("helperTakeAtLimit", "prototype", "ok", "done", 1)]
+    [InlineData("helperTakeAtLimit", "null", "ok", "done", 0)]
+    [InlineData("helperSomeStops", "own", "ok", "true", 1)]
+    [InlineData("helperSomeStops", "own", "throws", "threw:R", 1)]
+    [InlineData("helperSomeStops", "own", "nonObject", "threw:TypeError", 1)]
+    [InlineData("helperSomeStops", "prototype", "ok", "true", 1)]
+    [InlineData("helperSomeStops", "null", "ok", "true", 0)]
     public void AScriptReturnOnAClrIteratorIsCalledAndTheEnumeratorStillDisposed(string way, string where, string kind, string expected, int calls)
     {
         var items = new CountingEnumerable();
@@ -227,7 +240,8 @@ public class ClrEnumeratorDisposalTests
     /// swallowed exactly when a throw is already leaving the close (IteratorClose step 5,
     /// https://tc39.es/ecma262/#sec-iteratorclose): the loop's own throw, what the <c>return</c> threw, or the
     /// <c>TypeError</c> for its non-object answer. A <c>return</c> that completes normally under a <c>break</c> leaves
-    /// the host's exception as the result, as the native close alone does.
+    /// the host's exception as the result, as the native close alone does. The async iterator helpers that finish early
+    /// have their answer by then, and discard it.
     /// </summary>
     [Theory]
     [InlineData("forOfBreak", "ok", "dispose failed")]
@@ -238,6 +252,12 @@ public class ClrEnumeratorDisposalTests
     [InlineData("asyncIteratorBreak", "throws", "threw:R")]
     [InlineData("asyncIteratorBreak", "nonObject", "threw:TypeError")]
     [InlineData("asyncIteratorThrow", "ok", "caught:E")]
+    [InlineData("helperTakeAtLimit", "ok", "done")]
+    [InlineData("helperTakeAtLimit", "missing", "done")]
+    [InlineData("helperTakeAtLimit", "throws", "threw:R")]
+    [InlineData("helperTakeAtLimit", "nonObject", "threw:TypeError")]
+    [InlineData("helperSomeStops", "ok", "true")]
+    [InlineData("helperSomeStops", "missing", "true")]
     public void AHostDisposeThatThrowsAfterAScriptReturnDoesNotReplaceAThrowThatIsLeaving(string way, string kind, string expected)
     {
         var items = new FaultingEnumerable("dispose");
@@ -249,7 +269,8 @@ public class ClrEnumeratorDisposalTests
                 const returns = {
                     ok: function () { return {}; },
                     throws: function () { throw 'R'; },
-                    nonObject: function () { return 1; }
+                    nonObject: function () { return 1; },
+                    missing: null
                 };
                 globalThis.it = items[Symbol.iterator]();
                 it.return = returns.{{kind}};
