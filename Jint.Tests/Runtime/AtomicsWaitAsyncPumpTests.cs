@@ -169,7 +169,7 @@ public class AtomicsWaitAsyncPumpTests
     public async Task TheAsyncUnwrapCompletesAShortTimeout()
     {
         // The same for AwaitPromiseSettlementAsync, whose wait is bounded by the deadline instead.
-        var engine = new Engine();
+        var engine = new Engine(options => options.Constraints.PromiseTimeout = TestBudgets.WedgeCeiling);
         var result = await engine.EvaluateAsync(SharedInt32Array + "Atomics.waitAsync(i32a, 0, 0, 1).value");
 
         result.AsString().Should().Be("timed-out");

@@ -449,7 +449,7 @@ public class GlobalSnapshotTests
     [Fact]
     public async Task RestoringWhileAnAsyncEvaluationIsOutstandingIsRejected()
     {
-        var engine = new Engine();
+        var engine = new Engine(options => options.Constraints.PromiseTimeout = TestBudgets.WedgeCeiling);
         var gate = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
         engine.SetValue("hostWork", new Func<Task<object>>(() => gate.Task));
         var snapshot = engine.Advanced.CaptureGlobalSnapshot();

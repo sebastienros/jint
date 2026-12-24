@@ -20,7 +20,7 @@ public class AsyncTests
     // so every test in this file that blocks on wall-clock asynchronous work hands its body to
     // DedicatedThread.RunAsync and returns the task: the pool keeps its worker for the whole wait.
     // Raising a budget only buys time against a shortage the test was itself contributing to.
-    private static readonly TimeSpan GenerousPromiseTimeout = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan GenerousPromiseTimeout = TestBudgets.WedgeCeiling;
 
     [Fact]
     public void AwaitPropagationAgainstPrimitiveValue()
@@ -820,7 +820,7 @@ public class AsyncTests
     [Fact]
     public Task ShouldTaskConvertedToPromiseInJS() => DedicatedThread.RunAsync(() =>
     {
-        Engine engine = new();
+        Engine engine = new(options => options.Constraints.PromiseTimeout = GenerousPromiseTimeout);
         engine.SetValue("callable", Callable);
         var result = engine.Evaluate("callable().then(x=>x*2)");
         result = result.UnwrapIfPromise();
@@ -847,7 +847,11 @@ public class AsyncTests
     [Fact]
     public Task ShouldReturnedTaskConvertedToPromiseInJS() => DedicatedThread.RunAsync(() =>
     {
-        Engine engine = new(options => options.ExperimentalFeatures = ExperimentalFeature.TaskInterop);
+        Engine engine = new(options =>
+        {
+            options.ExperimentalFeatures = ExperimentalFeature.TaskInterop;
+            options.Constraints.PromiseTimeout = GenerousPromiseTimeout;
+        });
         engine.SetValue("asyncTestClass", new AsyncTestClass());
         var result = engine.Evaluate("asyncTestClass.ReturnDelayedTaskAsync().then(x=>x)");
         result = result.UnwrapIfPromise();
@@ -933,7 +937,11 @@ public class AsyncTests
     [Fact]
     public Task ShouldTaskCatchWhenThrowError() => DedicatedThread.RunAsync(() =>
     {
-        Engine engine = new(options => options.ExperimentalFeatures = ExperimentalFeature.TaskInterop);
+        Engine engine = new(options =>
+        {
+            options.ExperimentalFeatures = ExperimentalFeature.TaskInterop;
+            options.Constraints.PromiseTimeout = GenerousPromiseTimeout;
+        });
 
         engine.SetValue("cancelled", JsValue.Undefined);
         engine.SetValue("callable", Callable);
@@ -952,7 +960,11 @@ public class AsyncTests
     [Fact]
     public Task ShouldReturnedTaskCatchWhenThrowError() => DedicatedThread.RunAsync(() =>
     {
-        Engine engine = new(options => options.ExperimentalFeatures = ExperimentalFeature.TaskInterop);
+        Engine engine = new(options =>
+        {
+            options.ExperimentalFeatures = ExperimentalFeature.TaskInterop;
+            options.Constraints.PromiseTimeout = GenerousPromiseTimeout;
+        });
 
         engine.SetValue("cancelled", JsValue.Undefined);
         engine.SetValue("asyncTestClass", new AsyncTestClass());
@@ -1248,7 +1260,7 @@ public class AsyncTests
     [Fact]
     public Task ShouldValueTaskConvertedToPromiseInJS() => DedicatedThread.RunAsync(() =>
     {
-        Engine engine = new();
+        Engine engine = new(options => options.Constraints.PromiseTimeout = GenerousPromiseTimeout);
         engine.SetValue("callable", Callable);
         var result = engine.Evaluate("callable().then(x=>x*2)");
         result = result.UnwrapIfPromise();
@@ -1284,7 +1296,7 @@ public class AsyncTests
     [Fact]
     public Task ShouldValueTaskCatchWhenThrowError() => DedicatedThread.RunAsync(() =>
     {
-        Engine engine = new();
+        Engine engine = new(options => options.Constraints.PromiseTimeout = GenerousPromiseTimeout);
 
         engine.SetValue("cancelled", JsValue.Undefined);
         engine.SetValue("callable", Callable);
@@ -1326,7 +1338,11 @@ public class AsyncTests
     [Fact]
     public Task ShouldReturnedValueTaskOfTConvertedToPromiseInJS() => DedicatedThread.RunAsync(() =>
     {
-        Engine engine = new(options => options.ExperimentalFeatures = ExperimentalFeature.TaskInterop);
+        Engine engine = new(options =>
+        {
+            options.ExperimentalFeatures = ExperimentalFeature.TaskInterop;
+            options.Constraints.PromiseTimeout = GenerousPromiseTimeout;
+        });
         engine.SetValue("asyncTestClass", new AsyncTestClass());
         var result = engine.Evaluate("asyncTestClass.ReturnDelayedValueTaskAsync().then(x=>x)");
         result = result.UnwrapIfPromise();
@@ -1362,7 +1378,11 @@ public class AsyncTests
     [Fact]
     public Task ShouldReturnedValueTaskOfTCatchWhenThrowError() => DedicatedThread.RunAsync(() =>
     {
-        Engine engine = new(options => options.ExperimentalFeatures = ExperimentalFeature.TaskInterop);
+        Engine engine = new(options =>
+        {
+            options.ExperimentalFeatures = ExperimentalFeature.TaskInterop;
+            options.Constraints.PromiseTimeout = GenerousPromiseTimeout;
+        });
 
         engine.SetValue("cancelled", JsValue.Undefined);
         engine.SetValue("asyncTestClass", new AsyncTestClass());
@@ -1389,7 +1409,11 @@ public class AsyncTests
     [Fact]
     public Task ShouldIterateOverAsyncEnumeratorConvertedToPromiseInJS() => DedicatedThread.RunAsync(() =>
     {
-        Engine engine = new(options => options.ExperimentalFeatures = ExperimentalFeature.TaskInterop);
+        Engine engine = new(options =>
+        {
+            options.ExperimentalFeatures = ExperimentalFeature.TaskInterop;
+            options.Constraints.PromiseTimeout = GenerousPromiseTimeout;
+        });
         engine.SetValue("asyncTestClass", new AsyncTestClass());
         engine.Execute("""
         async function test() {
@@ -1469,7 +1493,7 @@ public class AsyncTests
     [Fact]
     public Task ShouldPromiseBeResolved2() => DedicatedThread.RunAsync(() =>
     {
-        Engine engine = new();
+        Engine engine = new(options => options.Constraints.PromiseTimeout = GenerousPromiseTimeout);
         engine.SetValue("setTimeout",
             (Action action, int ms) =>
             {
@@ -2478,13 +2502,9 @@ public class AsyncTests
     [Fact]
     public async Task EvaluateAsyncCancellationDuringClrTask()
     {
-        // Cancellation token fires while a .NET Task is in flight.
-        var engine = new Engine();
-        engine.SetValue("longIO", new Func<Task<int>>(async () =>
-        {
-            await Task.Delay(10_000);
-            return 999;
-        }));
+        // Cancellation token fires while a .NET Task is in flight, one that never ends by itself.
+        var engine = new Engine(options => options.Constraints.PromiseTimeout = GenerousPromiseTimeout);
+        engine.SetValue("longIO", new Func<Task<int>>(() => new TaskCompletionSource<int>().Task));
 
         using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
 
@@ -3369,7 +3389,7 @@ public class AsyncTests
         // A genuinely pending host Task makes the resume run inside EvaluateAsync's
         // event-loop drain, where no ambient evaluation context is active. The default
         // must be a non-literal expression to require one during parameter binding.
-        var engine = new Engine();
+        var engine = new Engine(options => options.Constraints.PromiseTimeout = GenerousPromiseTimeout);
         var tcs = new TaskCompletionSource<string>();
         engine.SetValue("delayed", (Func<Task<string>>) (() => tcs.Task));
 
