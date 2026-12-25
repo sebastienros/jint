@@ -254,6 +254,21 @@ public class ReferencedGlobalsTests
         string.Join(",", Collect(code)).Should().Be(expected);
     }
 
+    [TestCase("try { throw {} } catch ({ a = x }) { a; }", "x")]
+    [TestCase("try { throw {} } catch ({ a = x }) { let x = 1; a; }", "x")]
+    [TestCase("try { throw {} } catch ({ [k]: a }) { const k = 1; a; }", "k")]
+    [TestCase("try { throw [] } catch ([a = () => x]) { class x {} a; }", "x")]
+    // a `var` belongs to the program, and the block sees the parameter and its own declarations
+    [TestCase("try { throw {} } catch ({ a = x }) { var x; a; }", "")]
+    [TestCase("try { throw {} } catch ({ a, b = a }) { b; }", "")]
+    [TestCase("try { throw {} } catch ({ a = 1 }) { let b = a; (() => a + b)(); }", "")]
+    [TestCase("try { throw 1 } catch (e) { var e; let b = e; b; }", "")]
+    [TestCase("try { throw 1 } catch { let b = z; b; }", "z")]
+    public void CatchParameterDoesNotSeeTheDeclarationsOfTheBlock(string code, string expected)
+    {
+        string.Join(",", Collect(code)).Should().Be(expected);
+    }
+
     // ---------------------------------------------------------------- positions
 
     [Test]
