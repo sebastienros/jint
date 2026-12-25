@@ -188,27 +188,38 @@ public class SettleFromAnotherThreadTests
     }
 
     [Fact]
-    public async Task ACallWaitsForTheJobsOfASettleOnAnotherThread()
+    public async Task ASettleDuringACallThatBeganBesideASettlingThreadIsLeftToTheCall()
     {
         var engine = CreateEngine();
         var log = Log(engine);
-        var gate = Gate(engine);
+        var first = Gate(engine, "first");
+        var second = Gate(engine, "second");
+        var reactionThread = 0;
         using var inJob = new ManualResetEventSlim();
+        using var mayGoOn = new ManualResetEventSlim();
+        engine.SetValue("react", new Action(() => reactionThread = Environment.CurrentManagedThreadId));
         engine.SetValue("hold", new Action(() =>
         {
             inJob.Set();
-
-            // Too short a pause can only make this test pass without meeting the overlap, never fail.
-            Thread.Sleep(100);
+            mayGoOn.Wait(TestBudgets.WedgeCeiling);
+            log.Enqueue("first reaction");
         }));
-        engine.Execute("gate.then(() => { hold(); log('reaction'); });");
+        SettleElsewhere(engine, () => second.Resolve(2));
+        engine.Execute("first.then(hold); second.then(() => { react(); log('second reaction'); });");
 
-        var settling = DedicatedThread.RunAsync(() => gate.Resolve(1));
+        // On an engine that is idle, so this thread runs the first reaction, and is in it when the call begins.
+        var settling = DedicatedThread.RunAsync(() => first.Resolve(1));
+        engine.SetValue("waitForFirst", new Action(() =>
+        {
+            mayGoOn.Set();
+            SpinWait.SpinUntil(() => settling.IsCompleted, TestBudgets.WedgeCeiling).Should().BeTrue();
+        }));
         inJob.Wait(TestBudgets.WedgeCeiling).Should().BeTrue();
-        engine.Execute("log('next script');");
+        engine.Execute("settleElsewhere(); waitForFirst(); log('script');");
 
         await settling;
-        log.Should().Equal("reaction", "next script");
+        log.Should().Equal("first reaction", "script", "second reaction");
+        reactionThread.Should().Be(Environment.CurrentManagedThreadId);
     }
 
     [Fact]
@@ -226,11 +237,10 @@ public class SettleFromAnotherThreadTests
     }
 
     [Fact]
-    public void AReactionThatWaitsForAnotherThreadsCallIsNotADeadlock()
+    public void AReactionMayWaitForAnotherThreadsCall()
     {
-        // The settling thread has the engine and waits for a call that waits for the engine. The call goes
-        // ahead once it has waited for as long as the engine waits for a promise.
-        var engine = new Engine(options => options.Constraints.PromiseTimeout = TimeSpan.FromMilliseconds(50));
+        // As Control.Invoke does. The call must not wait for the settling thread, so nothing bounds a wait here.
+        var engine = new Engine(options => options.Constraints.PromiseTimeout = Timeout.InfiniteTimeSpan);
         var log = Log(engine);
         var gate = Gate(engine);
         engine.SetValue("callFromElsewhere", new Action(() => OnAnotherThread(() => engine.Execute("log('elsewhere');"))));
@@ -239,7 +249,7 @@ public class SettleFromAnotherThreadTests
         gate.Resolve(1);
         log.Should().Equal("elsewhere", "reaction");
 
-        // The engine is still in order: nobody has it now, so the next settle runs at once.
+        // That call gave the turn back: the next settle finds an idle engine and runs at once.
         var next = Gate(engine, "next");
         engine.Execute("next.then(() => log('next'));");
         OnAnotherThread(() => next.Resolve(1));

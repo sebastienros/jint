@@ -80,13 +80,15 @@ public partial class Engine
         /// <item>Called on the thread that is running script, the functions run it at once.</item>
         /// <item>While another thread runs script or blocks in <c>UnwrapIfPromise</c>, they leave it to that thread,
         /// which runs it before its call into the engine returns. A call that fails leaves it to the next one.</item>
-        /// <item>On an idle engine they run it on the thread that calls them. A call into the engine from another
-        /// thread waits until that is done, for at most <see cref="Options.ConstraintOptions.PromiseTimeout"/>.</item>
+        /// <item>On an idle engine they run it on the thread that calls them. Until they return, no other thread may
+        /// call into the engine, except for a call that this script itself waits for.</item>
+        /// <item>While an <c>EvaluateAsync</c> or another asynchronous wait is pending, a thread of the thread pool
+        /// may run it instead.</item>
         /// </list>
         /// <para>
-        /// An <c>EvaluateAsync</c> or another asynchronous wait that is pending may run that script itself, on a
-        /// thread of the thread pool and also while another call into the engine runs script. Await it before you
-        /// call into the engine again.
+        /// So a script cannot wait for its own reaction by looping until it has run, and a host function that script
+        /// calls cannot do so by blocking: the reaction runs when they are done. Script awaits the promise, and a
+        /// host function calls <c>UnwrapIfPromise</c> on it.
         /// </para>
         /// <para>
         /// A host function that only has a .NET <see cref="System.Threading.Tasks.Task"/> to wait for can return it

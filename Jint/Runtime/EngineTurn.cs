@@ -3,10 +3,10 @@ using System.Threading;
 namespace Jint.Runtime;
 
 /// <summary>
-/// Which thread may run script on an engine whose promises can be settled from any thread. A host call takes
-/// the turn when it enters the engine, and a thread that settles a registered promise takes it to run the jobs
-/// the settle queued. When the settling thread finds the turn taken it leaves the jobs, and the thread that has
-/// the turn runs them before it is done.
+/// Which thread is in an engine whose promises can be settled from any thread. A host call takes the turn when it
+/// enters the engine and nobody has it. A thread that settles a registered promise runs the jobs the settle queued
+/// only while no other thread has the turn. Otherwise it leaves them, and the thread that has the turn runs them
+/// before it is done.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -14,9 +14,9 @@ namespace Jint.Runtime;
 /// the host has not given to the engine. An engine without registered promises has no turns to take.
 /// </para>
 /// <para>
-/// It only keeps settling threads apart from host calls. Host calls are not kept apart from each other: one that
-/// arrives while another has the turn may be what that one is waiting for. Script that the host runs without a
-/// call into the engine, by reading a property that has a getter, takes no turn.
+/// Nobody waits for the turn. A host call that finds another one in the engine, or a settling thread that is
+/// running a job, goes ahead beside it: that one may be waiting for this very call. Script that the host runs
+/// without a call into the engine, by reading a property that has a getter, takes no turn.
 /// </para>
 /// </remarks>
 internal sealed class EngineTurn
@@ -26,8 +26,7 @@ internal sealed class EngineTurn
     private readonly Engine _engine;
 
     /// <summary>
-    /// Who has the turn: the managed id of the thread, negative when it runs the jobs of a settle, or
-    /// <see cref="Nobody"/>.
+    /// The managed id of the thread that has the turn, or <see cref="Nobody"/>.
     /// </summary>
     private int _holder;
 
@@ -52,35 +51,12 @@ internal sealed class EngineTurn
         }
     }
 
-    /// <summary>
-    /// Takes the turn for a host call, waiting for a settling thread that has it to run out of jobs.
-    /// </summary>
-    /// <remarks>
-    /// A job of that thread may itself be waiting for this call, so the wait has the bound every wait for a promise
-    /// has, <see cref="Options.ConstraintOptions.PromiseTimeout"/>. The call then goes ahead without the turn.
-    /// </remarks>
     internal void EnterHostCall()
     {
-        if (!TryEnterHostCall())
-        {
-            var milliseconds = _engine.Options.Constraints.PromiseTimeout.TotalMilliseconds;
-            SpinWait.SpinUntil(TryEnterHostCall, milliseconds is > 0 and < int.MaxValue ? (int) milliseconds : Timeout.Infinite);
-        }
-    }
-
-    /// <returns>Whether the call may go ahead, with the turn or beside whoever has it.</returns>
-    private bool TryEnterHostCall()
-    {
-        var threadId = Environment.CurrentManagedThreadId;
-        var holder = Interlocked.CompareExchange(ref _holder, threadId, Nobody);
-        if (holder == Nobody)
+        if (TryEnter())
         {
             _isHostCall = true;
-            return true;
         }
-
-        // Only a settle is waited for, and not the one whose job is making this call.
-        return holder > 0 || holder == -threadId;
     }
 
     /// <summary>
@@ -96,25 +72,31 @@ internal sealed class EngineTurn
     }
 
     /// <summary>
-    /// Takes the turn for a blocking wait, if nobody has it. The wait then ends with <see cref="Leave"/>.
+    /// Takes the turn for a host call or a blocking wait, if nobody has it. A wait then ends with
+    /// <see cref="Leave"/>.
     /// </summary>
-    internal bool TryEnterWait() => TryEnter(Environment.CurrentManagedThreadId);
+    internal bool TryEnter()
+        => Interlocked.CompareExchange(ref _holder, Environment.CurrentManagedThreadId, Nobody) == Nobody;
 
     internal void Leave() => Interlocked.Exchange(ref _holder, Nobody);
 
-    private bool TryEnter(int holder) => Interlocked.CompareExchange(ref _holder, holder, Nobody) == Nobody;
+    /// <summary>
+    /// Whether running the jobs of a settle is left to another thread, which is in the engine.
+    /// </summary>
+    internal bool IsTakenByAnotherThread
+    {
+        get
+        {
+            var holder = Volatile.Read(ref _holder);
+            return holder != Nobody && holder != Environment.CurrentManagedThreadId;
+        }
+    }
 
     /// <summary>
     /// Runs the jobs a settle has queued, or leaves them to the thread that has the turn.
     /// </summary>
     internal void RunSettledJobs()
     {
-        if (Math.Abs(Volatile.Read(ref _holder)) == Environment.CurrentManagedThreadId)
-        {
-            _engine.RunAvailableContinuations();
-            return;
-        }
-
         Interlocked.Exchange(ref _jobsLeft, 1);
         RunJobsLeft();
     }
@@ -131,22 +113,13 @@ internal sealed class EngineTurn
         Interlocked.MemoryBarrier();
 
         var eventLoop = _engine.EventLoop;
-        while (Volatile.Read(ref _jobsLeft) != 0
-               && !eventLoop.IsLeftToWaitingThreads
-               && TryEnter(-Environment.CurrentManagedThreadId))
+        while (Volatile.Read(ref _jobsLeft) != 0 && !IsTakenByAnotherThread && !eventLoop.IsLeftToWaitingThreads)
         {
-            try
+            // Before the queue is looked at, so that a job queued afterwards sets it again.
+            Interlocked.Exchange(ref _jobsLeft, 0);
+            if (!eventLoop.RunAvailableContinuations(_engine, this))
             {
-                // Before the queue is looked at, so that a job queued afterwards sets it again.
-                Interlocked.Exchange(ref _jobsLeft, 0);
-                if (!eventLoop.RunAvailableContinuations(_engine))
-                {
-                    Interlocked.Exchange(ref _jobsLeft, 1);
-                }
-            }
-            finally
-            {
-                Leave();
+                Interlocked.Exchange(ref _jobsLeft, 1);
             }
         }
     }

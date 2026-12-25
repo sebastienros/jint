@@ -91,8 +91,8 @@ public sealed partial class Engine : IDisposable
     private int _hostEntryDepth;
 
     /// <summary>
-    /// What host calls and threads that settle a registered promise take turns by, or <see langword="null"/>
-    /// while the engine has registered none.
+    /// By what a thread that settles a registered promise sees another one in the engine, or
+    /// <see langword="null"/> while the engine has registered none.
     /// </summary>
     private EngineTurn? _turn;
 
@@ -1488,9 +1488,9 @@ public sealed partial class Engine : IDisposable
                 // condition on its first turn.
                 cancellationToken.ThrowIfCancellationRequested();
 
-                // Tried again on every pass: a settling thread may have it now, or a job of this wait may
-                // register the engine's first promise.
-                hasTurn = hasTurn || _turn?.TryEnterWait() == true;
+                // Tried again on every pass: a call from another thread may have it now, or a job of this wait
+                // may register the engine's first promise.
+                hasTurn = hasTurn || _turn?.TryEnter() == true;
 
                 RunAvailableContinuations();
 
@@ -2201,7 +2201,6 @@ public sealed partial class Engine : IDisposable
         TState state,
         HostEntryCallback<TState, TResult> callback)
     {
-        // Before anything is read or armed: a settling thread may be running jobs until this returns.
         EnterHostCall();
         TResult result;
         try

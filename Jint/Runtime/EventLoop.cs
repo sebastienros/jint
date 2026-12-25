@@ -361,10 +361,12 @@ internal sealed record EventLoop
         }
     }
 
+    /// <param name="engine">The engine.</param>
+    /// <param name="turn">Given by a thread that settles a promise, which gives way to one that has the turn.</param>
     /// <returns>
-    /// <see langword="false"/> when running jobs is left to a thread that waits.
+    /// <see langword="false"/> when running jobs is left to a thread that waits or has the turn.
     /// </returns>
-    public bool RunAvailableContinuations(Engine engine)
+    public bool RunAvailableContinuations(Engine engine, EngineTurn? turn = null)
     {
         // If there are waiting threads (e.g., in UnwrapIfPromise), only those
         // should execute continuations. This prevents background threads (from Task
@@ -382,23 +384,29 @@ internal sealed record EventLoop
         // the queue again once it has let go: a job queued in between may have nobody else to run it.
         while (Interlocked.CompareExchange(ref _isProcessing, 1, 0) == 0)
         {
-            Drain(engine);
+            Drain(engine, turn);
 
             if (_events.IsEmpty)
             {
                 break;
+            }
+
+            if (turn is { IsTakenByAnotherThread: true })
+            {
+                return false;
             }
         }
 
         return true;
     }
 
-    private void Drain(Engine engine)
+    private void Drain(Engine engine, EngineTurn? turn)
     {
         var ranJob = false;
         try
         {
-            while (true)
+            // Looked at before every job: a host call may have begun while the last one ran.
+            while (turn is not { IsTakenByAnotherThread: true })
             {
                 // An Atomics.waitAsync timeout is the one piece of scheduled work that cannot wait for the
                 // queue to run dry: the microtask spin test262's $262.agent.setTimeout polyfill is built from

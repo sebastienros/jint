@@ -981,6 +981,8 @@ var result = await engine.EvaluateAsync("""
 Console.WriteLine(result.AsString());
 ```
 
+Until the returned task has completed, do not call into the engine and do not read or change its values. When what the script awaits is there, a thread of the thread pool runs the rest of the script, and nothing keeps your call apart from it.
+
 `ExecuteAsync` and `InvokeAsync` follow the same pattern:
 
 ```c#

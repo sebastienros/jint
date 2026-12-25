@@ -802,6 +802,8 @@ public partial class Engine
         /// on whichever thread resumes the await. A host with a thread affinity — a game loop, a UI thread —
         /// wants <see cref="StartImport(string)"/> and its own pump instead, so that every turn runs where the
         /// host needs it to.
+        /// Do not use the engine until the returned task has completed; see
+        /// <see cref="Engine.EvaluateAsync(string, string?, CancellationToken)"/>.
         /// </remarks>
         /// <exception cref="PromiseRejectedException">The module failed to load or its evaluation threw.</exception>
         public Task<ObjectInstance> ImportAsync(string specifier, CancellationToken cancellationToken = default)
