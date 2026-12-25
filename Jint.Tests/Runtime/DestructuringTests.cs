@@ -391,4 +391,45 @@ public class DestructuringTests
             log.join();
             """).AsString().Should().Be("K,ReferenceError,L,ReferenceError");
     }
+
+    /// <summary>
+    /// The rest object leaves out the property keys that the pattern has already read, a symbol as much as a string:
+    /// https://tc39.es/ecma262/#sec-copydataproperties.
+    /// </summary>
+    [TestCase("(function ({ [s]: a, ...rest }) { return show(rest); })(source)")]
+    [TestCase("(({ [s]: a, ...rest }) => show(rest))(source)")]
+    [TestCase("(async ({ [s]: a, ...rest }) => { result = show(rest); })(source); result")]
+    [TestCase("(function* ({ [s]: a, ...rest }) { yield show(rest); })(source).next().value")]
+    [TestCase("({ m({ [s]: a, ...rest }) { return show(rest); } }).m(source)")]
+    [TestCase("(function ({ [s]: a = 5, ...rest } = source) { return show(rest); })()")]
+    [TestCase("(function ({ inner: { [s]: a, ...rest } }) { return show(rest); })({ inner: source })")]
+    [TestCase("(function ([{ [s]: a, ...rest }]) { return show(rest); })([source])")]
+    [TestCase("(function (...[{ [s]: a, ...rest }]) { return show(rest); })(source)")]
+    [TestCase("const { [s]: a, ...rest } = source; show(rest)")]
+    [TestCase("let a, rest; ({ [s]: a, ...rest } = source); show(rest)")]
+    [TestCase("for (const { [s]: a, ...rest } of [source]) { result = show(rest); } result")]
+    [TestCase("try { throw source; } catch ({ [s]: a, ...rest }) { result = show(rest); } result")]
+    public void AnObjectRestLeavesOutASymbolKey(string source)
+    {
+        new Engine().Evaluate("""
+            const s = Symbol('s'), other = Symbol('other');
+            const source = { [s]: 1, [other]: 2, s: 3, 'Symbol(s)': 4 };
+            const show = rest => Reflect.ownKeys(rest).map(key => typeof key + ' ' + String(key)).join();
+            var result;
+            """ + source).AsString().Should().Be("string s,string Symbol(s),symbol Symbol(other)");
+    }
+
+    [TestCase("[5]", "s,k")]
+    [TestCase("5", "s,k")]
+    [TestCase("['k']", "5,s")]
+    [TestCase("[String.fromCharCode(107)]", "5,s")]
+    [TestCase("['' + part]", "5,s")]
+    [TestCase("[{ toString() { return 'k'; } }]", "5,s")]
+    public void AnObjectRestOfAParameterLeavesOutAKeyThatBecomesAString(string key, string expected)
+    {
+        new Engine().Evaluate($$"""
+            const part = 'k';
+            (function ({ {{key}}: a, ...rest }) { return Object.keys(rest).join(); })({ 5: 1, s: 2, k: 3 })
+            """).AsString().Should().Be(expected);
+    }
 }
