@@ -1,6 +1,7 @@
 ﻿using System.Buffers;
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using Jint.Collections;
 using Jint.Native.BigInt;
@@ -128,6 +129,14 @@ public sealed class JsonSerializer
     /// </returns>
     public JsValue Serialize(JsValue value, JsValue replacer, JsValue space)
     {
+        return _engine.ExecuteAsRunUnlessBusy(
+            default,
+            new SerializeCall(this, value, replacer, space),
+            static (_, call) => call.Serializer.SerializeCore(call.Value, call.Replacer, call.Space));
+    }
+
+    private JsValue SerializeCore(JsValue value, JsValue replacer, JsValue space)
+    {
         if (!TryCreateHolder(value, replacer, space, JsString.MaxLength, out var wrapper))
         {
             return JsValue.Undefined;
@@ -197,6 +206,22 @@ public sealed class JsonSerializer
             Throw.ArgumentNullException(nameof(writer));
         }
 
+        return _engine.ExecuteAsRunUnlessBusy(
+            default,
+            new SerializeCall(this, value, replacer, space, writer),
+            static (_, call) => call.Serializer.SerializeCore(call.Value, call.Replacer, call.Space, call.Writer!));
+    }
+
+    [StructLayout(LayoutKind.Auto)]
+    private readonly record struct SerializeCall(
+        JsonSerializer Serializer,
+        JsValue Value,
+        JsValue Replacer,
+        JsValue Space,
+        IBufferWriter<byte>? Writer = null);
+
+    private bool SerializeCore(JsValue value, JsValue replacer, JsValue space, IBufferWriter<byte> writer)
+    {
         if (!TryCreateHolder(value, replacer, space, ClrLimits.MaxArrayLength, out var wrapper))
         {
             return false;
