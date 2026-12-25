@@ -226,6 +226,34 @@ public class ReferencedGlobalsTests
             .Should().BeEquivalentTo(["x", "y"]);
     }
 
+    // the body's declarations do not exist yet when the parameter list runs, so the name is the outer one
+    [TestCase("(function f(a = x) { return a; })();", "x")]
+    [TestCase("(function f(a = x) { var x = 1; return a; })();", "x")]
+    [TestCase("(function f(a = x) { if (a) { var x; } return a; })();", "x")]
+    [TestCase("(function f(a = g) { function g() {} return a; })();", "g")]
+    [TestCase("(function f({[k]: a}) { var k; return a; })({});", "k")]
+    [TestCase("(function f(a = () => x) { let x; return a; })();", "x")]
+    [TestCase("((a = y) => { let y; return a; })();", "y")]
+    [TestCase("(async (a = y) => { const y = 1; return a; })();", "y")]
+    [TestCase("({ m(a = x) { class x {} return a; } });", "x")]
+    [TestCase("((a = arguments) => { var arguments; return a; })();", "arguments")]
+    // what an enclosing function declares is there
+    [TestCase("(function o() { var x; return function f(a = x) { var x; return a; }; })();", "")]
+    [TestCase("(function o(a = x) { var x; return function f(b = x) { return b; }; })();", "x")]
+    // the parameters, `arguments` and the function's own name stay visible, whatever the body declares
+    [TestCase("(function f(a, b = a) { var a; return b; })();", "")]
+    [TestCase("(function f({ p, q = p }, ...[r = q]) { var p, q; return r; })({});", "")]
+    [TestCase("(function f(a = arguments) { var arguments; return a; })();", "")]
+    [TestCase("(function f(a = f) { var f; return a; })();", "")]
+    // the body sees the parameters and its own declarations
+    [TestCase("(function f(a = 1) { var x = a; let y = x; function g() { return a + x + y; } return g(); })();", "")]
+    [TestCase("((a = 1) => { let y = a; return () => a + y; })();", "")]
+    [TestCase("((a, b = a) => a + b + z)();", "z")]
+    public void ParameterListDoesNotSeeTheDeclarationsOfTheBody(string code, string expected)
+    {
+        string.Join(",", Collect(code)).Should().Be(expected);
+    }
+
     // ---------------------------------------------------------------- positions
 
     [Test]
