@@ -384,8 +384,10 @@ public class JobCallbackHooksTests
     {
         // 4.x leaves Options mutable after construction (v5 freezes them and throws instead); the engine takes
         // the hooks once, so a later assignment neither installs nor removes them for an existing engine.
+        // The options are this engine's own: the ones of new Engine() are shared, and the hooks would reach the
+        // engines of every other test.
         var hooks = new FlowHooks();
-        var engine = new Engine();
+        var engine = new Engine(new Options());
         engine.Options.Host.JobCallbacks = hooks;
 
         engine.Execute("Promise.resolve().then(() => {})");
