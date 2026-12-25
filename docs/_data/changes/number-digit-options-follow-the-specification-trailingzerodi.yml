@@ -1,0 +1,10 @@
+page: intl
+kind: change
+title: "Number digit options follow the specification, trailingZeroDisplay works"
+v4: "trailingZeroDisplay was ignored; a minimum above the maximum of fraction digits was accepted."
+v5: "It works; the bad pair is a RangeError; resolvedOptions() omits fraction digits that do not count."
+todo: "Check that resolvedOptions().maximumFractionDigits exists before using it."
+silent: true
+must: false
+refs: [4978]
+old: "4.313"

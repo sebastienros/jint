@@ -1,0 +1,10 @@
+page: intl
+kind: change
+title: "Intl reads currency and week data from your provider"
+v4: "GetCurrencyData and GetWeekInfo on ICldrProvider were never called."
+v5: "Intl.NumberFormat and getWeekInfo use them."
+todo: "Check what your own ICldrProvider returns, if you wrote one from scratch."
+silent: true
+must: false
+refs: [3336]
+old: "4.22"

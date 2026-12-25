@@ -1,0 +1,11 @@
+page: errors
+kind: change
+title: "Host error details are hidden from script"
+v4: "Script sees CLR exception and module loader messages."
+v5: "Script sees generic text; TryGetClrException still gives the original to the host."
+todo: "Read details on the host side, or call ExposeDetailedErrors()."
+restore: "options.ExposeDetailedErrors()"
+silent: true
+must: true
+refs: [3051]
+old: "4.9"

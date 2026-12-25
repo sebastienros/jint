@@ -1,0 +1,10 @@
+page: values
+kind: change
+title: "A bound function is a Function in C#"
+v4: "BindFunction derived from ObjectInstance; ToObject() gave a property bag; bound calls had no stack frame."
+v5: "It derives from Function; ToObject() gives a delegate; each bound call has a frame."
+todo: "Check type switches and ToObject() use; raise a tight MaxRecursionDepth by one per bound call."
+silent: true
+must: false
+refs: [3645, 3658]
+old: "4.114"

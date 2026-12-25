@@ -1,0 +1,11 @@
+page: language
+kind: change
+title: "Strings iterate by code point, not by grapheme"
+v4: "[...s] and for-of joined CRLF, combining marks and emoji sequences into one element."
+v5: "One element per code point: [...\"\\r\\n\"].length is 2."
+todo: "Use Intl.Segmenter with granularity \"grapheme\" to count or split visible characters."
+silent: true
+must: false
+also: "4.18.2"
+refs: [4228, 4688]
+old: "4.251"

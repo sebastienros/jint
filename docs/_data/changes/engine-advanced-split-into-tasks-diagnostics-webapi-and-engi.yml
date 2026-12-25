@@ -1,0 +1,10 @@
+page: setup
+kind: change
+title: "engine.Advanced split into Tasks, Diagnostics, WebApi and Engine"
+v4: "ProcessTasks, RegisterPromise, StackTrace, HostDefined, AddLazyGlobal and others are on engine.Advanced."
+v5: "They are on engine.Tasks, engine.Diagnostics or engine itself."
+todo: "Replace the prefix from the mapping table; signatures are unchanged."
+silent: false
+must: true
+refs: [3351]
+old: "3.13"

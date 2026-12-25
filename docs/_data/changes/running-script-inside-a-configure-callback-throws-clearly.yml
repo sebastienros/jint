@@ -1,0 +1,10 @@
+page: setup
+kind: change
+title: "Running script inside a Configure callback throws clearly"
+v4: "Evaluate, Invoke or Import in the callback threw NullReferenceException; JsonParser and JsonSerializer could work."
+v5: "All of them throw InvalidOperationException."
+todo: "Run the script or JSON work after the constructor returns."
+silent: false
+must: false
+refs: [3581, 3600]
+old: "4.105"

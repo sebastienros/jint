@@ -1,0 +1,8 @@
+page: clr
+kind: fix
+title: "A throwing host operator reports its own exception"
+silent: false
+must: false
+also: "4.18.2"
+refs: [3408]
+old: "4.32"

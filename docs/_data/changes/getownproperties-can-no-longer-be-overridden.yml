@@ -1,0 +1,10 @@
+page: host-objects
+kind: change
+title: "GetOwnProperties can no longer be overridden"
+v4: "Virtual, but script enumeration never called it; hosts had to declare keys twice."
+v5: "Non-virtual; derived from GetOwnPropertyKeys and GetOwnProperty."
+todo: "Override GetOwnPropertyKeys and ProbeOwnProperty, or derive from NamedPropertyObject or ArrayLikeObject."
+silent: false
+must: true
+refs: [3461]
+old: "2.7"

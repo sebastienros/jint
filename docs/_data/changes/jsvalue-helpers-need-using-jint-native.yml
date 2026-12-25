@@ -1,0 +1,10 @@
+page: values
+kind: change
+title: "JsValue helpers need using Jint.Native"
+v4: "IsString(), AsNumber() and the rest are extension methods in namespace Jint."
+v5: "The common ones are JsValue members; the rest are extensions in Jint.Native."
+todo: "Add using Jint.Native; replace static calls such as JsValueExtensions.IsString(v)."
+silent: false
+must: true
+refs: [3353]
+old: "3.14"

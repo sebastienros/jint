@@ -1,0 +1,13 @@
+- label: Upgrade from 4.x
+  items:
+  - /upgrade/
+  - /upgrade/names/
+  - /upgrade/clr/
+  - /upgrade/values/
+  - /upgrade/setup/
+  - /upgrade/host-objects/
+  - /upgrade/limits/
+  - /upgrade/errors/
+  - /upgrade/async/
+  - /upgrade/language/
+  - /upgrade/intl/

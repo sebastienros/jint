@@ -1,0 +1,11 @@
+page: clr
+kind: change
+title: "Script cannot write to CLR objects by default"
+v4: "host.Count = 5 writes through to the CLR object."
+v5: "Ignored in sloppy mode, TypeError in strict mode."
+todo: "Set Interop.AllowWrite = true if scripts must change host objects."
+restore: "options.Interop.AllowWrite = true;"
+silent: true
+must: true
+refs: [3054]
+old: "4.2"

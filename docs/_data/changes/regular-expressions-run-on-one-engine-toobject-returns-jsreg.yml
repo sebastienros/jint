@@ -1,0 +1,10 @@
+page: language
+kind: change
+title: "Regular expressions run on one engine; ToObject returns JsRegExp"
+v4: "Most patterns ran on .NET Regex; ToObject() of a script RegExp returned a Regex."
+v5: "All script patterns run on one ECMAScript engine; the host receives a JsRegExp, which does not bind to Regex parameters."
+todo: "Take JsRegExp or string instead of Regex; read Source and Flags; match through the exec method."
+silent: false
+must: true
+refs: []
+old: "4.161"

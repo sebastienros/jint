@@ -1,0 +1,11 @@
+page: clr
+kind: change
+title: "JsonValue is a primitive on .NET Framework too"
+v4: "On .NET Framework and netstandard a JsonValue was an object: typeof \"object\", === failed, JSON.stringify threw."
+v5: "It crosses as number, string, boolean or null on every target."
+todo: "Remove workarounds that unwrap JsonValue; a registered ObjectConverter still runs first."
+silent: true
+must: false
+also: "4.18.2"
+refs: [4681, 4685]
+old: "4.248"

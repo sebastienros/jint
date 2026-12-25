@@ -1,0 +1,11 @@
+page: clr
+kind: change
+title: "CLR arrays cross into script as copies"
+v4: "T[] is a live, fixed-size view (since 4.14)."
+v5: "T[] is copied to a real JavaScript array; changes stay on their side."
+todo: "Set LiveView if script and host share the array; measure large arrays."
+restore: "options.Interop.ArrayConversion = ArrayConversionMode.LiveView;"
+silent: true
+must: true
+refs: [3056]
+old: "4.3"

@@ -1,0 +1,8 @@
+page: intl
+kind: fix
+title: "Intl constructors read locales before options"
+silent: false
+must: false
+also: "the next 4.x"
+refs: [4778, 4782]
+old: "4.264"

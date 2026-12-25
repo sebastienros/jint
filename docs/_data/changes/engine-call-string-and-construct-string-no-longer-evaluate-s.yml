@@ -1,0 +1,10 @@
+page: setup
+kind: change
+title: "Engine.Call(string) and Construct(string) no longer evaluate source"
+v4: "The string was parsed and executed as JavaScript."
+v5: "String overloads removed; a string now converts to JsValue and throws ArgumentException when called."
+todo: "Use Invoke(\"name\"), or GetValue or Evaluate first. Search for .Call(\" and .Construct(\"."
+silent: false
+must: true
+refs: [3309, 3289]
+old: "3.1"

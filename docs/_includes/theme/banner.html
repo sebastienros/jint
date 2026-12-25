@@ -1,0 +1,13 @@
+{%- comment %}The pages of the preview say so, and link to the same page of the stable version.{% endcomment %}
+{%- assign v = page_versions[url] %}
+{%- if v.version.status == "unreleased" and url != "/index.html" and url != "/sponsors/index.html" and url != "/playground/index.html" %}
+{%- for link in v.links %}{% if link.version.status == "stable" %}{% assign stable = link %}{% endif %}{% endfor %}
+<aside class="version-banner" data-search-ignore>
+  {%- if url contains "/packages/" %}
+  <strong>New in Jint 5, which is a preview.</strong> <a href="/guide/preview-packages/">Install the preview packages</a> first.
+  {%- else %}
+  <strong>Jint 5 is a preview.</strong> <code>dotnet add package Jint</code> installs 4.18.
+  {%- if stable.exact %} <a href="{{ stable.url }}">See this page for 4.18</a>{% elsif stable %} <a href="{{ stable.url }}">See the docs of 4.18</a>{% endif %}
+  {%- endif %}
+</aside>
+{%- endif %}

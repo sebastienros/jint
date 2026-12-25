@@ -1,0 +1,8 @@
+page: language
+kind: fix
+title: "Array pattern holes do not read value"
+silent: true
+must: false
+also: "4.18.2"
+refs: [4556]
+old: "4.233"

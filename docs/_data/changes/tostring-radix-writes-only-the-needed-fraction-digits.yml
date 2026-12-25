@@ -1,0 +1,10 @@
+page: language
+kind: change
+title: "toString(radix) writes only the needed fraction digits"
+v4: "A fraction in another radix had up to 50 digits; very small numbers became zero."
+v5: "Only the digits that identify the Number, as in V8."
+todo: "Do not count on the length of Math.random().toString(36), now about 11 characters after \"0.\"."
+silent: true
+must: false
+refs: [4909]
+old: "4.290"

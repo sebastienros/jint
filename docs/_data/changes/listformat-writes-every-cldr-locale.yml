@@ -1,0 +1,10 @@
+page: intl
+kind: change
+title: "ListFormat writes every CLDR locale"
+v4: "All locales but de, en, es and pl were written in English."
+v5: "CLDR patterns in every locale, with Spanish e/u and Hebrew forms."
+todo: "Update recorded output; check a provider's GetListPatterns for text outside {0} and {1}."
+silent: true
+must: false
+refs: [4907]
+old: "4.288"

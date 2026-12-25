@@ -1,0 +1,10 @@
+page: intl
+kind: change
+title: "Default hour clock follows CLDR for the region"
+v4: "Outside twelve languages and Japanese, times used a 12-hour clock: en-GB wrote 3:07 pm."
+v5: "en-GB, cs-CZ, tr-TR, ja-JP and others use 24 hours; es-MX, es-US and others 12."
+todo: "Pass hour12 or hourCycle at each call that needs a fixed clock."
+silent: true
+must: true
+refs: [4179, 4190]
+old: "4.141"

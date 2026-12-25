@@ -1,0 +1,7 @@
+page: errors
+kind: fix
+title: "A thrown primitive keeps its full stack trace"
+silent: true
+must: false
+refs: [4461, 4471]
+old: "4.211"

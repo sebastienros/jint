@@ -1,0 +1,8 @@
+page: language
+kind: fix
+title: "for await awaits the iterator return() after a throw"
+silent: true
+must: false
+also: "the next 4.x"
+refs: [4354]
+old: "4.181"

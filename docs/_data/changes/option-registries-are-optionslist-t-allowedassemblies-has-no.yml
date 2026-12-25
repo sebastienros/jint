@@ -1,0 +1,10 @@
+page: setup
+kind: change
+title: "Option registries are OptionsList<T>; AllowedAssemblies has no setter"
+v4: "Registries are List<T>; AllowedAssemblies can be assigned."
+v5: "Registries are OptionsList<T>, an IList<T>; none can be assigned."
+todo: "Clear and Add instead of assigning; declare variables as IList<T>."
+silent: false
+must: true
+refs: [3327]
+old: "3.8"

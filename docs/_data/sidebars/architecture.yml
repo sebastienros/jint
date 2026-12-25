@@ -1,0 +1,26 @@
+- label: Reference
+  items:
+  - label: Overview
+    link: /reference/
+  - label: Package Matrix
+    link: /reference/package-matrix/
+  - label: ECMAScript Support
+    link: /reference/ecmascript/
+  - label: Web API Features
+    link: /reference/web-api-features/
+  - label: Browser Compatibility
+    link: /reference/browser-compatibility/
+  - label: DevTools Domains
+    link: /reference/devtools-domains/
+  - label: Native AOT and Trimming
+    link: /reference/native-aot/
+  - label: Security
+    link: /reference/security/
+  - label: Branches and Releases
+    link: /reference/releases/
+- label: Architecture
+  items:
+  - label: Overview
+    link: /architecture/
+  - label: Execution Model
+    link: /architecture/execution-model/

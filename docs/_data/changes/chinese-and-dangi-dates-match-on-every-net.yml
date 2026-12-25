@@ -1,0 +1,10 @@
+page: intl
+kind: change
+title: "Chinese and dangi dates match on every .NET"
+v4: "chinese and dangi come from .NET tables that differ between net472, net8.0 and net10.0; outside them fields are ISO."
+v5: "One astronomical calculation on every runtime; four chinese dates move in 1901-2100, dangi mainly before 1912."
+todo: "Recompute stored or expected chinese and dangi fields for the listed dates, and for dangi before 1912."
+silent: true
+must: false
+refs: [3484, 3507]
+old: "4.71"

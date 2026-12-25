@@ -1,0 +1,10 @@
+page: async
+kind: change
+title: "Unhandled rejections are reported when the job ends"
+v4: "PromiseRejectionTracker raised Reject at once, also for rejections handled in the same turn."
+v5: "Reject is raised after the turn, only for promises still unhandled."
+todo: "Read the reports after Execute or Evaluate returns; expect fewer Reject and Handle pairs."
+silent: true
+must: false
+refs: [3711, 3736]
+old: "4.122"

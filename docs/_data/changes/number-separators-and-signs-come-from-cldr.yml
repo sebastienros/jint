@@ -1,0 +1,10 @@
+page: intl
+kind: change
+title: "Number separators and signs come from CLDR"
+v4: "Separators and signs came from .NET's NumberFormatInfo and differed by runtime."
+v5: "CLDR's symbols for locale and numbering system on every runtime; de-CH groups with a plain apostrophe."
+todo: "Update recorded output; do not parse localized numbers."
+silent: true
+must: false
+refs: [4897]
+old: "4.285"

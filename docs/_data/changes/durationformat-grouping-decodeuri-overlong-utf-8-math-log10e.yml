@@ -1,0 +1,8 @@
+page: language
+kind: fix
+title: "DurationFormat grouping, decodeURI overlong UTF-8, Math.LOG10E"
+silent: true
+must: false
+also: "the next 4.x"
+refs: [4946, 4947, 4948, 4958]
+old: "4.292"

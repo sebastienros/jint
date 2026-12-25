@@ -1,0 +1,8 @@
+page: clr
+kind: fix
+title: "Read-only host collections refuse writes with a TypeError"
+silent: false
+must: false
+also: "4.18.2"
+refs: [3382, 3385]
+old: "4.28"

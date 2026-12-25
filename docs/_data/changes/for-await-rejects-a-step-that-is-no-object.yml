@@ -1,0 +1,8 @@
+page: language
+kind: fix
+title: "for await rejects a step that is no object"
+silent: false
+must: false
+also: "4.18.2"
+refs: [4489]
+old: "4.218"

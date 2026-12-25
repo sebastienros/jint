@@ -1,0 +1,11 @@
+page: clr
+kind: change
+title: "A collection exposed as IList<T> is writable and growable"
+v4: "ObjectWrapper.Create(engine, list, typeof(IList<T>)) can give a plain wrapper without Array.prototype that refuses growth."
+v5: "IList<T> gives a typed growable view, IReadOnlyList<T> a typed read-only view, both with Array.prototype."
+todo: "Expose the collection as IReadOnlyList<T> if scripts must not change it."
+silent: true
+must: false
+also: "4.18.2"
+refs: [3421, 3480]
+old: "4.57"

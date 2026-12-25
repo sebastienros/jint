@@ -1,0 +1,11 @@
+page: errors
+kind: change
+title: "JavaScriptException.Message no longer runs script"
+v4: "A throw read message with its getter or proxy trap, twice per frame."
+v5: "Message is empty when only script could produce it: getter, proxy, or object value."
+todo: "Call error.Get(\"message\") on the engine thread if you need that text."
+silent: true
+must: false
+also: "the next 4.x"
+refs: [4186]
+old: "4.140"

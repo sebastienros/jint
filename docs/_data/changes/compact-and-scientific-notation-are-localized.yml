@@ -1,0 +1,10 @@
+page: intl
+kind: change
+title: "Compact and scientific notation are localized"
+v4: "Abbreviations for twelve languages, English in the others."
+v5: "CLDR patterns by plural form: en-IN 12L, en-GB 1.2m, fr mille."
+todo: "Find parts by type, not by position; update recorded output."
+silent: true
+must: false
+refs: [4971]
+old: "4.309"

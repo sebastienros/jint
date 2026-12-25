@@ -1,0 +1,8 @@
+page: setup
+kind: fix
+title: "Values set on a ShadowRealm belong to that realm"
+silent: true
+must: false
+also: "4.18.2"
+refs: [3325, 3367]
+old: "4.23"

@@ -1,0 +1,10 @@
+page: host-objects
+kind: change
+title: "FastSetProperty renamed to DefineOwnPropertyUnchecked"
+v4: "ObjectInstance.FastSetProperty and FastSetDataProperty."
+v5: "DefineOwnPropertyUnchecked and DefineOwnDataPropertyUnchecked, same behavior."
+todo: "Rename the calls; use JsObject.Create for batches of records."
+silent: false
+must: true
+refs: [3461]
+old: "3.17"

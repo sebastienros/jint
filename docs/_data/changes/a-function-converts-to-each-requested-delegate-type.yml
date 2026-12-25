@@ -1,0 +1,8 @@
+page: clr
+kind: fix
+title: "A function converts to each requested delegate type"
+silent: false
+must: false
+also: "4.18.2"
+refs: [3434, 3521]
+old: "4.84"

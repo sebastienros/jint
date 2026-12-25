@@ -1,0 +1,7 @@
+page: language
+kind: fix
+title: "A built-in iterator's next checks its receiver"
+silent: false
+must: false
+refs: [4451, 4536]
+old: "4.228"

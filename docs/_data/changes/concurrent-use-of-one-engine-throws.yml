@@ -1,0 +1,10 @@
+page: async
+kind: change
+title: "Concurrent use of one Engine throws"
+v4: "Unsupported, but raced or seemed to work."
+v5: "InvalidOperationException; an engine stays reserved until its async Task completes."
+todo: "Await before reuse or Dispose; use one engine per concurrent operation."
+silent: false
+must: false
+refs: [3035]
+old: "4.7"

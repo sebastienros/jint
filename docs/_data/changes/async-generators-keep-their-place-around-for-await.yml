@@ -1,0 +1,8 @@
+page: language
+kind: fix
+title: "Async generators keep their place around for await"
+silent: true
+must: false
+also: "4.18.2"
+refs: [4504]
+old: "4.219"

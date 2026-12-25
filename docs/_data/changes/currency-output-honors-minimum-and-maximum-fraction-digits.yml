@@ -1,0 +1,12 @@
+page: intl
+kind: change
+title: "Currency output honors minimum and maximum fraction digits"
+v4: "USD with minimumFractionDigits 0 formats 2 as $2.00; formatToParts truncates 2.9 to $2 at zero digits."
+v5: "It formats 2 as $2; formatToParts rounds 2.9 to $3, also for JPY and KRW."
+todo: "Set minimumFractionDigits to 2 where trailing zeros are wanted."
+restore: "{ minimumFractionDigits: 2 }"
+silent: true
+must: true
+also: "the next 4.x"
+refs: [3493, 3500]
+old: "4.68"

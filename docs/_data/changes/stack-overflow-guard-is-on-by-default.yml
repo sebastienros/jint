@@ -1,0 +1,11 @@
+page: limits
+kind: change
+title: "Stack-overflow guard is on by default"
+v4: "Unbounded recursion could end the process."
+v5: "It raises a catchable RangeError; recursion-heavy scripts run about 1.5 to 3% slower."
+todo: "Nothing for most; turn it off only for trusted, bounded scripts."
+restore: "options.Constraints.StackOverflowGuard = false;"
+silent: false
+must: false
+refs: [3057]
+old: "4.5"

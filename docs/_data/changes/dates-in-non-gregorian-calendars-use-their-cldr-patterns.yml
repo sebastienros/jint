@@ -1,0 +1,10 @@
+page: intl
+kind: change
+title: "Dates in non-Gregorian calendars use their CLDR patterns"
+v4: "Year, month and day were written into the Gregorian pattern, without era and with month numbers."
+v5: "Each calendar uses its own CLDR patterns, month names and eras, as V8 does."
+todo: "Update expected texts of Buddhist, Japanese, Hebrew, Persian, Islamic and similar dates."
+silent: true
+must: false
+refs: [4204]
+old: "4.154"

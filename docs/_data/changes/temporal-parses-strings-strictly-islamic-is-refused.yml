@@ -1,0 +1,12 @@
+page: intl
+kind: change
+title: "Temporal parses strings strictly; islamic is refused"
+v4: "Malformed annotations, offsets and times were ignored; islamic was accepted in strings and constructors."
+v5: "A string outside the grammar, or calendar islamic, is a RangeError."
+todo: "Use islamic-civil, islamic-tbla or islamic-umalqura; pass timeZoneId or calendarId, not a longer string."
+restore: "For islamic: an ICalendarProvider that claims it"
+silent: false
+must: false
+also: "the next 4.x"
+refs: [4944]
+old: "4.294"

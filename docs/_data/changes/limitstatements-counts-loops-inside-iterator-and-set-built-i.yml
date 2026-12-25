@@ -1,0 +1,10 @@
+page: limits
+kind: change
+title: "LimitStatements counts loops inside iterator and Set built-ins"
+v4: "Iterator helpers, Set methods, Promise.all and others ran unbounded under LimitStatements."
+v5: "They charge one statement per 10,000 steps, counted together over an entry."
+todo: "Raise the limit by one statement per 10,000 steps."
+silent: false
+must: false
+refs: [4955]
+old: "4.306"

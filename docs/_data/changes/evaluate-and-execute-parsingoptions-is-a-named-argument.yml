@@ -1,0 +1,10 @@
+page: setup
+kind: change
+title: "Evaluate and Execute: parsingOptions is a named argument"
+v4: "Evaluate(code, parsingOptions) and Execute(code, parsingOptions) exist."
+v5: "One overload with optional source and parsingOptions, plus the Prepared<Script> one."
+todo: "Write Evaluate(code, parsingOptions: options), and the same for Execute."
+silent: false
+must: true
+refs: [3309]
+old: "3.2"

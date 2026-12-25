@@ -1,0 +1,11 @@
+page: intl
+kind: change
+title: "ICalendarProvider owns the list of calendars, also for Intl"
+v4: "Intl reads ICldrProvider.GetSupportedCalendars; calendars of ICalendarProvider reach only Temporal. DateTimeFormat resolves islamic to islamic-civil."
+v5: "ICalendarProvider.GetSupportedCalendars is the only list. DateTimeFormat resolves islamic to islamic-tbla, one day apart; islamic-rgsa is ignored."
+todo: "Move the override to ICalendarProvider.GetSupportedCalendars; request islamic-civil by name to keep its dates."
+restore: "{ calendar: 'islamic-civil' }"
+silent: false
+must: true
+refs: [3404, 3430]
+old: "4.38"

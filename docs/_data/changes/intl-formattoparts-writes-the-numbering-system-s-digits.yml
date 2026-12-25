@@ -1,0 +1,7 @@
+page: intl
+kind: fix
+title: "Intl formatToParts writes the numbering system's digits"
+silent: true
+must: false
+refs: [3455, 3456, 3470]
+old: "4.46"

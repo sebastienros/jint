@@ -1,0 +1,10 @@
+page: intl
+kind: change
+title: "Intl.Locale hour cycles, calendars and weeks use CLDR 48.2"
+v4: "getHourCycles gave one cycle from .NET, getCalendars mostly gregory; ar-SA defaulted to islamic."
+v5: "Lists come from CLDR; ar-SA defaults to gregory, and weeks in is-IS start on Sunday."
+todo: "For Umm al-Qura dates use ar-SA-u-ca-islamic-umalqura, or override GetDefaultCalendar in an ICldrProvider."
+silent: true
+must: false
+refs: [4159, 4177]
+old: "4.139"

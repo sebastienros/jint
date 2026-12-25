@@ -1,0 +1,11 @@
+page: language
+kind: change
+title: "Date.parse rejects a month above 12"
+v4: "\"2020-13-01\" was read as 13 January."
+v5: "NaN; toISOString() on it throws RangeError."
+todo: "Reorder year-day-month strings before parsing."
+silent: true
+must: false
+also: "the next 4.x"
+refs: [4930]
+old: "4.291"

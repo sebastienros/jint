@@ -1,0 +1,10 @@
+page: limits
+kind: change
+title: "LimitExecutionTime counts work, not waiting"
+v4: "The clock ran on while the engine awaited; later script then failed with TimeoutException."
+v5: "The clock runs only while the engine works; an awaiting operation can last indefinitely."
+todo: "To bound total time, use OperationDeadlineConstraint or pass a cancellation token."
+silent: true
+must: false
+refs: [4955]
+old: "4.308"

@@ -1,0 +1,3 @@
+# The versions of the picker. `package` is the release whose API reference is built: raise it after each release of 4.x.
+- { name: "5", label: "5 preview", folder: ".", status: unreleased }
+- { name: "4.x", label: "4.18", folder: "4.x", status: stable, package: "4.18.2" }

@@ -1,0 +1,8 @@
+page: language
+kind: fix
+title: "Array-like length above 2^32-1 is handled"
+silent: true
+must: false
+also: "4.18.2"
+refs: [3235, 3248]
+old: "4.11"

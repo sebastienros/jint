@@ -1,0 +1,11 @@
+page: clr
+kind: change
+title: "Wrapped dictionaries no longer throw .NET exceptions on writes"
+v4: "Writing an unconvertible name, or to a read-only dictionary, let ArgumentException or NotSupportedException out of Evaluate."
+v5: "The name becomes a property of the wrapper; a read-only dictionary refuses: false, or TypeError in strict mode."
+todo: "Replace host catches of these exceptions; use strict mode to notice refused writes."
+silent: true
+must: false
+also: "the next 4.x"
+refs: [4518, 4546]
+old: "4.230"

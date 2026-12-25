@@ -1,0 +1,10 @@
+page: clr
+kind: change
+title: "Wrapped .NET objects list properties the script added"
+v4: "Object.keys, JSON.stringify, spread and Reflect.ownKeys skipped a property the script defined on a wrapper."
+v5: "They list it after the target's keys; freeze and seal reach it. Non-extensible collections also list members."
+todo: "Define helper properties as non-enumerable, or keep them on an object of the script."
+silent: true
+must: false
+refs: [4503, 4525]
+old: "4.223"

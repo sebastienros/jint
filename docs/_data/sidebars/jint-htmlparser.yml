@@ -1,0 +1,15 @@
+- label: Jint.HtmlParser
+  collapsed: false
+  items:
+  - label: Overview and Installation
+    link: /packages/jint-htmlparser/
+  - label: Parsing Markup
+    link: /packages/jint-htmlparser/parsing/
+  - label: Working with Trees
+    link: /packages/jint-htmlparser/trees/
+  - label: CSS Syntax and XPath
+    link: /packages/jint-htmlparser/css-and-xpath/
+  - label: Serialization
+    link: /packages/jint-htmlparser/serialization/
+  - label: Limits and Threading
+    link: /packages/jint-htmlparser/limits-and-threading/

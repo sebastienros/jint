@@ -1,0 +1,12 @@
+page: limits
+kind: change
+title: "RegexTimeout also bounds regexes built at run time"
+v4: "new RegExp(...) and string patterns run under a fixed 5 seconds, whatever Constraints.RegexTimeout says."
+v5: "They run under Constraints.RegexTimeout, 10 seconds by default; RegexTimeout of the parsing options still wins."
+todo: "Set Constraints.RegexTimeout to the budget you want, also when 5 seconds was enough."
+restore: "options.Constraints.RegexTimeout = TimeSpan.FromSeconds(5)"
+silent: false
+must: false
+also: "4.18.2"
+refs: [3431, 3443]
+old: "4.42"

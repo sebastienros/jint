@@ -1,0 +1,10 @@
+page: intl
+kind: change
+title: "Language tag aliases are CLDR 48's"
+v4: "no became nb; several deprecated subtags passed through or were mapped by hand."
+v5: "CLDR 48.2 aliases: no stays no, gom becomes kok, uz-SU becomes uz-UZ."
+todo: "Accept both no and nb; canonicalize stored tags again."
+silent: true
+must: false
+refs: [4908]
+old: "4.289"

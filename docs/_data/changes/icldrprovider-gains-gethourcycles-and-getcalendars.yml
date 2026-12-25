@@ -1,0 +1,10 @@
+page: intl
+kind: change
+title: "ICldrProvider gains GetHourCycles and GetCalendars"
+v4: "ICldrProvider has neither member; hour cycles and calendars of a locale cannot be supplied by the host."
+v5: "Both members are required; DefaultCldrProvider implements them as virtual, and null means the embedded table."
+todo: "Delegate both to DefaultCldrProvider.Instance or return null; or derive from DefaultCldrProvider."
+silent: false
+must: true
+refs: [4178]
+old: "4.145"

@@ -1,0 +1,7 @@
+page: values
+kind: fix
+title: "AsArray() throws ArgumentException for proxies and Array.prototype"
+silent: false
+must: false
+refs: [3353]
+old: "4.20"

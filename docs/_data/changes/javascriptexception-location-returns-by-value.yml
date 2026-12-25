@@ -1,0 +1,10 @@
+page: errors
+kind: change
+title: "JavaScriptException.Location returns by value"
+v4: "Location is a ref readonly property."
+v5: "Location returns a SourceLocation by value."
+todo: "Replace ref readonly var x = ref ex.Location with var x = ex.Location."
+silent: false
+must: true
+refs: [3549, 3564]
+old: "3.18"

@@ -1,0 +1,7 @@
+page: language
+kind: fix
+title: "Iterator.prototype no longer has its own next"
+silent: false
+must: false
+refs: [4407, 4450]
+old: "4.204"

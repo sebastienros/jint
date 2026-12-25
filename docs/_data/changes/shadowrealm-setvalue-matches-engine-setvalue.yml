@@ -1,0 +1,10 @@
+page: setup
+kind: change
+title: "ShadowRealm.SetValue matches Engine.SetValue"
+v4: "Fewer overloads; null string throws; the trimming warning is on the delegate overload."
+v5: "Same overloads as Engine; null becomes JavaScript null; the warning is on the object overload."
+todo: "Handle the new trimming warning if you publish trimmed."
+silent: false
+must: false
+refs: [3321]
+old: "3.7"

@@ -1,0 +1,8 @@
+page: intl
+kind: fix
+title: "Intl.DurationFormat writes its numbering system's digits"
+silent: true
+must: false
+also: "the next 4.x"
+refs: [3400, 3420]
+old: "4.35"

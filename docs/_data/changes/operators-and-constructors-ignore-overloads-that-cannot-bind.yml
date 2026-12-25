@@ -1,0 +1,8 @@
+page: clr
+kind: fix
+title: "Operators and constructors ignore overloads that cannot bind"
+silent: true
+must: false
+also: "4.18.2"
+refs: [3407]
+old: "4.33"

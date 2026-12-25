@@ -1,0 +1,11 @@
+page: clr
+kind: change
+title: "Wrapped JObject is a keyed object, not a list"
+v4: "jobj[0] gave the first JProperty; length and array methods worked on the list of properties."
+v5: "jobj[0] is the key \"0\"; no length or array methods; prototype is Object.prototype."
+todo: "Use Object.entries(jobj) or for-of in script, or pass jobj.Properties().ToList()."
+silent: true
+must: false
+also: "the next 4.x"
+refs: [4501, 4523]
+old: "4.222"

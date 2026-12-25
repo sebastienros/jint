@@ -1,0 +1,8 @@
+page: language
+kind: fix
+title: "Atomics, iterator helper, sticky RegExp, Collator fixes"
+silent: true
+must: false
+also: "the next 4.x"
+refs: [4944]
+old: "4.297"

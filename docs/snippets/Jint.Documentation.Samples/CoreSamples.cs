@@ -6,18 +6,67 @@ namespace Documentation.Samples;
 
 public static class CoreSamples
 {
-    public static string Home()
+    public static void HomeShare()
     {
-        #region docs:home-first-script
+        #region docs:home-share
 
-        var result = new Engine()
-            .SetValue("name", "World")
-            .Evaluate("`Hello, ${name}!`")
-            .AsString();
+        var engine = new Engine()
+            .SetValue("log", new Action<string>(Console.WriteLine))
+            .SetValue("order", new Order { Total = 120 });
+
+        engine.Execute("""
+            const discount = order.Total > 100 ? 0.1 : 0;
+            log(`You save ${order.Total * discount} euros`);
+            """);
+
+        #endregion
+    }
+
+    public static double HomeCall()
+    {
+        #region docs:home-call
+
+        var engine = new Engine()
+            .Execute("function price(net, vat) { return net * (1 + vat); }");
+
+        double gross = engine.Invoke("price", 80, 0.25).AsNumber();
 
         #endregion
 
-        return result;
+        return gross;
+    }
+
+    public static void HomeLimit(string untrustedScript)
+    {
+        #region docs:home-limit
+
+        var engine = new Engine(options =>
+        {
+            options.LimitExecutionTime(TimeSpan.FromSeconds(2));
+            options.LimitMemory(16_000_000);
+            options.LimitStatements(100_000);
+        });
+
+        engine.Execute(untrustedScript);
+
+        #endregion
+    }
+
+    public static bool HomeReuse(Order order)
+    {
+        #region docs:home-reuse
+
+        // Parse once, keep it, run it on any engine and any thread.
+        var rule = Engine.PrepareScript("order.Total > 100 && order.Country === 'FI'");
+
+        bool match = new Engine()
+            .SetValue("order", order)
+            .Evaluate(rule)
+            .AsBoolean();
+
+        #endregion
+
+        return match;
     }
 
     public static double ReadmeEvaluate()
@@ -266,4 +315,11 @@ public static class CoreSamples
     }
 
     #endregion
+}
+
+public sealed class Order
+{
+    public double Total { get; init; }
+
+    public string Country { get; init; } = "";
 }

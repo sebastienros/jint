@@ -1,0 +1,29 @@
+{%- comment %}The changes of one page of the upgrade guide, from the files in _data/changes.{% endcomment -%}
+{%- capture table -%}{%- assign order = "true,false" | split: "," -%}{%- for must in order -%}{%- for entry in changes -%}{%- assign c = entry[1] -%}{%- assign m = c.must | append: "" -%}{%- if m == must and c.page == area and c.kind == "change" and c.also != "4.18.2" %}
+| **{{ c.title | raw }}** {% for r in c.refs limit: 1 %}[#{{ r }}](https://github.com/sebastienros/jint/issues/{{ r }}){% endfor %} | {{ c.v4 | raw }} | {{ c.v5 | raw }} | {{ c.todo | raw }}{% if c.restore %} **Old behavior:** `{{ c.restore | raw }}`{% endif %} |
+{%- endif -%}{%- endfor -%}{%- endfor -%}{%- endcapture -%}
+{%- capture fixes -%}{%- for entry in changes -%}{%- assign c = entry[1] -%}{%- if c.page == area and c.kind == "fix" and c.also != "4.18.2" %}
+- {{ c.title | raw }} {% for r in c.refs limit: 1 %}([#{{ r }}](https://github.com/sebastienros/jint/issues/{{ r }})){% endfor %}
+{%- endif -%}{%- endfor -%}{%- endcapture -%}
+{%- capture had -%}{%- for entry in changes -%}{%- assign c = entry[1] -%}{%- if c.page == area and c.also == "4.18.2" %}
+- {{ c.title | raw }} {% for r in c.refs limit: 1 %}([#{{ r }}](https://github.com/sebastienros/jint/issues/{{ r }})){% endfor %}
+{%- endif -%}{%- endfor -%}{%- endcapture -%}
+{%- if table != blank %}
+## Check these
+
+| Change | 4.x | 5 | What to do |
+|---|---|---|---|
+{{- table | raw }}
+{% endif -%}
+{%- if fixes != blank %}
+## Fixed
+
+The old result was wrong. There is nothing to do unless your code worked around it.
+{{ fixes | raw }}
+{% endif -%}
+{%- if had != blank %}
+## Already in 4.18.2
+
+New for you only if you run an older 4.x.
+{{ had | raw }}
+{% endif -%}

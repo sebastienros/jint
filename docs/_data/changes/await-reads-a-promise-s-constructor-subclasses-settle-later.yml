@@ -1,0 +1,7 @@
+page: async
+kind: fix
+title: "await reads a promise's constructor; subclasses settle later"
+silent: true
+must: false
+refs: [4361]
+old: "4.177"

@@ -1,0 +1,10 @@
+page: setup
+kind: change
+title: "Options extension methods replaced by properties"
+v4: "23 fluent methods such as Strict(), AllowClrWrite() and LimitRecursion(n) mirror properties."
+v5: "Only the properties remain, for example options.Strict = true."
+todo: "Assign the property from the mapping table; turn chained calls into a statement block."
+silent: false
+must: true
+refs: [3310]
+old: "3.3"

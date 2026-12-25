@@ -1,0 +1,10 @@
+page: clr
+kind: change
+title: "Dictionary entries are data properties script can delete"
+v4: "Entries with non-string keys were getter/setter pairs; delete d[5] returned false and kept the entry."
+v5: "Entries are data properties; with AllowWrite, delete removes the entry from the host's dictionary."
+todo: "Keep AllowWrite off for dictionaries that script must not change; read descriptor.value, not get."
+silent: true
+must: false
+refs: [4679]
+old: "4.245"

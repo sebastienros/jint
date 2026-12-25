@@ -1,0 +1,11 @@
+page: clr
+kind: change
+title: "Out-of-range numbers no longer select int or long overloads"
+v4: "A number too large for int or long still selected that overload and then failed."
+v5: "The wider overload is selected; a lone constructor fails with a catchable error."
+todo: "Declare long, double or object for members that must accept large numbers."
+silent: true
+must: false
+also: "4.18.2"
+refs: [3577]
+old: "4.101"

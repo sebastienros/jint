@@ -1,0 +1,7 @@
+page: intl
+kind: fix
+title: "Every Intl formatter uses the locale's default numbering system"
+silent: true
+must: false
+refs: [3418, 3458]
+old: "4.43"

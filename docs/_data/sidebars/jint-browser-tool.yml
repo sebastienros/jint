@@ -1,0 +1,23 @@
+- label: Jint.Browser.Tool
+  collapsed: false
+  items:
+  - label: Overview
+    link: /packages/jint-browser-tool/
+  - label: Installation
+    link: /packages/jint-browser-tool/installation/
+  - label: Fetch a Page
+    link: /packages/jint-browser-tool/fetch/
+  - label: Evaluate JavaScript
+    link: /packages/jint-browser-tool/evaluate/
+  - label: Requests and State
+    link: /packages/jint-browser-tool/requests-and-state/
+  - label: Serve CDP
+    link: /packages/jint-browser-tool/serve-cdp/
+  - label: Serve MCP
+    link: /packages/jint-browser-tool/serve-mcp/
+  - label: Untrusted Content
+    link: /packages/jint-browser-tool/untrusted-content/
+  - label: Exit Codes
+    link: /packages/jint-browser-tool/exit-codes/
+  - label: Limitations
+    link: /packages/jint-browser-tool/limitations/

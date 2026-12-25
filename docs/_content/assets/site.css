@@ -1,0 +1,257 @@
+@font-face { font-family: Inter; font-style: normal; font-weight: 100 900; font-display: swap; src: url("fonts/inter-latin.woff2") format("woff2"); }
+/* Jint on top of the docs theme of Douze. */
+.header { background: color-mix(in srgb, var(--background) 78%, transparent); backdrop-filter: saturate(160%) blur(14px); }
+.version-picker summary { white-space: nowrap; }
+/* A phone has no room for the link to GitHub, which the footer has too. */
+@media (max-width: 30rem) { .repo-button { display: none; } }
+.prose :is(h2, h3) { letter-spacing: -.015em; }
+.doc h1 { letter-spacing: -.03em; font-weight: 720; }
+.prose a { text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent); }
+.prose a:hover { text-decoration-color: currentColor; }
+.prose table { border-collapse: collapse; border: 0; }
+/* A table fills the text column where there is room. On a phone the theme lets it scroll by itself. */
+@media (min-width: 60rem) { .prose table { display: table; width: 100%; } }
+.prose :is(th, td) { border: 0; border-block-end: 1px solid var(--border); background: none; }
+.prose th { color: var(--muted); font-size: .85rem; font-weight: 600; }
+.sidebar a[aria-current] { box-shadow: inset 2px 0 0 var(--accent); }
+.button { border-radius: 999px; transition: transform .15s, border-color .15s, box-shadow .15s; }
+.button:hover { transform: translateY(-1px); }
+.button--main { box-shadow: 0 6px 20px -6px color-mix(in srgb, var(--accent) 60%, transparent); }
+
+body:has(.home) { position: relative; isolation: isolate; overflow-x: clip; }
+.home { padding-block-start: 5.5rem; }
+body:has(.home)::before { content: ""; position: absolute; inset: 0 0 auto; height: 50rem; z-index: -1; background:
+  radial-gradient(38rem 24rem at 78% 12%, color-mix(in srgb, var(--accent) 20%, transparent), transparent 70%),
+  radial-gradient(34rem 22rem at 12% 0%, color-mix(in srgb, light-dark(#3b82f6, #3b6fd6) 14%, transparent), transparent 70%); }
+.hero { gap: 4rem; max-width: 76rem; }
+.hero > .hero__text { flex: 1; }
+.hero > .hero__code { flex: 1.1; min-width: 0; font-size: .92rem; }
+.hero__code > * { margin: 0; }
+.hero .hero__eyebrow { display: inline-block; margin: 0 0 1.25rem; padding: .3rem .85rem; border: 1px solid var(--border); border-radius: 999px; background: color-mix(in srgb, var(--surface) 70%, transparent); color: var(--muted); font-size: .85rem; font-weight: 550; }
+.home h1 { font-size: clamp(2.3rem, 4.6vw, 3.7rem); line-height: 1.04; letter-spacing: -.045em; }
+.home h1 span { display: block; padding-block-end: .12em; background: linear-gradient(95deg, var(--accent), light-dark(#2f6fed, #7cc4ff)); background-clip: text; color: transparent; }
+.hero__code :is(.tabs, .douze-tabs) { box-shadow: 0 30px 70px -30px rgb(0 0 0 / 45%); }
+.runtimes { display: grid; gap: .4rem; margin: 1.75rem 0 0; font-size: .95rem; }
+.runtimes div { display: flex; gap: .75rem; align-items: baseline; }
+.runtimes dt { flex: none; }
+.runtimes dt a { display: inline-block; padding: .05rem .55rem; border: 1px solid var(--border); border-radius: 999px; color: var(--accent); font-weight: 600; text-decoration: none; }
+.runtimes dt a:hover { border-color: var(--accent); }
+.runtimes dd { margin: 0; color: var(--muted); }
+.works-with { display: flex; flex-wrap: wrap; gap: .5rem 1.75rem; justify-content: center; max-width: 76rem; margin: 4.5rem auto 0; color: var(--muted); }
+.works-with strong { font-weight: 600; opacity: .85; }
+.features-title { max-width: 76rem; margin: 5rem auto 0; font-size: clamp(1.7rem, 3.5vw, 2.3rem); letter-spacing: -.03em; text-align: center; }
+.features { max-width: 76rem; margin-block-start: 2.25rem; }
+.features li { position: relative; padding: 1.5rem; border-radius: 16px; transition: transform .18s, border-color .18s, box-shadow .18s; }
+.features li:hover { transform: translateY(-3px); border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); box-shadow: 0 18px 40px -24px rgb(0 0 0 / 50%); }
+.features svg { box-sizing: content-box; width: 1.35rem; height: 1.35rem; padding: .55rem; border-radius: 12px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+.features h3 { margin-block-start: .9rem; font-size: 1.1rem; }
+.features a { color: var(--text); text-decoration: none; }
+.features a::after { content: ""; position: absolute; inset: 0; border-radius: 16px; }
+.features p { font-size: .96rem; }
+.home > .prose { max-width: 60rem; margin-block-start: 5rem; }
+@media (max-width: 59.99rem) {
+  .home { padding-block-start: 2.5rem; }
+  .hero { flex-direction: column; gap: 2.5rem; }
+  .hero > .hero__text, .hero > .hero__code { flex: none; }
+}
+@media (prefers-reduced-motion: reduce) { .button, .features li { transition: none; } .button:hover, .features li:hover { transform: none; } }
+.code, .code pre { border-radius: 12px; }
+:root .code pre { background: light-dark(#faf9fd, #151022); }
+.hero__code .code { border: 0; }
+/* Type information on hover. Douze's popup is cut off by the code block: ours is placed against the window. */
+.twoslash-hover { border-bottom-color: transparent; transition: border-color .15s; }
+.code:hover .twoslash-hover, .twoslash-hover:focus { border-bottom-color: color-mix(in srgb, currentColor 45%, transparent); }
+.twoslash-popup { min-width: 0; max-width: min(40rem, 90vw); width: max-content; padding: .75rem .9rem; border: 1px solid var(--border); border-radius: 12px; background: var(--background); color: var(--muted); box-shadow: 0 18px 50px -12px rgb(0 0 0 / 45%); font: .9rem/1.5 var(--font); }
+:root .twoslash-popup .code { margin-block-end: .4rem; border: 0; border-radius: 0; }
+:root .twoslash-popup .code pre { padding: 0; border: 0; background: none; white-space: pre-wrap; }
+@supports (position-anchor: --a) {
+  .twoslash-hover:is(:hover, :focus) { anchor-name: --jint-hover; }
+  .twoslash-popup { position: fixed; position-anchor: --jint-hover; inset: auto; top: calc(anchor(bottom) + 6px); left: anchor(left); position-try-fallbacks: flip-block, flip-inline; }
+}
+:root .twoslash-error { margin: .4rem 0; padding: .5rem .8rem; border-inline-start: 3px solid var(--danger); border-radius: 0 8px 8px 0; background: color-mix(in srgb, var(--danger) 12%, transparent); font: .9rem/1.5 var(--font); }
+/* The start page of an API reference. */
+.api-start { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 1rem; margin-block: 1.5rem 2.5rem; }
+.api-start section { padding: 1.1rem 1.25rem; border: 1px solid var(--border); border-radius: 14px; }
+.api-start h2 { margin: 0 0 .75rem; padding: 0; border: 0; font-size: 1.05rem; }
+.api-start dl { margin: 0; }
+.api-start dd { margin: .15rem 0 .8rem; color: var(--muted); font-size: .92rem; }
+/* A little more room for code and tables than the theme gives. */
+:root { --content-width: 50rem; scrollbar-color: var(--border) transparent; }
+.shell { max-width: 96rem; }
+.code figcaption { background: light-dark(#f1eef8, #1c162c); color: var(--muted); border-color: var(--border); }
+/* Diagrams in our colours. */
+.diagram .node :is(rect, path, polygon, circle, ellipse) { fill: var(--surface); stroke: color-mix(in srgb, var(--accent) 65%, var(--border)); stroke-width: 1.4; }
+.diagram .node rect { rx: 8px; }
+.diagram .edge-path { stroke: var(--control); }
+.diagram .marker { fill: var(--control); }
+.diagram svg text { fill: var(--text); font-family: var(--font); }
+.diagram .edge-label rect { fill: var(--background); }
+.diagram .node path { stroke-linejoin: round; }
+/* A screenshot in the colours of the theme: {% screenshot "history", alt: "…" %}. */
+.shot { margin: 1.5rem 0 2rem; }
+.shot img { display: block; width: 100%; height: auto; border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 14px 40px -18px rgb(0 0 0 / 35%); }
+/* The API reference: Douze's own styles, in our colours. */
+.api { --api-text: var(--text); --api-muted: var(--muted); --api-link: var(--accent); --api-background: var(--background); --api-surface: var(--surface); --api-border: var(--border); --api-code-font: var(--font-code); --api-keyword: light-dark(#cf222e, #ff938a); --api-name: light-dark(#6639ba, #d2a8ff); }
+.shell--api .prose { margin-top: 0; }
+.api .api-breadcrumb { margin-bottom: 12px; }
+.api .api-breadcrumb a { color: inherit; text-decoration: none; }
+.api .api-breadcrumb a:hover { color: var(--accent); text-decoration: underline; }
+.api .api-breadcrumb span { margin-inline: .35rem; }
+.api h1 { margin-block: 0 .75rem; }
+.api h1 + .api-summary { color: var(--muted); font-size: 1.15rem; }
+.api .api-signature { border-radius: 12px; }
+.shell--api { --sidebar-width: 19rem; }
+.shell--api .sidebar { font-size: .875rem; }
+.shell--api .sidebar li ul { margin: .15rem 0 .5rem .65rem; padding-inline-start: .4rem; border-inline-start: 1px solid var(--border); }
+.shell--api .outline a { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+/* The note on the pages of an older version. */
+.version-banner { margin-block-end: 1.25rem; padding: .6rem 1rem; border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border)); border-radius: 10px; background: color-mix(in srgb, var(--accent) 7%, transparent); font-size: .925rem; }
+.version-banner--unmaintained { border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); background: color-mix(in srgb, var(--danger) 8%, transparent); }
+.version-banner a { white-space: nowrap; }
+/* Ranks of the engine comparison. */
+:root { --benchmark-rank-1-bg: light-dark(#5f35ad, #7c3aed); --benchmark-rank-1-text: #fff; --benchmark-rank-2-bg: light-dark(#9b82ca, #634b87); --benchmark-rank-2-text: light-dark(#211333, #fff); --benchmark-rank-3-bg: light-dark(#bca9dc, #493b5c); --benchmark-rank-3-text: light-dark(#211333, #fff); --benchmark-rank-4-bg: light-dark(#d9d0eb, #352f3e); --benchmark-rank-4-text: light-dark(#211333, #f5f2f8); --benchmark-rank-5-bg: light-dark(#f0ecf7, #29262e); --benchmark-rank-5-text: light-dark(#211333, #f5f2f8); }
+.benchmark-rank-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin: 16px 0 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.benchmark-rank-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.benchmark-rank-swatch {
+  width: 13px;
+  height: 13px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+
+.prose td:has(> .benchmark-result) {
+  padding: 0;
+}
+
+.benchmark-result {
+  display: block;
+  min-width: 88px;
+  padding: 8px 12px;
+  color: var(--benchmark-rank-text);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.benchmark-rank-1 {
+  --benchmark-rank-text: var(--benchmark-rank-1-text);
+  background: var(--benchmark-rank-1-bg);
+}
+
+.benchmark-result.benchmark-rank-1 {
+  font-weight: 700;
+}
+
+.benchmark-rank-2 {
+  --benchmark-rank-text: var(--benchmark-rank-2-text);
+  background: var(--benchmark-rank-2-bg);
+}
+
+.benchmark-rank-3 {
+  --benchmark-rank-text: var(--benchmark-rank-3-text);
+  background: var(--benchmark-rank-3-bg);
+}
+
+.benchmark-rank-4 {
+  --benchmark-rank-text: var(--benchmark-rank-4-text);
+  background: var(--benchmark-rank-4-bg);
+}
+
+.benchmark-rank-5 {
+  --benchmark-rank-text: var(--benchmark-rank-5-text);
+  background: var(--benchmark-rank-5-bg);
+}
+
+.sponsor-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 20px;
+  margin: 28px 0;
+}
+
+.sponsor-card {
+  display: flex;
+  min-height: 150px;
+  align-items: center;
+  gap: 22px;
+  padding: 24px;
+  color: var(--text) !important;
+  text-decoration: none !important;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  transition: border-color 0.2s, transform 0.2s;
+}
+
+.sponsor-card:hover {
+  border-color: var(--accent);
+  transform: translateY(-2px);
+}
+
+.sponsor-logo {
+  width: 96px;
+  height: 96px;
+  flex: 0 0 96px;
+  padding: 8px;
+  object-fit: contain;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.sponsor-copy strong {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--accent);
+  font-size: 20px;
+}
+
+.sponsor-copy span {
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+@media (max-width: 520px) {
+  .sponsor-card {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+
+/* The mark of GitHub instead of a branch. */
+.repo-button svg { display: none; }
+.repo-button::before { content: ""; width: 1.25rem; height: 1.25rem; background: currentColor; mask: url("github.svg") center / contain no-repeat; }
+/* The glow of the logo on the home page, behind the code. */
+.hero__code { position: relative; isolation: isolate; }
+.hero__code::before { content: ""; position: absolute; inset: -4.5rem -3.5rem; z-index: -1; background: linear-gradient(-45deg, #8b5cf6 40%, #3b82f6 60%); filter: blur(72px); border-radius: 50%; opacity: .38; }
+.package-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; margin-block: 1.5rem 2rem; }
+.package-grid a { display: flex; flex-direction: column; gap: .35rem; padding: 1.1rem 1.25rem; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); color: var(--text); text-decoration: none; transition: transform .18s, border-color .18s; }
+.package-grid a:hover { transform: translateY(-3px); border-color: var(--accent); }
+.package-grid strong { color: var(--accent); }
+.package-grid span { font-size: .95rem; }
+.package-grid small { margin-block-start: auto; padding-block-start: .4rem; color: var(--muted); }
+/* Sequence diagrams in the colours of the site; flowcharts have them already. */
+.diagram .participant path { fill: var(--surface); stroke: var(--accent); }
+.diagram .note rect { fill: color-mix(in srgb, var(--accent) 14%, var(--background)); stroke: color-mix(in srgb, var(--accent) 45%, var(--background)); }
+.diagram .participant text, .diagram .note text, .diagram .message text { fill: var(--text); }
+.diagram .lifeline { stroke: var(--border); stroke-width: 1.5; }
+.diagram .message line { stroke: var(--muted); }
+.diagram .message .arrowhead { fill: var(--muted); }
+.diagram figcaption, figure.diagram figcaption { color: var(--muted); font-size: .9rem; margin-block-start: .5rem; }
+td:first-child > code:only-child, td:first-child > a:only-child > code { white-space: nowrap; }
+.diagram .note text { font-size: 13px; }

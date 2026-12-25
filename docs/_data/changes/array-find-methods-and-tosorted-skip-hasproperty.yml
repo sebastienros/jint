@@ -1,0 +1,8 @@
+page: language
+kind: fix
+title: "Array find methods and toSorted skip HasProperty"
+silent: true
+must: false
+also: "the next 4.x"
+refs: [4779, 4783]
+old: "4.263"

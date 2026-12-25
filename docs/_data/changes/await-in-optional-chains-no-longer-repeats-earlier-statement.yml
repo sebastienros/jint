@@ -1,0 +1,8 @@
+page: async
+kind: fix
+title: "await in optional chains no longer repeats earlier statements"
+silent: true
+must: false
+also: "4.18.2"
+refs: [4086]
+old: "4.137"

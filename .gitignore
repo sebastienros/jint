@@ -170,11 +170,11 @@ BenchmarkDotNet.Artifacts*
 Jint.Tests.Test262/Generated
 /artifacts
 
-# VitePress
-docs/node_modules/
-docs/.vitepress/cache/
-docs/.vitepress/dist/
-docs/public/playground-runtime/
+# Documentation site
+docs/.douze/
+docs/_api/
+docs/_site/
+docs/_content/playground-runtime/
 
 # Snapshot test output, written when a test's text differs from its *.verified.* baseline — never committed
 *.received.*

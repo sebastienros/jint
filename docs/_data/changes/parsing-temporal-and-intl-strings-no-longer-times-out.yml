@@ -1,0 +1,8 @@
+page: intl
+kind: fix
+title: "Parsing Temporal and Intl strings no longer times out"
+silent: false
+must: false
+also: "4.18.2"
+refs: [3485, 3486]
+old: "4.54"

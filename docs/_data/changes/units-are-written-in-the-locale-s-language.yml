@@ -1,0 +1,10 @@
+page: intl
+kind: change
+title: "Units are written in the locale's language"
+v4: "Units were English in almost every locale; en wrote 2 mo."
+v5: "CLDR patterns by plural category; en writes 2 mths; da durations use full stops."
+todo: "Update recorded output, English included; check a provider's plural categories in GetUnitPatterns."
+silent: true
+must: false
+refs: [4958]
+old: "4.302"

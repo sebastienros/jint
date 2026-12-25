@@ -1,0 +1,11 @@
+page: limits
+kind: change
+title: "Time, cancellation and memory limits stop slow built-ins"
+v4: "A built-in looping over slow matches or native callbacks ran seconds past its limit."
+v5: "The limit is checked after each match and callback, once per clock tick."
+todo: "Raise the limit if such a script is meant to take that long."
+silent: false
+must: false
+also: "the next 4.x"
+refs: [4894, 4955]
+old: "4.305"

@@ -1,0 +1,8 @@
+page: language
+kind: fix
+title: "finally runs when binding the catch parameter throws"
+silent: true
+must: false
+also: "4.18.2"
+refs: [4336, 4389]
+old: "4.193"

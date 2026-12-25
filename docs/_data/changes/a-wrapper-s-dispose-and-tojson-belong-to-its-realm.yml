@@ -1,0 +1,8 @@
+page: clr
+kind: fix
+title: "A wrapper's dispose and toJSON belong to its realm"
+silent: true
+must: false
+also: "4.18.2"
+refs: [3365, 3427]
+old: "4.39"
