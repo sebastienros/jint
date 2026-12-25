@@ -11,7 +11,8 @@ engine.Execute("write(`Tax: ${100 * taxRate}`)");
 ```
 
 Delegates become JavaScript functions. Their arguments and return values are converted between JavaScript and
-.NET automatically.
+.NET automatically. An argument that cannot be converted to its parameter's type is a `TypeError` that the script can
+catch, as it is for a method.
 
 ## Expose an object
 

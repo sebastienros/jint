@@ -184,6 +184,25 @@ internal static class Throw
         throw new JavaScriptException(error).SetJavaScriptLocation(in location);
     }
 
+    /// <summary>
+    /// Throws the TypeError of a call whose arguments no CLR signature binds: the one answer a reflected method,
+    /// a generated one and a delegate give.
+    /// </summary>
+    [DoesNotReturn]
+    public static void NoMatchingMethod(
+        Engine engine,
+        Type clrType,
+        string memberName,
+        JsCallArguments arguments,
+        MethodDescriptor[] candidates)
+    {
+        var message = engine.Options.Interop.ExposeDetailedResolutionErrors
+            ? InteropErrorHelper.CreateNoMatchingMethodMessage(clrType, memberName, arguments, candidates)
+            : "No public methods with the specified arguments were found.";
+
+        InteropResolutionError(engine.Realm, message, clrType, memberName, arguments, candidates);
+    }
+
     [DoesNotReturn]
     public static void RangeError(Realm realm, string? message = null)
     {

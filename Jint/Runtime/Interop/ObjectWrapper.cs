@@ -886,8 +886,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
         }
 
         // ICollection<T> and IReadOnlyCollection<T> carry a Count with no non-generic ICollection behind it.
-        // LengthProperty is the same member the wrapper's own "length" forwarder reads.
-        if (_typeDescriptor.LengthProperty?.GetValue(Target) is int length)
+        if (ReadLengthProperty() is int length)
         {
             _engine.CheckAmortizedConstraintsAtHostBoundary();
             count = length;
@@ -2829,7 +2828,32 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
     private static JsNumber GetLength(JsValue thisObject, JsCallArguments arguments)
     {
         var wrapper = UnwrapReceiver(thisObject, "length");
-        return JsNumber.Create((int) (wrapper._typeDescriptor.LengthProperty?.GetValue(wrapper.Target) ?? 0));
+        return JsNumber.Create((int) (wrapper.ReadLengthProperty() ?? 0));
+    }
+
+    /// <summary>
+    /// The value of the exposed type's <see cref="TypeDescriptor.LengthProperty"/>, or <see langword="null"/> when it
+    /// has none.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="Create(Engine, object, Type)"/> takes any type, also one the target does not implement. Such a
+    /// target has no length to read, which is a TypeError and not the <see cref="TargetException"/> of the reflected
+    /// read, which script could not catch.
+    /// </remarks>
+    private object? ReadLengthProperty()
+    {
+        var property = _typeDescriptor.LengthProperty;
+        if (property is null)
+        {
+            return null;
+        }
+
+        if (!property.DeclaringType!.IsInstanceOfType(Target))
+        {
+            Throw.TypeError(_engine.Realm, "Cannot read the length of a host object that does not implement the type it is exposed as");
+        }
+
+        return property.GetValue(Target);
     }
 
     /// <summary>

@@ -100,11 +100,6 @@ internal sealed class GeneratedMethodAccessor : ReflectionAccessor
     private static void ThrowUnresolved(Engine engine, Type targetType, string name, JsCallArguments arguments)
     {
         engine.CheckAmortizedConstraintsAtHostBoundary();
-
-        var message = engine.Options.Interop.ExposeDetailedResolutionErrors
-            ? InteropErrorHelper.CreateNoMatchingMethodMessage(targetType, name, arguments, [])
-            : "No public methods with the specified arguments were found.";
-
-        Throw.InteropResolutionError(engine.Realm, message, targetType, name, arguments, candidates: null);
+        Throw.NoMatchingMethod(engine, targetType, name, arguments, candidates: []);
     }
 }
