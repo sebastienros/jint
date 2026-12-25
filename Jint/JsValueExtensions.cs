@@ -696,6 +696,10 @@ public static class JsValueExtensions
     /// Else
     ///     returns the value intact
     /// </summary>
+    /// <remarks>
+    /// While this waits, do not call into the engine from another thread; see
+    /// <see cref="UnwrapIfPromise(JsValue, TimeSpan)"/>.
+    /// </remarks>
     /// <param name="value">value to unwrap</param>
     /// <returns>inner value if Promise the value itself otherwise</returns>
     public static JsValue UnwrapIfPromise(this JsValue value) => UnwrapIfPromise(value, TimeSpan.FromSeconds(10));
@@ -708,6 +712,11 @@ public static class JsValueExtensions
     /// Else
     ///     returns the value intact
     /// </summary>
+    /// <remarks>
+    /// While this waits, do not call into the engine from another thread. The wait runs the rest of the script as soon
+    /// as what it waits for is there, and the two would use the engine at the same time. The functions of
+    /// <see cref="Engine.AdvancedOperations.RegisterPromise"/> may be called from any thread.
+    /// </remarks>
     /// <param name="value">value to unwrap</param>
     /// <param name="timeout">timeout to wait</param>
     /// <returns>inner value if Promise the value itself otherwise</returns>
@@ -722,6 +731,10 @@ public static class JsValueExtensions
     /// Else
     ///     returns the value intact
     /// </summary>
+    /// <remarks>
+    /// While this waits, do not call into the engine from another thread; see
+    /// <see cref="UnwrapIfPromise(JsValue, TimeSpan)"/>.
+    /// </remarks>
     /// <param name="value">value to unwrap</param>
     /// <param name="cancellationToken">cancellation token to observe</param>
     /// <returns>inner value if Promise the value itself otherwise</returns>

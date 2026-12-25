@@ -127,24 +127,37 @@ public class SettleFromAnotherThreadTests
     }
 
     [Fact]
-    public async Task ACallFromAnotherThreadMaySettleWhatABlockingWaitWaitsFor()
+    public void ACallFromAnotherThreadMaySettleWhatABlockingWaitWaitsFor()
     {
-        // The wait has the engine's turn, but it is idle and only this call can end it.
+        // The wait has the engine's turn and only this call can end it, so the call must not wait for the turn.
+        // The check holds the wait until the call has returned, because nothing else keeps the two apart: a wait
+        // that ran the reaction while the call was still ending would use the engine at the same time.
         var engine = CreateEngine();
         var reactionThread = 0;
         engine.SetValue("react", new Action(() => reactionThread = Environment.CurrentManagedThreadId));
         Gate(engine, "registered");
-        var result = engine.Evaluate("var settle; new Promise(resolve => { settle = resolve; }).then(x => { react(); return x; })");
+        var result = (JsPromise) engine.Evaluate("var settle; new Promise(resolve => { settle = resolve; }).then(x => { react(); return x; })");
 
-        var calling = DedicatedThread.RunAsync(() =>
-        {
-            SpinWait.SpinUntil(() => engine.EventLoop.IsLeftToWaitingThreads, TestBudgets.WedgeCeiling).Should().BeTrue();
-            engine.Execute("settle(42);");
-        });
+        var checks = 0;
+        var settled = engine.DrainEventLoopUntil(
+            _ =>
+            {
+                // The wait takes the turn after its first check.
+                if (++checks == 2)
+                {
+                    OnAnotherThread(() => engine.Execute("settle(42);"));
+                    reactionThread.Should().Be(0, "the waiting thread is the one that runs jobs");
+                }
 
-        result.UnwrapIfPromise(TestBudgets.WedgeCeiling).AsNumber().Should().Be(42);
+                return result.State != PromiseState.Pending;
+            },
+            engine,
+            completedEvent: null,
+            TestBudgets.WedgeCeiling);
+
+        settled.Should().BeTrue();
+        result.Value.AsNumber().Should().Be(42);
         reactionThread.Should().Be(Environment.CurrentManagedThreadId, "a blocking wait runs the promise jobs on its own thread");
-        await calling;
     }
 
     [Fact]
