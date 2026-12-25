@@ -164,15 +164,7 @@ internal static class Throw
     {
         var engine = realm.GlobalObject.Engine;
         var location = engine.GetLastSyntaxElement()?.Location ?? default;
-
-        var error = realm.Intrinsics.TypeError.Construct(message);
-
-        // The error value survives the interpreter's throw-completion reconstruction (the .NET exception
-        // instance does not), so record the CLR origin on the error object rather than on Exception.Data.
-        if (error is ErrorInstance errorInstance)
-        {
-            errorInstance.SetClrResolutionInfo(clrType, memberName);
-        }
+        var error = CreateInteropTypeError(realm, message, clrType, memberName);
 
         var decorator = engine.Options.Interop.ClrResolutionErrorDecorator;
         if (decorator is not null)
@@ -182,6 +174,20 @@ internal static class Throw
         }
 
         throw new JavaScriptException(error).SetJavaScriptLocation(in location);
+    }
+
+    private static ObjectInstance CreateInteropTypeError(Realm realm, string message, Type clrType, string? memberName)
+    {
+        var error = realm.Intrinsics.TypeError.Construct(message);
+
+        // The error value survives the interpreter's throw-completion reconstruction (the .NET exception
+        // instance does not), so record the CLR origin on the error object rather than on Exception.Data.
+        if (error is ErrorInstance errorInstance)
+        {
+            errorInstance.SetClrResolutionInfo(clrType, memberName);
+        }
+
+        return error;
     }
 
     /// <summary>
@@ -201,6 +207,38 @@ internal static class Throw
             : "No public methods with the specified arguments were found.";
 
         InteropResolutionError(engine.Realm, message, clrType, memberName, arguments, candidates);
+    }
+
+    /// <summary>
+    /// Throws the TypeError of a value that does not convert to the type of the CLR member or element it is written to.
+    /// The host can read the CLR type and the member name from it, as for a call no signature binds, and
+    /// <paramref name="refusal"/>, the exception of the conversion.
+    /// </summary>
+    [DoesNotReturn]
+    public static void UnconvertibleWrite(
+        Engine engine,
+        object target,
+        string memberName,
+        Type memberType,
+        JsValue value,
+        Exception? refusal)
+    {
+        // a static member is written on its type
+        var clrType = target as Type ?? target.GetType();
+        var message = $"The value assigned to '{memberName}' does not convert to the type of the property.";
+        if (engine.Options.Interop.ExposeDetailedResolutionErrors)
+        {
+            message = InteropErrorHelper.AppendWriteDetails(message, clrType, memberName, memberType, value);
+        }
+
+        var error = CreateInteropTypeError(engine.Realm, message, clrType, memberName);
+        if (refusal is not null && error is ErrorInstance errorInstance)
+        {
+            errorInstance.SetClrException(refusal);
+        }
+
+        var location = engine.GetLastSyntaxElement()?.Location ?? default;
+        throw new JavaScriptException(error).SetJavaScriptLocation(in location);
     }
 
     [DoesNotReturn]
@@ -249,6 +287,23 @@ internal static class Throw
     public static void TimeoutException()
     {
         var exception = new TimeoutException();
+        MarkEngineAbort(exception);
+        throw exception;
+    }
+
+    /// <summary>
+    /// Reports a violated host contract to the host. It ends the run as an exceeded limit does.
+    /// </summary>
+    /// <remarks>
+    /// The mark is what every catch that asks <see cref="MustPropagateHostException"/> looks for, so the report also
+    /// passes a conversion that refuses its value, and <see cref="Options.InteropOptions.ExceptionHandler"/>, which
+    /// <see cref="OptionsExtensions.CatchClrExceptions(Options)"/> sets. A report that became an error of the script
+    /// would be one the host never sees.
+    /// </remarks>
+    [DoesNotReturn]
+    public static void HostContractViolation(string message)
+    {
+        var exception = new InvalidOperationException(message);
         MarkEngineAbort(exception);
         throw exception;
     }

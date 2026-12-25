@@ -157,6 +157,67 @@ internal sealed class InteropHelper
     }
 
     /// <summary>
+    /// Whether a target typed as <see cref="JsValue"/> or as one kind of it can hold <paramref name="value"/>. Such a
+    /// target takes the value as it is, so another kind is refused where it is bound: the invocation would report it as
+    /// a CLR exception, which script cannot catch.
+    /// </summary>
+    internal static bool AcceptsJsValue(Type jsValueType, JsValue value)
+        => jsValueType == typeof(JsValue) || jsValueType.IsInstanceOfType(value);
+
+    /// <summary>
+    /// Converts a value script writes to a member or an element of a host object. One that does not convert is refused
+    /// with <see cref="Throw.UnconvertibleWrite"/>, because script could not catch the CLR exception of the conversion.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="ClrTypeConverter.Convert"/> is asked and not <see cref="ClrTypeConverter.TryConvert"/>: it gives
+    /// <paramref name="refusal"/>, and it is what lets <see cref="Options.InteropOptions.ExceptionHandler"/> tell the
+    /// script the reason. An exception that ends the run is no refusal, and neither is a
+    /// <see cref="NotSupportedException"/>: a trimmed or Native AOT publication lacks the conversion, which is for the
+    /// host to know.
+    /// </remarks>
+    internal static bool TryConvertForWrite(Engine engine, Type type, JsValue value, out object? converted, out Exception? refusal)
+    {
+        refusal = null;
+
+        if (type == typeof(JsValue))
+        {
+            converted = value;
+            return true;
+        }
+
+        if (ReflectionExtensions.TryConvertViaTypeCoercion(type, engine.Options.Interop.ValueCoercion, value, out converted))
+        {
+            return true;
+        }
+
+        if (type.IsInstanceOfType(value) && typeof(JsValue).IsAssignableFrom(type))
+        {
+            // one kind of JsValue takes that kind as it is, as a parameter does
+            converted = value;
+            return true;
+        }
+
+        converted = value.ToObject();
+        if (converted is null || converted.GetType() == type)
+        {
+            return true;
+        }
+
+        try
+        {
+            converted = engine._typeConverter.Convert(converted, type, CultureInfo.InvariantCulture);
+            return true;
+        }
+        catch (Exception exception) when (exception is not (JintException or NotSupportedException)
+            && !Throw.MustPropagateHostException(exception))
+        {
+            engine.CheckAmortizedConstraintsAtHostBoundary();
+            refusal = exception;
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Determines how well parameter type matches target method's type.
     /// </summary>
     private static int CalculateMethodParameterScore(Engine engine, ParameterInfo parameter, JsValue parameterValue)
@@ -453,6 +514,18 @@ internal sealed class InteropHelper
         for (var i = 0; i < arguments.Length; i++)
         {
             var jsValue = arguments[i];
+
+            if (jsValue is null)
+            {
+                // an optional parameter that was left out, see TypeReference.Construct
+                continue;
+            }
+
+            if (!method.AcceptsJsValue(i, jsValue))
+            {
+                // nothing converts for such a parameter, null included, so the rules below do not apply
+                return -1;
+            }
 
             var parameterScore = CalculateMethodParameterScore(engine, method.Parameters[i], jsValue);
             if (parameterScore < 0)

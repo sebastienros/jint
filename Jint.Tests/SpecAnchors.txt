@@ -15,11 +15,12 @@
 # resolving here until somebody re-runs that.
 #
 verified: 2026-12-25
-anchors: 1460
+anchors: 1461
 absent: 2
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
 ecma262 ASCII-word-characters
+ecma262 array-index
 ecma262 await
 ecma262 eqn-Day
 ecma262 exportentry-record
