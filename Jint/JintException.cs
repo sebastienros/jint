@@ -75,11 +75,13 @@ public abstract class JintException : Exception
     }
 
     /// <summary>
-    /// If <paramref name="exception"/> was thrown because a CLR method or constructor call could not be
-    /// resolved (e.g. wrong number or types of arguments), returns the originating CLR <see cref="Type"/>.
-    /// This works regardless of <see cref="Jint.Options.InteropOptions.ExposeDetailedResolutionErrors"/>;
-    /// the type is host-only and never exposed to the running script.
+    /// Returns the CLR <see cref="Type"/> whose method, constructor or member could not take the values script gave it.
     /// </summary>
+    /// <remarks>
+    /// That is a call no signature binds (e.g. wrong number or types of arguments), or a write whose value does not
+    /// convert. This works regardless of <see cref="Jint.Options.InteropOptions.ExposeDetailedResolutionErrors"/>;
+    /// the type is host-only and never exposed to the running script.
+    /// </remarks>
     public static bool TryGetClrType(Exception? exception, [NotNullWhen(true)] out Type? clrType)
     {
         if (exception is JavaScriptException { Error: ErrorInstance { ClrResolutionType: { } type } })
@@ -93,9 +95,12 @@ public abstract class JintException : Exception
     }
 
     /// <summary>
-    /// If <paramref name="exception"/> was thrown because a CLR method call could not be resolved,
-    /// returns the name of the member that was invoked. Constructors have no member name and return false.
+    /// Returns the name of the CLR member that could not take the values script gave it.
     /// </summary>
+    /// <remarks>
+    /// The member is a method no overload of which binds, or what a value that does not convert was written to: a
+    /// property, a field, an element's index or a dictionary's key. Constructors have no member name and return false.
+    /// </remarks>
     public static bool TryGetClrMemberName(Exception? exception, [NotNullWhen(true)] out string? memberName)
     {
         if (exception is JavaScriptException { Error: ErrorInstance { ClrResolutionMemberName: { } name } })
@@ -120,6 +125,9 @@ public abstract class JintException : Exception
     /// <see cref="Jint.Options.InteropOptions.ExceptionHandler"/> asked for it to be catchable by the script,
     /// or that made a <see cref="System.Threading.Tasks.Task"/> given to the script fail, returns that exception, with
     /// its message, .NET stack trace and inner chain intact.
+    /// <para>
+    /// The exception of a value that does not convert to the member it is written to is always turned into one.
+    /// </para>
     /// <para>
     /// The exception is host-only: it is CLR state on the error object rather than a JavaScript property, so a
     /// running script can neither read it nor strip it. It survives a script catching the error and rethrowing

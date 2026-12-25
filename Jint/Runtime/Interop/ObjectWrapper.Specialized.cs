@@ -1,6 +1,5 @@
 ﻿using System.Collections;
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 using System.Runtime.CompilerServices;
 using Jint.Extensions;
 using Jint.Native;
@@ -787,8 +786,10 @@ internal abstract class ArrayLikeWrapper : ObjectWrapper
     {
         if (_elementsExposed && CanWrite)
         {
+            // first, so that a value that does not convert leaves the collection as it was
+            var converted = ConvertToItemType(value, index);
             EnsureCapacity(index + 1);
-            DoSetAt(index, ConvertToItemType(value));
+            DoSetAt(index, converted);
         }
     }
 
@@ -808,21 +809,12 @@ internal abstract class ArrayLikeWrapper : ObjectWrapper
         }
     }
 
-    protected object? ConvertToItemType(JsValue value)
+    protected object? ConvertToItemType(JsValue value, int index)
     {
-        object? converted;
-        if (ItemType == typeof(JsValue))
+        if (!InteropHelper.TryConvertForWrite(_engine, ItemType, value, out var converted, out var refusal)
+            || (converted is null && !InteropHelper.TypeIsNullable(ItemType)))
         {
-            converted = value;
-        }
-        else if (!ReflectionExtensions.TryConvertViaTypeCoercion(ItemType, Engine.Options.Interop.ValueCoercion, value, out converted))
-        {
-            // attempt to convert the JsValue to the target type
-            converted = value.ToObject();
-            if (converted != null && converted.GetType() != ItemType)
-            {
-                converted = Engine._typeConverter.Convert(converted, ItemType, CultureInfo.InvariantCulture);
-            }
+            Throw.UnconvertibleWrite(_engine, Target, TypeConverter.ToString(index), ItemType, value, refusal);
         }
 
         return converted;
@@ -915,7 +907,7 @@ internal sealed class ListWrapper : ArrayLikeWrapper
     public override void Add(JsValue value)
     {
         ThrowIfLengthCannotChange();
-        _list?.Add(ConvertToItemType(value));
+        _list?.Add(ConvertToItemType(value, Length));
     }
 
     public override void RemoveAt(int index)
@@ -1009,7 +1001,7 @@ internal class GenericListWrapper<[DynamicallyAccessedMembers(DynamicallyAccesse
     public override void Add(JsValue value)
     {
         ThrowIfLengthCannotChange();
-        var converted = ConvertToItemType(value);
+        var converted = ConvertToItemType(value, Length);
         _list.Add((T) converted!);
     }
 

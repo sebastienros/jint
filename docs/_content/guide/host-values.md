@@ -35,6 +35,8 @@ var engine = new Engine(options => options.Interop.AllowWrite = true)
 engine.Execute("order.Total = 50");
 ```
 
+A value that cannot be converted to the member's type is a `TypeError`, as an argument is, and nothing is written.
+
 `AllowWrite` does not make an object safe or unsafe by itself. Public methods remain callable and can mutate host
 state. Do not expose side-effecting methods to scripts that should not have that capability.
 
