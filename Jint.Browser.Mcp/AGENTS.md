@@ -35,9 +35,9 @@ can see the page will keep asking for a picture instead of a snapshot.
 that page already had; an upload gives a site the model chose a file from the host, and a model reading a
 page is a model that page can try to instruct. So it is gated on `BrowserAgentOptions.UploadDirectory`
 (`null` by default, which refuses every upload), the containment check runs **before** the existence check —
-otherwise the refusal wording is a way of asking whether a file outside the directory exists — and a
-symbolic link is resolved to its final target and checked again. Do not relax any of the three, and do not
-give the tool a default directory.
+otherwise the refusal wording is a way of asking whether a file outside the directory exists — and every
+link on the path, a folder as well as the file, is resolved to its final target and checked again. Do not
+relax any of the three, and do not give the tool a default directory.
 
 ### Errors are answers, not exceptions
 
