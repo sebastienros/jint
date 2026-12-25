@@ -3178,7 +3178,8 @@ public sealed partial class Engine : IDisposable
     /// <para>
     /// The settle functions take a CLR value and convert it inside the enqueued job — on the engine's
     /// thread — so a host settling from a background thread never has to build an engine-affine value where
-    /// it stands. A <see cref="JsValue"/> passed in is returned by the conversion unchanged.
+    /// it stands. A <see cref="JsValue"/> passed in is returned by the conversion unchanged. The job runs in the
+    /// realm the promise was made in, which is where what the conversion creates belongs.
     /// </para>
     /// <para>
     /// <paramref name="drainInline"/> decides what a settle does after enqueueing. The host-facing
@@ -3193,8 +3194,11 @@ public sealed partial class Engine : IDisposable
     /// <param name="drainInline">
     /// Whether a settle attempts to drain the event loop after enqueueing, when it can claim the engine.
     /// </param>
+    /// <param name="convertReason">
+    /// Makes the rejection reason from what was passed to reject. By default it is converted as a resolution is.
+    /// </param>
     /// <returns>a Promise instance and functions to either resolve or reject it</returns>
-    internal ManualPromise RegisterPromise(bool drainInline = true)
+    internal ManualPromise RegisterPromise(bool drainInline = true, Func<Engine, object?, JsValue>? convertReason = null)
     {
         var promise = new JsPromise(this, Realm)
         {
@@ -3210,7 +3214,7 @@ public sealed partial class Engine : IDisposable
         // fire-and-forget Task across a restore rather than settling it into the restored globals.
         var registration = CaptureEventLoopRegistration();
 
-        Action<object?> SettleWith(Function settle) => value =>
+        Action<object?> SettleWith(Function settle, Func<Engine, object?, JsValue> convert) => value =>
         {
             // Both halves go on the event loop: the conversion as much as the call. The settle may be
             // invoked from a background thread (a Task.ContinueWith callback, an HTTP completion), and
@@ -3218,7 +3222,8 @@ public sealed partial class Engine : IDisposable
             // race the enqueue exists to avoid.
             AddToEventLoop(() =>
             {
-                settle.Call(JsValue.Undefined, [JsValue.FromObject(this, value)]);
+                using var realm = PromiseOperations.EnterJobRealm(this, settle);
+                settle.Call(JsValue.Undefined, [convert(this, value)]);
             }, registration, EventLoopJobKind.Task);
 
             // Signal the CompletedEvent so that UnwrapIfPromise knows there's work to process.
@@ -3236,7 +3241,10 @@ public sealed partial class Engine : IDisposable
             }
         };
 
-        return new ManualPromise(promise, SettleWith(resolve), SettleWith(reject));
+        return new ManualPromise(
+            promise,
+            SettleWith(resolve, JsValue.FromObject),
+            SettleWith(reject, convertReason ?? JsValue.FromObject));
     }
 
     /// <summary>

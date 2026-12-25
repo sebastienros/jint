@@ -1,0 +1,4 @@
+page: clr
+kind: fix
+title: "What a host `Task` gives a `ShadowRealm` belongs to that realm"
+refs: [5068]

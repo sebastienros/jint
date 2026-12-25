@@ -1,0 +1,7 @@
+page: errors
+kind: change
+title: "The failure of an awaited host `Task` is an `Error` without details"
+v4: "The script gets the `AggregateException` as an object and can read its messages and stack traces."
+v5: "The script gets an `Error` with \"A host operation failed.\"; `PromiseRejectedException.Message` has no details either."
+todo: "Read the original with `JintException.TryGetClrException(ex, out var original)`, or call `ExposeDetailedErrors()` to see its message."
+refs: [5068]

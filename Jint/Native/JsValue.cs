@@ -6,6 +6,7 @@ using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
+using Jint.Extensions;
 using Jint.Native.Generator;
 using Jint.Native.Iterator;
 using Jint.Native.Number;
@@ -273,15 +274,16 @@ public abstract partial class JsValue : IEquatable<JsValue>
         // The settle functions convert on the engine's thread, not on the background thread that completes
         // the Task. drainInline: false because this continuation runs ExecuteSynchronously and so can fire
         // on the engine's own thread mid-script; the waiting host or the next pump owns the drain.
-        var (promise, resolveClr, rejectClr) = engine.RegisterPromise(drainInline: false);
+        var (promise, resolveClr, rejectClr) = engine.RegisterPromise(
+            drainInline: false,
+            static (engine, failure) => Throw.CreateRejectionReason(engine, (Exception) failure!));
         task = task.ContinueWith(continuationAction =>
             {
-                if (continuationAction.IsFaulted)
+                if (continuationAction.GetFailure() is { } failure)
                 {
-                    var aggregate = continuationAction.Exception;
-                    if (FindConstraintFailure(aggregate) is { } failure)
+                    if (FindConstraintFailure(failure) is { } constraintFailure)
                     {
-                        var dispatch = ExceptionDispatchInfo.Capture(failure);
+                        var dispatch = ExceptionDispatchInfo.Capture(constraintFailure);
                         // A constraint failure ends its originating generation before this Task continuation
                         // observes it. Deliver the failure itself in the new generation; using the captured
                         // registration would fence off the only notification the awaiting host can receive.
@@ -289,12 +291,8 @@ public abstract partial class JsValue : IEquatable<JsValue>
                     }
                     else
                     {
-                        rejectClr(aggregate);
+                        rejectClr(failure);
                     }
-                }
-                else if (continuationAction.IsCanceled)
-                {
-                    rejectClr(new ExecutionCanceledException());
                 }
                 else
                 {

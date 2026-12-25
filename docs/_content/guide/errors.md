@@ -63,9 +63,11 @@ catch (JavaScriptException exception)
 trusted development output because messages may contain paths, URLs, type names, signatures, stack traces, or
 secrets.
 
-The failure of a `Task` is not redacted. A script that awaits it gets the `AggregateException` as an object, with or
-without `CatchClrExceptions`, and can read its messages and stack traces. Catch the exception in your method, and throw
-one that the script may see.
+The failure of a `Task` or `ValueTask` that your method returns rejects the promise the script awaits, with or without
+`CatchClrExceptions`. The reason is the same redacted `Error`, for a cancelled task too. If the script does not catch
+it, the message of the host's `PromiseRejectedException` is just as general: read the original exception with
+`TryGetClrException`. A task with several failures gives their `AggregateException`. A `JavaScriptException` thrown in
+the task reaches the script as the error you chose, unless `CatchClrExceptions` redacts it.
 
 The JavaScript error retains the original exception and everything reachable from it for as long as that error
 remains reachable.

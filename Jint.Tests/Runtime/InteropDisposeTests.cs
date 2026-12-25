@@ -164,12 +164,14 @@ public class InteropDisposeTests
         }).Should().ThrowExactlyAsync<PromiseRejectedException>()).Which;
 
         // The rejected value should be a SuppressedError. .error is the (later) dispose
-        // failure — a .NET AggregateException wrapper since the Task was faulted, so its
-        // message starts with "One or more errors occurred." and contains "dispose fault".
+        // failure, an Error whose message is redacted because the host raised it.
         // .suppressed is the (earlier) body error with the verbatim message.
         var rejected = error.RejectedValue.AsObject();
         rejected.Get("name").AsString().Should().Be("SuppressedError");
-        rejected.Get("error").AsObject().Get("message").AsString().Should().Contain("dispose fault");
+        var disposeError = rejected.Get("error");
+        disposeError.AsObject().Get("message").AsString().Should().Be("A host operation failed.");
+        JintException.TryGetClrException(new JavaScriptException(disposeError), out var disposeFault).Should().BeTrue();
+        disposeFault.Should().BeOfType<InvalidOperationException>().Which.Message.Should().Be("dispose fault");
         rejected.Get("suppressed").AsObject().Get("message").AsString().Should().Be("body error");
     }
 
