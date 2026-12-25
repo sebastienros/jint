@@ -144,16 +144,18 @@ internal sealed class JsDurationFormat : ObjectInstance
     /// <summary>
     /// Formats a duration object.
     /// </summary>
+    /// <remarks>
+    /// https://tc39.es/ecma402/#sec-partitiondurationformatpattern writes every number of a duration with a
+    /// <c>NumberFormat</c> of this formatter's numbering system. The string is assembled first and its digits are
+    /// rewritten once: no unit name carries a digit.
+    /// </remarks>
     internal string Format(DurationRecord duration)
     {
         var isDigital = string.Equals(Style, "digital", StringComparison.Ordinal);
 
-        if (isDigital)
-        {
-            return FormatDigital(duration);
-        }
+        var formatted = isDigital ? FormatDigital(duration) : FormatNonDigital(duration);
 
-        return FormatNonDigital(duration);
+        return Data.NumberingSystemData.TransliterateDigits(formatted, NumberingSystem);
     }
 
     private string FormatDigital(DurationRecord duration)
@@ -792,6 +794,20 @@ internal sealed class JsDurationFormat : ObjectInstance
     }
 
     /// <summary>
+    /// Rewrites one part's value in this formatter's numbering system, for the part types a NumberFormat
+    /// would have produced under https://tc39.es/ecma402/#sec-partitiondurationformatpattern. A unit name and
+    /// a literal are not numbers and keep their own digits, whatever they turn out to be.
+    /// </summary>
+    private string TransliterateNumericPart(string type, string value)
+    {
+        return type switch
+        {
+            "integer" or "fraction" or "decimal" or "group" => Data.NumberingSystemData.TransliterateDigits(value, NumberingSystem),
+            _ => value
+        };
+    }
+
+    /// <summary>
     /// Formats a duration object and returns parts.
     /// </summary>
     internal JsArray FormatToParts(Engine engine, DurationRecord duration)
@@ -840,7 +856,7 @@ internal sealed class JsDurationFormat : ObjectInstance
         {
             var part = OrdinaryObjectCreate(engine, engine.Realm.Intrinsics.Object.PrototypeObject);
             part.Set("type", type);
-            part.Set("value", value);
+            part.Set("value", TransliterateNumericPart(type, value));
             if (unit != null)
             {
                 part.Set("unit", unit);
@@ -993,7 +1009,7 @@ internal sealed class JsDurationFormat : ObjectInstance
         {
             var part = OrdinaryObjectCreate(engine, engine.Realm.Intrinsics.Object.PrototypeObject);
             part.Set("type", type);
-            part.Set("value", value);
+            part.Set("value", TransliterateNumericPart(type, value));
             if (unit != null)
             {
                 part.Set("unit", unit);
