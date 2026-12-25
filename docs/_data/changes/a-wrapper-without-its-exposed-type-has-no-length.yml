@@ -1,0 +1,4 @@
+page: clr
+kind: fix
+title: "`length` through a type the target does not implement is a `TypeError`"
+refs: [5069]
