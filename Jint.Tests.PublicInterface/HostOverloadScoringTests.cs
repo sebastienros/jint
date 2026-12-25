@@ -184,7 +184,7 @@ public class HostOverloadScoringTests
     [Test]
     public void AConstructorParameterTheValueCannotBecomeIsRefusedRatherThanAttempted()
     {
-        // Constructor resolution has no such retry: TypeReference calls the first match and stops. So a
+        // Constructor resolution had no such retry: TypeReference called the first match and stopped. So a
         // hopeless candidate was constructed with, and the conversion's InvalidCastException escaped
         // Evaluate as a CLR exception no script catch could see. It is now the resolution failure it is.
         var engine = NewEngine();
