@@ -4,17 +4,17 @@
       link: /4.x/
     - label: "Run scripts"
       link: /4.x/guide/execution/
-    - label: ".NET interoperability"
+    - label: "Values"
       link: /4.x/guide/values/
-    - label: "Use .NET types"
+    - label: "Use .NET objects and types"
       link: /4.x/guide/clr-interop/
     - label: "Modules"
       link: /4.x/guide/modules/
-    - label: "Asynchronous execution"
+    - label: "Asynchronous code"
       link: /4.x/guide/async/
 - label: "Host safely"
   items:
-    - label: "Execution constraints"
+    - label: "Limits"
       link: /4.x/guide/constraints/
     - label: "Untrusted code"
       link: /4.x/guide/untrusted-code/
@@ -22,11 +22,11 @@
       link: /4.x/guide/errors/
     - label: "Thread safety"
       link: /4.x/guide/thread-safety/
-- label: "Reference"
+- label: "More"
   items:
-    - label: "Internationalization"
-      link: /4.x/guide/internationalization/
     - label: "Performance"
       link: /4.x/guide/performance/
+    - label: "Dates, numbers and languages"
+      link: /4.x/guide/internationalization/
     - label: "ECMAScript support"
       link: /4.x/reference/ecmascript/

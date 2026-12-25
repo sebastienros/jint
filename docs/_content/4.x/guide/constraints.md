@@ -1,92 +1,68 @@
 ---
-title: "Execution constraints"
-description: "Execution constraints are used during script execution to ensure that requirements around resource consumption are met, for example"
+title: Limits
+description: Stop scripts that run too long, use too much memory or never end.
 ---
-* Scripts should not use more than X memory.
-* Scripts should only run for a maximum amount of time.
+An engine has no limits by default. Set several, because each one covers something else:
 
-You can configure them via the options:
-
-```c#
-var engine = new Engine(options => {
-
-    // Limit memory allocations to 4 MB
-    options.LimitMemory(4_000_000);
-
-    // Set a timeout to 4 seconds.
-    options.TimeoutInterval(TimeSpan.FromSeconds(4));
-
-    // Set limit of 1000 executed statements.
-    options.MaxStatements(1000);
-
-    // Use a cancellation token.
-    options.CancellationToken(cancellationToken);
-}
-```
-
-A long `a + b` defers its copy, so under `LimitMemory` it is charged when it is built, for the characters it
-appends, and a `+` whose result alone would exceed the limit fails at once: no string a script builds costs more
-than the budget to read. Strings that share characters are each charged only for what they add, yet a host read
-copies each in full; `ToString()` and `ToObject()` on a result run outside every constraint.
-
-You can also write a custom constraint by deriving from the `Constraint` base class:
-
-```c#
-public abstract class Constraint
-{
-    /// Called before script is run and useful when you use an engine object for multiple executions.
-    public abstract void Reset();
-
-    // Called before each statement to check if your requirements are met; if not - throws an exception.
-    public abstract void Check();
-}
-```
-
-For example we can write a constraint that stops scripts when the CPU usage gets too high:
-
-```c#
-class MyCPUConstraint : Constraint
-{
-    public override void Reset()
-    {
-    }
-
-    public override void Check()
-    {
-        var cpuUsage = GetCPUUsage();
-
-        if (cpuUsage > 0.8) // 80%
-        {
-            throw new OperationCancelledException();
-        }
-    }
-}
-
+<!-- snippet: v4-limits -->
+```csharp
 var engine = new Engine(options =>
 {
-    options.Constraint(new MyCPUConstraint());
+    options.TimeoutInterval(TimeSpan.FromSeconds(2));
+    options.MaxStatements(100_000);
+    options.LimitMemory(16_000_000); // bytes
+    options.LimitRecursion(64);
+    options.MaxArraySize(100_000);
+    options.RegexTimeoutInterval(TimeSpan.FromMilliseconds(250));
+    options.Constraints.StackOverflowGuard = true;
 });
 ```
+<!-- endSnippet -->
 
-## Bounding an operation that makes several calls into the engine
+| Limit | Default | When it is reached |
+|---|---|---|
+| `TimeoutInterval(time)` | None | `TimeoutException` |
+| `MaxStatements(count)` | None | `StatementsCountOverflowException` |
+| `LimitMemory(bytes)` | None | `MemoryLimitExceededException` |
+| `LimitRecursion(depth)` | None | `RecursionDepthOverflowException` |
+| `MaxArraySize(length)` | 4,294,967,295 | `MemoryLimitExceededException` |
+| `RegexTimeoutInterval(time)` | 10 seconds for each match | `RegexMatchTimeoutException` |
+| `CancellationToken(token)` | None | `ExecutionCanceledException` |
+| `Constraints.StackOverflowGuard` | `false` | JavaScript `RangeError` |
+| `Constraints.PromiseTimeout` | 10 seconds | `PromiseRejectedException` |
+| `MaxJsonParseDepth(depth)` | 64 | JavaScript `SyntaxError` |
 
-Every call into the engine — `Execute`, `Evaluate`, `Invoke`, `Call` — is a complete run, and the engine
-resets the constraints around each one. `TimeoutInterval` therefore bounds *one* call, not a sequence of
-them: a loop such as `foreach (var row in rows) engine.Invoke("render", row);` gives every row the full
-interval to itself, so the loop as a whole is unbounded.
+A script cannot catch the .NET exceptions in this table. It can catch the JavaScript errors.
 
-When the thing you need to bound is your own operation — a whole render, a whole request — rather than one
-call, use `OperationDeadlineConstraint`. Its budget is started and stopped by you, and the engine's
-per-call reset leaves it alone:
+:::caution[A very large number means no limit]
+Zero, negative numbers, `int.MaxValue`, `long.MaxValue` and `TimeSpan.MaxValue` **remove** the time, statement and memory limits. `LimitRecursion()` without a number is the opposite: it allows no recursion at all.
+:::
 
-```c#
-// one instance per engine, and you keep the reference
-var deadline = new OperationDeadlineConstraint();
+## Know what a limit does not cover
+
+- **Your own code.** Jint checks the limits between steps of the script. It cannot interrupt a .NET method that does not return.
+- **Parsing.** The code is parsed before the limits start. Check the length of the text yourself.
+- **Reading the result.** `ToObject()` and `ToString()` run [without limits](values.md#from-javascript-to-net).
+- **Memory of the process.** `LimitMemory` counts what the current thread allocates during a call, also what is already free again. After an `await` continues on another thread, it counts nothing.
+- **Short scripts and tokens.** Cancellation is checked every few dozen statements. A short script can finish although its token is cancelled.
+
+For a hard limit, run the script in a process that you can stop.
+
+## Limit several calls together
+
+Every `Execute`, `Evaluate`, `Invoke` and `Call` starts all limits again. A loop of 1,000 calls with a limit of 2 seconds can run for 2,000 seconds.
+
+`OperationDeadlineConstraint` covers everything between `Begin` and `End`:
+
+<!-- snippet: v4-operation-deadline -->
+```csharp
+var deadline = new OperationDeadlineConstraint(); // one for each engine
 var engine = new Engine(options => options.Constraint(deadline));
 
 deadline.Begin(TimeSpan.FromSeconds(2), cancellationToken);
 try
 {
+    engine.Execute(script);
     foreach (var row in rows)
     {
         engine.Invoke("render", row);
@@ -97,84 +73,73 @@ finally
     deadline.End();
 }
 ```
+<!-- endSnippet -->
 
-The whole loop shares the two seconds. When it runs out, the next call fails with a `TimeoutException` —
-the same exception the built-in timeout throws. If the token is cancelled, the call fails with a real
-`OperationCanceledException` carrying that token, so cancellation you asked for stays distinguishable from
-a script failure. Outside a `Begin`/`End` pair the constraint is inert, which makes it safe to leave
-registered on a pooled engine between operations. The two constraints are independent, so you can keep a
-`TimeoutInterval` as a per-call ceiling alongside it.
+- When the time is over, the running or next call throws a `TimeoutException`.
+- When the token is cancelled, it throws an `OperationCanceledException` with this token.
+- Outside `Begin` and `End` it does nothing, so it can stay in a pooled engine.
+- You can use it together with `TimeoutInterval` as the limit of each single call.
 
-When you reuse the engine and want to use cancellation tokens you have to reset the token before each call of `Execute`:
+For statements and memory there is no such limit. Move the loop into the script: then it is one call.
 
-```c#
-var engine = new Engine(options =>
+## Survive endless recursion
+
+Without a guard, `function f() { return f() + 1 }` uses up the stack and **ends your process**. No `catch` helps.
+
+| Setting | What it does |
+|---|---|
+| `Constraints.StackOverflowGuard = true` | Measures the free stack at each function call and throws a `RangeError`. The engine stays usable |
+| `LimitRecursion(depth)` | Counts how often the same function is on the stack. Functions that are created again at each level are not found |
+| `Constraints.MaxExecutionStackCount` | Continues on a new thread. It covers only direct calls and replaces the guard for them. Do not use it for untrusted code |
+
+Use the first two together. The guard costs about 2% in scripts with much recursion.
+
+The guard also covers long chains of modules that import each other while they are linked and evaluated. Loading them is not covered.
+
+A tail call in strict mode needs no stack, but `LimitRecursion` counts it.
+
+## Use a new token for each request
+
+The token belongs to the options. In an engine that you reuse, replace it before each request:
+
+<!-- snippet: v4-cancellation-reset -->
+```csharp
+var engine = new Engine(options => options.CancellationToken(firstToken));
+
+// Before the next request
+engine.Constraints.Find<CancellationConstraint>()!.Reset(requestAborted);
+```
+<!-- endSnippet -->
+
+## Write your own limit
+
+<!-- snippet: v4-custom-constraint -->
+```csharp
+public sealed class HeapConstraint(long maxBytes) : Constraint
 {
-    options.CancellationToken(new CancellationToken(true));
-});
-
-var constraint = engine.Constraints.Find<CancellationConstraint>();
-
-for (var i = 0; i < 10; i++) 
-{
-    using (var tcs = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+    // Often, while the script runs
+    public override void Check()
     {
-        constraint.Reset(tcs.Token);
+        if (GC.GetTotalMemory(forceFullCollection: false) > maxBytes)
+        {
+            throw new InvalidOperationException("The process uses too much memory.");
+        }
+    }
 
-        engine.SetValue("a", 1);
-        engine.Execute("a++");
+    // At the start and the end of each call into the engine
+    public override void Reset()
+    {
     }
 }
 ```
+<!-- endSnippet -->
 
-## Surviving an unbounded recursion
-
-A script that recurses without bound does not throw. It exhausts the native stack of the thread it is
-running on, and that ends the host process: no exception, nothing to `catch`, nothing in the log but an
-exit code. Every route into a function body can do it — a call, `new`, a getter or setter, a
-`valueOf`/`toString` coercion, a Proxy trap, a callback a built-in invokes, a host delegate that calls
-back into the engine.
-
-```c#
-var engine = new Engine(options =>
-{
-    options.Constraints.StackOverflowGuard = true;
-});
+<!-- snippet: v4-custom-constraint-usage -->
+```csharp
+var engine = new Engine(options => options.Constraint(() => new HeapConstraint(500_000_000)));
 ```
+<!-- endSnippet -->
 
-With the guard on, every entry into a script function first checks that the native stack has not been used
-up, and the same script raises `RangeError: Maximum call stack size exceeded` while there is still room to
-unwind — an ordinary JavaScript error, catchable by the script itself and by your
-`catch (JavaScriptException)`, with the engine still usable afterwards. It measures the remaining stack
-rather than counting calls, so it covers all of those routes and adapts to the thread the engine runs on:
-a host that provisions a larger stack gets proportionally more depth, rather than the frame count someone
-had to guess in advance.
+Pass a function, as here, when several engines use the same `Options`. Each engine then gets its own object. `Constraint(new HeapConstraint(…))` shares one object between all of them.
 
-A proper tail call in a strict function is exempt, and does not need the guard: it replaces the caller's
-frame instead of stacking one on top, so the recursion consumes no native stack however deep it runs. The
-check sits on the entries that do add a frame, so a strict tail recursion neither pays for it nor is
-stopped by it. Sloppy-mode recursion, a call out of tail position, and the non-call routes above are what
-remain in scope.
-
-It is off by default because the check runs at every entry into a script function and that is not free.
-The benchmark gate measured recursion-heavy workloads (`Fib`, `DeepSum`, `Tak`) 1.7–2.3% slower with it
-on, with hot shallow calls unaffected. Enable it when the engine runs script you did not write, where a
-couple of percent on deep recursion in exchange for keeping your process is plainly the trade you want.
-Leave it off when every script is yours and you can bound it yourself.
-
-`options.LimitRecursion(n)` answers a different question and composes with it. The recursion limit counts
-frames and is checked before the callee is entered, so where it is configured it is what fires; the guard
-answers only when no limit was set, or when the limit was set higher than the thread's stack can actually
-hold — which is easy to do by accident, since how many frames a stack holds is not something a host can
-see. A third and older setting, `options.Constraints.MaxExecutionStackCount`, continues the call chain on
-a fresh thread instead of throwing; it is checked at call expressions only, so it does not cover the other
-routes above, and it takes precedence over the guard when both are set.
-
-The guard also covers recursion nobody wrote: linking and evaluating a module graph descend once per module,
-so a graph deep enough — a long chain of `import './next.js'` — used to end the process the same way. With
-the guard on it raises `RangeError: Maximum call stack size exceeded while linking module '…'`, naming the
-module the walk gave up on, and the engine goes on working. That half is not displaced by
-`MaxExecutionStackCount`, whose own check no part of the module pipeline reaches. It is a catchable failure
-rather than a raised ceiling: the load phase recurses per module too and is not probed, so how deep a graph
-you can import is still decided by the stack of the thread you import on, and a host serving genuinely deep
-graphs should import them on a thread provisioned for it.
+`Check` runs very often, so keep it fast.

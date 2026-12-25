@@ -1,86 +1,132 @@
 ---
-title: "Asynchronous execution"
-description: "Jint supports non-blocking execution of JavaScript that involves async/await and Promises."
+title: Asynchronous code
+description: Run scripts that use promises and await, and let them wait for your .NET tasks.
 ---
-This is important in ASP.NET Core and other environments where blocking a thread while waiting for I/O can cause thread-pool exhaustion.
-
-## EvaluateAsync / ExecuteAsync / InvokeAsync
-
-Use `EvaluateAsync` when you want to evaluate JavaScript code that may return a Promise (e.g., an `async` function call). The method awaits Promise settlement without blocking any thread — the calling thread is released back to the pool while I/O is in flight:
-
-```c#
+<!-- snippet: v4-async -->
+```csharp
 var engine = new Engine();
 
-// Expose an async .NET method to JavaScript
-engine.SetValue("fetchData", new Func<string, Task<string>>(async url =>
+// A delegate that returns a Task gives the script a promise.
+engine.SetValue("loadName", new Func<int, Task<string>>(async id =>
 {
-    using var client = new HttpClient();
-    return await client.GetStringAsync(url);
+    await Task.Delay(10); // your database or HTTP call
+    return $"user {id}";
 }));
 
-// EvaluateAsync properly awaits the Promise returned by the async IIFE
-var result = await engine.EvaluateAsync("""
+JsValue result = await engine.EvaluateAsync("""
     (async () => {
-        const data = await fetchData('https://example.com/api');
-        return data;
+        const name = await loadName(7);
+        return name.toUpperCase();
     })()
     """);
 
-Console.WriteLine(result.AsString());
+string text = result.AsString(); // "USER 7"
 ```
+<!-- endSnippet -->
 
-`ExecuteAsync` and `InvokeAsync` follow the same pattern:
+`EvaluateAsync`, `ExecuteAsync`, `InvokeAsync` and `Modules.ImportAsync` wait for the promise that the script returns. No thread is held while they wait.
 
-```c#
-// Execute a script that may produce a Promise and await its completion
-await engine.ExecuteAsync("async function init() { ... } init()");
+Wait for the task before you use the engine again. Jint does not stop a second call that comes too early.
 
-// Invoke a named async function and await its result
-var value = await engine.InvokeAsync("myAsyncFunction", arg1, arg2);
+## Await .NET methods
+
+| What the script calls | `await` in the script |
+|---|---|
+| A delegate that returns a `Task`, as above | Works |
+| A method of an object that returns a `Task` or `ValueTask` | Needs `TaskInterop`. Without it, `await` gives the `Task` object at once and its error is lost |
+
+<!-- snippet: v4-task-interop -->
+```csharp
+var engine = new Engine(options =>
+    options.ExperimentalFeatures = ExperimentalFeature.TaskInterop);
+
+engine.SetValue("store", store);
+
+JsValue name = await engine.EvaluateAsync("store.LoadNameAsync(7)");
 ```
+<!-- endSnippet -->
 
-By default, async execution respects `Options.Constraints.PromiseTimeout`. You can also pass a `CancellationToken`:
+`TaskInterop` is marked as experimental.
 
-```c#
-using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-var result = await engine.EvaluateAsync("(async () => await fetchData(url))()", cancellationToken: cts.Token);
+:::caution[Scripts see the exception of a failed task]
+When the task fails, `catch` in the script gets the .NET `AggregateException`, with its message and stack trace. It is not a JavaScript `Error`. Catch the exception in your delegate and return a result without details if the script is not trusted.
+:::
+
+## Stop a script that waits
+
+<!-- snippet: v4-async-cancel -->
+```csharp
+var engine = new Engine(options =>
+{
+    options.CancellationToken(requestAborted); // while the script runs
+    options.TimeoutInterval(TimeSpan.FromSeconds(5));
+    options.Constraints.PromiseTimeout = TimeSpan.FromSeconds(5);
+});
+
+JsValue result = await engine.EvaluateAsync(
+    script, cancellationToken: requestAborted); // while it waits for a promise
 ```
+<!-- endSnippet -->
 
-## UnwrapIfPromiseAsync
+You need both tokens. The token of `EvaluateAsync` is only checked while the call waits for a promise. It does not stop `while (true) {}`.
 
-When you already hold a `JsValue` that may be a Promise — for example returned from `engine.Invoke(...)`, `value.Call(...)`, or a property access — use `UnwrapIfPromiseAsync` to await it without blocking:
+| Limit | Covers |
+|---|---|
+| `options.CancellationToken(token)` | Running JavaScript code |
+| Token of the `…Async` method | Waiting for the promise |
+| `Constraints.PromiseTimeout`, 10 seconds | Waiting for the promise. Raise it for long tasks |
+| `TimeoutInterval` | The call from its start, **including the time it waits** |
 
-```c#
-// Obtain a JsValue that may be a Promise
-var jsValue = engine.Invoke("computeAsync", someArg);
+None of them stops your own task. Pass the token to it as well.
 
-// Await it asynchronously (non-blocking)
-var result = await jsValue.UnwrapIfPromiseAsync();
+## Unwrap a promise that you have
 
-// With cancellation support
-using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-var result = await jsValue.UnwrapIfPromiseAsync(cts.Token);
+<!-- snippet: v4-unwrap -->
+```csharp
+JsValue pending = engine.Invoke("computeAsync", 7);
+JsValue result = await pending.UnwrapIfPromiseAsync();
 ```
+<!-- endSnippet -->
 
-If `jsValue` is not a Promise it is returned immediately. If it is a rejected Promise a `PromiseRejectedException` is thrown.
+A value that is not a promise comes back unchanged. `UnwrapIfPromise()` does the same but blocks the thread, for at most 10 seconds. It ignores `PromiseTimeout`; pass a `TimeSpan` for another limit.
 
-The synchronous `UnwrapIfPromise` is still available for scenarios where blocking is acceptable (e.g., CPU-bound scripts with no I/O), but `UnwrapIfPromiseAsync` should be preferred in any `async` call chain.
+## Handle failures
 
-## Carrying host state across await
+| Failure | Exception |
+|---|---|
+| A promise is rejected | `PromiseRejectedException`. `RejectedValue` is the reason |
+| The wait takes longer than `PromiseTimeout` | `PromiseRejectedException`: `Timeout of … reached` |
+| The token of the call is cancelled while it waits | `OperationCanceledException` |
+| Syntax error, or an error outside a promise | `JavaScriptException` |
 
-A host that runs several asynchronous flows in one engine often needs to know which flow a host call belongs to. Host state set around a call is gone once the script reaches its first `await`, and several continuations can resume in the same microtask drain, so restoring it when a host `Task` completes cannot work either.
+`EvaluateAsync` and `InvokeAsync` throw a `JavaScriptException` directly, not through the task. Put the call and the `await` into the same `try` block.
 
-ECMAScript defines the seam for this: `HostMakeJobCallback` runs when script registers a callback and `HostCallJobCallback` runs around it later. Implement `JobCallbackHooks` (namespace `Jint.Runtime`) and install it with `Options.Host.JobCallbacks`:
+A rejected promise that nobody waits for gives no error. Listen to `engine.Advanced.PromiseRejectionTracker` to find them.
 
-```c#
+## Create a promise yourself
+
+`engine.Advanced.RegisterPromise()` returns a promise with a `Resolve` and a `Reject` function. Call them on the thread that uses the engine.
+
+:::caution[Do not resolve from another thread]
+In 4.18.2, `EvaluateAsync` can miss a promise that another thread resolves, and then it ends with a timeout. Return a `Task` from a delegate instead: that is safe.
+:::
+
+Promise callbacks run at the end of each call into the engine. When you wait outside such a call, for example in a game loop, run them with `engine.Advanced.ProcessTasks()`.
+
+## Carry your own state across await
+
+Several flows can run in one engine, and a .NET function may need to know which one called it. State that you set around a call is gone after the first `await`. `JobCallbackHooks` carries it:
+
+<!-- snippet: v4-job-hooks -->
+```csharp
 public sealed class FlowHooks : JobCallbackHooks
 {
     public static readonly AsyncLocal<string?> Current = new();
 
-    // HostMakeJobCallback: runs when script registers a callback (then, await, ...).
+    // The script registers a callback: then, await, …
     protected override object? Capture(Engine engine) => Current.Value;
 
-    // HostCallJobCallback: runs around the callback, restoring even if it throws.
+    // Before the callback runs
     protected override object? Enter(Engine engine, object hostDefined)
     {
         var previous = Current.Value;
@@ -88,51 +134,19 @@ public sealed class FlowHooks : JobCallbackHooks
         return previous;
     }
 
+    // After it, also when it throws
     protected override void Exit(Engine engine, object? token) => Current.Value = (string?) token;
 }
+```
+<!-- endSnippet -->
 
+<!-- snippet: v4-job-hooks-usage -->
+```csharp
 var engine = new Engine(options => options.Host.JobCallbacks = new FlowHooks());
 ```
+<!-- endSnippet -->
 
-`Capture` runs once per `then`, `await`, thenable adoption or `FinalizationRegistry` construction, and the engine runs that callback between `Enter` and `Exit`, so a host function called after an `await` sees the flow that was current where the `await` was reached — for every branch of a `Promise.all` fan-out separately.
-
-- Return `null` from `Capture` when there is nothing to carry. That callback then runs under whatever state is current when its job runs, without `Enter` or `Exit`.
-- All three members run on the engine's thread and may call back into the engine. `Exit` runs even when the callback throws; none of the three should throw themselves.
-- The captured object lives as long as the reaction holding it, so a promise that never settles keeps it alive.
-- The engine reads `Options.Host.JobCallbacks` once, when it is constructed. One instance may serve every engine built from the same `Options`; each member receives its `Engine`.
-- With no hooks installed, promise reactions cost nothing extra.
-
-Only callbacks the ECMAScript specification schedules are covered: promise reactions (including `await`, `for await`, async generators and the `Promise` combinators), thenable adoption and `FinalizationRegistry` cleanup.
-
-## Task/ValueTask to Promise Interop (Experimental)
-
-When the `TaskInterop` experimental feature is enabled, .NET `Task` and `ValueTask` return values are automatically converted to JavaScript Promises. This allows JavaScript code to `await` or `.then()` the results of .NET async methods without any manual wrapping:
-
-```c#
-var engine = new Engine(options =>
-{
-    options.ExperimentalFeatures = ExperimentalFeature.TaskInterop;
-});
-
-engine.SetValue("fetchData", new Func<string, Task<string>>(async url =>
-{
-    using var client = new HttpClient();
-    return await client.GetStringAsync(url);
-}));
-
-// .NET Task is automatically converted to a JavaScript Promise
-var result = engine.Evaluate("fetchData('https://example.com/api').then(data => data)");
-result = result.UnwrapIfPromise();
-```
-
-Without `TaskInterop`, .NET Tasks passed to JavaScript are exposed as opaque CLR objects. With it enabled, they become native Promises that support `await`, `.then()`, and `.catch()`.
-
-You can configure the timeout for promise resolution via `Options.Constraints.PromiseTimeout`:
-
-```c#
-var engine = new Engine(options =>
-{
-    options.ExperimentalFeatures = ExperimentalFeature.TaskInterop;
-    options.Constraints.PromiseTimeout = TimeSpan.FromSeconds(10);
-});
-```
+- `Capture` runs once for each `then`, `await` and `FinalizationRegistry`. Return `null` to carry nothing.
+- `Enter` and `Exit` run around the callback, on the thread of the engine. None of the three should throw.
+- The captured object lives as long as the promise does.
+- One instance can serve all engines of the same `Options`.

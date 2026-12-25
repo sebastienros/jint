@@ -1,151 +1,52 @@
 ---
-title: "ECMAScript support"
-description: "Proper tail calls replace the calling strict-function frame, as required by ECMAScript."
+title: ECMAScript support
+description: Which parts of JavaScript Jint 4.18 has, and which it lacks.
 ---
+Jint 4.18 has the language and the built-in objects of ECMAScript 2015 to 2025, except for the [gaps](#what-is-missing) below. It is tested with [test262](https://github.com/tc39/test262), the official test suite.
 
-### ECMAScript 2015 (ES6)
+| Edition | Supported |
+|---|---|
+| ES2015 | Classes, arrow functions, destructuring, default, rest and spread, template strings, `let` and `const`, `for…of`, generators, modules, promises, `Map`, `Set`, `WeakMap`, `WeakSet`, `Proxy`, `Reflect`, symbols, typed arrays, `ArrayBuffer`, `DataView`, tail calls in strict mode |
+| ES2016 | `Array.prototype.includes`, `**` |
+| ES2017 | `async` and `await`, `Object.values`, `Object.entries`, `Object.getOwnPropertyDescriptors`, `SharedArrayBuffer`, `Atomics` |
+| ES2018 | `for await`, async generators, spread and rest of objects, `Promise.prototype.finally`, RegExp named groups, look-behind and Unicode properties |
+| ES2019 | `flat`, `flatMap`, `Object.fromEntries`, `trimStart`, `trimEnd`, `Symbol.prototype.description`, `catch` without a variable |
+| ES2020 | `BigInt`, `??`, `?.`, `import()`, `import.meta`, `export * as ns`, `globalThis`, `Promise.allSettled`, `String.prototype.matchAll` |
+| ES2021 | `&&=`, <code>&#124;&#124;=</code>, `??=`, `1_000`, `Promise.any`, `AggregateError`, `replaceAll`, `WeakRef`, `FinalizationRegistry` |
+| ES2022 | Class fields, private members, `#x in obj`, static blocks, top-level `await`, `at`, `Object.hasOwn`, `cause` of errors, RegExp flag `d` |
+| ES2023 | `findLast`, `toSorted`, `toReversed`, `toSpliced`, `with`, `#!` in the first line, symbols as `WeakMap` keys |
+| ES2024 | `Object.groupBy`, `Map.groupBy`, `Promise.withResolvers`, RegExp flag `v`, `isWellFormed`, `toWellFormed`, resizable and transferable `ArrayBuffer`, `Atomics.waitAsync` |
+| ES2025 | Iterator helpers, `Set` methods, `Promise.try`, `RegExp.escape`, RegExp modifiers and duplicate named groups, JSON modules, import attributes, `Float16Array` and `Math.f16round` (only on .NET 8 and later) |
 
-- ✔ ArrayBuffer
-- ✔ Arrow function expression
-- ✔ Binary and octal literals
-- ✔ Class support
-- ✔ DataView
-- ✔ Destructuring
-- ✔ Default, rest and spread
-- ✔ Enhanced object literals
-- ✔ `for...of`
-- ✔ Generators
-- ✔ Template strings
-- ✔ Lexical scoping of variables (let and const)
-- ✔ Map and Set
-- ✔ Modules and module loaders
-- ✔ Promises (Experimental, API is unstable)
-- ✔ Reflect
-- ✔ Proxies
-- ✔ Symbols
-- ✔ Proper tail calls in strict functions
-- ✔ Typed arrays
-- ✔ Unicode
-- ✔ Weakmap and Weakset
+## Newer features and proposals
 
-Proper tail calls replace the calling strict-function frame, as required by ECMAScript. Consequently,
-intermediate tail callers are intentionally absent from `error.stack` and host stack telemetry.
+These are on by default. A proposal can still change, and Jint then changes with it.
 
-### ECMAScript 2016
+| Area | Supported |
+|---|---|
+| Dates and languages | `Temporal`, [`Intl`](../guide/internationalization.md) |
+| Syntax | `using` and `await using`, decorators |
+| Arrays and iterators | `Array.fromAsync`, `Iterator.concat`, `Iterator.zip`, `Iterator.zipKeyed`, `chunks`, `windows`, `includes` and `join` of iterators, helpers of async iterators |
+| Maps and promises | `getOrInsert`, `getOrInsertComputed`, `Promise.allKeyed`, `Promise.allSettledKeyed` |
+| Binary data | `Uint8Array` to and from Base64 and hex, immutable `ArrayBuffer` |
+| Numbers and JSON | `Math.sumPrecise`, `JSON.rawJSON`, source text in `JSON.parse` |
+| Errors | `Error.isError`, `stack` as an accessor of `Error.prototype` |
+| Modules | Import of `text` and `bytes`, `import defer` |
+| Realms | `ShadowRealm` |
 
-- ✔ `Array.prototype.includes`
-- ✔ `await`, `async`
-- ✔ Block-scoping of variables and functions
-- ✔ Exponentiation operator `**`
-- ✔ Destructuring patterns (of variables)
+## What is missing
 
-###  ECMAScript 2017
+| Missing | Notes |
+|---|---|
+| `console`, `setTimeout`, `queueMicrotask`, `fetch`, `URL`, `TextEncoder`, `structuredClone`, `crypto` | Not part of ECMAScript. Add your own functions with `SetValue`. Jint 5 has [web APIs](../../guide/web-apis.md) |
+| `require`, `process`, npm packages | Parts of Node.js. A simple [`require`](../guide/modules.md#use-require) can be turned on |
+| `document`, `window` | There is no page |
+| RegExp `\A`, `\z`, `\Z` | Proposal, in Jint 5 |
+| `super()` inside `eval` | `SyntaxError` |
+| `AsyncContext`, `Iterator.range`, `Math.clamp`, `Symbol.metadata`, pipeline operator, `throw` as an expression | Proposals |
+| `Error.captureStackTrace`, `arguments.callee.caller` | Extensions of other engines |
 
-- ✔ `Object.values`, `Object.entries` and `Object.getOwnPropertyDescriptors`
-- ✔ Shared memory and atomics
+## Differences that you may notice
 
-### ECMAScript 2018
-
-- ✔ Asynchronous iteration
-- ✔ `Promise.prototype.finally`
-- ✔ RegExp named capture groups
-- ✔ Rest/spread operators for object literals (`...identifier`)
-- ✔ SharedArrayBuffer
-
-### ECMAScript 2019
-
-- ✔ `Array.prototype.flat`, `Array.prototype.flatMap`
-- ✔ `String.prototype.trimStart`, `String.prototype.trimEnd`
-- ✔ `Object.fromEntries`
-- ✔ `Symbol.description`
-- ✔ Optional catch binding
-
-### ECMAScript 2020
-
-- ✔ `BigInt`
-- ✔ `export * as ns from`
-- ✔ `for-in` enhancements
-- ✔ `globalThis` object
-- ✔ `import`
-- ✔ `import.meta`
-- ✔ Nullish coalescing operator (`??`)
-- ✔ Optional chaining
-- ✔ `Promise.allSettled`
-- ✔ `String.prototype.matchAll`
-
-### ECMAScript 2021
-
-- ✔ Logical Assignment Operators (`&&=` `||=` `??=`)
-- ✔ Numeric Separators (`1_000`)
-- ✔ `AggregateError`
-- ✔ `Promise.any` 
-- ✔ `String.prototype.replaceAll`
-- ✔ `WeakRef` 
-- ✔ `FinalizationRegistry`
-
-### ECMAScript 2022
-
-- ✔ Class Fields
-- ✔ RegExp Match Indices
-- ✔ Top-level await
-- ✔ Ergonomic brand checks for Private Fields
-- ✔ `.at()`
-- ✔ Accessible `Object.prototype.hasOwnProperty` (`Object.hasOwn`)
-- ✔ Class Static Block
-- ✔ Error Cause
-
-### ECMAScript 2023
-
-- ✔ Array find from last
-- ✔ Change Array by copy
-- ✔ Hashbang Grammar
-- ✔ Symbols as WeakMap keys
-
-### ECMAScript 2024
-
-- ✔ ArrayBuffer enhancements - `ArrayBuffer.prototype.resize` and `ArrayBuffer.prototype.transfer`
-- ✔ `Atomics.waitAsync` 
-- ✔ Ensuring that strings are well-formed - `String.prototype.ensureWellFormed` and `String.prototype.isWellFormed`
-- ✔ Grouping synchronous iterables - `Object.groupBy` and `Map.groupBy`
-- ✔ `Promise.withResolvers`
-- ✔ Regular expression flag `/v`
-
-### ECMAScript 2025
-
-- ✔ 16-bit floating point numbers (float16), Requires NET 8 or higher, `Float16Array`, `Math.f16round()`
-- ✔ Array.fromAsync
-- ✔ Import attributes
-- ✔ Iterator helper methods 
-- ✔ JSON modules
-- ✔ `Promise.try`
-- ✔ `RegExp.escape()`
-- ✔ Regular expression pattern modifiers (inline flags)
-- ✔ Duplicate named capture groups
-- ✔ Set methods (`intersection`, `union`, `difference`, `symmetricDifference`, `isSubsetOf`, `isSupersetOf`, `isDisjointFrom`)
-
-### ECMAScript proposals (no version yet)
-
-- ✔ Await Dictionary (`Promise.allKeyed`, `Promise.allSettledKeyed`)
-- ✔ Decorators (`@decorator` syntax for classes, methods, fields, and accessors)
-- ✔ `Error.isError`
-- ✔ `Error.prototype.stack` accessor (error-stack-accessor)
-- ✔ Explicit Resource Management (`using` and `await using`)
-- ✔ Immutable Arraybuffers
-- ✔ Import Bytes (`import x from './file' with { type: 'bytes' }`)
-- ✔ Iterator Chunking (`Iterator.prototype.chunks`, `Iterator.prototype.windows`)
-- ✔ Iterator Includes (`Iterator.prototype.includes`)
-- ✔ Iterator Join (`Iterator.prototype.join`)
-- ✔ Iterator Sequencing
-- ✔ Joint Iteration
-- ✔ JSON.parse source text access
-- ✔ `Math.sumPrecise`
-- ✔ `ShadowRealm`
-- ✔ `Temporal`
-- ✔ `Uint8Array` to/from base64
-- ✔ `Upsert`
-
-### Other
-
-- Further refined .NET CLR interop capabilities
-- Constraints for execution (recursion, memory usage, duration)
-
+- `toString()` of a function gives `[native code]` instead of its text. `options.RetainFunctionSourceText()` keeps the text, which needs more memory.
+- A tail call in strict mode replaces the function that made it, as the specification says. That function is then missing in `error.stack`.

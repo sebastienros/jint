@@ -1,95 +1,101 @@
 ---
-title: "Errors"
-description: "By default an exception thrown by host code — a delegate you registered, a reflected member, a proxy trap — is not converted into anything."
+title: Errors
+description: Which exception each failure gives, and how scripts and .NET code exchange errors.
 ---
-
-## A CLR exception thrown by host code
-
-By default an exception thrown by host code — a delegate you registered, a reflected member, a proxy trap —
-is **not** converted into anything. It bubbles straight out of `Execute`/`Evaluate`/`Invoke` to you, with its
-message, .NET stack trace and inner exceptions untouched, and the script gets no chance to catch it:
-
-```c#
-var engine = new Engine();
-engine.SetValue("parse", new Action<string>(s => new XmlDocument().LoadXml(s)));
-
-// throws System.Xml.XmlException, with its own stack trace
-engine.Evaluate("parse('<not xml')");
+<!-- snippet: v4-catch -->
+```csharp
+try
+{
+    engine.Execute("throw new TypeError('invalid input')", "rules.js");
+}
+catch (JavaScriptException exception)
+{
+    message = $"{exception.Location.SourceFile}, line {exception.Location.Start.Line}: {exception.Error}";
+    // rules.js, line 1: TypeError: invalid input
+}
 ```
+<!-- endSnippet -->
 
-`CatchClrExceptions` changes that: the exception becomes a JavaScript `Error` carrying its message, which the
-script can `try`/`catch` like any other. The predicate overload decides per exception, so you can let the
-script handle what it should handle and keep the rest fatal.
+| Failure | Exception |
+|---|---|
+| The script throws, or it has a syntax error | `JavaScriptException` |
+| `PrepareScript` or `PrepareModule` finds a syntax error | `ScriptPreparationException` |
+| A promise is rejected, or waiting takes too long | [`PromiseRejectedException`](async.md#handle-failures) |
+| A limit is reached | See [Limits](constraints.md) |
+| Your own method throws | The same exception, unchanged |
 
-```c#
-var engine = new Engine(options => options.CatchClrExceptions(e => e is not OperationCanceledException));
+`JavaScriptException` has `Error` (the value that was thrown), `Location` and `JavaScriptStackTrace`. `GetJavaScriptErrorString()` gives the message with the stack. It always starts with `Error:`, also for a `TypeError`; `Error.ToString()` has the right name.
+
+## Exceptions of your own code
+
+By default, an exception of a .NET method goes through the script to your code. The script cannot catch it.
+
+`CatchClrExceptions` makes it a JavaScript `Error`, which the script can catch. The function decides for each exception:
+
+<!-- snippet: v4-catch-clr -->
+```csharp
+var engine = new Engine(options =>
+    options.CatchClrExceptions(exception => exception is XmlException));
 ```
+<!-- endSnippet -->
 
-## Getting the original exception back
+Without an argument, `CatchClrExceptions()` does this for all exceptions of your code. Limits are not affected.
 
-Once an exception has been turned into a JavaScript error, the error is what travels — so when the script does
-not catch it and it reaches you as a `JavaScriptException`, the message alone is rarely enough to diagnose
-anything. `JintException.TryGetClrException` gives you the exception itself:
+:::caution[The script reads the message]
+The JavaScript error has the message of the .NET exception. It can contain file paths, addresses or SQL.
+:::
 
-```c#
+An exception inside a `Task` always reaches the script. See [Await .NET methods](async.md#await-net-methods).
+
+## Get the original exception
+
+<!-- snippet: v4-original-exception -->
+```csharp
 try
 {
     engine.Evaluate(script);
 }
-catch (JavaScriptException e) when (JintException.TryGetClrException(e, out var clrException))
+catch (JavaScriptException exception)
+    when (JintException.TryGetClrException(exception, out var clrException))
 {
-    logger.LogError(clrException, "host call failed while running {Script}", name);
+    original = clrException; // for example the XmlException
 }
 ```
+<!-- endSnippet -->
 
-It survives nested frames, a script catching and rethrowing the same error, module evaluation and a rejected
-promise (`PromiseRejectedException`), and it follows the standard `cause` chain, so a script that rewraps with
-`throw new Error(msg, { cause: err })` keeps it too. A script that throws something unrelated instead keeps
-nothing, which is correct — it discarded the original.
+This also works when the script catches the error and throws it again, or uses it as the `cause` of a new error. Scripts cannot read the .NET exception from the error object. The exception stays in memory as long as the error does.
 
-The exception is host-only. It is CLR state on the error object rather than a JavaScript property, so a script
-can neither read it nor strip it, and it does not appear in `Object.getOwnPropertyNames`, `Reflect.ownKeys` or
-`JSON.stringify`. Note that the error object holds the exception, and everything the exception's object graph
-reaches, for as long as the script keeps the error reachable.
+| Method of `JintException` | Gives |
+|---|---|
+| `TryGetClrException` | The .NET exception behind a JavaScript error |
+| `TryGetJavaScriptLocation` | The position in the script, also for an exception of your own code |
+| `TryGetJavaScriptCallStack` | The JavaScript stack, also for an exception of your own code |
+| `TryGetClrType`, `TryGetClrMemberName` | The type and the member of a call that found no overload |
 
-If you would rather your logging pipeline find it without asking, `ChainClrExceptions` also hangs it in the
-`InnerException` chain, so `ToString()` and any chain-walking logger render your own frames alongside the
-JavaScript ones. It is off by default because it puts host stack traces into whatever consumes that string —
-treat it the way an ASP.NET application treats developer exception details.
+`options.ChainClrExceptions()` also sets the exception as `InnerException`, so that logs show it. It is off by default, because the text then contains .NET stack traces.
 
-```c#
-var engine = new Engine(options => options
-    .CatchClrExceptions()
-    .ChainClrExceptions());
-```
+`DecorateClrExceptionErrors` changes the error that the script gets, for example to add an error code.
 
-Two related accessors work the same way: `JintException.TryGetJavaScriptLocation` and
-`TryGetJavaScriptCallStack` give the JavaScript position for both `JavaScriptException` and a bubbled CLR
-exception, and `TryGetClrType`/`TryGetClrMemberName` report the type and member behind a failed interop
-resolution. To shape what the *script* sees — rewrite the message, attach an error code —
-use `DecorateClrExceptionErrors`.
+## Throw a JavaScript error
 
-## Raising an error from host code
+<!-- snippet: v4-throw-error -->
+```csharp
+var engine = new Engine();
 
-To fail a host function in a way the script can catch, throw a `JavaScriptException`. The overload taking a
-CLR exception records it for `TryGetClrException`, so the script sees an ordinary `Error` while you keep the
-original:
-
-```c#
-engine.SetValue("parse", new Action<string>(s =>
+engine.SetValue("parse", new Action<string>(text =>
 {
     try
     {
-        new XmlDocument().LoadXml(s);
+        new XmlDocument().LoadXml(text);
     }
-    catch (XmlException e)
+    catch (XmlException exception)
     {
-        throw new JavaScriptException(engine.Intrinsics.Error, "XML parsing failed", e);
+        throw new JavaScriptException(engine.Intrinsics.Error, "Not valid XML", exception);
     }
 }));
 ```
+<!-- endSnippet -->
 
-Do not throw the exception projected into the script instead
-(`new JavaScriptException(JsValue.FromObject(engine, e))`). That value is not an `Error` — it has no `stack`
-and fails `instanceof Error` — and it hands the running script the exception's members, including its .NET
-stack trace and inner exceptions.
+The script gets an `Error` with your message, and you still get the original exception. `Intrinsics` has the constructors `Error` and `TypeError`.
+
+Do not throw `new JavaScriptException(JsValue.FromObject(engine, exception))`. The value is not an `Error`, and the script can read the stack trace and the inner exceptions.
