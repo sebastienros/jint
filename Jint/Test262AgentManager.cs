@@ -260,8 +260,7 @@ internal sealed class Test262AgentManager : IDisposable
                 if (!_leaving)
                 {
                     var eventLoop = engine.EventLoop;
-                    var previousWaitingThreadId = eventLoop._waitingThreadId;
-                    eventLoop._waitingThreadId = Environment.CurrentManagedThreadId;
+                    eventLoop.BeginWait();
 
                     try
                     {
@@ -281,7 +280,7 @@ internal sealed class Test262AgentManager : IDisposable
                     }
                     finally
                     {
-                        eventLoop._waitingThreadId = previousWaitingThreadId;
+                        eventLoop.EndWait();
                     }
                 }
             }

@@ -1295,7 +1295,7 @@ public sealed partial class Engine : IDisposable
 
             // Signal the CompletedEvent so that UnwrapIfPromise knows there's work to process.
             // NOTE: We do NOT call RunAvailableContinuations() here because this method is
-            // called from background threads (Task.ContinueWith callbacks) and the _waitingThreadId
+            // called from background threads (Task.ContinueWith callbacks) and the BeginWait
             // protection might not be active yet. The waiting thread in UnwrapIfPromise will
             // process the event loop when it wakes up.
             promise.CompletedEvent.Set();
@@ -1426,12 +1426,6 @@ public sealed partial class Engine : IDisposable
         TimeSpan timeout,
         System.Threading.CancellationToken cancellationToken = default)
     {
-        // Claim this thread as the one draining the loop so background threads (Task completions)
-        // don't race to execute JavaScript continuations on the engine. Save/restore to support
-        // nesting (e.g. a re-entrant UnwrapIfPromise already waiting).
-        var previousWaitingThreadId = _eventLoop._waitingThreadId;
-        _eventLoop._waitingThreadId = System.Environment.CurrentManagedThreadId;
-
         // Observe a registered CancellationConstraint during the otherwise-idle waits. No statements
         // run while we block on the completion event, so the per-statement constraint checks never
         // fire; without this, cancelling the engine while a top-level await hangs on a never-settling
@@ -1454,6 +1448,10 @@ public sealed partial class Engine : IDisposable
             }
         }
 
+        // Claim this thread as one draining the loop so background threads (Task completions)
+        // don't race to execute JavaScript continuations on the engine. Waits may nest (e.g. a
+        // re-entrant UnwrapIfPromise already waiting) or overlap with those of other threads.
+        _eventLoop.BeginWait();
         try
         {
             var hasTimeout = timeout > TimeSpan.Zero;
@@ -1544,7 +1542,7 @@ public sealed partial class Engine : IDisposable
         finally
         {
             linkedTokenSource?.Dispose();
-            _eventLoop._waitingThreadId = previousWaitingThreadId;
+            _eventLoop.EndWait();
         }
     }
 

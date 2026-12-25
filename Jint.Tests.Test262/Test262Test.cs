@@ -339,8 +339,7 @@ public abstract partial class Test262Test
         if (_asyncResult is null)
         {
             var eventLoop = engine.EventLoop;
-            var previousWaitingThreadId = eventLoop._waitingThreadId;
-            eventLoop._waitingThreadId = Environment.CurrentManagedThreadId;
+            eventLoop.BeginWait();
 
             try
             {
@@ -382,7 +381,7 @@ public abstract partial class Test262Test
             }
             finally
             {
-                eventLoop._waitingThreadId = previousWaitingThreadId;
+                eventLoop.EndWait();
             }
         }
 
