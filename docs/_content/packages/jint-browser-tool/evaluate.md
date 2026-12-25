@@ -1,5 +1,5 @@
 ---
-title: "Evaluate"
+title: "Evaluate JavaScript"
 description: "Load a page, run one expression in it and get JSON."
 ---
 `eval` loads a page, evaluates one JavaScript expression, and writes JSON:

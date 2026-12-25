@@ -1,6 +1,6 @@
 ---
 title: "Sessions and transports"
-description: "Browser state includes the current page, history, cookies, and storage."
+description: "Who owns the cookies, the storage and the page, over stdio and over HTTP."
 ---
 The packaged command uses stdio because its lifecycle has a clear owner:
 

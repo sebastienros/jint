@@ -1,9 +1,7 @@
 ---
-title: "Automation Performance"
-description: "Jint.Browser runs a page in the calling process, so there is no browser to launch and no process boundary on every call."
+title: "Performance"
+description: "Settings that make automation and test runs faster."
 ---
-Three settings decide how much of that an automation run keeps.
-
 ## Animation frames
 
 Nothing is painted, so an animation frame is only a scheduling point, but automation waits for frames.
@@ -32,12 +30,8 @@ and reuses the parse in every page of every browser. A test suite loads the same
 page it opens. The same cache serves `Jint.DevTools`: an automation client's injected script and the helper
 declarations it calls through `Runtime.callFunctionOn`.
 
-Playwright sends its injected script (317 KB in 1.62) through `Runtime.evaluate` to every new document, once
-for the page's own world and once for its utility world, and ends it with options that number the document:
-two navigations send texts one digit apart. The cache treats such a text as a variant of the one it holds. When
-a text of the same length differs only inside one number or plain string literal, it copies the path from the
-root to that literal and shares the rest of the parsed tree instead of parsing again. The result is the tree a
-parse would have built, positions and function source text included.
+Playwright sends a large script to every new document, with one number changed. The cache recognizes it and
+does not parse it again.
 
 The cache holds about 30 MB of parsed scripts and evicts the least recently used. A page engine that sets
 parsing limits or a regular-expression timeout parses for itself. Turning the option off parses every script

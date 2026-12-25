@@ -1,10 +1,22 @@
 ---
 title: "Hosting"
-description: "An Engine and its JsValue instances are thread-affine."
+description: "Choose the thread that runs the engine and answers the client."
 ---
-A transport thread carries protocol text, while
-commands that inspect or execute JavaScript run on the engine thread. Choose that thread with
-`EngineTargetOptions.ThreadMode`.
+```mermaid title="Which thread runs a command"
+sequenceDiagram
+  accDescr: The client sends a command to the server. The server puts it in a queue on its own thread. The engine thread runs it when it is pumped, and the result goes back as text.
+  participant C as Client
+  participant S as DevToolsServer
+  participant E as Engine
+  C->>S: Command
+  Note over S: Server thread
+  S->>E: Put in the queue
+  Note over E: Engine thread:<br>runs when pumped
+  E-->>S: Result as text
+  S-->>C: Result
+```
+
+`EngineTargetOptions.ThreadMode` decides whose thread the engine thread is: yours, or one of the target.
 
 ## HostOwned
 
@@ -21,8 +33,8 @@ while (!stopping)
 }
 ```
 
-Keep pumping after the initial script finishes. Otherwise inspection, timers, promise reactions, and debugger
-commands cannot progress.
+Keep pumping after the first script ends. Otherwise a client gets `Engine is not being pumped` after
+`CommandTimeout`, and timers and promises stand still.
 
 If a `JavaScriptException` escapes host-owned scheduled work, call
 `target.ReportUncaughtException(exception)` on the engine thread if attached clients should receive it.
@@ -75,8 +87,9 @@ A library-owned target pumps itself.
 The host owns the `Engine` lifetime. Disposing an `EngineTarget` stops its library-owned thread and protocol
 access but does not dispose its engine.
 
-- `CommandTimeout` bounds the client's wait, not queued execution. A timed-out command can still run later.
-- `PauseTimeout` resumes a debugger pause whose client stopped responding.
-- `MaxMessageBytes` limits accepted WebSocket message size.
-- `AllowedHostNames` and `AllowedOrigins` widen which requests reach the endpoint at all; see
-  [Security](security.md#which-requests-are-refused).
+| `DevToolsServerOptions` | Default | Effect |
+| --- | --- | --- |
+| `CommandTimeout` | 30 s | How long a client waits. The command can still run later. A command that waits for a promise has no timeout |
+| `PauseTimeout` | 30 s | The engine continues after this time in a debugger pause, even when the client still sends commands |
+| `MaxMessageBytes` | 16 MiB | Largest message that the server accepts |
+| `AllowedHostNames`, `AllowedOrigins` | Empty | Which other requests are accepted; see [Security](security.md#which-requests-are-refused) |

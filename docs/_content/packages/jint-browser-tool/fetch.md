@@ -1,5 +1,5 @@
 ---
-title: "Fetch"
+title: "Fetch a page"
 description: "Load a page and print it as text, Markdown or HTML."
 ---
 Load a page and write its final DOM in a text-first form:

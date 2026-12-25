@@ -1,6 +1,6 @@
 ---
 title: "Exit codes"
-description: "The tool's exit codes distinguish caller, navigation, budget, and page-expression failures"
+description: "What the exit code of the command says."
 ---
 | Code | Meaning |
 | ---: | --- |

@@ -2,8 +2,6 @@
 title: "Budgets"
 description: "Limit what a page may use, in time, memory, requests and downloads."
 ---
-`BrowserOptions` bounds page work and network resources:
-
 ```csharp
 var options = new BrowserOptions
 {
@@ -14,12 +12,11 @@ var options = new BrowserOptions
 };
 ```
 
-Important defaults:
-
 | Option | Default | Scope |
 | --- | ---: | --- |
-| `MaxTaskDuration` | 5 s | One page turn |
+| `MaxTaskDuration` | 5 s | One turn |
 | `MemoryLimit` | Unlimited | Managed allocation in one turn |
+| `MaxPages` | Unlimited | Pages open in one context; 16 for untrusted content |
 | `MaxActiveTimers` | 1,000 | One page engine |
 | `MaxResponseBytes` | 32 MiB | One script `fetch`/XHR response |
 | `FetchTimeout` | 30 s | One script fetch redirect chain |
@@ -31,14 +28,16 @@ Important defaults:
 | `MaxImageRequests` | 1,000 | Image requests started per document; `0` fetches none |
 | `MaxRedirects` | 20 | One redirect chain |
 
-A turn is one posted page call, one task with its microtasks (such as a timer callback), or one inline script. A host call exceeding its turn budget faults with `TimeoutException`; a runaway script or queued callback becomes a `PageErrorKind.BudgetExceeded`, and the page remains usable.
+A turn is one posted page call, one task with its microtasks (such as a timer callback), or one inline script. Parsing XML counts too, in a navigation, `DOMParser` or `innerHTML`.
+
+A call of yours over its budget throws `TimeoutException` or `MemoryLimitExceededException`. A script or callback of the page becomes a `PageErrorKind.BudgetExceeded` in `Page.Errors`. The page stays usable in both cases.
 
 The engine limits that `ForUntrustedContent` or `ConfigureEngine` set, `LimitStatements` and `LimitExecutionTime`, start again for each turn and for each call into the engine.
 
-`NavigationOptions.Timeout` separately bounds a whole navigation. `WaitForIdleAsync` and `WaitForNetworkIdleAsync` also take caller-supplied ceilings.
+`NavigationOptions.Timeout` limits a whole navigation. [Storage limits](network-and-storage.md#storage-limits) are separate.
 
-Network idle counts live requests, not timers or animation callbacks. Fetch response streams permit
-bounded read-ahead with a 64 KiB high-water mark, so small finite responses can finish even when script
-only checks their status or headers. The bytes remain readable and `bodyUsed` stays false until consumption.
-Larger unread bodies backpressure the transport; incomplete streams remain active until EOF, cancellation
-or failure rather than being considered complete at headers.
+## Wait until the network is idle
+
+`WaitForIdleAsync` and `WaitForNetworkIdleAsync` take a timeout of their own. Network idle counts running requests, not timers or animation frames.
+
+A response that the script never reads can keep the network busy: only its first 64 KiB are read ahead. A larger one stays active until the script reads or cancels it.

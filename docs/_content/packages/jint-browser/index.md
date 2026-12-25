@@ -1,10 +1,8 @@
 ---
 title: "Jint.Browser"
-description: "Jint.Browser is a headless browser for .NET built from Jint.HtmlParser and Jint."
+description: "A headless browser inside your .NET process, for automation, tests and reading pages."
 ---
-The native parser supplies the tree and markup/CSS parsing; Jint runs the document's JavaScript. The package adds navigation, an event loop, network and storage state, input, extraction, and automation seams.
-
-It runs in-process and has no browser binary to install. It also **does not render**: there are no pixels, screenshots, PDFs, or browser windows.
+It loads pages, runs their JavaScript, follows links and forms, and keeps cookies and storage. There is no browser to install. It **does not draw**: there are no screenshots, PDFs or windows.
 
 ```bash
 dotnet add package Jint.Browser
@@ -24,12 +22,12 @@ Console.WriteLine(await page.MarkdownAsync());
 ```
 <!-- endSnippet -->
 
-The package targets .NET 10 and later. The Browser library does not declare general trimming or AOT compatibility; the closed browser tool is verified separately.
+The package needs .NET 10 or later. The library is not trim- or AOT-compatible.
 
 ## Choose a topic
 
 - [Getting started](getting-started.md)
-- [Browser, context, and page lifecycle](lifecycle.md)
+- [Lifecycle](lifecycle.md)
 - [Navigation](navigation.md)
 - [DOM and evaluation](dom-and-evaluation.md)
 - [Input and forms](input-and-forms.md)
@@ -37,6 +35,7 @@ The package targets .NET 10 and later. The Browser library does not declare gene
 - [Extraction](extraction.md)
 - [Events and workers](events-and-workers.md)
 - [DevTools Protocol](devtools.md)
+- [Performance](performance.md)
 - [Budgets](budgets.md)
 - [Untrusted content](untrusted-content.md)
 - [Supported features](supported-features.md)

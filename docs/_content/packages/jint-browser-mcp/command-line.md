@@ -41,6 +41,7 @@ Options:
 | `--memory-limit <size>` | Override one-turn allocation budget |
 | `--block-private-network` | Explicitly block private destinations |
 | `--allow-private-network` | Allow them even under the hardened profile |
+| `--http-cache…` | [Cache responses](../jint-browser-tool/requests-and-state.md#cache-responses) |
 
 Standard output is protocol traffic only. Diagnostics go to standard error. The command prints no banner.
 

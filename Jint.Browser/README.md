@@ -1,49 +1,43 @@
 # Jint.Browser
 
-A headless browser in one .NET process, from [Jint](https://github.com/sebastienros/jint) and
-Jint.HtmlParser. The native parser supplies the document tree and CSS model; Jint runs
-the document's scripts; this package supplies their bindings and the page runtime. It
-navigates, runs a page's scripts against a real DOM, follows its network, keeps its cookies and storage, and
-answers what the page turned out to be. Its flat box model supplies geometry; it paints no pixels and
-produces no screenshots. There is no browser binary to download or launch.
+A headless browser inside your .NET process, built on [Jint](https://github.com/sebastienros/jint) and Jint.HtmlParser.
+It loads pages, runs their JavaScript, follows links and forms, and keeps cookies and storage. There is no browser to
+install. It does not draw: there are no screenshots, PDFs or windows.
 
-```c#
+```bash
+dotnet add package Jint.Browser --prerelease
+```
+
+With `using Jint.Browser;`:
+
+<!-- snippet: package-browser-first-page -->
+```csharp
 await using var browser = new Browser();
 var page = await browser.NewPageAsync();
 
-await page.NavigateAsync("https://example.org/login");
-await page.SubmitFormAsync("#login");
-
-var user = await page.EvaluateAsync<string>("document.querySelector('#user').textContent");
+await page.NavigateAsync("https://example.org/");
+Console.WriteLine(await page.MarkdownAsync());
 ```
+<!-- endSnippet -->
 
-A browser can also be published on a [`Jint.DevTools`](https://www.nuget.org/packages/Jint.DevTools) server
-with `server.AddBrowser(browser)`, which makes every page a Chrome DevTools Protocol `page` target that
-Puppeteer, PuppeteerSharp, Playwright and Playwright for .NET drive over `connect` — in the same process,
-with nothing to install. For the command line, see
-[`Jint.Browser.Tool`](https://www.nuget.org/packages/Jint.Browser.Tool); for an agent,
-[`Jint.Browser.Mcp`](https://www.nuget.org/packages/Jint.Browser.Mcp) serves the same page over the Model
-Context Protocol.
+Puppeteer, PuppeteerSharp and Playwright can connect to it through
+[Jint.DevTools](https://www.nuget.org/packages/Jint.DevTools). There is also a
+[command line](https://www.nuget.org/packages/Jint.Browser.Tool) and a
+[server for AI agents](https://www.nuget.org/packages/Jint.Browser.Mcp).
 
-Driving it from Playwright or from a test suite has three settings worth knowing: the animation frame
-interval, the shared script parse and the test process's own JIT settings; see
-[automation performance](../docs/_content/packages/jint-browser/performance.md).
+> **A page runs with the network access of your process.** Read
+> [Untrusted content](https://sebastienros.github.io/jint/packages/jint-browser/untrusted-content/) before you load pages that you do not trust.
 
-Requires .NET 10 or later. The Browser library does not currently declare trimming or NativeAOT
-compatibility. Native publication of the closed browser tool is a separate consumer contract.
+## Documentation
 
-Stylesheet installation loads native `@import` graphs in source order, resolves nested URLs against
-each response's final URL, and bounds cycles without merging sibling sheet identities. CSSOM
-`insertRule` and `deleteRule` queue import updates after the current script's microtasks; style reads
-never fetch. Removed or replaced owners cannot receive stale imported sheets. Import failures are
-reported and an initial linked-sheet failure raises the owner's `error` event before window load.
-Encoding currently follows response headers and the inherited encoding; CSS BOM/`@charset` selection
-and response MIME eligibility remain incomplete.
+- [Getting started](https://sebastienros.github.io/jint/packages/jint-browser/getting-started/)
+- [Supported features](https://sebastienros.github.io/jint/packages/jint-browser/supported-features/) and [limitations](https://sebastienros.github.io/jint/packages/jint-browser/limitations/)
+- [DevTools Protocol](https://sebastienros.github.io/jint/packages/jint-browser/devtools/)
+- [Budgets for time, memory and requests](https://sebastienros.github.io/jint/packages/jint-browser/budgets/)
+- [HTTP caching](https://sebastienros.github.io/jint/guide/browser-http-cache/)
 
-What a page can and cannot do, the per-page budgets, `ForUntrustedContent`, and how much of it is measured
-rather than claimed are in
-[Jint's README](https://github.com/sebastienros/jint#headless-browser-opt-in-package).
+## Requirements
 
-Licensed under BSD-2-Clause, like the rest of Jint.
+.NET 10 or later. The library is not trim- or AOT-compatible.
 
-Automatic HTTP caching is opt-in per context; see [configuration, HTTP policy and persistence](../docs/_content/guide/browser-http-cache.md).
+Licensed under BSD-2-Clause.

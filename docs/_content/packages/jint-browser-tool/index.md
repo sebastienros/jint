@@ -1,8 +1,8 @@
 ---
 title: "Jint.Browser.Tool"
-description: "Jint.Browser.Tool installs the jint-browser command."
+description: "A headless browser on the command line: jint-browser."
 ---
-It loads scripted pages, extracts text-first representations, evaluates JavaScript, or serves the browser over CDP or MCP.
+`jint-browser` loads scripted pages, extracts text-first representations, evaluates JavaScript, or serves the browser over CDP or MCP.
 
 ```bash
 dotnet tool install -g Jint.Browser.Tool

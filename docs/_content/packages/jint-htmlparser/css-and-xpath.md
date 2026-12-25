@@ -1,5 +1,5 @@
 ---
-title: "CSS Syntax and XPath"
+title: "CSS syntax and XPath"
 description: "Read CSS syntax, and find nodes with XPath."
 ---
 ## CSS syntax

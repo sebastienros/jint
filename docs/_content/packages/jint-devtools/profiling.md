@@ -1,12 +1,14 @@
 ---
 title: "Profiling and coverage"
-description: "UseDevTools() enables profiling when the engine is constructed"
+description: "Record CPU profiles and see which functions ran."
 ---
+Create the engine with `UseDevTools()`:
+
 ```csharp
 var engine = new Engine(options => options.UseDevTools());
 ```
 
-A CDP client can start and stop a sampled CPU profile through the `Profiler` domain. Chrome DevTools displays
+A client can start and stop a sampled CPU profile through the `Profiler` domain. Chrome DevTools displays
 the result in its Performance tooling. Sampling is used by default; a short function that completes between
 sampling points might not appear.
 

@@ -1,12 +1,8 @@
 ---
 title: "Native AOT"
-description: "Jint.DevTools supports Native AOT on its supported target frameworks."
+description: "Publish an application with Jint.DevTools as Native AOT."
 ---
-Protocol serialization uses generated
-`System.Text.Json` metadata, so consumers do not need to root protocol types or enable reflection for the
-package.
-
-Use the same public API in an AOT application:
+`Jint.DevTools` works in a Native AOT application without extra settings:
 
 ```csharp
 var engine = new Engine(options => options.UseDevTools());
@@ -39,9 +35,6 @@ Then publish for the required runtime:
 ```bash
 dotnet publish -c Release -r linux-x64
 ```
-
-The package's AOT compatibility is exercised in CI by publishing a native application and driving a real
-socket through target discovery, attachment, evaluation, breakpoint pause, and resume.
 
 Native AOT does not change the [threading requirements](hosting.md) or the
 [unauthenticated endpoint risk](security.md). Keep the listener on loopback and submit library-owned engine

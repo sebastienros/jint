@@ -1,8 +1,8 @@
 ---
 title: "Network and storage"
-description: "Each BrowserContext is a network and storage partition."
+description: "Filter, cache, watch and answer requests, and limit what pages store."
 ---
-Configure it when creating the context:
+Each `BrowserContext` has its own cookies, storage and network rules. Set them when you create it:
 
 ```csharp
 var context = await browser.NewContextAsync(new BrowserContextOptions
@@ -13,29 +13,12 @@ var context = await browser.NewContextAsync(new BrowserContextOptions
 });
 ```
 
-If you supply an `HttpClientHandler`, disable automatic redirects. Jint follows redirects itself so the URL filter and security rules are checked on every hop.
-
-The context's cookie jar is shared by requests and `document.cookie`. Its storage partition keeps one `localStorage` store per origin. A page owns its own `sessionStorage`.
-
-```csharp
-var jar = context.CookieJar;
-var storage = context.StoragePartition;
-```
-
-## HTTP caching
-
-HTTP response caching is disabled by default. Enable a bounded private cache with
-`options.HttpCache.Storage = BrowserHttpCacheStorage.Memory` before creating the context. Disk mode
-also requires an explicit directory and visitor partition identity, or explicitly requested temporary
-storage. Pages and workers in that context share the cache. `context.ClearHttpCache()` clears it.
-
-See [HTTP caching](../../guide/browser-http-cache.md) for freshness, validation, request cache modes,
-credential partitioning, disk ownership and DevTools controls. This cache is separate from script-visible
-`CacheStorage` and its quotas.
+- `UrlFilter` is your allow-list. It runs for the first address and for every redirect, so turn off automatic redirects in an `HttpClientHandler` of your own.
+- `BlockPrivateNetwork` is a coarse extra defense; see [Untrusted content](untrusted-content.md).
 
 ## Request log
 
-`Page.Requests` is a bounded, page-lifetime summary of document, script, subresource, `fetch`, and `XMLHttpRequest` activity:
+`Page.Requests` lists the documents, scripts, other resources, `fetch` and `XMLHttpRequest` calls of the page, across navigations:
 
 ```csharp
 foreach (var request in page.Requests)
@@ -44,32 +27,27 @@ foreach (var request in page.Requests)
 }
 ```
 
-Entries include initiator, final-hop URL and method, status, response headers, redirect count, body length, and failure details. Bodies and request headers are not retained. A request in flight has status `0`.
+- `BrowserOptions.MaxRecordedEvents` limits the list to 1,000 entries by default.
+- `Status` is `0` while a request runs. `NotFetchedReason` explains an address that is never loaded, such as a video.
+- `FromCache`, `Revalidated` and `TransferredBodyLength` show what came from the [HTTP cache](#http-caching).
+- Bodies and request headers are not kept. Use a route to record them.
 
-`FromCache`, `Revalidated` and `TransferredBodyLength` distinguish locally reused bodies from network
-traffic. A validated response delivers the retained body while transferring zero body bytes.
+## Wait for a response
 
-References intentionally not fetched, such as a media element or a non-stylesheet `<link>`, still appear with `NotFetchedReason`. The log spans navigations and is bounded by `BrowserOptions.MaxRecordedEvents`.
+Start to wait before the action that sends the request:
 
-Use `UrlFilter` for an application allow-list. `BlockPrivateNetwork` is a coarse additional defense; see [Untrusted content](untrusted-content.md).
+```csharp
+var saved = page.WaitForResponseAsync(
+    r => r.Url.EndsWith("/api/save", StringComparison.Ordinal), TimeSpan.FromSeconds(5));
+await page.ClickAsync("#save");
+PageRequest? response = await saved; // null at the timeout
+```
+
+A request counts when its headers have arrived, or when it failed.
 
 ## Routing requests
 
-`Page.WaitForResponseAsync(predicate, timeout)` waits for the first request sent after the call whose response
-the predicate accepts, and returns its `PageRequest`, or `null` at the timeout. Start it before the action that
-sends the request:
-
-```csharp
-var saved = page.WaitForResponseAsync(r => r.Url.EndsWith("/api/save", StringComparison.Ordinal), TimeSpan.FromSeconds(5));
-await page.ClickAsync("#save");
-PageRequest? response = await saved;
-```
-
-A request counts once its headers are in, or once it failed. It reads the same log as `Page.Requests`, so it has
-no body and no request headers: a route that records them and continues answers those questions.
-
-`Page.RouteAsync` and `BrowserContext.RouteAsync` answer a request in process — with a response of your own,
-a network failure, or the request sent on, optionally rewritten:
+Answer a request yourself, refuse it, or send it on:
 
 ```csharp
 await context.RouteAsync(
@@ -85,13 +63,46 @@ await page.RouteAsync(_ => true, async request =>
 });
 ```
 
-Documents, child frames, scripts, style sheets, images, fonts, `fetch`, `XMLHttpRequest` and workers' loads
-are routed, every redirect hop afresh. A page's routes are asked before its context's, newest first; a
-handler that returns without deciding falls back to the next matching route, and a request no route decides
-is sent unchanged. `UnrouteAsync` removes routes by the predicate they were registered with.
+- Routes see documents, frames, scripts, styles, images, fonts, script requests and the requests of workers, and every redirect again.
+- Routes of the page come before those of the context, the newest first. A handler that returns without a decision passes the request to the next route.
+- `UrlFilter` runs before the routes, and again on an address that `ContinueAsync` changes.
+- A handler that throws fails the request. A decision after the handler has finished throws.
+- `UnrouteAsync` removes the routes of a predicate.
 
-`UrlFilter` still runs first, so it stays the allow-list: a refused URL never reaches a route, and a
-`ContinueAsync` URL rewrite is checked against it the way a redirect is. Matchers and handlers run on a
-thread-pool thread, never on the page's loop, so a handler may block; one that waits on its own page can
-still deadlock a fetch the page is itself blocked on. Decide before the handler's task completes — a later
-decision throws — and note that a handler that throws fails the request.
+:::caution[Do not wait for the page in a handler]
+Handlers run on a thread-pool thread and may block. A handler that waits for its own page can deadlock, because the page may be waiting for that request.
+:::
+
+## Requests to other origins
+
+Scripts of pages and workers follow the browser rules. An engine without `Jint.Browser` does not.
+
+| Rule | Effect |
+| --- | --- |
+| CORS | A `fetch`, `XMLHttpRequest`, `EventSource` or module script from another origin fails unless that server sends `Access-Control-Allow-Origin`. Other methods and headers than those of a simple form are asked for first, with `OPTIONS` |
+| Readable headers | Only the safe ones, and those in `Access-Control-Expose-Headers` |
+| `mode: "no-cors"` | The response is opaque: status 0, without headers or body |
+| Forbidden request headers | `Host`, `Cookie`, `Origin`, `Referer`, `Sec-…` and similar names are dropped without an error |
+| `Set-Cookie` | Never visible to a script. The cookie jar, the request log and DevTools have it |
+
+Documents, classic scripts, styles and images are not checked. To let a page read a server that sends no CORS headers, answer the request in a route. A route can also set a forbidden header.
+
+## HTTP caching
+
+HTTP caching is off by default. Set `BrowserContextOptions.HttpCache.Storage` to `BrowserHttpCacheStorage.Memory` or `Disk` before you create the context. Its pages and workers share the cache, and `context.ClearHttpCache()` empties it. Disk mode needs a directory and an identity for the visitor, or `Temporary = true`.
+
+See [Browser HTTP caching](../../guide/browser-http-cache.md) for the rules, the limits and data on disk.
+
+## Storage limits
+
+| Option | Limits | Default |
+| --- | --- | ---: |
+| `BrowserOptions.MaxIndexedDbBytes` | IndexedDB of one origin | 50 MiB |
+| `BrowserOptions.MaxCacheStorageBytes` | Cache Storage of one origin | 5 MiB |
+| `MaxTotalStorageBytes`, of the browser or a context | IndexedDB, `localStorage` and Cache Storage of all origins of a context | 100 MiB |
+
+A write over a limit fails with `QuotaExceededError` and changes nothing. An IndexedDB upgrade over the limit fails with `AbortError`. Deleting data frees the space; a deleted cache counts until no script holds it.
+
+`long.MaxValue` removes the total limit, except under `ForUntrustedContent()`, which keeps 100 MiB. Cookies, `sessionStorage` and temporary copies do not count.
+
+`CookieJar` and `StoragePartition` of the context options replace the cookie jar, and the store for `localStorage` and `caches`. A partition of your own sets its own limits.

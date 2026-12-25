@@ -2,50 +2,95 @@
 title: "Limitations"
 description: "What does not work because nothing is drawn, and what to use instead."
 ---
-`Jint.Browser` is not a rendering engine.
+`Jint.Browser` runs pages but does not draw them.
 
-- No pixels, screenshots, PDF output, browser window, canvas rendering, WebGL, or media playback.
-- SVG is a DOM and geometry surface, not a renderer. `getBBox()` uses basic-shape attributes without stroke, clipping, markers or transforms; other elements use a synthetic layout box if available, otherwise zeros. `getCTM()` and `getScreenCTM()` compose SVG ancestor `transform` attributes, not CSS transforms or viewport/viewBox fitting.
-- SVG outline lengths are exact for straight rectangles, circles, lines and polygonal chains. Rectangles ignore rounded corners, ellipses use a 256-segment approximation, and paths return zero length and the origin for `getPointAtLength()`. Fill/stroke hit tests always return false. SVG text character counts use Unicode code points; text lengths return zero (no shaping). These are not rendered measurements.
-- SVG length conversion uses CSS absolute units, a fixed 16px em / 8px ex fallback, and percentages relative to the nearest SVG viewport's viewBox or width/height attributes; a missing viewport resolves percentages to zero. Assigning a pixel value or converting into a percentage with no viewport throws `NotSupportedError`. Value readers support scalar units, not CSS math, escapes or comments.
-- No SVG SMIL animation: `animVal` mirrors the base value through read-only views. Animation pause/time methods only retain explicit state; redraw methods are no-ops. SVG path parsing, `fe*` filter-primitive interfaces, text character-layout methods, and legacy SVG root intersection/selection APIs are deferred. SVG lists support indexed reads; mutation uses their named methods, not indexed assignment.
-- Canvas `getContext('2d')` returns a stateful **no-op** context, including on `OffscreenCanvas`. Drawing and paths produce no pixels; hit tests return false and `getImageData` always returns transparent black, even after `putImageData` or when `alpha` is false. `toDataURL`, `toBlob` and `convertToBlob` serialize a blank transparent PNG, irrespective of requested format. Empty canvases return `"data:,"` / a null callback blob; offscreen encoding rejects with `IndexSizeError`. Encoding and ImageData allocation are limited to 16,777,216 pixels: larger encodings return `"data:,"` / null / `EncodingError`, and larger ImageData allocations throw `RangeError`. PNG encoding streams zero bytes through zlib rather than allocating a raster.
-- Canvas text metrics are estimates: advance width is **0.5 em per Unicode code point**, plus letter spacing per code point and word spacing per ASCII whitespace, clamped at zero; ascent/descent are 0.8/0.2 em, adjusted for alignment/baseline. They do not use loaded fonts. Colors accept CSS names, hex, RGB, HSL and HWB; advanced color spaces/functions are unsupported, and `currentColor` is black. Filters accept basic numeric functions and blur, not URL or drop-shadow filters. Contexts negotiate sRGB/unorm8 with `desynchronized: false`; float16 ImageData is explicitly unsupported. Paths are validation-only shells, with no SVG path geometry retained. WebGL, WebGPU and bitmap-rendering contexts remain null. Canvas worker exposure, structured cloning/transfers, `transferControlToOffscreen`, `ImageBitmap` and capture streams are not implemented.
-- No visual layout. Synthetic boxes are deterministic tree rows, and text does not wrap. Elements sit side by side only where flex rows and grid containers place them, in widths their styles give them; a wrapping flex row whose items do not fit is collected into lines that stack one below the other. Nothing measures text, so an item is one row wide unless its styles or its own items make it wider.
-- Geometry, hit testing, scrolling, intersection, and resize observations use that synthetic model.
-- There is no top layer to paint: an open popover is the `position: fixed` box HTML's user-agent rule makes it, keeping its row in tree order rather than covering the page, and CSS anchor positioning (`position-anchor`, `anchor()`) is not computed. `popover="hint"` behaves as `auto`, Escape closes only auto popovers, and `command`/`commandfor` buttons run no popover command.
-- Web Animations effects never change computed style or layout, and style sheets create no `CSSAnimation` or `CSSTransition` objects. `commitStyles()` explicitly writes discrete keyframe values (the last specified value at or before iteration progress), without interpolation, additive composition, or an effect-stack cascade. Connected HTML/SVG elements are treated as rendered; pseudo-element effects cannot commit styles. Frames use a fixed 16 ms cadence, shared with `requestAnimationFrame`; paused, idle, zero-rate and finished animations do not keep a frame timer alive. Only document timelines are supported. Keyframe property names use the native CSS catalog; property values retain the parser's text-only CSS boundary rather than per-property grammar validation.
-- Images are fetched and their container headers read, never their pixels. `complete`, `currentSrc`, `naturalWidth`/`naturalHeight`, `width`/`height` and the `load`/`error` events answer per HTML §4.8.4; PNG, JPEG, GIF, WebP, BMP, ICO and SVG state a size, and any other container is the *broken* state with an `error` event. `srcset`, `sizes` and a `<picture>`'s `<source media>`/`type` select a candidate per HTML §4.8.4.3.6, against the configured viewport and device scale factor, and `img.decode()` resolves once the current request is completely available and rejects with an `EncodingError` when it is broken. There is no bitmap, no colour, no EXIF orientation and no animation, so an animated GIF is its logical screen and has no frames. `loading="lazy"` loads eagerly: whether an image intersects the viewport is a question about a layout this package does not have. Set `BrowserOptions.MaxImageRequests` to `0` to fetch none, which records every reference in the request log as before.
-- Fonts are fetched and their file signature checked, never decoded, so nothing about a face's glyphs or metrics is known. A `local()` source is never available, `@font-face` rules do not add faces to `document.fonts`, and a set matches faces by family name and `unicode-range` only. `document.fonts.ready` waits for the faces in the set, not for the document to finish loading, and workers have no `fonts`.
-- Child-frame documents have window realms and can run same-origin classic scripts. Their Location supports `href` assignment, `assign`, `replace` and `reload`, but component setters, child session history and stable WindowProxy identity across navigation are not implemented. Their `navigation` object and interface constructors are installed; entries are empty, current entry/activation are null, and Navigation API operations reject with `InvalidStateError` rather than navigating the parent.
-- Each popup has its own engine and loop. Even same-origin cross-page windows expose only HTML's cross-origin WindowProxy surface: no `document`, DOM access, arbitrary properties or same-origin scripting. `location.href` is write-only and `location.replace()` can navigate; remote `length` is 0 and `parent`/`top` name the popup itself. Identity is stable within the caller's engine across target-page navigations.
-- Popup creation is asynchronous behind the synchronous `window.open` result. Cross-page operations queue until the page is registered; `closed` is false while it is opening. Remote navigations are serialized in request order; messages and close requests do not wait for network loads. No transient-user-activation popup blocking is applied (the LightPanda-style headless policy), and window UI/size features, `focus()` and `blur()` have no effect. Named-page familiarity is scoped to a BrowserContext, not HTML's full familiarity rules.
-- Cross-page `postMessage` clones in the sender and checks `targetOrigin` against the current destination document at delivery, including `"*"` and `"/"`. Any nonempty transfer list throws `DataCloneError`; MessagePort, ArrayBuffer and stream transfers are not supported across pages.
-- Only pages opened by `window.open` or a link/form target are script-closable. A host-created page ignores `window.close()` even with a single history entry, where HTML would let script close it, so a page cannot end the host's session. `window.name` persists across a page's navigations and is not cleared on cross-site top-level navigations.
-- A target matching a child iframe/frame name keeps the same-page navigation fallback and records a diagnostic; other unknown names create popups. `_self`, `_parent` and `_top` select the current top-level page. Child-frame window opening/navigation remains outside the independent popup services.
-- Navigation API `intercept({precommitHandler})` explicitly throws `NotSupportedError`; deferred commit and its controller interfaces are not implemented. There are no UA visual transitions (`hasUAVisualTransition` is false). Focus reset uses the existing focus controller and autofocus target; scrolling uses synthetic boxes, with no persisted traversal/reload scroll restoration or sequential-focus starting-point model. `focusReset: "manual"` and `scroll: "manual"` suppress automatic behavior.
-- Navigation API `sourceElement` covers anchors/areas and form submitters (or the form for direct submission); same-page POST submissions supply `formData`, and input-driven activation sets `userInitiated`. Cross-page navigations carry encoded POST bodies, not source-engine DOM nodes or FormData objects. An anchor's `download` value is exposed as `downloadRequest`, but an unintercepted download still follows the existing document-navigation path: there is no file-download manager. `window.stop()` remains a no-op. Cross-document traversals refetch rather than restore a back/forward cache; outgoing navigation result promises remain pending when their document is replaced. Entries follow the navigator's existing fixed request referrer policy, not response/meta policy changes.
-- No WebAssembly, CSP enforcement, or ServiceWorker.
-- Shared workers are available in top-level page realms with the default Browser worker provider and the `Workers` feature enabled, not in child-frame or worker globals or with a custom provider. Scripts use the existing HTTP(S) loader: `data:` and `blob:` worker scripts are unsupported, with load failures reported asynchronously. The last owning document closing or navigating away terminates its shared worker immediately, even with `extendedLifetime: true`; closing a port alone does not release document ownership. `close()` stops the worker independently of its owners. Neither dedicated nor shared workers have CDP targets.
-- `Options.WebApi.Workers.MaxWorkers` also bounds live shared-worker instances per BrowserContext (separately from the per-parent dedicated-worker limit); reconnecting to a live shared worker uses no new slot. `MaxQueuedMessages` bounds each connection's message queue in each direction. `Page.Workers` counts dedicated workers only. Shared workers retain their first creator's configured worker capabilities, budgets and host diagnostic sink; closing that page does not cancel another page's connection.
-- IndexedDB is context-owned and in memory only. Durability hints have no disk-flush effect, and there is no eviction, public provider, IndexedDB CDP domain, or `Storage.clearDataForOrigin` integration. The per-origin quota counts committed serialized data and metadata, not peak transaction-copy allocations. IDB 3.1 additions (`getAllRecords` and the newer `getAll` options overload) are omitted; full upstream IndexedDB WPT conformance has not been established.
-- Cache Storage is in memory by default, not an HTTP cache, and not cleared through CDP: neither a CacheStorage domain nor `Storage.clearDataForOrigin` is implemented. Cache quotas count body bytes, UTF-16 metadata and fixed bookkeeping overhead across all named caches; deleted caches with live handles remain charged (unreferenced handles release their charge after collection). Custom partitions own their quotas and must return thread-safe providers with stable store instances. Existing partition subclasses default to no `caches` grant. Insecure HTTP and initial opaque `about:blank`/`data:` documents have no `caches`; creator-inherited `about:blank` uses its creator's origin. A secure opaque `file:` content document exposes a getter throwing `SecurityError`; file navigation itself is not supported.
-- Resource Timing has no separate DNS/connect/TLS/redirect instrumentation: unavailable phases are zero or collapsed to `fetchStart`. `serverTiming` is an empty frozen array, `deliveryType` is empty, and transfer overhead is the specified 300-byte estimate. Automatic decompression can hide encoded size, in which case actual body bytes are used. Cross-origin responses without `Timing-Allow-Origin` conservatively hide detailed timings, protocol, sizes, content type and status. A fetch response is streamed on demand, so its entry completes only when the body is consumed or cancelled. No entry is invented for a resource the browser does not fetch (including speculative preloads). Child frames have their own resource timelines but no independent navigation-timing entry; unavailable navigation unload, Client Hints restart and back/forward-cache diagnostics are zero/null. Navigation confidence and experimental worker-routing fields are not implemented.
-- Cookie Store has no service-worker `CookieStoreManager` or subscriptions. Following the current [Cookie Store IDL](https://cookiestore.spec.whatwg.org/#dictdef-cookielistitem), results contain only `name` and `value`, not Chrome's additional attributes; deleted event items omit `value`. `sameSite` is validated and `partitioned` converted, but the default `CookieContainer` jar retains neither and does not enforce them. Its existing capacity, grammar and domain restrictions still apply (including refusal of empty names), and there is no public suffix list. Custom non-`CookieContainer` jars expose neither HttpOnly nor cookie identity/attributes: as with `document.cookie`, those jars must themselves hide/protect HttpOnly cookies; attributes must be representable by a Set-Cookie string.
-- Cookie Store change detection snapshots script-visible cookies only while a `change` listener or `onchange` handler is registered. Processing occurs after page turns, in nested rendering pumps and on idle wakes for external writes/expiry; each interval's net changes produce one later task. Intermediate writes/deletions, unchanged-value rewrites and attribute-only changes the jar cannot retain are not reported. No jar scans, timers or CookieStore allocation occur for an unused API. Jar operations run synchronously on the page loop, with results and parallel-algorithm validation failures settled in queued tasks; WebIDL conversion and early origin/URL checks reject immediately.
-- Cookie Store is exposed without secure-context gating. Opaque origins and non-HTTP(S) creation URLs (including inherited `about:blank`) reject with `SecurityError`. Writes always use Secure cookies. On non-loopback HTTP pages, `set()` and `delete()` reject with `SecurityError` before touching either the default or a custom jar; they previously resolved without changing the jar. HTTPS and HTTP loopback pages can write and delete; HTTP loopback is trusted for Secure cookie retrieval by the default shared jar. This operation refusal preserves the documented broader exposure and is not a full secure-context implementation (for example, ancestor contexts are not checked).
-- No clipboard API, touch event dispatch, or native input. Drag and drop runs from the coordinate mouse only, with no feedback image; see the [divergence register](https://github.com/sebastienros/jint/blob/main/Jint.Browser/Dom/divergences.md).
-- Nothing is ever granted: every `navigator.permissions.query` answers `prompt` and `Notification.permission` is `default`, so a `Notification` fires `error` rather than showing. `registerProtocolHandler` validates its arguments and registers nothing, `screen.orientation.lock` rejects with `NotSupportedError`, and `navigator.storage` reports a 1 GiB quota with no usage and never persists. `navigator.userAgentData` names Jint.Browser only while the user agent is its own; any other user agent without metadata has no brands, and no `Sec-CH-UA` request headers are sent.
-- No file picker: clicking an `<input type=file>` records that a page asked for one. `Page.SetInputFilesAsync` and `DOM.setFileInputFiles` make the selection instead.
-- Hover dispatches movement but not mouse boundary events such as `mouseenter`.
-- `contenteditable` support is intentionally limited; structural editing such as Enter-created blocks is absent.
-- Isolated CDP worlds are aliases, not isolated realms.
-- Playwright and Puppeteer compatibility covers supported public/client paths, not every browser or protocol feature.
-- The package is not currently trim- or AOT-compatible.
+| You need | Here | Use instead |
+| --- | --- | --- |
+| Screenshots, PDF, a window | Not available; DevTools commands for them fail | [Text, Markdown or an accessibility snapshot](extraction.md) |
+| Real positions and sizes | Computed boxes; text has no width and does not wrap | [`IsVisibleAsync` and locators](dom-and-evaluation.md) |
+| Canvas and WebGL | A 2D context that draws nothing; no WebGL or WebGPU | The data that the page draws |
+| Audio and video | Not loaded | `Page.Requests` lists the address |
+| WebAssembly, service workers, clipboard | Not available | |
+| Content Security Policy | Not enforced | [`UrlFilter`](network-and-storage.md) and [the untrusted profile](untrusted-content.md) |
+| File downloads | A link with `download` navigates | `HttpClient` |
+| A file picker | Never opens | [`SetInputFilesAsync`](input-and-forms.md) |
 
-CSS values come from the native renderless declaration and cascade model rather than computed rendering.
-Stylesheet `@media` rules use the emulated viewport, media type and supported preferences. Supported
-syntax and remaining differences are recorded in the
-[DOM divergence register](https://github.com/sebastienros/jint/blob/main/Jint.Browser/Dom/divergences.md).
+Do not use a position or a size from this browser as proof of what a user sees. Test for a feature in scripts, and expect `NotSupportedException` or a protocol error for what is missing.
 
-Prefer feature detection and handle `NotSupportedException` or protocol errors. Never use synthetic geometry as evidence of real visual placement.
+The [divergence register](https://github.com/sebastienros/jint/blob/main/Jint.Browser/Dom/divergences.md) lists the smaller differences from the standards.
+
+## Layout and style
+
+- Each element is a row in document order. Only flex rows and grid containers place elements side by side.
+- Clicks, scrolling, `IntersectionObserver` and `ResizeObserver` use these boxes. `IntersectionObserver` reports an element once, as fully visible.
+- An open popover does not cover the page, and CSS anchor positioning is not computed. `popover="hint"` works as `auto`. `command` buttons do nothing.
+- Web Animations run, but never change the computed style. Style sheets start no animations or transitions.
+
+## Images, fonts and graphics
+
+| Feature | Limit |
+| --- | --- |
+| Images | Only the file header is read, for the size. PNG, JPEG, GIF, WebP, BMP, ICO and SVG work; another format fires `error`. `loading="lazy"` loads at once |
+| Fonts | The file is checked, not decoded. `@font-face` adds nothing to `document.fonts`, and `local()` is never found |
+| 2D canvas | `getImageData` returns transparent black, `toDataURL` a blank PNG, and hit tests `false`. Text width is estimated at 0.5 em per character |
+| Canvas size | More than 16,777,216 pixels cannot be encoded, and `ImageData` throws `RangeError` |
+| Canvas in workers | No `OffscreenCanvas`, `ImageBitmap` or transfer |
+| SVG | Shapes have sizes from their attributes. Paths and text have length zero, there is no SMIL animation, and hit tests return `false` |
+
+Set `BrowserOptions.MaxImageRequests` to `0` to load no images.
+
+## Input
+
+- `mouseenter`, `mouseover` and the matching pointer events are never sent. A menu that opens on them stays closed; one that listens to `mousemove` or uses `:hover` works.
+- Drag and drop works with the [coordinate mouse](input-and-forms.md#drag-with-the-mouse) only.
+- In a `contenteditable` element, text can be typed, but Enter does not create a block.
+
+## Frames, windows and history
+
+| Feature | Limit |
+| --- | --- |
+| Child frames | Same-origin scripts run. A frame has no session history, no Navigation API and no init scripts. Read `contentWindow` again after a navigation |
+| Popups | Each has its own engine, so script cannot read its `document`, even on the same origin. `postMessage` works, without transfers. No popup is blocked; `MaxPages` limits their number |
+| `window.close()` | Works only in a page that a script or a link opened |
+| Navigation API | `precommitHandler` throws `NotSupportedError`. No view transitions, and no restored scroll position |
+| Back and forward | The page is loaded again; there is no back/forward cache |
+| `window.stop()` | Does nothing |
+
+## Workers
+
+`Worker` and `SharedWorker` load their scripts over HTTP(S) only, not from `data:` or `blob:` addresses. DevTools clients do not see them.
+
+`SharedWorker` exists only in top-level pages, with the default worker provider. It ends when its last page closes or navigates, even with `extendedLifetime`. `Page.Workers` does not count it.
+
+`Options.WebApi.Workers.MaxWorkers` limits the dedicated workers of a parent, and separately the shared workers of a context. `MaxQueuedMessages` limits each queue. See [Workers](../../guide/web-apis/workers.md).
+
+## Storage and cookies
+
+- **IndexedDB is in memory only.** Its data is lost when the context closes. `getAllRecords` and the newer options of `getAll` are missing.
+- **Cache Storage** is in memory by default and exists only on HTTPS and `localhost`.
+- DevTools cannot clear either of them.
+- **`SameSite` and `Partitioned` cookies are not enforced**, and there is no public suffix list. A cross-site request with credentials sends cookies, so a forged POST can reach a server.
+- `cookieStore` returns only `name` and `value`. On plain HTTP, except `localhost`, its `set()` and `delete()` reject with `SecurityError`.
+- A `CookieJar` of your own must hide `HttpOnly` cookies from scripts itself.
+
+[Storage limits](network-and-storage.md#storage-limits) has the quotas.
+
+## Permissions and device features
+
+| API | Answer |
+| --- | --- |
+| `navigator.permissions.query` | Always `prompt` |
+| `Notification` | Permission is `default`; showing one fires `error` |
+| `navigator.storage` | A quota of 1 GiB and no usage, whatever your limits are |
+| `screen.orientation.lock` | Rejects with `NotSupportedError` |
+| `registerProtocolHandler` | Checks its arguments and does nothing |
+| `navigator.userAgentData` | No brands when you set your own user agent. `Sec-CH-UA` headers are never sent |
+
+## Timing
+
+Resource timing has no DNS, connect, TLS or redirect times: those are zero, or equal to `fetchStart`. `serverTiming` is empty. A cross-origin response hides its details unless it sends `Timing-Allow-Origin`. A `fetch` gets its entry when the body is read or cancelled.
+
+## Tools and publishing
+
+- Puppeteer and Playwright work for the [supported commands](devtools.md), not for every feature. An isolated world is the page's own world and protects nothing.
+- The library is not trim- or AOT-compatible. The [`jint-browser` tool](../jint-browser-tool/index.md) is published as Native AOT.

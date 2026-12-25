@@ -50,13 +50,18 @@ console events, and exception events.
 ## Pauses and the host thread
 
 A debugger pause synchronously holds the engine thread. Jint.DevTools services pause-safe commands on that same
-thread until the client resumes or `PauseTimeout` expires. A disconnected client also releases the pause.
+thread until the client resumes or `PauseTimeout` (30 seconds by default) expires. A disconnected client also releases the pause.
 
 For `HostOwned`, the thread being paused is your host thread. Choose a finite `PauseTimeout` appropriate for the
 application, and keep the normal engine pump running whenever execution is not paused.
 
 `Debugger.pause` takes effect at the next execution point; it cannot interrupt an indefinitely long operation
 inside one execution point. Configure Jint execution constraints independently.
+
+## When a limit stops a script
+
+A script of the client that exceeds `LimitExecutionTime`, `LimitStatements`, `LimitMemory` or `MaxRecursionDepth`
+ends with an `Error` that names the limit. The engine stays usable, and the next command runs as usual.
 
 ## Current limitations
 

@@ -1,11 +1,7 @@
 ---
 title: "Events and workers"
-description: "Script-visible events use Jint's tree-aware event dispatcher."
+description: "Read page errors and console output, answer dialogs, and see what observers and workers do."
 ---
-The supported families include mouse, pointer, keyboard, input, focus, wheel, composition, form, history, page-transition, and before-unload events. Event propagation follows the DOM tree and crosses supported shadow boundaries.
-
-HTML event-handler attributes and properties share one slot, and activation methods produce trusted event sequences. Focus state, `document.activeElement`, `autofocus`, and keyboard focus traversal are implemented without a windowing system.
-
 ## Diagnostics and dialogs
 
 ```csharp
@@ -24,7 +20,7 @@ Read script failures and console output from:
 IReadOnlyList<PageError> errors = page.Errors;
 IReadOnlyList<string> messages = page.ConsoleMessages;
 IReadOnlyList<PageConsoleMessage> entries = page.ConsoleEntries; // each with its ConsoleLogLevel
-var errors = entries.Where(entry => entry.Level == ConsoleLogLevel.Error);
+var consoleErrors = entries.Where(entry => entry.Level == ConsoleLogLevel.Error);
 ```
 
 For console-only customization, set `BrowserOptions.ConsoleSinkDecorator` rather than registering a
@@ -46,4 +42,4 @@ disable that reuse because they can install native writers that bypass browser i
 
 `MutationObserver` delivers at the microtask checkpoint. `IntersectionObserver` and `ResizeObserver` deliver initial entries using the synthetic box model. With no real layout, an observed target is reported once as fully intersecting or at its current synthetic size.
 
-Dedicated `Worker` instances run on package-managed threads and use the page's network and security posture. `Page.Workers` reports the current count. `SharedWorker` and `ServiceWorker` are not supported.
+A `Worker` runs on a thread of its own, with the network rules and limits of the page. `Page.Workers` is the number that are running. `SharedWorker` works [with limits](limitations.md#workers); service workers are not supported.

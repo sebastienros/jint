@@ -1,8 +1,8 @@
 ---
 title: "Jint.DevTools"
-description: "Jint.DevTools exposes a Jint engine through the Chrome DevTools Protocol (CDP)."
+description: "Debug and profile a running Jint engine with Chrome DevTools."
 ---
-Chrome DevTools, Puppeteer, PuppeteerSharp, and other CDP clients can inspect, evaluate, debug, and profile
+Chrome DevTools, Puppeteer, PuppeteerSharp and other clients of the Chrome DevTools Protocol (CDP) can inspect, evaluate, debug, and profile
 scripts in an application that embeds Jint. No browser is required.
 
 The package targets .NET 10 and .NET 11 and supports Native AOT.
@@ -48,9 +48,9 @@ engine, on the engine's owning thread.
 ## Guide
 
 - [Getting started](getting-started.md)
-- [Hosting and thread modes](hosting.md)
-- [Connecting clients](connecting.md)
-- [Debugging scripts](debugging.md)
+- [Hosting](hosting.md)
+- [Connecting](connecting.md)
+- [Debugging](debugging.md)
 - [Profiling and coverage](profiling.md)
 - [Supported domains](domains.md)
 - [Native AOT](native-aot.md)

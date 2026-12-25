@@ -5,19 +5,19 @@
     link: /packages/jint-browser-tool/
   - label: Installation
     link: /packages/jint-browser-tool/installation/
-  - label: Fetch a Page
+  - label: Fetch a page
     link: /packages/jint-browser-tool/fetch/
   - label: Evaluate JavaScript
     link: /packages/jint-browser-tool/evaluate/
-  - label: Requests and State
+  - label: Requests and state
     link: /packages/jint-browser-tool/requests-and-state/
   - label: Serve CDP
     link: /packages/jint-browser-tool/serve-cdp/
   - label: Serve MCP
     link: /packages/jint-browser-tool/serve-mcp/
-  - label: Untrusted Content
+  - label: Untrusted content
     link: /packages/jint-browser-tool/untrusted-content/
-  - label: Exit Codes
+  - label: Exit codes
     link: /packages/jint-browser-tool/exit-codes/
   - label: Limitations
     link: /packages/jint-browser-tool/limitations/

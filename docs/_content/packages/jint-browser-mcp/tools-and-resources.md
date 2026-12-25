@@ -27,6 +27,7 @@ Pass `ref=42` to element actions. References belong to the current document; tak
 - `press(key)`
 - `select(target, value)`
 - `hover(target)`
+- `upload(target, paths)`, only from the directory [that you allow](security.md#uploads)
 - `scroll(y)`
 - `wait_for(selector?, text?, timeoutSeconds?)`
 - `evaluate(expression)`

@@ -1,6 +1,6 @@
 ---
 title: "Browser Compatibility"
-description: "Jint.Browser combines Jint.HtmlParser's native markup tree with Jint's JavaScript runtime and browser-owned CSSOM."
+description: "What Jint.Browser supports, and its result in the web platform tests."
 ---
 ## Measured conformance
 
@@ -10,26 +10,17 @@ The separate nightly
 [upstream WPT scoreboard](https://github.com/sebastienros/jint/blob/wpt-scoreboard/docs/wpt-scoreboard.md)
 runs a broader set with the upstream runner and is informational rather than a merge gate.
 
-## Included
+## What works
 
-- HTML parsing and script execution;
-- DOM and CSSOM bindings;
-- navigation, history, forms, cookies, and storage;
-- in-memory, origin-partitioned IndexedDB;
-- fetch, XHR, WebSocket, EventSource, and workers;
-- deterministic input dispatch;
-- accessibility, text, HTML, and Markdown extraction;
-- Chrome DevTools Protocol integration.
+| Included | Not included |
+| --- | --- |
+| HTML parsing, scripts, DOM and CSSOM | Layout as a browser draws it, screenshots, PDF |
+| Navigation, history, forms, cookies and storage, IndexedDB in memory | Canvas output, WebGL, audio and video |
+| `fetch`, XHR, WebSocket, EventSource, workers | WebAssembly, service workers, browser extensions |
+| Keyboard, mouse and touch input | Positions and sizes that match a real browser |
+| Accessibility, text, HTML and Markdown extraction | |
+| Chrome DevTools Protocol | |
 
-## Not included
-
-- layout and rendering;
-- screenshots and PDF;
-- canvas, WebGL, media, or browser extensions;
-- WebAssembly;
-- full iframe scripting;
-- pixel-accurate input or layout-dependent actionability.
-
-Feature detection remains honest: unsupported protocol and API operations fail rather than silently succeeding.
-See [Supported Features](../packages/jint-browser/supported-features.md) and
-[Limitations](../packages/jint-browser/limitations.md).
+What is missing fails with an error, so scripts can test for a feature.
+[Supported features](../packages/jint-browser/supported-features.md) and
+[Limitations](../packages/jint-browser/limitations.md) have the details.

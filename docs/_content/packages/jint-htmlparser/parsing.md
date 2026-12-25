@@ -1,6 +1,6 @@
 ---
-title: "Parsing Markup"
-description: "Parse documents, fragments and streams."
+title: "Parsing"
+description: "Parse HTML, XML and SVG documents and fragments."
 ---
 Use `using Jint.HtmlParser;` for the examples on this page. Public entry points accept an owned .NET
 `string` and an optional `CancellationToken`. Decode byte input before calling them; they do not expose

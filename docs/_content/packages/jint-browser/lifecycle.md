@@ -1,9 +1,7 @@
 ---
-title: "Browser, context, and page lifecycle"
+title: "Lifecycle"
 description: "A browser has contexts, a context has pages, and each keeps a part of the state."
 ---
-The ownership tree is:
-
 ```mermaid title="Who owns what"
 flowchart TD
   accDescr: A browser has contexts. Each context has its own cookies and localStorage, and has pages. Each page has its own document, sessionStorage, engine and thread.

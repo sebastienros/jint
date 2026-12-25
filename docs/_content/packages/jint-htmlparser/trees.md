@@ -1,5 +1,5 @@
 ---
-title: "Working with Trees"
+title: "Trees"
 description: "Find, change and create nodes."
 ---
 Use `using Jint.HtmlParser;` for native tree types. A `Document` owns its nodes. Walk ordinary children

@@ -1,6 +1,6 @@
 ---
 title: "Supported domains"
-description: "Jint.DevTools implements the engine-level part of CDP."
+description: "What a client can ask an engine, and what it cannot."
 ---
 | Domain | Available features |
 | --- | --- |

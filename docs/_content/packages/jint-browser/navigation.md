@@ -53,7 +53,7 @@ cross-page origin checks still apply.
 Same-origin child windows support `location.assign()`, `location.replace()`, `location.reload()` and
 `location.href` assignment through the existing frame loader. The iframe's `src` attribute and the parent
 document are unchanged. Child session history and stable WindowProxy identity across navigation remain
-unsupported; retain the iframe element and read its current `contentWindow` after loading.
+unsupported; keep the iframe element and read its current `contentWindow` after loading.
 
 An iframe whose document cannot be fetched or shown still fires `load`, as in a browser. Its
 `contentDocument` is null, and `Page.Errors` says what failed. An error status such as 404 is not a

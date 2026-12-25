@@ -25,25 +25,19 @@ await using var server = new DevToolsServer(options);
 
 ## Which requests are refused
 
-A web page open in the user's own browser is the other way in. A WebSocket is not subject to CORS, so a
-page can open one straight to the loopback port; and DNS rebinding points the page's own host name at
-`127.0.0.1`, after which the discovery documents are same-origin and their `webSocketDebuggerUrl` readable.
-The server applies Chrome's own remote-debugging checks to every request, discovery documents and the
-WebSocket upgrade alike, and answers `403 Forbidden` before anything else is read:
+A web page open in a browser on the same computer could try to reach the port, with a WebSocket or by DNS
+rebinding. The server therefore checks every request as Chrome does, and answers `403 Forbidden` with the reason:
 
-- **`Host`.** A `Host` header must be an IP address (`127.0.0.1:9222`, `[::1]:9222`), `localhost`, the name
-  `DevToolsServerOptions.Host` was set to, or a name in `AllowedHostNames`. A rebinding page's `Host` is its
-  own name, so it is refused. A request with no `Host` header is not refused by this check.
-- **`Origin`.** A request carrying an `Origin` header is refused unless that origin is in `AllowedOrigins`,
-  or `AllowedOrigins` contains `*`. Browsers send `Origin` on every WebSocket they open. A request with
-  **no** `Origin` header is accepted: Puppeteer, Playwright, chromedp, PuppeteerSharp and .NET's
-  `ClientWebSocket` send none. Chrome's bundled front end — the `devtools://devtools/...` page a
-  `devtoolsFrontendUrl` opens — is always accepted, since no web page or extension can send its origin.
-  A front end served from anywhere else runs in an ordinary page, so it needs its origin — the one the
-  `403` body names — in `AllowedOrigins`.
-- **`PUT` for `/json/new`.** As in Chrome since version 111, `/json/new` answers only `PUT`; any other method
-  is `405 Method Not Allowed`, so a cross-site `<img>`, form or no-cors `fetch` — which can send a `GET` or a
-  simple `POST` with an IP-address `Host` and no `Origin` — cannot create a target.
+| Header | Accepted | Refused |
+| --- | --- | --- |
+| `Host` | None; an IP address; `localhost`; the name in `DevToolsServerOptions.Host`; a name in `AllowedHostNames` | Any other name, or a repeated header |
+| `Origin` | None; `devtools://devtools`, the DevTools of Chrome; a value in `AllowedOrigins`; everything when the list has `*` | Any other value, `null` and an empty one included, or a repeated header |
+
+Puppeteer, Playwright, chromedp, PuppeteerSharp and `ClientWebSocket` send no `Origin` and need no setting.
+
+`/json/new` accepts only `PUT`; another method gets `405 Method Not Allowed`.
+
+Allow a client that runs in a web page, or one that uses a host name:
 
 ```csharp
 var options = new DevToolsServerOptions
@@ -56,11 +50,8 @@ var options = new DevToolsServerOptions
 };
 ```
 
-Both lists are read once, when the server is constructed; `Host`, like the listener, is read when it
-starts. `*` in `AllowedOrigins` turns the `Origin` check
-off for anything a browser can reach; the `Host` check still applies. Binding `Host` to `0.0.0.0` needs no
-entry for clients that connect by IP address — and publishes the endpoint to the network, which no check
-here makes safe.
+Both lists are read when the server is created. An empty entry, or a host name with a port, throws
+`ArgumentException`. No entry makes it safe to bind to `0.0.0.0`, which opens the endpoint to the network.
 
 ## Deployment guidance
 
@@ -72,10 +63,8 @@ here makes safe.
 - Leave `EngineFactory` unset unless clients must be allowed to create additional engines.
 - Set Jint constraints and host capabilities according to the scripts being evaluated.
 
-`MaxMessageBytes` limits one inbound WebSocket message. `CommandTimeout` bounds how long the client waits, but
-a timed-out queued command can still execute when a host-owned engine is pumped later. `PauseTimeout` prevents
-an abandoned debugging client from holding the engine thread indefinitely. None of these settings authenticate
-or authorize a client.
+The [timeouts and size limits](hosting.md#lifetimes-and-timeouts) protect your process from a slow client. They do
+not authenticate anyone.
 
 ## Engine authority
 

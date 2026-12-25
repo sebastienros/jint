@@ -1,8 +1,8 @@
 ---
 title: "Untrusted content"
-description: "fetch, eval, and serve do not enable the hardened profile by default."
+description: "Limit pages that nobody has reviewed."
 ---
-Add `--untrusted` for content nobody has reviewed:
+`fetch`, `eval` and `serve` trust a page by default. Add `--untrusted` for a page that nobody has reviewed:
 
 ```bash
 jint-browser fetch https://unknown.example/ \
@@ -13,7 +13,7 @@ jint-browser fetch https://unknown.example/ \
 
 The profile disables dynamic code evaluation, CLR interop, module loading, the debugger, and experimental engine features. It also applies bounds to script execution and enables private-network blocking by default.
 
-`--max-task-duration` limits one page turn, not the whole command. `--memory-limit` limits managed allocation during one turn. Navigation has a separate `--timeout`.
+`--max-task-duration` limits one page turn, not the whole command. The default is 5 seconds, and 2 minutes for `serve`; `0` removes the limit. `--memory-limit` limits managed allocation during one turn. Navigation has a separate `--timeout`.
 
 Network posture:
 

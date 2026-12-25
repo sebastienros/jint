@@ -3,13 +3,13 @@
   items:
   - label: Overview
     link: /packages/jint-browser-mcp/
-  - label: Command Line
+  - label: Command line
     link: /packages/jint-browser-mcp/command-line/
   - label: Embedding
     link: /packages/jint-browser-mcp/embedding/
-  - label: Tools and Resources
+  - label: Tools and resources
     link: /packages/jint-browser-mcp/tools-and-resources/
-  - label: Sessions and Transports
+  - label: Sessions and transports
     link: /packages/jint-browser-mcp/sessions-and-transports/
   - label: Security
     link: /packages/jint-browser-mcp/security/

@@ -3,31 +3,31 @@
   items:
   - label: Overview
     link: /packages/jint-browser/
-  - label: Getting Started
+  - label: Getting started
     link: /packages/jint-browser/getting-started/
-  - label: Browser and Page Lifecycle
+  - label: Lifecycle
     link: /packages/jint-browser/lifecycle/
   - label: Navigation
     link: /packages/jint-browser/navigation/
-  - label: DOM and Evaluation
+  - label: DOM and evaluation
     link: /packages/jint-browser/dom-and-evaluation/
-  - label: Input and Forms
+  - label: Input and forms
     link: /packages/jint-browser/input-and-forms/
-  - label: Network and Storage
+  - label: Network and storage
     link: /packages/jint-browser/network-and-storage/
-  - label: Content Extraction
+  - label: Extraction
     link: /packages/jint-browser/extraction/
-  - label: Events and Workers
+  - label: Events and workers
     link: /packages/jint-browser/events-and-workers/
-  - label: DevTools Integration
+  - label: DevTools Protocol
     link: /packages/jint-browser/devtools/
-  - label: Automation Performance
+  - label: Performance
     link: /packages/jint-browser/performance/
-  - label: Resource Budgets
+  - label: Budgets
     link: /packages/jint-browser/budgets/
-  - label: Untrusted Content
+  - label: Untrusted content
     link: /packages/jint-browser/untrusted-content/
-  - label: Supported Features
+  - label: Supported features
     link: /packages/jint-browser/supported-features/
   - label: Limitations
     link: /packages/jint-browser/limitations/

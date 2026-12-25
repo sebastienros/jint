@@ -24,8 +24,25 @@ Playwright clients use `ConnectOverCDPAsync` or the equivalent API. No browser e
 
 The endpoint is unauthenticated, as CDP endpoints normally are. A client can execute page JavaScript and access anything pages can reach. Keep the default loopback binding unless network-level controls protect the endpoint.
 
-Like Chrome, `serve` refuses with `403` a request whose `Host` header is not an IP address, `localhost` or the `--host` name, and a request that carries an `Origin` header, so a web page open in a local browser cannot reach the endpoint by opening a WebSocket to it or by DNS rebinding. Puppeteer, Playwright and other protocol clients send no `Origin` and are unaffected. To admit a client that runs in a web page, pass `--allow-origin <origin>` (repeatable; `*` admits any origin). To admit a host name clients use to reach the server, pass `--allow-host <name>` (repeatable, no port).
+A web page open in a local browser cannot connect: `serve` refuses other `Host` names and any `Origin` with `403`, [as Chrome does](../jint-devtools/security.md#which-requests-are-refused). Puppeteer and Playwright are not affected. Both options can be repeated:
 
-Browser options accepted by `serve` include `--untrusted`, `--user-agent`, per-turn time and memory budgets, and private-network switches.
+- `--allow-origin <origin>` accepts a client that runs in a web page; `*` accepts every origin.
+- `--allow-host <name>` accepts a host name, without a port.
+
+## Options
+
+| Option | Meaning | Default |
+| --- | --- | --- |
+| `--host`, `--port` | Address of the endpoint; port `0` takes a free one | `127.0.0.1`, `9222` |
+| `--allow-origin`, `--allow-host` | Accept other clients | |
+| `--max-task-duration` | Longest page turn; `0` is unlimited | `2m`, or the limit of `--untrusted` |
+| `--memory-limit` | Allocation in one page turn | Unlimited |
+| `--animation-frame-interval` | Time from `requestAnimationFrame` to its frame. Playwright waits for two before a click | `1ms` |
+| `--user-agent` | User agent of the pages | |
+| `--no-images` | Load no images | |
+| `--untrusted`, `--block-private-network`, `--allow-private-network` | See [Untrusted content](untrusted-content.md) | |
+| `--http-cache…` | See [Cache responses](requests-and-state.md#cache-responses) | |
+
+A script that takes longer than the limit ends with `Task exceeded MaxTaskDuration (2m)`, and the page stays usable.
 
 The command runs until interrupted. It cannot serve screenshot or PDF operations because the underlying browser has no renderer; those calls return explicit protocol errors.

@@ -1,5 +1,5 @@
 ---
-title: "Limits and Threading"
+title: "Limits and threading"
 description: "Limit the size of a document, and share a tree between threads."
 ---
 ## Bound parsing work

@@ -1,9 +1,7 @@
 ---
 title: "Untrusted content"
-description: "Loading a URL grants page code the host process's network position."
+description: "Limit pages that nobody has reviewed. Their code uses the network of your process."
 ---
-Harden browsers that load content nobody has reviewed:
-
 ```csharp
 var options = new BrowserOptions
 {

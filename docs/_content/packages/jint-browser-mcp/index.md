@@ -1,6 +1,6 @@
 ---
 title: "Jint.Browser.Mcp"
-description: "Jint.Browser.Mcp exposes Jint.Browser through the Model Context Protocol."
+description: "Give an AI agent a browser through the Model Context Protocol (MCP)."
 ---
 An agent can navigate, read DOM-derived snapshots, act on controls, inspect requests and cookies, and keep one browsing session.
 

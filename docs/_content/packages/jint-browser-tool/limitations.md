@@ -2,15 +2,13 @@
 title: "Limitations"
 description: "What the command cannot do."
 ---
-The tool exposes the limits of `Jint.Browser`:
+The tool has the limits of `Jint.Browser`:
 
-- No rendering, screenshots, PDFs, pixels, browser window, canvas, WebGL, or media.
-- No visual layout; geometry used by automation is synthetic.
-- No iframe scripting, WebAssembly, CSP enforcement, SharedWorker, or ServiceWorker.
-- IndexedDB is in memory only, with the [browser's storage limits](../jint-browser/limitations.md).
-- No drag and drop, clipboard integration, or native input.
-- Images are downloaded, but only their container headers are read: there is a size and no picture.
-- JavaScript is interpreted, so wall-clock execution can be slower than a native browser engine.
+- No screenshots, PDFs or windows, and no real layout.
+- No WebGL, media, WebAssembly, service workers or clipboard.
+- JavaScript is interpreted, so a script can take longer than in Chrome.
+
+[Limitations of the browser](../jint-browser/limitations.md) has the full list.
 
 Command-specific limits:
 
