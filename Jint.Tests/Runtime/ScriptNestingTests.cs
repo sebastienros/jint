@@ -440,6 +440,44 @@ public class ScriptNestingTests
         engine.Evaluate("r(60)").AsNumber().Should().Be(60);
     }, maxStackSize: SmallStackSize);
 
+    // The lane's probe and the backstop's ask for the same reserve from frames of different depth, so at its very edge
+    // one passes and the other does not. A chain's probe that asked both threw there, in a few bytes of the stack that
+    // a recursion met once in some hundred runs. This walks the edge in steps of the stack's alignment: at every
+    // position the probe has to let the chain stay or move it to a fresh stack.
+    [Test]
+    public void AChainsProbeStaysOrMovesAtEveryPositionOfTheStacksEdge() => DedicatedThread.Run(() =>
+    {
+        const int Stride = 1024;
+        var context = new Engine(options => options.Constraints.MaxExecutionStackCount = 100_000)._evaluationContext;
+
+        var edge = 0;
+        while (!MustMoveBelow(edge, context))
+        {
+            edge += Stride;
+        }
+
+        // From two strides above: the edge is within the last one, and the frames of the assertion below use up to one more.
+        edge.Should().BeGreaterThan(2 * Stride);
+        for (var position = edge - 2 * Stride; position <= edge; position += 16)
+        {
+            Caught.Exception(() => MustMoveBelow(position, context)).Should().BeNull($"{position} bytes down");
+        }
+    }, maxStackSize: SmallStackSize);
+
+    /// <summary>
+    /// What a chain's probe answers with <paramref name="bytes"/> more of the stack in use.
+    /// </summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static bool MustMoveBelow(int bytes, Jint.Runtime.Interpreter.EvaluationContext context)
+    {
+        Span<byte> used = stackalloc byte[bytes + 1];
+        used[bytes] = 1;
+        var mustMove = Jint.Runtime.Interpreter.Expressions.JintStackProbeExpression.MustMoveToFreshStack(context);
+
+        // Read after the probe, so that the bytes are still in use while it runs.
+        return mustMove && used[bytes] == 1;
+    }
+
     // An object literal's values are built when it is first evaluated, which here is in a catch block at the
     // bottom of a recursion that spent the stack down to the guard's reserve. A build of fifty levels has always
     // run inside that reserve, and must go on running.
