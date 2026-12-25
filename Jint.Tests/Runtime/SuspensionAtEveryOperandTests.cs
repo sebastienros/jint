@@ -18,10 +18,14 @@ namespace Jint.Tests.Runtime;
 /// <para>
 /// Each run also ends the operand with a rejection or <c>throw()</c>, which has to look like an operand that
 /// throws, and with <c>return()</c>, which has to clean up like one. Two activations of the same function run in
-/// turns, and each goes through the case twice, so state that is kept in the wrong place or not cleared shows.
+/// turns, and each goes through the case twice, so state that is kept in the wrong place shows. In one more run an
+/// operand fails in the first round only and the error is caught. The numbers and objects of that round are
+/// marked, so state that the failure left behind shows in the second round.
 /// </para>
 /// <para>
-/// To cover a new handler, add a case. <c>Harness</c> says what the helpers of a case do.
+/// To cover a new handler, add a case. <c>Harness</c> says what the helpers of a case do. Not covered here are
+/// <c>super(…)</c>, which only an async arrow function in a constructor can suspend, and <c>export default</c>, which
+/// needs a module.
 /// </para>
 /// </remarks>
 public class SuspensionAtEveryOperandTests
@@ -77,11 +81,14 @@ public class SuspensionAtEveryOperandTests
     [TestCase("r = eval(«t('1 + 1')») + «t(1)»;")]
     [TestCase("r = Math.max(«t(1)», «t(3)», Math.min(«t(2)», «t(9)»));")]
     [TestCase("r = [«t(1)», 2].map(x => x + 1).concat(«t([3])»).join(«t('-')»);")]
+    [TestCase("r = typeof import(«key('k', 'nothing')», «o('w', {})»).then(null, () => 0);")]
+    [TestCase("r = await «t(1)» + await «t(2)»;")]
 
     // Literals and templates
     [TestCase("r = [«t(1)», , «t(2)», ...«list('s', [3, 4])», «t(5)»];")]
     [TestCase("r = { a: «t(1)», [«key('k', 'b')»]: «t(2)», ...«o('s', { c: 3 })», a2: «t(4)» };")]
     [TestCase("r = Object.getOwnPropertyNames({ [«key('a', 'x')»]() {}, get [«key('b', 'y')»]() { return 1; }, set [«key('c', 'z')»](v) {}, w: «t(1)» });")]
+    [TestCase("r = Object.getOwnPropertyNames({ *[«key('a', 'x')»]() {}, async [«key('b', 'y')»]() {}, async *[«key('c', 'z')»]() {} });")]
     [TestCase("r = { a: { b: «t(1)», c: [«t(2)», { d: «t(3)» }] }, e: «t(4)» };")]
     [TestCase("r = `${«key('a', 'x')»}-${«t(1)»}-${«num('b', 2)»}`;")]
     [TestCase("r = «fn('tag', 1)»`x${«t(1)»}y${«t(2)»}`;")]
@@ -91,6 +98,8 @@ public class SuspensionAtEveryOperandTests
     [TestCase("const C = class extends «t(Object, 'B')» { [«key('a', 'x')»]() {} static [«key('b', 'y')»] = 1; get [«key('c', 'z')»]() { return 1; } }; r = names(C);")]
     [TestCase("class D { static [«key('a', 'x')»]() {} [«key('b', 'y')»] = 1; static { say('block'); } } r = names(D);")]
     [TestCase("@«fn('d')» class E { @«fn('e')» static [«key('a', 'x')»]() {} @«fn('g')» static [«key('b', 'y')»] = 1; @«fn('h')» accessor [«key('c', 'z')»] = 2; } r = names(E);")]
+
+    [TestCase("class F { *[«key('a', 'x')»]() {} static async [«key('b', 'y')»]() {} async *[«key('c', 'z')»]() {} } r = names(F);")]
 
     // Destructuring
     [TestCase("const { [«key('k', 'a')»]: a = «t(1)», b: { c = «t(2)» } = «o('d', {})», ...rest } = «o('s', { z: 3 })»; r = [a, c, rest];")]
@@ -123,13 +132,17 @@ public class SuspensionAtEveryOperandTests
     [TestCase("let i = 0; do { i += «t(1)»; if («t(i === 1)») continue; r = «t(i)»; } while (i < «t(3)»);")]
     [TestCase("for (const k in «o('s', { a: 1, b: 2 })») { r = (r ?? '') + k + «t('x')»; }")]
     [TestCase("const q = {}; for («o('u', q)»[«key('k', 'a')»] in «o('s', { x: 1, y: 2 })») «t('b')»; r = q;")]
+    [TestCase("try { for (var a = «t(1)» in «o('s', { x: 1 })») «t('b')»; } finally { say(String(a)); } r = a;")]
     [TestCase("for (const a of «list('s', [1, 2, 3])») { if («t(a === 2)») continue; r = (r ?? '') + a + «t('x')»; }")]
     [TestCase("for (const a of «t([1, 2, 3], 's')») { if («t(a === 2)») break; r = a; }")]
     [TestCase("for (const [a = «t(1)»] of «list('s', [[], [2], []])») { if (a === 2) break; r = a; }")]
     [TestCase("const q = {}; for («o('u', q)»[«key('k', 'a')»] of «list('s', [1, 2])») «t('b')»; r = q;")]
+    [TestCase("const q = {}; for («o('u', q)».a of «list('s', [1, 2, 3, 4])») { if («t(q.a === 1)») continue; r = q.a; if («t(q.a === 3)») break; }")]
+    [TestCase("const q = {}; for («o('u', q)»[«key('k', 'a')»] of «list('s', [1, 2])») return «t(q.a)»;")]
     [TestCase("const q = {}; for ({ x: «o('u', q)».p = «t(1)» } of «list('s', [{}, { x: 2 }])») «t('b')»; r = q;")]
     [TestCase("outer: for (const a of «list('s', [1, 2])») { for (const b of «list('n', [3, 4])») { if («t(b === 4)») continue outer; r = a + b; } }")]
     [TestCase("for await (const a of «list('s', [1, 2, 3])») { if («t(a === 3)») break; r = (r ?? '') + a + «t('x')»; }")]
+    [TestCase("const q = {}; for await («o('u', q)»[«key('k', 'a')»] of «list('s', [1, 2])») «t('b')»; r = q;")]
     [TestCase("for await (const { a = «t(1)», ...b } of «list('s', [{}, { a: 2, c: 3 }])») { r = [a, b, «t('x')»]; }")]
 
     // try and using
@@ -147,6 +160,7 @@ public class SuspensionAtEveryOperandTests
     public void AnOperandThatSuspendsKeepsWhatIsAlreadyEvaluated(string body)
     {
         var engine = new Engine();
+        engine.Modules.Add("nothing", "");
         engine.Execute(Harness);
         engine.SetValue("body", body);
 
@@ -154,7 +168,10 @@ public class SuspensionAtEveryOperandTests
     }
 
     private const string Harness = """
-        // A yielded value that tells the driver to end the activation there instead of sending the value back.
+        // What a yield hands out. The driver sends the value back, so a handler that takes what was handed out for
+        // the result of the yield is seen.
+        class Held { constructor(value) { this.value = value; } }
+        // A held value that tells the driver to end the activation there instead.
         class Ending { constructor(end) { this.end = end; } }
 
         // What a case can use. Every activation has its own log.
@@ -202,8 +219,11 @@ public class SuspensionAtEveryOperandTests
             reject: value => Promise.reject(new RangeError('failed')),
             fault: value => new Ending(it => it.throw(new RangeError('failed'))),
             leave: value => new Ending(it => it.return('left')),
-            one: function* (value) { return yield value; },
-            oneAsync: async function* (value) { return yield value; },
+            // Marks a value of a round that fails later, so that it shows when the next round still uses it.
+            early: value => typeof value === 'number' ? value + 10 : value !== null && /object|function/.test(typeof value) ? watch('early', value) : value,
+            hold: value => new Held(value),
+            one: function* (value) { return yield new Held(value); },
+            oneAsync: async function* (value) { return yield new Held(value); },
           };
           return c;
         }
@@ -219,17 +239,17 @@ public class SuspensionAtEveryOperandTests
           set p(value) { this.c.say(`set super.p = ${value}`); }
         }
 
-        // The case as a method, with `wrap` around the operands that `at` names. Only sloppy code has `with`.
-        function build(body, prefix, at, wrap) {
+        // The case as a method, with `wrap` around its operands. Some cases exist in sloppy code only.
+        function build(body, prefix, wrap, catches) {
           let i = 0;
-          const code = body.replace(/«(.*?)»/g, (_, operand) => at === 'all' || at === i++ ? wrap(operand) : `(${operand})`);
+          const code = body.replace(/«(.*?)»/g, (_, operand) => wrap(operand, i++));
           const run = `${prefix}run({ ${Object.keys(helpers())} }) {
             const results = [];
-            for (let round = 0; round < 2; round++) { let r; ${code}
+            for (let round = 0; round < 2; round++) { let r; ${catches ? `try { ${code}\n } catch (e) { r = String(e); }` : code}
               results.push(r); }
             return results;
           }`;
-          return (0, eval)(body.startsWith('with')
+          return (0, eval)(/^with|for \(var \w+ =/.test(body)
             ? `(function () { return { ${run} }; })`
             : `(class extends Base { #x = 1; #m(...args) { this.c.say('#m(' + args + ')'); return args.length; } ${run} })`);
         }
@@ -242,8 +262,11 @@ public class SuspensionAtEveryOperandTests
           return run;
         }
 
-        const resume = (run, last) => last === undefined ? run.it.next()
-          : last.value instanceof Ending ? last.value.end(run.it) : run.it.next(last.value);
+        function resume(run, last) {
+          if (last === undefined) return run.it.next();
+          const { value } = last.value;
+          return value instanceof Ending ? value.end(run.it) : run.it.next(value);
+        }
 
         const drivers = {
           plain(runs) { for (const run of runs) if (run.it) run.settle('returned', run.it); },
@@ -276,33 +299,47 @@ public class SuspensionAtEveryOperandTests
           const needsAsync = /\bawait\b/.test(body);
           const count = body.match(/«/g).length;
           const plain = needsAsync ? ['promise', 'async '] : ['plain', ''];
+          const awaited = x => `(await ${x})`, yielded = x => `(yield hold(${x}))`;
           const frames = [
-            ['async function, await', 'promise', 'async ', x => `(await ${x})`, 'reject'],
-            ['async generator, await', 'asyncGenerator', 'async *', x => `(await ${x})`, 'reject'],
-            ['async generator, yield', 'asyncGenerator', 'async *', x => `(yield ${x})`, 'fault', 'leave'],
-            ['async generator, yield*', 'asyncGenerator', 'async *', x => `(yield* oneAsync(${x}))`, 'fault', 'leave'],
+            { name: 'async function, await', driver: 'promise', prefix: 'async ', suspend: awaited, fail: 'reject' },
+            { name: 'async generator, await', driver: 'asyncGenerator', prefix: 'async *', suspend: awaited, fail: 'reject' },
+            { name: 'async generator, yield', driver: 'asyncGenerator', prefix: 'async *', suspend: yielded, fail: 'fault' },
+            { name: 'async generator, yield*', driver: 'asyncGenerator', prefix: 'async *', suspend: x => `(yield* oneAsync(${x}))`, fail: 'fault' },
           ];
           if (!needsAsync) frames.push(
-            ['generator, yield', 'generator', '*', x => `(yield ${x})`, 'fault', 'leave'],
-            ['generator, yield*', 'generator', '*', x => `(yield* one(${x}))`, 'fault', 'leave']);
+            { name: 'generator, yield', driver: 'generator', prefix: '*', suspend: yielded, fail: 'fault' },
+            { name: 'generator, yield of a yield', driver: 'generator', prefix: '*', suspend: x => yielded(yielded(x)), fail: 'fault' },
+            { name: 'generator, yield*', driver: 'generator', prefix: '*', suspend: x => `(yield* one(${x}))`, fail: 'fault' });
+          const expression = /^r = ([^;]*);$/.exec(body)?.[1];
+          if (expression) frames.push(
+            { name: 'async arrow, await', driver: 'promise', prefix: 'async ', suspend: awaited, fail: 'reject', body: `r = await (async () => (${expression}))();` });
 
           const found = [];
           const positions = [...Array(count).keys()];
-          const compare = async (what, frame, at, wrap, expected) => {
-            const actual = await outcomes(frame[1], build(body, frame[2], at, wrap));
-            for (const outcome of new Set(actual)) if (outcome !== expected) found.push(`${frame[0]}, operand ${at}, ${what}\n  expected ${expected}\n  actual   ${outcome}`);
+          const baseline = async (wrap, catches) => (await outcomes(plain[0], build(body, plain[1], wrap, catches)))[0];
+          const compare = async (what, frame, expected, wrap, catches) => {
+            const actual = await outcomes(frame.driver, build(frame.body ?? body, frame.prefix, wrap, catches));
+            for (const outcome of new Set(actual)) if (outcome !== expected) found.push(`${frame.name}, ${what}\n  expected ${expected}\n  actual   ${outcome}`);
           };
+          // Wraps the operand at one position, and the others in another way.
+          const only = (at, wrap, others = x => `(${x})`) => (x, i) => i === at ? wrap(x) : others(x);
 
-          const [completes] = await outcomes(plain[0], build(body, plain[1], undefined));
-          for (const frame of frames) for (const at of [...positions, 'all']) await compare('value', frame, at, frame[3], completes);
+          const completes = await baseline(only());
+          for (const frame of frames) {
+            await compare('all operands', frame, completes, frame.suspend);
+            for (const at of positions) await compare(`operand ${at}`, frame, completes, only(at, frame.suspend));
+          }
 
           for (const at of positions) {
-            const [fails] = await outcomes(plain[0], build(body, plain[1], at, x => `(fail(${x}))`));
+            const fails = await baseline(only(at, x => `(fail(${x}))`));
+            const firstRound = (end, wrap) => only(at, x => wrap(`(round ? ${x} : ${end}(${x}))`), x => wrap(`(round ? ${x} : early(${x}))`));
+            const failsOnce = await baseline(firstRound('fail', x => x), true);
             for (const frame of frames) {
-              await compare('throw', frame, at, x => frame[3](`${frame[4]}(${x})`), fails);
+              await compare(`operand ${at} throws`, frame, fails, only(at, x => frame.suspend(`${frame.fail}(${x})`)));
+              await compare(`operand ${at} throws in the first round`, frame, failsOnce, firstRound(frame.fail, frame.suspend), true);
               // A return() cleans up as a throw does, except that no catch sees it.
-              if (frame[5] && !body.includes('catch')) {
-                await compare('return', frame, at, x => frame[3](`leave(${x})`), fails.replace(/^threw RangeError: failed/, 'returned "left"'));
+              if (frame.fail === 'fault' && !body.includes('catch')) {
+                await compare(`return at operand ${at}`, frame, fails.replace(/^threw RangeError: failed/, 'returned "left"'), only(at, x => frame.suspend(`leave(${x})`)));
               }
             }
           }

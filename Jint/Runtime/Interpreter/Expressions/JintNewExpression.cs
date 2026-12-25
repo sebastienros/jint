@@ -130,11 +130,9 @@ internal sealed class JintSuspendableNewExpression : JintExpression
 
         JsValue constructor;
         if (suspendable is { IsResuming: true }
-            && suspendable.Data.TryGet(this, out CallSuspendData? parked))
+            && suspendable.Data.TryTake(this, out CallSuspendData? parked))
         {
-            // Taken back rather than read; see CallSuspendData.
-            suspendable.Data.Clear(this);
-            constructor = parked!.Function;
+            constructor = parked.Function;
         }
         else
         {

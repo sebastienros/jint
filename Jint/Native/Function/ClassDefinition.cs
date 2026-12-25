@@ -972,9 +972,8 @@ internal sealed class ClassDefinition
     private ClassSuspendData? TakeSuspendData(Engine engine)
     {
         var suspendable = engine.ExecutionContext.Suspendable;
-        if (suspendable is { IsResuming: true } && suspendable.Data.TryGet(_body, out ClassSuspendData? data))
+        if (suspendable is { IsResuming: true } && suspendable.Data.TryTake(_body, out ClassSuspendData? data))
         {
-            suspendable.Data.Clear(_body);
             return data;
         }
 

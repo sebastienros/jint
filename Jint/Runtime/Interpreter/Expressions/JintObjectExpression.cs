@@ -263,9 +263,9 @@ internal sealed class JintObjectExpression : JintExpression
         PropertyDictionary properties;
         int startIndex;
         if (suspendable is { IsResuming: true }
-            && suspendable.Data.TryGet(this, out ObjectExpressionSuspendData? suspendData))
+            && suspendable.Data.TryTake(this, out ObjectExpressionSuspendData? suspendData))
         {
-            obj = suspendData!.Target!;
+            obj = suspendData.Target!;
             properties = suspendData.FastProperties!;
             startIndex = suspendData.NextIndex;
         }
@@ -297,7 +297,6 @@ internal sealed class JintObjectExpression : JintExpression
         }
 
         obj.SetProperties(properties);
-        suspendable?.Data.Clear(this);
         return obj;
     }
 
@@ -354,9 +353,9 @@ internal sealed class JintObjectExpression : JintExpression
         // any other, since only a computed key is ever parked.
         JsValue? pendingKey = null;
         if (suspendable is { IsResuming: true }
-            && suspendable.Data.TryGet(this, out ObjectExpressionSuspendData? suspendData))
+            && suspendable.Data.TryTake(this, out ObjectExpressionSuspendData? suspendData))
         {
-            obj = suspendData!.Target!;
+            obj = suspendData.Target!;
             startIndex = suspendData.NextIndex;
             pendingKey = suspendData.PendingKey;
         }
@@ -511,7 +510,6 @@ internal sealed class JintObjectExpression : JintExpression
             }
         }
 
-        suspendable?.Data.Clear(this);
         return obj;
     }
 

@@ -28,11 +28,11 @@ internal sealed class JintArrayExpression : JintExpression
             JsValue[] values;
             int startIndex;
             if (suspendable is { IsResuming: true }
-                && suspendable.Data.TryGet(this, out ExpressionBufferSuspendData? suspendData))
+                && suspendable.Data.TryTake(this, out ExpressionBufferSuspendData? suspendData))
             {
                 // Resume: reuse the partially-filled buffer so already-evaluated
                 // elements (which may have observable side effects) are not re-evaluated.
-                values = suspendData!.Buffer;
+                values = suspendData.Buffer;
                 startIndex = suspendData.NextIndex;
             }
             else
@@ -56,7 +56,6 @@ internal sealed class JintArrayExpression : JintExpression
                 return JsValue.Undefined;
             }
 
-            suspendable?.Data.Clear(this);
             return new JsArray(engine, values);
         }
 

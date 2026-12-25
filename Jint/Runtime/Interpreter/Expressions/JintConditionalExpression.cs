@@ -31,9 +31,9 @@ internal sealed class JintConditionalExpression : JintExpression
 
         JsValue testValue;
         if (suspendable is { IsResuming: true }
-            && suspendable.Data.TryGet(this, out LeftOperandSuspendData? suspendData))
+            && suspendable.Data.TryTake(this, out LeftOperandSuspendData? suspendData))
         {
-            testValue = suspendData!.LeftValue;
+            testValue = suspendData.LeftValue;
         }
         else
         {
@@ -60,7 +60,6 @@ internal sealed class JintConditionalExpression : JintExpression
             return result;
         }
 
-        suspendable?.Data.Clear(this);
         return result;
     }
 }

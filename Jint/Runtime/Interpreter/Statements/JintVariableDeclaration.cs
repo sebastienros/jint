@@ -201,16 +201,14 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
         var declarations = _declarations;
 
         ISuspendable? suspendable = null;
-        var resumed = false;
         var i = 0;
         if (_tracksDeclaratorIndex)
         {
             suspendable = engine.ExecutionContext.Suspendable;
             if (suspendable is { IsResuming: true }
-                && suspendable.Data.TryGet(this, out VariableDeclarationSuspendData? resumeData))
+                && suspendable.Data.TryTake(this, out VariableDeclarationSuspendData? resumeData))
             {
-                i = resumeData!.DeclarationIndex;
-                resumed = true;
+                i = resumeData.DeclarationIndex;
             }
         }
 
@@ -382,11 +380,6 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
                     engine._referencePool.Return(lhs);
                 }
             }
-        }
-
-        if (resumed)
-        {
-            suspendable!.Data.Clear(this);
         }
 
         return Completion.Empty();

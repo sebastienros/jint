@@ -562,12 +562,9 @@ internal sealed class JintCallExpression : JintExpression
         bool directEval;
 
         if (suspendable is { IsResuming: true }
-            && suspendable.Data.TryGet(this, out CallSuspendData? parked))
+            && suspendable.Data.TryTake(this, out CallSuspendData? parked))
         {
-            // Taken back rather than read, so a throw out of the arguments below leaves nothing behind for the
-            // next evaluation of this site to mistake for its own. A second suspension parks it again.
-            suspendable.Data.Clear(this);
-            func = parked!.Function;
+            func = parked.Function;
             thisObject = parked.ThisValue;
             reference = parked.Callee!;
             directEval = parked.DirectEval;
@@ -1184,10 +1181,9 @@ internal sealed class JintCallExpression : JintExpression
 
         ObjectInstance? func;
         if (suspendable is { IsResuming: true }
-            && suspendable.Data.TryGet(this, out CallSuspendData? parked))
+            && suspendable.Data.TryTake(this, out CallSuspendData? parked))
         {
-            suspendable.Data.Clear(this);
-            func = parked!.Function as ObjectInstance;
+            func = parked.Function as ObjectInstance;
         }
         else
         {

@@ -18,9 +18,9 @@ internal sealed class JintLogicalOrExpression : JintExpression
         JsValue left;
         var suspendable = context.Engine?.ExecutionContext.Suspendable;
         if (suspendable is { IsResuming: true }
-            && suspendable.Data.TryGet(this, out LeftOperandSuspendData? suspendData))
+            && suspendable.Data.TryTake(this, out LeftOperandSuspendData? suspendData))
         {
-            left = suspendData!.LeftValue;
+            left = suspendData.LeftValue;
         }
         else
         {
@@ -35,13 +35,11 @@ internal sealed class JintLogicalOrExpression : JintExpression
 
         if (left is JsBoolean b && b._value)
         {
-            suspendable?.Data.Clear(this);
             return b;
         }
 
         if (TypeConverter.ToBoolean(left))
         {
-            suspendable?.Data.Clear(this);
             return left;
         }
 
@@ -56,7 +54,6 @@ internal sealed class JintLogicalOrExpression : JintExpression
             return right;
         }
 
-        suspendable?.Data.Clear(this);
         return right;
     }
 
