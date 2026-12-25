@@ -185,11 +185,12 @@ public class HostErrorDisclosureTests
             .Should().Throw<OperationCanceledException>();
     }
 
-    // A host Task reaches script as a promise whatever the options say, so its failure is always a rejection. What script
-    // reads from that has to be what it reads from a method that throws: https://github.com/sebastienros/jint/pull/3051
+    // A host Task reaches script as a promise whatever the options say, and so does a promise the host settles itself: their
+    // failure is always a rejection. What script reads from that has to be what it reads from a method that throws:
+    // https://github.com/sebastienros/jint/pull/3051
     [TestCase(false)]
     [TestCase(true)]
-    public async Task AFailedTaskIsGenericToScriptButCompleteToHost(bool catchClrExceptions)
+    public async Task AnAsynchronousFailureIsGenericToScriptButCompleteToHost(bool catchClrExceptions)
     {
         var original = new HostFailure(new InvalidOperationException("inner-secret"));
         var engine = new Engine(options =>
@@ -210,8 +211,9 @@ public class HostErrorDisclosureTests
 #else
         engine.Execute("var failValueTask = fail;");
 #endif
+        engine.SetValue("failManually", new Func<JsValue>(() => RejectedWith(engine, original)));
 
-        foreach (var name in new[] { "fail", "failLater", "failValueTask" })
+        foreach (var name in new[] { "fail", "failLater", "failValueTask", "failManually" })
         {
             var caught = await engine.EvaluateAsync($$"""
                 (async () => {
@@ -230,14 +232,38 @@ public class HostErrorDisclosureTests
     }
 
     [Test]
-    public async Task DetailedDevelopmentOptInRestoresTheMessageOfAFailedTask()
+    public async Task DetailedDevelopmentOptInRestoresTheMessageOfAnAsynchronousFailure()
     {
         var engine = new Engine(options => options.ExposeDetailedErrors());
         engine.SetValue("fail", new Func<Task>(() => Task.FromException(new HostFailure())));
+        engine.SetValue("failManually", new Func<JsValue>(() => RejectedWith(engine, new HostFailure())));
 
-        var caught = await engine.EvaluateAsync("fail().catch(e => [e instanceof Error, e.message].join())");
+        foreach (var name in new[] { "fail", "failManually" })
+        {
+            var caught = await engine.EvaluateAsync($"{name}().catch(e => [e instanceof Error, e.message].join())");
+            caught.AsString().Should().Be($"true,{Secret}", name);
+        }
+    }
 
-        caught.AsString().Should().Be($"true,{Secret}");
+    // A synchronous method that throws one of these ends the run. A host that passes it to reject has chosen a rejection.
+    [Test]
+    public async Task AHostPromiseRejectedWithATimeoutOrACancellationIsAnErrorThatScriptCanCatch()
+    {
+        foreach (var exception in new Exception[] { new TimeoutException(Secret), new OperationCanceledException(Secret) })
+        {
+            var engine = new Engine();
+            engine.SetValue("fail", new Func<JsValue>(() => RejectedWith(engine, exception)));
+
+            (await engine.EvaluateAsync("fail().catch(e => [e instanceof Error, e.message].join())")).AsString()
+                .Should().Be("true,A host operation failed.");
+        }
+    }
+
+    private static JsValue RejectedWith(Engine engine, Exception reason)
+    {
+        var (promise, _, reject) = engine.Tasks.RegisterPromise();
+        reject(reason);
+        return promise;
     }
 
     [Test]
@@ -271,13 +297,15 @@ public class HostErrorDisclosureTests
 
     [TestCase("toNumber(Symbol())", "TypeError", "Cannot convert a Symbol value to a number")]
     [TestCase("throwTypeError()", "TypeError", "of the host")]
-    public async Task AJavaScriptErrorFromAHostTaskIsWhatASynchronousMethodGives(string call, string kind, string message)
+    [TestCase("rejectWithTypeError()", "TypeError", "of the host")]
+    public async Task AJavaScriptErrorFromAnAsynchronousFailureIsWhatASynchronousMethodGives(string call, string kind, string message)
     {
         async Task<string> Caught(Action<Options> configure)
         {
             var engine = new Engine(configure);
             engine.SetValue("toNumber", new Func<JsValue, Task>(value => Run(() => TypeConverter.ToNumber(value))));
             engine.SetValue("throwTypeError", new Func<Task>(() => Run(() => throw new JavaScriptException(engine.Intrinsics.TypeError, message))));
+            engine.SetValue("rejectWithTypeError", new Func<JsValue>(() => RejectedWith(engine, new JavaScriptException(engine.Intrinsics.TypeError, message))));
             return (await engine.EvaluateAsync($"{call}.catch(e => [e.constructor === {kind}, e.name, e.message].join())")).AsString();
         }
 
@@ -312,7 +340,7 @@ public class HostErrorDisclosureTests
     }
 
     [Test]
-    public async Task TheErrorDecoratorReceivesTheFailureOfATask()
+    public async Task TheErrorDecoratorReceivesAnAsynchronousFailure()
     {
         var original = new HostFailure();
         var decorated = new List<Exception>();
@@ -322,9 +350,11 @@ public class HostErrorDisclosureTests
             error.Set("code", "HOST_FAILED");
         });
         engine.SetValue("fail", new Func<Task>(() => Task.FromException(original)));
+        engine.SetValue("failManually", new Func<JsValue>(() => RejectedWith(engine, original)));
 
         (await engine.EvaluateAsync("fail().catch(e => e.code)")).AsString().Should().Be("HOST_FAILED");
-        decorated.Should().Equal(original);
+        (await engine.EvaluateAsync("failManually().catch(e => e.code)")).AsString().Should().Be("HOST_FAILED");
+        decorated.Should().Equal(original, original);
     }
 
     [Test]

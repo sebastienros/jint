@@ -159,7 +159,8 @@ public class HostManualPromiseSettlementTests
 
     /// <summary>
     /// Reject converts by the same rule as resolve — they are one implementation, and a rejection reason is
-    /// as likely to start life as a CLR object as a fulfilment value is.
+    /// as likely to start life as a CLR object as a fulfilment value is. An exception is the one reason it does not
+    /// convert so: <see cref="HostErrorDisclosureTests"/> says what script gets of it.
     /// </summary>
     [Test]
     public void RejectConvertsItsReasonTheSameWay()

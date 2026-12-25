@@ -82,6 +82,13 @@ public sealed record ManualPromise
     /// Rejects <see cref="Promise"/> with the value passed to it, converted on the engine's thread.
     /// May be called from any thread.
     /// </summary>
+    /// <remarks>
+    /// An <see cref="Exception"/> becomes a JavaScript <c>Error</c>, as one thrown by a host method does. Its message is
+    /// general unless <see cref="Options.InteropOptions.ExposeDetailedExceptionMessages"/> is on, and
+    /// <see cref="JintException.TryGetClrException"/> returns the exception to the host. To choose what script reads, pass
+    /// a string, or an error that <see cref="Jint.Native.Error.ErrorConstructor.Construct(string)"/> made on the engine's
+    /// thread.
+    /// </remarks>
     public Action<object?> Reject { get; init; }
 
     /// <summary>

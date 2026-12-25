@@ -118,8 +118,9 @@ public abstract class JintException : Exception
     /// If <paramref name="exception"/> stands in for a CLR exception that was thrown out of host code — a
     /// delegate, a reflected member, a proxy trap — and turned into a JavaScript error because
     /// <see cref="Jint.Options.InteropOptions.ExceptionHandler"/> asked for it to be catchable by the script,
-    /// or that made a <see cref="System.Threading.Tasks.Task"/> given to the script fail, returns that exception, with
-    /// its message, .NET stack trace and inner chain intact.
+    /// or that made a <see cref="System.Threading.Tasks.Task"/> given to the script fail, or that the host passed to
+    /// <see cref="Jint.Native.Promise.ManualPromise.Reject"/>, returns that exception, with its message, .NET stack trace
+    /// and inner chain intact.
     /// <para>
     /// The exception is host-only: it is CLR state on the error object rather than a JavaScript property, so a
     /// running script can neither read it nor strip it. It survives a script catching the error and rethrowing

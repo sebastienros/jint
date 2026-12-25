@@ -1163,8 +1163,9 @@ public sealed partial class Options
 
         /// <summary>
         /// Called after a JavaScript error object is created from a CLR exception, because
-        /// <see cref="ExceptionHandler"/> returned true, because a module loader exception became an import error, or
-        /// because a <see cref="System.Threading.Tasks.Task"/> given to the script failed.
+        /// <see cref="ExceptionHandler"/> returned true, because a module loader exception became an import error,
+        /// because a <see cref="System.Threading.Tasks.Task"/> given to the script failed, or because the host passed the
+        /// exception to <see cref="Jint.Native.Promise.ManualPromise.Reject"/>.
         /// Allows decorating the error object with additional properties or modifying its state.
         /// The decorator receives the engine instance, the created error object, and the original CLR exception.
         /// </summary>
