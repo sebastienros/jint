@@ -413,7 +413,7 @@ public class DefaultTypeConverter : ClrTypeConverter
         }
 
         var typeDescriptor = TypeDescriptor.Get(valueType);
-        if (typeDescriptor.IsStringKeyedGenericDictionary)
+        if (typeDescriptor.IsStringKeyedGenericDictionary && !IsNumberBoolCharOrEnum(type))
         {
             // public empty constructor required
             var constructors = type.GetConstructors();
@@ -593,6 +593,22 @@ public class DefaultTypeConverter : ClrTypeConverter
             problemMessage = e.Message;
             return false;
         }
+    }
+
+    /// <summary>
+    /// Whether the type is a single value with no members to set. Building one from the entries of an object would give
+    /// its default for every object.
+    /// </summary>
+    private static bool IsNumberBoolCharOrEnum(Type type)
+    {
+#if SUPPORTS_HALF
+        if (type == typeof(Half))
+        {
+            return true;
+        }
+#endif
+
+        return type.IsPrimitive || type.IsEnum || type == typeof(decimal);
     }
 
     private static bool EnumTryParse(Type enumType, string? value, [NotNullWhen(true)] out object? result)

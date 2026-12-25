@@ -5,15 +5,15 @@ using Jint.Runtime;
 namespace Jint.Tests.PublicInterface;
 
 /// <summary>
-/// The three argument shapes overload scoring cannot recognize but the type converter still converts, and
-/// the one it must now refuse.
+/// The argument shapes overload scoring cannot recognize but the type converter still converts, and the ones
+/// it must refuse.
 /// </summary>
 /// <remarks>
 /// Scoring answers "how far is this argument from this parameter" with a dozen structural rules and used to
 /// end in a blanket "will rarely succeed", which <c>FindBestMatch</c> treats as a match — so a parameter type
 /// the value could not become was selected anyway and the call died converting it. The last rule now asks the
-/// installed converter instead, which is the only thing that can tell the three shapes below from the fourth.
-/// Each is a single-candidate method, so nothing but that last rule decides it.
+/// installed converter instead, which is the only thing that can tell the two kinds below apart. Each is a
+/// single-candidate method unless its test says otherwise, so nothing but that last rule decides it.
 /// </remarks>
 public class HostOverloadScoringTests
 {
@@ -66,6 +66,23 @@ public class HostOverloadScoringTests
         public string DescribeUnit(LengthUnit unit) => $"unit {(int) unit}";
 
         public string DescribeVector(Vector2D vector) => $"({vector.X}, {vector.Y})";
+
+        public string DescribeCount(long count) => $"count {count}";
+
+        public string DescribeFlag(bool flag) => $"flag {flag}";
+
+        public string DescribeSize(Size size) => $"{size.Width}x{size.Height}";
+
+        public string Describe(int number) => $"number {number}";
+
+        public string Describe(Size size) => DescribeSize(size);
+    }
+
+    public struct Size
+    {
+        public int Width { get; set; }
+
+        public int Height;
     }
 
     public sealed class Boxed
@@ -122,6 +139,46 @@ public class HostOverloadScoringTests
 
         engine.Evaluate("try { host.DescribeVector('text') } catch (e) { e instanceof TypeError }")
             .AsBoolean().Should().BeTrue();
+    }
+
+    [TestCase("host.DescribeCount({ a: 1 })")]
+    [TestCase("host.DescribeCount({})")]
+    [TestCase("host.DescribeCount({ valueOf() { return 5; } })")]
+    [TestCase("host.DescribeFlag({})")]
+    [TestCase("host.DescribeUnit({})")]
+    [TestCase("host.DescribeUnit({ Pixel: 1 })")]
+    [TestCase("count({ a: 1 })")]
+    [TestCase("System.TimeSpan.FromTicks({ a: 1 })")]
+    [TestCase("new Counter({ a: 1 })")]
+    public void AnObjectIsNoNumberNoBoolAndNoEnum(string call)
+    {
+        // these types have no member an object could fill, so the call used to get their default value
+        var engine = new Engine(options => options.AllowClr());
+        engine.SetValue("host", new Host());
+        engine.SetValue("count", new Func<long, long>(static count => count));
+        engine.SetValue("Counter", typeof(Counter));
+
+        engine.Evaluate($"try {{ {call}; 'called' }} catch (e) {{ e.name }}").Should().Be("TypeError");
+    }
+
+    [Test]
+    public void AnObjectStillFillsAStructWithSettableMembers()
+    {
+        var engine = NewEngine();
+
+        engine.Evaluate("host.DescribeSize({ width: 2, Height: 3 })").Should().Be("2x3");
+        engine.Evaluate("host.DescribeSize({})").Should().Be("0x0");
+
+        // two candidates: the one that takes a number does not compete for the object
+        engine.Evaluate("host.Describe({ width: 2, Height: 3 })").Should().Be("2x3");
+        engine.Evaluate("host.Describe(4)").Should().Be("number 4");
+    }
+
+    public sealed class Counter
+    {
+        public Counter(int count) => Count = count;
+
+        public int Count { get; }
     }
 
     [Test]

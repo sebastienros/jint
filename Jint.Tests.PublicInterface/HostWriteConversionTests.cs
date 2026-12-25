@@ -22,6 +22,8 @@ public class HostWriteConversionTests
 
         public byte Small { get; set; } = 1;
 
+        public decimal Price { get; set; }
+
         public bool Flag { get; set; }
 
         public DateTime Time { get; set; }
@@ -35,6 +37,17 @@ public class HostWriteConversionTests
         public JsString? Word { get; set; }
 
         public ObjectInstance? Bag { get; set; }
+
+        public int? Optional { get; set; }
+
+        public Size Size { get; set; }
+    }
+
+    public struct Size
+    {
+        public int Width { get; set; }
+
+        public int Height;
     }
 
     private sealed class Host
@@ -79,6 +92,16 @@ public class HostWriteConversionTests
     [TestCase("target.Number = () => 1", "Number")]
     [TestCase("target.Number = Symbol()", "Number")]
     [TestCase("target.Number += 'x'", "Number")]
+    [TestCase("target.Number = {}", "Number")]
+    [TestCase("target.Number = { valueOf() { return 5; } }", "Number")]
+    [TestCase("target.Number = { MaxValue: 5 }", "Number")]
+    [TestCase("target.Optional = {}", "Optional")]
+    [TestCase("target.Price = {}", "Price")]
+    [TestCase("target.Flag = {}", "Flag")]
+    [TestCase("target.Day = {}", "Day")]
+    [TestCase("target.Day = { Monday: 5 }", "Day")]
+    [TestCase("target.Numbers = [{}]", "Numbers")]
+    [TestCase("target.Size = { Width: {} }", "Size")]
     [TestCase("target['Number'] = 'x'", "Number")]
     [TestCase("Object.assign(target, { Number: 'x' })", "Number")]
     [TestCase("Reflect.set(target, 'Number', 'x')", "Number")]
@@ -99,6 +122,9 @@ public class HostWriteConversionTests
     [TestCase("array[1] = 'x'", "1")]
     [TestCase("entries.a = 'x'", "a")]
     [TestCase("entries.b = 'x'", "b")]
+    [TestCase("list[0] = {}", "0")]
+    [TestCase("array[0] = {}", "0")]
+    [TestCase("entries.a = {}", "a")]
     [TestCase("list[0] = null", "0")]
     [TestCase("list[2] = undefined", "2")]
     [TestCase("array[0] = null", "0")]
@@ -110,6 +136,26 @@ public class HostWriteConversionTests
 
         host.AssertUnchanged();
     }
+
+#if NET8_0_OR_GREATER
+    public sealed class Reading
+    {
+        public Half Value { get; set; }
+    }
+
+    [Test]
+    public void AHalfTakesANumberAndNoObject()
+    {
+        // a number for .NET, though Type.IsPrimitive does not count it as one
+        var reading = new Reading();
+        var engine = new Host().CreateEngine().SetValue("reading", reading);
+
+        Outcome(engine, "reading.Value = 1.5").Should().Be("written");
+        Outcome(engine, "reading.Value = {}").Should().Be(Refused("Value"));
+
+        reading.Value.Should().Be((Half) 1.5);
+    }
+#endif
 
     [Test]
     public void AHostThatHandlesClrExceptionsStillTellsTheScriptTheReason()
@@ -133,6 +179,7 @@ public class HostWriteConversionTests
 
         engine.Execute("""
             target.Number = '12'; target.Field = 3; target.Small = 200; target.Day = 'Monday'; target.Numbers = [1, '2'];
+            target.Size = { width: 4, Height: '5' };
             list[0] = '7'; list[3] = 9; list.push(10); array[1] = '8'; entries.b = '3';
             """);
 
@@ -141,6 +188,7 @@ public class HostWriteConversionTests
         host.Target.Small.Should().Be(200);
         host.Target.Day.Should().Be(DayOfWeek.Monday);
         host.Target.Numbers.Should().Equal(1, 2);
+        host.Target.Size.Should().Be(new Size { Width = 4, Height = 5 });
         host.List.Should().Equal(7, 2, 0, 9, 10);
         host.Array.Should().Equal(1, 8);
         host.Entries["b"].Should().Be(3);
