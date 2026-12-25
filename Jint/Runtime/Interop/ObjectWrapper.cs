@@ -1739,7 +1739,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
             // which *is* that loop; Delete and GetOwnProperty ask own-property questions and walk nothing;
             // TypeReference forwards no operation to its prototype and NamespaceReference.Get resolves a
             // path rather than a chain. And it is deliberately not named in the IL pin
-            // StackOverflowGuardTests.ExactlyTheseFunctionsProbeTheNativeStackWhenCalled, which
+            // StackOverflowGuardTests.ExactlyTheInteropAndForwardingFunctionsProbeTheNativeStack, which
             // enumerates Function subclasses' Call: a hand-over probe is held in place by the depth cases in
             // Jint.Tests.PublicInterface/HostNativeRecursionGuardTests, which end the host without it.
             _engine._stackGuard.EnsureNativeStackHeadroom();

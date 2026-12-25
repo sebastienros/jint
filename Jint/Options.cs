@@ -1426,10 +1426,9 @@ public sealed partial class Options
         /// When set to a different value except -1, it can reduce slight performance/stack trace readability drawback. (after hitting the engine's own limit),
         /// When max stack size to be exceeded, Engine throws an exception <see cref="JavaScriptException" />.
         /// Read once, while the engine is being constructed.
-        /// Only a call expression, or a long operator or <c>else if</c> chain, continues on another thread. A direct
-        /// <c>eval</c> counts as a call, as an indirect one always has. A recursion that reaches a function body by
-        /// another route — <c>new</c>, an accessor, a coercion, a Proxy trap — stays on its thread, and so does native
-        /// code that a call reaches, such as <c>JSON.stringify</c> of a deeply nested value: they end in the
+        /// Any script function continues on another thread, however it is reached: a call, <c>new</c>, an accessor, a
+        /// coercion or a Proxy trap. Each counts as a call, and so does <c>eval</c>. Native code cannot move, so a
+        /// built-in that itself recurses, such as <c>JSON.stringify</c> of a deeply nested value, still ends in the
         /// <c>RangeError</c> of <see cref="StackOverflowGuard"/> when the stack runs low.
         /// Leave it disabled for script you did not write. The stacks of the threads a recursion continues on count
         /// toward no limit of the engine.
@@ -1467,7 +1466,7 @@ public sealed partial class Options
         /// </para>
         /// <para>
         /// It is a backstop, not a policy: where <see cref="MaxRecursionDepth"/> is also set that limit fires
-        /// first, and where <see cref="MaxExecutionStackCount"/> is, a call continues on another thread before
+        /// first, and where <see cref="MaxExecutionStackCount"/> is, a function continues on another thread before
         /// this throws for it. Set it to <see langword="false"/> to recover the probe's cost when every script
         /// is trusted and independently bounded. Read once, while the engine is being constructed.
         /// </para>

@@ -41,8 +41,8 @@ public class StackOverflowGuardTests
     /// <summary>
     /// One entry per route into a function body, each with and without
     /// <see cref="Options.ConstraintOptions.MaxExecutionStackCount"/>. Every one of them kills the process
-    /// unguarded, and with that option set the guard still has to stop every route without a call expression:
-    /// the only probe the option arms sits in <c>JintCallExpression</c>. All of them are sloppy-mode deliberately:
+    /// unguarded. With that option set each continues on further threads and has to stop at the count, also where the
+    /// recursion pushes no call-stack frame. All of them are sloppy-mode deliberately:
     /// proper tail calls apply to strict functions only, so none of these is trampolined and every one
     /// really does grow the native stack.
     /// </summary>
@@ -299,7 +299,7 @@ public class StackOverflowGuardTests
     /// <summary>
     /// <see cref="Options.ConstraintOptions.MaxExecutionStackCount"/> selects the older lane, which
     /// continues the call chain on a fresh thread rather than throwing. The guard stays on beside it, a few frames
-    /// deeper at the entry of the called function, and would throw first if the lane did not ask for more stack.
+    /// deeper, and would throw first if the lane did not ask for more stack.
     /// </summary>
     [Test]
     public void WithMaxExecutionStackCountACallMovesBeforeTheGuardThrows()
@@ -321,8 +321,39 @@ public class StackOverflowGuardTests
     }
 
     /// <summary>
-    /// What a call may reach that probes the native stack for itself and cannot move to another thread. The last rows
-    /// are the ones with a long way to that probe: script and native code in between, or a value nested twenty deep.
+    /// The same routes, finite and deeper than a 1 MB stack holds: what
+    /// <see cref="Options.ConstraintOptions.MaxExecutionStackCount"/> is for. None of them evaluates a call expression,
+    /// so it is the function that moves, at its entry.
+    /// </summary>
+    public static TestCases<string, string> FiniteRecursionsWithoutACall => new()
+    {
+        { "new", "function F(n) { this.depth = n === 0 ? 0 : new F(n - 1).depth + 1; } new F(3000).depth;" },
+        { "getter", "var n = 3000, o = { get x() { return n-- === 0 ? 0 : o.x + 1; } }; o.x;" },
+        { "setter", "var depth = 0, o = { set x(n) { if (n !== 0) { depth++; o.x = n - 1; } } }; o.x = 3000; depth;" },
+        { "coercion", "var n = 3000, o = { valueOf: function () { return n-- === 0 ? 0 : o + 1; } }; o + 0;" },
+        { "proxy trap", "var n = 3000, p = new Proxy({}, { get: function () { return n-- === 0 ? 0 : p.a + 1; } }); p.a;" },
+        { "class field", "var n = 3000; class C { depth = n-- === 0 ? 0 : new C().depth + 1; } new C().depth;" },
+        { "super", "function make(n) { return n === 0 ? Object : class extends make(n - 1) { }; } var depth = 0, C = make(200); function F(n) { new C(); this.depth = n === 0 ? 0 : new F(n - 1).depth + 1; } new F(3000).depth;" },
+    };
+
+    [TestCaseSource(nameof(FiniteRecursionsWithoutACall))]
+    public void AFiniteRecursionWithoutACallExpressionContinuesOnAFreshThread(string route, string script)
+    {
+        DedicatedThread.Run(
+            () =>
+            {
+                var engine = Guarded(options => options.Constraints.MaxExecutionStackCount = 100_000);
+                engine.Evaluate(script).AsNumber().Should().Be(3000);
+            },
+            joinTimeout: TestBudgets.WedgeCeiling,
+            timeoutMessage: $"'{route}' did not return within {TestBudgets.WedgeCeiling}",
+            maxStackSize: SmallStack);
+    }
+
+    /// <summary>
+    /// What a call may reach that probes the native stack for itself and cannot move to another thread. The rows after
+    /// the first nine are the ones with a long way to that probe: script and native code in between, a value nested
+    /// twenty deep, or a recursion of its own that makes no call.
     /// </summary>
     public static TestCases<string, string> CallsThatReachANativeProbe => new()
     {
@@ -338,6 +369,9 @@ public class StackOverflowGuardTests
         { "proxy in a constructor", "new C()" },
         { "proxy in a coercion", "+coerced" },
         { "JSON.stringify, nested", "JSON.stringify(nested)" },
+        { "nested constructors", "new Tree(15)" },
+        { "nested getters", "(left = 15, tree.next)" },
+        { "nested coercions", "(left = 15, +chain)" },
     };
 
     /// <summary>
@@ -364,6 +398,9 @@ public class StackOverflowGuardTests
                     var bound = function (x) { return x; }.bind(null), coerced = { valueOf() { return proxy.a; } };
                     class C { field = proxy.a; }
                     for (var i = 0; i < 20; i++) { nested = { nested }; }
+                    class Tree { constructor(depth) { this.leaf = proxy.a; if (depth) { this.next = new Tree(depth - 1); } } }
+                    var left, tree = { get next() { return left-- === 0 ? proxy.a : this.next; } };
+                    var chain = { valueOf() { return left-- === 0 ? proxy.a : +this; } };
                     function reach() { return {{expression}}; }
                     function call() { reach(); return true; }
                     """);
@@ -415,7 +452,7 @@ public class StackOverflowGuardTests
 
 #if !NETFRAMEWORK
     /// <summary>
-    /// With the guard off, a recursion through <c>new</c> or an accessor can arrive at a call expression with less stack
+    /// With the guard off, native code that recurses can call a function with less stack
     /// left than the lane's margin. Asking for the margin there without asking for the reserve first would itself
     /// overflow the stack and end the test host. Not on .NET Framework, where a refused probe is an exception the
     /// runtime has to dispatch in what is left.
@@ -454,13 +491,13 @@ public class StackOverflowGuardTests
     /// instead of failing an assertion: removing <c>ClrFunction</c>'s aborts the run inside
     /// <c>Jint.Tests.PublicInterface.HostNativeRecursionGuardTests</c> with a native stack overflow.
     /// <para>
-    /// So those four probes, and the one of a script function, are pinned by name here, read out of the IL rather
-    /// than from a list somebody maintains, and a further <see cref="Function"/> that starts probing has to be added
-    /// deliberately. A test that <em>names</em> the missing probe is worth having beside one that dies of it.
+    /// So the four probes are pinned by name here, read out of the IL rather than from a list somebody
+    /// maintains, and a fifth <see cref="Function"/> that starts probing has to be added deliberately. A test
+    /// that <em>names</em> the missing probe is worth having beside one that dies of it.
     /// </para>
     /// </summary>
     [Test]
-    public void ExactlyTheseFunctionsProbeTheNativeStackWhenCalled()
+    public void ExactlyTheInteropAndForwardingFunctionsProbeTheNativeStack()
     {
         var probing = new List<string>();
 
@@ -489,7 +526,7 @@ public class StackOverflowGuardTests
         // Not implied by the equality below: an IL scan that stopped finding anything would produce an empty
         // set, and the only thing that catches that is asking for the set to be non-empty first.
         probing.Should().NotBeEmpty();
-        probing.Should().Equal("BindFunction", "ClrFunction", "DelegateWrapper", "HostFunction", "ScriptFunction");
+        probing.Should().Equal("BindFunction", "ClrFunction", "DelegateWrapper", "HostFunction");
     }
 
     /// <summary>

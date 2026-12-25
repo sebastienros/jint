@@ -551,11 +551,10 @@ public class HostNativeRecursionGuardTests
     /// answers by calling the method again (https://tc39.es/ecma262/#sec-instanceofoperator step 3): a recursion script
     /// controls, one native frame per level, and no call expression anywhere in it.
     /// <para>
-    /// Every route is a row on both stack lanes, because the probe that <c>MaxExecutionStackCount</c> adds sits in the
-    /// call expression this recursion never evaluates. The second route's method is a built-in rather than a script
+    /// Every route is a row on both stack lanes. The second route's method is a built-in rather than a script
     /// function — <c>Function.prototype.call</c>, which calls the target with <c>V</c> as <c>this</c> — which is why the
     /// probe is on every method but the intrinsic, not on script functions only. The source that the <c>eval</c> route
-    /// evaluates comes back to the operator without entering any function.
+    /// evaluates comes back to the operator without entering any function, so nothing moves it to a fresh thread.
     /// </para>
     /// </summary>
     public static TestCases<string, string, bool> HasInstanceRecursions => new()

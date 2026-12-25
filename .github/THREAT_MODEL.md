@@ -420,8 +420,8 @@ quota.
 - `Constraints.StackOverflowGuard` probes the remaining native stack on every interpreted
   function entry and converts exhaustion to a catchable `RangeError`.
 - `ForUntrustedCode` requires a finite recursion limit and enables `StackOverflowGuard`.
-- `Constraints.MaxExecutionStackCount` moves call-expression recursion to a fresh thread. The
-  guard stays armed beside it and covers every recursion that lane cannot move.
+- `Constraints.MaxExecutionStackCount` moves a recursion of script functions to a fresh thread, up
+  to its count. The guard stays armed beside it for native code, which cannot move.
 - The untrusted-script configuration report identifies disabled or saturated stack protections,
   and `MaxExecutionStackCount` when it is set.
 

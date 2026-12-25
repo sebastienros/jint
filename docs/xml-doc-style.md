@@ -52,7 +52,7 @@ catchable <c>RangeError</c> when it runs low. Defaults to <see langword="true"/>
 <remarks>
 <para>
 It is a backstop, not a policy: where <see cref="MaxRecursionDepth"/> is also set that limit fires
-first, and where <see cref="MaxExecutionStackCount"/> is, a call continues on another thread before
+first, and where <see cref="MaxExecutionStackCount"/> is, a function continues on another thread before
 this throws for it. Set it to <see langword="false"/> to recover the probe's cost when every script
 is trusted and independently bounded. Read once, while the engine is being constructed.
 </para>
