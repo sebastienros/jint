@@ -275,10 +275,7 @@ internal sealed class MethodInfoFunction : Function
             return _fallbackFunctionInstance.Call(thisObject, jsArguments);
         }
 
-        var message = _engine.Options.Interop.ExposeDetailedResolutionErrors
-            ? InteropErrorHelper.CreateNoMatchingMethodMessage(_targetType, _name, jsArguments, _methods)
-            : "No public methods with the specified arguments were found.";
-        Throw.InteropResolutionError(_engine.Realm, message, _targetType, _name, jsArguments, _methods);
+        Throw.NoMatchingMethod(_engine, _targetType, _name, jsArguments, _methods);
         return null;
     }
 
