@@ -34,35 +34,48 @@ public class StackOverflowGuardTests
 
     private static Engine Guarded(Action<Options>? configure = null) => new(options => configure?.Invoke(options));
 
+    private static Engine GuardedOnLane(bool maxExecutionStackCount) => maxExecutionStackCount
+        ? Guarded(options => options.Constraints.MaxExecutionStackCount = 2500)
+        : Guarded();
+
     /// <summary>
-    /// One entry per route into a function body that does not go through a call expression. Every one of
-    /// them kills the process unguarded, and four of them do so even with
-    /// <see cref="Options.ConstraintOptions.MaxExecutionStackCount"/> configured, because the only probe
-    /// that option arms sits in <c>JintCallExpression</c>. All of them are sloppy-mode deliberately:
+    /// One entry per route into a function body, each with and without
+    /// <see cref="Options.ConstraintOptions.MaxExecutionStackCount"/>. Every one of them kills the process
+    /// unguarded. With that option set each continues on further threads and has to stop at the count, also where the
+    /// recursion pushes no call-stack frame. All of them are sloppy-mode deliberately:
     /// proper tail calls apply to strict functions only, so none of these is trampolined and every one
     /// really does grow the native stack.
     /// </summary>
-    public static TestCases<string, string> UnboundedRecursions => new()
+    public static TestCases<string, string, bool> UnboundedRecursions
     {
-        { "call", "function f() { return f(); } f();" },
-        { "new", "function F() { new F(); } new F();" },
-        { "accessor", "var o = { get x() { return o.x; } }; o.x;" },
-        { "coercion", "var o = { valueOf: function () { return o + 1; } }; o + 1;" },
-        { "proxy trap", "var p = new Proxy({}, { get: function (t, k) { return p[k]; } }); p.a;" },
-        { "method", "var o = { m: function () { return this.m(); } }; o.m();" },
-        { "apply", "function f() { return f.apply(null, []); } f();" },
-        { "class field", "class C { x = new C(); } new C();" },
-    };
+        get
+        {
+            var cases = new TestCases<string, string, bool>();
+            foreach (var maxExecutionStackCount in new[] { false, true })
+            {
+                cases.Add("call", "function f() { return f(); } f();", maxExecutionStackCount);
+                cases.Add("new", "function F() { new F(); } new F();", maxExecutionStackCount);
+                cases.Add("accessor", "var o = { get x() { return o.x; } }; o.x;", maxExecutionStackCount);
+                cases.Add("coercion", "var o = { valueOf: function () { return o + 1; } }; o + 1;", maxExecutionStackCount);
+                cases.Add("proxy trap", "var p = new Proxy({}, { get: function (t, k) { return p[k]; } }); p.a;", maxExecutionStackCount);
+                cases.Add("method", "var o = { m: function () { return this.m(); } }; o.m();", maxExecutionStackCount);
+                cases.Add("apply", "function f() { return f.apply(null, []); } f();", maxExecutionStackCount);
+                cases.Add("class field", "class C { x = new C(); } new C();", maxExecutionStackCount);
+            }
+
+            return cases;
+        }
+    }
 
     [TestCaseSource(nameof(UnboundedRecursions))]
-    public void UnboundedRecursionThrowsARangeErrorInsteadOfKillingTheProcess(string route, string script)
+    public void UnboundedRecursionThrowsARangeErrorInsteadOfKillingTheProcess(string route, string script, bool maxExecutionStackCount)
     {
         _ = route;
 
         DedicatedThread.Run(
             () =>
             {
-                var engine = Guarded();
+                var engine = GuardedOnLane(maxExecutionStackCount);
 
                 var exception = Assert.Throws<JavaScriptException>(() => engine.Execute(script))!;
                 exception.Message.Should().Be("Maximum call stack size exceeded");
@@ -72,14 +85,14 @@ public class StackOverflowGuardTests
     }
 
     [TestCaseSource(nameof(UnboundedRecursions))]
-    public void ScriptCanCatchTheRangeErrorItself(string route, string script)
+    public void ScriptCanCatchTheRangeErrorItself(string route, string script, bool maxExecutionStackCount)
     {
         _ = route;
 
         DedicatedThread.Run(
             () =>
             {
-                var engine = Guarded();
+                var engine = GuardedOnLane(maxExecutionStackCount);
                 var caught = engine.Evaluate($"(function () {{ try {{ {script} }} catch (e) {{ return e instanceof RangeError; }} }})()");
                 caught.AsBoolean().Should().BeTrue();
             },
@@ -285,20 +298,18 @@ public class StackOverflowGuardTests
 
     /// <summary>
     /// <see cref="Options.ConstraintOptions.MaxExecutionStackCount"/> selects the older lane, which
-    /// continues the call chain on a fresh thread rather than throwing, and it takes precedence over the
-    /// guard even when a host asks for both — the two answer the same question differently, and the guard,
-    /// sitting a few frames deeper, would always reach the condition first and leave the older lane
-    /// nothing to hop with. This pins that the older lane still behaves as it did.
+    /// continues the call chain on a fresh thread rather than throwing. The guard stays on beside it, a few frames
+    /// deeper, and would throw first if the lane did not ask for more stack.
     /// </summary>
     [Test]
-    public void MaxExecutionStackCountTakesPrecedenceOverTheGuard()
+    public void WithMaxExecutionStackCountACallMovesBeforeTheGuardThrows()
     {
         DedicatedThread.Run(
             () =>
             {
                 var engine = Guarded(options => options.Constraints.MaxExecutionStackCount = 2500);
 
-                // deeper than a 1 MB stack holds: the older lane hops threads instead of throwing
+                // deeper than a 1 MB stack holds: the call hops threads instead of throwing
                 engine.Execute("var depth = 0; function f(n) { depth++; return n === 0 ? depth : f(n - 1); }");
                 engine.Evaluate("f(2000)").AsNumber().Should().Be(2001);
 
@@ -310,8 +321,39 @@ public class StackOverflowGuardTests
     }
 
     /// <summary>
-    /// What a call may reach that probes the native stack for itself and cannot move to another thread. The last rows
-    /// are the ones with a long way to that probe: script and native code in between, or a value nested twenty deep.
+    /// The same routes, finite and deeper than a 1 MB stack holds: what
+    /// <see cref="Options.ConstraintOptions.MaxExecutionStackCount"/> is for. None of them evaluates a call expression,
+    /// so it is the function that moves, at its entry.
+    /// </summary>
+    public static TestCases<string, string> FiniteRecursionsWithoutACall => new()
+    {
+        { "new", "function F(n) { this.depth = n === 0 ? 0 : new F(n - 1).depth + 1; } new F(3000).depth;" },
+        { "getter", "var n = 3000, o = { get x() { return n-- === 0 ? 0 : o.x + 1; } }; o.x;" },
+        { "setter", "var depth = 0, o = { set x(n) { if (n !== 0) { depth++; o.x = n - 1; } } }; o.x = 3000; depth;" },
+        { "coercion", "var n = 3000, o = { valueOf: function () { return n-- === 0 ? 0 : o + 1; } }; o + 0;" },
+        { "proxy trap", "var n = 3000, p = new Proxy({}, { get: function () { return n-- === 0 ? 0 : p.a + 1; } }); p.a;" },
+        { "class field", "var n = 3000; class C { depth = n-- === 0 ? 0 : new C().depth + 1; } new C().depth;" },
+        { "super", "function make(n) { return n === 0 ? Object : class extends make(n - 1) { }; } var depth = 0, C = make(200); function F(n) { new C(); this.depth = n === 0 ? 0 : new F(n - 1).depth + 1; } new F(3000).depth;" },
+    };
+
+    [TestCaseSource(nameof(FiniteRecursionsWithoutACall))]
+    public void AFiniteRecursionWithoutACallExpressionContinuesOnAFreshThread(string route, string script)
+    {
+        DedicatedThread.Run(
+            () =>
+            {
+                var engine = Guarded(options => options.Constraints.MaxExecutionStackCount = 100_000);
+                engine.Evaluate(script).AsNumber().Should().Be(3000);
+            },
+            joinTimeout: TestBudgets.WedgeCeiling,
+            timeoutMessage: $"'{route}' did not return within {TestBudgets.WedgeCeiling}",
+            maxStackSize: SmallStack);
+    }
+
+    /// <summary>
+    /// What a call may reach that probes the native stack for itself and cannot move to another thread. The rows after
+    /// the first nine are the ones with a long way to that probe: script and native code in between, a value nested
+    /// twenty deep, or a recursion of its own that makes no call.
     /// </summary>
     public static TestCases<string, string> CallsThatReachANativeProbe => new()
     {
@@ -327,6 +369,9 @@ public class StackOverflowGuardTests
         { "proxy in a constructor", "new C()" },
         { "proxy in a coercion", "+coerced" },
         { "JSON.stringify, nested", "JSON.stringify(nested)" },
+        { "nested constructors", "new Tree(15)" },
+        { "nested getters", "(left = 15, tree.next)" },
+        { "nested coercions", "(left = 15, +chain)" },
     };
 
     /// <summary>
@@ -353,6 +398,9 @@ public class StackOverflowGuardTests
                     var bound = function (x) { return x; }.bind(null), coerced = { valueOf() { return proxy.a; } };
                     class C { field = proxy.a; }
                     for (var i = 0; i < 20; i++) { nested = { nested }; }
+                    class Tree { constructor(depth) { this.leaf = proxy.a; if (depth) { this.next = new Tree(depth - 1); } } }
+                    var left, tree = { get next() { return left-- === 0 ? proxy.a : this.next; } };
+                    var chain = { valueOf() { return left-- === 0 ? proxy.a : +this; } };
                     function reach() { return {{expression}}; }
                     function call() { reach(); return true; }
                     """);
@@ -404,7 +452,7 @@ public class StackOverflowGuardTests
 
 #if !NETFRAMEWORK
     /// <summary>
-    /// A recursion through <c>new</c> or an accessor meets no call expression, so it can arrive at one with less stack
+    /// With the guard off, native code that recurses can call a function with less stack
     /// left than the lane's margin. Asking for the margin there without asking for the reserve first would itself
     /// overflow the stack and end the test host. Not on .NET Framework, where a refused probe is an exception the
     /// runtime has to dispatch in what is left.

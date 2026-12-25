@@ -1,0 +1,4 @@
+page: limits
+kind: fix
+title: "`MaxExecutionStackCount` also covers `new`, getters, conversions and proxy traps"
+refs: [3057, 5110]

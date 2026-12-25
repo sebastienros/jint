@@ -12,7 +12,7 @@
 #
 # The names are ISO documentation comment ids, which is what the compiler writes into Jint.xml.
 #
-undocumented: 615
+undocumented: 614
 F:Jint.ModuleParsingOptions.Default
 F:Jint.ModulePreparationOptions.Default
 F:Jint.Native.Function.Function._length
@@ -141,7 +141,6 @@ F:Jint.SecurityDiagnosticCodes.RequireWithoutModuleLoader
 F:Jint.SecurityDiagnosticCodes.ResultLimitsUnlimited
 F:Jint.SecurityDiagnosticCodes.SharedConstraintInstance
 F:Jint.SecurityDiagnosticCodes.StackOverflowGuardDisabled
-F:Jint.SecurityDiagnosticCodes.StackOverflowGuardShadowed
 F:Jint.SecurityDiagnosticCodes.StatementLimitMissing
 F:Jint.SecurityDiagnosticCodes.StatementLimitNonPositive
 F:Jint.SecurityDiagnosticCodes.StatementLimitSaturated
