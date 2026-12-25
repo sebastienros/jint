@@ -39,9 +39,19 @@
       "integrity": "sha512-bdc08W3e/uGGypQYUCNIrM2TldixnIQpW0Ybr2ynxQkojmqgkPk9f6FpOR370eblCMTO57SEgSx59ZXYaBE/og=="
     },
     {
+      "name": "cldr-cal-chinese-full",
+      "tarball": "https://registry.npmjs.org/cldr-cal-chinese-full/-/cldr-cal-chinese-full-48.2.0.tgz",
+      "integrity": "sha512-sGKamCWxdYLx8o215sSfYkX/Nwq56nU5osVI2eLafpZlNGA0rferEGmlTg6Y2Dn+G5BSTsP6SXEIB84ktVhYhQ=="
+    },
+    {
       "name": "cldr-cal-coptic-full",
       "tarball": "https://registry.npmjs.org/cldr-cal-coptic-full/-/cldr-cal-coptic-full-48.2.0.tgz",
       "integrity": "sha512-7M5D01WMan8VyISCdZmqMDpjUmaYM/7W7Vry4M5SNejZn5F3RfTxSx67XFtHT8gqPgy6t2TUIypCcKFEsJsm2Q=="
+    },
+    {
+      "name": "cldr-cal-dangi-full",
+      "tarball": "https://registry.npmjs.org/cldr-cal-dangi-full/-/cldr-cal-dangi-full-48.2.0.tgz",
+      "integrity": "sha512-4UDwj+PEE9Ki1ydwoz+e9rT98LlVXwLNBzbLI1Rbi6Qn1QIUpbGBZINfbBJ5MFVocVF4/5i7Mceko2XsEt77mw=="
     },
     {
       "name": "cldr-cal-ethiopic-full",

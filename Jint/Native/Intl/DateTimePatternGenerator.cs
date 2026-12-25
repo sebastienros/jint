@@ -108,7 +108,7 @@ internal sealed class DateTimePatternGenerator
     /// <summary>
     /// The generator for the CLDR locale that serves the BCP 47 tag <paramref name="locale"/>, over the data of the
     /// ECMA-402 calendar <paramref name="calendar"/> where <see cref="DateTimeCalendarPatternData"/> carries it, and over
-    /// the Gregorian data otherwise (<c>gregory</c>, <c>iso8601</c>, <c>chinese</c>, <c>dangi</c>, a host's calendar).
+    /// the Gregorian data otherwise (<c>gregory</c>, <c>iso8601</c>, a host's calendar).
     /// </summary>
     internal static DateTimePatternGenerator ForLocale(string locale, string? calendar)
     {
@@ -179,6 +179,10 @@ internal sealed class DateTimePatternGenerator
     /// matched too, and can take the shape of the locale's <c>availableFormats</c> rather than its <c>dateFormats</c>, as
     /// in ICU: <c>ja</c> <c>{ dateStyle: "long", timeStyle: "long", hour12: true }</c> writes <c>y/M/d aK:mm:ss z</c>.
     /// </para>
+    /// <para>
+    /// A Chinese or Dangi date style can write its day in Chinese numerals (<see cref="DateTimeCyclicYearNames.GetDayNumbers"/>).
+    /// They belong to CLDR's own pattern, so a pattern matched again has none, and neither has a range, as in ICU.
+    /// </para>
     /// </remarks>
     internal DateTimeFormatPattern GetStylePattern(DateTimeStyleWidth? dateStyle, DateTimeStyleWidth? timeStyle, string hourCycle, char decimalSeparator)
     {
@@ -190,6 +194,7 @@ internal sealed class DateTimePatternGenerator
         }
 
         string pattern;
+        var dayNumbers = dateStyle is null ? null : _data.CyclicYears?.GetDayNumbers(dateStyle.Value);
         if (timeStyle is null)
         {
             pattern = _data.GetDateFormat(dateStyle!.Value);
@@ -201,10 +206,11 @@ internal sealed class DateTimePatternGenerator
             if (!string.Equals(PatternHourCycle(pattern), hourCycle, StringComparison.Ordinal))
             {
                 pattern = ReplaceHourCycle(BestPattern(Skeleton.Parse(StyleSkeleton(pattern, hourCycle)), decimalSeparator, matchHourFieldLength: true), hourCycle);
+                dayNumbers = null;
             }
         }
 
-        return Cache(key, new DateTimeFormatPattern(pattern, this));
+        return Cache(key, new DateTimeFormatPattern(pattern, this, string.IsNullOrEmpty(dayNumbers) ? null : DayNumerals(dayNumbers!)));
 
         static string StyleKey(DateTimeStyleWidth? width) => width is null ? "-" : ((int) width.Value).ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
@@ -380,8 +386,8 @@ internal sealed class DateTimePatternGenerator
     /// are added the locale's own first, then each CLDR ancestor's in turn (<see cref="DateTimePatternLocale.OwnFormats"/>),
     /// each bundle in key order: <c>en-AU</c>'s own <c>MMMMEEEEd</c> goes before the <c>MMMEd</c> it inherits from
     /// <c>en-001</c>, and wins the tie <c>{ weekday: "short", month: "long", day: "numeric" }</c> scores them. Another
-    /// calendar's own entries come first from every level (<see cref="DateTimePatternLocale.OwnCalendarFormats"/>), and the
-    /// generic calendar's it inherits after them, as ICU reaches those through the root's alias: <c>en-GB</c>'s Hebrew
+    /// calendar's own entries come first from every level (<see cref="DateTimePatternLocale.OwnCalendarFormats"/>), and
+    /// those of the calendar it inherits after them, as ICU reaches those through the root's alias: <c>en-GB</c>'s Hebrew
     /// <c>{ weekday: "short", month: "long", day: "numeric" }</c> ties <c>en</c>'s Hebrew <c>MMMEd</c> with its own
     /// <c>MMMMEEEEd</c>, and writes the former.
     /// </remarks>
@@ -434,11 +440,14 @@ internal sealed class DateTimePatternGenerator
 
         var added = new HashSet<string>(StringComparer.Ordinal);
         var replacedKeys = new HashSet<string>(StringComparer.Ordinal);
-        for (var level = data; level is not null; level = level.Parent)
+        for (var calendar = 0; calendar < data.OwnCalendarFormats.Length; calendar++)
         {
-            foreach (var skeleton in level.OwnCalendarFormats)
+            for (var level = data; level is not null; level = level.Parent)
             {
-                AddAvailable(skeleton);
+                foreach (var skeleton in level.OwnCalendarFormats[calendar])
+                {
+                    AddAvailable(skeleton);
+                }
             }
         }
 
@@ -698,8 +707,9 @@ internal sealed class DateTimePatternGenerator
     /// </summary>
     /// <remarks>
     /// Minutes and seconds keep the pattern's width. A field keeps it too when the candidate's skeleton already had
-    /// the requested width (German's <c>HH 'Uhr'</c> for a numeric hour) or when one is numeric and the other text
-    /// (Japanese <c>M月</c> for a long month). The month, weekday and hour letters stay as the pattern has them, so
+    /// the requested width (German's <c>HH 'Uhr'</c> for a numeric hour) or when the pattern writes a number and the
+    /// request asks for text (Japanese <c>M月</c> for a long month) or the other way round (the Chinese calendar's
+    /// <c>MMM d, r</c> for a numeric month beside an era). The month, weekday and hour letters stay as the pattern has them, so
     /// <c>L</c> and <c>c</c> keep the stand-alone form; a weekday is never narrower than three letters.
     /// </remarks>
     private static string AdjustFieldTypes(string pattern, Skeleton request, Skeleton specified, bool fixFractionalSeconds, char decimalSeparator, bool matchHourFieldLength)
@@ -752,8 +762,8 @@ internal sealed class DateTimePatternGenerator
             else if (requestedLetter != 'c' && requestedLetter != 'e' && specified.Has(field))
             {
                 var patternIsNumeric = FieldTypes[row].Type > 0;
-                var skeletonIsNumeric = specified.Types[field] > 0;
-                if (specified.Lengths[field] == requestedLength || patternIsNumeric != skeletonIsNumeric)
+                var requestIsNumeric = request.Types[field] > 0;
+                if (specified.Lengths[field] == requestedLength || patternIsNumeric != requestIsNumeric)
                 {
                     adjustedLength = length;
                 }
@@ -861,7 +871,7 @@ internal sealed class DateTimePatternGenerator
 
     // === Names ===
 
-    private const int NameTableCount = 26;
+    private const int NameTableCount = 27;
 
     /// <summary>Where <see cref="GetFlexibleDayPeriodNames"/> keeps the name of a time shown as exactly noon.</summary>
     internal const int FlexibleNoon = 24;
@@ -875,10 +885,11 @@ internal sealed class DateTimePatternGenerator
     /// <summary>
     /// The locale's CLDR names for a text field, one array per context and width, built the first time each is asked
     /// for. U+202F, which CLDR 42 and later write in some names and patterns, is a plain space here as everywhere in
-    /// the formatter.
+    /// the formatter. The months of the Chinese and Dangi calendars are followed by the same months as leap months:
+    /// <c>Second Month</c> at 1, <c>Second Monthbis</c> at 13.
     /// </summary>
     internal string[] GetMonthNames(DateTimeNameContext context, DateTimeNameWidth width)
-        => GetNames((int) context * 3 + (int) width, static (data, c, w) => data.GetMonthNames(c, w), context, width);
+        => GetNames((int) context * 3 + (int) width, static (data, c, w) => MonthTable(data, c, w), context, width);
 
     internal string[] GetWeekdayNames(DateTimeNameContext context, DateTimeNameWidth width)
         => GetNames(6 + (int) context * 4 + (int) width, static (data, c, w) => data.GetWeekdayNames(c, w), context, width);
@@ -910,6 +921,59 @@ internal sealed class DateTimePatternGenerator
     /// </remarks>
     internal string[] GetFlexibleDayPeriodNames(DateTimeNameWidth width)
         => GetNames(23 + (int) width, static (data, _, w) => FlexibleDayPeriodTable(data, w), DateTimeNameContext.Format, width);
+
+    /// <summary>
+    /// What a <c>U</c> field writes, the names of the years of the Chinese and Dangi calendars' cycle; empty for another
+    /// calendar, whose patterns have no such field.
+    /// </summary>
+    internal string[] GetYearNames()
+        => GetNames(26, static (data, _, _) => data.CyclicYears is { } years ? years.YearNames : default, DateTimeNameContext.Format, DateTimeNameWidth.Abbreviated);
+
+    /// <summary>
+    /// The days of a Chinese or Dangi month in the numbering system a date style's pattern asks for, the first day's first:
+    /// CLDR's <c>hanidays</c> (初一, 十五, 二十, 廿九, 三十), or the digits of <c>hanidec</c>.
+    /// </summary>
+    private static string[] DayNumerals(string numberingSystem)
+    {
+        var digits = NumberingSystemData.Digits["hanidec"];
+        var calendarDays = string.Equals(numberingSystem, "hanidays", StringComparison.Ordinal);
+        var days = new string[30];
+        for (var day = 1; day <= days.Length; day++)
+        {
+            days[day - 1] = calendarDays
+                ? Tens(day) + (day % 10 == 0 ? '十' : digits[day % 10])
+                : NumberingSystemData.TransliterateDigits(day.ToString(System.Globalization.CultureInfo.InvariantCulture), digits, '.', '.');
+        }
+
+        return days;
+
+        static string Tens(int day) => day switch
+        {
+            <= 10 => "初",
+            < 20 => "十",
+            20 => "二",
+            < 30 => "廿",
+            _ => "三",
+        };
+    }
+
+    private static ReadOnlySpan<string> MonthTable(DateTimePatternLocale data, DateTimeNameContext context, DateTimeNameWidth width)
+    {
+        var names = data.GetMonthNames(context, width);
+        if (data.CyclicYears is not { } years)
+        {
+            return names;
+        }
+
+        var table = new string[names.Length * 2];
+        for (var i = 0; i < names.Length; i++)
+        {
+            table[i] = names[i];
+            table[names.Length + i] = years.LeapMonthName(names[i], context, width);
+        }
+
+        return table;
+    }
 
     private static string[] NoonDayPeriodTable(DateTimePatternLocale data, DateTimeNameWidth width)
     {
@@ -1388,7 +1452,10 @@ internal readonly struct PatternToken
 /// </remarks>
 internal sealed class DateTimeFormatPattern
 {
-    internal DateTimeFormatPattern(string pattern, DateTimePatternGenerator generator)
+    /// <param name="pattern">The LDML pattern.</param>
+    /// <param name="generator">The generator whose locale's names its text fields write.</param>
+    /// <param name="dayNumerals">What the day is written as, the first day's first, where that is not a number.</param>
+    internal DateTimeFormatPattern(string pattern, DateTimePatternGenerator generator, string[]? dayNumerals = null)
     {
         Pattern = pattern;
         var runs = new List<DateTimePatternRun>();
@@ -1444,7 +1511,7 @@ internal sealed class DateTimeFormatPattern
                 }
 
                 var length = j - i;
-                runs.Add(new DateTimePatternRun(c, length, null, NamesFor(generator, c, length)));
+                runs.Add(new DateTimePatternRun(c, length, null, c == 'd' ? dayNumerals : NamesFor(generator, c, length)));
                 Record(c, length);
                 i = j;
                 continue;
@@ -1515,8 +1582,13 @@ internal sealed class DateTimeFormatPattern
                 Era = TextualStyle(length);
                 Fields |= DateTimeFormatFields.Era;
                 break;
-            case 'y' or 'Y':
+            case 'y' or 'Y' or 'r':
                 Year = NumericStyle(length);
+                Fields |= DateTimeFormatFields.Year;
+                break;
+            case 'U':
+                // The name of the year, beside its number or in its place; the record has no style for a name.
+                Year ??= "numeric";
                 Fields |= DateTimeFormatFields.Year;
                 break;
             case 'M' or 'L':
@@ -1586,6 +1658,8 @@ internal sealed class DateTimeFormatPattern
                 return generator.GetWeekdayNames(letter == 'E' ? DateTimeNameContext.Format : DateTimeNameContext.StandAlone, NameWidth(length, allowsShort: true));
             case 'G':
                 return generator.GetEraNames(NameWidth(length, allowsShort: false));
+            case 'U':
+                return generator.GetYearNames();
             case 'a':
                 return generator.GetDayPeriodNames(NameWidth(length, allowsShort: false));
             case 'b':

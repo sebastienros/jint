@@ -84,7 +84,7 @@ when the pinned release changes.
 | [`cldr-numbers-full-48.2.0.tgz`](https://www.npmjs.com/package/cldr-numbers-full/v/48.2.0) | `main/<locale>/numbers.json`'s `defaultNumberingSystem` and `otherNumberingSystems.native`, resolved through CLDR's inheritance; cldr-core's `supplemental/numberingSystems.json` checks each is a numeric system. Its `symbols-numberSystem-<nu>` check the [number symbols](#number-symbols), and its short and long formats are the [compact patterns](#compact-patterns). `currencies.json` has the [currency names](#currency-names) | npm integrity `sha512-0EQ+UkVDsyXOlxnWnL1RIENVZFqCnb04D1Yrku0obnOyttbuZz8tHmUd5c5AEvhGS/Gg2zI4fTaCm51LSGITog==` |
 | [`cldr-misc-full-48.2.0.tgz`](https://www.npmjs.com/package/cldr-misc-full/v/48.2.0) | `main/<locale>/listPatterns.json`, the [list patterns](#list-patterns), resolved as `cldr-dates-full` is | npm integrity `sha512-dSc2Tr53dQcUGwsTinamEeoP2YXOhQrIZ+SyeuUrv4MzJOSjT/Q0qkSmX11ZwfcTbYSkIqbrgALQLhAm1yf5fA==` |
 | [`cldr-units-full-48.2.0.tgz`](https://www.npmjs.com/package/cldr-units-full/v/48.2.0) | `main/<locale>/units.json`, the [unit patterns](#unit-patterns), resolved as `cldr-dates-full` is | npm integrity `sha512-BjDC7V46eeXzgalnIumrJ1XQDk8wJaOxNLME4hmkBT9Q0hnzxn3XgtavigPUwnljk7FxlNQW9Wx+hbFrARPrQg==` |
-| `cldr-cal-{buddhist,coptic,ethiopic,hebrew,indian,islamic,japanese,persian,roc}-full-48.2.0.tgz` | `main/<locale>/ca-<calendar>.json` for the other calendars, resolved as `cldr-dates-full` is | each package's npm integrity, in `pin.json` |
+| `cldr-cal-{buddhist,chinese,coptic,dangi,ethiopic,hebrew,indian,islamic,japanese,persian,roc}-full-48.2.0.tgz` | `main/<locale>/ca-<calendar>.json` for the other calendars, resolved as `cldr-dates-full` is | each package's npm integrity, in `pin.json` |
 | [`cldr-common-48.2.zip`](https://unicode.org/Public/cldr/48.2/cldr-common-48.2.zip), 36 MB | `common/main/*.xml`, CLDR's unresolved locale files: which calendar values a locale defines itself, which ICU's data is built from and resolved JSON cannot show ([the other calendars](#the-other-calendars)); and `common/bcp47/timezone.xml`, `common/supplemental/metaZones.xml` and `windowsZones.xml`, what a time zone is ([time zone names](#time-zone-names)); and the `<symbols>` each locale defines, with its number patterns, for each numbering system ([number symbols](#number-symbols)) | SHA-256 `d2844f9dbf6124d11a7b047f5381a467902d82a673be3d658f4c0791ffa0b83b` |
 
 Each file is downloaded into a cache directory (by default `jint-cldr-dates` under the temporary directory; `--cache`
@@ -142,15 +142,21 @@ that no longer occurs. `Jint.Tests` pins the same list. So is `fa`'s (and `fa-AF
 
 ## The other calendars
 
-`DateTimeCalendarPatterns.bin` carries ten calendars, for every locale: `buddhist`, `japanese`, `roc`, `hebrew`,
-`persian`, `indian`, `coptic`, `ethiopic`, `ethiopic-amete-alem` (`ethioaa`) and `islamic`, which serves all five Islamic
-identifiers (the generator requires `ca-islamic-civil.json`, `-rgsa`, `-tbla` and `-umalqura` to be `ca-islamic.json`
-in every locale, and their XML to define nothing). `chinese` and `dangi` are not carried: they write a related year and
-a year name, in a lane of their own. For each locale and calendar it holds the calendar's `availableFormats`,
-`dateFormats`, `timeFormats`, atTime joining patterns, `appendItems`, `intervalFormats` and fallback, its month names
-(none for the three calendars that write the Gregorian months; thirteen for the Coptic and Ethiopic ones; thirteen and
-Adar II for the Hebrew one) and its eras (the Japanese calendar keeps Meiji to Reiwa, CLDR's 232 to 236). Weekdays, day
-periods, field names and the `dateTimeFormats` a range joins its date and time with are the Gregorian locale's, as in ICU.
+`DateTimeCalendarPatterns.bin` carries twelve calendars, for every locale: `buddhist`, `japanese`, `roc`, `hebrew`,
+`persian`, `indian`, `coptic`, `ethiopic`, `ethiopic-amete-alem` (`ethioaa`), `islamic`, `chinese` and `dangi`. `islamic`
+serves all five Islamic identifiers (the generator requires `ca-islamic-civil.json`, `-rgsa`, `-tbla` and `-umalqura` to be
+`ca-islamic.json` in every locale, and their XML to define nothing). For each locale and calendar it holds the calendar's
+`availableFormats`, `dateFormats`, `timeFormats`, atTime joining patterns, `appendItems`, `intervalFormats` and fallback, its
+month names (none for the three calendars that write the Gregorian months; thirteen for the Coptic and Ethiopic ones;
+thirteen and Adar II for the Hebrew one) and its eras (the Japanese calendar keeps Meiji to Reiwa, CLDR's 232 to 236; the
+Chinese and Dangi ones have none). Weekdays, day periods, field names and the `dateTimeFormats` a range joins its date and
+time with are the Gregorian locale's, as in ICU.
+
+`chinese` and `dangi` patterns also write a related Gregorian year (`r`) and a year's name in the cycle of sixty (`U`), so
+the two carry three things more: the sixty `cyclicNameSets/years` names, in the abbreviated width, the only one ICU reads;
+the `monthPatterns` a leap month is written in, by context and width and for a number (`{0}bis`, `闰{0}`); and the numerals
+a style pattern writes its day in, where CLDR overrides them (`hanidays`' `初一` to `三十`, `hanidec`). ICU applies such an
+override to the style's own pattern only, so it is no part of the pattern.
 
 cldr-json resolves every element through CLDR's inheritance, which is what ICU reads for most of this. Three things ICU
 decides by which locale defines a value (icu4c `dtptngen.cpp`, `smpdtfmt.cpp`), and the generator reads those from
@@ -166,12 +172,14 @@ exactly as ICU 78.3's data does, 2,724 of 2,724.
 - **Joining patterns.** A date and a time are joined with the calendar's `%atTime`, which the root aliases to nothing;
   failing that with the Gregorian `%atTime` of the nearest locale defining one (`zh-Hant`'s `{1}\u2009{0}`, identical to
   its standard pattern); failing both, with the calendar's own joining patterns (`lv`'s `{1}, {0}`).
-- **availableFormats order.** ICU adds a calendar's own entries from every locale of the chain before the generic
-  calendar's it inherits; each record lists the skeletons its locale defines for the calendar itself, and the format
-  matcher adds those first. The order decides ties (`en-GB`'s Hebrew `Sat, 30 Kislev`).
+- **availableFormats order.** ICU adds a calendar's own entries from every locale of the chain before those of the calendar
+  the root aliases it to: the generic one, and for `dangi` the Chinese one. Each record lists the skeletons its locale
+  defines for each calendar before the generic one, and the format matcher adds those first, in that order. It decides
+  ties (`en-GB`'s Hebrew `Sat, 30 Kislev`).
 
 The validation lists are their own: `CalendarExtraction.KnownNumberingOverrides` (`haw`'s Roman months, `ja`'s 元年,
-`he` and `yi`'s Hebrew numerals, all dropped as the Gregorian `haw` override is), `KnownLetterExceptions` (the generic
+`he` and `yi`'s Hebrew numerals, all dropped as the Gregorian `haw` override is; a Chinese or Dangi override is kept, and
+fails the run unless the day is all it is for), `KnownLetterExceptions` (the generic
 calendar's week-numbering `Y` in six locales, `fa`'s `Z` and `ko`'s `e`) and `KnownUnsplittableIntervals` (`fa`'s), each
 keyed by locale, calendar (none for every calendar) and path, each failing the run when it no longer occurs.
 
@@ -463,22 +471,27 @@ CLDR has one (`nb` and `nn` inherit from `no`, `hi-Latn` from `en-IN`, `ht` from
 them:
 
 ```text
-file:   "JDTC"  version=1  varint indexLength  varint indexDeflatedLength  index (raw deflate)  blocks
+file:   "JDTC"  version=2  varint indexLength  varint indexDeflatedLength  index (raw deflate)  blocks
 index:  string cldrVersion
         varint calendarCount, calendarCount x { string cldrName, varint n, n x string identifier, varint monthCount,
-                                                varint n, n x string eraKey, varint slotCount, slotCount x string slotName }
+                                                varint n, n x string eraKey, varint yearNameCount, varint chainLength,
+                                                varint slotCount, slotCount x string slotName }
         varint blockCount, blockCount x { string language, varint offset, varint deflatedLength, varint length,
                                           varint localeCount }
 block:  each locale of the language in DateTimePatterns.bin's order, and for each, each calendar in the index's order:
 record: a DateTimePatterns.bin record over the calendar's own slots, relative to the parent's record of the calendar,
-        then varint n, n x string skeleton                the availableFormats the locale defines for the calendar
+        then chainLength x { varint n, n x string skeleton }
+                                                          the availableFormats the locale defines for the calendar, and for
+                                                          each one ICU reads after it and before the generic calendar
 ```
 
 A calendar's slots are its date, time and atTime formats, appendItems and interval fallback (24), its months by context
-and width, and its eras by width; the index names them. Holding a locale's records of every calendar side by side is
-what lets deflate find what the calendars share, which are all the generic calendar's patterns under other eras and
-months: 175 KB deflated for the ten, where one block per calendar and language costs 860 KB. A process inflates a block
-the first time a calendar is asked for in its language, and reads only that calendar's records out of it.
+and width, its eras by width, and for the Chinese and Dangi ones the leap-month patterns, the year names and each date
+style's day numerals; the index names them. Version 1 had no year names and one list of skeletons. Holding a locale's
+records of every calendar side by side is what lets deflate find what the calendars share, most of them being the generic
+calendar's patterns under other eras and months: 193 KB deflated for the twelve, where one block per calendar and language
+cost 860 KB for the first ten. A process inflates a block the first time a calendar is asked for in its language, and reads
+only that calendar's records out of it.
 
 `TimeZoneNames.bin`, `RelativeTimePatterns.bin`, `ListPatterns.bin`, `UnitPatterns.bin`, `CompactPatterns.bin`,
 `CurrencyNames.bin` and `DisplayNames.bin` follow `DateTimePatterns.bin`'s language blocks, locales and parents the same way,
@@ -583,7 +596,8 @@ expects the calendar packages unpacked under `<cldr-json-root>/cal/<package>/pac
 them. It writes [`reference/golden-calendars.tsv`](reference/golden-calendars.tsv), which `IntlDateTimeFormatCalendarTests`
 embeds: 11 locales chosen to exercise ICU's rules, every calendar but `islamic-tbla` (whose data is `islamic-civil`'s), and
 21 component bags and styles, at the two instants, each instant dated in the calendar as ICU dates it
-(`CALENDAR_DATES`).
+(`CALENDAR_DATES`). The model writes the Chinese and Dangi calendars' related years, year names, leap months and day
+numerals as well.
 
 ```sh
 python reference/format_matcher.py calendar-cases > calendar-cases.tsv
@@ -592,15 +606,17 @@ python reference/format_matcher.py compare-calendars <cldr-json-root> icu-calend
 python reference/format_matcher.py golden-calendars <cldr-json-root> icu-calendars.tsv > reference/golden-calendars.tsv
 ```
 
-With Node 24.19, 2,535 of the table's 2,541 rows have the same text; the six others are `he`'s Hebrew date styles,
-which ICU writes in Hebrew numerals (`numbers="hebr"`) and Jint in the formatter's digits. 574 rows' `resolvedOptions()`
-differ, in two ways V8 reads a format record that the specification does not: it recognizes an era only in a run of three
-or more `G`, so the `M/d/y G` every one of these calendars writes reports no era, and it reads a letter inside a quoted
-literal as a field. `calendar-cases` and `compare-calendars` take a file of locales as an extra argument, and then run
-every calendar and all 31 cases: over the 641 cldr-json locales ICU resolves to themselves the model agreed with Node on
-238,395 of 238,452 rows' text. The 57 others are `he` and `yi`'s Hebrew numerals, `haw`'s Roman months, the
-week-numbering `Y` that `gl`, `ksh`, `my` and `te` patterns use (ICU writes it as the Gregorian week year in these
-calendars), and `fr-ML`'s joining pattern, which differs between CLDR 48.0 and 48.2.
+With Node 26.15 (ICU 78.3, CLDR 48.0), 2,997 of the table's 3,003 rows have the same text; the six others are `he`'s
+Hebrew date styles, which ICU writes in Hebrew numerals (`numbers="hebr"`) and Jint in the formatter's digits. 754 rows'
+`resolvedOptions()` differ, in three ways V8 reads a format record that the specification does not: it recognizes an era
+only in a run of three or more `G`, so the `M/d/y G` most of these calendars write reports no era; it recognizes a year
+only in a `y`, so a Chinese or Dangi related year or year name reports none; and it reads a letter inside a quoted literal
+as a field. `calendar-cases` and `compare-calendars` take a file of locales as an extra argument, and then run every
+calendar and all 31 cases: over the 641 cldr-json locales ICU resolves to themselves the model agreed with Node on 278,129
+of 278,194 rows' text. The 65 others are `he` and `yi`'s Hebrew numerals, `haw`'s Roman months, the week-numbering `Y` that
+`gl`, `ksh`, `my` and `te` patterns use (ICU writes it as the Gregorian week year in these calendars), `fr-ML`'s joining
+pattern, which differs between CLDR 48.0 and 48.2, and `cs`'s Dangi abbreviated months, which ICU writes as the wide ones
+where CLDR's resolved data has `M07`.
 
 ### `dateStyle` and `timeStyle`
 

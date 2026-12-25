@@ -15,9 +15,9 @@ namespace Jint.Tests.Runtime;
 /// <remarks>
 /// <para>
 /// The golden table is <c>tools/cldr-dates/reference/golden-calendars.tsv</c>, which the reference model
-/// (<c>format_matcher.py golden-calendars</c>) writes from CLDR 48.2: 11 locales, 11 calendars and 21 component bags and
+/// (<c>format_matcher.py golden-calendars</c>) writes from CLDR 48.2: 11 locales, 13 calendars and 21 component bags and
 /// styles, each at two instants, with the pattern the model chose and what <c>resolvedOptions()</c> reports. Its last
-/// column is what Node 24.19 (ICU 78.3) writes where it differs from the model; <see cref="TheGoldenTableDiffersFromIcuOnlyAsDocumented"/>
+/// column is what Node 26.15 (ICU 78.3) writes where it differs from the model; <see cref="TheGoldenTableDiffersFromIcuOnlyAsDocumented"/>
 /// says why each differs.
 /// </para>
 /// <para>
@@ -90,12 +90,12 @@ public class IntlDateTimeFormatCalendarTests
         }
 
         problems.Should().BeEmpty();
-        rows.Count.Should().Be(2541);
+        rows.Count.Should().Be(3003);
     }
 
     /// <summary>
     /// Where ICU writes anything else, the row is one of <see cref="KnownTextDifferences"/>, or ICU writes the same text and
-    /// reports a format record V8 reads off the pattern differently, in one of two ways Jint follows the specification
+    /// reports a format record V8 reads off the pattern differently, in one of three ways Jint follows the specification
     /// over: https://tc39.es/ecma402/#sec-intl.datetimeformat.prototype.resolvedoptions reports the fields of the format
     /// record, the chosen pattern's.
     /// </summary>
@@ -105,6 +105,8 @@ public class IntlDateTimeFormatCalendarTests
     /// calendars adds to a numeric date (<c>M/d/y G</c>) is not in its <c>resolvedOptions()</c>.</item>
     /// <item>V8 reads a letter inside a quoted literal as a field: the "d" of Spanish <c>'de'</c> a day, the "s" of
     /// <c>'las'</c> a second.</item>
+    /// <item>V8 reads a year off <c>y</c> alone, so a Chinese or Dangi date, whose pattern writes the related year
+    /// (<c>r</c>) or the year's name (<c>U</c>), reports none.</item>
     /// </list>
     /// </remarks>
     [Test]
@@ -113,6 +115,7 @@ public class IntlDateTimeFormatCalendarTests
         var textDifferences = new HashSet<(string, string, string)>();
         var oneLetterEras = 0;
         var quotedLiterals = 0;
+        var relatedYears = 0;
         var problems = new List<string>();
         foreach (var golden in ReadGoldenTable())
         {
@@ -149,6 +152,10 @@ public class IntlDateTimeFormatCalendarTests
                 {
                     quotedLiterals++;
                 }
+                else if (string.Equals(key, "year", StringComparison.Ordinal) && other is null && WritesOnly(golden.Pattern, "rU", 'y'))
+                {
+                    relatedYears++;
+                }
                 else
                 {
                     problems.Add($"{label}: {key} is {mine ?? "absent"} here and {other ?? "absent"} in ICU");
@@ -159,7 +166,8 @@ public class IntlDateTimeFormatCalendarTests
         problems.Should().BeEmpty();
         textDifferences.Should().BeEquivalentTo(KnownTextDifferences);
         oneLetterEras.Should().Be(574);
-        quotedLiterals.Should().Be(22);
+        quotedLiterals.Should().Be(24);
+        relatedYears.Should().Be(180);
     }
 
     /// <summary>
@@ -330,6 +338,13 @@ public class IntlDateTimeFormatCalendarTests
     /// <summary>The longest run of <c>G</c> outside the pattern's quoted literals.</summary>
     private static int LongestEraRun(string pattern)
         => PatternToken.Tokenize(pattern).Where(t => t.IsField && t.Letter == 'G').Select(t => t.Length).DefaultIfEmpty(0).Max();
+
+    /// <summary>Whether the pattern has a field of <paramref name="letters"/> and none of <paramref name="absent"/>.</summary>
+    private static bool WritesOnly(string pattern, string letters, char absent)
+    {
+        var fields = PatternToken.Tokenize(pattern).Where(t => t.IsField).Select(t => t.Letter).ToList();
+        return fields.Any(letters.Contains) && !fields.Contains(absent);
+    }
 
     /// <summary>The letters inside the pattern's quoted literals.</summary>
     private static HashSet<char> QuotedLetters(string pattern)

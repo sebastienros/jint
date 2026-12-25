@@ -45,7 +45,7 @@ internal sealed class DateTimePatternLocale
     private readonly DateTimeSkeletonPattern[] _availableFormats;
     private readonly DateTimeSkeletonPattern[] _ownFormats;
     private readonly DateTimeIntervalPattern[] _intervalFormats;
-    private readonly string[] _ownCalendarFormats = [];
+    private readonly string[][] _ownCalendarFormats = [];
     private readonly string[]? _calendarMonths;
     private readonly int _calendarMonthCount;
     private readonly string[]? _calendarEras;
@@ -95,6 +95,7 @@ internal sealed class DateTimePatternLocale
     /// <param name="calendarMonthCount">How many month names each context and width has.</param>
     /// <param name="calendarEras">The calendar's era names, by width (abbreviated, wide, narrow), each <paramref name="calendarEraCount"/> long.</param>
     /// <param name="calendarEraCount">How many eras each width has.</param>
+    /// <param name="cyclicYears">The year names and leap months of the Chinese or Dangi calendar, and <see langword="null"/> for the others.</param>
     internal DateTimePatternLocale(
         string locale,
         string[] slots,
@@ -103,11 +104,12 @@ internal sealed class DateTimePatternLocale
         DateTimeSkeletonPattern[] ownFormats,
         DateTimeIntervalPattern[] intervalFormats,
         string calendar,
-        string[] ownCalendarFormats,
+        string[][] ownCalendarFormats,
         string[]? calendarMonths,
         int calendarMonthCount,
         string[] calendarEras,
-        int calendarEraCount)
+        int calendarEraCount,
+        DateTimeCyclicYearNames? cyclicYears)
         : this(locale, slots, availableFormats, parent, ownFormats, intervalFormats)
     {
         Calendar = calendar;
@@ -116,6 +118,7 @@ internal sealed class DateTimePatternLocale
         _calendarMonthCount = calendarMonthCount;
         _calendarEras = calendarEras;
         _calendarEraCount = calendarEraCount;
+        CyclicYears = cyclicYears;
     }
 
     /// <summary>
@@ -124,15 +127,21 @@ internal sealed class DateTimePatternLocale
     internal string? Calendar { get; }
 
     /// <summary>
-    /// For another calendar than the Gregorian one, the <see cref="AvailableFormats"/> skeletons that are the calendar's
-    /// own at this level of the chain, in ordinal order; empty for the Gregorian data.
+    /// The names of the Chinese or Dangi calendar's years and what it writes a leap month with, or <see langword="null"/>
+    /// for a calendar whose years are numbered in eras.
+    /// </summary>
+    internal DateTimeCyclicYearNames? CyclicYears { get; }
+
+    /// <summary>
+    /// For another calendar than the Gregorian one, the <see cref="AvailableFormats"/> skeletons this level of the chain
+    /// defines for the calendar itself and then for each one ICU's root aliases it to but the generic calendar (for
+    /// <c>dangi</c>, the Chinese calendar), each in ordinal order; empty for the Gregorian data.
     /// </summary>
     /// <remarks>
-    /// ICU's root aliases a calendar's availableFormats to the generic calendar's, so it adds the calendar's own entries
-    /// from every level of the chain before any of the generic calendar's, which <see cref="OwnFormats"/> holds; the order
-    /// decides the format matcher's ties.
+    /// ICU adds the entries of each of those calendars from every level of the chain before any of the next one's, and the
+    /// generic calendar's, which <see cref="OwnFormats"/> holds, last; the order decides the format matcher's ties.
     /// </remarks>
-    internal ReadOnlySpan<string> OwnCalendarFormats => _ownCalendarFormats;
+    internal ReadOnlySpan<string[]> OwnCalendarFormats => _ownCalendarFormats;
 
     /// <summary>A copy of every slot, which another calendar's data is built over.</summary>
     internal string[] CopySlots() => (string[]) _slots.Clone();
@@ -505,6 +514,46 @@ internal sealed class DateTimePatternLocale
 
         return (int) width;
     }
+}
+
+/// <summary>
+/// What CLDR has for the Chinese and Dangi calendars alone, in one locale: the names of the sixty years of their cycle,
+/// what a leap month is written with, and the numerals a style pattern writes the day in.
+/// </summary>
+internal sealed class DateTimeCyclicYearNames
+{
+    private readonly string[] _leapMonthPatterns;
+    private readonly string[] _yearNames;
+    private readonly string[] _dayNumbers;
+
+    /// <param name="leapMonthPatterns">CLDR's <c>monthPatterns</c>, by context (format, stand-alone) and width (abbreviated, wide, narrow), and the numeric one last.</param>
+    /// <param name="yearNames">CLDR's abbreviated <c>cyclicNameSets/years</c>, the first year's first.</param>
+    /// <param name="dayNumbers">The numbering system of the day in each date style's pattern, by style width; empty for the formatter's own.</param>
+    internal DateTimeCyclicYearNames(string[] leapMonthPatterns, string[] yearNames, string[] dayNumbers)
+    {
+        _leapMonthPatterns = leapMonthPatterns;
+        _yearNames = yearNames;
+        _dayNumbers = dayNumbers;
+    }
+
+    /// <summary>
+    /// The names a <c>U</c> field writes, the first year of the cycle's first: the only width ICU reads, whatever the
+    /// field's length.
+    /// </summary>
+    internal ReadOnlySpan<string> YearNames => _yearNames;
+
+    /// <summary>A leap month's text, <paramref name="month"/> being the name of the month it repeats.</summary>
+    internal string LeapMonthName(string month, DateTimeNameContext context, DateTimeNameWidth width)
+        => _leapMonthPatterns[(int) context * 3 + (int) width].Replace("{0}", month);
+
+    /// <summary>A leap month's number, <paramref name="month"/> being the one of the month it repeats.</summary>
+    internal string LeapMonthNumber(string month) => _leapMonthPatterns[6].Replace("{0}", month);
+
+    /// <summary>
+    /// The numbering system CLDR writes the day of a date style's pattern in — <c>hanidays</c> (初一, 十五, 廿九) or
+    /// <c>hanidec</c> — or an empty string for the formatter's own.
+    /// </summary>
+    internal string GetDayNumbers(DateTimeStyleWidth width) => _dayNumbers[(int) width];
 }
 
 /// <summary>

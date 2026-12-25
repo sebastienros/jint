@@ -65,8 +65,6 @@ internal sealed class JsDateTimeFormat : ObjectInstance
         int? fractionalSecondDigits,
         string? timeZoneName,
         bool hasExplicitFormatComponents,
-        DateTimeFormatInfo dateTimeFormatInfo,
-        CultureInfo cultureInfo,
         DateStyleFields dateStyleFields = DateStyleFields.All) : base(engine)
     {
         _prototype = prototype;
@@ -89,8 +87,6 @@ internal sealed class JsDateTimeFormat : ObjectInstance
         FractionalSecondDigits = fractionalSecondDigits;
         TimeZoneName = timeZoneName;
         HasExplicitFormatComponents = hasExplicitFormatComponents;
-        DateTimeFormatInfo = dateTimeFormatInfo;
-        CultureInfo = cultureInfo;
         _dateStyleFields = dateStyleFields;
     }
 
@@ -170,8 +166,6 @@ internal sealed class JsDateTimeFormat : ObjectInstance
     internal int? FractionalSecondDigits { get; }
     internal string? TimeZoneName { get; }
     internal bool HasExplicitFormatComponents { get; }
-    internal DateTimeFormatInfo DateTimeFormatInfo { get; }
-    internal CultureInfo CultureInfo { get; }
 
     /// <summary>
     /// Gets the CLDR provider from engine options.
@@ -199,8 +193,9 @@ internal sealed class JsDateTimeFormat : ObjectInstance
     /// </para>
     /// <para>
     /// The host's array is indexed by the calendar's month number, so it is as long as that calendar's year: thirteen
-    /// for Coptic, Ethiopic and a Hebrew or Chinese leap year. A month the array is too short for takes CLDR's name, and
-    /// so does an empty one; a calendar the data does not carry keeps its number.
+    /// for Coptic, Ethiopic and a Hebrew leap year. A Chinese or Dangi leap month has the number, and so the name, of the
+    /// month it repeats. A month the array is too short for takes CLDR's name, and so does an empty one; a calendar the
+    /// data does not carry keeps its number.
     /// </para>
     /// </remarks>
     private string? CalendarMonthName(int month, string? style)
@@ -222,7 +217,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
         var names = cache[index];
         if (names is null)
         {
-            names = CldrProvider.GetMonthNames(Locale, style!, Calendar) ?? [];
+            names = System.Array.ConvertAll(CldrProvider.GetMonthNames(Locale, style!, Calendar) ?? [], DateTimeFormatPattern.NormalizeSpaces);
             cache[index] = names;
         }
 
@@ -238,9 +233,8 @@ internal sealed class JsDateTimeFormat : ObjectInstance
     internal string Format(DateTime dateTime, int? originalYear = null, bool isPlain = false)
     {
         // https://tc39.es/ecma402/#sec-formatdatetime is the concatenation of the very list
-        // https://tc39.es/ecma402/#sec-formatdatetimetoparts walks, so every lane - component bag, dateStyle and
-        // timeStyle, the lunisolar calendars - writes its parts once and format() joins them: there is one
-        // decomposition, not two that drift.
+        // https://tc39.es/ecma402/#sec-formatdatetimetoparts walks, so a component bag and a style alike write their
+        // parts once and format() joins them: there is one decomposition, not two that drift.
         var parts = FormatToParts(dateTime, originalYear, isPlain);
         if (parts.Count == 1)
         {
@@ -476,7 +470,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
 
     /// <summary>
     /// Gets the era name for a date based on the calendar and style.
-    /// Returns null for calendars that don't have eras (chinese, dangi).
+    /// Returns null for the Chinese and Dangi calendars, which have none.
     /// </summary>
     /// <param name="dateTime">The .NET DateTime (may be clamped for dates outside .NET range)</param>
     /// <param name="calendar">The calendar type</param>
@@ -484,9 +478,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
     /// <param name="originalYear">The original JavaScript year (for dates outside .NET DateTime range)</param>
     private string? GetEraName(DateTime dateTime, string calendar, string style, int? originalYear = null)
     {
-        // Chinese and Dangi calendars don't use eras
-        if (string.Equals(calendar, "chinese", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(calendar, "dangi", StringComparison.OrdinalIgnoreCase))
+        if (HasCyclicYears)
         {
             return null;
         }
@@ -718,78 +710,17 @@ internal sealed class JsDateTimeFormat : ObjectInstance
     }
 
     /// <summary>
-    /// Holds locale-specific date format information.
-    /// </summary>
-    private readonly struct LocaleDateFormatInfo
-    {
-        public LocaleDateFormatInfo(string dateOrder, string dateSeparator, bool hasTextualMonth)
-        {
-            DateOrder = dateOrder;
-            DateSeparator = dateSeparator;
-            HasTextualMonth = hasTextualMonth;
-        }
-
-        /// <summary>Date component order as "Mdy", "dMy", or "yMd".</summary>
-        public string DateOrder { get; }
-        /// <summary>Separator between date components.</summary>
-        public string DateSeparator { get; }
-        /// <summary>Whether the month is textual (long, short, narrow) vs numeric.</summary>
-        public bool HasTextualMonth { get; }
-    }
-
-    /// <summary>
-    /// Determines the locale-specific date format order and separator
-    /// by parsing the ShortDatePattern from DateTimeFormatInfo. Only the Chinese and Dangi lane reads it
-    /// (<see cref="FormatLunisolarComponentsToParts"/>); every other component bag writes a CLDR pattern.
-    /// </summary>
-    private LocaleDateFormatInfo GetLocaleDateFormat()
-    {
-        var hasTextualMonth = Month != null && Month is "long" or "short" or "narrow";
-
-        // Derive date order and separator from the locale's ShortDatePattern (e.g., "dd-MM-yyyy", "M/d/yyyy")
-        var pattern = CultureInfo.DateTimeFormat.ShortDatePattern;
-        var dateOrder = ParseDateOrder(pattern);
-        var dateSeparator = hasTextualMonth ? " " : CultureInfo.DateTimeFormat.DateSeparator;
-
-        return new LocaleDateFormatInfo(dateOrder, dateSeparator, hasTextualMonth);
-    }
-
-    /// <summary>
-    /// Parses a .NET ShortDatePattern to extract the date component order (e.g., "dMy", "Mdy", "yMd").
-    /// </summary>
-    private static string ParseDateOrder(string pattern)
-    {
-        var order = new StringBuilder(3);
-        foreach (var c in pattern)
-        {
-            var component = char.ToLowerInvariant(c) switch
-            {
-                'd' => 'd',
-                'm' => 'M',
-                'y' => 'y',
-                _ => '\0'
-            };
-
-            if (component != '\0' && (order.Length == 0 || order[order.Length - 1] != component))
-            {
-                order.Append(component);
-                if (order.Length == 3)
-                {
-                    break;
-                }
-            }
-        }
-
-        return order.Length == 3 ? order.ToString() : "dMy"; // fallback to DMY
-    }
-
-    /// <summary>
     /// A date in this formatter's calendar, for writing it through a pattern: the year, month and day, each null where
     /// the Gregorian one stands (<c>gregory</c>, <c>iso8601</c>, and the month and day of the calendars that count the
     /// Gregorian months), and where the calendar's own CLDR names are written, the position of its month's name and its
-    /// era's in them (<see cref="Data.DateTimePatternLocale.GetMonthNames"/>, <see cref="Data.DateTimePatternLocale.GetEraNames"/>),
+    /// era's in them (<see cref="DateTimePatternGenerator.GetMonthNames"/>, <see cref="DateTimePatternGenerator.GetEraNames"/>),
     /// or -1.
     /// </summary>
+    /// <remarks>
+    /// The year of a Chinese or Dangi date is its related year, the Gregorian one it mostly falls in, and its month the
+    /// one it is in the year; what a pattern writes of the sixty-year cycle and of a leap month follows from the two
+    /// (<see cref="YearOfCycle"/>, <see cref="MonthNumber"/>).
+    /// </remarks>
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
     private readonly record struct CalendarFieldValues(int? Year, int? Month, int? Day, int MonthName, int Era);
 
@@ -802,22 +733,21 @@ internal sealed class JsDateTimeFormat : ObjectInstance
     private int? _calendarData;
 
     /// <summary>
-    /// For non-ISO/non-Gregorian/non-lunisolar calendars, the calendar's view of the given DateTime. All null for
-    /// ISO/Gregorian (the caller falls back to dateTime.Year/Month/Day) and for the lunisolar calendars, which take a
-    /// separate code path via ChineseCalendarHelper.
+    /// Whether this formatter's calendar is the Chinese or the Dangi one, whose years are named in a cycle of sixty and
+    /// whose leap month repeats the number of the month before it.
+    /// </summary>
+    private bool HasCyclicYears => string.Equals(Calendar, "chinese", StringComparison.OrdinalIgnoreCase)
+                                   || string.Equals(Calendar, "dangi", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The calendar's view of the given DateTime. All null for ISO/Gregorian, where the caller falls back to
+    /// dateTime.Year/Month/Day.
     /// </summary>
     private CalendarFieldValues ResolveCalendarFieldsForFormatting(DateTime dateTime, int? originalYear)
     {
         if (Calendar is null
             || string.Equals(Calendar, "iso8601", StringComparison.OrdinalIgnoreCase)
             || string.Equals(Calendar, "gregory", StringComparison.OrdinalIgnoreCase))
-        {
-            return new CalendarFieldValues(null, null, null, -1, -1);
-        }
-
-        // Lunisolar calendars are handled separately via ChineseCalendarHelper / lunisolarDate.
-        if (string.Equals(Calendar, "chinese", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(Calendar, "dangi", StringComparison.OrdinalIgnoreCase))
         {
             return new CalendarFieldValues(null, null, null, -1, -1);
         }
@@ -893,7 +823,8 @@ internal sealed class JsDateTimeFormat : ObjectInstance
     /// <summary>
     /// The position of a month's name among the calendar's CLDR month names, which follow CLDR's month keys: the month
     /// code's number, and in the Hebrew calendar Adar I (<c>M05L</c>) as the sixth, Adar as the seventh and, in a leap
-    /// year, Adar II under the key of its own that comes last. -1 for a calendar without CLDR month names.
+    /// year, Adar II under the key of its own that comes last. In the Chinese and Dangi calendars the leap months follow
+    /// the twelve (<see cref="DateTimePatternGenerator.GetMonthNames"/>). -1 for a calendar without CLDR month names.
     /// </summary>
     private int MonthName(in NonIsoCalendars.CalendarDate date)
     {
@@ -907,6 +838,11 @@ internal sealed class JsDateTimeFormat : ObjectInstance
         }
 
         var number = (code[1] - '0') * 10 + (code[2] - '0');
+
+        if (HasCyclicYears)
+        {
+            return code.Length == 3 ? number - 1 : CyclicYearMonths + number - 1;
+        }
 
         if (!string.Equals(Calendar, "hebrew", StringComparison.OrdinalIgnoreCase))
         {
@@ -924,6 +860,30 @@ internal sealed class JsDateTimeFormat : ObjectInstance
             6 => date.InLeapYear ? 13 : 6,
             _ => number,
         };
+    }
+
+    /// <summary>How many months of a Chinese or Dangi year have a number of their own.</summary>
+    private const int CyclicYearMonths = 12;
+
+    /// <summary>The number a Chinese or Dangi month is written with, which a leap month shares with the month it repeats.</summary>
+    private static int MonthNumber(in CalendarFieldValues calendar) => calendar.MonthName % CyclicYearMonths + 1;
+
+    /// <summary>
+    /// The position of a Chinese or Dangi year in its cycle of sixty, 1 to 60, and in <paramref name="cycle"/> the cycle's
+    /// own number, counted from the year 2637 BCE as ICU counts both: 1984 is the first year of the 78th.
+    /// </summary>
+    private static int YearOfCycle(int relatedYear, out int cycle)
+    {
+        const int Years = 60;
+        var elapsed = relatedYear + 2636;
+        var year = elapsed % Years;
+        if (year < 0)
+        {
+            year += Years;
+        }
+
+        cycle = (elapsed - year) / Years + 1;
+        return year + 1;
     }
 
     /// <summary>
@@ -972,134 +932,6 @@ internal sealed class JsDateTimeFormat : ObjectInstance
         }
 
         return -1;
-    }
-
-    private void AddLunisolarMonthPart(ChineseCalendarHelper.ChineseCalendarDate lunisolarDate, List<DateTimePart> result, ref bool hasDate, string separator)
-    {
-        if (result.Count > 0 && hasDate)
-        {
-            result.Add(new DateTimePart("literal", separator));
-        }
-
-        var chineseMonth = lunisolarDate.Month;
-        var monthValue = Month switch
-        {
-            "numeric" => chineseMonth.ToString(CultureInfo),
-            "2-digit" => chineseMonth.ToString("D2", CultureInfo),
-            // A lunisolar month has a name — ICU writes "Twelfth Month" — and Jint ships none, so the
-            // number stands unless a host answers for the calendar.
-            "long" or "short" or "narrow" => CalendarMonthName(chineseMonth, Month) ?? chineseMonth.ToString(CultureInfo),
-            _ => chineseMonth.ToString("D2", CultureInfo)
-        };
-
-        result.Add(new DateTimePart("month", monthValue));
-        hasDate = true;
-    }
-
-    private void AddLunisolarDayPart(ChineseCalendarHelper.ChineseCalendarDate lunisolarDate, List<DateTimePart> result, ref bool hasDate, string separator)
-    {
-        if (result.Count > 0 && hasDate)
-        {
-            result.Add(new DateTimePart("literal", separator));
-        }
-
-        var chineseDay = lunisolarDate.Day;
-        var dayValue = Day switch
-        {
-            "numeric" => chineseDay.ToString(CultureInfo),
-            _ => chineseDay.ToString("D2", CultureInfo)
-        };
-
-        result.Add(new DateTimePart("day", dayValue));
-        hasDate = true;
-    }
-
-    private void AddLunisolarYearPart(ChineseCalendarHelper.ChineseCalendarDate lunisolarDate, List<DateTimePart> result, ref bool hasDate, string separator, bool hasTextualMonth)
-    {
-        if (result.Count > 0 && hasDate)
-        {
-            // For textual month format, use ", " before year if it comes last
-            var actualSeparator = hasTextualMonth ? ", " : separator;
-            result.Add(new DateTimePart("literal", actualSeparator));
-        }
-
-        // Chinese and Dangi dates write relatedYear and yearName instead of year
-        var relatedYear = lunisolarDate.RelatedYear;
-
-        // Check locale for formatting - zh locale uses "年" suffix
-        var lang = IntlUtilities.GetLanguageSubtag(Locale).ToLowerInvariant();
-        var isChineseLocale = string.Equals(lang, "zh", StringComparison.Ordinal);
-
-        var relatedYearValue = Year switch
-        {
-            "2-digit" => (relatedYear % 100).ToString("00", CultureInfo),
-            _ => relatedYear.ToString(CultureInfo)
-        };
-        result.Add(new DateTimePart("relatedYear", relatedYearValue));
-
-        // The yearName part: the sexagenary cycle name (干支)
-        result.Add(new DateTimePart("yearName", lunisolarDate.YearName));
-
-        if (isChineseLocale)
-        {
-            result.Add(new DateTimePart("literal", "年"));
-        }
-
-        hasDate = true;
-    }
-
-    /// <summary>
-    /// https://tc39.es/ecma402/#sec-formatdatetimepattern step 15.g — the <c>ampm</c> field of a pattern is
-    /// "an ILD String representing post meridiem / ante meridiem", not those words, and Annex A lists
-    /// "am/pm indicators" among the implementation- and locale-dependent behaviours. This is the same data the
-    /// component lane's <c>tt</c> pattern letter renders through: the designators on this formatter's own
-    /// <see cref="DateTimeFormatInfo"/>, which a host <see cref="ICldrProvider.GetDayPeriods"/> has already
-    /// had its say over.
-    /// </summary>
-    private string GetDayPeriod(int hour)
-    {
-        return hour < 12 ? DateTimeFormatInfo.AMDesignator : DateTimeFormatInfo.PMDesignator;
-    }
-
-    /// <summary>
-    /// Computes the formatted hour value based on <see cref="ResolvedHourCycle"/>, the cycle
-    /// <c>resolvedOptions()</c> reports: h11=0-11 (12hr), h12=1-12 (12hr), h23=0-23 (24hr), h24=1-24 (24hr).
-    /// 24-hour formats always pad to 2 digits; 12-hour formats pad only for the "2-digit" option.
-    /// </summary>
-    /// <param name="hour">The 0-23 hour value</param>
-    /// <param name="hourStr">Output: formatted hour string</param>
-    /// <param name="use12Hour">Output: whether 12-hour format is used (needs AM/PM)</param>
-    /// <param name="padByDefault">If true, always pad h23/h24 hours (used by style-based formatting)</param>
-    private void ComputeHourValue(int hour, out string hourStr, out bool use12Hour, bool padByDefault = false)
-    {
-        int hourValue;
-        var hourCycle = ResolvedHourCycle;
-
-        if (string.Equals(hourCycle, "h11", StringComparison.Ordinal))
-        {
-            hourValue = hour % 12; // 0-11
-            use12Hour = true;
-        }
-        else if (string.Equals(hourCycle, "h24", StringComparison.Ordinal))
-        {
-            hourValue = hour == 0 ? 24 : hour; // 1-24
-            use12Hour = false;
-        }
-        else if (string.Equals(hourCycle, "h23", StringComparison.Ordinal))
-        {
-            hourValue = hour; // 0-23
-            use12Hour = false;
-        }
-        else
-        {
-            hourValue = hour % 12 == 0 ? 12 : hour % 12; // h12: 1-12
-            use12Hour = true;
-        }
-
-        // Per ECMA-402: 24-hour formats (h23, h24) always pad to 2 digits.
-        // 12-hour formats only pad when Hour option is "2-digit".
-        var pad = !use12Hour || string.Equals(Hour, "2-digit", StringComparison.Ordinal);
-        hourStr = pad ? hourValue.ToString("D2", CultureInfo.InvariantCulture) : hourValue.ToString(CultureInfo.InvariantCulture);
     }
 
     /// <summary>
@@ -1160,192 +992,11 @@ internal sealed class JsDateTimeFormat : ObjectInstance
     /// </summary>
     private List<DateTimePart> FormatLocalToParts(DateTime dateTime, DateTime instant, int? originalYear, bool isPlain)
     {
-        List<DateTimePart> result;
-        if (IsLunisolarCalendar)
-        {
-            result = new List<DateTimePart>();
-            if (DateStyle != null || TimeStyle != null)
-            {
-                FormatLunisolarStyleToParts(dateTime, instant, result, isPlain);
-            }
-            else
-            {
-                FormatLunisolarComponentsToParts(dateTime, instant, result);
-            }
-        }
-        else
-        {
-            // A component bag and a dateStyle/timeStyle alike write the pattern of their format record, one part per run.
-            var pattern = DateStyle is null && TimeStyle is null ? GetComponentPattern() : GetStylePattern(isPlain);
-            result = new List<DateTimePart>(pattern.Runs.Length);
-            FormatPatternToParts(pattern, dateTime, instant, result, originalYear);
-        }
-
-        FinishParts(result);
+        // A component bag and a dateStyle/timeStyle alike write the pattern of their format record, one part per run.
+        var pattern = UsesComponentPattern ? GetComponentPattern() : GetStylePattern(isPlain);
+        var result = new List<DateTimePart>(pattern.Runs.Length);
+        FormatPatternToParts(pattern, dateTime, instant, result, originalYear);
         return result;
-    }
-
-    /// <summary>
-    /// Writes [[NumberingSystem]]'s digits over every field, and nothing else: https://tc39.es/ecma402/#sec-formatdatetimepattern
-    /// copies a "literal" through untouched, and the numbering system reaches a field's value only, through the
-    /// FormatNumeric calls. The one separator this formatter writes itself, before a fractional second, is
-    /// already the numbering system's. U+202F becomes a plain space in every part of every lane, so that
-    /// format(), which is the concatenation of these parts, and formatToParts() never disagree.
-    /// </summary>
-    private void FinishParts(List<DateTimePart> result)
-    {
-        var rewritesDigits = _numberingSystem.RewritesDigits;
-        for (var i = 0; i < result.Count; i++)
-        {
-            var part = result[i];
-            var value = DateTimeFormatPattern.NormalizeSpaces(part.Value);
-            if (rewritesDigits && !string.Equals(part.Type, "literal", StringComparison.Ordinal))
-            {
-                value = _numberingSystem.TransliterateDigitsOnly(value);
-            }
-
-            if (!ReferenceEquals(value, part.Value))
-            {
-                result[i] = new DateTimePart(part.Type, value);
-            }
-        }
-    }
-
-    /// <summary>
-    /// A Chinese or Dangi date's <c>dateStyle</c> and <c>timeStyle</c>, which write a related year and a year name where a
-    /// pattern has a year and so are not written through a CLDR pattern. Unchanged by the move of every other calendar's
-    /// styles onto CLDR.
-    /// </summary>
-    private void FormatLunisolarStyleToParts(DateTime dateTime, DateTime instant, List<DateTimePart> result, bool isPlain)
-    {
-        var hasDate = DateStyle != null;
-        var hasTime = TimeStyle != null;
-
-        if (hasDate)
-        {
-            // A lunisolar date is not a run of pattern fields: it writes relatedYear and yearName where a
-            // pattern has a year, so it keeps the shape it had.
-            var lunisolarDate = string.Equals(Calendar, "chinese", StringComparison.OrdinalIgnoreCase)
-                ? ChineseCalendarHelper.GetChineseDate(dateTime)
-                : ChineseCalendarHelper.GetDangiDate(dateTime);
-
-            var isFull = string.Equals(DateStyle, "full", StringComparison.Ordinal);
-            if (isFull && _dateStyleFields == DateStyleFields.All)
-            {
-                result.Add(new DateTimePart("weekday", dateTime.ToString("dddd", CultureInfo)));
-                result.Add(new DateTimePart("literal", ", "));
-            }
-
-            AddLunisolarDateParts(
-                result,
-                lunisolarDate,
-                textualMonth: isFull || string.Equals(DateStyle, "long", StringComparison.Ordinal),
-                shortFormat: string.Equals(DateStyle, "short", StringComparison.Ordinal));
-        }
-
-        if (hasDate && hasTime)
-        {
-            result.Add(new DateTimePart("literal", ", "));
-        }
-
-        if (hasTime)
-        {
-            FormatTimeStyleToParts(dateTime, instant, result, isPlain);
-        }
-    }
-
-    /// <summary>
-    /// Adds date parts for Chinese/Dangi lunisolar calendars.
-    /// </summary>
-    private void AddLunisolarDateParts(List<DateTimePart> result, ChineseCalendarHelper.ChineseCalendarDate date, bool textualMonth, bool shortFormat = false)
-    {
-        var lang = IntlUtilities.GetLanguageSubtag(Locale).ToLowerInvariant();
-        var isChineseLocale = string.Equals(lang, "zh", StringComparison.Ordinal);
-
-        // Month
-        result.Add(new DateTimePart("month", date.Month.ToString(CultureInfo)));
-
-        // Day - a year-month has none, and writing one fills it from the reference value.
-        if (_dateStyleFields != DateStyleFields.YearMonth)
-        {
-            result.Add(new DateTimePart("literal", "/"));
-            result.Add(new DateTimePart("day", date.Day.ToString(CultureInfo)));
-        }
-
-        // Year - a month-day has none, for the same reason.
-        if (_dateStyleFields == DateStyleFields.MonthDay)
-        {
-            return;
-        }
-
-        result.Add(new DateTimePart("literal", "/"));
-
-        // Use relatedYear and yearName for lunisolar calendars
-        if (shortFormat)
-        {
-            result.Add(new DateTimePart("relatedYear", (date.RelatedYear % 100).ToString("D2", CultureInfo)));
-        }
-        else
-        {
-            result.Add(new DateTimePart("relatedYear", date.RelatedYear.ToString(CultureInfo)));
-        }
-
-        // Add yearName for Chinese locale
-        if (isChineseLocale && !shortFormat)
-        {
-            result.Add(new DateTimePart("yearName", date.YearName));
-            result.Add(new DateTimePart("literal", "年"));
-        }
-    }
-
-    /// <summary>
-    /// The time half of a Chinese or Dangi formatter's styles, as it was before the other calendars' styles moved onto
-    /// CLDR's <c>timeFormats</c>: hour, minute, the second but for <c>short</c>, the culture's am/pm and a zone.
-    /// </summary>
-    private void FormatTimeStyleToParts(DateTime dateTime, DateTime instant, List<DateTimePart> result, bool isPlain)
-    {
-        var style = TimeStyle;
-        ComputeHourValue(dateTime.Hour, out var hourStr, out var use12Hour, padByDefault: true);
-
-        // Hour
-        result.Add(new DateTimePart("hour", hourStr));
-
-        // Minute (always for time styles)
-        result.Add(new DateTimePart("literal", ":"));
-        result.Add(new DateTimePart("minute", dateTime.Minute.ToString("D2", CultureInfo)));
-
-        // Second (for medium, long, full)
-        if (!string.Equals(style, "short", StringComparison.Ordinal))
-        {
-            result.Add(new DateTimePart("literal", ":"));
-            result.Add(new DateTimePart("second", dateTime.Second.ToString("D2", CultureInfo)));
-        }
-
-        // Day period (AM/PM) for 12-hour format, from the same locale data the component lane's "tt" reads
-        if (use12Hour)
-        {
-            var dayPeriodName = GetDayPeriod(dateTime.Hour);
-            if (dayPeriodName.Length > 0)
-            {
-                result.Add(new DateTimePart("literal", " "));
-                result.Add(new DateTimePart("dayPeriod", dayPeriodName));
-            }
-        }
-
-        // Time zone name (for long and full) - omit for plain Temporal types
-        if (!isPlain)
-        {
-            if (string.Equals(style, "full", StringComparison.Ordinal))
-            {
-                result.Add(new DateTimePart("literal", " "));
-                result.Add(new DateTimePart("timeZoneName", GetTimeZoneDisplayName(dateTime, instant, longName: true, generic: false)));
-            }
-            else if (string.Equals(style, "long", StringComparison.Ordinal))
-            {
-                result.Add(new DateTimePart("literal", " "));
-                result.Add(new DateTimePart("timeZoneName", GetTimeZoneDisplayName(dateTime, instant, longName: false, generic: false)));
-            }
-        }
     }
 
     /// <summary>
@@ -1450,7 +1101,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
     /// <c>gmtFormat</c> ("GMT{0}", "UTC{0}") around the offset written with its <c>hourFormat</c>'s positive or negative
     /// pattern - the hours in two digits for a long name and in as few as they take for a short one, whose pattern also drops
     /// minutes that are zero: "GMT+01:00" and "GMT+1", "UTC+05.30" and "UTC+5.30". A zero offset is written as any other,
-    /// "GMT+00:00", as ICU 78 writes it. The digits are ASCII; <see cref="FinishParts"/> writes the numbering system's over them.
+    /// "GMT+00:00", as ICU 78 writes it.
     /// </summary>
     private string FormatGmtOffset(TimeSpan offset, bool longName)
     {
@@ -1488,13 +1139,13 @@ internal sealed class JsDateTimeFormat : ObjectInstance
             switch (c)
             {
                 case 'H':
-                    AppendDigits(builder, (int) magnitude.TotalHours, longName ? 2 : 1);
+                    builder.Append(FormatPadded((int) magnitude.TotalHours, longName ? 2 : 1));
                     break;
                 case 'm':
-                    AppendDigits(builder, minutes, 2);
+                    builder.Append(FormatPadded(minutes, 2));
                     break;
                 case 's':
-                    AppendDigits(builder, seconds, 2);
+                    builder.Append(FormatPadded(seconds, 2));
                     break;
                 default:
                     builder.Append(pattern, i, run);
@@ -1506,9 +1157,6 @@ internal sealed class JsDateTimeFormat : ObjectInstance
 
         builder.Append(gmtFormat, placeholder + 3, gmtFormat.Length - placeholder - 3);
         return builder.ToString();
-
-        static void AppendDigits(StringBuilder builder, int value, int minimumDigits)
-            => builder.Append(value.ToString(CultureInfo.InvariantCulture).PadLeft(minimumDigits, '0'));
 
         // ICU's truncateOffsetPattern: the pattern up to its hours, which drops the minutes and whatever follows them.
         static string HoursOnly(string pattern)
@@ -1571,23 +1219,10 @@ internal sealed class JsDateTimeFormat : ObjectInstance
     }
 
     /// <summary>
-    /// Whether this formatter writes a Chinese or Dangi date, which has a related year and a year name where every
-    /// other calendar has a year, and keeps the lanes it had before the format matcher, component bag and styles alike.
+    /// Whether this formatter writes through the pattern <see cref="GetComponentPattern"/> resolves for a component bag,
+    /// and not through a style's (<see cref="GetStylePattern"/>).
     /// </summary>
-    private bool IsLunisolarCalendar => string.Equals(Calendar, "chinese", StringComparison.OrdinalIgnoreCase)
-                                        || string.Equals(Calendar, "dangi", StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>
-    /// Whether this formatter writes through the pattern <see cref="GetComponentPattern"/> resolves: a component bag
-    /// on any calendar but the lunisolar ones.
-    /// </summary>
-    internal bool UsesComponentPattern => DateStyle is null && TimeStyle is null && !IsLunisolarCalendar;
-
-    /// <summary>
-    /// Whether this formatter writes a range through CLDR's interval patterns (<see cref="FormatRangeToParts"/>): a
-    /// component bag or a <c>dateStyle</c>/<c>timeStyle</c> on any calendar but the lunisolar ones.
-    /// </summary>
-    internal bool UsesIntervalFormat => !IsLunisolarCalendar;
+    internal bool UsesComponentPattern => DateStyle is null && TimeStyle is null;
 
     /// <summary>
     /// The format record of https://tc39.es/ecma402/#sec-createdatetimeformat for a component bag: the pattern the
@@ -1742,25 +1377,41 @@ internal sealed class JsDateTimeFormat : ObjectInstance
 
         var names = hostNames ?? run.Names;
         var length = run.Length;
+        var year = calendar.Year ?? originalYear ?? dateTime.Year;
         switch (run.Field)
         {
+            case 'G' when HasCyclicYears:
+                // These calendars have no eras: ICU numbers their cycles in the field, which only an appended era has.
+                YearOfCycle(year, out var cycle);
+                result.Add(new DateTimePart("era", FormatPadded(cycle, 1)));
+                break;
             case 'G':
                 result.Add(new DateTimePart("era", FormatEra(dateTime, originalYear, length, names, calendar.Era)));
                 break;
-            case 'y' or 'Y' or 'u' or 'r':
-                var year = calendar.Year ?? originalYear ?? dateTime.Year;
-                if (year <= 0)
+            case 'r':
+                result.Add(new DateTimePart("relatedYear", FormatPadded(year, length)));
+                break;
+            case 'U':
+                result.Add(new DateTimePart("yearName", names![YearOfCycle(year, out _) - 1]));
+                break;
+            case 'y' or 'Y' or 'u':
+                if (HasCyclicYears)
+                {
+                    year = YearOfCycle(year, out _);
+                }
+                else if (year <= 0)
                 {
                     year = 1 - year;
                 }
 
-                result.Add(new DateTimePart("year", length == 2 ? FormatTwoDigits(year % 100) : FormatPadded(year, length)));
+                result.Add(new DateTimePart("year", FormatPadded(length == 2 ? year % 100 : year, length)));
                 break;
             case 'M' or 'L':
-                result.Add(new DateTimePart("month", FormatMonth(dateTime.Month, in calendar, length, names)));
+                result.Add(new DateTimePart("month", FormatMonth(dateTime.Month, in calendar, in run, names)));
                 break;
             case 'd':
-                result.Add(new DateTimePart("day", FormatPadded(calendar.Day ?? dateTime.Day, length)));
+                var day = calendar.Day ?? dateTime.Day;
+                result.Add(new DateTimePart("day", (uint) (day - 1) < (uint) (names?.Length ?? 0) ? names![day - 1] : FormatPadded(day, length)));
                 break;
             case 'E' or 'c' or 'e':
                 result.Add(new DateTimePart("weekday", names![(int) dateTime.DayOfWeek]));
@@ -1804,7 +1455,8 @@ internal sealed class JsDateTimeFormat : ObjectInstance
                 result.Add(new DateTimePart("fractionalSecond", FormatPadded(fraction, System.Math.Min(length, 3))));
                 break;
             case 'z' or 'Z' or 'O' or 'v' or 'V' or 'X' or 'x':
-                result.Add(new DateTimePart("timeZoneName", GetFormattedTimeZoneName(dateTime, instant, DateTimeFormatPattern.TimeZoneNameStyle(run.Field, length))));
+                var zoneName = GetFormattedTimeZoneName(dateTime, instant, DateTimeFormatPattern.TimeZoneNameStyle(run.Field, length));
+                result.Add(new DateTimePart("timeZoneName", DateTimeFormatPattern.NormalizeSpaces(zoneName)));
                 break;
             default:
                 // A letter ECMA-402 has no part for; CLDR's Gregorian patterns write none.
@@ -1819,22 +1471,51 @@ internal sealed class JsDateTimeFormat : ObjectInstance
     /// which <paramref name="names"/> holds for a calendar the data carries; where there is neither, the number stands.
     /// The other calendars write the Gregorian name <paramref name="names"/> holds.
     /// </summary>
-    private string FormatMonth(int gregorianMonth, in CalendarFieldValues calendar, int length, string[]? names)
+    /// <remarks>
+    /// A Chinese or Dangi leap month has the number and the name of the month it repeats, in the pattern CLDR has for it
+    /// (<see cref="Data.DateTimeCyclicYearNames"/>): <c>2bis</c>, <c>윤2</c>, <c>闰二月</c>.
+    /// </remarks>
+    private string FormatMonth(int gregorianMonth, in CalendarFieldValues calendar, in DateTimePatternRun run, string[]? names)
     {
-        if (calendar.Month.HasValue)
+        var length = run.Length;
+        if (!calendar.Month.HasValue)
         {
-            var month = calendar.Month.Value;
-            if (length >= 3)
-            {
-                return CalendarMonthName(month, TextualStyle(length))
-                       ?? ((uint) calendar.MonthName < (uint) (names?.Length ?? 0) && names![calendar.MonthName].Length > 0 ? names[calendar.MonthName] : null)
-                       ?? month.ToString(CultureInfo.InvariantCulture);
-            }
-
-            return FormatPadded(month, length);
+            return length >= 3 ? names![gregorianMonth - 1] : FormatPadded(gregorianMonth, length);
         }
 
-        return length >= 3 ? names![gregorianMonth - 1] : FormatPadded(gregorianMonth, length);
+        var hasCyclicYears = HasCyclicYears;
+        var month = hasCyclicYears ? MonthNumber(in calendar) : calendar.Month.Value;
+        string text;
+        if (length < 3)
+        {
+            text = FormatPadded(month, length);
+        }
+        else if (CalendarMonthName(month, TextualStyle(length)) is { } hostName)
+        {
+            text = hostName;
+        }
+        else if ((uint) calendar.MonthName < (uint) (names?.Length ?? 0) && names![calendar.MonthName].Length > 0)
+        {
+            // The names of the calendar's leap months are among them.
+            return names[calendar.MonthName];
+        }
+        else
+        {
+            return FormatPadded(month, 1);
+        }
+
+        if (!hasCyclicYears || calendar.MonthName < CyclicYearMonths)
+        {
+            return text;
+        }
+
+        var leapMonth = DateTimePatternGenerator.ForLocale(Locale, Calendar).Data.CyclicYears!;
+        return length < 3
+            ? leapMonth.LeapMonthNumber(text)
+            : leapMonth.LeapMonthName(
+                text,
+                run.Field == 'M' ? Data.DateTimeNameContext.Format : Data.DateTimeNameContext.StandAlone,
+                DateTimeFormatPattern.NameWidth(length, allowsShort: false));
     }
 
     /// <summary>
@@ -1863,7 +1544,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
             return gregorian[(originalYear ?? dateTime.Year) <= 0 ? 0 : 1];
         }
 
-        return GetEraName(dateTime, calendar, TextualStyle(length), originalYear) ?? "";
+        return DateTimeFormatPattern.NormalizeSpaces(GetEraName(dateTime, calendar, TextualStyle(length), originalYear) ?? "");
     }
 
     /// <summary>The ECMA-402 style a text field's pattern length stands for.</summary>
@@ -1875,18 +1556,17 @@ internal sealed class JsDateTimeFormat : ObjectInstance
     };
 
     /// <summary>
-    /// A number with at least <paramref name="length"/> digits, in ASCII: the numbering system's digits are written
-    /// over every field afterwards.
+    /// A number with at least <paramref name="length"/> digits, the <c>FormatNumeric</c> of
+    /// https://tc39.es/ecma402/#sec-formatdatetimepattern: the only text [[NumberingSystem]] reaches, so a digit in a name
+    /// (Chinese's short <c>4月</c>, <c>M07</c>) stays as CLDR writes it.
     /// </summary>
-    private static string FormatPadded(int value, int length) => length switch
+    private string FormatPadded(int value, int length) => _numberingSystem.TransliterateDigitsOnly(length switch
     {
         <= 1 => value.ToString(CultureInfo.InvariantCulture),
         2 => value.ToString("D2", CultureInfo.InvariantCulture),
         3 => value.ToString("D3", CultureInfo.InvariantCulture),
         _ => value.ToString("D" + length.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture),
-    };
-
-    private static string FormatTwoDigits(int value) => value.ToString("D2", CultureInfo.InvariantCulture);
+    });
 
     /// <summary>
     /// The names a host <see cref="ICldrProvider"/> puts in place of the CLDR ones, per run of
@@ -2052,7 +1732,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
         var startCalendar = ResolveCalendarFieldsForFormatting(start, startYear);
         var endCalendar = ResolveCalendarFieldsForFormatting(end, endYear);
 
-        var format = DateStyle is null && TimeStyle is null ? GetComponentPattern() : GetStylePattern(isPlain);
+        var format = UsesComponentPattern ? GetComponentPattern() : GetStylePattern(isPlain);
         var field = -1;
         if (!string.Equals(EraKey(start, startYear), EraKey(end, endYear), StringComparison.Ordinal))
         {
@@ -2133,8 +1813,6 @@ internal sealed class JsDateTimeFormat : ObjectInstance
             }
         }
 
-        FinishParts(parts);
-
         result = new List<DateTimeRangePart>(parts.Count);
         for (var i = 0; i < parts.Count; i++)
         {
@@ -2209,154 +1887,6 @@ internal sealed class JsDateTimeFormat : ObjectInstance
         }
 
         return GetEraName(dateTime, calendar, "short", originalYear);
-    }
-
-    /// <summary>
-    /// A Chinese or Dangi date's component bag, which writes a related year and a year name where a pattern has a
-    /// year and so is not written through a CLDR pattern: the fields in the order the locale's .NET short date
-    /// pattern puts them, and the time after them. Unchanged by the format matcher.
-    /// </summary>
-    private void FormatLunisolarComponentsToParts(DateTime dateTime, DateTime instant, List<DateTimePart> result)
-    {
-        var hasDate = false;
-        var hasTime = false;
-
-        var lunisolarDate = string.Equals(Calendar, "chinese", StringComparison.OrdinalIgnoreCase)
-            ? ChineseCalendarHelper.GetChineseDate(dateTime)
-            : ChineseCalendarHelper.GetDangiDate(dateTime);
-
-        // Determine locale-specific date order and separators
-        var formatInfo = GetLocaleDateFormat();
-        var dateOrder = formatInfo.DateOrder;
-        var dateSeparator = formatInfo.DateSeparator;
-        var hasTextualMonth = formatInfo.HasTextualMonth;
-
-        // Weekday (first, if present)
-        if (Weekday != null)
-        {
-            var format = Weekday switch
-            {
-                "long" => "dddd",
-                _ => "ddd"
-            };
-            result.Add(new DateTimePart("weekday", dateTime.ToString(format, CultureInfo)));
-            hasDate = true;
-        }
-
-        // Add date components in locale-specific order. A lunisolar calendar has no era.
-        foreach (var component in dateOrder)
-        {
-            switch (component)
-            {
-                case 'M' when Month != null:
-                    AddLunisolarMonthPart(lunisolarDate, result, ref hasDate, dateSeparator);
-                    break;
-                case 'd' when Day != null:
-                    AddLunisolarDayPart(lunisolarDate, result, ref hasDate, dateSeparator);
-                    break;
-                case 'y' when Year != null:
-                    AddLunisolarYearPart(lunisolarDate, result, ref hasDate, dateSeparator, hasTextualMonth);
-                    break;
-            }
-        }
-
-        // Hour - use pre-computed value to handle all hour cycles (h11/h12/h23/h24)
-        var hourUse12Hour = false;
-        if (Hour != null)
-        {
-            if (result.Count > 0)
-            {
-                result.Add(new DateTimePart("literal", hasDate ? ", " : ""));
-            }
-            ComputeHourValue(dateTime.Hour, out var hourStr, out var use12Hr);
-            hourUse12Hour = use12Hr;
-            result.Add(new DateTimePart("hour", hourStr));
-            hasTime = true;
-        }
-
-        // Minute - for time components, "numeric" typically uses 2-digit padding in most locales
-        if (Minute != null)
-        {
-            if (result.Count > 0 && hasTime)
-            {
-                result.Add(new DateTimePart("literal", ":"));
-            }
-            result.Add(new DateTimePart("minute", dateTime.Minute.ToString("D2", CultureInfo)));
-            hasTime = true;
-        }
-
-        // Second - for time components, "numeric" typically uses 2-digit padding in most locales
-        if (Second != null)
-        {
-            if (result.Count > 0 && hasTime)
-            {
-                result.Add(new DateTimePart("literal", ":"));
-            }
-            result.Add(new DateTimePart("second", dateTime.Second.ToString("D2", CultureInfo)));
-            hasTime = true;
-        }
-
-        // Fractional seconds
-        if (FractionalSecondDigits.HasValue && FractionalSecondDigits.Value > 0)
-        {
-            // Use the decimal separator for the numbering system (e.g., ٫ for Arabic)
-            result.Add(new DateTimePart("literal", _numberingSystem.DecimalSeparator.ToString()));
-            // Use % prefix for single-character format to prevent it being interpreted as standard format
-            var format = FractionalSecondDigits.Value == 1 ? "%f" : new string('f', FractionalSecondDigits.Value);
-            result.Add(new DateTimePart("fractionalSecond", dateTime.ToString(format, CultureInfo)));
-        }
-
-        // Day period (AM/PM or extended day periods)
-        if (DayPeriod != null)
-        {
-            // Extended day periods like "in the morning", "noon", etc.
-            if (result.Count > 0)
-            {
-                result.Add(new DateTimePart("literal", " "));
-            }
-            result.Add(new DateTimePart("dayPeriod", GetExtendedDayPeriod(dateTime, DayPeriod)));
-        }
-        else if (Hour != null && hourUse12Hour)
-        {
-            var dayPeriodName = dateTime.ToString("tt", CultureInfo);
-            if (dayPeriodName.Length > 0)
-            {
-                result.Add(new DateTimePart("literal", " "));
-                result.Add(new DateTimePart("dayPeriod", dayPeriodName));
-            }
-        }
-
-        // Time zone name
-        if (TimeZoneName != null)
-        {
-            result.Add(new DateTimePart("literal", " "));
-            result.Add(new DateTimePart("timeZoneName", GetFormattedTimeZoneName(dateTime, instant, TimeZoneName)));
-        }
-
-        // If no parts were added, use default format
-        if (result.Count == 0)
-        {
-            result.Add(new DateTimePart("literal", dateTime.ToString("G", CultureInfo)));
-        }
-    }
-
-    /// <summary>
-    /// The flexible day period a Chinese or Dangi formatter's <c>dayPeriod</c> writes after its time: the one
-    /// <see cref="FlexibleDayPeriod"/> writes, falling back to this lane's own am/pm (<see cref="GetDayPeriod"/>).
-    /// </summary>
-    private string GetExtendedDayPeriod(DateTime dateTime, string style)
-    {
-        var length = style switch
-        {
-            "long" => 4,
-            "narrow" => 5,
-            _ => 1,
-        };
-
-        var table = DateTimePatternGenerator.ForLocale(Locale).GetFlexibleDayPeriodNames(DateTimeFormatPattern.NameWidth(length, allowsShort: false));
-        var shown = (Minute is null ? DateTimeFormatFields.None : DateTimeFormatFields.Minute)
-                    | (Second is null ? DateTimeFormatFields.None : DateTimeFormatFields.Second);
-        return FlexibleDayPeriodOrNull(table, dateTime, shown) ?? GetDayPeriod(dateTime.Hour);
     }
 
     /// <summary>

@@ -1,5 +1,4 @@
 ﻿using System.Buffers;
-using System.Globalization;
 using Jint.Native.Function;
 using Jint.Native.Intl.Data;
 using Jint.Native.Object;
@@ -456,10 +455,6 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
             fractionalSecondDigits = null;
         }
 
-        // Get DateTimeFormatInfo for the locale
-        var culture = IntlUtilities.GetCultureInfo(resolvedLocale) ?? CultureInfo.InvariantCulture;
-        var dateTimeFormatInfo = (DateTimeFormatInfo) culture.DateTimeFormat.Clone();
-
         // https://tc39.es/ecma402/#sec-resolvelocale step 13.c: with no calendar option and no -u-ca-
         // extension, the key starts at keyLocaleData[0] — the locale's own calendar, which the CLDR
         // provider answers for. The calendar is always resolved, so an answer this engine cannot format
@@ -467,19 +462,6 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
         // data locale's, so the provider is asked about it and not about the -u-hc- or -u-nu- keyword the
         // formatter kept, the same locale the hour cycles are asked about.
         calendar ??= GetDefaultCalendarForLocale(dataLocale);
-
-        // Every calendar but the Chinese and Dangi ones writes a CLDR pattern with CLDR's names, whatever lane it takes;
-        // those two still write their weekday, their date shape and their am/pm through this culture.
-        var lunisolar = string.Equals(calendar, "chinese", StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(calendar, "dangi", StringComparison.OrdinalIgnoreCase);
-
-        // https://tc39.es/ecma402/#sec-formatdatetimepattern step 13 takes the field values from
-        // dateTimeFormat.[[Calendar]] — the calendar resolvedOptions() reports — and JsDateTimeFormat is
-        // where that calendar is applied, working from a proleptic Gregorian DateTime. A DateTimeFormatInfo whose
-        // own Calendar is not Gregorian would apply a second one underneath the .NET patterns the lunisolar lanes
-        // render, so that formatter's copy is pinned to Gregorian first and the resolved calendar stays the only one
-        // anything converts to. No other formatter renders a .NET pattern.
-        var calendarPinned = lunisolar && TryPinGregorianCalendar(dateTimeFormatInfo, culture);
 
         // https://tc39.es/proposal-temporal/#sec-adjustdatetimestyleformat - a dateStyle resolves to the
         // locale's own date pattern, and the format a year-month or a month-day is written with is the one the
@@ -491,46 +473,6 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
             DateTimeRequired.MonthDay => DateStyleFields.MonthDay,
             _ => DateStyleFields.All,
         };
-
-        // https://tc39.es/ecma402/#sec-formatdatetimepattern — the weekday and day-period names a pattern writes
-        // are locale data. Every pattern Jint resolves writes CLDR's names, and JsDateTimeFormat reads a host's straight
-        // off the provider (JsDateTimeFormat.GetHostNames). What is left rendering through this culture are the
-        // Chinese and Dangi lanes, which write its weekday names and its am/pm, and the flexible day period (dayPeriod,
-        // "B") outside English, which writes its am/pm; seeding the culture's own tables is the one place a host's
-        // names reach those, and it happens here, once per formatter, rather than on the per-format() path.
-        //
-        // The shared singleton is recognized by identity and skipped, the way the engine already treats
-        // DefaultCalendarProvider.Instance: it reads these very names out of this very culture, so it can
-        // only ever answer with what is already there, and asking it would cost provider calls, cache-key
-        // allocations and cloned DateTimeFormatInfo arrays to learn nothing. That the two agree is not
-        // assumed — IntlTests.TheDefaultCldrProviderAnswersWithDotNetsOwnDateNames walks every culture on the
-        // machine and compares the arrays entry by entry.
-        var cldrProvider = _engine.Options.Intl.CldrProvider;
-        var namesChanged = !ReferenceEquals(cldrProvider, DefaultCldrProvider.Instance)
-            && ApplyProviderNames(cldrProvider, dateTimeFormatInfo, resolvedLocale, calendar, weekdays: lunisolar);
-
-        // https://tc39.es/ecma402/#table-datetimeformat-components — "narrow" is a value of weekday in its own
-        // right, and there is no .NET pattern letter for it. The Chinese and Dangi lane writes its weekday with "ddd",
-        // so a narrow one goes into the abbreviated slot of this formatter's own DateTimeFormatInfo, which that
-        // formatter reads for nothing else. Unlike the block above this reaches the shared singleton too, because the
-        // names are CLDR's, the ones every other formatter writes, and not the culture's.
-        if (lunisolar)
-        {
-            var weekdayAlone = era == null && year == null && month == null && day == null && dayPeriod == null
-                               && hour == null && minute == null && second == null && fractionalSecondDigits == null
-                               && timeZoneName == null;
-            namesChanged |= ApplyNarrowWeekdayNames(cldrProvider, dateTimeFormatInfo, resolvedLocale, weekday, weekdayAlone);
-        }
-
-        // The culture IntlUtilities hands out is read-only and shared process-wide, so a formatter that
-        // adjusted anything formats through a clone carrying its own DateTimeFormatInfo instead. Both lanes
-        // read it: the string lane hands the CultureInfo to DateTime.ToString, the parts lane reads month
-        // and weekday names out of the same instance.
-        if (namesChanged || calendarPinned)
-        {
-            culture = (CultureInfo) culture.Clone();
-            culture.DateTimeFormat = dateTimeFormatInfo;
-        }
 
         return new JsDateTimeFormat(
             _engine,
@@ -554,8 +496,6 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
             fractionalSecondDigits,
             timeZoneName,
             hasExplicitFormatComponents,
-            dateTimeFormatInfo,
-            culture,
             dateStyleFields);
     }
 
@@ -577,208 +517,6 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
         }
 
         return IntlUtilities.IsSupportedNumberingSystem(_engine, candidate) ? candidate.ToLowerInvariant() : null;
-    }
-
-    /// <summary>
-    /// Points one formatter's <see cref="DateTimeFormatInfo"/> at the culture's Gregorian calendar, so that
-    /// .NET writes proleptic Gregorian fields and the resolved calendar is the only one applied.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// https://tc39.es/ecma402/#sec-formatdatetimepattern step 13 says the fields come from
-    /// <c>dateTimeFormat.[[Calendar]]</c>, which <c>JsDateTimeFormat.ResolveCalendarFieldsForFormatting</c>
-    /// applies to a proleptic Gregorian <see cref="DateTime"/>. Where a locale's own
-    /// <see cref="CultureInfo"/> carries a non-Gregorian <see cref="Calendar"/> — <c>ar-SA</c>,
-    /// <c>fa-IR</c>, <c>th-TH</c> and a dozen others — every <c>DateTime.ToString(pattern, culture)</c>
-    /// applied a second conversion underneath, so a formatter reporting <c>"gregory"</c> wrote a Hijri,
-    /// Persian or Buddhist date, and the parts lane, which reads <see cref="DateTime.Year"/> directly,
-    /// disagreed with it field by field.
-    /// </para>
-    /// <para>
-    /// <see cref="DateTimeFormatInfo.Calendar"/> accepts only a calendar the culture lists, and a culture
-    /// can offer more than one <see cref="GregorianCalendarTypes"/>, so the instance comes from
-    /// <see cref="CultureInfo.OptionalCalendars"/> rather than being constructed. A culture offering none is
-    /// left alone: the wrong date is better than no formatter at all.
-    /// </para>
-    /// <para>
-    /// The setter resets the patterns, month names and era names it owns to the new calendar's, which is why
-    /// this runs before <see cref="ApplyProviderNames"/> seeds a host's data over them.
-    /// </para>
-    /// </remarks>
-    private static bool TryPinGregorianCalendar(DateTimeFormatInfo target, CultureInfo culture)
-    {
-        if (target.Calendar is GregorianCalendar)
-        {
-            return false;
-        }
-
-        foreach (var candidate in culture.OptionalCalendars)
-        {
-            if (candidate is not GregorianCalendar)
-            {
-                continue;
-            }
-
-            try
-            {
-                target.Calendar = candidate;
-                return true;
-            }
-            catch (ArgumentException)
-            {
-                return false;
-            }
-        }
-
-        return false;
-    }
-
-    /// <summary>
-    /// Seeds one formatter's <see cref="DateTimeFormatInfo"/> with the day-period names, and for a Chinese or Dangi
-    /// formatter the weekday names, a host <see cref="ICldrProvider"/> answers with, and reports whether any of them
-    /// differed from what .NET already held. Reached only for a provider the host installed:
-    /// <see cref="DefaultCldrProvider"/>'s shared singleton reads these names out of this same culture, so the caller
-    /// skips it by identity.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// No formatter writes a month name through the culture any more — every calendar's month is a CLDR name, the
-    /// resolved calendar's own through <see cref="ICldrProvider.GetMonthNames"/>, or a number — so the month tables
-    /// are not seeded, and neither are the weekday tables of a formatter that writes CLDR's.
-    /// </para>
-    /// <para>
-    /// The fallback is per group and per style: a host answering only for <c>"long"</c> keeps .NET's data for
-    /// everything else, and so does an answer of the wrong length. The narrow styles are not read here;
-    /// <see cref="ApplyNarrowWeekdayNames"/> reads them instead, from every provider and only for the formatter that
-    /// asked for one.
-    /// </para>
-    /// <para>
-    /// "What .NET already held" is read off <paramref name="target"/> rather than off the culture, because
-    /// <see cref="TryPinGregorianCalendar"/> may already have re-based it.
-    /// </para>
-    /// </remarks>
-    private static bool ApplyProviderNames(
-        ICldrProvider provider,
-        DateTimeFormatInfo target,
-        string locale,
-        string? calendar,
-        bool weekdays)
-    {
-        var changed = false;
-
-        if (weekdays)
-        {
-            var longWeekdays = provider.GetWeekdayNames(locale, "long");
-            if (DiffersFrom(longWeekdays, target.DayNames, 7))
-            {
-                target.DayNames = (string[]) longWeekdays!.Clone();
-                changed = true;
-            }
-
-            var shortWeekdays = provider.GetWeekdayNames(locale, "short");
-            if (DiffersFrom(shortWeekdays, target.AbbreviatedDayNames, 7))
-            {
-                target.AbbreviatedDayNames = (string[]) shortWeekdays!.Clone();
-                changed = true;
-            }
-        }
-
-        // The pattern letter is "tt", whose CLDR counterpart is the abbreviated day period.
-        var dayPeriods = provider.GetDayPeriods(locale, "short", calendar);
-        if (dayPeriods is { Length: 2 }
-            && (!string.Equals(dayPeriods[0], target.AMDesignator, StringComparison.Ordinal)
-                || !string.Equals(dayPeriods[1], target.PMDesignator, StringComparison.Ordinal)))
-        {
-            target.AMDesignator = dayPeriods[0];
-            target.PMDesignator = dayPeriods[1];
-            changed = true;
-        }
-
-        return changed;
-    }
-
-    /// <summary>
-    /// Puts the narrow weekday names into the abbreviated slot of one Chinese or Dangi formatter's
-    /// <see cref="DateTimeFormatInfo"/>, so that <c>ddd</c> writes the narrow form. Called only for such a
-    /// formatter, acts only when <c>weekday</c> is <c>"narrow"</c>, and reports whether it wrote anything.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// The names are CLDR's narrow weekdays, in the stand-alone context when the weekday is the only field and in the
-    /// format context otherwise, which is what the pattern of every other formatter writes and what ICU writes for these
-    /// two calendars too: a weekday is the same day in every calendar. They used to be the provider's answer, which for
-    /// <see cref="DefaultCldrProvider"/> is derived from .NET's culture data and so differed from CLDR by platform —
-    /// <c>vi</c>'s <c>T</c> for every weekday but Sunday, where CLDR writes <c>T2</c> to <c>T7</c>.
-    /// </para>
-    /// <para>
-    /// A host's answer takes CLDR's place where it differs from <see cref="DefaultCldrProvider.Instance"/>'s, the rule
-    /// <see cref="JsDateTimeFormat"/> applies to every other name a host supplies; an answer of the wrong length is not
-    /// one.
-    /// </para>
-    /// </remarks>
-    private static bool ApplyNarrowWeekdayNames(
-        ICldrProvider provider,
-        DateTimeFormatInfo target,
-        string locale,
-        string? weekday,
-        bool weekdayAlone)
-    {
-        if (!string.Equals(weekday, "narrow", StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        var narrowWeekdays = DateTimePatternGenerator.ForLocale(locale).GetWeekdayNames(
-            weekdayAlone ? DateTimeNameContext.StandAlone : DateTimeNameContext.Format,
-            DateTimeNameWidth.Narrow);
-
-        if (!ReferenceEquals(provider, DefaultCldrProvider.Instance))
-        {
-            var host = provider.GetWeekdayNames(locale, "narrow");
-            if (host is { Length: 7 } && !SameNames(host, DefaultCldrProvider.Instance.GetWeekdayNames(locale, "narrow")))
-            {
-                narrowWeekdays = host;
-            }
-        }
-
-        target.AbbreviatedDayNames = (string[]) narrowWeekdays.Clone();
-        return true;
-    }
-
-    private static bool SameNames(string[] host, string[]? shipped)
-    {
-        if (shipped is null || shipped.Length != host.Length)
-        {
-            return false;
-        }
-
-        for (var i = 0; i < host.Length; i++)
-        {
-            if (!string.Equals(host[i], shipped[i], StringComparison.Ordinal))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private static bool DiffersFrom(string[]? provided, string[] current, int length)
-    {
-        if (provided is null || provided.Length != length || current.Length < length)
-        {
-            return false;
-        }
-
-        for (var i = 0; i < length; i++)
-        {
-            if (!string.Equals(provided[i], current[i], StringComparison.Ordinal))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private string? GetStringOption(ObjectInstance options, string property, in StringSearchValues values, string? fallback)

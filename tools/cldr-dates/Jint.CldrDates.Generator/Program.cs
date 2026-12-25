@@ -382,9 +382,10 @@ static string EmitCalendarCode(Pin pin, int localeCount, List<CalendarData> cale
         // DateTimeCalendarPatterns.bin carries, for each of the {{localeCount}} locales and each of {{calendars.Count}} calendars
         // ({{string.Join(", ", calendars.Select(c => c.Spec.CldrName))}}),
         // the calendar's availableFormats, dateFormats, the time formats and atTime patterns ICU reads for it, appendItems, the
-        // month names of a calendar with months of its own, the era names, and the intervalFormats with their fallback. Every
-        // locale but the root stores only what differs from its CLDR parent's, in DateTimePatterns.bin's language blocks
-        // ({{result.Blocks.Count}}). tools/cldr-dates/README.md describes the layout.
+        // month names of a calendar with months of its own, the era names, the leap-month patterns, year names and day numerals
+        // of the Chinese and Dangi calendars, and the intervalFormats with their fallback. Every locale but the root stores
+        // only what differs from its CLDR parent's, in DateTimePatterns.bin's language blocks ({{result.Blocks.Count}}). tools/cldr-dates/README.md describes
+        // the layout.
         //   DateTimeCalendarPatterns.bin: {{result.Bytes.Length}} bytes, SHA-256 {{fileSha256}}
         //   inflated content: {{payloadLength}} bytes, SHA-256 {{result.PayloadSha256}}
         // Unicode License v3 (CREDITS.txt). The data is CLDR's own: update it from a later release, not entry by entry.

@@ -317,8 +317,7 @@ public class IntlDateTimeFormatMatcherTests
     /// <summary>
     /// Another calendar writes its own fields in its own CLDR shape (sebastienros/jint#4204,
     /// <see cref="IntlDateTimeFormatCalendarTests"/>): the Buddhist calendar adds its era to the Gregorian months, and
-    /// English writes a Hebrew date with the month's name whatever width it asks for; the Chinese and Dangi calendars
-    /// keep the lane that writes a related year and a year name.
+    /// English writes a Hebrew date with the month's name whatever width it asks for.
     /// </summary>
     [Test]
     public void OtherCalendarsWriteTheirOwnFields()
@@ -329,9 +328,6 @@ public class IntlDateTimeFormatMatcherTests
 
         Parts("en-u-ca-buddhist", "{ year: 'numeric', month: 'long', day: 'numeric' }").Should().Be("month=December,day=24,year=2565,era=BE");
         Parts("en-u-ca-hebrew", "{ year: 'numeric', month: 'numeric', day: 'numeric' }").Should().Be("day=30,month=Kislev,year=5783");
-        Parts("zh-u-ca-chinese", "{ year: 'numeric', month: 'numeric', day: 'numeric' }").Should().Contain("relatedYear=2022");
-        engine.Evaluate("new Intl.DateTimeFormat('en-u-ca-chinese', { year: 'numeric', month: 'long', timeZone: 'UTC' }).resolvedOptions().month")
-            .AsString().Should().Be("long");
     }
 
     /// <summary>
