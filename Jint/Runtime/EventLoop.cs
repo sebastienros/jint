@@ -127,6 +127,11 @@ internal sealed record EventLoop
     }
 
     /// <summary>
+    /// Whether others wait and the calling thread does not, so that running jobs is left to them.
+    /// </summary>
+    internal bool IsLeftToWaitingThreads => _waitingThreadCount != 0 && !IsWaitingThread();
+
+    /// <summary>
     /// Async wake signals registered by callers of <see cref="WaitForEventAsync(CancellationToken)"/>.
     /// Each call appends its own TCS so that <see cref="Wake"/> can wake every
     /// outstanding waiter — supporting concurrent awaiters on a single engine
@@ -356,28 +361,52 @@ internal sealed record EventLoop
         }
     }
 
-    public void RunAvailableContinuations(Engine engine)
+    /// <param name="engine">The engine.</param>
+    /// <param name="turn">Given by a thread that settles a promise, which gives way to one that has the turn.</param>
+    /// <returns>
+    /// <see langword="false"/> when running jobs is left to a thread that waits or has the turn.
+    /// </returns>
+    public bool RunAvailableContinuations(Engine engine, EngineTurn? turn = null)
     {
         // If there are waiting threads (e.g., in UnwrapIfPromise), only those
         // should execute continuations. This prevents background threads (from Task
         // completions) from executing JavaScript on the Engine.
-        if (_waitingThreadCount != 0 && !IsWaitingThread())
+        if (IsLeftToWaitingThreads)
         {
-            return;
+            return false;
         }
 
         // Atomically check and set _isProcessing to prevent re-entrant calls
         // which can cause stack overflow. If we're already processing, the outer
         // loop will handle any new events.
-        if (Interlocked.CompareExchange(ref _isProcessing, 1, 0) != 0)
+        //
+        // That loop may be on another thread and just have found the queue empty, so whoever ran one looks at
+        // the queue again once it has let go: a job queued in between may have nobody else to run it.
+        while (Interlocked.CompareExchange(ref _isProcessing, 1, 0) == 0)
         {
-            return;
+            Drain(engine, turn);
+
+            if (_events.IsEmpty)
+            {
+                break;
+            }
+
+            if (turn is { IsTakenByAnotherThread: true })
+            {
+                return false;
+            }
         }
 
+        return true;
+    }
+
+    private void Drain(Engine engine, EngineTurn? turn)
+    {
         var ranJob = false;
         try
         {
-            while (true)
+            // Looked at before every job: a host call may have begun while the last one ran.
+            while (turn is not { IsTakenByAnotherThread: true })
             {
                 // An Atomics.waitAsync timeout is the one piece of scheduled work that cannot wait for the
                 // queue to run dry: the microtask spin test262's $262.agent.setTimeout polyfill is built from

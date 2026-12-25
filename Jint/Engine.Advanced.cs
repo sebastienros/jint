@@ -64,12 +64,38 @@ public partial class Engine
         /// <summary>
         /// EXPERIMENTAL! Subject to change.
         ///
-        /// Registers a promise within the currently running EventLoop (has to be called within "ExecuteWithEventLoop" call).
-        /// Note that ExecuteWithEventLoop will not trigger "onFinished" callback until ALL manual promises are settled.
-        ///
-        /// NOTE: that resolve and reject need to be called withing the same thread as "ExecuteWithEventLoop".
-        /// The API assumes that the Engine is called from a single thread.
+        /// Creates a promise that the host settles.
         /// </summary>
+        /// <remarks>
+        /// <para>
+        /// Call this method on the thread that uses the engine. The two functions it returns may be called on any
+        /// thread, also while the engine runs script. The value they are given has to be a primitive, or an object
+        /// made on the thread that uses the engine.
+        /// </para>
+        /// <para>
+        /// Settling the promise makes the engine run the script that waits for it, and what the engine is doing
+        /// decides on which thread:
+        /// </para>
+        /// <list type="bullet">
+        /// <item>Called on the thread that is running script, the functions run it at once.</item>
+        /// <item>While another thread runs script or blocks in <c>UnwrapIfPromise</c>, they leave it to that thread,
+        /// which runs it before its call into the engine returns. A call that fails leaves it to the next one.</item>
+        /// <item>On an idle engine they run it on the thread that calls them, and return when it is done. Do not call
+        /// into the engine from another thread before that, except for a call that this script itself waits for.</item>
+        /// <item>While an <c>EvaluateAsync</c> or another asynchronous wait is pending, a thread of the thread pool
+        /// may run it instead.</item>
+        /// </list>
+        /// <para>
+        /// So a script cannot wait for its own reaction by looping until it has run, and a host function that script
+        /// calls cannot do so by blocking: the reaction runs when they are done. Script awaits the promise, and a
+        /// host function calls <c>UnwrapIfPromise</c> on it.
+        /// </para>
+        /// <para>
+        /// A host function that only has a .NET <see cref="System.Threading.Tasks.Task"/> to wait for can return it
+        /// instead, with <see cref="ExperimentalFeature.TaskInterop"/> enabled. The engine then converts the result
+        /// on its own thread, and no script runs on the thread that completes the task.
+        /// </para>
+        /// </remarks>
         /// <returns>a Promise instance and functions to either resolve or reject it</returns>
         public ManualPromise RegisterPromise()
         {

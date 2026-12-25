@@ -16,6 +16,14 @@ public partial class Engine
     /// thread is released and zero threads are consumed until work is available.
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// While the returned task is pending, a thread of the thread pool runs the rest of the script as soon as what
+    /// the script awaits is there. Until the task has completed, do not call into the engine and do not read or
+    /// change its values: the two would use the engine at the same time, and the task may not notice a promise that
+    /// such a call settles before <see cref="Options.ConstraintOptions.PromiseTimeout"/> ends it. The functions of
+    /// <see cref="AdvancedOperations.RegisterPromise"/> may be called.
+    /// </para>
+    /// <para>
     /// <paramref name="cancellationToken"/> does <b>not</b> preempt the synchronous evaluation loop. The
     /// script is evaluated to completion first and the token is only observed afterwards, while awaiting
     /// promise settlement — that is, at event-loop continuation boundaries. A script that never yields
@@ -24,6 +32,7 @@ public partial class Engine
     /// <see cref="ConstraintsOptionsExtensions.CancellationToken"/> for token-driven cancellation or
     /// <see cref="ConstraintsOptionsExtensions.TimeoutInterval"/> for a wall-clock bound. Both are
     /// amortizable, so neither disarms the interpreter's tight-loop lane.
+    /// </para>
     /// </remarks>
     /// <param name="code">The JavaScript code to evaluate.</param>
     /// <param name="source">Optional source identifier for debugging.</param>
@@ -39,6 +48,11 @@ public partial class Engine
     /// Evaluates a prepared script asynchronously, properly awaiting any promises.
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// Do not use the engine until the returned task has completed; see
+    /// <see cref="EvaluateAsync(string, string?, CancellationToken)"/>.
+    /// </para>
+    /// <para>
     /// <paramref name="cancellationToken"/> does <b>not</b> preempt the synchronous evaluation loop. The
     /// script is evaluated to completion first and the token is only observed afterwards, while awaiting
     /// promise settlement — that is, at event-loop continuation boundaries. A script that never yields
@@ -47,6 +61,7 @@ public partial class Engine
     /// <see cref="ConstraintsOptionsExtensions.CancellationToken"/> for token-driven cancellation or
     /// <see cref="ConstraintsOptionsExtensions.TimeoutInterval"/> for a wall-clock bound. Both are
     /// amortizable, so neither disarms the interpreter's tight-loop lane.
+    /// </para>
     /// </remarks>
     /// <param name="preparedScript">The pre-parsed script to evaluate.</param>
     /// <param name="cancellationToken">Cancellation token to observe while awaiting promise settlement; see the remarks.</param>
@@ -62,12 +77,18 @@ public partial class Engine
     /// This is the non-blocking alternative to Execute() when the code may contain async operations.
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// Do not use the engine until the returned task has completed; see
+    /// <see cref="EvaluateAsync(string, string?, CancellationToken)"/>.
+    /// </para>
+    /// <para>
     /// <paramref name="cancellationToken"/> does <b>not</b> preempt the synchronous evaluation loop. The
     /// code runs to completion first and the token is only observed afterwards, while awaiting promise
     /// settlement — that is, at event-loop continuation boundaries. To bound the interpreter itself,
     /// register an execution constraint on the engine's <see cref="Options"/>:
     /// <see cref="ConstraintsOptionsExtensions.CancellationToken"/> or
     /// <see cref="ConstraintsOptionsExtensions.TimeoutInterval"/>.
+    /// </para>
     /// </remarks>
     /// <param name="code">The JavaScript code to execute.</param>
     /// <param name="source">Optional source identifier for debugging.</param>
@@ -87,6 +108,10 @@ public partial class Engine
     /// <summary>
     /// Invokes a JavaScript function asynchronously, properly awaiting any returned promise.
     /// </summary>
+    /// <remarks>
+    /// Do not use the engine until the returned task has completed; see
+    /// <see cref="EvaluateAsync(string, string?, CancellationToken)"/>.
+    /// </remarks>
     /// <param name="propertyName">The name of the function to invoke.</param>
     /// <param name="arguments">Arguments to pass to the function.</param>
     /// <returns>The resolved value if the function returns a promise, otherwise the direct result.</returns>
@@ -99,12 +124,18 @@ public partial class Engine
     /// Invokes a JavaScript function asynchronously, properly awaiting any returned promise.
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// Do not use the engine until the returned task has completed; see
+    /// <see cref="EvaluateAsync(string, string?, CancellationToken)"/>.
+    /// </para>
+    /// <para>
     /// <paramref name="cancellationToken"/> does <b>not</b> preempt the synchronous call. The function runs
     /// to completion first and the token is only observed afterwards, while awaiting promise settlement —
     /// that is, at event-loop continuation boundaries. To bound the interpreter itself, register an
     /// execution constraint on the engine's <see cref="Options"/>:
     /// <see cref="ConstraintsOptionsExtensions.CancellationToken"/> or
     /// <see cref="ConstraintsOptionsExtensions.TimeoutInterval"/>.
+    /// </para>
     /// </remarks>
     /// <param name="propertyName">The name of the function to invoke.</param>
     /// <param name="cancellationToken">Cancellation token to observe while awaiting promise settlement; see the remarks.</param>
@@ -224,18 +255,9 @@ public partial class Engine
                     await wake.ConfigureAwait(false);
                 }
 
-                // Woke up — take ownership of the event loop for this processing cycle.
-                // BeginWait prevents any thread that is not waiting too from processing
-                // JavaScript continuations while we're running.
-                eventLoop.BeginWait();
-                try
-                {
-                    RunAvailableContinuations();
-                }
-                finally
-                {
-                    eventLoop.EndWait();
-                }
+                // Not between BeginWait and EndWait: the loop lets only one thread run jobs as it is, and a job
+                // another thread queues as this ends would be refused in between and then left.
+                RunAvailableContinuations();
             }
         }
         catch (OperationCanceledException) when (hasTimeout && ownedCts!.IsCancellationRequested && !cancellationToken.IsCancellationRequested)

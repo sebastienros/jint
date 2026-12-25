@@ -737,6 +737,10 @@ public static class JsValueExtensions
     /// Else
     ///     returns the value intact immediately.
     /// </summary>
+    /// <remarks>
+    /// Do not call into the engine until the returned task has completed; see
+    /// <see cref="Engine.EvaluateAsync(string, string?, CancellationToken)"/>.
+    /// </remarks>
     /// <param name="value">value to unwrap</param>
     /// <param name="cancellationToken">cancellation token to observe</param>
     /// <returns>A task that resolves to the inner value if the value is a Promise, or the value itself otherwise</returns>

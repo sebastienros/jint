@@ -802,6 +802,8 @@ public partial class Engine
         /// on whichever thread resumes the await. A host with a thread affinity — a game loop, a UI thread —
         /// wants <see cref="StartImport(string)"/> and its own pump instead, so that every turn runs where the
         /// host needs it to.
+        /// Do not use the engine until the returned task has completed; see
+        /// <see cref="Engine.EvaluateAsync(string, string?, CancellationToken)"/>.
         /// </remarks>
         /// <exception cref="PromiseRejectedException">The module failed to load or its evaluation threw.</exception>
         public Task<ObjectInstance> ImportAsync(string specifier, CancellationToken cancellationToken = default)
@@ -898,7 +900,7 @@ public partial class Engine
         {
             // Brackets the host entry the same way ExecuteWithConstraints does: Import reaches this
             // outside that method for a non-cyclic module, so it is an entry in its own right.
-            _engine._hostEntryDepth++;
+            _engine.EnterHostCall();
             JsValue evaluationResult;
             try
             {
@@ -906,7 +908,7 @@ public partial class Engine
             }
             finally
             {
-                _engine._hostEntryDepth--;
+                _engine.LeaveHostCall();
             }
 
             // This should instead be returned and resolved in ImportModule(specifier) only so Host.ImportModuleDynamically can use this promise
