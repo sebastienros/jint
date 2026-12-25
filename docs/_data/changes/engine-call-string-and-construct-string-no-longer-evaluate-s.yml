@@ -1,10 +1,8 @@
 page: setup
 kind: change
-title: "Engine.Call(string) and Construct(string) no longer evaluate source"
-v4: "The string was parsed and executed as JavaScript."
-v5: "String overloads removed; a string now converts to JsValue and throws ArgumentException when called."
-todo: "Use Invoke(\"name\"), or GetValue or Evaluate first. Search for .Call(\" and .Construct(\"."
-silent: false
+title: "`Engine.Call(string)` and `Construct(string)` no longer run source"
+v4: "The string was parsed and run as JavaScript."
+v5: "It compiles, but throws `ArgumentException`: \"String is not callable\"."
+todo: "Use `Invoke(\"name\")` for global functions. For nested names, `class`, `let` and `const`, call the result of `Evaluate(\"name\")`."
 must: true
 refs: [3309, 3289]
-old: "3.1"

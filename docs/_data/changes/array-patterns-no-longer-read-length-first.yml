@@ -1,8 +1,5 @@
 page: language
 kind: fix
 title: "Array patterns no longer read length first"
-silent: true
-must: false
 also: "the next 4.x"
 refs: [4814, 4824]
-old: "4.270"

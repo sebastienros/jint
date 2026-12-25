@@ -1,6 +1,6 @@
 {%- comment %}The changes of one page of the upgrade guide, from the files in _data/changes.{% endcomment -%}
-{%- capture table -%}{%- assign order = "true,false" | split: "," -%}{%- for must in order -%}{%- for entry in changes -%}{%- assign c = entry[1] -%}{%- assign m = c.must | append: "" -%}{%- if m == must and c.page == area and c.kind == "change" and c.also != "4.18.2" %}
-| **{{ c.title | raw }}** {% for r in c.refs limit: 1 %}[#{{ r }}](https://github.com/sebastienros/jint/issues/{{ r }}){% endfor %} | {{ c.v4 | raw }} | {{ c.v5 | raw }} | {{ c.todo | raw }}{% if c.restore %} **Old behavior:** `{{ c.restore | raw }}`{% endif %} |
+{%- capture table -%}{%- assign order = "true,false" | split: "," -%}{%- for must in order -%}{%- for entry in changes -%}{%- assign c = entry[1] -%}{%- assign m = c.must | default: false | append: "" -%}{%- if m == must and c.page == area and c.kind == "change" and c.also != "4.18.2" %}
+| **{{ c.title | raw }}** {% for r in c.refs limit: 1 %}[#{{ r }}](https://github.com/sebastienros/jint/issues/{{ r }}){% endfor %} | {{ c.v4 | raw }} | {{ c.v5 | raw }} | {{ c.todo | raw }}{% if c.restore %}<br>**Old behavior:** `{{ c.restore | raw }}`{% endif %} |
 {%- endif -%}{%- endfor -%}{%- endfor -%}{%- endcapture -%}
 {%- capture fixes -%}{%- for entry in changes -%}{%- assign c = entry[1] -%}{%- if c.page == area and c.kind == "fix" and c.also != "4.18.2" %}
 - {{ c.title | raw }} {% for r in c.refs limit: 1 %}([#{{ r }}](https://github.com/sebastienros/jint/issues/{{ r }})){% endfor %}

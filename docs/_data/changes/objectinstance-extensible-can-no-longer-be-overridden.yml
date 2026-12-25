@@ -1,10 +1,8 @@
 page: host-objects
 kind: change
-title: "ObjectInstance.Extensible can no longer be overridden"
-v4: "An override made Object.freeze and preventExtensions silent no-ops."
-v5: "Not virtual; PreventExtensions decides."
-todo: "Override PreventExtensions and return false instead."
-silent: false
+title: "`ObjectInstance.Extensible` can no longer be overridden"
+v4: "An override made `Object.freeze` and `preventExtensions` silent no-ops."
+v5: "Not virtual; `PreventExtensions` decides."
+todo: "Override `PreventExtensions` and return `false`; `Object.freeze` and `Object.preventExtensions` then throw a `TypeError`."
 must: true
 refs: [3322]
-old: "4.15"

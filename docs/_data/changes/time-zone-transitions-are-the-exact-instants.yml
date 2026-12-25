@@ -1,8 +1,5 @@
 page: intl
 kind: fix
 title: "Time zone transitions are the exact instants"
-silent: true
-must: false
 also: "the next 4.x"
 refs: [4876]
-old: "4.278"

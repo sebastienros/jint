@@ -1,8 +1,5 @@
 page: language
 kind: fix
 title: "for await over built-in iterators awaits each value"
-silent: true
-must: false
 also: "the next 4.x"
 refs: [4392]
-old: "4.188"

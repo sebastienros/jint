@@ -1,10 +1,8 @@
 page: clr
 kind: change
-title: "Converters are abstract classes: ObjectConverter and ClrTypeConverter"
-v4: "Implement interfaces IObjectConverter and ITypeConverter."
-v5: "Derive from ObjectConverter or ClrTypeConverter; methods are override."
-todo: "Change the base type and add override; declare handled types to keep compiled interop fast."
-silent: false
+title: "Converters are abstract classes: `ObjectConverter` and `ClrTypeConverter`"
+v4: "Implement interfaces `IObjectConverter` and `ITypeConverter`."
+v5: "Derive from `ObjectConverter` or `ClrTypeConverter`; the methods are `override`."
+todo: "Change the base type and add `override`; declare handled types to keep compiled interop fast."
 must: true
 refs: [3346]
-old: "3.11"

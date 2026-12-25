@@ -1,8 +1,5 @@
 page: intl
 kind: fix
 title: "Locale tags with several Unicode keys are read whole"
-silent: true
-must: false
 also: "4.18.2"
 refs: [3573]
-old: "4.103"

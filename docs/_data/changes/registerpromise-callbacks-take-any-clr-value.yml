@@ -1,10 +1,8 @@
 page: async
 kind: change
-title: "RegisterPromise callbacks take any CLR value"
-v4: "Resolve and Reject are Action<JsValue>; the caller converts, possibly on a foreign thread."
-v5: "They are Action<object?>; the engine converts on its own thread."
-todo: "Change stored Action<JsValue> to Action<object?>; pass CLR values without JsValue.FromObject."
-silent: false
+title: "`RegisterPromise` callbacks take any .NET value"
+v4: "`Resolve` and `Reject` are `Action<JsValue>`; you convert the value."
+v5: "They are `Action<object?>`; the engine converts the value on its own thread."
+todo: "Change stored `Action<JsValue>` to `Action<object?>`. Pass .NET values without `JsValue.FromObject`."
 must: true
 refs: [3329, 3334]
-old: "3.9"

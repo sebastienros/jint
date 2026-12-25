@@ -1,11 +1,8 @@
 page: clr
 kind: change
 title: "Nested types and type references no longer leak"
-v4: "instance.Nested returned a type reference; a type reference inside an array or object crossed as System.Type."
-v5: "instance.Nested is undefined; a type reference inside an array or object crosses as a delegate."
-todo: "Read the nested type from its declaring type reference, or pass the Type from the host."
-silent: true
-must: false
+v4: "`instance.Nested` returned a type reference; a type reference inside an array or object crossed as `System.Type`."
+v5: "`instance.Nested` is `undefined`, unless the host exposed the class itself; type references inside arrays or objects cross as delegates."
+todo: "Read the nested type from its declaring type reference, or pass the `Type` from the host."
 also: "4.18.2"
 refs: [4748, 4749]
-old: "4.256"

@@ -1,11 +1,8 @@
 page: async
 kind: change
-title: "UnwrapIfPromise() uses the configured promise timeout"
-v4: "UnwrapIfPromise() always waited at most ten seconds."
-v5: "It waits for Options.Constraints.PromiseTimeout, ten seconds by default."
-todo: "Check PromiseTimeout if you set it; it now applies here."
+title: "`UnwrapIfPromise()` uses `PromiseTimeout`"
+v4: "It always waited up to 10 seconds."
+v5: "It waits up to `Options.Constraints.PromiseTimeout`, 10 seconds by default."
+todo: "Check the value if you set `PromiseTimeout`."
 restore: "value.UnwrapIfPromise(TimeSpan.FromSeconds(10))"
-silent: true
-must: false
-refs: []
-old: "2.3"
+refs: [3304]

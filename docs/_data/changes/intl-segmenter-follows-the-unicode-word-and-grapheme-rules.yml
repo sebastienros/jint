@@ -1,11 +1,8 @@
 page: intl
 kind: change
-title: "Intl.Segmenter follows the Unicode word and grapheme rules"
-v4: "Words followed Jint's own rule (e-mail one word, a.b three); graphemes followed the .NET runtime."
+title: "`Intl.Segmenter` follows the Unicode word and grapheme rules"
+v4: "Words followed Jint's own rule (e-mail one word, `a.b` three); graphemes followed the .NET runtime."
 v5: "Both follow Unicode 17 and equal Node on every target; e-mail is three segments."
 todo: "Re-count or re-index stored word and character positions."
-silent: true
-must: false
 also: "4.18.2"
 refs: [4683, 4686]
-old: "4.250"

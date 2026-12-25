@@ -1,10 +1,7 @@
 page: async
 kind: change
-title: "Concurrent use of one Engine throws"
-v4: "Unsupported, but raced or seemed to work."
-v5: "InvalidOperationException; an engine stays reserved until its async Task completes."
-todo: "Await before reuse or Dispose; use one engine per concurrent operation."
-silent: false
-must: false
+title: "Concurrent use of one `Engine` throws"
+v4: "It was unsupported, but often seemed to work."
+v5: "It throws `InvalidOperationException`: until an `*Async` call completes, `Dispose` and other threads are refused, and so are nested `*Async` calls."
+todo: "Await before you reuse or dispose the engine. Use one engine for each concurrent operation."
 refs: [3035]
-old: "4.7"

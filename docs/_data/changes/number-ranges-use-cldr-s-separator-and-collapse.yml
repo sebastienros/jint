@@ -1,7 +1,7 @@
 page: intl
-kind: fix
-title: "Number ranges use CLDR's separator and collapse"
-silent: true
-must: false
+kind: change
+title: "Number ranges use CLDR's separator, write units once"
+v4: "Each end had its unit, 1 m–2 m; most languages used the English separator."
+v5: "1–2 m in en, 3,00–5,00 € in de, 1～2 in ja; `formatRangeToParts` gives the unit the source shared."
+todo: "Update recorded ranges; look for units and currencies in parts with source shared too."
 refs: [5046]
-old: "4.317"

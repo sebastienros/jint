@@ -1,10 +1,8 @@
 page: intl
 kind: change
-title: "ICldrProvider gains GetHourCycles and GetCalendars"
-v4: "ICldrProvider has neither member; hour cycles and calendars of a locale cannot be supplied by the host."
-v5: "Both members are required; DefaultCldrProvider implements them as virtual, and null means the embedded table."
-todo: "Delegate both to DefaultCldrProvider.Instance or return null; or derive from DefaultCldrProvider."
-silent: false
+title: "`ICldrProvider` gains `GetDefaultCalendar`, `GetHourCycles` and `GetCalendars`"
+v4: "This data came from .NET; an `ICldrProvider` could not supply it."
+v5: "All three members are required. Null means the embedded table, but gregory for `GetDefaultCalendar`."
+todo: "Derive from `DefaultCldrProvider`, which is no longer sealed, or call `DefaultCldrProvider.Instance` in the new members."
 must: true
-refs: [4178]
-old: "4.145"
+refs: [3457, 3474, 4178]

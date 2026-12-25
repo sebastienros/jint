@@ -1,11 +1,9 @@
 page: errors
 kind: change
-title: "Diagnostic and preview APIs need JINT0001 or JINT0002"
-v4: "GetObjectRepresentation and GetInteropConversionDiagnostics compile without acknowledgement."
-v5: "Experimental attribute: compiler error JINT0001 (not a contract) or JINT0002 (preview)."
-todo: "Suppress with #pragma warning disable, or NoWarn in the project file."
-restore: "<NoWarn>$(NoWarn);JINT0001;JINT0002</NoWarn>"
-silent: false
+title: "Diagnostic methods need `JINT0001` suppressed"
+v4: "`GetObjectRepresentation` and `GetInteropConversionDiagnostics` compile without it."
+v5: "Using them is compiler error `JINT0001`: they may change in any release. New preview types give `JINT0002`."
+todo: "Suppress it at the call, or with `<NoWarn>$(NoWarn);JINT0001</NoWarn>` in the project file."
+restore: "#pragma warning disable JINT0001"
 must: true
-refs: []
-old: "2.2"
+refs: [3304]

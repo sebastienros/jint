@@ -1,7 +1,4 @@
 page: intl
 kind: fix
-title: "Locale.getNumberingSystems answers for the locale"
-silent: true
-must: false
+title: "`Locale.getNumberingSystems` answers for the locale"
 refs: [4944]
-old: "4.296"

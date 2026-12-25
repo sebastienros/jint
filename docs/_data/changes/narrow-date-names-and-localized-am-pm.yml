@@ -1,7 +1,4 @@
 page: intl
 kind: fix
-title: "Narrow date names and localized AM/PM"
-silent: true
-must: false
-refs: [3398, 3399]
-old: "4.34"
+title: "Narrow month and weekday names, localized AM/PM"
+refs: [3398, 3399, 4692]

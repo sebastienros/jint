@@ -1,8 +1,5 @@
 page: language
 kind: fix
 title: "Array patterns read arrays step by step"
-silent: true
-must: false
 also: "the next 4.x"
 refs: [4564]
-old: "4.236"

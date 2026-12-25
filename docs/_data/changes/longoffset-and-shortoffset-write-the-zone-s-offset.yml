@@ -1,8 +1,5 @@
 page: intl
 kind: fix
-title: "longOffset and shortOffset write the zone's offset"
-silent: true
-must: false
+title: "`longOffset` and `shortOffset` write the zone's offset"
 also: "the next 4.x"
 refs: [4878]
-old: "4.280"

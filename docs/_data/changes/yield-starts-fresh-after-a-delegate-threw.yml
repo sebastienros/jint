@@ -1,8 +1,5 @@
 page: language
 kind: fix
 title: "yield* starts fresh after a delegate threw"
-silent: true
-must: false
 also: "4.18.2"
 refs: [4440, 4495]
-old: "4.214"

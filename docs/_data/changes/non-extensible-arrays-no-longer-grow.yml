@@ -1,8 +1,5 @@
 page: language
 kind: fix
 title: "Non-extensible arrays no longer grow"
-silent: false
-must: false
 also: "the next 4.x"
 refs: [4944]
-old: "4.295"

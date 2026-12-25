@@ -1,7 +1,4 @@
 page: intl
 kind: fix
-title: "NumberFormat rounds a Number by its decimal digits"
-silent: true
-must: false
+title: "`NumberFormat` rounds a Number by its decimal digits"
 refs: [4997]
-old: "4.314"

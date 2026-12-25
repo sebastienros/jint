@@ -1,7 +1,4 @@
 page: intl
 kind: fix
-title: "getTextInfo().direction comes from the locale's script"
-silent: true
-must: false
+title: "`getTextInfo()`.direction comes from the locale's script"
 refs: [4411]
-old: "4.192"

@@ -4,6 +4,9 @@ description: Every public name that changed between Jint 4.x and 5, with its new
 ---
 The behavior is the same unless the table says so.
 
+The properties in the table of options already exist in 4.18.2, so you can change to them before you upgrade.
+The new method names exist only in 5.
+
 ## Options
 
 Settings are properties now. A callback with more than one of them needs braces:
@@ -36,7 +39,7 @@ var engine = new Engine(options =>
 | `RetainFunctionSourceText()` | `RetainFunctionSourceText = true` |
 | `EnableModules(…)` | `UseModules(…)` |
 | `MaxStatements(n)` | `LimitStatements(n)`, the number is required |
-| `TimeoutInterval(t)` | `LimitExecutionTime(t)` |
+| `TimeoutInterval(t)` | `LimitExecutionTime(t)`, which [does not count waiting](limits.md) |
 | `CancellationToken(token)` | `ObserveCancellation(token)` |
 | `Constraint(c)` | `AddConstraint(c)` |
 | `WithoutConstraint(p)` | `RemoveConstraints(p)` |
@@ -55,11 +58,14 @@ var engine = new Engine(options =>
 | `SetTypeResolver(r)` | `Interop.TypeResolver = r` |
 | `DecorateClrExceptionErrors(d)` | `Interop.ClrExceptionErrorDecorator = d` |
 | `DecorateClrResolutionErrors(d)` | `Interop.ClrResolutionErrorDecorator = d` |
-| `SetReferencesResolver(r)` | `SetReferenceResolver(r, interests)` |
+| `SetReferencesResolver(r)`, `ReferenceResolver = r` | `SetReferenceResolver(r)`, or `SetReferenceResolver(r, interests)` |
 | `DebugMode()` | `Debugger.Enabled = true` |
 | `InitialStepMode(m)` | `Debugger.InitialStepMode = m` |
 | `DebuggerStatementHandling(h)` | `Debugger.StatementHandling = h` |
 | `DisableStringCompilation()` | `Host.StringCompilationAllowed = false` |
+| `StringCompilationAllowed = b` | `Host.StringCompilationAllowed = b` |
+| `Interop.AllowedAssemblies = list` | `Interop.AllowedAssemblies.Clear()`, then `Add(…)` |
+| `Json = new Options.JsonOptions { … }` | `Json.MaxParseDepth = n` |
 
 ## Engine
 
@@ -75,6 +81,8 @@ var engine = new Engine(options =>
 | `Advanced.StackTrace` | `Diagnostics.StackTrace` |
 | `Advanced.HostDefined` | `HostDefined` |
 | `Advanced.AddLazyGlobal(…)` | `AddLazyGlobal(…)` |
+| `Advanced.GetObjectRepresentation(o)` | `Diagnostics.GetObjectRepresentation(o)`, needs [`JINT0001`](errors.md) |
+| `Advanced.GetInteropConversionDiagnostics()` | `Diagnostics.GetInteropConversionDiagnostics()`, needs [`JINT0001`](errors.md) |
 
 ## Types and members
 
@@ -84,18 +92,27 @@ var engine = new Engine(options =>
 | `ITypeConverter` | `ClrTypeConverter`, a base class |
 | `Runtime.Modules.Module` | `ModuleRecord` |
 | `Runtime.Modules.CyclicModule` | `CyclicModuleRecord` |
+| `JsValueExtensions.IsString(value)` and other static calls | `value.IsString()` |
 | `value.As<T>()`, `AsInstance<T>()`, `TryCast<T>()` | `value as T` |
 | `FastSetProperty(…)` | `DefineOwnPropertyUnchecked(…)` |
 | `FastSetDataProperty(…)` | `DefineOwnDataPropertyUnchecked(…)` |
 | `TypeConverter.CheckObjectCoercible` | `TypeConverter.RequireObjectCoercible` |
 | `TypeConverter.ToObject(realm, …)` | `TypeConverter.ToObject(engine, …)` |
 | `TypeConverter.ToIndex(realm, …)` | `TypeConverter.ToIndex(engine, …)` |
+| `PropertyDescriptor.ToPropertyDescriptor(realm, …)` | `PropertyDescriptor.ToPropertyDescriptor(engine, …)` |
+| `arguments.Skip(n)` | `arguments.Skip(n).ToArray()` with `using System.Linq;` |
+| `Arguments.From(a, b)` | `new JsValue[] { a, b }` |
+| `new JsMap(engine, realm)` | `(JsMap) engine.Construct(engine.Intrinsics.Map)` |
+| `Function` as a base class | `HostFunction`, override `Invoke` |
+| `ref exception.Location` | `exception.Location`, a value |
+| `ICldrProvider.GetSupportedCalendars()` | `ICalendarProvider.GetSupportedCalendars()` |
 
 ## Removed without a replacement
 
 | Removed | Why you do not need it |
 |---|---|
-| `JsRegExp.Value`, `ParseResult`, `CompileRegex` | Patterns no longer run on .NET `Regex`. Read `Source` and `Flags` |
-| `JsValue` as `IConvertible` | Most of it threw. Use `ToObject()` or `AsNumber()` |
+| `JsRegExp.Value`, `JsRegExp.ParseResult` | Patterns no longer run on .NET `Regex`. Read `Source` and `Flags` |
+| `CompileRegex` of the parsing options | It controlled the use of .NET `Regex`, which script patterns no longer run on. Remove it |
+| `JsValue` as `IConvertible` | Use `AsNumber()`, `AsBoolean()` or `ToObject()`. `Convert.ToInt32(value)` still compiles, but throws an `InvalidCastException` |
 | `ICldrProvider`: plural, subtag, compact and date pattern members | Jint has this data itself |
-| `ExperimentalFeature.Generators` | Generators are always on |
+| `WeekInfo.MinimalDays` | Scripts could not read it |

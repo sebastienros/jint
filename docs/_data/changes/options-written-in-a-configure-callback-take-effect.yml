@@ -1,10 +1,7 @@
 page: setup
 kind: change
-title: "Options written in a Configure callback take effect"
-v4: "Strict, limits, converters, debug mode and resolver set inside options.Configure were silently ignored."
-v5: "They apply; engine.Constraints.Find, Check and Reset throw InvalidOperationException inside the callback."
-todo: "Remove writes you do not want; use engine.Constraints after the constructor returns."
-silent: true
-must: false
+title: "Options written in a `Configure` callback take effect"
+v4: "Strict mode, converters, debug mode, resolver and most limits had no effect when set inside `options.Configure`."
+v5: "They apply. `Find`, `Check` and `Reset` of `engine.Constraints` throw `InvalidOperationException` inside the callback."
+todo: "Remove settings you do not want. Use `engine.Constraints` after the constructor returns."
 refs: [3583, 3600]
-old: "4.104"

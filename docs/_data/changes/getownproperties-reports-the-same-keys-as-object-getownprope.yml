@@ -1,10 +1,7 @@
 page: host-objects
 kind: change
-title: "GetOwnProperties reports the same keys as Object.getOwnPropertyNames"
-v4: "GetOwnProperties and ToObject() omit String indices and host-declared keys, and order function keys differently."
-v5: "Same keys in the same order as every script-visible enumeration: indices, strings, symbols."
-todo: "Check host code that depends on order or count of GetOwnProperties() or ToObject() results."
-silent: true
-must: false
+title: "`GetOwnProperties` reports the same keys as `Object.getOwnPropertyNames`"
+v4: "`GetOwnProperties()` omits String indices and host-declared keys; it and `ToObject()` keep integer-like keys in creation order."
+v5: "Both follow the order scripts see: indices ascending, strings, symbols. Host-declared keys are included."
+todo: "Check host code that depends on order or count of `GetOwnProperties()` or `ToObject()` results."
 refs: [3461]
-old: "4.45"

@@ -1,10 +1,7 @@
 page: errors
 kind: change
-title: "Host-invoked functions have named stack frames"
-v4: "A nameless function entered by host Invoke had an empty frame name, and reading a name could run script."
-v5: "The frame is (anonymous), and an accessor name is not run."
+title: "Functions without a name are `(anonymous)` in stack traces"
+v4: "A nameless function called by the host had no name in the stack. A `name` getter ran."
+v5: "Its frame is `(anonymous)`. A `name` getter does not run."
 todo: "Update tests that compare stack text."
-silent: true
-must: false
 refs: [3635]
-old: "4.108"

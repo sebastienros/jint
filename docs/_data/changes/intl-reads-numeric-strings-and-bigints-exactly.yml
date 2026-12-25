@@ -1,7 +1,4 @@
 page: intl
 kind: fix
 title: "Intl reads numeric strings and BigInts exactly"
-silent: true
-must: false
 refs: [4944]
-old: "4.293"

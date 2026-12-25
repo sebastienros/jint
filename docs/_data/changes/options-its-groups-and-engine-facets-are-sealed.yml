@@ -1,10 +1,8 @@
 page: setup
 kind: change
-title: "Options, its groups and Engine facets are sealed"
-v4: "Options and its groups could be subclassed; Clone() returned a plain Options."
-v5: "Options, its nested groups and the Engine facets are sealed."
-todo: "Configure an Options instance instead of deriving from it."
-silent: false
+title: "`Options` and its groups are sealed"
+v4: "A class could derive from `Options` or from one of its groups."
+v5: "They are sealed: compiler error `CS0509`."
+todo: "Configure an `Options` object instead of deriving from it."
 must: true
 refs: [3320]
-old: "2.1"

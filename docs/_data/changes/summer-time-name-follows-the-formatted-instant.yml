@@ -1,8 +1,5 @@
 page: intl
 kind: fix
 title: "Summer-time name follows the formatted instant"
-silent: true
-must: false
 also: "the next 4.x"
 refs: [4872]
-old: "4.277"

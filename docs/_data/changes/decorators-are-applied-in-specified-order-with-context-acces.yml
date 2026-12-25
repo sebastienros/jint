@@ -1,10 +1,7 @@
 page: language
 kind: change
-title: "Decorators are applied in specified order, with context.access"
+title: "Decorators run in the specified order, with `context.access`"
 v4: "Each decorator ran as its element was defined; the class decorator came last, after static fields."
 v5: "Order: static methods, instance methods, static fields, instance fields, class, then static fields run."
-todo: "Re-check decorators that depend on order, private names now with #, or static on class contexts."
-silent: true
-must: false
+todo: "Check decorators that depend on order, on `context.name` of private members (`#x`, was `x`), or on `context.static` of classes."
 refs: [4413]
-old: "4.194"

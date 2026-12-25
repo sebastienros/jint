@@ -1,7 +1,4 @@
 page: intl
 kind: fix
 title: "Styled year-month and month-day omit fields they lack"
-silent: true
-must: false
 refs: [3590, 3601]
-old: "4.107"

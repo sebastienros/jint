@@ -1,10 +1,8 @@
 page: values
 kind: change
-title: "Arguments.Skip removed; args.Skip now means LINQ"
-v4: "args.Skip(n) returned a copied JsValue[]."
-v5: "args.Skip(n) binds to Enumerable.Skip and is lazy, or does not compile without System.Linq."
-todo: "Use args.Length > n ? args.AsSpan(n).ToArray() : [] where an array is needed."
-silent: true
+title: "`Arguments.Skip` removed; `args.Skip` binds to LINQ"
+v4: "`args.Skip(n)` returned a copied `JsValue[]`."
+v5: "`args.Skip(n)` binds to `Enumerable.Skip` and is lazy, or does not compile without `System.Linq`."
+todo: "Use `args.Length > n ? args.AsSpan(n).ToArray() : []` where an array is needed."
 must: true
 refs: [3320]
-old: "2.5"

@@ -1,8 +1,5 @@
 page: intl
 kind: fix
-title: "Intl.DateTimeFormat writes dates in the calendar it reports"
-silent: true
-must: false
+title: "`Intl.DateTimeFormat` writes dates in the calendar it reports"
 also: "the next 4.x"
 refs: [3467, 3488]
-old: "4.60"

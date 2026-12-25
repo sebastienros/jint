@@ -1,11 +1,8 @@
 page: intl
 kind: change
-title: "PlainMonthDay.with finds the reference date from uses"
-v4: "In calendars other than iso8601, with kept another reference year, so results were unequal to from."
-v5: "Same reference date as from; month without year is a TypeError."
+title: "`PlainMonthDay.with` finds the reference date from uses"
+v4: "In calendars other than iso8601, with and a year kept another reference year, so the result was unequal to from."
+v5: "Same reference date as from; outside iso8601, month beside `monthCode` without a year is a `TypeError`."
 todo: "Parse stored month-day strings again with from; give a year beside month."
-silent: true
-must: false
 also: "the next 4.x"
 refs: [4961]
-old: "4.304"

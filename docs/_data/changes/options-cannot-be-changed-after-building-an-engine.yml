@@ -1,10 +1,8 @@
 page: setup
 kind: change
-title: "Options cannot be changed after building an engine"
-v4: "Some settings changed a running engine, others were ignored."
-v5: "Every setter and registry throws InvalidOperationException once an engine has read the options."
-todo: "Configure first; keep switchable state in your own object; use separate Options per configuration."
-silent: false
+title: "`Options` cannot be changed after building an engine"
+v4: "Some settings changed a running engine, others had no effect."
+v5: "Every setter, list and configuration method throws `InvalidOperationException` once an engine uses the options."
+todo: "Configure first. Keep state that changes in your own object. Use separate `Options` for each configuration."
 must: true
 refs: [3327]
-old: "4.16"

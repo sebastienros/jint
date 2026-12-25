@@ -1,7 +1,0 @@
-page: intl
-kind: fix
-title: "Narrow Chinese-calendar weekdays come from CLDR"
-silent: true
-must: false
-refs: [4692]
-old: "4.253"

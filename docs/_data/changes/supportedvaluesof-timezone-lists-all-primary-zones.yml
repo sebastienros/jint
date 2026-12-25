@@ -1,8 +1,5 @@
 page: intl
 kind: fix
-title: "supportedValuesOf(\"timeZone\") lists all primary zones"
-silent: true
-must: false
+title: "`supportedValuesOf`(\"timeZone\") lists all primary zones"
 also: "the next 4.x"
 refs: [4870]
-old: "4.276"

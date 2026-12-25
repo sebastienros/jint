@@ -1,11 +1,8 @@
 page: values
 kind: change
 title: "A held string no longer changes when script appends"
-v4: "s += t could change copies of s in properties, arrays and host variables."
-v5: "A string never changes once held; some += loops are charged more by LimitMemory."
-todo: "Read the variable again if you need later appends; raise LimitMemory for scripts with many appends."
-silent: true
-must: false
+v4: "`s += t` could change copies of `s` in properties, arrays and host variables."
+v5: "A string never changes once held; `+=` on properties and top-level variables is charged more by `LimitMemory`."
+todo: "Read the variable again if you need later appends; raise `LimitMemory` for scripts with many appends."
 also: "the next 4.x"
 refs: [4259, 4265, 4966]
-old: "4.157"

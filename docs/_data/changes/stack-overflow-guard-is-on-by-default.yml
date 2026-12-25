@@ -1,11 +1,8 @@
 page: limits
 kind: change
-title: "Stack-overflow guard is on by default"
-v4: "Unbounded recursion could end the process."
-v5: "It raises a catchable RangeError; recursion-heavy scripts run about 1.5 to 3% slower."
-todo: "Nothing for most; turn it off only for trusted, bounded scripts."
+title: "The stack overflow guard is on by default"
+v4: "Endless recursion ended the process."
+v5: "It throws a `RangeError` that the script and the host can catch."
+todo: "Nothing for most. Turn it off only for trusted scripts with limited recursion."
 restore: "options.Constraints.StackOverflowGuard = false;"
-silent: false
-must: false
 refs: [3057]
-old: "4.5"

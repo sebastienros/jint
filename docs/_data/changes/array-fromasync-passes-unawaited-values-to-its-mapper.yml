@@ -1,7 +1,4 @@
 page: language
 kind: fix
-title: "Array.fromAsync passes unawaited values to its mapper"
-silent: true
-must: false
+title: "`Array.fromAsync` passes unawaited values to its mapper"
 refs: [4526]
-old: "4.246"

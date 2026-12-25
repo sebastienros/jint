@@ -1,11 +1,9 @@
 page: errors
 kind: change
 title: "Host error details are hidden from script"
-v4: "Script sees CLR exception and module loader messages."
-v5: "Script sees generic text; TryGetClrException still gives the original to the host."
-todo: "Read details on the host side, or call ExposeDetailedErrors()."
-restore: "options.ExposeDetailedErrors()"
-silent: true
+v4: "With `CatchClrExceptions`, scripts see the message of the .NET exception."
+v5: "Scripts and `JavaScriptException.Message` get \"A host operation failed.\", also for a `JavaScriptException` that your code throws."
+todo: "Read the original with `JintException.TryGetClrException(ex, out var original)`, or call `ExposeDetailedErrors()`."
+restore: "options.ExposeDetailedErrors();"
 must: true
 refs: [3051]
-old: "4.9"

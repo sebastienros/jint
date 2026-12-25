@@ -1,10 +1,8 @@
 page: host-objects
 kind: change
-title: "ArrayLikeObject seals its property and key overrides"
-v4: "GetOwnProperty, GetOwnPropertyKeys and GetOwnProperties can be overridden to add named members."
-v5: "Sealed; named members come from NameCount, NameAt and TryGetNamedValue."
-todo: "Declare named members with NameCount, NameAt and TryGetNamedValue."
-silent: false
+title: "`ArrayLikeObject` seals its property and key overrides"
+v4: "`GetOwnProperty`, `GetOwnPropertyKeys` and `GetOwnProperties` can be overridden to add named members."
+v5: "Sealed; named members come from `NameCount`, `NameAt` and `TryGetNamedValue`."
+todo: "Declare named members with `NameCount`, `NameAt` and `TryGetNamedValue`."
 must: true
 refs: [3338]
-old: "3.10"

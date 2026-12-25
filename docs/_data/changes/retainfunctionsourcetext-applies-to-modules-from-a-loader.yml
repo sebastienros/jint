@@ -1,11 +1,8 @@
 page: async
 kind: change
-title: "RetainFunctionSourceText applies to modules from a loader"
-v4: "Modules built by a host loader ignored the option: toString printed [native code]."
-v5: "Their source is kept, using memory while the module lives, and toString prints it."
-todo: "If unwanted, pass ModuleParsingOptions to ModuleFactory.BuildSourceTextModule."
+title: "`RetainFunctionSourceText` applies to modules from a loader"
+v4: "Modules from your own `IModuleLoader` ignored the option: `toString()` printed `[native code]`."
+v5: "`toString()` prints the source, which stays in memory as long as the module."
+todo: "If you do not want it, pass `ModuleParsingOptions` to `ModuleFactory.BuildSourceTextModule`."
 restore: "new ModuleParsingOptions { RetainFunctionSourceText = false }"
-silent: true
-must: false
 refs: [3588, 3642]
-old: "4.110"

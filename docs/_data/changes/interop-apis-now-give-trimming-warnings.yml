@@ -1,10 +1,7 @@
 page: setup
 kind: change
-title: "Interop APIs now give trimming warnings"
-v4: "AllowClr, AddExtensionMethods, SetValue(string, object) and ObjectWrapper.Create give no trimming warning."
-v5: "They carry RequiresUnreferencedCode, so trimmed or AOT builds warn at the call; ShadowRealm.SetValue(string, Delegate) no longer does."
-todo: "Use SetValue<T> or a JsValue; root the assemblies you allow with TrimmerRootAssembly."
-silent: false
-must: false
-refs: []
-old: "6.3"
+title: "Interop methods give trimming warnings"
+v4: "`AllowClr`, `AddExtensionMethods`, `SetValue(string, object)` and `ObjectWrapper.Create` give no trimming warning."
+v5: "They give warning `IL2026` in projects that are trimmed or use Native AOT."
+todo: "Use `SetValue<T>` or a `JsValue`. Keep the assemblies you allow with `TrimmerRootAssembly`."
+refs: [3307]

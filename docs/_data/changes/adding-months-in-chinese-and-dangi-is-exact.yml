@@ -1,7 +1,0 @@
-page: intl
-kind: fix
-title: "Adding months in chinese and dangi is exact"
-silent: true
-must: false
-refs: [3511, 3519]
-old: "4.81"

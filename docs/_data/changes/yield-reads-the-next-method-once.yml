@@ -1,7 +1,4 @@
 page: language
 kind: fix
 title: "yield* reads the next method once"
-silent: true
-must: false
 refs: [4424, 4435]
-old: "4.200"

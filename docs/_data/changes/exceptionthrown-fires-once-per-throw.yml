@@ -1,10 +1,7 @@
 page: errors
 kind: change
-title: "ExceptionThrown fires once per throw"
-v4: "DebugHandler.ExceptionThrown fired once for each frame a throw passed through."
-v5: "It fires once, where the throw happened; a rethrow fires again."
-todo: "Remove deduplication, and do not count frames with it."
-silent: true
-must: false
+title: "`ExceptionThrown` fires once per throw"
+v4: "`DebugHandler.ExceptionThrown` fired once for each frame a throw passed through."
+v5: "It fires once, where the throw happened. A rethrow fires again."
+todo: "Remove your own deduplication, and do not count frames with it."
 refs: [3624, 3653]
-old: "4.112"

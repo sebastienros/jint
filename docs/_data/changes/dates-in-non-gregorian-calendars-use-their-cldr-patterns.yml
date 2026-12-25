@@ -1,10 +1,7 @@
 page: intl
 kind: change
 title: "Dates in non-Gregorian calendars use their CLDR patterns"
-v4: "Year, month and day were written into the Gregorian pattern, without era and with month numbers."
-v5: "Each calendar uses its own CLDR patterns, month names and eras, as V8 does."
-todo: "Update expected texts of Buddhist, Japanese, Hebrew, Persian, Islamic and similar dates."
-silent: true
-must: false
+v4: "`dateStyle` wrote the Gregorian day and year; other options wrote the calendar's numbers into the Gregorian pattern, without era."
+v5: "Each calendar except chinese and dangi uses its own CLDR patterns, month names and eras: 30 Kislev 5783."
+todo: "Update expected texts, also for th-TH and fa-IR, whose default calendars are buddhist and persian."
 refs: [4204]
-old: "4.154"

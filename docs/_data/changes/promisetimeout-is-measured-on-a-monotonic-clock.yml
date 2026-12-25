@@ -1,7 +1,4 @@
 page: limits
 kind: fix
-title: "PromiseTimeout is measured on a monotonic clock"
-silent: true
-must: false
+title: "Changing the system clock does not affect `PromiseTimeout`"
 refs: [3406, 3476]
-old: "4.48"

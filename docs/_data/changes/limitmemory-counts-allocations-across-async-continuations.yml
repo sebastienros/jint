@@ -1,10 +1,7 @@
 page: limits
 kind: change
-title: "LimitMemory counts allocations across async continuations"
-v4: "Counted on the current thread only; async work on other threads was not charged."
-v5: "Charges promise reactions, jobs and async modules to the operation."
-todo: "Raise LimitMemory if async scripts now exceed it."
-silent: false
-must: false
+title: "`LimitMemory` counts allocations across async continuations"
+v4: "Script that continued on another thread after an `await` was not counted."
+v5: "It is counted, on whatever thread the script continues."
+todo: "Raise `LimitMemory` if async scripts exceed it."
 refs: [3036]
-old: "4.8"

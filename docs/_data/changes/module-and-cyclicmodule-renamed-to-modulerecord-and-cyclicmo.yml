@@ -1,11 +1,9 @@
 page: async
 kind: change
-title: "Module and CyclicModule renamed to ModuleRecord and CyclicModuleRecord"
-v4: "Jint.Runtime.Modules.Module, ambiguous with Acornima.Ast.Module."
-v5: "Jint.Runtime.Modules.ModuleRecord."
-todo: "Rename in IModuleLoader implementations and remove the using alias."
+title: "`Module` and `CyclicModule` renamed to `ModuleRecord` and `CyclicModuleRecord`"
+v4: "`Jint.Runtime.Modules.Module`, ambiguous with `Acornima.Ast.Module`."
+v5: "`Jint.Runtime.Modules.ModuleRecord`."
+todo: "Rename it in your `IModuleLoader`, and remove the `using` alias."
 restore: "global using Module = Jint.Runtime.Modules.ModuleRecord;"
-silent: false
 must: true
 refs: [3311]
-old: "3.15"

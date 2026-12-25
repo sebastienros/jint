@@ -1,7 +1,4 @@
 page: clr
 kind: fix
-title: "A redefined length on a wrapped collection stays"
-silent: true
-must: false
+title: "A redefined `length` on a wrapped collection stays"
 refs: [4678]
-old: "4.244"

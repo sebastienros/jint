@@ -1,8 +1,5 @@
 page: language
 kind: fix
 title: "A yield* inside a loop delegates again each time"
-silent: true
-must: false
 also: "4.18.2"
 refs: [3505, 3506]
-old: "4.72"

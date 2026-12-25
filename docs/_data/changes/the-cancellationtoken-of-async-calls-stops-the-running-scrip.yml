@@ -1,10 +1,7 @@
 page: async
 kind: change
-title: "The CancellationToken of *Async calls stops the running script"
-v4: "The token was observed only while awaiting a pending promise; a running script or endless loop ignored it."
-v5: "A cancelled token prevents the run or stops it with OperationCanceledException; waits and started loads end too."
-todo: "Pass CancellationToken.None for work that must finish; catch both cancellation exceptions; discard or restore a cancelled engine."
-silent: false
-must: false
-refs: []
-old: "4.151"
+title: "The `CancellationToken` of `*Async` calls stops running script"
+v4: "The token was observed only while waiting for a promise. A running script ignored it."
+v5: "A cancelled token stops the script, or prevents the run, with `OperationCanceledException`."
+todo: "Pass `CancellationToken.None` for work that must finish. With `ObserveCancellation`, also catch `ExecutionCanceledException`."
+refs: [4226, 4260]

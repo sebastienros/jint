@@ -1,8 +1,5 @@
 page: language
 kind: fix
 title: "Parameter defaults cannot see the body's declarations"
-silent: true
-must: false
 also: "the next 4.x"
 refs: [5055]
-old: "4.318"

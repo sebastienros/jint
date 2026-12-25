@@ -1,7 +1,4 @@
 page: intl
 kind: fix
 title: "Calendar arithmetic works across the whole Temporal range"
-silent: true
-must: false
-refs: [3483, 3502]
-old: "4.70"
+refs: [3483, 3502, 3511, 3519]

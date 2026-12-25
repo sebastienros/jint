@@ -1,8 +1,5 @@
 page: limits
 kind: fix
-title: "Execution limits stop long calendar month arithmetic"
-silent: false
-must: false
+title: "Long calendar month arithmetic no longer escapes execution limits"
 also: "the next 4.x"
 refs: [3511, 3515]
-old: "4.80"

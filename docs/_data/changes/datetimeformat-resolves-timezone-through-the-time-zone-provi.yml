@@ -1,11 +1,8 @@
 page: intl
 kind: change
-title: "DateTimeFormat resolves timeZone through the time zone provider"
-v4: "On .NET Framework most IANA zones formatted as UTC time; host providers were ignored."
-v5: "The offset comes from Options.Temporal.TimeZoneProvider; an unknown zone is a RangeError."
+title: "`DateTimeFormat` resolves `timeZone` through the time zone provider"
+v4: "On .NET Framework most IANA zones formatted as UTC time; an `ITimeZoneProvider` of the host was ignored."
+v5: "The offset comes from `Options.Temporal.TimeZoneProvider`; a zone that this provider refuses is a `RangeError`."
 todo: "For full zone history on .NET Framework install a provider, such as one over NodaTime."
-silent: true
-must: false
 also: "the next 4.x"
 refs: [4867]
-old: "4.275"

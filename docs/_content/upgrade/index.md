@@ -1,24 +1,22 @@
 ---
 title: Upgrade from 4.x to 5
-nav_title: Start here
 description: Six steps from Jint 4.x to 5. Most applications rename some options and decide who may write to .NET objects.
 ---
-> [!NOTE]
-> Jint 5 is a preview. Stay on [4.18](/4.x/) in production until it is released.
-
 ## Can you upgrade?
+
+Stay on 4.18 in production until 5 is released.
 
 | Your application runs on | Jint 5 |
 |---|---|
 | .NET 10 or later | Yes |
-| .NET 8 or 9 | Yes, but it gets the slower .NET Standard 2.1 build, without web APIs. Move to .NET 10 |
+| .NET 8 or 9 | Yes, but it gets the .NET Standard 2.1 build, which has no web APIs. Move to .NET 10 |
 | .NET Framework 4.7.2 or later | Yes |
 | .NET Framework 4.6.2 to 4.7.1 | No. Stay on 4.x, which still gets fixes |
 | Unity and other .NET Standard 2.0 or 2.1 runtimes | Yes |
 
 ## 1. Update to 4.18.2 first
 
-More than 60 changes of Jint 5 are already in 4.18.2. Update to it, run your tests, and then go to 5. You then meet the changes in two small groups.
+About 50 changes of Jint 5 are already in 4.18.2. Update to it, run your tests, and then go to 5. You then meet the changes in two small groups.
 
 ## 2. Install 5 and fix the compile errors
 
@@ -26,27 +24,32 @@ Most errors are renamed options. [Names](names.md) lists every old name with its
 
 | Error | What to do |
 |---|---|
-| `CS1061` `Options` has no `Strict`, `LimitRecursion`, `AllowClrWrite`, … | Set the [property](names.md#options) |
+| `CS1955` `Options.Strict`, `Culture` or `RetainFunctionSourceText` cannot be used like a method | Set the [property](names.md#options) |
+| `CS1061` `Options` has no `LimitRecursion`, `AllowClrWrite`, … | Set the [property](names.md#options) |
 | `CS1061` `Options` has no `MaxStatements`, `TimeoutInterval`, `EnableModules`, … | Use the [new name](names.md#options) |
 | `CS1061` `JsValue` has no `AsDate`, `IsPrimitive`, … | Add `using Jint.Native;` |
 | `CS1061` `AdvancedOperations` has no `ProcessTasks`, … | Use [`engine.Tasks`](names.md#engine) |
 | `CS0246` `IObjectConverter` or `ITypeConverter` not found | Derive from [`ObjectConverter` or `ClrTypeConverter`](clr.md) |
 | `JINT0001`, `JINT0002` | The API may change in any release. [Accept it](errors.md) or avoid it |
 
-## 3. Search for two calls the compiler accepts
+## 3. Search for three calls the compiler accepts
 
-`Call("name")` ran its text as JavaScript in 4.x. It now fails when it is called. `Skip` on arguments silently becomes the lazy method of LINQ.
+- `engine.Call("name")` and `engine.Construct("Name")` ran their text as JavaScript in 4.x. In 5 they throw an `ArgumentException`.
+- `Skip` on arguments becomes the method of LINQ. It returns a lazy sequence, not an array.
+- `Convert.ToInt32(value)` and similar calls with a `JsValue` throw an `InvalidCastException`.
 
 ```csharp
 // 4.x
 engine.Call("add", 1, 2);
 var rest = arguments.Skip(1);
+var count = Convert.ToInt32(value);
 ```
 
 ```csharp
 // 5
 engine.Invoke("add", 1, 2);
-var rest = arguments.AsSpan(1).ToArray();
+var rest = arguments.Skip(1).ToArray();
+var count = (int) value.AsNumber();
 ```
 
 ## 4. Decide about the new defaults
@@ -56,10 +59,10 @@ These change what your scripts can do, without an error in your C# code.
 | In 5 | You notice | To get the old behavior |
 |---|---|---|
 | [Scripts cannot write to .NET objects](clr.md) | `host.Count = 5` does nothing, or throws a `TypeError` in strict mode | `options.Interop.AllowWrite = true;` |
-| [.NET arrays are copied](clr.md) | A script changes its copy, not your array | `options.Interop.ArrayConversion = ArrayConversionMode.LiveView;` |
-| [Only assemblies you name are searched](clr.md) | `importNamespace` finds nothing | `options.AllowClr(typeof(MyModel).Assembly);` |
+| [.NET arrays are copied](clr.md) | A script changes its copy, not your array | `options.Interop.ArrayConversion = ArrayConversionMode.LiveView;` and `AllowWrite` as above |
+| [Only assemblies you name are searched](clr.md) | After `AllowClr(typeof(MyModel).Assembly)`, scripts no longer find `System` types | `options.AllowClr(typeof(MyModel).Assembly, typeof(object).Assembly);` |
 | [Error details stay with the host](errors.md) | Scripts see a general message | `options.ExposeDetailedErrors();` |
-| [Time limits count work, not waiting](limits.md) | A script that awaits is not stopped | Add an `OperationDeadlineConstraint` |
+| [Time limits count work, not waiting](limits.md) | A script that waits for your code can take longer than its time limit | Pass a `CancellationToken` to the `*Async` call, which limits the total time |
 
 > [!WARNING]
 > Do not set all of them back at once. The new defaults protect you from scripts that you did not write.
@@ -77,7 +80,7 @@ new Intl.NumberFormat("en", { style: "currency", currency: "SEK" }).format(5)
 
 ## 6. Run your tests with the checks turned on
 
-If your application has classes that derive from `ObjectInstance`, let Jint check them during your tests:
+If your application has classes that derive from `ObjectInstance`, let Jint check them during your tests. Set the switch before you create the first `Engine`:
 
 ```csharp
 AppContext.SetSwitch("Jint.EnableHostContractVerification", true);

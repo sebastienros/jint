@@ -1,11 +1,8 @@
 page: clr
 kind: change
 title: "Indexes on wrapped collections behave like array indexes"
-v4: "Out-of-range index on a wrapped list throws ArgumentOutOfRangeException out of Evaluate; x[3] and x[\"3\"] can differ."
-v5: "Reads give undefined; writes past the end grow a growable list; others are ignored, or TypeError in strict mode."
-todo: "Remove catch blocks for ArgumentOutOfRangeException; expose IReadOnlyList<T> where scripts must not grow the list."
-silent: true
-must: false
+v4: "Out-of-range index on a wrapped list throws `ArgumentOutOfRangeException` out of `Evaluate`; `x[3]` and `x[\"3\"]` can differ."
+v5: "Reads give `undefined`; writes past the end grow a growable list; others are ignored, or `TypeError` in strict mode."
+todo: "Remove catch blocks for `ArgumentOutOfRangeException`; expose `IReadOnlyList<T>` where scripts must not grow the list."
 also: "4.18.2"
 refs: [3384, 3416]
-old: "4.40"

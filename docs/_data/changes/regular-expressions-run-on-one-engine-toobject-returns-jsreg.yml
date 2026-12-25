@@ -1,10 +1,8 @@
 page: language
 kind: change
-title: "Regular expressions run on one engine; ToObject returns JsRegExp"
-v4: "Most patterns ran on .NET Regex; ToObject() of a script RegExp returned a Regex."
-v5: "All script patterns run on one ECMAScript engine; the host receives a JsRegExp, which does not bind to Regex parameters."
-todo: "Take JsRegExp or string instead of Regex; read Source and Flags; match through the exec method."
-silent: false
+title: "A script `RegExp` reaches .NET as `JsRegExp`, not `Regex`"
+v4: "`ToObject()` returned a `Regex`, and `/a/` could be passed to a `Regex` parameter."
+v5: "`ToObject()` returns the `JsRegExp`; passing `/a/` to a `Regex` parameter throws. Patterns no longer run on .NET `Regex`."
+todo: "Take a `JsRegExp` and read `Source` and `Flags`. To match from C#, call the object's `exec` method."
 must: true
-refs: []
-old: "4.161"
+refs: [4300]

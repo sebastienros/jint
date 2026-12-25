@@ -1,0 +1,7 @@
+page: intl
+kind: change
+title: "Temporal refuses the calendar islamic"
+v4: "Strings, constructors and `withCalendar` accepted islamic, but the fields were ISO fields and add failed."
+v5: "islamic is a `RangeError` everywhere in Temporal, unless an `ICalendarProvider` claims it."
+todo: "Use islamic-civil, islamic-tbla or islamic-umalqura."
+refs: [4944]

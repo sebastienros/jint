@@ -1,8 +1,5 @@
 page: language
 kind: fix
 title: "Six built-ins run steps in specified order"
-silent: true
-must: false
 also: "the next 4.x"
 refs: [4815, 4816, 4817, 4818, 4819, 4820]
-old: "4.268"

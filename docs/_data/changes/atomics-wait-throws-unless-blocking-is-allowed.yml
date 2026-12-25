@@ -1,11 +1,8 @@
 page: limits
 kind: change
-title: "Atomics.wait throws unless blocking is allowed"
-v4: "Atomics.wait could block the calling thread without limit."
-v5: "It throws a TypeError; Atomics.waitAsync still works."
-todo: "Set AgentCanSuspend = true for worker-like hosts."
+title: "`Atomics.wait` throws unless blocking is allowed"
+v4: "`Atomics.wait` could block the calling thread without limit."
+v5: "It throws a `TypeError`. `Atomics.waitAsync` still works."
+todo: "Set `AgentCanSuspend` if scripts may block the thread of the engine."
 restore: "options.AgentCanSuspend = true;"
-silent: false
-must: false
 refs: [3058]
-old: "4.6"

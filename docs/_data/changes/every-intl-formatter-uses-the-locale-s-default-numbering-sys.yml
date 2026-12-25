@@ -1,7 +1,4 @@
 page: intl
 kind: fix
-title: "Every Intl formatter uses the locale's default numbering system"
-silent: true
-must: false
+title: "A provider's default numbering system reaches every Intl formatter"
 refs: [3418, 3458]
-old: "4.43"

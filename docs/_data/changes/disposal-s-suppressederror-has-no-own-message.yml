@@ -1,7 +1,4 @@
 page: errors
 kind: fix
-title: "Disposal's SuppressedError has no own message"
-silent: true
-must: false
+title: "The `SuppressedError` of `using` has no own `message`"
 refs: [4494, 4533]
-old: "4.227"

@@ -4,7 +4,4 @@ title: "Compact and scientific notation keep currency, percent, unit"
 v4: "notation other than standard dropped the symbol, percent sign and unit: 1.2K."
 v5: "The style is kept: $1.2K, 123K%, 1.2M m."
 todo: "Remove code that adds the symbol, sign or unit itself."
-silent: true
-must: false
 refs: [4958]
-old: "4.303"

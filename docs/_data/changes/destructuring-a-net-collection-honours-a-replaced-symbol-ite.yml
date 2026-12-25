@@ -1,8 +1,5 @@
 page: clr
 kind: fix
-title: "Destructuring a .NET collection honours a replaced Symbol.iterator"
-silent: true
-must: false
+title: "Destructuring a .NET collection honours a replaced `Symbol.iterator`"
 also: "4.18.2"
 refs: [4427, 4456]
-old: "4.209"

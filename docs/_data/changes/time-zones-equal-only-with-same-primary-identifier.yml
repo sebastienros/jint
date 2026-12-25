@@ -3,10 +3,7 @@ kind: change
 title: "Time zones equal only with same primary identifier"
 v4: "On .NET 8+, zones sharing one Windows zone were equal; on .NET Framework, links never were."
 v5: "Equality follows ECMA-402 primary identifiers from an embedded table, on every platform."
-todo: "Do not use ZonedDateTime.equals to group zones by Windows zone."
+todo: "Do not use `ZonedDateTime.equals` to group zones by Windows zone."
 restore: "Derive from DefaultTimeZoneProvider and override GetPrimaryTimeZoneIdentifier"
-silent: true
-must: false
 also: "the next 4.x"
 refs: [4862]
-old: "4.272"

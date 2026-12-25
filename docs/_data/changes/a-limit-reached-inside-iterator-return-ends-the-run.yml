@@ -1,11 +1,8 @@
 page: limits
 kind: change
-title: "A limit reached inside iterator return ends the run"
-v4: "A timeout, recursion or size limit hit in return() while an error closed the iterator was swallowed."
-v5: "The limit's exception always reaches the host."
-todo: "Expect limit exceptions from scripts that used to finish."
-silent: false
-must: false
+title: "A limit reached inside iterator `return()` ends the run"
+v4: "A limit reached in `return()`, while an error closed the iterator, was ignored."
+v5: "The exception of the limit always reaches the host."
+todo: "Expect limit exceptions from scripts that finished before."
 also: "4.18.2"
 refs: [4547]
-old: "4.232"

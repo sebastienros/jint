@@ -1,12 +1,9 @@
 page: clr
 kind: change
-title: "Projected System.Type hides its reflection-invocation members"
-v4: "Script holding a projected Type could call InvokeMember, CreateInstance and others although system reflection was off."
-v5: "Those members read as undefined while Interop.AllowSystemReflection is off, the default."
+title: "Projected `System.Type` hides its reflection-invocation members"
+v4: "Script holding a projected Type could call `InvokeMember`, `CreateInstance` and others although system reflection was off."
+v5: "Those members read as `undefined` while `Interop.AllowSystemReflection` is off, the default."
 todo: "Set the option only if trusted script must invoke through reflection."
-restore: "options.Interop.AllowSystemReflection = true"
-silent: true
-must: false
+restore: "options.Interop.AllowSystemReflection = true;"
 also: "4.18.2"
 refs: [4748, 4749]
-old: "4.255"

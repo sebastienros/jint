@@ -1,10 +1,8 @@
 page: values
 kind: change
-title: "As, AsInstance and TryCast removed: use C# as"
-v4: "Four JsValueExtensions methods wrap the as operator; AsInstance returns null despite a non-nullable type."
+title: "`As`, `AsInstance` and `TryCast` removed: use C# `as`"
+v4: "Four `JsValueExtensions` methods wrap the `as` operator; `AsInstance` returns `null` despite a non-nullable type."
 v5: "Removed."
-todo: "Write value as T, value is T t, or (T) value; put failure code in the is-not branch."
-silent: false
+todo: "Write `value as T`, `value is T t`, or `(T) value`; handle the failure where the test is false."
 must: true
 refs: [3319]
-old: "2.4"
