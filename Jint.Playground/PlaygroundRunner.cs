@@ -97,6 +97,9 @@ internal sealed class PlaygroundRunner
         using var engine = new Engine(o =>
         {
             o.Strict = options.Strict;
+
+            // The formatter tells a class from a function by its text, and a browser's engine always has the text.
+            o.RetainFunctionSourceText = true;
             if (culture is not null)
             {
                 o.Culture = culture;

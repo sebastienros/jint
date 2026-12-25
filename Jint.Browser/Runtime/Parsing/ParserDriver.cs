@@ -1421,7 +1421,7 @@ internal sealed partial class ParserDriver : IDisposable
         _pendingModuleWaits.Add(cancellation);
         loader.PendingScripts++;
         BeginResourceDelay();
-        var finish = new ClrFunction(engine, realm, "", (_, _) =>
+        var finish = ClrFunction.CreateBuiltIn(engine, realm, "", (_, _) =>
         {
             Finish(timedOut: false);
             return JsValue.Undefined;

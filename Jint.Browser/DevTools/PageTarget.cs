@@ -72,7 +72,7 @@ internal sealed partial class PageTarget : DevToolsTarget, IPageObserver
     /// Chrome names a page's main frame with a string of its own, and every client treats the two as opaque
     /// and independent. Making them one string is a decision rather than a shortcut: a client that matches
     /// the frame it navigated against the execution context it evaluates in gets the same value from both,
-    /// and there is exactly one scripted frame per page here for a second identifier to distinguish.
+    /// and the protocol names no other frame that a second identifier would distinguish.
     /// </remarks>
     internal string FrameId => TargetId;
 

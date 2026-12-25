@@ -1,13 +1,11 @@
-# Agent instructions: the native markup parser
+# The native markup parser
 
-> Read this before touching `Jint.HtmlParser/`, its tests, generated vocabularies or package contracts.
-> Read the repository [AGENTS.md](../AGENTS.md) first. The [contributor guide](CONTRIBUTING.md) contains
-> implementation recipes; the [package README](README.md) owns embedding usage and threading limits.
+Governs `Jint.HtmlParser/`, its tests, generated vocabularies and package contracts. The
+[contributor guide](CONTRIBUTING.md) has the recipes, the [package README](README.md) the use in a host.
 
 ## Ownership and public contracts
 
-The dependency is Browser → parser. Never reference Jint, Browser or AngleSharp from the parser;
-AngleSharp is a benchmark comparison control only. Native nodes own identity, tree/attribute links,
+The dependency is Browser → parser. Do not reference Jint, Browser or AngleSharp from the parser. Native nodes own identity, tree/attribute links,
 namespaces, template/shadow relations, mutation records and intrinsic HTML control state. Browser owns
 script realms, WebIDL wrappers, scheduling, networking and synthetic layout. Do not add a second DOM
 store or eager per-node Browser work. Hooks are engine-free interfaces/delegates with a cheap unused guard.
@@ -45,7 +43,7 @@ return partial output. XPath cancellation brackets BCL work and is not a hard ti
 Document construction performs grammar-required repair and control history. Embedded CSS, SVG values,
 selectors and script text remain uninterpreted until the consumer explicitly demands them. Public CSS
 methods return immutable syntax; internal CSSOM follows the [renderless text boundary](CONTRIBUTING.md#renderless-css-boundary).
-Do not restore eager typed property evaluation or let one unsupported nested rule poison a whole cascade.
+One nested rule that is not supported does not make the rest of a cascade invalid.
 
 After safe publication, immutable links/names/data/attribute inspection and independent serialization
 may run concurrently. DOM string materialization uses a separate atomically published reference cache;

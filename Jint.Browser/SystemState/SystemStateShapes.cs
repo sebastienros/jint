@@ -102,7 +102,7 @@ internal static class SystemStateShapes
     /// https://html.spec.whatwg.org/multipage/system-state.html#plugin — no instance ever exists, so every
     /// member refuses whatever it is called on.
     /// </summary>
-    private static JsObjectShape BuildPluginShape() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildPluginShape() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("Plugin")
         .Accessor("name", static (t, _) => Of(t, SystemInterface.Plugin, "name"))
@@ -119,7 +119,7 @@ internal static class SystemStateShapes
     /// <c>Plugin</c>, no instance exists and every member refuses its receiver. It is exposed because
     /// <c>GamepadEvent</c>'s dictionary names it and because <c>'Gamepad' in window</c> is how a page asks.
     /// </summary>
-    private static JsObjectShape BuildGamepadShape() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildGamepadShape() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("Gamepad")
         .Accessor("id", static (t, _) => Of(t, SystemInterface.Gamepad, "id"))
@@ -136,7 +136,7 @@ internal static class SystemStateShapes
     /// https://html.spec.whatwg.org/multipage/system-state.html#pluginarray — empty, because
     /// <c>pdfViewerEnabled</c> is false and HTML then says there are no plugins to list.
     /// </summary>
-    private static JsObjectShape BuildPluginArrayShape() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildPluginArrayShape() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("PluginArray")
         .Method("refresh", static (t, _) =>
@@ -155,7 +155,7 @@ internal static class SystemStateShapes
         .Build();
 
     /// <summary>https://html.spec.whatwg.org/multipage/system-state.html#mimetype — like <c>Plugin</c>, never instantiated.</summary>
-    private static JsObjectShape BuildMimeTypeShape() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildMimeTypeShape() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("MimeType")
         .Accessor("type", static (t, _) => Of(t, SystemInterface.MimeType, "type"))
@@ -165,7 +165,7 @@ internal static class SystemStateShapes
         .Build();
 
     /// <summary>https://html.spec.whatwg.org/multipage/system-state.html#mimetypearray</summary>
-    private static JsObjectShape BuildMimeTypeArrayShape() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildMimeTypeArrayShape() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("MimeTypeArray")
         .Accessor("length", static (t, _) =>
@@ -191,7 +191,7 @@ internal static class SystemStateShapes
     }
 
     /// <summary>https://wicg.github.io/ua-client-hints/#navigatoruadata</summary>
-    private static JsObjectShape BuildUserAgentDataShape() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildUserAgentDataShape() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("NavigatorUAData")
         .Accessor("brands", static (t, _) => NavigatorUserAgentData.Brands(Of(t, SystemInterface.NavigatorUAData, "brands")))
@@ -204,7 +204,7 @@ internal static class SystemStateShapes
         .Build();
 
     /// <summary>https://w3c.github.io/permissions/#permissions-interface</summary>
-    private static JsObjectShape BuildPermissionsShape() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildPermissionsShape() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("Permissions")
         .PromiseMethod("query", static (t, args) => NavigatorPermissions.Query(
@@ -213,7 +213,7 @@ internal static class SystemStateShapes
         .Build();
 
     /// <summary>https://w3c.github.io/permissions/#permissionstatus-interface</summary>
-    private static JsObjectShape BuildPermissionStatusShape() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildPermissionStatusShape() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("PermissionStatus")
         .Accessor("state", static (t, _) => JsString.Create(SystemBrand.Of<JsPermissionStatus>(t, "PermissionStatus", "state").State))
@@ -227,7 +227,7 @@ internal static class SystemStateShapes
     /// https://storage.spec.whatwg.org/#storagemanager — nothing a page stores here is quota-managed and
     /// nothing is ever persisted, so the usage is zero and both persistence questions answer false.
     /// </summary>
-    private static JsObjectShape BuildStorageManagerShape() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildStorageManagerShape() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("StorageManager")
         .PromiseMethod("persisted", static (t, _) => ResolvedWith(Of(t, SystemInterface.StorageManager, "persisted"), JsBoolean.False))
@@ -250,7 +250,7 @@ internal static class SystemStateShapes
     /// <summary>https://notifications.spec.whatwg.org/#api</summary>
     private static JsObjectShape BuildNotificationShape()
     {
-        var builder = new JsObjectShape.Builder()
+        var builder = JsObjectShape.CreateBuiltInBuilder()
             .PerRealmSlot("constructor")
             .ToStringTag("Notification");
 
@@ -296,7 +296,7 @@ internal static class SystemStateShapes
     /// <c>orientation</c> and the three members Chrome adds for multi-screen windows, all describing one
     /// screen exactly the size of the viewport.
     /// </summary>
-    private static JsObjectShape BuildScreenShape() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildScreenShape() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("Screen")
         .Accessor("availWidth", static (t, _) => JsNumber.Create(Of(t, SystemInterface.Screen, "availWidth").Runtime.Viewport.Width))
@@ -332,7 +332,7 @@ internal static class SystemStateShapes
         .Build();
 
     /// <summary>https://w3c.github.io/screen-orientation/#screenorientation-interface</summary>
-    private static JsObjectShape BuildScreenOrientationShape() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildScreenOrientationShape() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("ScreenOrientation")
         .PromiseMethod("lock", static (t, args) =>
@@ -376,7 +376,7 @@ internal static class SystemStateShapes
     /// <summary>https://drafts.csswg.org/cssom-view/#the-visualviewport-interface</summary>
     private static JsObjectShape BuildVisualViewportShape()
     {
-        var builder = new JsObjectShape.Builder()
+        var builder = JsObjectShape.CreateBuiltInBuilder()
             .PerRealmSlot("constructor")
             .ToStringTag("VisualViewport")
             .Accessor("offsetLeft", static (t, _) => Zero(t, "offsetLeft"))

@@ -131,7 +131,7 @@ internal static class AnimationShapes
         }, length: 1)
         .Build();
 
-    private static JsObjectShape.Builder Base(string name) => new JsObjectShape.Builder().PerRealmSlot("constructor").ToStringTag(name);
+    private static JsObjectShape.Builder Base(string name) => JsObjectShape.CreateBuiltInBuilder().PerRealmSlot("constructor").ToStringTag(name);
     private static JsAnimationEffect EffectOf(JsValue t, string name) => SystemBrand.Of<JsAnimationEffect>(t, "AnimationEffect", name);
     private static JsKeyframeEffect Keyframes(JsValue t, string name) => SystemBrand.Of<JsKeyframeEffect>(t, "KeyframeEffect", name);
     private static JsAnimation AnimationOf(JsValue t, string name) => SystemBrand.Of<JsAnimation>(t, "Animation", name);

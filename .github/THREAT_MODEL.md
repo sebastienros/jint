@@ -420,10 +420,10 @@ quota.
 - `Constraints.StackOverflowGuard` probes the remaining native stack on every interpreted
   function entry and converts exhaustion to a catchable `RangeError`.
 - `ForUntrustedCode` requires a finite recursion limit and enables `StackOverflowGuard`.
-- The older `Constraints.MaxExecutionStackCount` lane can move call-expression recursion
-  to a fresh thread.
-- The untrusted-script configuration report identifies disabled, saturated, or shadowed stack
-  protections.
+- `Constraints.MaxExecutionStackCount` moves a recursion of script functions to a fresh thread, up
+  to its count. The guard stays armed beside it for native code, which cannot move.
+- The untrusted-script configuration report identifies disabled or saturated stack protections,
+  and `MaxExecutionStackCount` when it is set.
 
 **Missing or residual mitigation.**
 
@@ -431,15 +431,17 @@ quota.
   process-termination risk.
 - `LimitRecursion` counts repeated function definitions rather than every possible function
   entry shape.
-- `MaxExecutionStackCount` only covers call expressions and takes precedence over the more
-  complete stack overflow guard.
+- With `MaxExecutionStackCount` set, a script's recursion can take up further threads. Their
+  stacks count toward no limit, `LimitMemory` included: a script that spread its recursion over
+  many functions, which `LimitRecursion` counts separately, took up about 150 threads and more than
+  200 MB of stack under a 64 MB memory limit.
 - The guard covers entry into interpreted functions, not arbitrary native stack consumption in
   host callbacks or the CLR.
 - A timeout alone is not a reliable stack-overflow defense.
 
 **Required host action.** Leave `StackOverflowGuard` enabled (or set it explicitly in a hardened
-profile) and configure a tested recursion limit. Do not select the older
-`MaxExecutionStackCount` lane for untrusted code unless its partial coverage is intentional.
+profile) and configure a tested recursion limit. Do not set `MaxExecutionStackCount` for
+untrusted code.
 Keep process isolation so a runtime or host stack failure cannot kill unrelated server workloads.
 
 ### TM-08: Blocking host calls and `Atomics.wait` evade timely cancellation

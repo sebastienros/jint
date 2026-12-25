@@ -9,7 +9,9 @@ using Jint.HtmlParser.Css.Values;
 
 namespace Jint.Browser.Dom.Views;
 
-// CSS Cascade 5 §§6–7. All Browser consumers enter the same native, on-demand query.
+// CSS Cascade 5 §§6–7. All Browser consumers enter the same native, on-demand query: script, layout, the
+// accessibility tree and the protocol. A read that goes around it is missed by CssRuleUsage. A traversal is reused
+// while nothing a style observes has changed; docs/design/layout-invalidation.md lists what ends it.
 internal static class CssCascade
 {
     internal static NativeCssComputedStyle? Of(Element element)

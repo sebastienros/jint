@@ -27,7 +27,7 @@ public sealed class ParseLimits
         init => _maxTokenCharacters = value >= 0 ? value : throw new ArgumentOutOfRangeException(nameof(value));
     }
 
-    /// <summary>Maximum nested CSS functions and simple blocks.</summary>
+    /// <summary>Maximum nesting of open HTML or XML elements, or of CSS functions and blocks.</summary>
     public int MaxNestingDepth
     {
         get => _maxNestingDepth;

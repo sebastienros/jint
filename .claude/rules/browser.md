@@ -1,22 +1,16 @@
 ---
 paths:
-  - "Jint.Browser/**"
+  - "Jint.Browser/Page*.cs"
+  - "Jint.Browser/Layout/**"
+  - "Jint.Browser/Workers/**"
+  - "Jint.Browser/Extraction/**"
   - "Jint.Tests.Browser/**"
   - "tools/dom-bindings/**"
 ---
 
-Each file below loads when you open something in its directory, and from nowhere else. Read the ones that match the
-change before you edit a file they do not load from: anything under `Jint.Tests.Browser/` or `tools/dom-bindings/`,
-and the parts of `Jint.Browser/` named with their file below.
+These files are governed by an `AGENTS.md` that does not load from here. Read it before you change them:
 
-- [`Jint.Browser/AGENTS.md`](../../Jint.Browser/AGENTS.md): native parser versus Browser ownership, parsing-performance hooks, the
-  LightPanda scope, observer delivery, public seams and the public API baseline.
-- [`Jint.Browser/Dom/AGENTS.md`](../../Jint.Browser/Dom/AGENTS.md): the binding contract, conversions, native identity and shared shapes. The
-  regeneration commands are in [`tools/dom-bindings/README.md`](../../tools/dom-bindings/README.md).
-- [`Jint.Browser/Events/AGENTS.md`](../../Jint.Browser/Events/AGENTS.md): dispatch, activation, focus and input.
-- [`Jint.Browser/Runtime/AGENTS.md`](../../Jint.Browser/Runtime/AGENTS.md): the page loop, budgets, navigation and the flat geometry documented in
-  [`Layout/box-model.md`](../../Jint.Browser/Layout/box-model.md). It also governs `Layout/`, `Workers/` and the `Page*.cs` files.
-- [`Jint.Browser/Runtime/Parsing/AGENTS.md`](../../Jint.Browser/Runtime/Parsing/AGENTS.md): cooperative native parsing on the page loop, resource pumping
-  and child-frame realms.
-- [`Jint.Browser/DevTools/AGENTS.md`](../../Jint.Browser/DevTools/AGENTS.md): page targets and protocol domains.
-- [`Jint.Browser/Accessibility/AGENTS.md`](../../Jint.Browser/Accessibility/AGENTS.md): accessibility and extraction. It also governs `Extraction/`.
+- `Jint.Browser/Page*.cs`, `Layout/` and `Workers/`: [Runtime](../../Jint.Browser/Runtime/AGENTS.md).
+- `Jint.Browser/Extraction/`: [Accessibility](../../Jint.Browser/Accessibility/AGENTS.md).
+- `tools/dom-bindings/`: [Dom](../../Jint.Browser/Dom/AGENTS.md).
+- `Jint.Tests.Browser/`: [Browser](../../Jint.Browser/AGENTS.md), the file of the area you test, and [Tests](../../Jint.Tests/AGENTS.md).

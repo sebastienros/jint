@@ -72,7 +72,7 @@ internal sealed partial class DateTimeFormatPrototype : Prototype
     /// </summary>
     private ClrFunction CreateBoundFormat(JsDateTimeFormat dateTimeFormat)
     {
-        return new ClrFunction(Engine, _realm, "", (_, args) =>
+        return ClrFunction.CreateBuiltIn(Engine, _realm, "", (_, args) =>
         {
             var dateValue = args.At(0);
             var formattable = ToDateTimeFormattable(dateValue);

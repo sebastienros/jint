@@ -114,7 +114,7 @@
     // takeCoverageDelta and stopRuleUsageTracking, with the styleSheetAdded stream and getStyleSheetText a
     // client needs to make sense of an offset. Style sheet editing, rule matching, font and animation
     // tracking are the rest of the domain. This domain reconciles sheets when a client asks rather than
-    // watching changes, so styleSheetChanged and styleSheetRemoved remain absent; see DevTools/AGENTS.md.
+    // watching changes, so styleSheetChanged and styleSheetRemoved remain absent; see CssStyleSheetTracker.
     {
       "domain": "CSS",
       "commands": [
@@ -192,9 +192,9 @@
   // Network's four WebSocket events are here, over the engine's own WebSocketObserver: a socket's creation,
   // both of its handshakes and its close. webSocketFrameSent, webSocketFrameReceived and webSocketFrameError
   // are absent because that observer is never told about a frame, and eventSourceMessageReceived because a
-  // stream is observed as bytes rather than as the events they decode into. The timing document is absent
-  // because no phase of a request is measured. Network.requestServedFromCache is never sent: there is no
-  // cache.
+  // stream is observed as bytes rather than as the events they decode into. The timing document has the one
+  // interval that the transport measures; its other phases are -1. Network.requestServedFromCache is never
+  // sent: there is no cache.
   //
   // Emulation is effective rather than stored: the media type and the Level 5 preference features feed the
   // page's own media environment, so matchMedia answers them and a MediaQueryList whose answer moved fires

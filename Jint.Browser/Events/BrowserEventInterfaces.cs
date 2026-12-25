@@ -1326,7 +1326,7 @@ internal static class BrowserEventInterfaces
     }
 
     private static JsObjectShape.Builder Base(string name)
-        => new JsObjectShape.Builder()
+        => JsObjectShape.CreateBuiltInBuilder()
             .ToStringTag(name)
             .PerRealmSlot("constructor", enumerable: false);
 

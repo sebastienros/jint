@@ -619,7 +619,7 @@ internal sealed partial class RuntimeDomain : RuntimeDomainBase, IBindingListene
         // anything they let escape erupts out of the host's own pump. Describing the settled value can fail
         // -- a by-value result the protocol has no form for is a refusal -- and the client is what should
         // hear about it.
-        var onFulfilled = new ClrFunction(engine, "", (_, arguments) =>
+        var onFulfilled = ClrFunction.CreateBuiltIn(engine, "", (_, arguments) =>
         {
             try
             {
@@ -638,7 +638,7 @@ internal sealed partial class RuntimeDomain : RuntimeDomainBase, IBindingListene
             return JsValue.Undefined;
         });
 
-        var onRejected = new ClrFunction(engine, "", (_, arguments) =>
+        var onRejected = ClrFunction.CreateBuiltIn(engine, "", (_, arguments) =>
         {
             try
             {

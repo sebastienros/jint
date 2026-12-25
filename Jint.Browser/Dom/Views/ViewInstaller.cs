@@ -79,14 +79,14 @@ internal static class ViewInstaller
     /// <summary>
     /// https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#the-domparser-interface
     /// </summary>
-    private static JsObjectShape BuildDomParserShape() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildDomParserShape() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("DOMParser")
         .Method("parseFromString", static (t, args) => JsDomParser.Brand(t, "parseFromString").ParseFromString(args), length: 2)
         .Build();
 
     /// <summary>https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#the-sanitizer-interface</summary>
-    private static JsObjectShape BuildSanitizerShape() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildSanitizerShape() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("Sanitizer")
         .Method("get", static (t, _) => JsSanitizer.Brand(t, "get").Get())
@@ -104,7 +104,7 @@ internal static class ViewInstaller
         .Build();
 
     /// <summary>https://w3c.github.io/DOM-Parsing/#the-xmlserializer-interface</summary>
-    private static JsObjectShape BuildXmlSerializerShape() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildXmlSerializerShape() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("XMLSerializer")
         .Method("serializeToString", static (t, args) =>
@@ -115,7 +115,7 @@ internal static class ViewInstaller
         .Build();
 
     /// <summary>https://w3c.github.io/selection-api/#selection-interface</summary>
-    private static JsObjectShape BuildSelectionShape() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildSelectionShape() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("Selection")
         .Accessor("anchorNode", Selection("anchorNode", static (t, _) => JsSelection.Brand(t, "anchorNode").AnchorNode))
@@ -152,7 +152,7 @@ internal static class ViewInstaller
     /// https://dom.spec.whatwg.org/#interface-nodefilter — a callback interface, so its interface object is
     /// a plain object carrying the constants and nothing callable.
     /// </summary>
-    private static JsObjectShape BuildNodeFilterShape() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildNodeFilterShape() => JsObjectShape.CreateBuiltInBuilder()
         .ToStringTag("NodeFilter")
         .Constant("FILTER_ACCEPT", JsNumber.Create(NodeFilters.Accept))
         .Constant("FILTER_REJECT", JsNumber.Create(NodeFilters.Reject))
@@ -176,13 +176,13 @@ internal static class ViewInstaller
     /// https://drafts.csswg.org/cssom/#namespacedef-css — a namespace object, so no constructor and no
     /// prototype.
     /// </summary>
-    private static JsObjectShape BuildCssNamespaceShape() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildCssNamespaceShape() => JsObjectShape.CreateBuiltInBuilder()
         .ToStringTag("CSS")
         .Method("escape", static (_, args) => JsCssNamespace.Escape(args), length: 1)
         .PerRealmSlot("supports", static owner =>
         {
             var realm = DomRealm.Of(owner.Engine, owner.CreationRealm);
-            return new ClrFunction(owner.Engine, realm.OwningRealm, "supports",
+            return ClrFunction.CreateBuiltIn(owner.Engine, realm.OwningRealm, "supports",
                 (_, args) => JsCssNamespace.Supports(realm, args), 1);
         }, enumerable: true)
         .Build();
@@ -192,7 +192,7 @@ internal static class ViewInstaller
     /// The whole interface, and it is three operations: what a page has no way to observe is that the fix
     /// never moves, so <c>watchPosition</c> delivers once. <see cref="JsGeolocation"/> says why.
     /// </remarks>
-    private static JsObjectShape BuildGeolocationShape() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildGeolocationShape() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("Geolocation")
         .Method("getCurrentPosition", static (t, args) => JsGeolocation.Brand(t, "getCurrentPosition").GetCurrentPosition(args), length: 1)
@@ -201,7 +201,7 @@ internal static class ViewInstaller
         .Build();
 
     /// <summary>https://dom.spec.whatwg.org/#interface-xpathevaluator — the three members of the mixin.</summary>
-    private static JsObjectShape BuildXPathEvaluatorShape() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildXPathEvaluatorShape() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("XPathEvaluator")
         .Method("createExpression", static (t, args) => JsXPathEvaluator.Brand(t, "createExpression").CreateExpression(args), length: 1)
@@ -214,7 +214,7 @@ internal static class ViewInstaller
         .Build();
 
     /// <summary>https://dom.spec.whatwg.org/#interface-xpathexpression</summary>
-    private static JsObjectShape BuildXPathExpressionShape() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildXPathExpressionShape() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("XPathExpression")
         .Method("evaluate", static (t, args) => JsXPathExpression.Brand(t, "evaluate").Evaluate(args), length: 1)
@@ -223,7 +223,7 @@ internal static class ViewInstaller
     /// <summary>https://dom.spec.whatwg.org/#interface-xpathresult</summary>
     private static JsObjectShape BuildXPathResultShape()
     {
-        var builder = new JsObjectShape.Builder()
+        var builder = JsObjectShape.CreateBuiltInBuilder()
             .PerRealmSlot("constructor")
             .ToStringTag("XPathResult");
 
@@ -250,7 +250,7 @@ internal static class ViewInstaller
     }
 
     /// <summary>https://drafts.csswg.org/cssom-view/#mediaquerylistevent</summary>
-    private static JsObjectShape BuildMediaQueryListEventShape() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildMediaQueryListEventShape() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("MediaQueryListEvent")
         .Accessor("media", static (t, _) => JsString.Create(JsMediaQueryListEvent.Brand(t, "media").Media))

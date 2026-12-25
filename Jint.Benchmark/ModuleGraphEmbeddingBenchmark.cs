@@ -277,8 +277,8 @@ public class ModuleGraphEmbeddingBenchmark
 
         // The steady-state row's engine gets its own loader and is warmed with exactly this row's workload
         // and nothing else: one import, one export lookup, one data object, one render. Warming it with any
-        // other row's script would hand it that row's globals and handler-tree state (AGENTS.md, "Never warm
-        // one engine with more than one row's workload").
+        // other row's script would hand it that row's globals and handler-tree state (the "one engine per
+        // row" rule in AGENTS.md).
         var warmLoader = new SharedPreparedLoader();
         _warmEngine = new Engine(options => options.UseModules(warmLoader));
         var warmNamespace = _warmEngine.Modules.Import(EntryKey);

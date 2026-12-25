@@ -197,13 +197,13 @@ internal sealed class JsFetchEvent : JsEvent
         // given promise has already been settled."
         _pendingPromises++;
 
-        var onFulfilled = new ClrFunction(_engine, "", (_, _) =>
+        var onFulfilled = ClrFunction.CreateBuiltIn(_engine, "", (_, _) =>
         {
             _pendingPromises--;
             return Undefined;
         }, 1, PropertyFlag.Configurable);
 
-        var onRejected = new ClrFunction(_engine, "", (_, _) =>
+        var onRejected = ClrFunction.CreateBuiltIn(_engine, "", (_, _) =>
         {
             _pendingPromises--;
 

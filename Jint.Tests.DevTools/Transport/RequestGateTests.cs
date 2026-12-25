@@ -183,6 +183,33 @@ public class RequestGateTests
         server.Targets.Should().BeEmpty();
     }
 
+    [TestCase("rebound.attacker.example", null)]
+    [TestCase("127.0.0.1", "https://attacker.example")]
+    public async Task ActivatingAndClosingATargetAreRefusedToo(string hostName, string? origin)
+    {
+        await using var server = await StartedAsync(new DevToolsServerOptions { EngineFactory = () => new Engine() });
+        var allowed = Authority("127.0.0.1", server);
+        (await SendAsync(server, "/json/new", allowed)).Status.Should().Be(200);
+        var target = server.Targets.Should().ContainSingle().Which;
+
+        string[] paths = ["/json/activate/" + target.TargetId, "/json/close/" + target.TargetId];
+        foreach (var path in paths)
+        {
+            var (status, _) = await SendAsync(server, path, Authority(hostName, server), origin);
+            status.Should().Be(403, path);
+        }
+
+        server.Targets.Should().ContainSingle();
+
+        // The same requests from an allowed caller succeed, so it was the gate that refused them.
+        foreach (var path in paths)
+        {
+            (await SendAsync(server, path, allowed)).Status.Should().Be(200, path);
+        }
+
+        server.Targets.Should().BeEmpty();
+    }
+
     [TestCase("GET")]
     [TestCase("POST")]
     [TestCase("HEAD")]

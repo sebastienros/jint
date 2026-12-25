@@ -16,7 +16,7 @@ namespace Jint.Runtime.Interpreter.Expressions;
 /// again from the bottom of a deep recursion, with less stack left than a long chain needs.
 /// </para>
 /// <para>
-/// It probes the way a call expression does. With <c>MaxExecutionStackCount</c> set, a stack that runs low moves
+/// It probes the way a function does. With <c>MaxExecutionStackCount</c> set, a stack that runs low moves
 /// the evaluation to a fresh one; otherwise the <c>StackOverflowGuard</c> backstop throws the catchable
 /// <c>RangeError</c> the rest of the interpreter throws.
 /// </para>
@@ -157,23 +157,9 @@ internal sealed class JintStackProbeExpression : JintExpression
     internal override void EnableShortCircuitPropagation() => _operator.EnableShortCircuitPropagation();
 
     /// <summary>
-    /// <see cref="JintCallExpression"/>'s probe: whether the stack-hopping lane wants a fresh stack. With that lane off
-    /// the backstop throws instead if the stack is too low.
+    /// A function entry's probe: whether the stack-hopping lane wants a fresh stack. With that lane off, the backstop
+    /// throws instead if the stack is too low.
     /// </summary>
-    /// <remarks>
-    /// Only ever one of the two probes, which is why this asks <c>EnsureStackHeadroom</c>, the one that stands down for
-    /// the lane. The backstop probes from a deeper frame, so at the edge of the reserve it would throw right after the
-    /// lane's probe had passed.
-    /// </remarks>
     internal static bool MustMoveToFreshStack(EvaluationContext context)
-    {
-        var stackGuard = context.Engine._stackGuard;
-        if (!stackGuard.TryEnterOnCurrentStack())
-        {
-            return true;
-        }
-
-        stackGuard.EnsureStackHeadroom();
-        return false;
-    }
+        => !context.Engine._stackGuard.MayStayOnCurrentStack();
 }

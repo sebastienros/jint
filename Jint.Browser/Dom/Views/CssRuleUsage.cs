@@ -7,7 +7,9 @@ using Jint.HtmlParser.Css.Values;
 
 namespace Jint.Browser.Dom.Views;
 
-// Coverage records the same native rules the cascade matched, independently of winning declarations.
+// Coverage records the same native rules the cascade matched, independently of winning declarations. It is armed
+// only while a client's window is open, so a page nobody tracks pays one volatile read. Nothing here renders, so
+// starting a window and each commit sweep the document once; otherwise a document nobody queries reports nothing.
 internal static class CssRuleUsage
 {
     private static readonly object Gate = new();

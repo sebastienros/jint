@@ -1,11 +1,5 @@
 using System.Text;
 using Jint.HtmlParser;
-using Jint.Browser.Dom;
-using Jint.Native;
-using Jint.Native.Object;
-using Jint.Runtime;
-using Jint.Runtime.Descriptors;
-using Jint.Runtime.Interop;
 using Jint.WebApi.Fetch;
 
 namespace Jint.Browser.Runtime;
@@ -41,37 +35,10 @@ namespace Jint.Browser.Runtime;
 /// </remarks>
 internal static class DocumentCookies
 {
-    /// <summary>Adds the <c>cookie</c> accessor to the document wrapper as an own property.</summary>
-    /// <remarks>
-    /// An own property of <c>document</c> rather than an accessor on <c>Document.prototype</c>, for the
-    /// reason <c>defaultView</c> and <c>currentScript</c> are: it is one object rather than a shared
-    /// prototype, so nothing shaped is deoptimized. Non-enumerable for the same reason those two are.
-    /// </remarks>
-    internal static void Attach(PageRuntime runtime, ObjectInstance document)
-    {
-        var engine = runtime.Engine;
-
-        document.DefineOwnPropertyUnchecked(
-            "cookie",
-            new GetSetPropertyDescriptor(
-                new ClrFunction(engine, "get cookie", static (thisObject, _) =>
-                    JsString.Create(Read(PageRuntime.Of(thisObject, "cookie")))),
-                new ClrFunction(engine, "set cookie", static (thisObject, arguments) =>
-                {
-                    Write(PageRuntime.Of(thisObject, "cookie"), TypeConverter.ToString(arguments.At(0)));
-                    return JsValue.Undefined;
-                }),
-                PropertyFlag.OnlyConfigurable));
-    }
-
     /// <summary>
-    /// The <c>name=value</c> pairs a script may see: everything the jar would send, minus the
-    /// <c>HttpOnly</c> ones.
+    /// The <c>name=value</c> pairs a script of <paramref name="document"/>, any document in the page's browsing-context
+    /// tree, may see: everything the jar would send, minus the <c>HttpOnly</c> ones.
     /// </summary>
-    internal static string Read(PageRuntime runtime)
-        => runtime.Document is { } document ? Read(runtime, document) : "";
-
-    /// <summary>The same jar, scoped to a document in the page's browsing-context tree.</summary>
     internal static string Read(PageRuntime runtime, Document document)
     {
         if (runtime.Page.Network is not { } network || ScriptCookies.DocumentUri(document) is not { } uri)
@@ -100,22 +67,13 @@ internal static class DocumentCookies
     }
 
     /// <summary>
-    /// Stores one <c>Set-Cookie</c>-shaped string, refusing what a non-HTTP API is not allowed to do.
+    /// Stores one <c>Set-Cookie</c>-shaped string in the same jar, refusing what a non-HTTP API is not allowed to do.
     /// </summary>
     /// <remarks>
     /// Two refusals, both from RFC 6265bis §5.5: a value carrying <c>HttpOnly</c> is ignored outright, and a
     /// value that would replace an existing <c>HttpOnly</c> cookie of the same name, domain and path is ignored too. Both are
     /// silent, as the storage model says — a cookie the browser declines to store is not an exception.
     /// </remarks>
-    internal static void Write(PageRuntime runtime, string header)
-    {
-        if (runtime.Document is { } document)
-        {
-            Write(runtime, document, header);
-        }
-    }
-
-    /// <summary>The same jar, scoped to a document in the page's browsing-context tree.</summary>
     internal static void Write(PageRuntime runtime, Document document, string header)
     {
         if (runtime.Page.Network is not { } network || ScriptCookies.DocumentUri(document) is not { } uri)
