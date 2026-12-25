@@ -95,7 +95,7 @@ public class DefaultTypeConverterTests
     }
 
     [Test]
-    public void ShouldPropagateConversionExceptionWhenClrExceptionsAreNotCaught()
+    public void AWriteThatDoesNotConvertIsATypeErrorWhenClrExceptionsAreNotCaught()
     {
         var engine = new Engine(options => options
             .SetTypeConverter(e => new PointTypeConverter(e))
@@ -103,7 +103,7 @@ public class DefaultTypeConverterTests
 
         engine.SetValue("a", new Person());
 
-        Invoking(() => engine.Execute("a.age = 'not a number'")).Should().ThrowExactly<FormatException>();
+        engine.Evaluate("try { a.age = 'not a number' } catch (e) { e.name }").AsString().Should().Be("TypeError");
     }
 
     /// <summary>

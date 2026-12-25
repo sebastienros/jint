@@ -89,7 +89,7 @@ public class ErrorInstance : ObjectInstance
 
     /// <summary>
     /// When this error stands in for a CLR exception thrown out of host code — a delegate, a reflected member,
-    /// a proxy trap — the exception itself. Read host-side via <see cref="JintException.TryGetClrException"/>.
+    /// a proxy trap — or by the conversion of a value script writes, the exception itself. Read host-side via <see cref="JintException.TryGetClrException"/>.
     /// </summary>
     internal Exception? ClrException => _clrContext?.ClrException;
 
@@ -101,10 +101,7 @@ public class ErrorInstance : ObjectInstance
     /// </summary>
     /// <remarks>
     /// The facts behind <see cref="ClrErrorContext"/> are independent, and each setter owns only its own.
-    /// No in-box path reaches both on one error — the three call sites each construct the error they
-    /// annotate — so this is defensive; it is the record that made it worth stating, because folding one
-    /// field per fact behind a single reference turned "set the other fact" into "replace every fact",
-    /// where before the fields were separate and one setter could not reach the other's.
+    /// The error of a write that does not convert has both: the member, and the exception of the conversion.
     /// </remarks>
     internal void SetClrResolutionInfo(Type clrType, string? memberName)
     {

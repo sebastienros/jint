@@ -51,7 +51,7 @@ internal static class CompiledDelegateInvoker
 
     /// <summary>
     /// A built thunk together with the signature it binds — the delegate type's own <c>Invoke</c> signature,
-    /// which the caller has to check against the target method before using the thunk.
+    /// which the caller has to check against the argument list it builds before using the thunk.
     /// <see cref="Invoke"/> is <see langword="null"/> for a declined delegate type, in which case every other
     /// member is <see langword="null"/> as well. <see cref="Invoke1"/>/<see cref="Invoke2"/> are the
     /// register-passing twins, non-null only for a delegate type of exactly that arity; a caller that has one
@@ -75,10 +75,7 @@ internal static class CompiledDelegateInvoker
     /// <summary>
     /// Returns the thunk for <paramref name="delegateType"/> together with the signature it binds, or an
     /// entry whose <see cref="CompiledInvoker.Invoke"/> is <see langword="null"/> when the type is
-    /// ineligible or the runtime cannot compile the thunk to native code. The reported signature is the
-    /// delegate type's, which the caller must reconcile with the target method's before running the thunk:
-    /// the argument array is built for the target's parameter types while the thunk casts to the delegate's,
-    /// and relaxed delegate binding lets the two differ.
+    /// ineligible or the runtime cannot compile the thunk to native code.
     /// </summary>
     /// <param name="delegateType">The concrete delegate type to build for.</param>
     internal static CompiledInvoker For(Type delegateType)

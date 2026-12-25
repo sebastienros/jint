@@ -1,0 +1,7 @@
+page: clr
+kind: change
+title: "A `JsString` parameter refuses another kind of value with a `TypeError`"
+v4: "`f(1)` ended `Evaluate` with `ArgumentException`, for a method and a delegate, and for every narrower type than `JsValue`."
+v5: "The script gets a `TypeError` it can catch. An overload that takes the value is called instead."
+todo: "Catch `JavaScriptException` instead of `ArgumentException`."
+refs: [5081]

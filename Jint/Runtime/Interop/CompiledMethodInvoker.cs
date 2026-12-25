@@ -264,8 +264,7 @@ internal static class CompiledMethodInvoker
     }
 
     // Exactly JsValue is a safe pass-through: every argument already is a JsValue. More specific
-    // JsValue subtypes are left to the fallback so a wrong subtype keeps today's behavior instead of
-    // an InvalidCastException.
+    // JsValue subtypes are left to the fallback, which refuses a wrong subtype.
     private static bool IsSupportedParameterType(Type type)
     {
         return type == typeof(int)
