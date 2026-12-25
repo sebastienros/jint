@@ -11,7 +11,7 @@ namespace Jint.Browser.CustomElements;
 /// Tree subscriptions watch documents and shadow roots. Per-element attribute subscriptions also watch
 /// detached elements and retain old values. Trusted pending-record callbacks only enqueue work;
 /// FlushNativeMutations consumes records and the reaction drain decides when script may run.
-/// A DOM mutator must finish before delivering reactions, and parser-thread arrivals never run script.
+/// A DOM mutator must finish before delivering reactions.
 /// </para>
 /// <para>
 /// <b>Nothing is watched until the first definition.</b> A connected, disconnected, adopted or

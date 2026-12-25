@@ -27,7 +27,7 @@ namespace Jint.Browser.Observers;
 /// <c>root</c>, <c>rootMargin</c>, <c>scrollMargin</c>, <c>thresholds</c> and v2's <c>delay</c> and
 /// <c>trackVisibility</c> are converted, validated and reflected as headless Chromium does, because a page
 /// reads them back and because a wrong value is a page bug worth reporting. They have no effect on what is delivered. The rectangles are
-/// <see cref="ObserverGeometry">zeros</see>.
+/// the flat boxes that <c>getBoundingClientRect</c> answers (<see cref="Layout.DomRects"/>).
 /// </para>
 /// </remarks>
 internal sealed class JsIntersectionObserver : ObjectInstance
@@ -434,8 +434,8 @@ internal readonly record struct IntersectionObserverOptions(
     bool TrackVisibility);
 
 /// <summary>
-/// One <c>IntersectionObserverEntry</c>: the target, the moment it was reported, and the zero rectangles a
-/// page with no layout has.
+/// One <c>IntersectionObserverEntry</c>: the target, the moment it was reported, and its rectangles in the
+/// flat box model.
 /// </summary>
 internal sealed class JsIntersectionObserverEntry : ObjectInstance
 {

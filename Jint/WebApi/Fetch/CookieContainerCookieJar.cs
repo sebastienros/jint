@@ -23,8 +23,8 @@ namespace Jint.WebApi.Fetch;
 /// the oldest evicted past that. Raise them on a container of your own and pass it in.
 /// </para>
 /// <para>
-/// Where this diverges from RFC 6265bis, and why, is in
-/// <see href="https://github.com/sebastienros/jint/blob/main/Jint/WebApi/AGENTS.md">the web-API instructions</see>.
+/// <b>The container is stricter than RFC 6265bis.</b> It refuses an unquoted value that contains a comma, and a
+/// <c>Domain</c> that is a bare top-level name such as <c>com</c>. Such a cookie is dropped without an error.
 /// </para>
 /// </remarks>
 public sealed class CookieContainerCookieJar : CookieJar
@@ -201,6 +201,7 @@ public sealed class CookieContainerCookieJar : CookieJar
                 cookie.Expires = expires.UtcDateTime;
             }
 
+            // Version stays unset: any other value makes the container write the obsolete RFC 2965 header.
             _container.Add(url, cookie);
         }
         catch (CookieException)

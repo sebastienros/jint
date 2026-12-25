@@ -33,8 +33,8 @@ namespace Jint.Benchmark;
 /// </para>
 /// <para>
 /// <b>Every row loops its query rather than running it once, and the loop count is chosen per row —
-/// see <c>Jint.Benchmark/AGENTS.md</c>'s "A row through <c>Page.EvaluateAsync</c> must amortise the mailbox
-/// round trip" for why this is load-bearing rather than decorative.</b> A first cut of this class
+/// the work has to outweigh the <c>Page.EvaluateAsync</c> round trip (<c>Jint.Benchmark/AGENTS.md</c> has the
+/// rule).</b> A first cut of this class
 /// ran each query exactly once per <c>[Benchmark]</c> invocation, the way a page script normally would, and a
 /// paired run against it could not tell a real regression from noise: <c>Control</c>, <c>DefaultButton</c>
 /// and <c>Valid</c> — three rows this change cannot touch at all — swung +4.7%, +19.5% and +18.6% between

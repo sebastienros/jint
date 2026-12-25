@@ -23,8 +23,8 @@ namespace Jint.Browser.Runtime;
 /// <para>
 /// <b>The global stays <c>GlobalObject</c>.</b> Substituting a host global would forfeit the global-identifier
 /// inline cache and mean re-installing every intrinsic; instead the global's <c>[[Prototype]]</c> becomes
-/// <c>Window.prototype → EventTarget.prototype → Object.prototype</c>, which the global environment record
-/// already resolves names through. That is what makes <c>window instanceof EventTarget</c> hold and what lets
+/// <c>Window.prototype → WindowProperties → EventTarget.prototype → Object.prototype</c>, which the global
+/// environment record already resolves names through. That is what makes <c>window instanceof EventTarget</c> hold and what lets
 /// <c>window.addEventListener</c> reach the engine's own global event target.
 /// </para>
 /// <para>

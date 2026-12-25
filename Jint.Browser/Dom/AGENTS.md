@@ -1,195 +1,82 @@
-# Agent instructions: the DOM bindings
+# The DOM bindings
 
-> **Read this when:** You are touching `Jint.Browser/Dom/` or `tools/dom-bindings/`: generated bindings,
-> hand-written wrappers, the binding contract or its emitter.
->
-> Read the repository-root [`AGENTS.md`](../../AGENTS.md) first, then
-> [`Jint.Browser/AGENTS.md`](../AGENTS.md) for native/parser ownership, performance and scope.
+Governs `Dom/` and `tools/dom-bindings/`: the generated bindings, the hand-written wrappers, XPath and the `CSS` object.
+Styles are in [Styling](../Styling/AGENTS.md).
 
-### How the explicit contract is read as WebIDL
+## The contract
 
-`tools/dom-bindings/contract.json` is the generator's input, not a description inferred from dependency
-assemblies. `BindingGenerator.Run` calls `BindingContract.Load(...).ToModel()` and `Emitter.Emit()`.
-The JSON records interface/parent names, receiver types, type-map eligibility, wrapper kinds, interface-object
-availability, member bodies, method lengths, constants, unscopables, collection accessors and string enums.
+- `tools/dom-bindings/contract.json` is the only input. Change it, regenerate, and review the diff. The commands are in the
+  [README](../../tools/dom-bindings/README.md).
+- The member bodies in the contract hold the conversions, so a changed native signature does not change what script sees.
+- When you replace a getter, setter or operation, keep its name, length, conversions and attributes.
+- A getter and its setter can be different algorithms: a meter's getter clamps, its setter does not.
 
-**Change the contract, regenerate, review the emitted diff.** Never hand-edit `Generated/*.g.cs`.
-`DomBindingsStalenessTests` runs the same generator in memory, checks diagnostics and compares output;
-`JINT_DOM_BINDINGS=update` regenerates it. Commands are in
-[`tools/dom-bindings/README.md`](../../tools/dom-bindings/README.md).
+## Interfaces and conversions
 
-`BindingContract.ToModel` rejects duplicate interface names, generated fields and member names, and requires
-parents before children. The emitter builds the registry and orders type-map candidates most-derived first.
-JavaScript conversions live in the recorded member bodies: changing a native CLR signature does not
-automatically update the contract's WebIDL behavior.
+- `DomTypeMap.Native.cs` selects an element's interface by namespace and local name, because one native `Element` class
+  stands for all of them. SVG names are case-sensitive.
+- Elements the generator cannot tell apart are manual shapes (`DomManualShapes`). Declare the right interface. Do not put
+  its members on `HTMLElement`.
+- `Svg/` keeps parsed values in a weak table and reads an attribute again when it is asked. Add no SVG state to the native
+  elements.
+- `DomConstructors` and `DomInterfaceObject` decide what script can construct. An ordinary element interface is an illegal
+  constructor.
+- A return of type `DOMString` turns CLR null into `""` (`DomConvert.Text`). A nullable one keeps null (`NullableText`).
+- An argument is a separate decision: `el.id = null` writes `"null"`. Turn null into `""` only where WebIDL says so.
+- `DomConvert.Window` answers the global of a browsing context. Make no second wrapper for a window.
 
-When replacing a getter, setter or operation, preserve its contract name, length, conversions and descriptor
-attributes. Keep computed getters when changing only reflection on setting: a meter getter's clamping is
-not the same algorithm as serializing its setter's argument. Record the actual body/adapter in the contract,
-not a historical `hooks`, `reflected` or `additions` row.
+## Rules that a change breaks without a visible sign
 
-### The interfaces the generator cannot see
+- **A collection's `length` is an accessor on the prototype.** Readers use `[[Get]]`, because a page can replace it.
+  `DomRealm.CaptureLengthAccessor` keeps the original for the fast path. A new collection kind takes part in it.
+- `Symbol.iterator` belongs on the interface that declares indexed access, and is `%Array.prototype.values%`.
+- An ARIA element reference that script has set is kept until the attribute's value changes. Writing the same empty string
+  by hand keeps it, which differs from a browser.
+- Only the getter of an ARIA element list touches its cached array. A set of equal elements keeps the array's identity.
+- Repeated reads of `document.all[name]` with several matches answer the same live collection.
+- An absent `tabindex` reflects as 0. That does not say whether the element can take focus: ask `FocusController`.
+- When a sequence conversion closes its iterator is in [the web API rules](../../Jint/WebApi/AGENTS.md).
+  `BrowserWebIdlSequenceCloseTests` checks each caller.
 
-The manual surface is an explicit implementation choice, not a limitation of external metadata:
+## Failures and mutations
 
-- **Native elements are selected by namespace and local name.** `DomRealm` calls `DomTypeMap.For(Node)`
-  in `DomTypeMap.Native.cs`, separately from the generated CLR type map for non-nodes.
-  One native `Element` class represents many WebIDL brands; a type-only cache cannot distinguish a `div`
-  from a `button`.
-- **Manual element shapes include `HTMLDListElement`, `HTMLDirectoryElement`, `HTMLFontElement`,
-  `HTMLFrameElement`, `HTMLFrameSetElement` and `SVGAElement`.** Their reflected members use
-  `ReflectedAttribute`; do not put them on `HTMLElement` to avoid declaring the correct brand.
-  SVG local-name matching is case-sensitive. `DomAttributeTokenList` backs the SVG anchor's `relList`.
-  The SVG anchor inherits `SVGGraphicsElement`, like the generated graphics elements.
-  `Svg/` owns the live value objects; its per-realm weak element table caches raw attribute strings
-  and reparses only on access. Never add SVG parse state to native elements or tree construction.
-- **`XMLDocument`, `StaticRange`, `RadioNodeList` and `CDATASection` are manual brands.** `DocumentKind.Xml` selects the first, except that
-  `new Document()` explicitly wraps its native XML document as `Document`.
-- **Constructibility is decided by `DomConstructors` and `DomInterfaceObject`.** The table includes
-  `Document`, `DocumentFragment`, `Comment`, `Text`, `ProcessingInstruction`, `Range` and `StaticRange`,
-  plus the separate legacy `Image` and `Option` factories. Ordinary element interface objects remain illegal constructors
-  except through a registered custom-element subclass. The associated document comes from the owning
-  `DomRealm`, with an inert XML document used when none is associated.
+- `DomFailures.Guard` wraps reads, `GuardMutation` everything else. A new operation counts as a mutation until the emitter's
+  list of reads names it.
+- `GuardMutation` finishes the native call, then runs what it caused: resources, custom element reactions, file changes.
+- A native `DomException` becomes a `DOMException`, an `ArgumentException` a `TypeError`. Script exceptions, constraints and
+  cancellation pass through.
+- Use `DomFailures.Refuse` for a refusal of a Browser algorithm.
+- `DomSelectors` compiles a selector before it matches, so a wrong one fails on an empty tree too. Do not rewrite selector
+  text.
 
-### The conversion table, and where it diverges from a browser
+## XPath and `CSS`
 
-**A non-nullable `DOMString` return maps CLR null to the empty string; a nullable one preserves null.**
-`DomConvert.Text` and `NullableText` implement the distinction; the contract chooses which to call.
-Arguments are a separate decision: `NullableText` accepts null/undefined as null, whereas ordinary string
-conversion makes `el.id = null` write `"null"`. Use null-to-empty only where WebIDL requires it.
-No current generator pass discovers this from nullable-reference metadata.
+- Browser's XPath ignores namespaces, so `//div` matches HTML elements. The native navigator keeps them. A name with a
+  prefix, such as `svg:circle`, matches nothing.
+- A node set is fixed at evaluation. A later change does not invalidate the iterator.
+- `CSS.supports` does not check the value of a known property. It reads no style sheet and no element.
 
-The contract also states integer/boolean/number conversions, interface receiver checks and native wrapping.
-`DomConvert.Window` asks the host for the global corresponding to a `DomBrowsingContext`; never project a
-second window wrapper over an engine's global. Native `Node` and `Attr` identities cross through the same
-realm/cache machinery even though `Attr` is not a subclass of native `Node`.
+## Wrappers
 
-Several observable rules must survive changes to the projection:
+- **One weak table per engine maps a native object to its wrapper.** `childNodes`, `children`, `attributes` and `classList`
+  live on the node instead (`DomNodeViews`), because pages read them on most nodes. Add a view there only for the same
+  reason.
+- A node or view keeps a wrapper only where `DomRealm.CanUseNodeHostSlots` allows it. Do not return a wrapper that another
+  engine stored.
+- Prototypes belong to a realm. Read `DomRealm.OwningRealm`, not the realm that is running. Adoption makes no second wrapper.
+- Associate a document with its realm before its nodes leave it. The adoption hook cannot find the realm later.
+- `DomNodeObject` is an event target. `DomIndexedNodeObject` (forms, selects) has to stay one, so it cannot be an
+  `ArrayLikeObject`.
+- Serve a new collection from `DomCollectionObject`. A second wrapper class slows every place that reads collections by
+  index.
+- Only the static `NodeList` caches wrappers by index. In a live list the cache would answer removed nodes.
+- The value, descriptor and keys of a wrapper describe the same members at any time. `JINT_HOST_CONTRACT_VERIFICATION=1`
+  checks this. Read [the object rules](../../Jint/Native/Object/AGENTS.md) before you change a wrapper.
+- `DomRealm.MaxNodes` counts wrappers, not parsed nodes. More of them is a `RangeError`.
 
-- **Collection `length` is a prototype accessor.** `DomCollectionBase` opts out of `ArrayLikeObject`'s
-  default own property. Length-consuming lanes must observe `[[Get]]`, including a replaced getter.
-  `DomRealm.CaptureLengthAccessor` captures the pristine getter when it creates the prototype, before
-  author code can replace it; the wrapper can then supply its count only while that exact getter resolves.
-  A new collection kind must participate in that capture, and the accessor must agree with the wrapper's
-  count. `JINT_HOST_CONTRACT_VERIFICATION=1` checks the promise.
-- **`Symbol.iterator` belongs on the interface declaring indexed access**, not every derived interface.
-  Its per-realm value is `%Array.prototype.values%` through `DomIterator.ArrayValues`, so
-  `NodeList.prototype[Symbol.iterator] === Array.prototype[Symbol.iterator]`.
-- **ARIA element references are not only reflected strings.** `AriaElementReflection` retains an explicitly
-  set element; it detects later attribute changes by value. A manual write of the same empty string cannot
-  be distinguished from the IDL setter's own empty string, so it retains the reference. The `FrozenArray`
-  cache belongs to the getter alone, which compares contents ([HTML](https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#reflecting-content-attributes-in-idl-attributes)):
-  the setter converts first and never reads or writes it, so a refused set, and a set of the same elements,
-  keep the array's identity.
-- **Repeated property reads of a multi-match `document.all[name]` reuse a live collection.**
-  `namedItem`, `item` and the legacy caller can create fresh collections, but the property lane memoizes
-  its last named result so value and descriptor reads agree during host-contract verification.
-- **Absent `tabindex` still reflects as 0.** That is not a focusability test; `FocusController` uses the
-  element kind and content attribute directly.
-- **A sequence conversion closes its iterator when an element fails to convert, and only then**, as the web APIs
-  do ([the rule](../../Jint/WebApi/AGENTS.md#when-a-sequence-conversion-closes-its-iterator));
-  `BrowserWebIdlSequenceCloseTests` runs that matrix over every Browser lane.
+## Shapes
 
-### Every member body goes through one invoker, and that is where a refusal is converted
-
-`DomFailures.Guard` wraps reads; `GuardMutation` wraps setters and operations except the emitter's explicit
-read list. New operations default to mutation scopes. The scope invalidates Browser layout on entry/exit
-and prevents retained measurements during reentrant callbacks. Manual writes, including named-property
-hooks, must also use `DomRealm.MutateLayout()`.
-
-**Mutation completion is a semantic boundary, not just invalidation.** `PrepareMutation` recovers pending
-native notifications and installs needed watches. After a successful complete native call,
-`CompleteMutation` drains resource changes, custom-element reactions and file-transfer changes.
-Native `PendingRecord` callbacks must schedule/record only; never execute author code mid-mutation.
-
-`Emitter.AppendGuardedBody` applies the shared exception policy rather than emitting a `catch` into each
-body. Native `Jint.HtmlParser.DomException.Name` supplies the DOM error name; `ArgumentException` and
-`Jint.Runtime.TypeErrorException` become `TypeError`; `NotSupportedException` / `NotImplementedException` become
-`NotSupportedError`. A `JavaScriptException` raised by a body, constraints and cancellation remain outside
-that filter. Preserve the engine's interop contract
-([`Jint/Runtime/Interop/AGENTS.md`](../../Jint/Runtime/Interop/AGENTS.md)).
-
-Use `DomFailures.Refuse` for a Browser algorithm's own named DOM refusal. Record limitations in
-[`divergences.md`](divergences.md), not an obsolete dependency workaround list.
-`DomSelectors` compiles through the native `SelectorCompiler` before matching, even on an empty tree;
-native grammar handles forgiving lists, escapes and EOF recovery without a Browser text-rewriting prepass.
-`SelectorEnvironment` carries the page's focus, pointer press, fragment target and control facts so CSS and
-DOM queries read the same state.
-
-### DOM §7's XPath, and CSSOM's `CSS` are in the package file
-
-The Browser XPath interfaces and `CSS` namespace are hand-written in `Dom/Views/`, using native
-XPath and CSS facilities. The Browser cursor's namespace policy, snapshot results, bounded native
-evaluation and `CSS.supports` are described in
-[`../AGENTS.md`](../AGENTS.md#dom-7s-xpath-and-cssoms-css).
-
-### Wrapper identity, and the two classes that are not one hierarchy
-
-**One `ConditionalWeakTable<object, ObjectInstance>` per engine, keyed on native identity.**
-A node retained by the tree keeps its wrapper and expandos alive; a node dropped by both tree and script
-can collect with its wrapper. `DomRealm` is reached through a weak table on the engine rather than through
-`Engine.HostDefined`, which belongs to the embedder.
-
-**A node's own views live on the node, not in a table.** `childNodes`, `children`, `attributes` and `classList`
-keep their view in the node's `DomNodeViews`, held in native rare data (`Node.BrowserViews`, with the child-list
-cursor beside it), because every table entry is a GC dependent handle and a page that reads them on most nodes it
-touches creates and drops them by the thousand. A view holds no engine, so it lives on the node even for standalone
-bindings. Its **wrapper** holds the engine, so it sits on the view (`IDomWrapperSlot`) only where
-`DomRealm.CanUseNodeHostSlots` says the engine owns its nodes, as `Node._browserWrapper` does; a standalone
-`DomBindings` keeps it in the table, and a wrapper another engine stored is never returned. `Release()` clears the
-document's. Add a view to the bundle only when a page reads it on most nodes it touches; `dataset`, `labels`, every
-token list but `classList`, and state like popovers stay in tables, where a rare per-node cost is the right price.
-
-**Constructor and prototype state is per Realm; wrapper identity is shared per engine.** Read
-`DomRealm.OwningRealm`, never the realm that happens to be executing. `RealmScope` binds shaped prototype
-construction to that realm as well. Do not manufacture a second wrapper when a node is adopted.
-
-**Parser nodes need no eager creation-realm walk.** Associating a document installs its weak
-`Document.AdoptionObserver` (`INodeAdoptionObserver`). Before native adoption changes an owner, the hook
-records the node/attribute's original realm. Otherwise a first lookup takes the owner document's realm;
-known identities only read the shared weak table. `AssociateTemplateContents` associates the inert template
-owner document without traversing its contents. Existing explicit `RecordSubtree` boundaries for binding
-operations are not a reason to add one to every parse. A document must be associated before its native
-nodes leave it; the hook cannot reconstruct an original realm for a document Browser never knew.
-Focus and activation ownership remain engine-wide and receiver-gated, separate from creation brands.
-
-The wrappers share `IDomWrapper`, not a common wrapper base:
-
-- **`DomNodeObject : JsEventTarget`** participates in Jint's tree dispatch. `IsNode` selects that lane;
-  `GetParent` alone is insufficient. It supplies native assigned slots and shadow parents, handler
-  reconciliation, and `ActivationBehaviors` including legacy pre-activation/cancellation.
-- **`Collections/DomCollectionObject : ArrayLikeObject`** serves indexed/iterable collections through one
-  generated accessor. Keep different read strategies in the existing wrapper when it already serves the
-  interface: a sibling wrapper changes the CLR type profile of every hot indexed call site.
-- **Static and live NodeLists share a wrapper, not a caching policy.** `DomStaticNodeList` is the selector
-  snapshot; only it can memoize one wrapper per index. The memo is the same identity `DomRealm.WrapNode`
-  supplies. A live collection must not retain such an index cache: membership changes would return stale
-  nodes and pin removed ones.
-- **`Collections/DomIndexedNodeObject : DomNodeObject`** supplies indexed/named properties for nodes such
-  as forms and selects. It must remain a node/event target; replacing it with an `ArrayLikeObject` loses
-  tree dispatch. Value, descriptor and key reads must describe the same current membership.
-- **`Collections/DomHtmlAllCollectionObject : DomCollectionBase`** supplies `document.all`'s
-  `[[IsHTMLDDA]]`, callable behavior and HTML-specific supported names. A multi-match name is a live
-  collection, not just its first element.
-- **`Collections/DomNamedMapObject : NamedPropertyObject`** serves `dataset`. `DomStringMapAdapter`
-  handles camelCase/name conversion, validation and real attribute deletion.
-- **`DomObject : ObjectInstance`** handles other projected objects without overriding ordinary access.
-
-`DomRealm.MaxNodes` bounds the number of node wrappers, not the parsed tree's node count. Exceeding it is a
-script `RangeError`. `BrowserOptions.MaxDomNodes` also bounds the parsed document separately; seeding the
-wrapper counter from the parse would make walking an allowed document fail. See
-[`Runtime/AGENTS.md`](../Runtime/AGENTS.md#budgets-what-a-turn-is-and-which-constraints-can-bound-one).
-
-Read [`Jint/Native/Object/AGENTS.md`](../../Jint/Native/Object/AGENTS.md) before changing these wrappers:
-host subclasses owe coherent access lanes and host-contract verification.
-
-### Shape discipline
-
-Every interface prototype is a `JsObjectShape.Instantiate` result; `DomPrototypeTests` checks shared shapes.
-Adding an undeclared property deoptimizes the prototype and loses prototype-method caching. The
-`constructor` slot is declared by the shape, then filled with `DefineOwnPropertyUnchecked`: an in-place
-replacement, not permission to add arbitrary slots.
-
-`WebIdlPropertyAttributeTests` checks WebIDL attributes, not ECMAScript built-in defaults:
-**an operation is enumerable**. Keep process-shared shapes free of engine/realm state and use per-realm
-slots for values that need it.
+- Every interface prototype comes from a `JsObjectShape`. Adding an undeclared property loses the shape and its caches.
+  `DomPrototypeTests` checks it.
+- An operation is enumerable, as WebIDL says. `WebIdlPropertyAttributeTests` checks it.
+- A shape is shared by the whole process. Keep engine and realm state out of it, and use a per-realm slot.

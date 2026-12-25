@@ -10,7 +10,7 @@ namespace Jint.Constraints;
 /// <remarks>
 /// <para>
 /// A time-based constraint is checked on the interpreter's amortized lane, so its clock read is on a path
-/// <c>AGENTS.md</c> says must not get measurably slower. <c>Resolve</c> is what keeps that promise:
+/// that must not get measurably slower. <c>Resolve</c> is what keeps that promise:
 /// <c>TimeProvider.System</c> — and no provider at all — fold to <see langword="null"/>, and a
 /// <see langword="null"/> field is the constraint's signal to read <see cref="Stopwatch.GetTimestamp"/>
 /// directly, exactly as it did before the seam existed. <c>TimeProvider</c>'s own base implementations of

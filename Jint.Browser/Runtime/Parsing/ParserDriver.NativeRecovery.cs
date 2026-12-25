@@ -3,6 +3,8 @@ using Jint.HtmlParser;
 
 namespace Jint.Browser.Runtime.Parsing;
 
+// A drain can end early, by a limit or by a script's exception. What it had not handled stays queued here, and the
+// next healthy page entry takes it up again. A catch that dropped it would lose a script, a style or an image.
 internal sealed partial class ParserDriver
 {
     private readonly Queue<Document> _pendingNativeDocuments = new();
