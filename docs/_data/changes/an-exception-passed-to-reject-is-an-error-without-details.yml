@@ -1,0 +1,7 @@
+page: errors
+kind: change
+title: "An exception passed to `Reject` of `RegisterPromise` is an `Error` without details"
+v4: "The script gets what `JsValue.FromObject` makes of the exception, and can read its message and stack trace."
+v5: "Pass the exception itself: the script gets an `Error` with \"A host operation failed.\""
+todo: "Remove `JsValue.FromObject` around the exception. To tell the script more, pass a string or `engine.Intrinsics.Error.Construct(message)`."
+refs: [5083]

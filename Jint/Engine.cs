@@ -3178,8 +3178,9 @@ public sealed partial class Engine : IDisposable
     /// <para>
     /// The settle functions take a CLR value and convert it inside the enqueued job — on the engine's
     /// thread — so a host settling from a background thread never has to build an engine-affine value where
-    /// it stands. A <see cref="JsValue"/> passed in is returned by the conversion unchanged. The job runs in the
-    /// realm the promise was made in, which is where what the conversion creates belongs.
+    /// it stands. A <see cref="JsValue"/> passed in is returned by the conversion unchanged, and an exception passed to
+    /// reject becomes an error, as <see cref="Throw.CreateRejectionReason"/> says. The job runs in the realm the promise
+    /// was made in, which is where what the conversion creates belongs.
     /// </para>
     /// <para>
     /// <paramref name="drainInline"/> decides what a settle does after enqueueing. The host-facing
@@ -3194,11 +3195,8 @@ public sealed partial class Engine : IDisposable
     /// <param name="drainInline">
     /// Whether a settle attempts to drain the event loop after enqueueing, when it can claim the engine.
     /// </param>
-    /// <param name="convertReason">
-    /// Makes the rejection reason from what was passed to reject. By default it is converted as a resolution is.
-    /// </param>
     /// <returns>a Promise instance and functions to either resolve or reject it</returns>
-    internal ManualPromise RegisterPromise(bool drainInline = true, Func<Engine, object?, JsValue>? convertReason = null)
+    internal ManualPromise RegisterPromise(bool drainInline = true)
     {
         var promise = new JsPromise(this, Realm)
         {
@@ -3244,7 +3242,7 @@ public sealed partial class Engine : IDisposable
         return new ManualPromise(
             promise,
             SettleWith(resolve, JsValue.FromObject),
-            SettleWith(reject, convertReason ?? JsValue.FromObject));
+            SettleWith(reject, Throw.CreateRejectionReason));
     }
 
     /// <summary>

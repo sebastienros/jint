@@ -412,13 +412,19 @@ internal static class Throw
             : GenericHostErrorMessage;
 
     /// <summary>
-    /// The reason of the promise that stands for a host task which failed with <paramref name="exception"/>: what script
-    /// catches when a synchronous host method throws it. The one difference is an exception that
-    /// <see cref="Options.InteropOptions.ExceptionHandler"/> leaves to the host. A synchronous call lets it end the run, but
-    /// a promise has to be settled, so it becomes the same redacted error as one the handler takes.
+    /// The reason of a promise that host code rejects with <paramref name="reason"/>, itself or by a task that failed. An
+    /// exception becomes what script catches when a synchronous host method throws it. The one difference is an exception
+    /// that <see cref="Options.InteropOptions.ExceptionHandler"/> leaves to the host. A synchronous call lets it end the
+    /// run, but a promise has to be settled, so it becomes the same redacted error as one the handler takes. Any other
+    /// value is converted as a resolution is.
     /// </summary>
-    internal static JsValue CreateRejectionReason(Engine engine, Exception exception)
+    internal static JsValue CreateRejectionReason(Engine engine, object? reason)
     {
+        if (reason is not Exception exception)
+        {
+            return JsValue.FromObject(engine, reason);
+        }
+
         // A value that script threw, or that the host threw for it to see, passes through as it is. What the promise of a
         // script callback was rejected with is such a value too.
         var rejected = exception as PromiseRejectedException;

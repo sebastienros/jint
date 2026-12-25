@@ -64,10 +64,11 @@ trusted development output because messages may contain paths, URLs, type names,
 secrets.
 
 The failure of a `Task` or `ValueTask` that your method returns rejects the promise the script awaits, with or without
-`CatchClrExceptions`. The reason is the same redacted `Error`, for a cancelled task too. If the script does not catch
-it, the message of the host's `PromiseRejectedException` is just as general: read the original exception with
+`CatchClrExceptions`. The reason is the same redacted `Error`, for a cancelled task too, and for
+[a promise of your own](async.md#let-a-script-wait-for-your-code) that you reject with an exception. If the script does
+not catch it, the message of the host's `PromiseRejectedException` is just as general: read the original exception with
 `TryGetClrException`. A task with several failures gives their `AggregateException`. A `JavaScriptException` thrown in
-the task reaches the script as the error you chose, unless `CatchClrExceptions` redacts it.
+the task, or passed to reject, reaches the script as the error you chose, unless `CatchClrExceptions` redacts it.
 
 The JavaScript error retains the original exception and everything reachable from it for as long as that error
 remains reachable.
