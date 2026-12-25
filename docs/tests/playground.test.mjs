@@ -57,6 +57,10 @@ test("the C# names the options that changed", () => {
   assert.doesNotMatch(toCSharp(defaultOptions()), /Strict|LimitStatements|Globalization/);
 });
 
+test("the C# keeps function source text, as the playground does", () => {
+  assert.match(toCSharp(defaultOptions()), /options\.RetainFunctionSourceText = true;/);
+});
+
 test("compare aligns lines one engine did not print", () => {
   const run = (lines, value) => ({ status: "ok", lines: lines.map(text => ({ level: "log", depth: 0, text })), result: { status: "ok", value } });
   const same = compareOutputs(outputLines(run(["a", "b"], "1")), outputLines(run(["a", "b"], "1")));
