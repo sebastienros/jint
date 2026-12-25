@@ -67,14 +67,14 @@ This also works when the script catches the error and throws it again, or uses i
 
 | Method of `JintException` | Gives |
 |---|---|
-| `TryGetClrException` | The .NET exception behind a JavaScript error |
-| `TryGetJavaScriptLocation` | The position in the script, also for an exception of your own code |
-| `TryGetJavaScriptCallStack` | The JavaScript stack, also for an exception of your own code |
-| `TryGetClrType`, `TryGetClrMemberName` | The type and the member of a call that found no overload |
+| `TryGetClrException` (since 4.16) | The .NET exception behind a JavaScript error |
+| `TryGetJavaScriptLocation` (since 4.9) | The position in the script, also for an exception of your own code |
+| `TryGetJavaScriptCallStack` (since 4.9) | The JavaScript stack, also for an exception of your own code |
+| `TryGetClrType`, `TryGetClrMemberName` (since 4.10) | The type and the member of a call that found no overload |
 
-`options.ChainClrExceptions()` also sets the exception as `InnerException`, so that logs show it. It is off by default, because the text then contains .NET stack traces.
+`options.ChainClrExceptions()` (since 4.16) also sets the exception as `InnerException`, so that logs show it. It is off by default, because the text then contains .NET stack traces.
 
-`DecorateClrExceptionErrors` changes the error that the script gets, for example to add an error code.
+`DecorateClrExceptionErrors` (since 4.6) changes the error that the script gets, for example to add an error code.
 
 ## Throw a JavaScript error
 

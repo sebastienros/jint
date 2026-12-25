@@ -1,6 +1,6 @@
 ---
 title: Dates, numbers and languages
-description: Set the culture and the time zone, and know which languages 4.18 can write.
+description: Set the culture and the time zone, and know which languages 4.x can write.
 ---
 <!-- snippet: v4-culture -->
 ```csharp
@@ -16,14 +16,14 @@ string date = engine.Evaluate("new Date(0).toString()").AsString(); // Thu Jan 0
 Without these settings, scripts use the culture and the time zone of the computer. Set both when results must be the same everywhere.
 
 :::caution[Two places ignore the time zone of the engine]
-In 4.18.2, `Intl.DateTimeFormat` without a `timeZone` option and `Temporal.Now` use the time zone of the **computer**. Pass the zone in the script: `new Intl.DateTimeFormat('en', { timeZone: 'Europe/Helsinki' })`. `Date` and its `toLocaleString` use the zone of the engine.
+Up to 4.18.2, `Intl.DateTimeFormat` without a `timeZone` option and `Temporal.Now` use the time zone of the **computer**. Pass the zone in the script: `new Intl.DateTimeFormat('en', { timeZone: 'Europe/Helsinki' })`. `Date` and its `toLocaleString` use the zone of the engine.
 :::
 
 ## What is written in which language
 
 Jint contains English data. Some parts come from the cultures of .NET.
 
-| Text | Languages in 4.18 |
+| Text | Languages |
 |---|---|
 | Decimal and group separators | Those of the .NET culture |
 | Names of months | Those of the .NET culture |
@@ -48,9 +48,9 @@ var engine = new Engine(options =>
 
 | Option | Default | Replace it for |
 |---|---|---|
-| `Intl.CldrProvider` | English data and .NET cultures | Names, currencies and patterns of other languages |
-| `Temporal.TimeZoneProvider` | `TimeZoneInfo` of .NET | The complete history of time zones |
-| `Temporal.CalendarProvider` | Calendars of .NET | Dates outside the range of the .NET calendars, such as Chinese or Persian. It supplies the fields only; adding and subtracting use built-in rules |
+| `Intl.CldrProvider` (since 4.6) | English data and .NET cultures | Names, currencies and patterns of other languages |
+| `Temporal.TimeZoneProvider` (since 4.6) | `TimeZoneInfo` of .NET | The complete history of time zones |
+| `Temporal.CalendarProvider` (since 4.9) | Calendars of .NET | Dates outside the range of the .NET calendars, such as Chinese or Persian. It supplies the fields only; adding and subtracting use built-in rules |
 
 Two providers are ready to copy. They are part of the tests of Jint and use the MIT license. They are not a package, so their code can change:
 

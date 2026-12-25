@@ -76,14 +76,14 @@ string json = new Engine()
 | `string`, `char` | string |
 | `bool` | boolean |
 | `null` | `null` |
-| enum | number. Use `options.Interop.EnumConversion = EnumConversionMode.String` for names |
+| enum | number. Use `options.Interop.EnumConversion = EnumConversionMode.String` (since 4.15) for names |
 | `DateTime`, `DateTimeOffset` | `Date` |
 | delegate | function |
 | delegate that returns a `Task` | function that returns a [promise](async.md) |
-| array | live view of the .NET array, with a fixed size |
+| array | live view of the .NET array, with a fixed size. A copy before 4.14 |
 | `List<T>` | live view that can grow |
 | `Dictionary<string, T>` | object with the keys as properties |
-| `IEnumerable<T>` | object for `for…of` and spread, without `length`. Set `Interop.EnumerableConversion` to `Snapshot` for an array-like copy |
+| `IEnumerable<T>` | object for `for…of` and spread, without `length`. Set `Interop.EnumerableConversion` (since 4.16) to `Snapshot` for an array-like copy |
 | other objects | wrapper around the [.NET object](clr-interop.md) |
 
 - `Array.isArray` is `false` for a view, but methods such as `map` and `JSON.stringify` work. `push` on a view of a .NET array throws a `TypeError`.

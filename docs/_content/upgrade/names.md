@@ -4,7 +4,7 @@ description: Every public name that changed between Jint 4.x and 5, with its new
 ---
 The behavior is the same unless the table says so.
 
-The properties in the table of options already exist in 4.18.2, so you can change to them before you upgrade.
+The properties in the table of options already exist in the newest 4.x, so you can change to them before you upgrade.
 The new method names exist only in 5.
 
 ## Options

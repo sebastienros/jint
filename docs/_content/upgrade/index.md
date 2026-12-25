@@ -4,7 +4,7 @@ description: Six steps from Jint 4.x to 5. Most applications rename some options
 ---
 ## Can you upgrade?
 
-Stay on 4.18 in production until 5 is released.
+Stay on 4.x in production until 5 is released.
 
 | Your application runs on | Jint 5 |
 |---|---|
@@ -14,9 +14,9 @@ Stay on 4.18 in production until 5 is released.
 | .NET Framework 4.6.2 to 4.7.1 | No. Stay on 4.x, which still gets fixes |
 | Unity and other .NET Standard 2.0 or 2.1 runtimes | Yes |
 
-## 1. Update to 4.18.2 first
+## 1. Update to the newest 4.x first
 
-About 50 changes of Jint 5 are already in 4.18.2. Update to it, run your tests, and then go to 5. You then meet the changes in two small groups.
+Many changes of Jint 5 are already in 4.x. Update to its newest release, run your tests, and then go to 5. You then meet the changes in two small groups.
 
 ## 2. Install 5 and fix the compile errors
 

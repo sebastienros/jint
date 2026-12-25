@@ -1,8 +1,8 @@
 ---
 title: ECMAScript support
-description: Which parts of JavaScript Jint 4.18 has, and which it lacks.
+description: Which parts of JavaScript Jint 4.x has, and which it lacks.
 ---
-Jint 4.18 has the language and the built-in objects of ECMAScript 2015 to 2025, except for the [gaps](#what-is-missing) below. It is tested with [test262](https://github.com/tc39/test262), the official test suite.
+Jint 4.x has the language and the built-in objects of ECMAScript 2015 to 2025, except for the [gaps](#what-is-missing) below. It is tested with [test262](https://github.com/tc39/test262), the official test suite.
 
 | Edition | Supported |
 |---|---|
@@ -48,5 +48,5 @@ These are on by default. A proposal can still change, and Jint then changes with
 
 ## Differences that you may notice
 
-- `toString()` of a function gives `[native code]` instead of its text. `options.RetainFunctionSourceText()` keeps the text, which needs more memory.
+- `toString()` of a function gives `[native code]` instead of its text. `options.RetainFunctionSourceText()` (since 4.11) keeps the text, which needs more memory.
 - A tail call in strict mode replaces the function that made it, as the specification says. That function is then missing in `error.stack`.

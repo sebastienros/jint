@@ -1,5 +1,4 @@
-{%- comment %}The changes of one page of the upgrade guide, from the files in _data/changes. `also` names the release of 4.x that has the change too.{% endcomment -%}
-{%- assign stable = versions | where: "status", "stable" | first -%}
+{%- comment %}The changes of one page of the upgrade guide, from the files in _data/changes. `also` names a release of 4.x that has the change too.{% endcomment -%}
 {%- capture table -%}{%- assign order = "true,false" | split: "," -%}{%- for must in order -%}{%- for entry in changes -%}{%- assign c = entry[1] -%}{%- assign in_stable = false -%}{%- if c.also and c.also != "the next 4.x" -%}{%- assign in_stable = true -%}{%- endif -%}{%- assign m = c.must | default: false | append: "" -%}{%- if m == must and c.page == area and c.kind == "change" and in_stable == false %}
 | **{{ c.title | raw }}** {% for r in c.refs limit: 1 %}[#{{ r }}](https://github.com/sebastienros/jint/issues/{{ r }}){% endfor %} | {{ c.v4 | raw }} | {{ c.v5 | raw }} | {{ c.todo | raw }}{% if c.restore %}<br>**Old behavior:** `{{ c.restore | raw }}`{% endif %} |
 {%- endif -%}{%- endfor -%}{%- endfor -%}{%- endcapture -%}
@@ -7,7 +6,7 @@
 - {{ c.title | raw }} {% for r in c.refs limit: 1 %}([#{{ r }}](https://github.com/sebastienros/jint/issues/{{ r }})){% endfor %}
 {%- endif -%}{%- endfor -%}{%- endcapture -%}
 {%- capture had -%}{%- assign kinds = "change,fix" | split: "," -%}{%- for kind in kinds -%}{%- for entry in changes -%}{%- assign c = entry[1] -%}{%- assign in_stable = false -%}{%- if c.also and c.also != "the next 4.x" -%}{%- assign in_stable = true -%}{%- endif -%}{%- if c.page == area and c.kind == kind and in_stable %}
-- {{ c.title | raw }} {% for r in c.refs limit: 1 %}([#{{ r }}](https://github.com/sebastienros/jint/issues/{{ r }})){% endfor %}{% if kind == "change" %}: {{ c.v5 | raw }} {{ c.todo | raw }}{% endif %}
+- {{ c.title | raw }} ({{ c.also }}{% for r in c.refs limit: 1 %}, [#{{ r }}](https://github.com/sebastienros/jint/issues/{{ r }}){% endfor %}){% if kind == "change" %}: {{ c.v5 | raw }} {{ c.todo | raw }}{% endif %}
 {%- endif -%}{%- endfor -%}{%- endfor -%}{%- endcapture -%}
 {%- if table != blank %}
 ## Check these
@@ -23,8 +22,8 @@ The old result was wrong. There is nothing to do unless your code worked around 
 {{ fixes | raw }}
 {% endif -%}
 {%- if had != blank %}
-## Already in {{ stable.package }}
+## Already in 4.x
 
-New for you only if you run an older 4.x.
+New for you only if you come from a release before the one in brackets.
 {{ had | raw }}
 {% endif -%}

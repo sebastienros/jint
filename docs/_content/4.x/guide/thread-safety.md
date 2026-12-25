@@ -3,7 +3,7 @@ title: Thread safety
 description: What can be shared between threads, and what cannot.
 ---
 :::danger[Jint does not notice a second thread]
-An `Engine` is for one thread at a time. Version 4.18 does not check this: a second call runs at the same moment and can corrupt data, mix up requests or hang. No exception tells you.
+An `Engine` is for one thread at a time. Jint 4.x does not check this: a second call runs at the same moment and can corrupt data, mix up requests or hang. No exception tells you.
 :::
 
 | Object | Share it between threads and engines? |

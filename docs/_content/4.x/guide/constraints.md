@@ -28,8 +28,8 @@ var engine = new Engine(options =>
 | `MaxArraySize(length)` | 4,294,967,295 | `MemoryLimitExceededException` |
 | `RegexTimeoutInterval(time)` | 10 seconds for each match | `RegexMatchTimeoutException` |
 | `CancellationToken(token)` | None | `ExecutionCanceledException` |
-| `Constraints.StackOverflowGuard` | `false` | JavaScript `RangeError` |
-| `Constraints.PromiseTimeout` | 10 seconds | `PromiseRejectedException` |
+| `Constraints.StackOverflowGuard` (since 4.16) | `false` | JavaScript `RangeError` |
+| `Constraints.PromiseTimeout` (since 4.4.1) | 10 seconds | `PromiseRejectedException` |
 | `MaxJsonParseDepth(depth)` | 64 | JavaScript `SyntaxError` |
 
 A script cannot catch the .NET exceptions in this table. It can catch the JavaScript errors.
@@ -53,7 +53,7 @@ For a hard limit, run the script in a process that you can stop.
 
 Every `Execute`, `Evaluate`, `Invoke` and `Call` starts all limits again. A loop of 1,000 calls with a limit of 2 seconds can run for 2,000 seconds.
 
-`OperationDeadlineConstraint` covers everything between `Begin` and `End`:
+`OperationDeadlineConstraint` (since 4.16) covers everything between `Begin` and `End`:
 
 <!-- snippet: v4-operation-deadline -->
 ```csharp
