@@ -45,7 +45,7 @@ internal static class PageStorage
         agent.Configure(opaque ? new WebApi.IndexedDb.IndexedDbStore(0) : network.IndexedDb(origin), opaque);
         var realm = engine._mainRealm;
         realm.GlobalObject.SetProperty("indexedDB", new GetSetPropertyDescriptor(
-            new ClrFunction(engine, "get indexedDB", (_, _) => realm.Intrinsics.IndexedDb.Factory),
+            ClrFunction.CreateBuiltIn(engine, "get indexedDB", (_, _) => realm.Intrinsics.IndexedDb.Factory),
             set: null, PropertyFlag.Configurable | PropertyFlag.Enumerable));
     }
 
@@ -77,7 +77,7 @@ internal static class PageStorage
         if ((engine.Options.WebApi.Features & WebApiFeatures.CacheApi) == WebApiFeatures.None) return;
         var realm = engine._mainRealm;
         realm.GlobalObject.SetProperty("caches", new GetSetPropertyDescriptor(
-            new ClrFunction(engine, "get caches", (thisObject, _) =>
+            ClrFunction.CreateBuiltIn(engine, "get caches", (thisObject, _) =>
                 opaque ? ThrowOpaque(thisObject, "caches") : realm.Intrinsics.Caches),
             set: null, PropertyFlag.Configurable | PropertyFlag.Enumerable));
     }
@@ -142,7 +142,7 @@ internal static class PageStorage
             global.SetProperty(
                 name,
                 new GetSetPropertyDescriptor(
-                    new ClrFunction(engine, "get " + name, (thisObject, _) => ThrowOpaque(thisObject, member)),
+                    ClrFunction.CreateBuiltIn(engine, "get " + name, (thisObject, _) => ThrowOpaque(thisObject, member)),
                     set: null,
                     PropertyFlag.Configurable));
         }

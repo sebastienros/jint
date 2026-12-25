@@ -116,7 +116,7 @@ internal sealed class BindingRegistry
     /// <summary>Puts one binding's function on <paramref name="engine"/>'s global.</summary>
     private void Install(Engine engine, string name)
     {
-        engine.SetValue(name, new ClrFunction(engine, name, (_, arguments) =>
+        engine.SetValue(name, ClrFunction.CreateBuiltIn(engine, name, (_, arguments) =>
         {
             // Chrome refuses anything but one string here. This coerces instead: minting the realm's own
             // TypeError is not something a package outside the engine assembly can do, and a refusal spelled

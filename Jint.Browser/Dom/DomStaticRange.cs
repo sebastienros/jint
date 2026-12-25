@@ -72,7 +72,7 @@ internal static class DomStaticRange
     /// is where WebIDL puts them, and nothing else — <c>StaticRange</c> declares no member of its own.
     /// </summary>
     internal static JsObjectShape Shape()
-        => new JsObjectShape.Builder()
+        => JsObjectShape.CreateBuiltInBuilder()
             .ToStringTag("StaticRange")
             .PerRealmSlot("constructor", enumerable: false)
             .Accessor("startContainer", static (thisObject, _) =>

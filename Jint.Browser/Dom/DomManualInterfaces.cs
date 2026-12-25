@@ -131,7 +131,7 @@ internal static class DomManualInterfaces
     internal static readonly DomInterfaceDefinition XMLDocument = new(
         "XMLDocument",
         typeof(Document),
-        static () => new JsObjectShape.Builder()
+        static () => JsObjectShape.CreateBuiltInBuilder()
             .PerRealmSlot("constructor", enumerable: false)
             .ToStringTag("XMLDocument")
             .Build(),
@@ -144,7 +144,7 @@ internal static class DomManualInterfaces
     internal static readonly DomInterfaceDefinition CDATASection = new(
         "CDATASection",
         typeof(CDataSection),
-        static () => new JsObjectShape.Builder()
+        static () => JsObjectShape.CreateBuiltInBuilder()
             .PerRealmSlot("constructor", enumerable: false)
             .ToStringTag("CDATASection")
             .Build(),
@@ -220,7 +220,7 @@ internal static class DomManualInterfaces
     /// <summary>Builds one such interface's prototype shape, on the first engine that asks for it.</summary>
     private static JsObjectShape Shape(string name, ReflectedAttribute[] members)
     {
-        var builder = new JsObjectShape.Builder()
+        var builder = JsObjectShape.CreateBuiltInBuilder()
             .PerRealmSlot("constructor", enumerable: false)
             .ToStringTag(name);
 
@@ -239,7 +239,7 @@ internal static class DomManualInterfaces
     {
         const string RelList = "SVGAElement.relList";
 
-        return new JsObjectShape.Builder()
+        return JsObjectShape.CreateBuiltInBuilder()
             .PerRealmSlot("constructor", enumerable: false)
             .ToStringTag("SVGAElement")
             .Accessor("href", DomFailures.Guard("SVGAElement.href", static (thisObject, _) =>

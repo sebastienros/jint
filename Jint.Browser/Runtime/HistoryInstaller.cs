@@ -63,7 +63,7 @@ internal static class HistoryInstaller
         return null!;
     }
 
-    private static JsObjectShape BuildShape() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildShape() => JsObjectShape.CreateBuiltInBuilder()
         .ToStringTag("History")
         .Accessor("length", static (t, _) => JsNumber.Create(Brand(t, "length").Page.History.Length))
         .Accessor("state", static (t, _) => State(Brand(t, "state")))

@@ -16,7 +16,7 @@ namespace Jint.Browser.Workers;
 /// <remarks>https://html.spec.whatwg.org/multipage/workers.html#dom-sharedworker</remarks>
 internal sealed class SharedWorkerConstructor : Constructor
 {
-    private static readonly JsObjectShape _shape = new JsObjectShape.Builder()
+    private static readonly JsObjectShape _shape = JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("SharedWorker")
         .Accessor("port", static (receiver, _) => Brand(receiver).Port)
