@@ -10,12 +10,12 @@ namespace Jint.CldrDates.Generator;
 /// It is a resource of its own so that a process formatting only Gregorian dates never reads it, and it follows
 /// <c>DateTimePatterns.bin</c>'s locales: the same language blocks, the same locales in the same order, the same parents,
 /// none of which it repeats. Within a block, each locale's records of every calendar are adjacent, which is what lets
-/// deflate find what the calendars share — they are all the generic calendar's patterns with different eras and
-/// months — at a quarter of what one block per calendar and language costs.
+/// deflate find what the calendars share — most are the generic calendar's patterns with different eras and months — at
+/// a quarter of what one block per calendar and language costs.
 /// </remarks>
 internal static class CalendarPatternFile
 {
-    internal const byte FormatVersion = 1;
+    internal const byte FormatVersion = 2;
 
     internal static ReadOnlySpan<byte> Magic => "JDTC"u8;
 
@@ -36,11 +36,13 @@ internal static class CalendarPatternFile
                 {
                     var locale = byId[c][id];
                     PatternFile.WriteRecord(raw, locale, parents.ParentOf(id) is { } parent ? byId[c][parent] : null);
-                    var ownKeys = calendars[c].OwnKeys[id];
-                    PatternFile.WriteVarint(raw, ownKeys.Length);
-                    foreach (var key in ownKeys)
+                    foreach (var ownKeys in calendars[c].OwnKeys[id])
                     {
-                        PatternFile.WriteString(raw, key);
+                        PatternFile.WriteVarint(raw, ownKeys.Length);
+                        foreach (var key in ownKeys)
+                        {
+                            PatternFile.WriteString(raw, key);
+                        }
                     }
                 }
             }
@@ -72,6 +74,8 @@ internal static class CalendarPatternFile
                 PatternFile.WriteString(index, key);
             }
 
+            PatternFile.WriteVarint(index, spec.YearNameCount);
+            PatternFile.WriteVarint(index, spec.Chain.Length);
             var names = spec.SlotNames;
             PatternFile.WriteVarint(index, names.Length);
             foreach (var name in names)
@@ -152,6 +156,7 @@ internal static class CalendarPatternFile
                 eraKeys[i] = index.ReadString();
             }
 
+            ok &= index.ReadVarint() == spec.YearNameCount && index.ReadVarint() == spec.Chain.Length;
             var names = new string[index.ReadVarint()];
             for (var i = 0; i < names.Length; i++)
             {
@@ -195,7 +200,7 @@ internal static class CalendarPatternFile
             {
                 for (var c = 0; c < calendarCount; c++)
                 {
-                    records.Add((c, id), DecodedRecord.Read(block, slotCounts[c]));
+                    records.Add((c, id), DecodedRecord.Read(block, slotCounts[c], expected[c].Spec.Chain.Length));
                 }
             }
 
@@ -219,7 +224,7 @@ internal static class CalendarPatternFile
                 if (!slots.SequenceEqual(locale.Slots, StringComparer.Ordinal)
                     || !formats.SequenceEqual(locale.Formats)
                     || !intervals.SequenceEqual(locale.Intervals)
-                    || !records[(c, locale.Id)].OwnKeys.SequenceEqual(expected[c].OwnKeys[locale.Id], StringComparer.Ordinal))
+                    || !records[(c, locale.Id)].OwnKeys.Zip(expected[c].OwnKeys[locale.Id]).All(keys => keys.First.SequenceEqual(keys.Second, StringComparer.Ordinal)))
                 {
                     throw new InvalidDataException($"calendar round trip: {locale.Id} {expected[c].Spec.CldrName} does not decode to what was written");
                 }
@@ -293,9 +298,9 @@ internal static class CalendarPatternFile
 
         internal List<IntervalKey> RemovedIntervals { get; } = [];
 
-        internal List<string> OwnKeys { get; } = [];
+        internal List<List<string>> OwnKeys { get; } = [];
 
-        internal static DecodedRecord Read(PatternFile.Reader block, int slotCount)
+        internal static DecodedRecord Read(PatternFile.Reader block, int slotCount, int chainLength)
         {
             var record = new DecodedRecord(new string[slotCount]);
             var count = block.ReadVarint();
@@ -332,10 +337,16 @@ internal static class CalendarPatternFile
                 record.RemovedIntervals.Add(new IntervalKey(skeleton, (char) block.ReadByte()));
             }
 
-            count = block.ReadVarint();
-            for (var i = 0; i < count; i++)
+            for (var chain = 0; chain < chainLength; chain++)
             {
-                record.OwnKeys.Add(block.ReadString());
+                var keys = new List<string>();
+                count = block.ReadVarint();
+                for (var i = 0; i < count; i++)
+                {
+                    keys.Add(block.ReadString());
+                }
+
+                record.OwnKeys.Add(keys);
             }
 
             return record;

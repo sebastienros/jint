@@ -221,12 +221,15 @@ CALENDAR_DATA = {
     'islamic-civil': ('cldr-cal-islamic-full', 'islamic-civil'),
     'islamic-tbla': ('cldr-cal-islamic-full', 'islamic-tbla'),
     'islamic-umalqura': ('cldr-cal-islamic-full', 'islamic-umalqura'),
+    'chinese': ('cldr-cal-chinese-full', 'chinese'),
+    'dangi': ('cldr-cal-dangi-full', 'dangi'),
 }
 CALENDAR_CHAIN = {
     'ethioaa': ['ethiopic-amete-alem', 'ethiopic'],
     'islamic-civil': ['islamic-civil', 'islamic'],
     'islamic-tbla': ['islamic-tbla', 'islamic'],
     'islamic-umalqura': ['islamic-umalqura', 'islamic'],
+    'dangi': ['dangi', 'chinese'],
 }
 
 
@@ -378,18 +381,17 @@ def parent_of(root, locale):
 def own_formats_chain(root, locale, calendar='gregory'):
     """The availableFormats keys each of locale, its parent, ..., the root holds itself: new, or different from its parent's.
 
-    For another calendar, ICU's root aliases calendar/<name>/availableFormats to the generic calendar's, so its sink
-    walks the entries each locale of the chain defines for the calendar itself (CLDR's XML) first, and only then the
-    others, level by level as for the Gregorian calendar.
+    For another calendar, ICU's root aliases calendar/<name>/availableFormats to the generic calendar's, or dangi's to
+    chinese's, so its sink walks the entries each locale of the chain defines for the calendar itself (CLDR's XML)
+    first, then for each calendar it is aliased through, and only then the others, level by level as for the Gregorian
+    calendar.
     """
     chain = []
     if calendar != 'gregory':
         resolved = available_formats(root, locale, calendar)
-        for at in chain_of(root, locale):
-            own = set()
-            for name in calendar_chain(calendar):
-                own |= defined(root, at).get(name, {}).get('formats', set())
-            chain.append([k for k in own if k in resolved])
+        for name in calendar_chain(calendar):
+            for at in chain_of(root, locale):
+                chain.append([k for k in defined(root, at).get(name, {}).get('formats', set()) if k in resolved])
     while locale is not None:
         parent = parent_of(root, locale)
         formats = available_formats(root, locale, calendar)
@@ -526,8 +528,8 @@ def adjust_field_types(pattern, req, specified, fix_fractional=False, decimal='.
         elif specified is not None and rc not in 'ce' and f in specified.orig:
             sl = specified.orig[f][1]
             pat_numeric = row[2] > 0
-            skel_numeric = specified.type[f] > 0
-            if sl == rl or pat_numeric != skel_numeric:
+            req_numeric = req.type[f] > 0
+            if sl == rl or pat_numeric != req_numeric:
                 adj = ln
         c = rc if (f not in (HOUR, MONTH, WEEKDAY) and (f != YEAR or rc == 'Y')) else ch
         out.append(c * adj)
@@ -604,8 +606,10 @@ def record_of(pattern):
             rec['weekday'] = 'narrow' if ln == 5 else 'long' if ln == 4 else 'short'
         elif ch == 'G':
             rec['era'] = 'narrow' if ln == 5 else 'long' if ln == 4 else 'short'
-        elif ch in 'yY':
+        elif ch in 'yYr':
             rec['year'] = '2-digit' if ln == 2 else 'numeric'
+        elif ch == 'U':
+            rec.setdefault('year', 'numeric')
         elif ch in 'ML':
             rec['month'] = {1: 'numeric', 2: '2-digit', 3: 'short', 4: 'long', 5: 'narrow'}[min(ln, 5)]
         elif ch == 'd':
@@ -693,6 +697,7 @@ DATES = [
 # The two instants in each other calendar, as ICU dates them: CLDR's era key, the year, the month's number as ICU writes
 # it numerically (its ordinal in the year: a Hebrew Adar is 6 in a common year), CLDR's key for its name ('7' is Adar in
 # a common year, '7-yeartype-leap' Adar II in a leap one), and the day. Read off Node 24.19 (ICU 78.3), formatToParts.
+# A Chinese or Dangi date has no era, its year is the related Gregorian one, and neither instant is in a leap month.
 CALENDAR_DATES = {
     'buddhist': [('0', 2565, 12, '12', 24), ('0', 2566, 3, '3', 6)],
     'japanese': [('236', 4, 12, '12', 24), ('236', 5, 3, '3', 6)],
@@ -706,7 +711,10 @@ CALENDAR_DATES = {
     'islamic-civil': [('0', 1444, 5, '5', 30), ('0', 1444, 8, '8', 13)],
     'islamic-tbla': [('0', 1444, 6, '6', 1), ('0', 1444, 8, '8', 14)],
     'islamic-umalqura': [('0', 1444, 5, '5', 30), ('0', 1444, 8, '8', 14)],
+    'chinese': [(None, 2022, 12, '12', 2), (None, 2023, 2, '2', 15)],
+    'dangi': [(None, 2022, 12, '12', 2), (None, 2023, 2, '2', 15)],
 }
+CYCLIC_CALENDARS = ('chinese', 'dangi')
 
 
 def calendar_date(calendar, date):
@@ -717,9 +725,38 @@ def calendar_date(calendar, date):
     return dict(date, era=era, year=year, month=month, month_key=key, day=day)
 
 
-def render(ld, pattern, date):
+def year_of_cycle(date):
+    """The number of the sixty-year cycle a Chinese or Dangi year is in, and its place in it: 1984 is the first of the 78th."""
+    cycle, elapsed = divmod(date['year'] + 2636, 60)
+    return cycle + 1, elapsed + 1
+
+
+def day_numerals(ld, options, pattern):
+    """The numbering system a Chinese or Dangi dateStyle writes its day in (dateFormats' _numbers, "d=hanidays" or
+    "hanidec"), or None: a style matched again for another hour cycle is not the style's own pattern, and has none."""
+    style = options.get('dateStyle')
+    if ld.calendar not in CYCLIC_CALENDARS or style is None or pattern != joined_styles(ld, style, options.get('timeStyle')):
+        return None
+    p = ld.date_formats[style]
+    return p['_numbers'].replace('d=', '') if isinstance(p, dict) and '_numbers' in p else None
+
+
+# What the two days DATES has in these calendars are in CLDR's hanidays (common/rbnf/root.xml), and hanidec's digits.
+HANIDAYS = {2: '\u521d\u4e8c', 15: '\u5341\u4e94'}
+HANIDEC = '\u3007\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d'
+
+
+def day_text(day, length, numerals):
+    if numerals == 'hanidays':
+        return HANIDAYS[day]
+    text = ('%02d' if length == 2 else '%d') % day
+    return ''.join(HANIDEC[int(c)] for c in text) if numerals == 'hanidec' else text
+
+
+def render(ld, pattern, date, numerals=None):
     g = ld.g
     date = calendar_date(ld.calendar, date)
+    cyclic = ld.calendar in CYCLIC_CALENDARS
     out = []
     tokens = tokenize(pattern)
     shows = {tok[1] for tok in tokens if tok[0] != 'lit'}
@@ -732,11 +769,18 @@ def render(ld, pattern, date):
             out.append(t)
             continue
         ch, ln = tok[1], tok[2]
-        if ch == 'G':
+        if ch == 'G' and cyclic:
+            out.append(str(year_of_cycle(date)[0]))
+        elif ch == 'r':
+            out.append(str(date['year']).zfill(ln))
+        elif ch == 'U':
+            out.append(g['cyclicNameSets']['years']['format']['abbreviated'][str(year_of_cycle(date)[1])])
+        elif ch == 'G':
             w = 'eraNarrow' if ln == 5 else 'eraNames' if ln == 4 else 'eraAbbr'
             out.append(g['eras'][w][date['era']])
         elif ch in 'yY':
-            out.append('%02d' % (date['year'] % 100) if ln == 2 else str(date['year']).zfill(ln))
+            year = year_of_cycle(date)[1] if cyclic else date['year']
+            out.append('%02d' % (year % 100) if ln == 2 else str(year).zfill(ln))
         elif ch in 'ML':
             ctx = 'format' if ch == 'M' else 'stand-alone'
             if ln <= 2:
@@ -749,7 +793,7 @@ def render(ld, pattern, date):
             w = {4: 'wide', 5: 'narrow', 6: 'short'}.get(ln, 'abbreviated')
             out.append(g['days'][ctx][w][date['weekday']])
         elif ch == 'd':
-            out.append(('%02d' if ln == 2 else '%d') % date['day'])
+            out.append(day_text(date['day'], ln, numerals))
         elif ch in 'ab':
             out.append(am_pm_day_period(ld, date, ln, ch == 'b' and shown_as_noon(date, shows)))
         elif ch == 'B':
@@ -1051,17 +1095,21 @@ def style_skeleton(pattern, hc):
     return out
 
 
+def joined_styles(ld, date_style, time_style):
+    """The locale's own pattern for a dateStyle and/or timeStyle."""
+    if date_style is None:
+        return style_format(ld, 'timeFormats', time_style)
+    date = style_format(ld, 'dateFormats', date_style)
+    if time_style is None:
+        return date
+    time = style_format(ld, 'timeFormats', time_style)
+    return ld.dt_formats_at[date_style].replace('{1}', '\u0001').replace('{0}', time).replace('\u0001', date)
+
+
 def style_pattern(ld, date_style, time_style, hc):
     """The pattern a dateStyle and/or timeStyle formatter writes with in the resolved hour cycle hc."""
-    if date_style is None:
-        pattern = style_format(ld, 'timeFormats', time_style)
-    else:
-        date = style_format(ld, 'dateFormats', date_style)
-        if time_style is None:
-            return date
-        time = style_format(ld, 'timeFormats', time_style)
-        pattern = ld.dt_formats_at[date_style].replace('{1}', '\u0001').replace('{0}', time).replace('\u0001', date)
-    if pattern_hour_cycle(pattern) == hc:
+    pattern = joined_styles(ld, date_style, time_style)
+    if time_style is None or pattern_hour_cycle(pattern) == hc:
         return pattern
     return replace_hour_cycle(best_pattern(ld, style_skeleton(pattern, hc)), hc)
 
@@ -1260,11 +1308,11 @@ def golden_calendars(root, icu_tsv):
     resolvedOptions, and last what ICU writes where it differs from the model."""
     icu = load_icu_calendars(icu_tsv)
     print('# Generated by tools/cldr-dates/reference/format_matcher.py golden-calendars from cldr-json 48.2.0 and its cldr-cal-*-full packages; do not edit.')
-    print('# The last column is what ICU (Node 24.19, ICU 78.3) writes where it differs from the model: text@1|text@2|resolvedOptions.')
+    print('# The last column is what ICU (Node 26.15, ICU 78.3) writes where it differs from the model: text@1|text@2|resolvedOptions.')
     print('# locale\tcalendar\tcase\toptions\tpattern\t' + '\t'.join('text@%04d-%02d-%02dT%02d:%02d:%02dZ' % (d['year'], d['month'], d['day'], d['hour'], d['minute'], d['second']) for d in DATES) + '\tresolvedOptions\ticu')
     for locale, calendar, (name, options) in calendar_matrix(None):
         ld, pattern, ro = resolve_calendar_case(root, locale, calendar, options)
-        texts = [render(ld, pattern, d) for d in DATES]
+        texts = [render(ld, pattern, d, day_numerals(ld, options, pattern)) for d in DATES]
         reference = icu[(locale, calendar, name)]
         differs = '' if reference == texts + [ro] else '|'.join(reference)
         print('\t'.join([locale, calendar, name, json.dumps(options, separators=(',', ':')), escape(pattern)] + [escape(t) for t in texts] + [ro, escape(differs)]))
@@ -1276,7 +1324,7 @@ def compare_calendars(root, node_tsv, locales_path=None):
     same = diff = 0
     for locale, calendar, (name, options) in calendar_matrix(locales_path):
         ld, pattern, ro = resolve_calendar_case(root, locale, calendar, options)
-        texts = [render(ld, pattern, d) for d in DATES]
+        texts = [render(ld, pattern, d, day_numerals(ld, options, pattern)) for d in DATES]
         expected = ref.get((locale, calendar, name))
         ok = expected is not None and expected[:len(texts)] == texts
         ro_ok = expected is not None and len(expected) > len(texts) and expected[len(texts)] == ro

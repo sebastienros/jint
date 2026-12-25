@@ -43,7 +43,7 @@ public class IntlDateTimeCalendarPatternDataTests
         }
 
         Encoding.ASCII.GetString(file, 0, 4).Should().Be("JDTC");
-        file[4].Should().Be(1);
+        file[4].Should().Be(2);
         var position = 5;
         var indexRawLength = ReadVarint(file, ref position);
         var indexCompressedLength = ReadVarint(file, ref position);
@@ -71,6 +71,8 @@ public class IntlDateTimeCalendarPatternDataTests
                 ReadString(index, ref indexPosition);
             }
 
+            ReadVarint(index, ref indexPosition).Should().Be(eras == 0 ? 60 : 0, "a calendar has eras or the names of a cycle of years");
+            ReadVarint(index, ref indexPosition).Should().BeGreaterThan(0);
             var slots = ReadVarint(index, ref indexPosition);
             for (var i = 0; i < slots; i++)
             {
@@ -78,7 +80,7 @@ public class IntlDateTimeCalendarPatternDataTests
             }
         }
 
-        names.Should().Equal("buddhist", "japanese", "roc", "hebrew", "persian", "indian", "coptic", "ethiopic", "ethiopic-amete-alem", "islamic");
+        names.Should().Equal("buddhist", "japanese", "roc", "hebrew", "persian", "indian", "coptic", "ethiopic", "ethiopic-amete-alem", "islamic", "chinese", "dangi");
 
         using var payload = new MemoryStream();
         payload.Write(index, 0, index.Length);
@@ -112,12 +114,12 @@ public class IntlDateTimeCalendarPatternDataTests
 
     /// <summary>
     /// The calendars the data serves, by ECMA-402 identifier: one Islamic data set for all five Islamic identifiers, and
-    /// none for the calendars written with the Gregorian data or in a lane of their own.
+    /// none for the calendars written with the Gregorian data.
     /// </summary>
     [Test]
     public void EachIdentifierFindsItsCalendar()
     {
-        foreach (var identifier in new[] { "gregory", "iso8601", "chinese", "dangi", "my-calendar", "Buddhist" })
+        foreach (var identifier in new[] { "gregory", "iso8601", "my-calendar", "Buddhist" })
         {
             DateTimeCalendarPatternData.CalendarOf(identifier).Should().Be(-1, identifier);
         }
@@ -130,6 +132,7 @@ public class IntlDateTimeCalendarPatternDataTests
         }
 
         DateTimeCalendarPatternData.CalendarOf("ethioaa").Should().NotBe(DateTimeCalendarPatternData.CalendarOf("ethiopic"));
+        DateTimeCalendarPatternData.CalendarOf("dangi").Should().NotBe(DateTimeCalendarPatternData.CalendarOf("chinese"));
         Calendar("en", "islamic-umalqura").Calendar.Should().Be("islamic");
         Calendar("en", "ethioaa").Calendar.Should().Be("ethiopic-amete-alem");
     }
@@ -142,7 +145,7 @@ public class IntlDateTimeCalendarPatternDataTests
     public void EveryLocaleOfEveryCalendarIsComplete()
     {
         var problems = new List<string>();
-        var identifiers = new[] { "buddhist", "japanese", "roc", "hebrew", "persian", "indian", "coptic", "ethiopic", "ethioaa", "islamic-civil" };
+        var identifiers = new[] { "buddhist", "japanese", "roc", "hebrew", "persian", "indian", "coptic", "ethiopic", "ethioaa", "islamic-civil", "chinese", "dangi" };
         foreach (var locale in DateTimePatternData.Shared.Locales)
         {
             foreach (var identifier in identifiers)
@@ -195,6 +198,16 @@ public class IntlDateTimeCalendarPatternDataTests
                     problems.Add(label + ": the eras are incomplete");
                 }
 
+                if ((data.CyclicYears is null) == (identifier is "chinese" or "dangi"))
+                {
+                    problems.Add(label + ": has " + (data.CyclicYears is null ? "no year names" : "year names"));
+                }
+
+                if (data.CyclicYears is { } years && !IsComplete(years))
+                {
+                    problems.Add(label + ": the year names or the leap-month patterns are incomplete");
+                }
+
                 if (data.AvailableFormats.Length == 0 || data.IntervalFormats.Length == 0)
                 {
                     problems.Add(label + ": no availableFormats or intervalFormats");
@@ -203,6 +216,24 @@ public class IntlDateTimeCalendarPatternDataTests
         }
 
         problems.Should().BeEmpty();
+
+        static bool IsComplete(DateTimeCyclicYearNames years)
+        {
+            var complete = years.YearNames.Length == 60
+                           && !years.YearNames.ToArray().Any(string.IsNullOrEmpty)
+                           && IsLeapMonth(years.LeapMonthNumber("7"));
+            foreach (var context in new[] { DateTimeNameContext.Format, DateTimeNameContext.StandAlone })
+            {
+                foreach (var width in new[] { DateTimeNameWidth.Abbreviated, DateTimeNameWidth.Wide, DateTimeNameWidth.Narrow })
+                {
+                    complete &= IsLeapMonth(years.LeapMonthName("7", context, width));
+                }
+            }
+
+            return complete;
+        }
+
+        static bool IsLeapMonth(string text) => text.Length > 1 && text.Contains('7');
     }
 
     /// <summary>CLDR's names, as cldr-json resolves them.</summary>
@@ -221,6 +252,33 @@ public class IntlDateTimeCalendarPatternDataTests
             .Should().Equal(DateTimePatternData.Shared.GetLocale("de").GetMonthNames(DateTimeNameContext.Format, DateTimeNameWidth.Wide).ToArray());
         Calendar("de", "hebrew").GetWeekdayNames(DateTimeNameContext.Format, DateTimeNameWidth.Wide).ToArray()
             .Should().Equal(DateTimePatternData.Shared.GetLocale("de").GetWeekdayNames(DateTimeNameContext.Format, DateTimeNameWidth.Wide).ToArray());
+    }
+
+    /// <summary>
+    /// The Chinese and Dangi calendars' months, year names and leap-month patterns, and the numerals a date style's own
+    /// pattern asks for its day in (<c>numbers="d=hanidays"</c>, <c>numbers="hanidec"</c>).
+    /// </summary>
+    [Test]
+    public void TheChineseAndDangiCalendarsNameTheirYearsAndLeapMonths()
+    {
+        var zh = Calendar("zh", "chinese");
+        zh.GetMonthNames(DateTimeNameContext.Format, DateTimeNameWidth.Wide).ToArray().Should().Equal(
+            "正月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "十一月", "腊月");
+        zh.CyclicYears!.YearNames[0].Should().Be("甲子");
+        zh.CyclicYears.YearNames[59].Should().Be("癸亥");
+        zh.CyclicYears.LeapMonthName("二月", DateTimeNameContext.Format, DateTimeNameWidth.Wide).Should().Be("闰二月");
+        zh.CyclicYears.GetDayNumbers(DateTimeStyleWidth.Long).Should().Be("hanidays");
+        zh.CyclicYears.GetDayNumbers(DateTimeStyleWidth.Short).Should().BeEmpty();
+        Calendar("ja", "chinese").CyclicYears!.GetDayNumbers(DateTimeStyleWidth.Long).Should().Be("hanidec");
+
+        // The root defines the Chinese calendar's and has the Dangi one take them.
+        var root = Calendar("und", "dangi");
+        root.GetMonthNames(DateTimeNameContext.Format, DateTimeNameWidth.Wide)[0].Should().Be("M01");
+        root.CyclicYears!.YearNames[0].Should().Be("jia-zi");
+        root.CyclicYears.LeapMonthNumber("2").Should().Be("2bis");
+        Calendar("ko", "dangi").CyclicYears!.YearNames[0].Should().Be("갑자");
+        Data.EraKeys(DateTimeCalendarPatternData.CalendarOf("dangi")).Length.Should().Be(0);
+        Calendar("en", "buddhist").CyclicYears.Should().BeNull();
     }
 
     /// <summary>
@@ -248,10 +306,17 @@ public class IntlDateTimeCalendarPatternDataTests
 
         // The availableFormats Japanese defines for the Buddhist calendar itself come before the generic calendar's.
         var ja = Calendar("ja", "buddhist");
-        ja.OwnCalendarFormats.ToArray().Should().Contain(["Gy", "y", "yyyyMd"]).And.NotContain("Hm");
+        ja.OwnCalendarFormats.Length.Should().Be(1);
+        ja.OwnCalendarFormats[0].Should().Contain(["Gy", "y", "yyyyMd"]).And.NotContain("Hm");
         ja.TryGetAvailableFormat("Gy", out var pattern).Should().BeTrue();
         pattern.Should().Be("GGGGy年");
         DateTimePatternData.Shared.GetLocale("ja").OwnCalendarFormats.Length.Should().Be(0);
+
+        // Dutch defines Dangi formats of its own, and those it takes from the Chinese calendar come after them.
+        var nl = Calendar("nl", "dangi");
+        nl.OwnCalendarFormats.Length.Should().Be(2);
+        nl.OwnCalendarFormats[0].Should().NotBeEmpty();
+        nl.OwnCalendarFormats[1].Should().NotBeEmpty();
     }
 
     /// <summary>

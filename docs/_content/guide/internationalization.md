@@ -37,8 +37,8 @@ console.log(new Intl.ListFormat("cs").format(["a", "b", "c"]));                 
 
 Some results differ from a browser:
 
-- The Chinese and Dangi calendars use patterns and names of .NET
-  ([#4158](https://github.com/sebastienros/jint/issues/4158)).
+- In the Chinese and Dangi calendars, a range between a month and its leap month names both, one between two cycles of
+  sixty years has both years, and `resolvedOptions()` reports the year.
 - A Japanese date before the Meiji era has its Gregorian year.
 - Hebrew dates in `he` and `yi` have digits where CLDR writes Hebrew numerals.
 

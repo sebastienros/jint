@@ -14,9 +14,10 @@ namespace Jint.Native.Intl.Data;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Ten calendars are carried: <c>buddhist</c>, <c>japanese</c>, <c>roc</c>, <c>hebrew</c>, <c>persian</c>,
-/// <c>indian</c>, <c>coptic</c>, <c>ethiopic</c>, <c>ethioaa</c> and the Islamic ones, which CLDR gives one set of
-/// data. <c>chinese</c> and <c>dangi</c> are not: they write a related year and a year name, in a lane of their own.
+/// Twelve calendars are carried: <c>buddhist</c>, <c>japanese</c>, <c>roc</c>, <c>hebrew</c>, <c>persian</c>,
+/// <c>indian</c>, <c>coptic</c>, <c>ethiopic</c>, <c>ethioaa</c>, the Islamic ones, which CLDR gives one set of data,
+/// <c>chinese</c> and <c>dangi</c>. The last two have the names of the sixty years their cycle goes through and the
+/// patterns a leap month is written with, and no eras.
 /// The generator, <c>tools/cldr-dates</c>, writes each calendar the way ICU reads it, which is not always the way
 /// cldr-json resolves it; <c>Jint.CldrDates.Generator/Calendars.cs</c> says where the two part.
 /// </para>
@@ -37,10 +38,19 @@ namespace Jint.Native.Intl.Data;
 internal sealed partial class DateTimeCalendarPatternData
 {
     private const string ResourceName = "Jint.Native.Intl.Data.DateTimeCalendarPatterns.bin";
-    private const byte FormatVersion = 1;
+    private const byte FormatVersion = 2;
 
     /// <summary>The calendar slots before the months: date, time and atTime formats, appendItems and the interval fallback.</summary>
     private const int MonthsStart = 24;
+
+    /// <summary>
+    /// The leap-month patterns of a calendar with year names: by context and width as the month names are, then the
+    /// numeric one.
+    /// </summary>
+    private const int LeapMonthPatternCount = 7;
+
+    /// <summary>The numbering system the day is written in, by the width of the date style.</summary>
+    private const int DayNumbersCount = 4;
 
     internal static readonly DateTimeCalendarPatternData Shared = new(OpenEmbeddedResource, DateTimePatternData.Shared);
 
@@ -60,6 +70,8 @@ internal sealed partial class DateTimeCalendarPatternData
         ["ethiopic"],
         ["ethioaa"],
         ["islamic", "islamic-civil", "islamic-rgsa", "islamic-tbla", "islamic-umalqura"],
+        ["chinese"],
+        ["dangi"],
     ];
 
     private readonly Func<Stream> _openResource;
@@ -76,8 +88,8 @@ internal sealed partial class DateTimeCalendarPatternData
 
     /// <summary>
     /// The position of the calendar whose data serves the ECMA-402 identifier <paramref name="calendar"/>, or -1 for a
-    /// calendar the data does not carry — <c>gregory</c>, <c>iso8601</c>, <c>chinese</c>, <c>dangi</c>, a host's — which
-    /// is written with the Gregorian data. Answered without reading the resource.
+    /// calendar the data does not carry — <c>gregory</c>, <c>iso8601</c>, a host's — which is written with the Gregorian
+    /// data. Answered without reading the resource.
     /// </summary>
     internal static int CalendarOf(string? calendar)
     {
@@ -180,8 +192,20 @@ internal sealed partial class DateTimeCalendarPatternData
             System.Array.Copy(slots, MonthsStart, monthNames, 0, monthNames.Length);
         }
 
+        var erasStart = MonthsStart + layout.MonthCount * 6;
         var eraNames = new string[layout.EraKeys.Length * 3];
-        System.Array.Copy(slots, MonthsStart + layout.MonthCount * 6, eraNames, 0, eraNames.Length);
+        System.Array.Copy(slots, erasStart, eraNames, 0, eraNames.Length);
+
+        DateTimeCyclicYearNames? yearNames = null;
+        if (layout.YearNameCount > 0)
+        {
+            var leapMonthsStart = erasStart + eraNames.Length;
+            var yearNamesStart = leapMonthsStart + LeapMonthPatternCount;
+            yearNames = new DateTimeCyclicYearNames(
+                slots.AsSpan(leapMonthsStart, LeapMonthPatternCount).ToArray(),
+                slots.AsSpan(yearNamesStart, layout.YearNameCount).ToArray(),
+                slots.AsSpan(yearNamesStart + layout.YearNameCount, DayNumbersCount).ToArray());
+        }
 
         var view = new DateTimePatternLocale(
             id,
@@ -195,7 +219,8 @@ internal sealed partial class DateTimeCalendarPatternData
             monthNames,
             layout.MonthCount,
             eraNames,
-            layout.EraKeys.Length);
+            layout.EraKeys.Length,
+            yearNames);
         level = new Level(slots, formats, intervals, view);
         return Interlocked.CompareExchange(ref slot, level, null) ?? level;
     }
@@ -236,11 +261,11 @@ internal sealed partial class DateTimeCalendarPatternData
             {
                 if (c == calendar)
                 {
-                    records[locale] = ReadRecord(ref reader, index.Calendars[c].SlotCount);
+                    records[locale] = ReadRecord(ref reader, index.Calendars[c]);
                 }
                 else
                 {
-                    SkipRecord(ref reader);
+                    SkipRecord(ref reader, index.Calendars[c]);
                 }
             }
         }
@@ -253,7 +278,7 @@ internal sealed partial class DateTimeCalendarPatternData
         return records;
     }
 
-    private static CalendarRecord ReadRecord(ref ByteReader reader, int slotCount)
+    private static CalendarRecord ReadRecord(ref ByteReader reader, CalendarLayout layout)
     {
         var count = reader.ReadVarint();
         var slotIndexes = new byte[count];
@@ -262,7 +287,7 @@ internal sealed partial class DateTimeCalendarPatternData
         for (var j = 0; j < count; j++)
         {
             slot += reader.ReadVarint() + 1;
-            if (slot >= slotCount || slot > byte.MaxValue)
+            if (slot >= layout.SlotCount || slot > byte.MaxValue)
             {
                 Throw.InvalidOperationException("The calendar pattern data is corrupt.");
             }
@@ -305,16 +330,22 @@ internal sealed partial class DateTimeCalendarPatternData
             removedIntervals[j] = new DateTimeIntervalPattern(skeleton, reader.ReadField(), "");
         }
 
-        var ownKeys = new string[reader.ReadVarint()];
-        for (var j = 0; j < ownKeys.Length; j++)
+        var ownKeys = new string[layout.ChainLength][];
+        for (var c = 0; c < ownKeys.Length; c++)
         {
-            ownKeys[j] = reader.ReadString();
+            var keys = new string[reader.ReadVarint()];
+            for (var j = 0; j < keys.Length; j++)
+            {
+                keys[j] = reader.ReadString();
+            }
+
+            ownKeys[c] = keys;
         }
 
         return new CalendarRecord(new DateTimePatternRecord(slotIndexes, slotValues, set, removed, setIntervals, removedIntervals), ownKeys);
     }
 
-    private static void SkipRecord(ref ByteReader reader)
+    private static void SkipRecord(ref ByteReader reader, CalendarLayout layout)
     {
         var count = reader.ReadVarint();
         for (var j = 0; j < count; j++)
@@ -351,10 +382,13 @@ internal sealed partial class DateTimeCalendarPatternData
             reader.ReadField();
         }
 
-        count = reader.ReadVarint();
-        for (var j = 0; j < count; j++)
+        for (var c = 0; c < layout.ChainLength; c++)
         {
-            reader.SkipString();
+            count = reader.ReadVarint();
+            for (var j = 0; j < count; j++)
+            {
+                reader.SkipString();
+            }
         }
     }
 
@@ -416,14 +450,16 @@ internal sealed partial class DateTimeCalendarPatternData
                 eraKeys[i] = reader.ReadString();
             }
 
+            var yearNameCount = reader.ReadVarint();
+            var chainLength = reader.ReadVarint();
             var slotNames = new string[reader.ReadVarint()];
             for (var i = 0; i < slotNames.Length; i++)
             {
                 slotNames[i] = reader.ReadString();
             }
 
-            CheckLayout(identifiers, Identifiers[c], monthCount, eraKeys, slotNames);
-            calendars[c] = new CalendarLayout(name, monthCount, eraKeys, slotNames.Length);
+            CheckLayout(identifiers, Identifiers[c], monthCount, eraKeys, yearNameCount, slotNames);
+            calendars[c] = new CalendarLayout(name, monthCount, eraKeys, yearNameCount, chainLength, slotNames.Length);
         }
 
         var localeIds = _gregorian.Locales;
@@ -462,20 +498,28 @@ internal sealed partial class DateTimeCalendarPatternData
 
     /// <summary>
     /// The index's own account of each calendar must be the one this class reads: the identifiers it serves, and its
-    /// slots — the fixed ones by name, then the months and eras it says it has.
+    /// slots — the fixed ones by name, then the months it says it has, and its eras or its leap months, years and days.
     /// </summary>
-    private static void CheckLayout(string[] identifiers, string[] expected, int monthCount, string[] eraKeys, string[] slotNames)
+    private static void CheckLayout(string[] identifiers, string[] expected, int monthCount, string[] eraKeys, int yearNameCount, string[] slotNames)
     {
+        var erasStart = MonthsStart + monthCount * 6;
+        var yearNamesStart = erasStart + LeapMonthPatternCount;
         var ok = identifiers.AsSpan().SequenceEqual(expected)
                  && monthCount is 0 or 12 or 13 or 14
-                 && eraKeys.Length > 0
-                 && slotNames.Length == MonthsStart + monthCount * 6 + eraKeys.Length * 3
+                 && slotNames.Length == erasStart + eraKeys.Length * 3 + (yearNameCount > 0 ? LeapMonthPatternCount + yearNameCount + DayNumbersCount : 0)
                  && string.Equals(slotNames[0], "dateFormats/full", StringComparison.Ordinal)
                  && string.Equals(slotNames[4], "timeFormats/full", StringComparison.Ordinal)
                  && string.Equals(slotNames[8], "dateTimeFormats-atTime/standard/full", StringComparison.Ordinal)
                  && string.Equals(slotNames[12], "dateTimeFormats/appendItems/Era", StringComparison.Ordinal)
                  && string.Equals(slotNames[23], "dateTimeFormats/intervalFormats/intervalFormatFallback", StringComparison.Ordinal)
-                 && string.Equals(slotNames[MonthsStart + monthCount * 6], "eras/eraAbbr/" + eraKeys[0], StringComparison.Ordinal);
+                 && (yearNameCount > 0
+                     ? eraKeys.Length == 0
+                       && string.Equals(slotNames[erasStart], "monthPatterns/format/abbreviated/leap", StringComparison.Ordinal)
+                       && string.Equals(slotNames[yearNamesStart - 1], "monthPatterns/numeric/all/leap", StringComparison.Ordinal)
+                       && string.Equals(slotNames[yearNamesStart], "cyclicNameSets/years/format/abbreviated/1", StringComparison.Ordinal)
+                       && string.Equals(slotNames[yearNamesStart + yearNameCount], "dateFormats/full/_numbers", StringComparison.Ordinal)
+                     : eraKeys.Length > 0
+                       && string.Equals(slotNames[erasStart], "eras/eraAbbr/" + eraKeys[0], StringComparison.Ordinal));
         if (ok && monthCount > 0)
         {
             ok = string.Equals(slotNames[MonthsStart], "months/format/abbreviated/1", StringComparison.Ordinal)
@@ -553,11 +597,13 @@ internal sealed partial class DateTimeCalendarPatternData
     /// <summary>One calendar's account of itself in the index.</summary>
     private sealed class CalendarLayout
     {
-        internal CalendarLayout(string name, int monthCount, string[] eraKeys, int slotCount)
+        internal CalendarLayout(string name, int monthCount, string[] eraKeys, int yearNameCount, int chainLength, int slotCount)
         {
             Name = name;
             MonthCount = monthCount;
             EraKeys = eraKeys;
+            YearNameCount = yearNameCount;
+            ChainLength = chainLength;
             SlotCount = slotCount;
         }
 
@@ -568,6 +614,12 @@ internal sealed partial class DateTimeCalendarPatternData
         internal int MonthCount { get; }
 
         internal string[] EraKeys { get; }
+
+        /// <summary>How many names its years go through, 0 for a calendar without year names.</summary>
+        internal int YearNameCount { get; }
+
+        /// <summary>How many calendars its availableFormats are inherited through, itself included (<see cref="DateTimePatternLocale.OwnCalendarFormats"/>).</summary>
+        internal int ChainLength { get; }
 
         internal int SlotCount { get; }
     }
@@ -592,11 +644,14 @@ internal sealed partial class DateTimeCalendarPatternData
         internal DateTimePatternLocale View { get; }
     }
 
-    /// <summary>A record of the resource: <c>DateTimePatterns.bin</c>'s, and the availableFormats keys that are the calendar's own.</summary>
+    /// <summary>
+    /// A record of the resource: <c>DateTimePatterns.bin</c>'s, and the availableFormats keys that are the calendar's own,
+    /// for each calendar it inherits through.
+    /// </summary>
     [StructLayout(LayoutKind.Auto)]
     private readonly struct CalendarRecord
     {
-        internal CalendarRecord(DateTimePatternRecord record, string[] ownKeys)
+        internal CalendarRecord(DateTimePatternRecord record, string[][] ownKeys)
         {
             Record = record;
             OwnKeys = ownKeys;
@@ -604,7 +659,7 @@ internal sealed partial class DateTimeCalendarPatternData
 
         internal DateTimePatternRecord Record { get; }
 
-        internal string[] OwnKeys { get; }
+        internal string[][] OwnKeys { get; }
     }
 
     [StructLayout(LayoutKind.Auto)]

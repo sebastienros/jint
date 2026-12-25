@@ -12,7 +12,9 @@ namespace Jint.CldrDates.Generator;
 /// How many month names it has, or 0 for a calendar that writes the Gregorian months (<c>buddhist</c>, <c>japanese</c>,
 /// <c>roc</c>), whose names are the Gregorian data's. 14 is the Hebrew calendar's 13 and Adar II.
 /// </param>
-/// <param name="EraKeys">The CLDR era keys kept, in order: the ones an engine date can fall in.</param>
+/// <param name="EraKeys">
+/// The CLDR era keys kept, in order: the ones an engine date can fall in. The Chinese and Dangi calendars have none.
+/// </param>
 /// <param name="SameAs">
 /// Other CLDR calendars of the package that must be this one's data in every locale and that no locale's XML defines
 /// anything for, so that one copy serves them.
@@ -20,18 +22,22 @@ namespace Jint.CldrDates.Generator;
 /// <param name="Chain">
 /// The CLDR calendars ICU looks a style pattern or an availableFormats entry up in, in turn, before the generic calendar
 /// its root aliases the last of them to: the calendar itself, and for <c>ethiopic-amete-alem</c> the Ethiopic calendar
-/// its root aliases it to.
+/// and for <c>dangi</c> the Chinese one its root aliases it to. The root defines the Chinese calendar's own, so nothing
+/// of those two is the generic calendar's.
 /// </param>
 /// <param name="AtTimeCalendar">
 /// The CLDR calendar whose <c>DateTimePatterns%atTime</c> the identifiers read, which the root aliases to nothing: for the
 /// Islamic data, the <c>islamic-civil</c> Jint resolves every Islamic identifier to.
 /// </param>
-internal sealed record CalendarSpec(string CldrName, string Package, string[] Identifiers, int MonthCount, string[] EraKeys, string[] SameAs, string[] Chain, string AtTimeCalendar)
+/// <param name="YearNameCount">
+/// How many names its years go through, 60 for the Chinese and Dangi calendars and 0 for the others. A calendar with
+/// year names also has the patterns a leap month's name or number is written with, and the numerals its style patterns
+/// write the day in.
+/// </param>
+internal sealed record CalendarSpec(string CldrName, string Package, string[] Identifiers, int MonthCount, string[] EraKeys, string[] SameAs, string[] Chain, string AtTimeCalendar, int YearNameCount = 0)
 {
     /// <summary>
-    /// Every calendar the resource carries, in the order its records are written. <c>chinese</c> and <c>dangi</c> are
-    /// not among them: they write a related year and a year name, which <c>Intl.DateTimeFormat</c> writes in a lane
-    /// of its own.
+    /// Every calendar the resource carries, in the order its records are written.
     /// </summary>
     /// <remarks>
     /// The Japanese calendar keeps the five eras from Meiji on (CLDR's 232 to 236): <c>Intl.DateTimeFormat</c> dates
@@ -50,6 +56,8 @@ internal sealed record CalendarSpec(string CldrName, string Package, string[] Id
         new("ethiopic-amete-alem", "cldr-cal-ethiopic-full", ["ethioaa"], 13, ["0"], [], ["ethiopic-amete-alem", "ethiopic"], "ethiopic-amete-alem"),
         new("islamic", "cldr-cal-islamic-full", ["islamic", "islamic-civil", "islamic-rgsa", "islamic-tbla", "islamic-umalqura"], 12, ["0", "1"],
             ["islamic-civil", "islamic-rgsa", "islamic-tbla", "islamic-umalqura"], ["islamic"], "islamic-civil"),
+        new("chinese", "cldr-cal-chinese-full", ["chinese"], 12, [], [], ["chinese"], "chinese", YearNameCount: 60),
+        new("dangi", "cldr-cal-dangi-full", ["dangi"], 12, [], [], ["dangi", "chinese"], "dangi", YearNameCount: 60),
     ];
 
     /// <summary>
@@ -70,7 +78,8 @@ internal sealed record CalendarSpec(string CldrName, string Package, string[] Id
     /// <remarks>
     /// The time formats and the atTime patterns are not cldr-json's resolution of the element but what ICU reads
     /// (<see cref="CalendarExtraction"/>). The <c>dateTimeFormats</c> joining patterns are not here at all: ICU reads the
-    /// Gregorian ones for an interval, and nothing else reads them.
+    /// Gregorian ones for an interval, and nothing else reads them. The year names are CLDR's abbreviated ones, the only
+    /// width ICU reads.
     /// </remarks>
     internal string[] SlotNames
     {
@@ -117,9 +126,37 @@ internal sealed record CalendarSpec(string CldrName, string Package, string[] Id
                 }
             }
 
+            if (YearNameCount > 0)
+            {
+                foreach (var context in SlotLayout.Contexts)
+                {
+                    foreach (var width in SlotLayout.MonthWidths)
+                    {
+                        names.Add($"monthPatterns/{context}/{width}/leap");
+                    }
+                }
+
+                names.Add("monthPatterns/numeric/all/leap");
+                for (var year = 1; year <= YearNameCount; year++)
+                {
+                    names.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"cyclicNameSets/years/format/abbreviated/{year}"));
+                }
+
+                foreach (var width in SlotLayout.StyleWidths)
+                {
+                    names.Add("dateFormats/" + width + DayNumbersSuffix);
+                }
+            }
+
             return [.. names];
         }
     }
+
+    /// <summary>
+    /// Ends the name of the slot with the numbering system a style pattern writes the day in, empty where it is the
+    /// formatter's own (<see cref="CalendarExtraction.DayNumbers"/>).
+    /// </summary>
+    internal const string DayNumbersSuffix = "/_numbers";
 
     /// <summary>The first slot of the atTime patterns, the appendItems, the fallback, the months and the eras.</summary>
     internal const int AtTimeStart = 8;
@@ -134,10 +171,10 @@ internal sealed record CalendarSpec(string CldrName, string Package, string[] Id
 /// <param name="Spec">The calendar.</param>
 /// <param name="Locales">Each locale's record, in the order of <see cref="CldrExtraction.LocaleIds"/>; the slots are <see cref="CalendarSpec.SlotNames"/>.</param>
 /// <param name="OwnKeys">
-/// Per locale, the availableFormats skeletons its CLDR XML defines for the calendar itself (or the calendar of
-/// <see cref="CalendarSpec.Chain"/> that has any), in ordinal order.
+/// Per locale, the availableFormats skeletons its CLDR XML defines for each calendar of <see cref="CalendarSpec.Chain"/>
+/// in turn, each in ordinal order.
 /// </param>
-internal sealed record CalendarData(CalendarSpec Spec, List<CldrLocale> Locales, Dictionary<string, string[]> OwnKeys);
+internal sealed record CalendarData(CalendarSpec Spec, List<CldrLocale> Locales, Dictionary<string, string[][]> OwnKeys);
 
 /// <summary>
 /// Reads each locale of each <see cref="CalendarSpec"/> out of its <c>cldr-cal-*-full</c> package and checks it, failing
@@ -160,8 +197,9 @@ internal sealed record CalendarData(CalendarSpec Spec, List<CldrLocale> Locales,
 /// to nothing; failing that with the Gregorian <c>%atTime</c>, which the root does not have either; and failing both with
 /// the calendar's own joining patterns (<see cref="JoiningPatterns"/>).</item>
 /// <item>ICU adds a calendar's availableFormats entries walking every locale of the chain for the calendar's own, and
-/// only then, through the root's alias, the generic calendar's; the order decides the format matcher's ties. The
-/// skeletons each locale defines for the calendar itself are recorded (<see cref="CalendarData.OwnKeys"/>).</item>
+/// only then, through the root's alias, those of the calendar it is aliased to (the Chinese calendar's for
+/// <c>dangi</c>) and the generic calendar's; the order decides the format matcher's ties. The skeletons each locale
+/// defines for each calendar of <see cref="CalendarSpec.Chain"/> are recorded (<see cref="CalendarData.OwnKeys"/>).</item>
 /// </list>
 /// </remarks>
 internal static class CalendarExtraction
@@ -171,7 +209,7 @@ internal static class CalendarExtraction
     /// every calendar) and path. As in the Gregorian data the pattern is kept and the override is not, so these are written
     /// in the formatter's own digits where ICU writes Hebrew numerals, Japanese's 元年 or Hawaiian's Roman months. A locale
     /// inheriting a listed pattern (<c>he-IL</c>) is covered by its parent's entry; a new one fails the run, and so does an
-    /// entry that no longer occurs.
+    /// entry that no longer occurs. The overrides of a calendar with year names are kept (<see cref="DayNumbers"/>).
     /// </summary>
     internal static readonly (string Locale, string? Calendar, string Path, string Numbers)[] KnownNumberingOverrides =
     [
@@ -347,6 +385,12 @@ internal static class CalendarExtraction
             {
                 var name = slotNames[slot];
                 JsonElement? value;
+                if (name.EndsWith(CalendarSpec.DayNumbersSuffix, StringComparison.Ordinal))
+                {
+                    slots[slot] = DayNumbers(id, spec, owner, name, problems);
+                    continue;
+                }
+
                 if (name.StartsWith("timeFormats/", StringComparison.Ordinal) || name.StartsWith("dateFormats/", StringComparison.Ordinal))
                 {
                     value = Navigate(owner, name);
@@ -380,16 +424,14 @@ internal static class CalendarExtraction
         IntervalResolution.Resolve(locales, parents);
 
         // ICU adds a calendar's availableFormats walking its own entries up the whole chain, and only then (through the
-        // root's alias) the generic calendar's; the skeletons each locale defines for the calendar itself are recorded,
-        // so the loader can add them in that order.
-        var ownKeys = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        // root's alias) the next calendar's; the skeletons each locale defines for each are recorded, so the loader can
+        // add them in that order.
+        var ownKeys = new Dictionary<string, string[][]>(StringComparer.Ordinal);
         foreach (var id in ids)
         {
-            ownKeys.Add(id, [.. spec.Chain
-                .SelectMany(calendar => defined[id].TryGetValue(calendar, out var data) ? data.AvailableFormats : [])
-                .Where(skeleton => formatsById[id].ContainsKey(skeleton))
-                .Distinct(StringComparer.Ordinal)
-                .Order(StringComparer.Ordinal)]);
+            ownKeys.Add(id, [.. spec.Chain.Select(calendar => defined[id].TryGetValue(calendar, out var data)
+                ? data.AvailableFormats.Where(formatsById[id].ContainsKey).ToArray()
+                : [])]);
         }
 
         return new CalendarData(spec, locales, ownKeys);
@@ -456,8 +498,7 @@ internal static class CalendarExtraction
 
     /// <summary>
     /// A calendar of <see cref="CalendarSpec.SameAs"/> must define nothing anywhere, so that one copy of the data serves
-    /// it; and at most one calendar of <see cref="CalendarSpec.Chain"/> may define availableFormats, so that the loader's
-    /// order of the calendar's own entries, level by level, is ICU's.
+    /// it.
     /// </summary>
     private static void CheckDefinitions(CalendarSpec spec, List<string> ids, Dictionary<string, Dictionary<string, ExplicitCalendar>> defined, List<string> problems)
     {
@@ -471,11 +512,30 @@ internal static class CalendarExtraction
                 }
             }
         }
+    }
 
-        var withFormats = spec.Chain.Where(calendar => ids.Any(id => defined[id].TryGetValue(calendar, out var data) && data.AvailableFormats.Count > 0)).ToList();
-        if (withFormats.Count > 1)
+    /// <summary>
+    /// The numbering system the <c>_numbers</c> override of a style pattern writes the day in, or an empty string for a
+    /// pattern without one: <c>hanidays</c> for a Chinese <c>d=hanidays</c> (初一 to 三十), <c>hanidec</c> for a Japanese
+    /// <c>hanidec</c>, which overrides every numeric field of a pattern that has no other than the day.
+    /// </summary>
+    internal static string DayNumbers(string id, CalendarSpec spec, JsonElement owner, string slotName, List<string> problems)
+    {
+        var name = slotName[..^CalendarSpec.DayNumbersSuffix.Length];
+        if (Navigate(owner, slotName) is not { } numbers)
         {
-            problems.Add($"{spec.CldrName}: both {string.Join(" and ", withFormats)} define availableFormats, which the loader cannot order as ICU does");
+            return "";
+        }
+
+        switch (numbers.GetString())
+        {
+            case "d=hanidays":
+                return "hanidays";
+            case "hanidec" when Navigate(owner, name + "/_value") is { } pattern && pattern.GetString()!.Replace("MMM", "", StringComparison.Ordinal).IndexOfAny(['r', 'y', 'M', 'L']) < 0:
+                return "hanidec";
+            default:
+                problems.Add($"{id} {spec.CldrName}: {name} carries the numbering override {numbers.GetString()}, which is not one of the day alone");
+                return "";
         }
     }
 
@@ -582,7 +642,8 @@ internal static class CalendarExtraction
 
         if (value.ValueKind == JsonValueKind.Object && value.TryGetProperty("_value", out var inner) && inner.ValueKind == JsonValueKind.String)
         {
-            if (value.TryGetProperty("_numbers", out var numbers))
+            if (value.TryGetProperty("_numbers", out var numbers)
+                && (spec.YearNameCount == 0 || !name.StartsWith("dateFormats/", StringComparison.Ordinal)))
             {
                 var known = Find(KnownNumberingOverrides.Select(o => (o.Locale, o.Calendar, o.Path)).ToArray(), id, spec, name);
                 if (known >= 0 && string.Equals(KnownNumberingOverrides[known].Numbers, numbers.GetString(), StringComparison.Ordinal))
@@ -630,6 +691,13 @@ internal static class CalendarExtraction
         {
             CheckLetters(id, spec, name, value, problems, seen);
         }
+        else if (name.StartsWith("monthPatterns/", StringComparison.Ordinal))
+        {
+            if (!value.Contains("{0}", StringComparison.Ordinal))
+            {
+                problems.Add($"{id} {spec.CldrName}: {name} \"{value}\" does not place the month, {{0}}");
+            }
+        }
         else if (name.StartsWith("dateTimeFormats", StringComparison.Ordinal) && !string.Equals(name, SlotLayout.IntervalFallback, StringComparison.Ordinal))
         {
             if (!CldrExtraction.TryGetPatternLetters(value, out var letters) || letters.Length > 0 || !value.Contains("{0}", StringComparison.Ordinal) || !value.Contains("{1}", StringComparison.Ordinal))
@@ -640,8 +708,9 @@ internal static class CalendarExtraction
     }
 
     /// <summary>
-    /// A pattern must parse and use only <see cref="CldrExtraction.AllowedLetters"/>, or the letters
-    /// <see cref="KnownLetterExceptions"/> lists for its path.
+    /// A pattern must parse and use only <see cref="CldrExtraction.AllowedLetters"/>, the related year <c>r</c> and the
+    /// year name <c>U</c> of a calendar with year names, or the letters <see cref="KnownLetterExceptions"/> lists for its
+    /// path.
     /// </summary>
     private static void CheckLetters(string id, CalendarSpec spec, string name, string pattern, List<string> problems, Seen seen)
     {
@@ -653,7 +722,7 @@ internal static class CalendarExtraction
 
         foreach (var letter in letters)
         {
-            if (CldrExtraction.AllowedLetters.Contains(letter, StringComparison.Ordinal))
+            if (CldrExtraction.AllowedLetters.Contains(letter, StringComparison.Ordinal) || (spec.YearNameCount > 0 && letter is 'r' or 'U'))
             {
                 continue;
             }
