@@ -175,7 +175,6 @@
     // === INTL402 TEMPORAL EXCLUSIONS ===
 
     // Remaining intl402/Temporal calendar failures
-    "intl402/DateTimeFormat/prototype/formatToParts/compare-to-temporal-lunisolar.js",
     "intl402/Temporal/PlainDate/prototype/daysInMonth/basic-islamic-umalqura.js",
     "intl402/Temporal/PlainDate/prototype/daysInYear/basic-islamic-umalqura.js",
     "intl402/Temporal/PlainDate/prototype/inLeapYear/basic-islamic-umalqura.js",
