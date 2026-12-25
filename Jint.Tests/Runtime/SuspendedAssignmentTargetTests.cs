@@ -42,6 +42,15 @@ public class SuspendedAssignmentTargetTests
         for (let i = 1; i < 4; i++) x = «i === 3 && delete globalThis.x, i»;
         """;
 
+    private const string CachedGlobalThatDisappearsAndReturns = """
+        'use strict';
+        globalThis.x = 0;
+        for (let i = 1; i < 4; i++) x = («delete globalThis.x», globalThis.x = 5, i);
+        const once = x;
+        for (let i = 1; i < 4; i++) x = («delete globalThis.x», «globalThis.x = 5», i + 1);
+        return [once, x];
+        """;
+
     private const string GlobalHiddenByEval = """
         globalThis.x = 0;
         for (let i = 1; i < 4; i++) x = «i === 3 && eval('var x = 9'), i»;
@@ -95,6 +104,7 @@ public class SuspendedAssignmentTargetTests
     [TestCase(GlobalThatDisappears, "ReferenceError")]
     [TestCase(GlobalThatBecomesReadOnly, "TypeError")]
     [TestCase(CachedGlobalThatDisappears, "ReferenceError")]
+    [TestCase(CachedGlobalThatDisappearsAndReturns, "3,4")]
     [TestCase(GlobalHiddenByEval, "9,3")]
     [TestCase(OuterVariableHiddenByEval, "9,1")]
     [TestCase(VariableOfEvalThatDisappears, "2,0")]

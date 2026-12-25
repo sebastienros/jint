@@ -1443,9 +1443,10 @@ internal sealed class JintAssignmentExpression : JintExpression
             var identifier = left.Identifier;
 
             AssignmentTargetSuspendData? parked = null;
-            if (suspendable is { IsResuming: true })
+            var isResuming = suspendable is { IsResuming: true };
+            if (isResuming)
             {
-                suspendable.Data.TryTake(left, out parked);
+                suspendable!.Data.TryTake(left, out parked);
             }
 
             // Global-binding fast path: write directly through the cached plain data descriptor.
@@ -1473,7 +1474,9 @@ internal sealed class JintAssignmentExpression : JintExpression
             }
             else if (!JintEnvironment.TryGetIdentifierEnvironmentWithBinding(env, identifier, out target))
             {
-                target = null;
+                // Without something parked, the name was found before the wait. Only the global object can lose a name
+                // then, and it stays the target: the value may still bring the name back.
+                target = isResuming ? engine.Realm.GlobalEnv : null;
             }
             else if (strict && hasEvalOrArguments && identifier.Key != KnownKeys.Eval)
             {
@@ -1554,9 +1557,10 @@ internal sealed class JintAssignmentExpression : JintExpression
         /// <remarks>
         /// The names of a scope are fixed, with these exceptions: an object environment (<c>with</c>), the variables that
         /// a sloppy direct <c>eval</c> adds to the function that calls it and that <c>delete</c> removes again, and the
-        /// global object. A lookup that ends at the global object finds it again, but a proxy among its prototypes
-        /// sees the lookup, unless the name is an own data property, which the cache of the name tells. A name that nothing
-        /// binds may be bound after the wait.
+        /// global object. The global environment is the last one, so a lookup that ended there ends there again, or finds
+        /// nothing, and the resume knows that case. But a proxy among the prototypes of the global object sees the lookup,
+        /// unless the name is an own data property, which the cache of the name tells. A name that nothing binds may be
+        /// bound after the wait.
         /// </remarks>
         private static bool CanLookupDiffer(JintIdentifierExpression left, Environment env, Environment? target)
         {
