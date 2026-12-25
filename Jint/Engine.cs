@@ -2130,7 +2130,44 @@ public sealed partial class Engine : IDisposable
         return ExecuteWithConstraints(Options.Strict, DoInvoke);
     }
 
+    /// <summary>
+    /// The body of a bracketed host entry. It takes what it needs as parameters, because a
+    /// <see cref="ReadOnlySpan{T}"/> cannot be captured by a <see cref="Func{T}"/>: an entry over source text the
+    /// caller holds as a span shares the one bracket with an entry over a closure.
+    /// </summary>
+    internal delegate TResult HostEntryCallback<TState, TResult>(ReadOnlySpan<char> source, TState state);
+
+    /// <summary>
+    /// Runs a host-facing operation that checks the constraints but is not itself script, such as a JSON parse. Called
+    /// by the host on an idle engine it is a run of its own, so it is measured against a budget armed for it rather than
+    /// the one the last run left behind. Otherwise it belongs to what is running and arms nothing, or a script could
+    /// refresh a budget it has spent.
+    /// </summary>
+    /// <remarks>
+    /// Script is not always on the stack while the engine is busy: an evaluation awaiting its promise has unwound, and an
+    /// event-loop job, such as one that finishes a module load, may have entered nothing.
+    /// </remarks>
+    internal TResult ExecuteAsRunUnlessBusy<TState, TResult>(
+        ReadOnlySpan<char> source,
+        TState state,
+        HostEntryCallback<TState, TResult> callback)
+    {
+        if (IsEvaluationInProgress || HasPendingAsyncOperations || _eventLoop.IsRunningJob)
+        {
+            return callback(source, state);
+        }
+
+        return ExecuteWithConstraints(Options.Strict, source, state, callback);
+    }
+
     internal T ExecuteWithConstraints<T>(bool strict, Func<T> callback)
+        => ExecuteWithConstraints(strict, default, callback, static (_, c) => c());
+
+    private TResult ExecuteWithConstraints<TState, TResult>(
+        bool strict,
+        ReadOnlySpan<char> source,
+        TState state,
+        HostEntryCallback<TState, TResult> callback)
     {
         // A nested call — a host callback inside a running script calling back into the engine —
         // must not re-arm the outer run's constraints: the outer budget (time/statements) keeps
@@ -2158,7 +2195,7 @@ public sealed partial class Engine : IDisposable
         var previousStrict = strict && ReplaceTopStrict(true);
         try
         {
-            return callback();
+            return callback(source, state);
         }
         finally
         {

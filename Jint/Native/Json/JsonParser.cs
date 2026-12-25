@@ -984,6 +984,12 @@ public sealed class JsonParser
     /// </remarks>
     public JsValue Parse(ReadOnlySpan<char> code)
     {
+        // Both other overloads end here, so this is where a host's parse becomes a run of its own.
+        return _engine.ExecuteAsRunUnlessBusy(code, this, static (source, parser) => parser.ParseCore(source));
+    }
+
+    private JsValue ParseCore(ReadOnlySpan<char> code)
+    {
         State state = Reset(code);
 
         Peek(ref state);
