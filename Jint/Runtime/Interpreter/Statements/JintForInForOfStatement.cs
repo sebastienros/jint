@@ -319,8 +319,11 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
             engine.UpdateLexicalEnvironment(tdz);
         }
 
-        // AnnexB B.3.6: evaluate for-in initializer before the right-hand expression
-        if (_forInVarInitializer is not null)
+        // AnnexB B.3.6: evaluate for-in initializer before the right-hand expression, but not again when that
+        // expression resumes.
+        var suspendable = engine.ExecutionContext.Suspendable;
+        if (_forInVarInitializer is not null
+            && !(suspendable is { IsResuming: true } && suspendable.Data.TryTake(this, out ForInInitializerSuspendData? _)))
         {
             var lhs = engine.ResolveBinding(_forInVarName!);
 
@@ -343,6 +346,12 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                 }
             }
 
+            if (context.IsSuspended())
+            {
+                result = null;
+                return false;
+            }
+
             engine.PutValue(lhs, value);
         }
 
@@ -355,6 +364,11 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         // Check if execution suspended during the right-hand-side evaluation (e.g., await in array)
         if (context.IsSuspended())
         {
+            if (_forInVarInitializer is not null)
+            {
+                suspendable!.Data.GetOrCreate<ForInInitializerSuspendData>(this);
+            }
+
             // Return false with null - the for-await statement will return normally and the
             // statement list's suspension check will handle saving the index for resume.
             result = null;
@@ -376,7 +390,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
             // take empties the cache, so a nested/recursive enumeration of the same statement allocates its
             // own instance and never shares live state.
             IteratorInstance.ForInIterator? pooled = null;
-            if (engine.ExecutionContext.Suspendable is null)
+            if (suspendable is null)
             {
                 pooled = System.Threading.Interlocked.Exchange(ref _cachedForInIterator, null);
             }
