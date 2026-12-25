@@ -25,7 +25,6 @@ public class IntlCalendarDefaultTests
     [InlineData("th-TH", "buddhist")]
     [InlineData("fa-IR", "persian")]
     [InlineData("ps-AF", "persian")]
-    [InlineData("ar-SA", "islamic-umalqura")]
     public void TheLocalesOwnCalendarIsTheDefault(string locale, string expected)
     {
         _engine.Evaluate($"new Intl.DateTimeFormat('{locale}').resolvedOptions().calendar")
@@ -46,25 +45,20 @@ public class IntlCalendarDefaultTests
     }
 
     /// <summary>
-    /// .NET's <see cref="System.Globalization.UmAlQuraCalendar"/> is <c>islamic-umalqura</c>. <c>islamic</c> is a
-    /// calendar https://tc39.es/ecma402/#sec-createdatetimeformat step 9 says a formatter must resolve away from.
+    /// .NET's <see cref="System.Globalization.UmAlQuraCalendar"/> is <c>islamic-umalqura</c>, and the whole date is
+    /// written in it. <c>islamic</c> is a calendar https://tc39.es/ecma402/#sec-createdatetimeformat step 9 says a
+    /// formatter must resolve away from.
     /// </summary>
+    /// <remarks>Windows and older ICU data give <c>ar-SA</c> that calendar, newer ICU data the Gregorian one.</remarks>
     [Fact]
-    public void ArabicSaudiResolvesToUmmAlQuraAndFormatsInIt()
+    public void ArabicSaudiFormatsInTheCalendarOfItsCulture()
     {
-        _engine.Evaluate("new Intl.DateTimeFormat('ar-SA').resolvedOptions().calendar")
-            .AsString().Should().Be("islamic-umalqura");
+        var hijri = System.Globalization.CultureInfo.GetCultureInfo("ar-SA").Calendar is System.Globalization.UmAlQuraCalendar;
+        var formatted = Format("ar-SA", "{ timeZone: 'UTC' }");
 
-        // …and the year it writes is that calendar's, not the Gregorian year beside a Hijri day and month
-        var script = """
-            (function () {
-                var d = new Date(Date.UTC(2026, 7, 27));
-                var hijri = new Intl.DateTimeFormat('ar-SA', { year: 'numeric', timeZone: 'UTC' }).format(d);
-                var gregorian = new Intl.DateTimeFormat('en-US', { year: 'numeric', timeZone: 'UTC' }).format(d);
-                return hijri !== gregorian;
-            })()
-            """;
-        _engine.Evaluate(script).AsBoolean().Should().BeTrue();
+        formatted.Calendar.Should().Be(hijri ? "islamic-umalqura" : "gregory");
+        formatted.Parts.Should().Be(formatted.Value);
+        Fields("ar-SA", "{ timeZone: 'UTC' }").Should().Be(hijri ? "1448-3-14" : "2026-8-27");
     }
 
     /// <summary>The two things ResolveLocale lets outrank the locale's own answer still do.</summary>
@@ -114,7 +108,6 @@ public class IntlCalendarDefaultTests
     /// resolved, and is still the one the date is written in.
     /// </summary>
     [Theory]
-    [InlineData("ar-SA", "islamic-umalqura", "1448-3-14")]
     [InlineData("th-TH", "buddhist", "2569-8-27")]
     [InlineData("fa-IR", "persian", "1405-6-5")]
     [InlineData("en-US", "gregory", "2026-8-27")]
@@ -164,12 +157,13 @@ public class IntlCalendarDefaultTests
     /// writes one of them and not the number.
     /// </summary>
     [Theory]
-    [InlineData("ar-SA", 3)]
-    [InlineData("fa-IR", 6)]
-    [InlineData("th-TH", 8)]
-    public void TheLocalesOwnCalendarHasItsMonthNames(string locale, int month)
+    [InlineData("ar-SA")]
+    [InlineData("fa-IR")]
+    [InlineData("th-TH")]
+    public void TheLocalesOwnCalendarHasItsMonthNames(string locale)
     {
         var names = System.Globalization.CultureInfo.GetCultureInfo(locale).DateTimeFormat;
+        var month = names.Calendar.GetMonth(new DateTime(2026, 8, 27));
 
         MonthOf(locale, "long").Should().Be(names.MonthNames[month - 1]);
         MonthOf(locale, "short").Should().Be(names.AbbreviatedMonthNames[month - 1]);
@@ -189,12 +183,12 @@ public class IntlCalendarDefaultTests
     [Fact]
     public void OneFormattersCalendarIsNotTheNextOnes()
     {
-        Format("ar-SA", "{ calendar: 'gregory', timeZone: 'UTC' }").Value.Should().Contain("2026");
-        Format("ar-SA", "{ timeZone: 'UTC' }").Value.Should().Contain("1448");
+        Format("th-TH", "{ calendar: 'gregory', timeZone: 'UTC' }").Value.Should().Contain("2026");
+        Format("th-TH", "{ timeZone: 'UTC' }").Value.Should().Contain("2569");
 
         new Engine().Evaluate(
-            "new Intl.DateTimeFormat('ar-SA', { timeZone: 'UTC' }).format(new Date(Date.UTC(2026, 7, 27)))")
-            .AsString().Should().Contain("1448");
+            "new Intl.DateTimeFormat('th-TH', { timeZone: 'UTC' }).format(new Date(Date.UTC(2026, 7, 27)))")
+            .AsString().Should().Contain("2569");
     }
 
     /// <summary>2026-08-27 is 14 Rabi' I 1448, 5 Shahrivar 1405 and 27 August 2569 BE.</summary>
