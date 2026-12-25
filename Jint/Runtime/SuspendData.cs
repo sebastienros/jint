@@ -3,6 +3,7 @@ using Jint.Native;
 using Jint.Native.Iterator;
 using Jint.Native.Object;
 using Jint.Runtime.Environments;
+using Jint.Runtime.Interpreter.Expressions;
 
 namespace Jint.Runtime;
 
@@ -693,9 +694,14 @@ internal sealed class ImportCallSuspendData : SuspendData
 internal sealed class SuspendDataDictionary
 {
     /// <summary>
-    /// Unified dictionary for all suspend data (for-of loops, destructuring patterns, etc.).
+    /// Suspend data of every construct that has some parked (for-of loops, destructuring patterns, etc.).
+    /// Most suspendables only ever park one at a time, so a single inline slot fronts the dictionary;
+    /// a key never moves between slot and dictionary. An entry is a <see cref="SuspendData"/>, or what
+    /// <see cref="ParkTarget"/> stores.
     /// </summary>
-    private Dictionary<object, SuspendData>? _suspendData;
+    private object? _dataKey;
+    private object? _data;
+    private Dictionary<object, object?>? _moreData;
 
     /// <summary>
     /// Saved resume positions of statement lists, keyed by the JintStatementList instance.
@@ -762,12 +768,11 @@ internal sealed class SuspendDataDictionary
     /// </remarks>
     public T GetOrCreate<T>(object key, IteratorInstance? iteratorInstance = null) where T : SuspendData, new()
     {
-        _suspendData ??= [];
         // An entry of another type under this key belongs to a construct that no longer owns it, so
         // it is treated as absent rather than cast: a handler that can evaluate a construct through
         // two lanes must keep the same lane across a suspension, but this backstop keeps a lapse from
-        // escaping as an InvalidCastException. TryGet applies the same type test.
-        if (_suspendData.TryGetValue(key, out var data) && data is T existing)
+        // escaping as an InvalidCastException.
+        if (TryGet<T>(key, out var existing))
         {
             return existing;
         }
@@ -776,8 +781,21 @@ internal sealed class SuspendDataDictionary
         {
             Iterator = iteratorInstance,
         };
-        _suspendData[key] = created;
+        Store(key, created);
         return created;
+    }
+
+    private void Store(object key, object? data)
+    {
+        if (ReferenceEquals(_dataKey, key) || (_dataKey is null && _moreData?.ContainsKey(key) != true))
+        {
+            _dataKey = key;
+            _data = data;
+            return;
+        }
+
+        _moreData ??= [];
+        _moreData[key] = data;
     }
 
     /// <summary>
@@ -785,13 +803,18 @@ internal sealed class SuspendDataDictionary
     /// </summary>
     public bool TryGet<T>(object key, [NotNullWhen(true)] out T? data) where T : SuspendData
     {
-        if (_suspendData?.TryGetValue(key, out var baseData) == true && baseData is T d)
+        object? entry = null;
+        if (ReferenceEquals(_dataKey, key))
         {
-            data = d;
-            return true;
+            entry = _data;
         }
-        data = null;
-        return false;
+        else
+        {
+            _moreData?.TryGetValue(key, out entry);
+        }
+
+        data = entry as T;
+        return data is not null;
     }
 
     /// <summary>
@@ -814,15 +837,54 @@ internal sealed class SuspendDataDictionary
     }
 
     /// <summary>
+    /// Parks where an assignment, a <c>var</c> declarator or the initializer of a <c>for</c>-<c>in</c> stores its value
+    /// when that value suspends (<c>x = await y</c>), so that the resume does not look the name up again.
+    /// </summary>
+    /// <param name="name">The handler of the name, which is the key.</param>
+    /// <param name="target">The environment that binds the name, or <see langword="null"/> when none does.</param>
+    /// <remarks>
+    /// The environment is the entry, without a <see cref="SuspendData"/> around it: every <c>x = await y</c> comes here.
+    /// </remarks>
+    public void ParkTarget(JintIdentifierExpression name, Environments.Environment? target) => Store(name, target);
+
+    /// <summary>
+    /// Takes back what <see cref="ParkTarget"/> stored. False when the name has nothing parked.
+    /// </summary>
+    public bool TryTakeTarget(JintIdentifierExpression name, out Environments.Environment? target)
+    {
+        object? entry = null;
+        if (ReferenceEquals(_dataKey, name))
+        {
+            entry = _data;
+        }
+        else if (_moreData?.TryGetValue(name, out entry) != true)
+        {
+            target = null;
+            return false;
+        }
+
+        Clear(name);
+        target = (Environments.Environment?) entry;
+        return true;
+    }
+
+    /// <summary>
     /// Clears suspend data for the given key when the construct completes.
     /// </summary>
     public void Clear(object key)
     {
-        _suspendData?.Remove(key);
+        if (ReferenceEquals(_dataKey, key))
+        {
+            _dataKey = null;
+            _data = null;
+            return;
+        }
+
+        _moreData?.Remove(key);
     }
 
     /// <summary>
     /// How many constructs have suspend data parked, for tests proving that an entry does not outlive its construct.
     /// </summary>
-    internal int Count => _suspendData?.Count ?? 0;
+    internal int Count => (_dataKey is null ? 0 : 1) + (_moreData?.Count ?? 0);
 }

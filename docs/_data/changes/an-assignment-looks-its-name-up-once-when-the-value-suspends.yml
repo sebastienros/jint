@@ -1,0 +1,4 @@
+page: language
+kind: fix
+title: "`x = await y` looks `x` up once, before the wait"
+refs: [5080]
