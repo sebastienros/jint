@@ -1,5 +1,6 @@
 using System.Threading;
 using System.Threading.Tasks;
+using Jint.Extensions;
 
 namespace Jint.Runtime.Modules;
 
@@ -166,28 +167,15 @@ public abstract class AsyncModuleLoader : ModuleLoader, IAsyncModuleLoader
 
     private static bool TryFail(Task task, ModuleLoadCompletion completion)
     {
-        if (task.IsFaulted)
+        if (task.IsCanceled && completion.CancellationToken.IsCancellationRequested)
         {
-            // The AggregateException wrapper says nothing a script author can use; the fetch failure itself is
-            // the single inner exception in every ordinary case.
-            var exception = task.Exception?.InnerExceptions.Count == 1
-                ? task.Exception.InnerExceptions[0]
-                : task.Exception;
-
-            completion.SetError(exception ?? new InvalidOperationException("Module load failed"));
+            completion.SetConstraintError(new OperationCanceledException(completion.CancelledToken));
             return true;
         }
 
-        if (task.IsCanceled)
+        if (task.GetFailure() is { } failure)
         {
-            if (completion.CancellationToken.IsCancellationRequested)
-            {
-                completion.SetConstraintError(new OperationCanceledException(completion.CancelledToken));
-            }
-            else
-            {
-                completion.SetError(new TaskCanceledException(task));
-            }
+            completion.SetError(failure);
             return true;
         }
 

@@ -2839,8 +2839,9 @@ public class AsyncTests
     {
         // A .NET Task that throws, with NO try/catch in JS, should surface
         // as PromiseRejectedException to the .NET caller via EvaluateAsync.
+        // Its message is as general as what script sees; the failure itself is read from it.
         // (A tight budget could throw PromiseRejectedException for the WRONG reason —
-        // timeout instead of the propagated failure — and fail the message assert.)
+        // timeout instead of the propagated failure — and fail the last assert.)
         var engine = new Engine(options => options.Constraints.PromiseTimeout = GenerousPromiseTimeout);
         engine.SetValue("failingIO", new Func<Task<string>>(async () =>
         {
@@ -2853,7 +2854,9 @@ public class AsyncTests
             await engine.EvaluateAsync("(async () => await failingIO())()");
         }).Should().ThrowExactlyAsync<PromiseRejectedException>()).Which;
 
-        ex.Message.Should().Contain("backend error");
+        ex.Message.Should().Be("Promise was rejected with value Error: A host operation failed.");
+        JintException.TryGetClrException(ex, out var failure).Should().BeTrue();
+        failure.Should().BeOfType<InvalidOperationException>().Which.Message.Should().Be("backend error");
     }
 
     [Test]

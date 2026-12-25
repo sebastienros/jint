@@ -165,10 +165,7 @@ public class JavaScriptException : JintException
             Throw.ArgumentNullException(nameof(clrException));
         }
 
-        return message
-               ?? (errorConstructor.Engine.Options.Interop.ExposeDetailedExceptionMessages
-                   ? clrException.Message
-                   : Throw.GenericHostErrorMessage);
+        return message ?? Throw.HostErrorMessage(errorConstructor.Engine, clrException);
     }
 
     /// <summary>

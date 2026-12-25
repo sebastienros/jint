@@ -370,10 +370,7 @@ internal static class Throw
             ExceptionDispatchInfo.Capture(clrException).Throw();
         }
 
-        var message = engine.Options.Interop.ExposeDetailedExceptionMessages
-            ? clrException.Message
-            : GenericHostErrorMessage;
-        var error = CreateClrError(engine, clrException, message);
+        var error = CreateClrError(engine, clrException, HostErrorMessage(engine, clrException));
 
         var jsException = new JavaScriptException(error);
         var location = engine._lastSyntaxElement?.Location ?? default;
@@ -385,6 +382,33 @@ internal static class Throw
         }
 
         throw jsException;
+    }
+
+    /// <summary>
+    /// The message script reads of a host failure: a general one, unless the host chose to expose the exception's own.
+    /// </summary>
+    internal static string HostErrorMessage(Engine engine, Exception clrException)
+        => engine.Options.Interop.ExposeDetailedExceptionMessages
+            ? clrException.Message
+            : GenericHostErrorMessage;
+
+    /// <summary>
+    /// The reason of the promise that stands for a host task which failed with <paramref name="exception"/>: what script
+    /// catches when a synchronous host method throws it. The one difference is an exception that
+    /// <see cref="Options.InteropOptions.ExceptionHandler"/> leaves to the host. A synchronous call lets it end the run, but
+    /// a promise has to be settled, so it becomes the same redacted error as one the handler takes.
+    /// </summary>
+    internal static JsValue CreateRejectionReason(Engine engine, Exception exception)
+    {
+        // A value that script threw, or that the host threw for it to see, passes through as it is. What the promise of a
+        // script callback was rejected with is such a value too.
+        var rejected = exception as PromiseRejectedException;
+        if ((rejected is not null || ThrowCompletion.Is(exception)) && !engine.Options.Interop.ExceptionHandler(exception))
+        {
+            return rejected?.RejectedValue ?? ThrowCompletion.ValueOf(exception, engine.Realm);
+        }
+
+        return CreateClrError(engine, exception, HostErrorMessage(engine, exception));
     }
 
     internal static ObjectInstance CreateClrError(

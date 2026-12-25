@@ -1162,8 +1162,9 @@ public sealed partial class Options
         public bool ExposeDetailedExceptionMessages { get; set { ThrowIfReadOnly(); field = value; } }
 
         /// <summary>
-        /// Called after a JavaScript error object is created from a CLR exception, either because
-        /// <see cref="ExceptionHandler"/> returned true or because a module loader exception became an import error.
+        /// Called after a JavaScript error object is created from a CLR exception, because
+        /// <see cref="ExceptionHandler"/> returned true, because a module loader exception became an import error, or
+        /// because a <see cref="System.Threading.Tasks.Task"/> given to the script failed.
         /// Allows decorating the error object with additional properties or modifying its state.
         /// The decorator receives the engine instance, the created error object, and the original CLR exception.
         /// </summary>
