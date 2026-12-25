@@ -21,7 +21,10 @@ namespace Jint.Runtime.Interpreter;
 /// </remarks>
 internal static class MaySuspendVisitor
 {
-    internal static bool MaySuspend(Node node) => MaySuspend(node, SyntaxNesting.StartWalk());
+    internal static bool MaySuspend(Node node) => !IsLeaf(node) && MaySuspend(node, SyntaxNesting.StartWalk());
+
+    // Most of what a call's handler asks about: answered without starting a walk, or listing children there are none of.
+    private static bool IsLeaf(Node node) => node.Type is NodeType.Identifier or NodeType.Literal;
 
     private static bool MaySuspend(Node node, int depth)
     {
@@ -39,7 +42,7 @@ internal static class MaySuspendVisitor
 
         foreach (var childNode in node.ChildNodes)
         {
-            if (MaySuspend(childNode, depth + 1))
+            if (!IsLeaf(childNode) && MaySuspend(childNode, depth + 1))
             {
                 return true;
             }
