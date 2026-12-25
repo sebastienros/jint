@@ -420,6 +420,12 @@ internal sealed class MethodInfoFunction : Function
 
             if ((flags & InteropParameterFlags.JsValueAssignable) != InteropParameterFlags.None)
             {
+                if (argument is not null && !InteropHelper.AcceptsJsValue(parameterType, argument))
+                {
+                    // arguments don't match this method
+                    return false;
+                }
+
                 parameters[i] = argument;
             }
             else if (argument is null)

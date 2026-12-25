@@ -687,7 +687,10 @@ internal enum InteropParameterFlags : byte
 {
     None = 0,
 
-    /// <summary>The parameter accepts a JsValue directly, no conversion needed.</summary>
+    /// <summary>
+    /// The parameter is a JsValue or one kind of it: the argument is passed as it is, when
+    /// <see cref="InteropHelper.AcceptsJsValue"/> says that it fits.
+    /// </summary>
     JsValueAssignable = 1,
 
     /// <summary>Generic parameter or generic type — the only shapes the generic-binding probe can match.</summary>

@@ -157,6 +157,14 @@ internal sealed class InteropHelper
     }
 
     /// <summary>
+    /// Whether a target typed as <see cref="JsValue"/> or as one kind of it can hold <paramref name="value"/>. Such a
+    /// target takes the value as it is, so another kind is refused where it is bound: the invocation would report it as
+    /// a CLR exception, which script cannot catch.
+    /// </summary>
+    internal static bool AcceptsJsValue(Type jsValueType, JsValue value)
+        => jsValueType == typeof(JsValue) || jsValueType.IsInstanceOfType(value);
+
+    /// <summary>
     /// Determines how well parameter type matches target method's type.
     /// </summary>
     private static int CalculateMethodParameterScore(Engine engine, ParameterInfo parameter, JsValue parameterValue)
@@ -453,6 +461,13 @@ internal sealed class InteropHelper
         for (var i = 0; i < arguments.Length; i++)
         {
             var jsValue = arguments[i];
+
+            if ((method.ParameterFlags[i] & InteropParameterFlags.JsValueAssignable) != InteropParameterFlags.None
+                && !AcceptsJsValue(method.Parameters[i].ParameterType, jsValue))
+            {
+                // nothing converts for such a parameter, null included, so the rules below do not apply
+                return -1;
+            }
 
             var parameterScore = CalculateMethodParameterScore(engine, method.Parameters[i], jsValue);
             if (parameterScore < 0)

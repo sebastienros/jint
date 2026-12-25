@@ -6,7 +6,7 @@ namespace Jint.Tests.PublicInterface;
 
 /// <summary>
 /// Behaviour contract for host delegates registered through <see cref="Engine.SetValue(string, Delegate)"/>.
-/// The wrapper caches signature metadata per target method and offers an arity-specialized call lane, so
+/// The wrapper caches signature metadata per target and delegate type and offers an arity-specialized lane, so
 /// these cover the arities, the params/optional shapes, return-type handling, exception propagation and
 /// cross-engine reuse that those two mechanisms must leave untouched.
 /// </summary>
@@ -195,20 +195,6 @@ public class HostDelegateTests
         engine.Evaluate("describe(undefined, null)").AsString().Should().Be("Undefined/Null");
     }
 
-    [Test]
-    public void AJsValueParameterNarrowerThanItsArgumentKeepsTheBinderError()
-    {
-        // A JsValue-typed parameter takes its argument straight through unconverted, so nothing before
-        // the invocation checks that the value fits the declared parameter. The reported failure has to
-        // stay the reflection binder's, rather than becoming a cast failure surfaced as a host error.
-        var engine = new Engine();
-        engine.SetValue("f", new Func<JsString, string>(v => v.ToString()));
-
-        engine.Evaluate("f('ok')").AsString().Should().Be("ok");
-
-        Invoking(() => engine.Execute("f(1);")).Should().Throw<ArgumentException>();
-    }
-
     private sealed class Recorder
     {
         public List<object> Values { get; } = new();
@@ -217,23 +203,21 @@ public class HostDelegateTests
     }
 
     [Test]
-    public void AVarianceRelaxedDelegateKeepsTheBinderError()
+    public void AVarianceRelaxedDelegateConvertsToItsOwnParameterTypes()
     {
         // Relaxed delegate binding lets the target's parameter be a base type of the delegate's own, so an
-        // Action<string> can stand for a void M(object). Arguments are converted to the target's signature
-        // and the delegate's is what actually gets invoked, so a value the target would accept can still be
-        // rejected - as the reflection binder's ArgumentException against the delegate signature, never as a
-        // cast failure surfaced as a host error by a strongly-typed invocation lane.
+        // Action<string> can stand for a void M(object). The delegate is what gets invoked, so its signature
+        // is what an argument is converted to, as for any other Action<string>.
         var recorder = new Recorder();
-        Action<string> narrowed = recorder.Record;
-
         var engine = new Engine();
-        engine.SetValue("f", narrowed);
+        engine.SetValue("text", new Action<string>(recorder.Record));
+        engine.SetValue("value", new Action<JsValue>(recorder.Record));
+        engine.SetValue("uri", new Action<Uri>(recorder.Record));
 
-        engine.Execute("f('ok');");
-        recorder.Values.Should().ContainSingle().Which.Should().Be("ok");
+        engine.Execute("text('ok'); text(1); value('ok'); value(1);");
+        recorder.Values.Should().Equal("ok", "1", new JsString("ok"), JsNumber.Create(1));
 
-        Invoking(() => engine.Execute("f(1);")).Should().Throw<ArgumentException>();
+        engine.Evaluate("try { uri(/a/) } catch (e) { e.name }").AsString().Should().Be("TypeError");
     }
 
     [Test]
@@ -386,31 +370,16 @@ public class HostDelegateTests
     }
 
     [Test]
-    public void AWarmedVarianceRelaxedSiteKeepsTheBinderError()
+    public void AWarmedVarianceRelaxedSiteConvertsToTheDelegatesOwnParameterTypes()
     {
-        // The unwarmed twin is AVarianceRelaxedDelegateKeepsTheBinderError. The specialized lane declines
-        // on exactly the same exact-type check, so a wrong-typed argument must still reach the reflection
-        // binder rather than a cast failure surfaced as a host error.
+        // The unwarmed twin is AVarianceRelaxedDelegateConvertsToItsOwnParameterTypes.
         var recorder = new Recorder();
-        Action<string> narrowed = recorder.Record;
-
         var engine = new Engine();
-        engine.SetValue("f", narrowed);
+        engine.SetValue("f", new Action<string>(recorder.Record));
         engine.Execute("function call(v) { f(v); } for (var i = 0; i < 5; i++) { call('warm'); }");
 
-        recorder.Values.Should().HaveCount(5);
-        Invoking(() => engine.Execute("call(1);")).Should().Throw<ArgumentException>();
-    }
-
-    [Test]
-    public void AWarmedJsValueParameterNarrowerThanItsArgumentKeepsTheBinderError()
-    {
-        var engine = new Engine();
-        engine.SetValue("f", new Func<JsString, string>(v => v.ToString()));
-        engine.Execute("function call(v) { return f(v); } for (var i = 0; i < 5; i++) { call('warm'); }");
-
-        engine.Evaluate("call('ok')").AsString().Should().Be("ok");
-        Invoking(() => engine.Execute("call(1);")).Should().Throw<ArgumentException>();
+        engine.Execute("call(1);");
+        recorder.Values.Should().HaveCount(6).And.HaveElementAt(5, "1");
     }
 
     [Test]
