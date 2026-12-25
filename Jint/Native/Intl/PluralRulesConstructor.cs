@@ -128,6 +128,37 @@ internal sealed partial class PluralRulesConstructor : Constructor
         // Get CultureInfo for the locale
         var culture = IntlUtilities.GetCultureInfo(resolvedLocale) ?? CultureInfo.InvariantCulture;
 
+        // https://tc39.es/ecma402/#sec-intl.pluralrules.prototype.select reads the plural operands from the number as
+        // FormatNumericToString rounds it with these digit options; a NumberFormat holding them writes it.
+        var digits = new JsNumberFormat(
+            _engine,
+            _realm.Intrinsics.NumberFormat.PrototypeObject,
+            locale: "en",
+            numberingSystem: "latn",
+            style: "decimal",
+            currency: null,
+            currencyDisplay: null,
+            currencySign: null,
+            unit: null,
+            unitDisplay: null,
+            notation: "standard",
+            compactDisplay: "short",
+            signDisplay: "auto",
+            useGrouping: "false",
+            minimumIntegerDigits,
+            minimumFractionDigits ?? 0,
+            maximumFractionDigits ?? 3,
+            minimumSignificantDigits,
+            maximumSignificantDigits,
+            minimumSignificantDigitsExplicit: minimumSignificantDigits.HasValue,
+            maximumSignificantDigitsExplicit: maximumSignificantDigits.HasValue,
+            roundingMode,
+            roundingPriority,
+            roundingIncrement,
+            trailingZeroDisplay,
+            NumberFormatInfo.InvariantInfo,
+            CultureInfo.InvariantCulture);
+
         return new JsPluralRules(
             _engine,
             proto,
@@ -144,7 +175,8 @@ internal sealed partial class PluralRulesConstructor : Constructor
             roundingPriority,
             roundingIncrement,
             trailingZeroDisplay,
-            culture);
+            culture,
+            digits);
     }
 
     private string GetStringOption(ObjectInstance options, string property, in StringSearchValues values, string fallback)

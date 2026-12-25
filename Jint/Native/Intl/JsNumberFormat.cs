@@ -1151,6 +1151,38 @@ internal sealed class JsNumberFormat : ObjectInstance
         return $"{formattedNumber}{unitSuffix}";
     }
 
+    /// <summary>The ASCII digits of a number before and after its decimal separator.</summary>
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
+    internal readonly record struct NumberDigits(string IntegerDigits, string FractionDigits);
+
+    /// <summary>
+    /// The ASCII integer and fraction digits https://tc39.es/ecma402/#sec-formatnumberstring writes for a finite value, without
+    /// the sign and the separators: what a plural rule's operands are read from.
+    /// </summary>
+    internal NumberDigits FormatDigits(double value)
+    {
+        var text = FormatDecimal(value);
+        var separator = NumberFormatInfo.NumberDecimalSeparator;
+        var point = text.IndexOf(separator, StringComparison.Ordinal);
+        return point < 0
+            ? new NumberDigits(AsciiDigitsOf(text), string.Empty)
+            : new NumberDigits(AsciiDigitsOf(text.Substring(0, point)), AsciiDigitsOf(text.Substring(point + separator.Length)));
+    }
+
+    private static string AsciiDigitsOf(string text)
+    {
+        var digits = new System.Text.StringBuilder(text.Length);
+        foreach (var c in text)
+        {
+            if (char.IsAsciiDigit(c))
+            {
+                digits.Append(c);
+            }
+        }
+
+        return digits.ToString();
+    }
+
     private string FormatDecimal(double value)
     {
         // Check if value is negative (including -0)
