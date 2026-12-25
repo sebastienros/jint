@@ -65,10 +65,17 @@ refs: [4955]
 | `v4`, `v5`, `todo` | At most 20 words each. A test checks it. Longer explanations belong on the page of the feature |
 | `restore` | Optional: the code that brings the old behavior back |
 | `must` | `true` if code no longer compiles or common code breaks. These rows come first |
-| `also` | Optional: the version of 4.x that already behaves like 5, `"4.18.2"` or `"the next 4.x"` |
+| `also` | Optional: the release of 4.x that already behaves like 5, such as `"4.18.2"`, or `"the next 4.x"` |
 | `refs` | The issue or pull request, which has the reasons |
 
 A renamed or removed name goes into the tables of `_content/upgrade/names.md`. A new feature goes on its page and needs no file.
+
+## After a release of 4.x
+
+1. In `_data/versions.yml` set `label` and `package`. The banner, the API reference and the samples of 4.x follow.
+2. In `_data/changes/` replace `the next 4.x` with the new version. The upgrade guide then lists these changes as already known.
+3. Read each place that `git grep -n '4\.18' docs/_content` finds, with the old number, and correct it.
+4. Run the check below: it compiles the samples of 4.x against the new release.
 
 ## Check
 
