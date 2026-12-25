@@ -18,7 +18,7 @@ namespace Jint.Browser.Runtime.Parsing;
 /// <remarks>
 /// HTML §13.2: tokenizer and script run on the page loop. Cooperative parser quotas check
 /// the page budget without pumping unrelated tasks. Parser-blocking resource waits use
-/// <see cref="ParserBaton"/>'s existing budgeted resource pump.
+/// <see cref="ParserPump"/>, which gives each task it runs its own budget.
 /// </remarks>
 internal sealed partial class ParserDriver : IDisposable
 {
@@ -26,7 +26,7 @@ internal sealed partial class ParserDriver : IDisposable
     private readonly PageNetwork _network;
     private readonly PageNetworkRecorder _requests;
     private readonly HttpClient _client;
-    private readonly ParserBaton _baton;
+    private readonly ParserPump _pump;
     private readonly Engine.TaskOperations _resourceTasks;
     private readonly string _url;
     private readonly long _maxBytes;
@@ -57,7 +57,7 @@ internal sealed partial class ParserDriver : IDisposable
         _timeout = runtime.Options.SubresourceTimeout;
         _cancellationToken = cancellationToken;
         _resourceTasks = runtime.Engine.Tasks;
-        _baton = new ParserBaton(runtime.Engine, runtime.Options.PumpIdle, OnPumpError, cancellationToken);
+        _pump = new ParserPump(runtime.Engine, runtime.Options.PumpIdle, OnPumpError, cancellationToken);
     }
 
     /// <summary>Parses <paramref name="markup"/> as <paramref name="url"/> and runs the document's scripts.</summary>
@@ -105,8 +105,9 @@ internal sealed partial class ParserDriver : IDisposable
     // Ends the initial tree construction's mutation scope, once; see Load.
     private Action? _endConstruction;
 
-    /// <summary>Releases the baton, once the parse it served has finished.</summary>
     private bool _disposed;
+
+    /// <summary>Ends the subscriptions and the module waits of this load.</summary>
     public void Dispose()
     {
         if (_disposed) return;
@@ -124,7 +125,6 @@ internal sealed partial class ParserDriver : IDisposable
         ClearNativeRecovery();
         _resourceRecords.Clear();
         _candidateShadowHosts.Clear();
-        _baton.Dispose();
     }
 
     private PageLoad Run(string markup, string contentType, Action<NavigationPhase>? onPhase,
@@ -647,7 +647,7 @@ internal sealed partial class ParserDriver : IDisposable
                 // The outer native parse owns a CPU turn, while the resource wait owns the
                 // subresource timeout. Nested callback tasks retain their own actual turn bounds.
                 _runtime.Engine.Constraints.Check();
-                using (_runtime.Budget.BeginTurn()) fetched = _baton.PumpUntil(fetch);
+                using (_runtime.Budget.BeginTurn()) fetched = _pump.PumpUntil(fetch);
             }
             else fetched = fetch.GetAwaiter().GetResult();
             return new FetchedBody(
@@ -1008,7 +1008,7 @@ internal sealed partial class ParserDriver : IDisposable
 
         while (_pendingResourceEvents > 0 && !_cancellationToken.IsCancellationRequested)
         {
-            _baton.PumpUntil(_resourceEventsCompleted!.Task);
+            _pump.PumpUntil(_resourceEventsCompleted!.Task);
         }
 
         CompleteLoad(onPhase, recordTiming);
@@ -1381,7 +1381,7 @@ internal sealed partial class ParserDriver : IDisposable
         // The graph loads over the network and settles into the engine's own job queue, so the loop has to
         // give it turns — the same pump a parser-blocking fetch runs, and the reason a page's timers keep
         // firing while its modules load.
-        if (!_baton.PumpUntil(() => operation.IsCompleted, _timeout))
+        if (!_pump.PumpUntil(() => operation.IsCompleted, _timeout))
         {
             Report(
                 PageErrorKind.ScriptError,
@@ -1589,7 +1589,7 @@ internal sealed partial class ParserDriver : IDisposable
         => _runtime.Recorder.Add(kind, message, source);
 
     /// <summary>
-    /// What erupted out of the baton's pump — a job the diagnostics sink does not cover, or a constraint
+    /// What erupted out of the pump — a job the diagnostics sink does not cover, or a constraint
     /// aborting one.
     /// </summary>
     /// <remarks>

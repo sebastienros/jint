@@ -7,14 +7,12 @@
 > [`Runtime/AGENTS.md`](../AGENTS.md) for the page loop and budgets and
 > [`Jint.Browser/AGENTS.md`](../../AGENTS.md) for the native foundation and performance rule.
 
-### The parser driver, and the baton
+### The parser driver
 
 **The native parser and JavaScript run on the page loop.** `ParserDriver.Load` creates a native `Document`,
 associates a `DomBrowsingContext`, and drives `HtmlParserSession` synchronously through
 `ParserDriver.NativeSession.cs`. There is no dedicated HTML-parser thread.
 
-`ParserBaton` remains the resource-wait pump. Its older cross-thread handshake methods are not the native
-session's parsing path; do not infer current scheduling from those methods' historical comments.
 **Exactly one page-loop owner touches the engine and mutable tree.**
 
 **A parser yield is not an event-loop turn.** The driver checks constraints around
@@ -25,7 +23,7 @@ checkpoint; the driver answers through `CompleteHostRequest`. `CustomElementReac
 native yield where the driver drains the registry before continuing.
 
 **Network waits and running scripts have different rules.** An eligible parser-blocking fetch uses
-`ParserBaton.PumpUntil`, allowing scheduled tasks and their microtasks while the network is pending.
+`ParserPump.PumpUntil`, allowing scheduled tasks and their microtasks while the network is pending.
 A fetch initiated inside running script blocks without pumping: otherwise page jobs would execute in the
 middle of that script. The same rule applies to script-created styles, images and frames.
 Pump failures are reported through the page recorder, never silently swallowed.

@@ -362,6 +362,6 @@ the first call. Everything a client is told about a page is one of its calls; no
 Native `HtmlParserSession` runs cooperatively on the page loop, not on a second parser thread.
 Its host requests, bounded drive steps, resource watches, scripts, modules, import maps and stylesheets are
 [`Parsing/AGENTS.md`](Parsing/AGENTS.md). A parser yield checks work and continues without running unrelated
-tasks; eligible network waits use `ParserBaton.PumpUntil`, while a fetch a *script* triggered never pumps.
+tasks; eligible network waits use `ParserPump.PumpUntil`, while a fetch a *script* triggered never pumps.
 Preserve the resource watch's inert-character omission and lazy document/adoption realm capture: Browser
 must not add per-node bookkeeping to parsing.
