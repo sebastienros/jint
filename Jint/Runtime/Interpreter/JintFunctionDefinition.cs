@@ -598,7 +598,6 @@ internal sealed class JintFunctionDefinition
         public FunctionToInitialize[]? FunctionsToInitialize;
         public readonly HashSet<Key> FunctionNames = new();
         public DeclarationCache? LexicalDeclarations;
-        public HashSet<Key>? ParameterBindings;
         public List<VariableValuePair>? VarsToInitialize;
         public bool NeedsEvalContext;
 
@@ -857,12 +856,6 @@ internal sealed class JintFunctionDefinition
             state.ArgumentsMayOutliveCall = ArgumentsCaptureAstVisitor.MayCapture(function);
         }
 
-        var parameterBindings = new HashSet<Key>(state.ParameterNames);
-        if (state.ArgumentsObjectNeeded)
-        {
-            parameterBindings.Add(KnownKeys.Arguments);
-        }
-
         if (function.Type == NodeType.ArrowFunctionExpression)
         {
             state.RequiresInputArgumentsOwnership = state.ArgumentsObjectNeeded ||
@@ -874,14 +867,25 @@ internal sealed class JintFunctionDefinition
                 (function.Async || function.Generator);
         }
 
-        state.ParameterBindings = parameterBindings;
+        // The specification's parameterBindings, read only where the body declares vars.
+        HashSet<Key>? parameterBindings = null;
+        if (state.VarNames != null)
+        {
+            parameterBindings = new HashSet<Key>(state.ParameterNames);
+            if (state.ArgumentsObjectNeeded)
+            {
+                parameterBindings.Add(KnownKeys.Arguments);
+            }
+        }
 
         var varsToInitialize = new List<State.VariableValuePair>();
-        if (!state.HasParameterExpressions)
+        if (state.VarNames is null && state.FunctionNames.Count == 0)
         {
-            var instantiatedVarNames = state.VarNames != null
-                ? new HashSet<Key>(state.ParameterBindings)
-                : new HashSet<Key>();
+            // The body hoists nothing.
+        }
+        else if (!state.HasParameterExpressions)
+        {
+            var instantiatedVarNames = parameterBindings ?? new HashSet<Key>();
 
             // Add function names first (they take precedence over var declarations with same name)
             foreach (var fn in state.FunctionNames)
@@ -932,7 +936,7 @@ internal sealed class JintFunctionDefinition
                     // step 28.f.iv/v: undefined unless the name is also a parameter binding, in
                     // which case the var starts out with that parameter's value (a null InitialValue
                     // tells FunctionDeclarationInstantiation to read it out of the parameter env)
-                    var initialValue = state.ParameterBindings.Contains(n) ? null : JsValue.Undefined;
+                    var initialValue = parameterBindings!.Contains(n) ? null : JsValue.Undefined;
                     varsToInitialize.Add(new State.VariableValuePair(Name: n, InitialValue: initialValue));
                 }
             }
@@ -962,7 +966,7 @@ internal sealed class JintFunctionDefinition
                 // "...and paramNames does not contain funcName". paramNames, not paramBindings: the
                 // implicit "arguments" binding does NOT disqualify a block function called
                 // `arguments`, it only means no *new* var binding is created for it (below). Testing
-                // ParameterBindings here made `{ function arguments() {} }` a no-op.
+                // parameterBindings here made `{ function arguments() {} }` a no-op.
                 if (System.Array.IndexOf(state.ParameterNames, fn) >= 0)
                 {
                     continue;
