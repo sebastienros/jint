@@ -91,4 +91,22 @@ public class JintFailureTest
 
         result.Should().Be(2);
     }
+
+    /// <summary>
+    /// The bindings of a switch block end with the switch, also when a case test throws.
+    /// https://tc39.es/ecma262/#sec-switch-statement-runtime-semantics-evaluation
+    /// </summary>
+    [Theory]
+    [InlineData("let x = 'outer'; try { switch (1) { case bad(): let x = 1; } } catch { return x; }", "outer")]
+    [InlineData("let x = 'outer'; try { switch (1) { case 0: const x = 1; case bad(): } } catch { } return x;", "outer")]
+    [InlineData("try { try { switch (1) { case bad(): let x = 1; } } finally { return typeof x; } } catch { }", "undefined")]
+    [InlineData("let f = () => 'outer'; try { switch (1) { case bad(): function f() { return 'inner'; } } } catch { } return f();", "outer")]
+    [InlineData("const o = []; for (let i = 0; i < 2; i++) { try { switch (1) { case i || bad(): let x = i; o.push((() => [x, i])()); } } catch (e) { o.push(e); } } return o.join();", "bad,1,1")]
+    public void AThrowingCaseTestLeavesTheSwitchBlock(string body, string expected)
+    {
+        var engine = new Engine();
+        engine.Execute("function bad() { throw 'bad'; }");
+
+        engine.Evaluate($"(function () {{ {body} }})()").Should().Be(expected);
+    }
 }

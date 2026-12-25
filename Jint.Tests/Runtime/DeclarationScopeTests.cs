@@ -187,5 +187,44 @@ public class DeclarationScopeTests
         // environment, so `var a` is the parameter and keeps its value.
         engine.Evaluate("function f(a) { var a; return a; } f(1);").AsNumber().Should().Be(1);
     }
-}
 
+    // https://tc39.es/ecma262/#sec-runtime-semantics-forin-div-ofheadevaluation-tdznames-expr-iterationkind
+    // The names of a loop's head exist, uninitialized, only while its expression is evaluated, also when that throws.
+
+    [Theory]
+    [InlineData("for (let x of bad()) ;")]
+    [InlineData("for (const [x] of bad()) ;")]
+    [InlineData("for (let x in bad()) ;")]
+    [InlineData("for (using x of bad()) ;")]
+    [InlineData("for await (let x of bad()) ;")]
+    [InlineData("for (let x of await Promise.reject('bad')) ;")]
+    public void ALoopHeadThatThrowsLeavesItsNamesBehind(string loop)
+    {
+        var engine = new Engine();
+
+        engine.Evaluate($$"""
+            (async function () {
+                const bad = () => { throw 'bad'; }, seen = [];
+                let x = 'outer';
+                try { try { {{loop}} } finally { seen.push(x); } } catch (e) { seen.push(e, x); }
+                seen.push(x);
+                return seen.join();
+            })()
+            """).UnwrapIfPromise(TestBudgets.WedgeCeiling).AsString().Should().Be("outer,bad,outer,outer");
+    }
+
+    // The loop stands directly in the function's body: a block around it would bring its own scope back.
+    [Theory]
+    [InlineData("for (let x of await [1, 2]) ;")]
+    [InlineData("for (const x in await { a: 1 }) ;")]
+    [InlineData("for (let x in await null) ;")]
+    [InlineData("for (let x of [await 1, await 2]) await x;")]
+    [InlineData("for await (let x of await [1, 2]) ;")]
+    public void ALoopHeadThatAwaitsLeavesItsNamesBehind(string loop)
+    {
+        var engine = new Engine();
+
+        engine.Evaluate($"(async function () {{ let x = 'outer'; {loop} return x; }})()")
+            .UnwrapIfPromise(TestBudgets.WedgeCeiling).AsString().Should().Be("outer");
+    }
+}
