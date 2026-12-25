@@ -120,6 +120,7 @@ public class SuspensionAtEveryOperandTests
     [TestCase("switch («t(2)») { case «t(1)»: r = 'one'; break; case «t(2)»: r = «t('two')»; case «t(3)»: r += «t('x')»; break; default: r = 'none'; }")]
     [TestCase("switch («t(9)») { case «t(1)»: r = 'one'; default: r = «t('d')»; case «t(3)»: r += «t('x')»; }")]
     [TestCase("switch (1) { case 1: let x = «t(1)»; case 2: x += «t(2)»; const y = () => x; r = y() + «t(3)»; }")]
+    [TestCase("switch («t(2)») { case «t(1)»: r = 'one'; break; case «t(2)»: let x = «t('two')»; r = (() => [x, round])(); }")]
     [TestCase("a: { b: { «t(1)»; if («t(1)») break a; r = 1; } r = 2; } r = [r, «t(3)»];")]
     // It assigns to no name: `x = await y` inside `with` looks x up again when it resumes.
     [TestCase("with («o('a', { p: 1 })») { say(p + «t(2)»); say(p + «t(3)»); }")]
