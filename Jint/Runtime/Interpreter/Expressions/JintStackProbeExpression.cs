@@ -162,8 +162,7 @@ internal sealed class JintStackProbeExpression : JintExpression
     /// </summary>
     /// <remarks>
     /// Only ever one of the two probes, which is why this asks <c>EnsureStackHeadroom</c>, the one that stands down for
-    /// the lane. The backstop probes from a deeper frame, so at the edge of the reserve it would throw right after the
-    /// lane's probe had passed.
+    /// the lane: once the lane has let the chain stay, there is nothing left for the backstop to decide.
     /// </remarks>
     internal static bool MustMoveToFreshStack(EvaluationContext context)
     {
