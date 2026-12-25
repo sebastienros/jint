@@ -1,4 +1,5 @@
 using Jint.Native;
+using Jint.Native.Symbol;
 using Jint.Runtime;
 using Jint.Runtime.Interop;
 using Jint.Runtime.Modules;
@@ -161,6 +162,111 @@ public class HostErrorDisclosureTests
         original!.Message.Should().Be(message);
     }
 
+    private static string CaughtError(Engine engine, string call)
+        => engine.Evaluate($"try {{ {call}; 'no error' }} catch (e) {{ [e instanceof TypeError, e.name, e.message].join() }}").AsString();
+
+    // The same kind of error as above, but raised by a function of Jint itself: it quotes nothing of the host, so script reads
+    // it as it does without the option.
+    [TestCase("new Intl.NumberFormat('en').format(Symbol())", "Cannot convert a Symbol value to a number")]
+    [TestCase("new Intl.DateTimeFormat('en').format(Symbol())", "Cannot convert a Symbol value to a number")]
+    [TestCase("new Intl.Collator('en').compare('a', Symbol())", "Cannot convert a Symbol value to a string")]
+    [TestCase("RegExp.input = Symbol()", "Cannot convert a Symbol value to a string")]
+    [TestCase("importNamespace(Symbol())", "Cannot convert a Symbol value to a string")]
+    [TestCase("require(Symbol())", "Cannot convert a Symbol value to a string")]
+#if NET8_0_OR_GREATER
+    [TestCase("setTimeout(() => {}, Symbol())", "Cannot convert a Symbol value to a number")]
+    [TestCase("URL.revokeObjectURL(Symbol())", "Cannot convert a Symbol value to a string")]
+#endif
+    public void ABuiltInsOwnErrorKeepsItsMessage(string call, string message)
+    {
+        static Engine Create(Action<Options> configure) => new(options =>
+        {
+            options.AllowClr();
+            options.UseModules(new DeferredLoader());
+            options.Modules.RegisterRequire = true;
+#if NET8_0_OR_GREATER
+            options.UseWebApis();
+#endif
+            configure(options);
+        });
+
+        CaughtError(Create(_ => { }), call).Should().Be($"true,TypeError,{message}");
+        CaughtError(Create(options => options.CatchClrExceptions()), call).Should().Be($"true,TypeError,{message}");
+    }
+
+    private sealed class ConvertingFunction(Engine engine) : HostFunction(engine, "hostFunction")
+    {
+        protected override JsValue Invoke(JsValue thisObject, JsValue[] arguments) => TypeConverter.ToNumber(JsSymbol());
+    }
+
+    private sealed class ConvertingHost : List<int>, IDisposable
+    {
+        public void Dispose() => TypeConverter.ToNumber(JsSymbol());
+    }
+
+    private sealed class ConvertingLoader : IModuleLoader
+    {
+        public ResolvedSpecifier Resolve(string? referencingModuleLocation, ModuleRequest moduleRequest)
+        {
+            if (moduleRequest.Specifier == "refused")
+            {
+                TypeConverter.ToNumber(JsSymbol());
+            }
+
+            return new(moduleRequest, moduleRequest.Specifier, Uri: null, SpecifierType.Bare);
+        }
+
+        public ModuleRecord LoadModule(Engine engine, ResolvedSpecifier resolved)
+        {
+            TypeConverter.ToNumber(JsSymbol());
+            throw new InvalidOperationException("The conversion must fail first.");
+        }
+    }
+
+    private static JsValue JsSymbol() => GlobalSymbolRegistry.Iterator;
+
+    private static readonly JsObjectShape _convertingShape = new JsObjectShape.Builder()
+        .Method("shapeMethod", (_, _) => TypeConverter.ToNumber(JsSymbol()))
+        .Build();
+
+    // Every way a host gives script a function that raises such an error itself, called by the script and by a built-in.
+    [TestCase("clrFunction()")]
+    [TestCase("hostFunction()")]
+    [TestCase("shape.shapeMethod()")]
+    [TestCase("exported()")]
+    [TestCase("disposable[Symbol.dispose]()")]
+    [TestCase("new Intl.NumberFormat('en').format({ valueOf: clrFunction })")]
+    [TestCase("new Intl.NumberFormat('en').format({ valueOf: hostFunction })")]
+    [TestCase("new Intl.NumberFormat('en').format({ valueOf: delegate })")]
+    [TestCase("new Intl.Collator('en').compare({ toString: clrFunction }, 'a')")]
+    [TestCase("require('refused')")]
+    [TestCase("require('module')")]
+    public void AHostFunctionsErrorStaysHiddenInsideABuiltInToo(string call)
+    {
+        const string Message = "Cannot convert a Symbol value to a number";
+
+        static Engine Create(Action<Options> configure)
+        {
+            var engine = new Engine(options =>
+            {
+                options.UseModules(new ConvertingLoader());
+                options.Modules.RegisterRequire = true;
+                configure(options);
+            });
+            engine.SetValue("clrFunction", new ClrFunction(engine, "clrFunction", (_, _) => TypeConverter.ToNumber(JsSymbol())));
+            engine.SetValue("hostFunction", new ConvertingFunction(engine));
+            engine.SetValue("delegate", new Func<double>(() => TypeConverter.ToNumber(JsSymbol())));
+            engine.SetValue("shape", _convertingShape.Instantiate(engine));
+            engine.SetValue("disposable", new ConvertingHost());
+            engine.Modules.Add("host", builder => builder.ExportFunction("exported", () => TypeConverter.ToNumber(JsSymbol())));
+            engine.SetValue("exported", engine.Modules.Import("host").Get("exported"));
+            return engine;
+        }
+
+        CaughtError(Create(options => options.CatchClrExceptions()), call).Should().StartWith("true,TypeError,").And.NotContain(Message);
+        CaughtError(Create(options => options.CatchClrExceptions().ExposeDetailedErrors()), call).Should().Be($"true,TypeError,{Message}");
+    }
+
     [Test]
     public void NullJavaScriptExceptionMessageUsesTheSafeDefault()
     {
@@ -185,11 +291,12 @@ public class HostErrorDisclosureTests
             .Should().Throw<OperationCanceledException>();
     }
 
-    // A host Task reaches script as a promise whatever the options say, so its failure is always a rejection. What script
-    // reads from that has to be what it reads from a method that throws: https://github.com/sebastienros/jint/pull/3051
+    // A host Task reaches script as a promise whatever the options say, and so does a promise the host settles itself: their
+    // failure is always a rejection. What script reads from that has to be what it reads from a method that throws:
+    // https://github.com/sebastienros/jint/pull/3051
     [TestCase(false)]
     [TestCase(true)]
-    public async Task AFailedTaskIsGenericToScriptButCompleteToHost(bool catchClrExceptions)
+    public async Task AnAsynchronousFailureIsGenericToScriptButCompleteToHost(bool catchClrExceptions)
     {
         var original = new HostFailure(new InvalidOperationException("inner-secret"));
         var engine = new Engine(options =>
@@ -210,8 +317,9 @@ public class HostErrorDisclosureTests
 #else
         engine.Execute("var failValueTask = fail;");
 #endif
+        engine.SetValue("failManually", new Func<JsValue>(() => RejectedWith(engine, original)));
 
-        foreach (var name in new[] { "fail", "failLater", "failValueTask" })
+        foreach (var name in new[] { "fail", "failLater", "failValueTask", "failManually" })
         {
             var caught = await engine.EvaluateAsync($$"""
                 (async () => {
@@ -230,14 +338,38 @@ public class HostErrorDisclosureTests
     }
 
     [Test]
-    public async Task DetailedDevelopmentOptInRestoresTheMessageOfAFailedTask()
+    public async Task DetailedDevelopmentOptInRestoresTheMessageOfAnAsynchronousFailure()
     {
         var engine = new Engine(options => options.ExposeDetailedErrors());
         engine.SetValue("fail", new Func<Task>(() => Task.FromException(new HostFailure())));
+        engine.SetValue("failManually", new Func<JsValue>(() => RejectedWith(engine, new HostFailure())));
 
-        var caught = await engine.EvaluateAsync("fail().catch(e => [e instanceof Error, e.message].join())");
+        foreach (var name in new[] { "fail", "failManually" })
+        {
+            var caught = await engine.EvaluateAsync($"{name}().catch(e => [e instanceof Error, e.message].join())");
+            caught.AsString().Should().Be($"true,{Secret}", name);
+        }
+    }
 
-        caught.AsString().Should().Be($"true,{Secret}");
+    // A synchronous method that throws one of these ends the run. A host that passes it to reject has chosen a rejection.
+    [Test]
+    public async Task AHostPromiseRejectedWithATimeoutOrACancellationIsAnErrorThatScriptCanCatch()
+    {
+        foreach (var exception in new Exception[] { new TimeoutException(Secret), new OperationCanceledException(Secret) })
+        {
+            var engine = new Engine();
+            engine.SetValue("fail", new Func<JsValue>(() => RejectedWith(engine, exception)));
+
+            (await engine.EvaluateAsync("fail().catch(e => [e instanceof Error, e.message].join())")).AsString()
+                .Should().Be("true,A host operation failed.");
+        }
+    }
+
+    private static JsValue RejectedWith(Engine engine, Exception reason)
+    {
+        var (promise, _, reject) = engine.Tasks.RegisterPromise();
+        reject(reason);
+        return promise;
     }
 
     [Test]
@@ -271,13 +403,15 @@ public class HostErrorDisclosureTests
 
     [TestCase("toNumber(Symbol())", "TypeError", "Cannot convert a Symbol value to a number")]
     [TestCase("throwTypeError()", "TypeError", "of the host")]
-    public async Task AJavaScriptErrorFromAHostTaskIsWhatASynchronousMethodGives(string call, string kind, string message)
+    [TestCase("rejectWithTypeError()", "TypeError", "of the host")]
+    public async Task AJavaScriptErrorFromAnAsynchronousFailureIsWhatASynchronousMethodGives(string call, string kind, string message)
     {
         async Task<string> Caught(Action<Options> configure)
         {
             var engine = new Engine(configure);
             engine.SetValue("toNumber", new Func<JsValue, Task>(value => Run(() => TypeConverter.ToNumber(value))));
             engine.SetValue("throwTypeError", new Func<Task>(() => Run(() => throw new JavaScriptException(engine.Intrinsics.TypeError, message))));
+            engine.SetValue("rejectWithTypeError", new Func<JsValue>(() => RejectedWith(engine, new JavaScriptException(engine.Intrinsics.TypeError, message))));
             return (await engine.EvaluateAsync($"{call}.catch(e => [e.constructor === {kind}, e.name, e.message].join())")).AsString();
         }
 
@@ -312,7 +446,7 @@ public class HostErrorDisclosureTests
     }
 
     [Test]
-    public async Task TheErrorDecoratorReceivesTheFailureOfATask()
+    public async Task TheErrorDecoratorReceivesAnAsynchronousFailure()
     {
         var original = new HostFailure();
         var decorated = new List<Exception>();
@@ -322,9 +456,11 @@ public class HostErrorDisclosureTests
             error.Set("code", "HOST_FAILED");
         });
         engine.SetValue("fail", new Func<Task>(() => Task.FromException(original)));
+        engine.SetValue("failManually", new Func<JsValue>(() => RejectedWith(engine, original)));
 
         (await engine.EvaluateAsync("fail().catch(e => e.code)")).AsString().Should().Be("HOST_FAILED");
-        decorated.Should().Equal(original);
+        (await engine.EvaluateAsync("failManually().catch(e => e.code)")).AsString().Should().Be("HOST_FAILED");
+        decorated.Should().Equal(original, original);
     }
 
     [Test]

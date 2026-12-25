@@ -67,7 +67,8 @@ sequenceDiagram
 ```
 
 `engine.Tasks.RegisterPromise()` returns the promise and two functions, to resolve and to reject it. Both take CLR
-values.
+values. An exception that you pass to reject reaches the script as an `Error`
+[without its details](errors.md#clr-exceptions).
 
 Jint can also turn a returned `Task` or `ValueTask` into a promise. This is experimental:
 

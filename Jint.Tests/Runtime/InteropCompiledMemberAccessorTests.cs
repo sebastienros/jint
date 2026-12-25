@@ -196,11 +196,14 @@ public class InteropCompiledMemberAccessorTests
         return host;
     }
 
-    private static Exception AssignThrows(string script, ValueCoercionType? coercion = null)
+    /// <summary>The exception of the conversion, which the script sees as a <c>TypeError</c>.</summary>
+    private static Exception AssignRefusal(string script)
     {
-        var host = new Host();
-        var engine = CreateEngine(host, coercion is null ? null : options => options.Interop.ValueCoercion = coercion.Value);
-        return Invoking(() => engine.Execute(script)).Should().Throw<Exception>().Which;
+        var engine = CreateEngine(new Host());
+        var error = Invoking(() => engine.Execute(script)).Should().ThrowExactly<JavaScriptException>().Which;
+        error.Error.Get("name").AsString().Should().Be("TypeError");
+        JintException.TryGetClrException(error, out var refusal).Should().BeTrue();
+        return refusal!;
     }
 
     #region 1. round-trip per supported member type
@@ -336,23 +339,22 @@ public class InteropCompiledMemberAccessorTests
     }
 
     [Test]
-    public void JsValueSubtypeWriteKeepsTheConversionPath()
+    public void JsValueSubtypeWriteTakesThatKindAndRefusesAnother()
     {
-        // A member typed as a JsValue *subtype* is not `_memberType == typeof(JsValue)` in
-        // ReflectionAccessor.SetValue, so it has always gone through ToObject() plus the type
-        // converter - which cannot turn the resulting System.String back into a JsString. The fast
-        // lane must not "fix" that, or the write would start succeeding where it used to throw.
+        // The compiled lane has no setter for a JsValue *subtype*, so this is the conversion path. It passes
+        // the value itself: ToObject() would make a System.String of it, which nothing turns back.
         var host = new JsSubtypeHost();
         var engine = new Engine(options => options.Interop.AllowWrite = true);
         engine.SetValue("host", host);
 
-        Invoking(() => engine.Execute("host.JsStringProp = 'abc';"))
-            .Should().ThrowExactly<InvalidCastException>();
+        engine.Evaluate("try { host.JsStringProp = 1 } catch (e) { e.name }").AsString().Should().Be("TypeError");
+        engine.Evaluate("try { host.JsNumberField = 'abc' } catch (e) { e.name }").AsString().Should().Be("TypeError");
         host.JsStringProp.Should().BeNull();
-
-        Invoking(() => engine.Execute("host.JsNumberField = 1;"))
-            .Should().ThrowExactly<InvalidCastException>();
         host.JsNumberField.Should().BeNull();
+
+        engine.Execute("host.JsStringProp = 'abc'; host.JsNumberField = 1;");
+        host.JsStringProp.Should().Be(new JsString("abc"));
+        host.JsNumberField.Should().Be(JsNumber.Create(1));
     }
 
     #endregion
@@ -463,16 +465,15 @@ public class InteropCompiledMemberAccessorTests
     [Test]
     public void IntWrite_JustPastUpperBound_Throws()
     {
-        // 2^31 is not representable, the reflection path's Convert.ChangeType overflows and the
-        // default ExceptionHandler lets the CLR exception bubble
-        AssignThrows("host.IntProp = 2147483648;").Should().BeOfType<OverflowException>();
-        AssignThrows("host.IntField = 2147483648;").Should().BeOfType<OverflowException>();
+        // 2^31 is not representable, so the reflection path's Convert.ChangeType overflows
+        AssignRefusal("host.IntProp = 2147483648;").Should().BeOfType<OverflowException>();
+        AssignRefusal("host.IntField = 2147483648;").Should().BeOfType<OverflowException>();
     }
 
     [Test]
     public void IntWrite_JustPastLowerBound_Throws()
     {
-        AssignThrows("host.IntProp = -2147483649;").Should().BeOfType<OverflowException>();
+        AssignRefusal("host.IntProp = -2147483649;").Should().BeOfType<OverflowException>();
     }
 
     [Test]
@@ -504,10 +505,10 @@ public class InteropCompiledMemberAccessorTests
     [Test]
     public void IntWrite_NaNAndInfinities_Throw()
     {
-        AssignThrows("host.IntProp = NaN;").Should().BeOfType<OverflowException>();
-        AssignThrows("host.IntProp = Infinity;").Should().BeOfType<OverflowException>();
-        AssignThrows("host.IntProp = -Infinity;").Should().BeOfType<OverflowException>();
-        AssignThrows("host.IntField = NaN;").Should().BeOfType<OverflowException>();
+        AssignRefusal("host.IntProp = NaN;").Should().BeOfType<OverflowException>();
+        AssignRefusal("host.IntProp = Infinity;").Should().BeOfType<OverflowException>();
+        AssignRefusal("host.IntProp = -Infinity;").Should().BeOfType<OverflowException>();
+        AssignRefusal("host.IntField = NaN;").Should().BeOfType<OverflowException>();
     }
 
     [Test]
@@ -589,8 +590,8 @@ public class InteropCompiledMemberAccessorTests
     [Test]
     public void LongWrite_TwoToThe63_Throws()
     {
-        AssignThrows("host.LongProp = Math.pow(2, 63);").Should().BeOfType<OverflowException>();
-        AssignThrows("host.LongField = Math.pow(2, 63);").Should().BeOfType<OverflowException>();
+        AssignRefusal("host.LongProp = Math.pow(2, 63);").Should().BeOfType<OverflowException>();
+        AssignRefusal("host.LongField = Math.pow(2, 63);").Should().BeOfType<OverflowException>();
     }
 
     [Test]

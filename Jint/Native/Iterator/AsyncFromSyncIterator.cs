@@ -240,7 +240,7 @@ internal sealed partial class AsyncFromSyncIteratorPrototype : ObjectInstance
         }
 
         // 8-9. Let onFulfilled be CreateBuiltinFunction(unwrap, 1, "", « »).
-        var onFulfilled = new ClrFunction(_engine, "", (_, args) =>
+        var onFulfilled = ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
         {
             var resolvedValue = args.At(0);
             return IteratorResult.CreateValueIteratorPosition(_engine, resolvedValue, done ? JsBoolean.True : JsBoolean.False);
@@ -260,7 +260,7 @@ internal sealed partial class AsyncFromSyncIteratorPrototype : ObjectInstance
             //     a. Let closeIterator be a new Abstract Closure that closes the iterator
             //     b. Let onRejected be CreateBuiltinFunction(closeIterator, 1, "", « »).
             var iteratorToClose = syncIteratorRecord;
-            onRejected = new ClrFunction(_engine, "", (thisObj, args) =>
+            onRejected = ClrFunction.CreateBuiltIn(_engine, "", (thisObj, args) =>
             {
                 var error = args.At(0);
                 // Close the iterator and re-throw the error. IteratorClose with a throw completion discards what

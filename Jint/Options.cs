@@ -691,15 +691,13 @@ public sealed partial class Options
 
         if (Modules.RegisterRequire)
         {
-            // Node js like loading of modules
-            engine.Realm.GlobalObject.SetProperty("require", new PropertyDescriptor(new ClrFunction(
+            // Node js like loading of modules. The import runs the host's module loader, whose exceptions are redacted as
+            // those of any function of the host; only the conversion of the specifier is the built-in's own step.
+            var import = new ClrFunction(engine, "require", (_, arguments) => engine.Modules.Import(arguments[0].ToString()));
+            engine.Realm.GlobalObject.SetProperty("require", new PropertyDescriptor(ClrFunction.CreateBuiltIn(
                     engine,
                     "require",
-                    (thisObj, arguments) =>
-                    {
-                        var specifier = TypeConverter.ToString(arguments.At(0));
-                        return engine.Modules.Import(specifier);
-                    }),
+                    (_, arguments) => import.Call(JsValue.Undefined, [TypeConverter.ToJsString(arguments.At(0))])),
                 PropertyFlag.AllForbidden));
         }
     }
@@ -728,7 +726,7 @@ public sealed partial class Options
 
         engine.Realm.GlobalObject.SetProperty("System", new PropertyDescriptor(new NamespaceReference(engine, "System", typeResolutionPolicy), PropertyFlag.AllForbidden));
 
-        engine.Realm.GlobalObject.SetProperty("importNamespace", new PropertyDescriptor(new ClrFunction(
+        engine.Realm.GlobalObject.SetProperty("importNamespace", new PropertyDescriptor(ClrFunction.CreateBuiltIn(
                 engine,
                 "importNamespace",
                 (_, arguments) => new NamespaceReference(
@@ -1163,8 +1161,9 @@ public sealed partial class Options
 
         /// <summary>
         /// Called after a JavaScript error object is created from a CLR exception, because
-        /// <see cref="ExceptionHandler"/> returned true, because a module loader exception became an import error, or
-        /// because a <see cref="System.Threading.Tasks.Task"/> given to the script failed.
+        /// <see cref="ExceptionHandler"/> returned true, because a module loader exception became an import error,
+        /// because a <see cref="System.Threading.Tasks.Task"/> given to the script failed, or because the host passed the
+        /// exception to <see cref="Jint.Native.Promise.ManualPromise.Reject"/>.
         /// Allows decorating the error object with additional properties or modifying its state.
         /// The decorator receives the engine instance, the created error object, and the original CLR exception.
         /// </summary>
@@ -1274,17 +1273,23 @@ public sealed partial class Options
         public bool ThrowOnUnresolvedMember { get; set { ThrowIfReadOnly(); field = value; } }
 
         /// <summary>
-        /// When <c>true</c>, the <see cref="Jint.Runtime.JavaScriptException"/> thrown when a CLR method or
-        /// constructor call cannot be resolved gets a detailed message naming the target CLR type, the provided
-        /// argument types, and the candidate signatures. When <c>false</c> (the default) a terse message is used
-        /// instead, so that untrusted scripts cannot enumerate the host's CLR surface through the error text.
+        /// Whether the error of a CLR call that cannot be resolved, or of a write that does not convert, describes the
+        /// CLR types involved.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// The detailed message names the target CLR type, the types of the provided values, and the candidate
+        /// signatures. <c>false</c> (the default) gives a terse message instead, so that untrusted scripts cannot
+        /// enumerate the host's CLR surface through the error text.
+        /// </para>
         /// <para>
         /// This only controls the script-visible message. The originating CLR <see cref="System.Type"/> is always
         /// attached to the exception regardless of this setting and can be read host-side via
-        /// <see cref="JintException.TryGetClrType"/> (it is not exposed to the running script). To customize
-        /// what the script sees (rewrite the message, attach an error code), use <see cref="ClrResolutionErrorDecorator"/>.
+        /// <see cref="JintException.TryGetClrType"/> (it is not exposed to the running script). To customize what the
+        /// script sees of an unresolved call (rewrite the message, attach an error code), use
+        /// <see cref="ClrResolutionErrorDecorator"/>.
         /// </para>
-        /// </summary>
+        /// </remarks>
         public bool ExposeDetailedResolutionErrors { get; set { ThrowIfReadOnly(); field = value; } }
 
         /// <summary>
@@ -1423,6 +1428,9 @@ public sealed partial class Options
         /// another route — <c>new</c>, an accessor, a coercion, a Proxy trap — still overflows the native
         /// stack; <see cref="StackOverflowGuard"/> is the one that covers those, and setting this property
         /// takes precedence over it. A direct <c>eval</c> counts as a call, as an indirect one always has.
+        /// Native code that a call reaches cannot move to another thread, so a built-in that itself recurses, such as
+        /// <c>JSON.stringify</c> of a deeply nested value, still ends in the <c>RangeError</c> of
+        /// <see cref="StackOverflowGuard"/> when the stack runs low.
         /// </remarks>
         public int MaxExecutionStackCount { get; set { ThrowIfReadOnly(); field = value; } } = StackGuard.Disabled;
 

@@ -255,7 +255,7 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
             if (property is AssignmentProperty p)
             {
                 var propertyName = p.GetKey(_engine);
-                processedProperties?.Add(propertyName.ToString());
+                processedProperties?.Add(propertyName);
                 jsValues[0] = argumentObject.Get(propertyName);
                 SetFunctionParameter(context, p.Value, jsValues, 0, initiallyEmpty);
             }
@@ -493,14 +493,6 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
         JsValue argument,
         bool initiallyEmpty)
     {
-        var idLeft = left as Identifier;
-        if (idLeft != null
-            && right is Identifier idRight
-            && string.Equals(idLeft.Name, idRight.Name, StringComparison.Ordinal))
-        {
-            Throw.ReferenceNameError(_functionObject._realm, idRight.Name);
-        }
-
         if (argument.IsUndefined())
         {
             var expression = (Expression) right;
@@ -516,7 +508,7 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
             // to look up through the environment chain: funcEnv -> varEnv -> outer.
             // But since varEnv's outer is funcEnv, not the other way around, this doesn't work by default.
             // The spec's handling of this is complex; we prioritize the SyntaxError detection.
-            argument = idLeft != null && right.IsAnonymousFunctionDefinition()
+            argument = left is Identifier idLeft && right.IsAnonymousFunctionDefinition()
                 ? jintExpression.EvaluateNamed(context, idLeft.Name)
                 : jintExpression.GetValue(context);
         }

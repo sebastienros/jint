@@ -431,11 +431,18 @@ public class TypeConverterRegistrationTests
     /// host-contract verification on, the stock conversion is run beside the converter's for every undeclared
     /// target and a disagreement says so.
     /// </summary>
-    private static Engine CreateMeddling(params Type[] declared)
+    private static Engine CreateMeddling(params Type[] declared) => CreateMeddling(catchClrExceptions: false, declared);
+
+    private static Engine CreateMeddling(bool catchClrExceptions, params Type[] declared)
     {
         var engine = new Engine(options =>
         {
             options.Interop.AllowWrite = true;
+            if (catchClrExceptions)
+            {
+                options.CatchClrExceptions();
+            }
+
             if (declared.Length == 0)
             {
                 options.SetTypeConverter(static e => new MeddlingConverter(e));
@@ -446,6 +453,7 @@ public class TypeConverterRegistrationTests
             }
         });
         engine.SetValue("host", new Host());
+        engine.SetValue("ratio", new Func<float, float>(static value => value));
         return engine;
     }
 
@@ -457,6 +465,23 @@ public class TypeConverterRegistrationTests
         var act = () => engine.Evaluate("host.Ratio = 1.5");
 
         act.Should().Throw<InvalidOperationException>()
+            .WithMessage("*MeddlingConverter*Single*TimeSpan*");
+    }
+
+    /// <summary>
+    /// The report is for the host. Neither a script that catches, nor a host that hands CLR exceptions to script, nor
+    /// a conversion that answers a refused value with a <c>TypeError</c> may hide it.
+    /// </summary>
+    [IgnoreUnless(nameof(Verifying), "host-contract verification is off in this run")]
+    [TestCase("host.Ratio = 1.5", false)]
+    [TestCase("host.Ratio = 1.5", true)]
+    [TestCase("ratio(1.5)", false)]
+    [TestCase("ratio(1.5)", true)]
+    public void NothingHidesTheReportOfVerification(string script, bool catchClrExceptions)
+    {
+        var engine = CreateMeddling(catchClrExceptions, typeof(TimeSpan));
+
+        Invoking(() => engine.Evaluate($"try {{ {script} }} catch {{ }}")).Should().Throw<InvalidOperationException>()
             .WithMessage("*MeddlingConverter*Single*TimeSpan*");
     }
 

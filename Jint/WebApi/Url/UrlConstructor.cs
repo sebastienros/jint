@@ -66,11 +66,11 @@ internal sealed partial class UrlConstructor : Constructor
         // because their presence is conditional; the shaped host keeps its shape and holds these two beside
         // it.
         SetProperty("createObjectURL", new PropertyDescriptor(
-            new ClrFunction(_engine, _realm, "createObjectURL", CreateObjectUrl, length: 1, PropertyFlag.Configurable),
+            ClrFunction.CreateBuiltIn(_engine, _realm, "createObjectURL", CreateObjectUrl, length: 1, PropertyFlag.Configurable),
             PropertyFlag.ConfigurableEnumerableWritable));
 
         SetProperty("revokeObjectURL", new PropertyDescriptor(
-            new ClrFunction(_engine, _realm, "revokeObjectURL", RevokeObjectUrl, length: 1, PropertyFlag.Configurable),
+            ClrFunction.CreateBuiltIn(_engine, _realm, "revokeObjectURL", RevokeObjectUrl, length: 1, PropertyFlag.Configurable),
             PropertyFlag.ConfigurableEnumerableWritable));
     }
 

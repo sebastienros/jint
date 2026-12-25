@@ -440,6 +440,32 @@ public class ScriptNestingTests
         engine.Evaluate("r(60)").AsNumber().Should().Be(60);
     }, maxStackSize: SmallStackSize);
 
+    // A chain's probe that asked the backstop as well threw at the very edge of the lane, in a few bytes of the stack
+    // that a recursion met once in some hundred runs. This walks the edge in steps of the stack's alignment: at every
+    // position the probe has to let the chain stay or move it to a fresh stack.
+    [Test]
+    public void AChainsProbeStaysOrMovesAtEveryPositionOfTheStacksEdge() => DedicatedThread.Run(() =>
+    {
+        const int Stride = 1024;
+        var context = new Engine(options => options.Constraints.MaxExecutionStackCount = 100_000)._evaluationContext;
+
+        var edge = 0;
+        while (!MustMoveBelow(edge, context))
+        {
+            edge += Stride;
+        }
+
+        // From two strides above: the edge is within the last one, and the frames of the assertion below use up to one more.
+        edge.Should().BeGreaterThan(2 * Stride);
+        for (var position = edge - 2 * Stride; position <= edge; position += 16)
+        {
+            Caught.Exception(() => MustMoveBelow(position, context)).Should().BeNull($"{position} bytes down");
+        }
+
+        static bool MustMoveBelow(int bytes, Jint.Runtime.Interpreter.EvaluationContext context)
+            => DedicatedThread.WithStackInUse(bytes, () => Jint.Runtime.Interpreter.Expressions.JintStackProbeExpression.MustMoveToFreshStack(context));
+    }, maxStackSize: SmallStackSize);
+
     // An object literal's values are built when it is first evaluated, which here is in a catch block at the
     // bottom of a recursion that spent the stack down to the guard's reserve. A build of fifty levels has always
     // run inside that reserve, and must go on running.

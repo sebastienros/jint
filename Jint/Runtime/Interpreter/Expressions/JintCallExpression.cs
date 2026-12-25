@@ -168,12 +168,18 @@ internal sealed class JintCallExpression : JintExpression
     /// </summary>
     private JsValue ShortCircuit() => _propagatesShortCircuit ? ShortCircuited : JsValue.Undefined;
 
+    private object EvaluateOnEmptyStack(EvaluationContext context)
+    {
+        context.Engine._stackGuard.StayOnEmptyStack();
+        return EvaluateInternal(context);
+    }
+
     protected override object EvaluateInternal(EvaluationContext context)
     {
 
         if (!context.Engine._stackGuard.TryEnterOnCurrentStack())
         {
-            return context.Engine._stackGuard.RunOnEmptyStack(EvaluateInternal, context);
+            return context.Engine._stackGuard.RunOnEmptyStack(EvaluateOnEmptyStack, context);
         }
 
         if (_delegatesEvaluation)

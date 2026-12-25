@@ -14,12 +14,13 @@
 # The 'verified' date is the only thing bounding anchor rot: a clause renamed upstream keeps
 # resolving here until somebody re-runs that.
 #
-verified: 2026-12-23
-anchors: 1458
+verified: 2026-12-25
+anchors: 1459
 absent: 2
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
 ecma262 ASCII-word-characters
+ecma262 array-index
 ecma262 await
 ecma262 eqn-Day
 ecma262 exportentry-record

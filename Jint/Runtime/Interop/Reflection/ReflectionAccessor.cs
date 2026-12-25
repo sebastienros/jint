@@ -1,5 +1,4 @@
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 using System.Reflection;
 using Jint.Extensions;
 using Jint.Native;
@@ -188,20 +187,7 @@ internal abstract class ReflectionAccessor
             return true;
         }
 
-        object? converted;
-        if (_memberType == typeof(JsValue))
-        {
-            converted = value;
-        }
-        else if (!ReflectionExtensions.TryConvertViaTypeCoercion(_memberType, engine.Options.Interop.ValueCoercion, value, out converted))
-        {
-            // attempt to convert the JsValue to the target type
-            converted = value.ToObject();
-            if (converted != null && converted.GetType() != _memberType)
-            {
-                converted = ConvertValueToSet(engine, converted);
-            }
-        }
+        var converted = ConvertValueToSet(engine, target, memberName, value);
 
         try
         {
@@ -222,18 +208,14 @@ internal abstract class ReflectionAccessor
         return true;
     }
 
-    /// <remarks>
-    /// <paramref name="value"/> carried a <c>[DynamicallyAccessedMembers]</c> annotation until it was
-    /// noticed that the attribute is honoured only on a <see cref="Type"/> or a <see cref="string"/>
-    /// parameter — on an <see cref="object"/> it is inert, which is what <c>IL2098</c> was reporting in
-    /// every embedder's Native AOT publish. The requirement it meant to express is not expressible from
-    /// here: the conversion target is <c>_memberType</c> when there is one and <c>value.GetType()</c>
-    /// otherwise, and neither is a parameter the caller could annotate.
-    /// </remarks>
-    protected virtual object? ConvertValueToSet(Engine engine, object value)
+    protected virtual object? ConvertValueToSet(Engine engine, object target, string memberName, JsValue value)
     {
-        var memberType = _memberType ?? value.GetType();
-        return engine._typeConverter.Convert(value, memberType, CultureInfo.InvariantCulture);
+        if (!InteropHelper.TryConvertForWrite(engine, _memberType!, value, out var converted, out var refusal))
+        {
+            Throw.UnconvertibleWrite(engine, target, memberName, _memberType!, value, refusal);
+        }
+
+        return converted;
     }
 
     public virtual PropertyDescriptor CreatePropertyDescriptor(Engine engine, object target, string memberName, bool enumerable = true)

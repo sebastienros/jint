@@ -60,7 +60,7 @@ internal sealed partial class CollatorPrototype : Prototype
     /// </summary>
     private ClrFunction CreateBoundCompare(JsCollator collator)
     {
-        return new ClrFunction(Engine, _realm, "", (_, args) =>
+        return ClrFunction.CreateBuiltIn(Engine, _realm, "", (_, args) =>
         {
             var x = TypeConverter.ToString(args.At(0));
             var y = TypeConverter.ToString(args.At(1));
