@@ -107,15 +107,29 @@ public class WebSocketServerTests
     public async Task NewRefusesWithoutAnEngineFactoryAndBuildsATargetWithOne()
     {
         await using var refusing = await StartedAsync();
-        var (refused, _) = await DevToolsClient.GetAsync($"http://127.0.0.1:{refusing.BoundPort}/json/new");
+        var (refused, _) = await DevToolsClient.PutAsync($"http://127.0.0.1:{refusing.BoundPort}/json/new");
         refused.Should().Be(501);
 
         await using var making = await StartedAsync(new DevToolsServerOptions { EngineFactory = () => new Engine() });
-        var (status, body) = await DevToolsClient.GetAsync($"http://127.0.0.1:{making.BoundPort}/json/new");
+        var (status, body) = await DevToolsClient.PutAsync($"http://127.0.0.1:{making.BoundPort}/json/new");
 
         status.Should().Be(200);
         using var document = JsonDocument.Parse(body);
         making.Targets.Should().ContainSingle(target => target.TargetId == document.RootElement.GetProperty("id").GetString());
+    }
+
+    [Test]
+    public async Task NewByGetIsMethodNotAllowedAndNamesPut()
+    {
+        await using var server = await StartedAsync(new DevToolsServerOptions { EngineFactory = () => new Engine() });
+
+        using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(120) };
+        using var response = await http.GetAsync(new Uri($"http://127.0.0.1:{server.BoundPort}/json/new"));
+
+        ((int) response.StatusCode).Should().Be(405);
+        response.Content.Headers.Allow.Should().Equal("PUT");
+        (await response.Content.ReadAsStringAsync()).Should().Be("Using unsafe HTTP verb GET to invoke /json/new. This action supports only PUT verb.");
+        server.Targets.Should().BeEmpty();
     }
 
     [Test]

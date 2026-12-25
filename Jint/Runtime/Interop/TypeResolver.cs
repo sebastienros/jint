@@ -168,8 +168,9 @@ public sealed class TypeResolver
     /// The first integer-keyed single-parameter indexer <paramref name="type"/> declares itself, scanned the
     /// way <see cref="IndexerAccessor.TryFindIndexer"/> scans — an explicitly implemented one is reported by
     /// its interface alone and is deliberately not found here, exactly as it is not found there.
+    /// <see cref="TypeDescriptor.IsAddressedByKeyOnly"/> asks the same question, so this is the one definition.
     /// </summary>
-    private static PropertyInfo? DeclaredIntegerIndexer(
+    internal static PropertyInfo? DeclaredIntegerIndexer(
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] Type type)
     {
         foreach (var candidate in type.GetProperties())
@@ -193,11 +194,11 @@ public sealed class TypeResolver
             if (indexParameters.Length == 1)
             {
                 var parameter = indexParameters[0];
-                if (string.Equals(m.DeclaringType?.FullName, "System.Text.Json.Nodes.JsonNode", StringComparison.Ordinal))
+                if (SystemTextJsonNodes.IsJsonNode(m.DeclaringType))
                 {
                     // STJ
-                    return parameter.ParameterType == typeof(string) && string.Equals(targetType.FullName, "System.Text.Json.Nodes.JsonObject", StringComparison.Ordinal)
-                           || parameter.ParameterType == typeof(int) && string.Equals(targetType.FullName, "System.Text.Json.Nodes.JsonArray", StringComparison.Ordinal);
+                    return parameter.ParameterType == typeof(string) && SystemTextJsonNodes.IsJsonObject(targetType)
+                           || parameter.ParameterType == typeof(int) && SystemTextJsonNodes.IsJsonArray(targetType);
                 }
 
                 if (string.Equals(targetType.FullName, "Newtonsoft.Json.Linq.JArray", StringComparison.Ordinal))
@@ -215,7 +216,123 @@ public sealed class TypeResolver
             return false;
         }
 
+        // Type.GetTypeArray(object[]) answers the runtime type of each argument, which is GetType() by another
+        // name, so it is hidden whenever GetType() is.
+        if (!AllowGetType(engine)
+            && m is MethodInfo { IsStatic: true, DeclaringType: not null } typeArray
+            && typeArray.DeclaringType == typeof(Type)
+            && string.Equals(typeArray.Name, nameof(Type.GetTypeArray), StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        // Defense in depth: with system reflection disabled, a reflection type must not expose the members that
+        // invoke or instantiate through it, wherever it is resolved (a wrapped Type, a TypeReference, or the
+        // .NET Framework COM mirror interfaces _Type/_MethodBase/...). The object converter refuses reflection
+        // values crossing into script; this refuses the invocation members declared on them.
+        if (!AllowSystemReflection(engine) && IsReflectionInvocationMember(m))
+        {
+            return false;
+        }
+
         return (AllowGetType(engine) || !string.Equals(m.Name, nameof(GetType), StringComparison.Ordinal)) && _memberFilter(m);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="m"/> is a member that invokes or instantiates through the reflection API -
+    /// <see cref="Type.InvokeMember(string, BindingFlags, System.Reflection.Binder, object, object[])"/> chief
+    /// among them - or that hands out or resolves a runtime handle (<see cref="Type.TypeHandle"/>,
+    /// <see cref="Type.GetTypeFromHandle(RuntimeTypeHandle)"/>, ...), and so must be hidden while
+    /// <see cref="Options.InteropOptions.AllowSystemReflection"/> is off.
+    /// </summary>
+    private static bool IsReflectionInvocationMember(MemberInfo m)
+    {
+        if (m is PropertyInfo)
+        {
+            // The runtime handles (RuntimeTypeHandle, RuntimeMethodHandle, RuntimeFieldHandle, ModuleHandle) are the
+            // reflection API by another name - one resolves to the next, and back to a Type or MethodBase - though
+            // they live in namespace System. The object converter refuses a handle value by type identity; this
+            // hides the members that hand one out, so they read as undefined rather than throw.
+            switch (m.Name)
+            {
+                case "TypeHandle":
+                case "MethodHandle":
+                case "FieldHandle":
+                case "ModuleHandle":
+                    return IsReflectionApiType(m.DeclaringType);
+                default:
+                    return false;
+            }
+        }
+
+        if (m is not MethodInfo)
+        {
+            return false;
+        }
+
+        switch (m.Name)
+        {
+            case "InvokeMember":
+            case "Invoke":
+            case "CreateInstance":
+            case "CreateDelegate":
+            case "GetValue":
+            case "SetValue":
+            case "MakeGenericType":
+            case "MakeGenericMethod":
+            // the handle-shaped members: the getters behind the properties above, the statics that produce or
+            // consume a handle, and the statics that resolve a type from a COM ProgID or CLSID, possibly remotely
+            case "get_TypeHandle":
+            case "get_MethodHandle":
+            case "get_FieldHandle":
+            case "get_ModuleHandle":
+            case "GetTypeHandle":
+            case "GetTypeFromHandle":
+            case "GetMethodFromHandle":
+            case "GetFieldFromHandle":
+            case "GetTypeFromProgID":
+            case "GetTypeFromCLSID":
+            case "ReflectionOnlyGetType":
+                return IsReflectionApiType(m.DeclaringType);
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="declaringType"/> is part of the reflection API surface - a <see cref="Type"/> or
+    /// other <see cref="MemberInfo"/>, an <see cref="Assembly"/>, a <see cref="System.Reflection.Module"/>, a
+    /// <see cref="ParameterInfo"/>, <see cref="Activator"/>, or a .NET Framework COM mirror interface.
+    /// </summary>
+    private static bool IsReflectionApiType(Type? declaringType)
+    {
+        if (declaringType is null)
+        {
+            return false;
+        }
+
+        // MemberInfo covers Type/TypeInfo, MethodInfo, ConstructorInfo, PropertyInfo, FieldInfo and EventInfo.
+        if (typeof(MemberInfo).IsAssignableFrom(declaringType)
+            || typeof(Assembly).IsAssignableFrom(declaringType)
+            || typeof(System.Reflection.Module).IsAssignableFrom(declaringType)
+            || typeof(ParameterInfo).IsAssignableFrom(declaringType)
+            || declaringType == typeof(Activator))
+        {
+            return true;
+        }
+
+        // System.Type declares the invocation members a second time through interfaces, which reach script via
+        // the interface-method lane: System.Reflection.IReflect (InvokeMember, GetMethod, ...) on every target
+        // framework, and the .NET Framework COM mirrors (_Type, _MethodBase, ...) in System.Runtime.InteropServices.
+        if (declaringType.IsInterface)
+        {
+            return string.Equals(declaringType.Namespace, "System.Reflection", StringComparison.Ordinal)
+                   || (string.Equals(declaringType.Namespace, "System.Runtime.InteropServices", StringComparison.Ordinal)
+                       && declaringType.Name.Length > 1
+                       && declaringType.Name[0] == '_');
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -283,6 +400,13 @@ public sealed class TypeResolver
     {
         ref readonly var profile = ref engine._interopResolutionProfile;
         return profile.IsCaptured ? profile.AllowGetType : engine.Options.Interop.AllowGetType;
+    }
+
+    /// <inheritdoc cref="AllowGetType"/>
+    private static bool AllowSystemReflection(Engine engine)
+    {
+        ref readonly var profile = ref engine._interopResolutionProfile;
+        return profile.IsCaptured ? profile.AllowSystemReflection : engine.Options.Interop.AllowSystemReflection;
     }
 
     /// <inheritdoc cref="AllowGetType"/>
@@ -777,12 +901,25 @@ public sealed class TypeResolver
             }
         }
 
+        // An integer-shaped name prefers an integer indexer, which on a type that is both a dictionary and a list
+        // is the list's: JObject's IList<JToken>.Item, whose position 0 is a JProperty node, beat its own string
+        // indexers. A type addressed by its keys alone has no position to name, so the name is one more key, and
+        // the indexer taking the dictionary's key type answers it: JObject's string indexer (#4501), and
+        // OrderedDictionary<int, T>'s own int indexer rather than its non-generic IDictionary one, as on
+        // Dictionary<int, T> (#4527). Asked only for an integer-shaped name, and only once per resolved member.
+        Type? preferredIndexType = null;
+        if (isInteger)
+        {
+            var descriptor = TypeDescriptor.Get(type);
+            preferredIndexType = descriptor.IsAddressedByKeyOnly ? descriptor.GenericDictionaryKeyType : typeof(int);
+        }
+
         // if no methods are found check if target implemented indexing
         var score = int.MaxValue;
         if (indexerAccessor != null)
         {
             var parameter = indexerAccessor.FirstIndexParameter;
-            score = CalculateIndexerScore(parameter, isInteger);
+            score = CalculateIndexerScore(parameter, preferredIndexType);
         }
 
         if (score != 0)
@@ -799,7 +936,7 @@ public sealed class TypeResolver
                     }
 
                     var parameter = accessor.FirstIndexParameter;
-                    var newScore = CalculateIndexerScore(parameter, isInteger);
+                    var newScore = CalculateIndexerScore(parameter, preferredIndexType);
                     if (newScore < score)
                     {
                         // found a better one
@@ -810,10 +947,11 @@ public sealed class TypeResolver
             }
         }
 
-        // use the best indexer we were able to find
+        // use the best indexer we were able to find, marked when it is a dictionary's non-generic indexer
+        // standing in for a key the dictionary cannot hold (#4518)
         if (indexerAccessor != null)
         {
-            return indexerAccessor;
+            return indexerAccessor.ForTarget(type);
         }
 
         if (!isInteger && engine._extensionMethods.TryGetExtensionMethods(type, out var extensionMethods))
@@ -957,13 +1095,22 @@ public sealed class TypeResolver
         return false;
     }
 
-    private static int CalculateIndexerScore(ParameterInfo parameter, bool isInteger)
+    /// <summary>
+    /// Scores an indexer for a member name, lower being better: an indexer taking <paramref name="preferredIndexType"/>
+    /// is exact, one taking a string comes next, and an integer one that is not preferred comes last.
+    /// </summary>
+    private static int CalculateIndexerScore(ParameterInfo parameter, Type? preferredIndexType)
     {
         var paramType = parameter.ParameterType;
 
+        if (paramType == preferredIndexType)
+        {
+            return 0;
+        }
+
         if (paramType == typeof(int))
         {
-            return isInteger ? 0 : 10;
+            return 10;
         }
 
         if (paramType == typeof(string))
@@ -1180,8 +1327,14 @@ public sealed class TypeResolver
         // this method's `type` parameter declares, so the requirement is stated exactly where it is read.
         // It deliberately stops at TypeReference.ReferenceType rather than reaching the public entry points;
         // InteropHelper.DefaultDynamicallyAccessedMemberTypes says what carrying it there would cost.
+        //
+        // Only the static lane resolves one: `SomeType.Nested` on a TypeReference the host exported or script
+        // discovered. The instance lane (no flags) never does, as C# has no `instance.Nested` either. Answering
+        // it there handed script a TypeReference to a type nobody exported, merely because a projected object's
+        // class declares it, and with CLR access off - every List<T> and Dictionary<,> declares an Enumerator.
         const BindingFlags NestedTypeBindingFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.Static;
-        var nestedType = type.GetNestedType(memberName, NestedTypeBindingFlags);
+        var isStaticLookup = bindingFlags is { } lookupFlags && (lookupFlags & BindingFlags.Static) != BindingFlags.Default;
+        var nestedType = isStaticLookup ? type.GetNestedType(memberName, NestedTypeBindingFlags) : null;
         if (nestedType != null && Filter(engine, type, nestedType))
         {
             var typeReference = TypeReference.CreateTypeReference(engine, nestedType);
@@ -1311,22 +1464,26 @@ internal readonly struct InteropResolutionProfile : IEquatable<InteropResolution
     private readonly BindingFlags _methodBindingFlags;
     private readonly ExtensionMethodCache? _extensionMethods;
     private readonly bool _allowGetType;
+    private readonly bool _allowSystemReflection;
     private readonly int _hashCode;
 
     internal InteropResolutionProfile(
         bool allowGetType,
+        bool allowSystemReflection,
         BindingFlags fieldBindingFlags,
         BindingFlags propertyBindingFlags,
         BindingFlags methodBindingFlags,
         ExtensionMethodCache extensionMethods)
     {
         _allowGetType = allowGetType;
+        _allowSystemReflection = allowSystemReflection;
         _fieldBindingFlags = fieldBindingFlags;
         _propertyBindingFlags = propertyBindingFlags;
         _methodBindingFlags = methodBindingFlags;
         _extensionMethods = extensionMethods;
 
         var hashCode = allowGetType ? 1 : 0;
+        hashCode = (hashCode * 397) ^ (allowSystemReflection ? 1 : 0);
         hashCode = (hashCode * 397) ^ (int) fieldBindingFlags;
         hashCode = (hashCode * 397) ^ (int) propertyBindingFlags;
         hashCode = (hashCode * 397) ^ (int) methodBindingFlags;
@@ -1343,6 +1500,8 @@ internal readonly struct InteropResolutionProfile : IEquatable<InteropResolution
 
     internal bool AllowGetType => _allowGetType;
 
+    internal bool AllowSystemReflection => _allowSystemReflection;
+
     internal BindingFlags FieldBindingFlags => _fieldBindingFlags;
 
     internal BindingFlags PropertyBindingFlags => _propertyBindingFlags;
@@ -1353,6 +1512,7 @@ internal readonly struct InteropResolutionProfile : IEquatable<InteropResolution
     {
         return _hashCode == other._hashCode
                && _allowGetType == other._allowGetType
+               && _allowSystemReflection == other._allowSystemReflection
                && _fieldBindingFlags == other._fieldBindingFlags
                && _propertyBindingFlags == other._propertyBindingFlags
                && _methodBindingFlags == other._methodBindingFlags

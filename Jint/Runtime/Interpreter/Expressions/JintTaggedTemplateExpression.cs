@@ -1,4 +1,5 @@
-﻿using System.Runtime.CompilerServices;
+﻿using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using Jint.Native;
 using Jint.Native.Function;
 using Jint.Native.Object;
@@ -18,6 +19,7 @@ internal sealed class JintTaggedTemplateExpression : JintExpression
     public JintTaggedTemplateExpression(TaggedTemplateExpression expression) : base(expression)
     {
         _tagIdentifier = Build(expression.Tag);
+        (_tagIdentifier as JintMemberExpression)?.HandsOnBaseAsReceiver();
         _quasi = new JintTemplateLiteralExpression(expression.Quasi);
         _isTailPosition = ReferenceEquals(expression.UserData, TailCallMarker.Instance);
     }
@@ -28,15 +30,16 @@ internal sealed class JintTaggedTemplateExpression : JintExpression
         var suspendable = engine.ExecutionContext.Suspendable;
         ref readonly var expressions = ref _quasi._expressions;
 
-        ICallable tagger;
+        // null for a tag that is not callable, which is an error only after the substitutions
+        ICallable? tagger;
         JsValue thisObject;
         JsValue[] args;
         int startIndex;
 
         if (suspendable is { IsResuming: true }
-            && suspendable.Data.TryGet(this, out TaggedTemplateSuspendData? suspendData))
+            && suspendable.Data.TryTake(this, out TaggedTemplateSuspendData? suspendData))
         {
-            tagger = suspendData!.Tagger;
+            tagger = suspendData.Tagger;
             thisObject = suspendData.ThisObject;
             args = suspendData.Args;
             startIndex = suspendData.NextExpressionIndex;
@@ -51,12 +54,7 @@ internal sealed class JintTaggedTemplateExpression : JintExpression
                 return JsValue.Undefined;
             }
 
-            var taggerCandidate = engine.GetValue(tagValue) as ICallable;
-            if (taggerCandidate is null)
-            {
-                Throw.TypeError(engine.Realm, "Argument must be callable");
-            }
-            tagger = taggerCandidate;
+            tagger = engine.GetValue(tagValue) as ICallable;
 
             // https://tc39.es/ecma262/#sec-evaluatecall steps 1-2: property references call with
             // GetThisValue (the receiver, or [[ThisValue]] for super tags), environment references
@@ -105,7 +103,11 @@ internal sealed class JintTaggedTemplateExpression : JintExpression
             }
         }
 
-        suspendable?.Data.Clear(this);
+        // https://tc39.es/ecma262/#sec-evaluatecall steps 3-5: the arguments are evaluated before the check.
+        if (tagger is null)
+        {
+            ThrowTagNotCallable(context, args);
+        }
 
         if (ScriptFunction.CanPrepareTailCall(context, _isTailPosition)
             && tagger is ScriptFunction tailTarget)
@@ -126,6 +128,17 @@ internal sealed class JintTaggedTemplateExpression : JintExpression
         {
             engine._jsValueArrayPool.ReturnArray(args);
         }
+    }
+
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void ThrowTagNotCallable(EvaluationContext context, JsValue[] args)
+    {
+        context.Engine._jsValueArrayPool.ReturnArray(args);
+
+        // the last substitution left its own node here
+        context.LastSyntaxElement = _expression;
+        Throw.TypeError(context.Engine.Realm, "Argument must be callable");
     }
 
     /// <summary>

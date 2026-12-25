@@ -130,6 +130,16 @@ internal sealed class JintStackProbeExpression : JintExpression
         return _operator.GetBooleanValue(context);
     }
 
+    internal override JsValue? EvaluateNumberOrValue(EvaluationContext context, out double number)
+    {
+        if (MustMoveToFreshStack(context))
+        {
+            return base.EvaluateNumberOrValue(context, out number);
+        }
+
+        return _operator.EvaluateNumberOrValue(context, out number);
+    }
+
     internal override bool HasDiscardFastPath => _operator.HasDiscardFastPath;
 
     internal override void EvaluateAndDiscard(EvaluationContext context)
@@ -147,9 +157,13 @@ internal sealed class JintStackProbeExpression : JintExpression
     internal override void EnableShortCircuitPropagation() => _operator.EnableShortCircuitPropagation();
 
     /// <summary>
-    /// <see cref="JintCallExpression"/>'s probe: whether the stack-hopping lane wants a fresh stack, after which the
-    /// backstop throws if the stack is still too low.
+    /// <see cref="JintCallExpression"/>'s probe: whether the stack-hopping lane wants a fresh stack. With that lane off
+    /// the backstop throws instead if the stack is too low.
     /// </summary>
+    /// <remarks>
+    /// Only ever one of the two probes, which is why this asks <c>EnsureStackHeadroom</c>, the one that stands down for
+    /// the lane: once the lane has let the chain stay, there is nothing left for the backstop to decide.
+    /// </remarks>
     internal static bool MustMoveToFreshStack(EvaluationContext context)
     {
         var stackGuard = context.Engine._stackGuard;
@@ -158,7 +172,7 @@ internal sealed class JintStackProbeExpression : JintExpression
             return true;
         }
 
-        stackGuard.EnsureNativeStackHeadroom();
+        stackGuard.EnsureStackHeadroom();
         return false;
     }
 }

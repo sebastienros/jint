@@ -15,7 +15,7 @@
 //                     because the member was trimmed and nothing reported it. Checked in both
 //                     directions for the same reason, and it is the only entry here whose native
 //                     expectation is a WRONG ANSWER rather than a failure - which is precisely the
-//                     failure mode docs/guide/migrating-to-v5.md section 6.4 says to plan for, because no
+//                     failure mode docs/_content/reference/native-aot.md says to plan for, because no
 //                     diagnostic anywhere reports it.
 //
 // Every known gap is one shape: a generic instantiation over a VALUE TYPE built at run time, either
@@ -43,7 +43,7 @@
 //     a closed generic type the SCRIPT named, constructed through importNamespace
 //
 // Each of the four that throw can be closed by the embedder rather than by Jint, by making the
-// instantiation reachable from their own code; docs/guide/migrating-to-v5.md section 6.2 says how. Jint cannot
+// instantiation reachable from their own code; docs/_content/reference/native-aot.md says how. Jint cannot
 // do it for them: no signature anywhere in Jint predicts which value types a host's members and a
 // script's arguments will produce, and rooting a guessed set would cost every AOT consumer binary size
 // for instantiations they never use.
@@ -87,6 +87,27 @@ Probe("member, field, indexer and method access", static () =>
     Expect("public field value", engine.Evaluate("company.field"));
     Expect(42, engine.Evaluate("company[42]"));
     Expect("Hello Mary!", engine.Evaluate("company.sayHello('Mary')"));
+});
+
+// Every RegExp written in script runs on the vendored GregsEx ECMAScript engine; this walks its lanes natively:
+// the accelerated plans, the backtracking VM, case folding, Unicode properties and set operations, and the RangeError
+// at the backtracking-storage ceiling.
+Probe("regular expressions (GregsEx ECMAScript engine)", static () =>
+{
+    var engine = new Engine();
+    Expect("2025-01-31", engine.Evaluate("/\\d{4}-\\d{2}-\\d{2}/.exec('due 2025-01-31.')[0]"));
+    Expect("Bob@Example.COM", engine.Evaluate("/[a-z]+@[a-z0-9.]+\\.[a-z]{2,}/i.exec('mail Bob@Example.COM now')[0]"));
+    Expect("y=2", engine.Evaluate("/(?<k>\\w)=(?<v>\\d)/.exec('x y=2').groups.k + '=' + /(?<k>\\w)=(?<v>\\d)/.exec('x y=2').groups.v"));
+    Expect(2, engine.Evaluate("'\\u00e9t\\u00e9 \\u{1F600} caf\\u00e9'.match(/\\p{L}+/gu).length"));
+    Expect("bc", engine.Evaluate("'abc'.match(/[\\p{L}--[a]]+/v)[0]"));
+    Expect("b", engine.Evaluate("/(?<=a)b/.exec('cbab')[0]"));
+    Expect("a,b,c,d,e", engine.Evaluate("'a , b,c ,d, e'.split(/\\s*,\\s*/).join()"));
+    Expect("XbXc", engine.Evaluate("'abac'.replace(/a/g, function (m) { return m.toUpperCase() === 'A' ? 'X' : m; })"));
+    Expect(true, engine.Evaluate("var re = /b/y; re.lastIndex = 1; re.test('abc')"));
+    // The lookahead keeps this one on the VM, whose backtracking storage runs out; without it the position matcher takes
+    // the pattern and needs none.
+    Expect("RangeError", engine.Evaluate("try { /\"(?:[^\"\\\\]|\\\\.)*(?=\")\"/.exec('\"' + 'a'.repeat(2000000) + '\"'); 'no error' } catch (e) { e.name }"));
+    Expect(2000002, engine.Evaluate("/\"(?:[^\"\\\\]|\\\\.)*\"/.exec('\"' + 'a'.repeat(2000000) + '\"')[0].length"));
 });
 
 // Binds to SetValue<T>(string, T[]), which infers T = int rather than T = int[]. That is what keeps
@@ -473,7 +494,7 @@ Probe("unrooted host type through SetValue<T>: the annotation preserves its memb
 
     // T is inferred as PreservedByAnnotation, so the type parameter's [DynamicallyAccessedMembers] names
     // exactly this type and the trimmer keeps its public property, field and method. This is the claim
-    // docs/guide/migrating-to-v5.md section 6.3 makes when it points an embedder away from SetValue(string, object?).
+    // docs/_content/reference/native-aot.md makes when it points an embedder away from SetValue(string, object?).
     engine.SetValue("h", new PreservedByAnnotation());
 
     Expect("preserved", engine.Evaluate("h.name"));

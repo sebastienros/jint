@@ -6,6 +6,7 @@ using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
+using Jint.Extensions;
 using Jint.Native.Generator;
 using Jint.Native.Iterator;
 using Jint.Native.Number;
@@ -276,12 +277,11 @@ public abstract partial class JsValue : IEquatable<JsValue>
         var (promise, resolveClr, rejectClr) = engine.RegisterPromise(drainInline: false);
         task = task.ContinueWith(continuationAction =>
             {
-                if (continuationAction.IsFaulted)
+                if (continuationAction.GetFailure() is { } failure)
                 {
-                    var aggregate = continuationAction.Exception;
-                    if (FindConstraintFailure(aggregate) is { } failure)
+                    if (FindConstraintFailure(failure) is { } constraintFailure)
                     {
-                        var dispatch = ExceptionDispatchInfo.Capture(failure);
+                        var dispatch = ExceptionDispatchInfo.Capture(constraintFailure);
                         // A constraint failure ends its originating generation before this Task continuation
                         // observes it. Deliver the failure itself in the new generation; using the captured
                         // registration would fence off the only notification the awaiting host can receive.
@@ -289,12 +289,8 @@ public abstract partial class JsValue : IEquatable<JsValue>
                     }
                     else
                     {
-                        rejectClr(aggregate);
+                        rejectClr(failure);
                     }
-                }
-                else if (continuationAction.IsCanceled)
-                {
-                    rejectClr(new ExecutionCanceledException());
                 }
                 else
                 {

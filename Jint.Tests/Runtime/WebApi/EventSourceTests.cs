@@ -454,6 +454,37 @@ public class EventSourceTests
         request.Header("accept").Should().Be("text/event-stream");
         request.Header("cache-control").Should().Be("no-cache");
         request.Header("last-event-id").Should().BeNull();
+        request.Header("referer").Should().BeNull("an engine that names no referrer has none to send");
+    }
+
+    /// <summary>
+    /// The constructor sets no referrer, so its request keeps the default "client": the configured referrer
+    /// under the configured policy, on the first connection and on every reconnect, as fetch and
+    /// XMLHttpRequest send it. Without it a server that checks a stream's Referer refused every one.
+    /// </summary>
+    [TestCase(ReferrerPolicy.StrictOriginWhenCrossOrigin, "https://example.org/pages/one.html?q=1")]
+    [TestCase(ReferrerPolicy.Origin, "https://example.org/")]
+    [TestCase(ReferrerPolicy.NoReferrer, null)]
+    public void EveryConnectionCarriesTheConfiguredReferrerUnderTheConfiguredPolicy(ReferrerPolicy policy, string? expected)
+    {
+        var handler = new StubHandler
+        {
+            Responder = attempt => attempt == 0 ? Answer("data: one\n\n") : Answer("data: two\n\n"),
+        };
+
+        var (engine, clock) = SseEngine(handler, net =>
+        {
+            net.Referrer = new Uri("https://user:secret@example.org/pages/one.html?q=1#section");
+            net.ReferrerPolicy = policy;
+        });
+
+        engine.Execute($"var es = watch(new EventSource('{StreamUrl}'));");
+        PumpUntilLogHas(engine, 3, "the open, message and error events");
+        clock.Advance(5000);
+        Pump(engine, () => handler.Requests.Count == 2, "the reconnect");
+        engine.Execute("es.close();");
+
+        handler.Requests.Select(request => request.Header("referer")).Should().Equal(expected, expected);
     }
 
     [Test]
@@ -2044,6 +2075,38 @@ public class EventSourceTests
         Log(engine, 4).Should().Be("replaced|listener|listener|listener");
 
         stream.Complete();
+    }
+
+    /// <summary>
+    /// HTML's <c>EventSource</c> constructor (step 6) gives the request the credentials mode <c>same-origin</c>,
+    /// or <c>include</c> with <c>withCredentials</c>, so the host's cookie jar answers a stream as it answers a
+    /// fetch. Without it a stream behind a login — a SignalR hub — was answered 401.
+    /// </summary>
+    [TestCase("https://example.org/stream", false, true)]
+    [TestCase("https://other.example/stream", false, false)]
+    [TestCase("https://other.example/stream", true, true)]
+    public void AStreamCarriesTheJarsCookiesAsItsCredentialsModeAllows(string url, bool withCredentials, bool expectCookie)
+    {
+        var jar = new CookieContainerCookieJar();
+        jar.StoreResponseCookies(new Uri(url), ["sid=abc; Path=/"]);
+        var handler = new StubHandler { Responder = _ => Answer("data: x\n\n") };
+        var (engine, _) = SseEngine(handler, net =>
+        {
+            net.CookieJar = jar;
+            net.BaseUrl = new Uri("https://example.org/page");
+        });
+
+        engine.Execute($"var es = watch(new EventSource('{url}', {{ withCredentials: {(withCredentials ? "true" : "false")} }}));");
+        Pump(engine, () => { lock (handler.Requests) { return handler.Requests.Count > 0; } }, "the stream's request");
+
+        RecordedRequest request;
+        lock (handler.Requests)
+        {
+            request = handler.Requests[0];
+        }
+
+        request.Header("Cookie").Should().Be(expectCookie ? "sid=abc" : null);
+        engine.Execute("es.close();");
     }
 }
 #endif

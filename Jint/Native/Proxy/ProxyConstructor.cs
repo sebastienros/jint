@@ -65,8 +65,8 @@ internal sealed partial class ProxyConstructor : Constructor
         }
 
         var result = _realm.Intrinsics.Object.Construct([]);
-        result.DefineOwnProperty(PropertyRevoke, new PropertyDescriptor(new ClrFunction(_engine, name: "", Revoke, 0, PropertyFlag.Configurable), PropertyFlag.ConfigurableEnumerableWritable));
         result.DefineOwnProperty(PropertyProxy, new PropertyDescriptor(p, PropertyFlag.ConfigurableEnumerableWritable));
+        result.DefineOwnProperty(PropertyRevoke, new PropertyDescriptor(new ClrFunction(_engine, name: "", Revoke, 0, PropertyFlag.Configurable), PropertyFlag.ConfigurableEnumerableWritable));
         return result;
     }
 
@@ -88,7 +88,7 @@ internal sealed partial class ProxyConstructor : Constructor
             return null;
         }
 
-        var p = new JsProxy(Engine, targetObject, targetHandler);
+        var p = JsProxy.Create(Engine, targetObject, targetHandler);
         return p;
     }
 }

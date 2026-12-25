@@ -25,6 +25,9 @@ public sealed partial class Options
     private static readonly CultureInfo _defaultCulture = CultureInfo.CurrentCulture;
     private static readonly TimeZoneInfo _defaultTimeZone = TimeZoneInfo.Local;
 
+    /// <summary>The machine's zone as this process first read it, which <see cref="TimeZone"/> defaults to.</summary>
+    internal static TimeZoneInfo DefaultTimeZone => _defaultTimeZone;
+
     private ITimeSystem? _timeSystem;
     internal List<EngineConfiguration> _configurations { get; private set; } = new();
 
@@ -716,7 +719,7 @@ public sealed partial class Options
         Justification = "The three reflection-dependent registrations below - System, importNamespace and " +
                         "clrHelper - are installed only when the host set Interop.Enabled, which is the gate " +
                         "they belong to. The setter cannot carry [RequiresUnreferencedCode] (it would warn on " +
-                        "= false as well), so docs/guide/migrating-to-v5.md section 6.3 states the requirement and " +
+                        "= false as well), so docs/_content/reference/native-aot.md states the requirement and " +
                         "Options.AllowClr, the way a host normally opens the gate, carries the attribute. " +
                         "Warning here as well would report Jint's own file for a decision made in the host's.")]
     private void InstallClrGlobals(Engine engine)
@@ -943,8 +946,11 @@ public sealed partial class Options
         public bool AllowGetType { get; set { ThrowIfReadOnly(); field = value; } }
 
         /// <summary>
-        /// Whether Jint should allow resolving or wrapping types from the <c>System.Reflection</c> namespace.
-        /// Defaults to false. A <see cref="TypeReference"/> explicitly exported by the host remains an explicit
+        /// Whether Jint should allow resolving or wrapping types from the <c>System.Reflection</c> namespace, and
+        /// the runtime handles (<see cref="RuntimeTypeHandle"/>, <see cref="RuntimeMethodHandle"/>,
+        /// <see cref="RuntimeFieldHandle"/>, <see cref="ModuleHandle"/>) that resolve to them. Defaults to false,
+        /// and then a projected <see cref="Type"/> also hides the members that invoke through reflection or hand out
+        /// a handle, and a refused value is a <c>TypeError</c> script can catch. A <see cref="TypeReference"/> explicitly exported by the host remains an explicit
         /// capability and is not subject to namespace-resolution policy.
         /// </summary>
         /// <remarks>
@@ -973,8 +979,16 @@ public sealed partial class Options
         /// Whether operator overloading resolution is allowed, defaults to false.
         /// </summary>
         /// <remarks>
+        /// <para>
+        /// An operator expression selects a CLR operator only when at least one operand is a host object, a CLR
+        /// object projected into script; the other operand may be any value, so a host <c>operator +(T, double)</c>
+        /// answers <c>v + 1</c>. Values the engine creates - a BigInt, a number, a string, a symbol, a Date, a
+        /// String object - keep their ECMAScript meaning even though their CLR form declares operators of its own.
+        /// </para>
+        /// <para>
         /// Read once per engine, at the end of construction and so after any callback registered with
         /// <c>Options.Configure</c> has run.
+        /// </para>
         /// </remarks>
         public bool AllowOperatorOverloading { get; set { ThrowIfReadOnly(); field = value; } }
 
@@ -1045,6 +1059,12 @@ public sealed partial class Options
         /// <c>Array.isArray</c>, resizing and multidimensional arrays).
         /// </summary>
         public ArrayConversionMode ArrayConversion { get; set { ThrowIfReadOnly(); field = value; } } = ArrayConversionMode.Copy;
+
+        /// <summary>
+        /// How a CLR <see cref="System.Text.RegularExpressions.Regex"/> crossing into script becomes a <c>RegExp</c>,
+        /// defaults to <see cref="RegexConversionMode.DotNet"/>.
+        /// </summary>
+        public RegexConversionMode RegexConversion { get; set { ThrowIfReadOnly(); field = value; } } = RegexConversionMode.DotNet;
 
         /// <summary>
         /// How a CLR sequence that is <em>only</em> an <see cref="System.Collections.Generic.IEnumerable{T}"/> — a LINQ
@@ -1142,8 +1162,10 @@ public sealed partial class Options
         public bool ExposeDetailedExceptionMessages { get; set { ThrowIfReadOnly(); field = value; } }
 
         /// <summary>
-        /// Called after a JavaScript error object is created from a CLR exception, either because
-        /// <see cref="ExceptionHandler"/> returned true or because a module loader exception became an import error.
+        /// Called after a JavaScript error object is created from a CLR exception, because
+        /// <see cref="ExceptionHandler"/> returned true, because a module loader exception became an import error,
+        /// because a <see cref="System.Threading.Tasks.Task"/> given to the script failed, or because the host passed the
+        /// exception to <see cref="Jint.Native.Promise.ManualPromise.Reject"/>.
         /// Allows decorating the error object with additional properties or modifying its state.
         /// The decorator receives the engine instance, the created error object, and the original CLR exception.
         /// </summary>
@@ -1253,17 +1275,23 @@ public sealed partial class Options
         public bool ThrowOnUnresolvedMember { get; set { ThrowIfReadOnly(); field = value; } }
 
         /// <summary>
-        /// When <c>true</c>, the <see cref="Jint.Runtime.JavaScriptException"/> thrown when a CLR method or
-        /// constructor call cannot be resolved gets a detailed message naming the target CLR type, the provided
-        /// argument types, and the candidate signatures. When <c>false</c> (the default) a terse message is used
-        /// instead, so that untrusted scripts cannot enumerate the host's CLR surface through the error text.
+        /// Whether the error of a CLR call that cannot be resolved, or of a write that does not convert, describes the
+        /// CLR types involved.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// The detailed message names the target CLR type, the types of the provided values, and the candidate
+        /// signatures. <c>false</c> (the default) gives a terse message instead, so that untrusted scripts cannot
+        /// enumerate the host's CLR surface through the error text.
+        /// </para>
         /// <para>
         /// This only controls the script-visible message. The originating CLR <see cref="System.Type"/> is always
         /// attached to the exception regardless of this setting and can be read host-side via
-        /// <see cref="JintException.TryGetClrType"/> (it is not exposed to the running script). To customize
-        /// what the script sees (rewrite the message, attach an error code), use <see cref="ClrResolutionErrorDecorator"/>.
+        /// <see cref="JintException.TryGetClrType"/> (it is not exposed to the running script). To customize what the
+        /// script sees of an unresolved call (rewrite the message, attach an error code), use
+        /// <see cref="ClrResolutionErrorDecorator"/>.
         /// </para>
-        /// </summary>
+        /// </remarks>
         public bool ExposeDetailedResolutionErrors { get; set { ThrowIfReadOnly(); field = value; } }
 
         /// <summary>
@@ -1359,8 +1387,7 @@ public sealed partial class Options
         /// A registration is a factory, and a factory cannot be told apart from another without invoking it,
         /// so the token is recorded beside the registration for the one caller that has to rebuild it:
         /// <c>OptionsExtensions.ApplyUntrustedCodeOptions</c> clears every constraint the host registered and
-        /// would otherwise drop a cancellation token declared before the profile, silently — see
-        /// <c>docs/guide/migrating-to-v5.md</c>.
+        /// would otherwise drop a cancellation token declared before the profile, silently.
         /// </remarks>
         internal CancellationToken? RequestedCancellationToken { get; set { ThrowIfReadOnly(); field = value; } }
 
@@ -1403,6 +1430,9 @@ public sealed partial class Options
         /// another route — <c>new</c>, an accessor, a coercion, a Proxy trap — still overflows the native
         /// stack; <see cref="StackOverflowGuard"/> is the one that covers those, and setting this property
         /// takes precedence over it. A direct <c>eval</c> counts as a call, as an indirect one always has.
+        /// Native code that a call reaches cannot move to another thread, so a built-in that itself recurses, such as
+        /// <c>JSON.stringify</c> of a deeply nested value, still ends in the <c>RangeError</c> of
+        /// <see cref="StackOverflowGuard"/> when the stack runs low.
         /// </remarks>
         public int MaxExecutionStackCount { get; set { ThrowIfReadOnly(); field = value; } } = StackGuard.Disabled;
 
@@ -1463,6 +1493,13 @@ public sealed partial class Options
         /// on the .NET one. The value reads back as it was assigned, and
         /// <see cref="OptionsSecurityExtensions.ValidateSecurityConfiguration(Options, SecurityConfigurationPolicy)"/>
         /// reports an untimed engine as an error.
+        /// </para>
+        /// <para>
+        /// On Jint's own regex engine an interval longer than a millisecond starts at a search's first clock read, which
+        /// it makes only on the first charge after its first 16,384 steps of work: a search that ends sooner reads no
+        /// clock, and a longer one can overrun the interval by the time those steps take plus one large step, which is
+        /// microseconds on ordinary patterns and linear in the subject at worst. An interval of a millisecond or less is
+        /// measured from the start of the search and, like any other, first checked after those steps.
         /// </para>
         /// </remarks>
         public TimeSpan RegexTimeout { get; set { ThrowIfReadOnly(); field = value; } } = TimeSpan.FromSeconds(10);
@@ -1908,6 +1945,33 @@ public enum ArrayConversionMode
     /// </para>
     /// </summary>
     LiveView,
+}
+
+/// <summary>
+/// How a CLR <see cref="System.Text.RegularExpressions.Regex"/> is exposed to script as a <c>RegExp</c>, see
+/// <see cref="Options.InteropOptions.RegexConversion"/>.
+/// </summary>
+public enum RegexConversionMode
+{
+    /// <summary>
+    /// The default. The <c>RegExp</c> keeps matching with the host's <see cref="System.Text.RegularExpressions.Regex"/>,
+    /// so its .NET syntax, options and match timeout apply exactly as in C#. Its <c>source</c> reads
+    /// <c>?[native regex]</c>, since the pattern is not ECMAScript.
+    /// </summary>
+    DotNet,
+
+    /// <summary>
+    /// The <c>RegExp</c> is compiled from the regex's pattern text as an ECMAScript pattern, with
+    /// <see cref="System.Text.RegularExpressions.RegexOptions.IgnoreCase"/>, <see cref="System.Text.RegularExpressions.RegexOptions.Multiline"/>
+    /// and <see cref="System.Text.RegularExpressions.RegexOptions.Singleline"/> becoming the <c>i</c>, <c>m</c> and
+    /// <c>s</c> flags and the regex's match timeout still applying, and then behaves like any other <c>RegExp</c>.
+    /// </summary>
+    /// <remarks>
+    /// A pattern or option with no ECMAScript meaning throws a <c>SyntaxError</c> at the crossing. A pattern valid in
+    /// both syntaxes matches with ECMAScript semantics, which differ from .NET's for <c>\d</c>, <c>\w</c> and <c>\b</c>
+    /// (ASCII only), <c>$</c> (no match before a final newline) and <c>.</c> (no match on <c>\r</c>, U+2028 or U+2029).
+    /// </remarks>
+    EcmaScript,
 }
 
 /// <summary>

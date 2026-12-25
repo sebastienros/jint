@@ -679,4 +679,102 @@ public class ForInEnumerationTests
 
         result.Should().Be("0,2,4");
     }
+
+    /// <summary>
+    /// <a href="https://tc39.es/ecma262/#sec-enumerate-object-properties">EnumerateObjectProperties</a> leaves
+    /// the outcome open once an [[Enumerable]] or a [[Prototype]] changes during the loop. Jint examines the
+    /// prototype chain when the own keys run out, so a change the body made to it is visited, whichever lane
+    /// stepped the own keys.
+    /// </summary>
+    [Test]
+    public void PrototypeMemberMadeEnumerableMidLoop()
+    {
+        var engine = new Engine();
+        var result = engine.Evaluate("""
+            var o = { a: 1 };
+            var out = [];
+            for (var k in o) {
+                out.push(k);
+                if (k === 'a') { Object.defineProperty(Object.prototype, 'toLocaleString', { enumerable: true }); }
+            }
+            out.join(',');
+            """).AsString();
+
+        result.Should().Be("a,toLocaleString");
+    }
+
+    [Test]
+    public void NullPrototypeReplacedMidLoop()
+    {
+        var engine = new Engine();
+        var result = engine.Evaluate("""
+            var o = { a: 1, b: 2 };
+            Object.setPrototypeOf(o, null);
+            var out = [];
+            for (var k in o) {
+                out.push(k);
+                if (k === 'a') { Object.setPrototypeOf(o, { z: 1 }); }
+            }
+            out.join(',');
+            """).AsString();
+
+        result.Should().Be("a,b,z");
+    }
+
+    [Test]
+    public void GlobalTargetMadeReadOnly()
+    {
+        // the head writes a global it has already resolved; turning it read-only must still be seen
+        var engine = new Engine();
+        var result = engine.Evaluate("""
+            var k, seen = [];
+            for (k in { a: 1, b: 2, c: 3 }) {
+                seen.push(k);
+                if (k === 'b') { Object.defineProperty(globalThis, 'k', { writable: false }); }
+            }
+            seen.join(',');
+            """).AsString();
+
+        result.Should().Be("a,b,b");
+    }
+
+    [Test]
+    public void GlobalTargetBecomesAccessor()
+    {
+        var engine = new Engine();
+        var result = engine.Evaluate("""
+            var log = [];
+            g = 0;
+            for (g of [1, 2, 3]) {
+                if (g === 2) {
+                    Object.defineProperty(globalThis, 'g', {
+                        configurable: true,
+                        get() { return 0; },
+                        set(v) { log.push(v); }
+                    });
+                }
+            }
+            log.join(',');
+            """).AsString();
+
+        result.Should().Be("3");
+    }
+
+    [Test]
+    public void EvalShadowsGlobalTarget()
+    {
+        // eval gives f a binding of its own after the first step, and the later steps must write that one
+        var engine = new Engine();
+        var result = engine.Evaluate("""
+            var k;
+            function f() {
+                for (k of [1, 2]) eval('var k = 9');
+                return k;
+            }
+            var local = f();
+            local + ',' + k;
+            """).AsString();
+
+        result.Should().Be("9,1");
+    }
 }

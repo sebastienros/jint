@@ -159,16 +159,16 @@ public sealed class CssStyleSheetRevisionSnapshotTests
         var large = CssStyleSheet.Parse(string.Concat(Enumerable.Repeat("a { border-color:red; }", 10000)));
         var calls = 0;
         var work = new CssValueWork(default, () => calls++);
-        // Warm the same capture path before measuring allocation on this test's thread.
         CssStyleSheetRevisionSnapshot.Capture(small, work);
-        CssStyleSheetRevisionSnapshot.Capture(large, work);
-        calls = 0;
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        var snapshot = CssStyleSheetRevisionSnapshot.Capture(large, work);
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        CssStyleSheetRevisionSnapshot? snapshot = null;
+        var allocated = AllocatedBytes.Fewest(() =>
+        {
+            calls = 0;
+            snapshot = CssStyleSheetRevisionSnapshot.Capture(large, work);
+        }, calls: 1);
         calls.Should().Be(2); // Walking charged style-rule edges would trigger extra checkpoints.
         allocated.Should().BeLessThanOrEqualTo(128); // One root-entry array and the snapshot itself.
-        snapshot.Count.Should().Be(1);
+        snapshot!.Count.Should().Be(1);
         snapshot.IsCurrent(Work()).Should().BeTrue();
     }
 

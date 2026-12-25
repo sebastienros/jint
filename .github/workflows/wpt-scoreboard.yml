@@ -70,11 +70,14 @@ jobs:
     steps:
 
     - name: Checkout Jint
-      uses: actions/checkout@v7
+      uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
 
     - name: Setup NET
-      uses: actions/setup-dotnet@v6
+      uses: actions/setup-dotnet@v6.1.0
       with:
+        global-json-file: global.json
         dotnet-version: 10.0
 
     # One corpus, one pin: the commit is read out of the file that owns it, so the scoreboard and the
@@ -93,8 +96,9 @@ jobs:
         echo "web-platform-tests pinned at $sha"
 
     - name: Checkout web-platform-tests at the pin
-      uses: actions/checkout@v7
+      uses: actions/checkout@v7.0.1
       with:
+        persist-credentials: false
         repository: web-platform-tests/wpt
         ref: ${{ steps.pin.outputs.sha }}
         path: wpt
@@ -128,7 +132,7 @@ jobs:
     # one is built for whatever revision upstream last published, which is not necessarily this one.
     - name: Restore the wpt manifest
       id: manifest-cache
-      uses: actions/cache@v6
+      uses: actions/cache@v6.1.0
       with:
         path: wpt/MANIFEST.json
         key: wpt-manifest-${{ steps.pin.outputs.sha }}
@@ -268,7 +272,7 @@ jobs:
     # published: everything on the page can be recomputed from it by anybody who downloads it.
     - name: Upload wptreport.json
       if: always()
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@v7.0.2
       with:
         name: wptreport
         path: ${{ runner.temp }}/wptreport.json

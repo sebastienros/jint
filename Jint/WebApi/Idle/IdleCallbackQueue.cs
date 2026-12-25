@@ -341,17 +341,18 @@ internal sealed class IdleCallbackQueue
             // Through Engine.Call, so the callback owns a call-stack frame: see TimerEntry.Fire.
             _engine.Call(entry.Callback, JsValue.Undefined, [deadline], expression: null);
         }
-        catch (JavaScriptException exception) when (_engine._webApi?.Diagnostics is { } diagnostics)
+        catch (Exception e) when (_engine._webApi?.Diagnostics is { } diagnostics && ThrowCompletion.Is(e))
         {
+            var exception = ThrowCompletion.ToJavaScriptException(e, entry.Realm);
             // Report the exception is HTML's report an exception, whose step 5 fires an `error` event at the
             // global scope before step 6 reaches the console. A no-op unless the GlobalEvents feature is on and
             // a script is listening; see WebApiEngineState.FireGlobalErrorEvent.
             _engine._webApi?.FireGlobalErrorEvent(entry.Realm, exception);
 
-            // Only a JavaScriptException, which is exactly the class of failure a script could have caught
+            // Only a throw completion, which is exactly the class of failure a script could have caught
             // itself. Everything that exists to bound execution — ExecutionCanceledException,
             // TimeoutException, the statement, memory and recursion budgets — is a JintException but not a
-            // JavaScriptException, so none of it is caught here and a constraint still stops the engine. With
+            // throw completion, so none of it is caught here and a constraint still stops the engine. With
             // no sink there is no catch at all and the throw erupts out of whatever is pumping, exactly as it
             // always did; the callbacks still waiting run on the next period either way.
             diagnostics.Report(DiagnosticEvent.ForUncaughtCallbackError(exception, DiagnosticCallbackSource.IdleCallback));

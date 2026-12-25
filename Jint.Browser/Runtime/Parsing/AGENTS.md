@@ -7,16 +7,12 @@
 > [`Runtime/AGENTS.md`](../AGENTS.md) for the page loop and budgets and
 > [`Jint.Browser/AGENTS.md`](../../AGENTS.md) for the native foundation and performance rule.
 
-### The parser driver, and the baton
+### The parser driver
 
 **The native parser and JavaScript run on the page loop.** `ParserDriver.Load` creates a native `Document`,
 associates a `DomBrowsingContext`, and drives `HtmlParserSession` synchronously through
-`ParserDriver.NativeSession.cs`. There is no dedicated HTML-parser thread. `PageResourceLoader`,
-`PageScriptingService`, `PageStylingService`, `PageDocumentFactory` and their external service registrations
-are not the integration model.
+`ParserDriver.NativeSession.cs`. There is no dedicated HTML-parser thread.
 
-`ParserBaton` remains the resource-wait pump. Its older cross-thread handshake methods are not the native
-session's parsing path; do not infer current scheduling from those methods' historical comments.
 **Exactly one page-loop owner touches the engine and mutable tree.**
 
 **A parser yield is not an event-loop turn.** The driver checks constraints around
@@ -27,7 +23,7 @@ checkpoint; the driver answers through `CompleteHostRequest`. `CustomElementReac
 native yield where the driver drains the registry before continuing.
 
 **Network waits and running scripts have different rules.** An eligible parser-blocking fetch uses
-`ParserBaton.PumpUntil`, allowing scheduled tasks and their microtasks while the network is pending.
+`ParserPump.PumpUntil`, allowing scheduled tasks and their microtasks while the network is pending.
 A fetch initiated inside running script blocks without pumping: otherwise page jobs would execute in the
 middle of that script. The same rule applies to script-created styles, images and frames.
 Pump failures are reported through the page recorder, never silently swallowed.
@@ -140,6 +136,12 @@ child document and parses it with the same driver. Missing/empty `src` produces 
 produces `about:srcdoc`, and network sources use the page's resource limits. `MaxFrameDocuments` is checked
 before all these creation paths, including `srcdoc`; zero declines them.
 
+**A frame's fetch that fails still ends in a document and `load`, never `error`.** A network error, a timeout
+and a content type a page cannot show give an empty document of an opaque origin, as HTML does so that a page
+cannot tell a failure from another origin's document; `Page.Errors` names the cause. An error status is an
+answer, whose document is shown. A URL that is no fetch scheme (`mailto:`) leaves the frame as it is. A fetch
+whose wait let a newer navigation of the same frame run commits nothing.
+
 Same-origin classic and module scripts with no sandbox-blocked scripting run in the child's `RealmScope`.
 `FrameWindows` gives each document its own global, intrinsics, DOM/event constructors, current script,
 readiness and window event target. A replaced document keeps its old creation brands. Creator origin/base
@@ -161,10 +163,18 @@ During HTML parsing, `ParserDriver.Write` inserts into the active native `HtmlSc
 `InsertInput` and drives inserted input when the parser is not paused. The session owns insertion-point
 and nesting state; Browser must not replace it with concatenation and whole-document reparsing.
 
-After parsing, `DomHostHooks.TargetOf` distinguishes displayed from secondary documents. Replacing a
-displayed page/frame document through `open` or `write` remains a no-op with a recorded page error; `close`
-does nothing for a displayed document. Unloading, engine replacement and navigation cannot be smuggled
-into a DOM setter. XML rejects dynamic markup insertion with `InvalidStateError`.
+After parsing, `DomHostHooks.TargetOf` distinguishes the page's own document, frame documents and
+secondary documents. **`open` on the page's loaded document is not a navigation**: since whatwg/html#3946
+HTML keeps the document, window and engine, so `ParserDriver.OpenDisplayedDocument` erases document and
+window listeners, empties the tree in place and registers a script-created `NativeParse`. A later `write`
+appends and drives it to `NeedInput`, running written scripts through the ordinary host requests; `close`
+drives it to `Complete` and sets `interactive`, then **queues** the deferred scripts and `FinishLoad` as a task
+that never pumps (resource events chain as tasks), reporting `DOMContentLoaded`/`Loaded` through
+`PageRuntime.DocumentPhase` (Playwright's `setContent` waits for those). A write made while that parser is
+mid-drive only appends; `open`/`close` there are `InvalidStateError`, and a failed drive abandons the parser.
+A frame document, or the page's while its navigation parse runs outside a script, remains a no-op with a
+recorded page error. Unloading, engine replacement and navigation still cannot be smuggled into a DOM
+setter. XML rejects dynamic markup insertion with `InvalidStateError`.
 
 For a secondary document, `Dom/DynamicMarkupInsertion` keeps a native `HtmlParserSession` across writes.
 `open` clears the existing document and sets `loading`; successive writes preserve nodes and tokenizer

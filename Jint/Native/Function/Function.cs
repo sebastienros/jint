@@ -546,7 +546,7 @@ public abstract partial class Function : ObjectInstance, ICallable
                 return functionInstance._realm;
             }
 
-            if (obj is JsProxy proxyInstance)
+            if (JsProxy.TryAs(obj, out var proxyInstance))
             {
                 if (proxyInstance.IsRevoked)
                 {
@@ -812,6 +812,8 @@ public abstract partial class Function : ObjectInstance, ICallable
 
         return descriptor.Value is JsString name ? name.ToString() : GetType().Name;
     }
+
+    internal static bool IsDefaultPrototypeObject(ObjectInstance obj) => obj is ObjectInstanceWithConstructor;
 
     /// <summary>
     /// A constructor's lazily created <c>prototype</c> object, which serves <c>constructor</c> from a field

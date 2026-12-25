@@ -1,23 +1,37 @@
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 using System.Runtime.CompilerServices;
 using Jint.Native.Generator;
 using Jint.Native.Object;
 using Jint.Native.RegExp;
+using Jint.Native.String;
 using Jint.Runtime;
 
 namespace Jint.Native.Iterator;
 
-internal abstract class IteratorInstance : ObjectInstance
+internal abstract partial class IteratorInstance : ObjectInstance
 {
+    /// <summary>
+    /// Which concrete prototype's <c>next</c> may step this iterator (sebastienros/jint#4451), fixed at creation. That
+    /// <c>next</c> compares it (<see cref="IteratorPrototype.Next"/>), and so does the native lane, which stands in for a
+    /// call to it (<see cref="IteratorPrototype.ToIteratorRecord"/>).
+    /// </summary>
+    internal readonly IteratorBrand _brand;
+
+    // An iterator that inherits %ArrayIteratorPrototype% carries its brand, IteratorBrand.Array, the zero value.
     protected IteratorInstance(Engine engine) : base(engine)
     {
         _prototype = engine.Realm.Intrinsics.ArrayIteratorPrototype;
     }
 
-    private protected IteratorInstance(Engine engine, ObjectInstance prototype) : base(engine)
+    private protected IteratorInstance(Engine engine, IteratorBrand brand) : this(engine)
+    {
+        _brand = brand;
+    }
+
+    private protected IteratorInstance(Engine engine, ObjectInstance prototype, IteratorBrand brand) : base(engine)
     {
         _prototype = prototype;
+        _brand = brand;
     }
 
     public override object ToObject()
@@ -74,10 +88,10 @@ internal abstract class IteratorInstance : ObjectInstance
             && prototype.InheritsOriginalIteratorMethod())
         {
             // The prototype's check, not the virtual ToIteratorRecord(): this skips the ArrayIterator and
-            // ArrayLikeIterator overrides, which wrap an iterator whose prototype is not %ArrayIteratorPrototype%.
-            // Native stepping is still the same answer only because no built-in `next` brand-checks its receiver, so
-            // another kind's untouched `next` steps this iterator exactly as the native lane does. A built-in `next`
-            // that starts brand-checking must make this lane check the prototype's kind too.
+            // ArrayLikeIterator overrides, which read `next` where the prototype's cached answer needs no read. That
+            // check compares this iterator's brand with the prototype's own, so an iterator moved onto another kind's
+            // prototype is wrapped, as the overrides wrap it: that kind's `next` refuses it, and native stepping would
+            // skip the TypeError (sebastienros/jint#4451).
             iterator = prototype.ToIteratorRecord(this);
             return true;
         }
@@ -120,9 +134,17 @@ internal abstract class IteratorInstance : ObjectInstance
     /// on failure should step through this and close through <see cref="CloseIfNotDone"/>, so that
     /// "abrupt while stepping" and "abrupt while processing" cannot be confused — and so that the
     /// distinction is re-established on every iteration rather than only on the first.
+    /// <para>
+    /// It makes the periodic constraint check of such a loop as well (<see cref="Engine.CountBuiltInStep"/>).
+    /// </para>
     /// </summary>
     internal bool TryIteratorStepValue([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out JsValue? value)
     {
+        if (_engine.CountBuiltInStep())
+        {
+            CheckConstraintsBetweenSteps();
+        }
+
         try
         {
             if (!TryStepValue(out value))
@@ -140,6 +162,66 @@ internal abstract class IteratorInstance : ObjectInstance
 
         return true;
     }
+
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-iteratorstep
+    /// Steps the iterator for a consumer that discards the result and maintains <see cref="Done"/> exactly as
+    /// <see cref="TryIteratorStepValue"/> does, but never reads the result's <c>value</c>: an array pattern's
+    /// elision performs IteratorStep, not IteratorStepValue
+    /// (https://tc39.es/ecma262/#sec-runtime-semantics-iteratordestructuringassignmentevaluation). Returns
+    /// <c>false</c> for the spec's ~done~ result.
+    /// </summary>
+    internal bool TryIteratorStepWithoutValue()
+    {
+        if (_engine.CountBuiltInStep())
+        {
+            CheckConstraintsBetweenSteps();
+        }
+
+        try
+        {
+            if (!TryStepWithoutValue())
+            {
+                // IteratorStep step 5.a: a done result sets [[Done]] as well.
+                Done = true;
+                return false;
+            }
+        }
+        catch
+        {
+            Done = true;
+            throw;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Checks the constraints before a step, and closes the iterator when one fails, as a <c>for</c>-<c>of</c> does.
+    /// Not every consumer has something to close it with; one that has finds the record done.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void CheckConstraintsBetweenSteps()
+    {
+        try
+        {
+            _engine.Constraints.Check();
+        }
+        catch
+        {
+            Done = true;
+            Close(CompletionType.Throw);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// <see cref="TryStepValue"/> for a step whose value nobody wants. A built-in iterator's result has no observable
+    /// <c>value</c> to skip, so the default is the step it already makes without an <c>IteratorResult</c>; only an
+    /// iterator the script drives through its own <c>next</c> has a result whose <c>value</c> can be a getter or a
+    /// Proxy trap, and that one overrides this to read <c>done</c> alone.
+    /// </summary>
+    internal virtual bool TryStepWithoutValue() => TryStepValue(out _);
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-iteratorclose
@@ -263,12 +345,18 @@ internal abstract class IteratorInstance : ObjectInstance
     /// <summary>
     /// https://tc39.es/ecma262/#sec-iteratorclose steps 3-7 for <paramref name="iterator"/>, with the
     /// <paramref name="completion"/> the consumer leaves with. Under a throw completion nothing the close raises
-    /// replaces it (step 5); otherwise what <c>return</c> throws propagates, and an answer that is not an object is a
+    /// replaces it (step 5) — except an exception that ends the run, an execution constraint tripping inside
+    /// <c>return</c> among them (<see cref="Throw.MustPropagateHostException"/>), which is no completion of the script's
+    /// and always propagates; otherwise what <c>return</c> throws propagates, and an answer that is not an object is a
     /// <c>TypeError</c> (step 7). A built-in iterator's native state is released last, whatever happened
     /// (<see cref="CloseNativeState"/>), and is told a throw completion whenever a throw is leaving the close, so that a
     /// host's <c>Dispose</c> cannot replace it. Out of line: a natively stepped record reaches it only once a script has
     /// added a <c>return</c> somewhere.
     /// </summary>
+    /// <remarks>
+    /// So a close under a throw completion raises nothing but what must end the run, which is what lets a caller close
+    /// with one and propagate whatever comes out, with no <c>catch</c> of its own.
+    /// </remarks>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void IteratorClose(ObjectInstance iterator, CompletionType completion)
     {
@@ -283,7 +371,7 @@ internal abstract class IteratorInstance : ObjectInstance
             {
                 callable = iterator.GetMethod(CommonProperties.Return);
             }
-            catch when (completion == CompletionType.Throw)
+            catch (Exception e) when (completion == CompletionType.Throw && !Throw.MustPropagateHostException(e))
             {
                 // Step 5: If completion is a throw completion, return ? completion.
                 return;
@@ -297,9 +385,10 @@ internal abstract class IteratorInstance : ObjectInstance
                 {
                     innerResult = callable.Call(iterator, Arguments.Empty);
                 }
-                catch when (completion == CompletionType.Throw)
+                catch (Exception e) when (completion == CompletionType.Throw && !Throw.MustPropagateHostException(e))
                 {
-                    // Step 5: If completion is a throw completion, return ? completion.
+                    // Step 5: If completion is a throw completion, return ? completion. A constraint that tripped inside
+                    // `return` is not that completion's to discard: the filter declines it, and it ends the run.
                     return;
                 }
 
@@ -373,7 +462,8 @@ internal abstract class IteratorInstance : ObjectInstance
     /// <para>
     /// An abrupt completion of either step propagates. Step 5 — the one that would swallow it —
     /// applies only when the caller's own completion is a throw completion, and a caller holding one
-    /// catches it there and skips the Await (<c>JintForInForOfStatement.TryStartAsyncCloseDiscardingAbrupt</c>).
+    /// catches it there and skips the Await (<c>JintForInForOfStatement.TryStartAsyncCloseDiscardingAbrupt</c>) —
+    /// all of it but what <see cref="Throw.MustPropagateHostException"/> says must end the run.
     /// </para>
     /// <para>
     /// This record is a built-in iterator stepped natively, the loop's record when a script's <c>@@asyncIterator</c>
@@ -507,6 +597,13 @@ internal abstract class IteratorInstance : ObjectInstance
         }
 
         /// <summary>
+        /// IteratorStep's <c>next</c> call and <c>done</c> read (https://tc39.es/ecma262/#sec-iteratorstep) without the
+        /// <c>value</c> read that follows them in IteratorStepValue. The result is the script's own object here, so
+        /// the read is observable.
+        /// </summary>
+        internal override bool TryStepWithoutValue() => TryIteratorStep(out _);
+
+        /// <summary>
         /// https://tc39.es/ecma262/#sec-iteratornext
         /// Uses the cached [[NextMethod]] and forwards the optional value argument.
         /// </summary>
@@ -527,6 +624,11 @@ internal abstract class IteratorInstance : ObjectInstance
             var jsValue = value is not null
                 ? _nextMethod.Call(_target, [value])
                 : _nextMethod.Call(_target, Arguments.Empty);
+
+            // Both next and the callback a consumer ran since the last step may be native, and then this is the
+            // only place the loop over them is sure to pass.
+            _target.Engine.CheckAmortizedConstraintsAfterNativeStep();
+
             var instance = jsValue as ObjectInstance;
             if (instance is null)
             {
@@ -563,24 +665,37 @@ internal abstract class IteratorInstance : ObjectInstance
         internal override bool TryStartAsyncClose(out JsValue innerResult) => TryStartAsyncClose(_target, out innerResult);
     }
 
+    /// <summary>
+    /// The iterator of https://tc39.es/ecma262/#sec-createstringiterator: each step yields one code point, as
+    /// <c>CodePointAt</c> (https://tc39.es/ecma262/#sec-codepointat) reads it — two code units for a surrogate pair, one
+    /// for anything else, a lone surrogate included. Never a grapheme cluster: a CRLF, a letter and its combining mark,
+    /// and the parts of an emoji sequence joined by U+200D are separate steps (sebastienros/jint#4228).
+    /// </summary>
     internal sealed class StringIterator : IteratorInstance
     {
-        private readonly TextElementEnumerator _iterator;
+        private readonly string _string;
+        private int _position;
 
         // Both StringIteratorPrototype lanes hand in themselves: the iterator a string primitive's lane builds natively
         // stands in for the CreateStringIterator object (https://tc39.es/ecma262/#sec-createstringiterator), so closing
         // it finds a `return` where that object's close would - on %StringIteratorPrototype% or above it, never on the
         // %ArrayIteratorPrototype% the base constructor assigns (sebastienros/jint#4406).
-        public StringIterator(Engine engine, string str, ObjectInstance prototype) : base(engine, prototype)
+        public StringIterator(Engine engine, string str, ObjectInstance prototype) : base(engine, prototype, IteratorBrand.String)
         {
-            _iterator = StringInfo.GetTextElementEnumerator(str);
+            _string = str;
         }
 
         public override bool TryIteratorStep(out ObjectInstance nextItem)
         {
-            if (_iterator.MoveNext())
+            var s = _string;
+            var position = _position;
+            if ((uint) position < (uint) s.Length)
             {
-                nextItem = IteratorResult.CreateValueIteratorPosition(_engine, (string) _iterator.Current);
+                // A finished iterator stays finished: the position only grows, so a later step lands here again.
+                var codeUnitCount = StringPrototype.CodePointAt(s, position).CodeUnitCount;
+                _position = position + codeUnitCount;
+                var value = codeUnitCount == 1 ? JsString.Create(s[position]) : JsString.Create(s.Substring(position, 2));
+                nextItem = IteratorResult.CreateValueIteratorPosition(_engine, value);
                 return true;
             }
 
@@ -598,7 +713,7 @@ internal abstract class IteratorInstance : ObjectInstance
 
         private bool _done;
 
-        public RegExpStringIterator(Engine engine, ObjectInstance iteratingRegExp, string iteratedString, bool global, bool unicode) : base(engine)
+        public RegExpStringIterator(Engine engine, ObjectInstance iteratingRegExp, string iteratedString, bool global, bool unicode) : base(engine, IteratorBrand.RegExpString)
         {
             var r = iteratingRegExp as JsRegExp;
             if (r is null)
@@ -677,6 +792,17 @@ internal abstract class IteratorInstance : ObjectInstance
         private uint _fastArrayBound;
         private uint _fastArrayIndex;
 
+        // Shape-mode fast path: a plain JsObject in ShapeMode has exclusively enumerable own string
+        // keys stored in its immutable Shape, so steps read straight out of _keys (a JsValue[] from
+        // Shape.TryGetOrderedKeyStrings) without per-key ProbeOwnPropertyChecked. When the keys run out
+        // and the prototype chain contributes nothing (no [[Prototype]], or an Object.prototype / plain
+        // object that ends the chain and has no enumerable string keys), the enumeration ends without
+        // walking it. The chain is examined then rather than at loop entry, so what the body did to the
+        // [[Prototype]] or to a prototype member is honoured, and a loop left by break never scans it. A
+        // shape change mid-enumeration, or a chain that may contribute, clears _fastShape and resumes
+        // the general loop at the exact (_current, _keys, _index) cursor.
+        private Shape? _fastShape;
+
         // Keys of the level currently being walked that probed Missing at their turn (deleted or
         // absent before they were reached). Usually null — populated only when a key vanishes
         // mid-enumeration. A shadow set, when it is later built, must treat these as never-present:
@@ -705,6 +831,19 @@ internal abstract class IteratorInstance : ObjectInstance
 
         private void InitializeEnumeration(ObjectInstance target)
         {
+            _fastShape = null;
+
+            if (target is JsObject shapeObj
+                && (shapeObj._type & InternalTypes.ShapeMode) != InternalTypes.Empty
+                && shapeObj.ShapeOf.TryGetOrderedKeyStrings(out var shapeKeys))
+            {
+                _fastArray = null;
+                _current = shapeObj;
+                _keys = shapeKeys;
+                _fastShape = shapeObj.ShapeOf;
+                return;
+            }
+
             if (target is JsArray array
                 && array.TryStartForInIndexMode(out var bound)
                 && PrototypeChainHasNoEnumerableStringKeys(array))
@@ -753,6 +892,39 @@ internal abstract class IteratorInstance : ObjectInstance
 
         internal override bool TryStepValue([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out JsValue? value)
         {
+            var fastShape = _fastShape;
+            if (fastShape is not null)
+            {
+                var shapeObj = Unsafe.As<JsObject>(_current!);
+                if (ReferenceEquals(shapeObj.ShapeOfOrNull, fastShape))
+                {
+                    var fastKeys = Unsafe.As<JsValue[]>(_keys);
+                    var fastIdx = _index;
+                    if ((uint) fastIdx < (uint) fastKeys.Length)
+                    {
+                        _index = fastIdx + 1;
+                        value = fastKeys[fastIdx];
+                        return true;
+                    }
+
+                    var proto = shapeObj._prototype;
+                    if (proto is null
+                        || (proto is ObjectPrototype or JsObject
+                            && proto._prototype is null
+                            && proto.HasNoEnumerableOwnStringKeys()))
+                    {
+                        _fastShape = null;
+                        _current = null;
+                        value = null;
+                        return false;
+                    }
+                }
+
+                // Shape mutated mid-enumeration or prototype chain needs to be walked:
+                // _current, _keys, and _index are already positioned for the general loop.
+                _fastShape = null;
+            }
+
             var fastArray = _fastArray;
             if (fastArray is not null)
             {
@@ -942,6 +1114,7 @@ internal abstract class IteratorInstance : ObjectInstance
             _fastArray = null;
             _fastArrayBound = 0;
             _fastArrayIndex = 0;
+            _fastShape = null;
         }
     }
 

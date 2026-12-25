@@ -13,7 +13,7 @@ works for a host with no pages at all: an Orchard or Elsa host can attach Chrome
 The page-level domains belong to `Jint.Browser`, which combines the native `Jint.HtmlParser` DOM with the Jint
 JavaScript engine.
 
-The package is `net8.0;net10.0`, the same floor `Jint/WebApi/` sits on and for the same reason: host surface
+The package is `net10.0;net11.0`: host surface
 built on the modern BCL, not engine surface a `netstandard` consumer resolves. Unlike the web APIs there is
 **no `#if` anywhere in it**, and `PublicApiTest.NoSourceFileIsGatedByTargetFramework` says so — that is what
 lets one public-API baseline cover both assets.
@@ -97,7 +97,7 @@ transfer objects and generators do not chain, `Jint.SourceGenerators` is `netsta
 Six things about the emitted code are decisions rather than accidents:
 
 - **A CDP `enum` becomes `string` plus a `<Type>Values` class of `const string`s**, never a C# enum.
-  `JsonStringEnumMemberName` is .NET 9+ and `net8.0` has to compile; string constants are also what a
+  String constants preserve the protocol's string vocabulary and are also what a
   protocol that gains a value in a bump degrades into gracefully.
 - **Everything is `global::`-qualified.** The data transfer objects live in `Jint.DevTools.Protocol.Runtime`,
   `.Console`, `.Debugger` and so on, where an unqualified `Console` or `Runtime` binds to the namespace.
@@ -128,8 +128,8 @@ Six things about the emitted code are decisions rather than accidents:
   command a `protected virtual` so the surface is discoverable — or an object naming the commands and
   events to generate, which generates **those and nothing else**, types included, and leaves the rest to
   the dispatch base's `default` case. That answers the same `-32601` a generated-but-unimplemented command
-  answered, so the choice is about what is checked in rather than about what a client is told: nine domains
-  name their members today and it took 30% off the generated tree, `Audits` from 143 KB to 4 KB. A domain
+  answered, so the choice is about what is checked in rather than about what a client is told: several domains
+  name their members, and it took 30% off the generated tree, `Audits` from 143 KB to 4 KB. A domain
   whose surface is being filled in stays whole.
 - `implementedMethods` — the commands that get a `case` in the generated dispatch. **Everything else is
   `-32601` and never a silent success**, and — the part that is easy to get wrong — it is `-32601` *before
@@ -191,7 +191,7 @@ than being rewritten to start with `Gets`; that rule governs the *public* surfac
 ### Visibility, and what is public
 
 **The public surface is the host's door and nothing else**: `DevToolsServer`, `DevToolsServerOptions`,
-`EngineTarget`, `EngineTargetOptions`, `ThreadMode`, and the `UseDevTools` extension with its
+`EngineTarget` and its base `DevToolsTarget` (which has no public members), `EngineTargetOptions`, `ThreadMode`, and the `UseDevTools` extension with its
 `DevToolsEngineOptions`. Everything else — every protocol type, every dispatch base, every session class —
 is `internal`, and the baseline in `Jint.Tests.DevTools/Verify/` is the diff somebody reads when that
 changes; see
@@ -201,18 +201,25 @@ for how one is accepted.
 **None of that surface carries `[Experimental]`, and that is a decision.** `JINTDT001` says *the shape of
 this member follows a living upstream document rather than this repository's compatibility contract*, which
 is true of a generated data transfer object and false of a server, a target and an options bag: those keep
-Jint's own contract, with a `docs/guide/migrating-to-v5.md` row when they change. The first member that really does
+Jint's own contract, with a file in `docs/_data/changes/` when they change. The first member that really does
 publish a protocol shape is the one that carries the attribute; putting it on the entry point would make
 every host write a `#pragma` to use the package at all. It is separate from Jint's `JINT0001` because the
 two say different things.
 
-**There is deliberately no `InternalsVisibleTo` grant from `Jint` to this package.** It consumes the
-published engine API and nothing else, which is the point: a protocol server that could only be written
-from inside the engine assembly is one no third party could have written. Every seam it turns out to need
-is a seam the engine should expose — as public API with a row in
-[`docs/guide/migrating-to-v5.md`](../docs/guide/migrating-to-v5.md), on the terms
-[`Jint/AGENTS.md`](../Jint/AGENTS.md#what-counts-as-a-public-contract) sets. `Jint.DevTools` does grant
-`InternalsVisibleTo` to `Jint.Tests.DevTools`, `Jint.Browser` and `Jint.Tests.Browser`.
+**Everything the protocol answers goes through the published engine API**, which is the point: a protocol
+server that could only be written from inside the engine assembly is one no third party could have written.
+Every seam a domain turns out to need is a seam the engine should expose — as public API, described on
+a page of the documentation, on the terms
+[`Jint/AGENTS.md`](../Jint/AGENTS.md#what-counts-as-a-public-contract) sets.
+
+**`Jint` grants this package `InternalsVisibleTo` for one thing that is not protocol behaviour.**
+`PreparedScriptCache` answers a script that differs from a cached one only inside one literal — Playwright's
+injected script, whose frame sequence number changes on every navigation — through
+`Engine.TryPrepareScriptVariant`, a parse-equivalent path copy of the cached tree. Its correctness rests on
+the private conventions of the AST `UserData` the static analysis publishes, and a public API would freeze
+them. A further use of an engine internal here needs the same argument, an optimisation whose contract
+cannot be stated publicly; a domain never qualifies. `Jint.DevTools` grants `InternalsVisibleTo` to
+`Jint.Tests.DevTools`, `Jint.Browser`, `Jint.Tests.Browser` and `Jint.Benchmark`.
 
 ### What is deliberately absent
 
@@ -259,9 +266,26 @@ Not oversights, and not to be added without a decision:
 - **HTTP beyond the `/json` documents.** `Transport/HttpRequestHead.cs` is not an HTTP server and must not
   become one: no bodies, no chunked encoding, no keep-alive.
 
+### The request gate comes before everything else on the port
+
+`Transport/RequestGate.cs` answers `403` to a request whose `Host` is not an IP literal, `localhost`, the
+listening name or one in `AllowedHostNames`, and to one whose `Origin` is not in `AllowedOrigins` — Chrome's
+remote-debugging checks, against a web page reaching the loopback endpoint by DNS rebinding or by a
+WebSocket, which CORS does not cover. It runs in `WebSocketServerTransport.ServeAsync` before the route, the
+upgrade and every document, `/json/new` and `/json/close` included. Three rules:
+
+- **A request with no `Origin` must stay accepted.** Every protocol client sends none; a browser always sends
+  one. Refusing the absence fails Puppeteer, Playwright and chromedp, not an attacker.
+- **A new path on the port goes behind the gate**, not beside it. A handler that answers before it, or a
+  second listener, reopens the endpoint to every page the user has open. `RequestGateTests` is the raw-socket
+  proof; an `HttpClient` cannot send the `Host` headers it needs.
+- **An endpoint that acts without an identifier answers `PUT` only.** A cross-site `<img>` or form sends a
+  `GET` or a simple `POST` with an IP-literal `Host` and no `Origin`, which the gate passes; `/json/new` is
+  therefore `405` for anything but `PUT`, as in Chrome since 111.
+
 ### Test strategy
 
-`Jint.Tests.DevTools` is NUnit plus AwesomeAssertions on `net8.0;net10.0`, and it is signed because
+`Jint.Tests.DevTools` is NUnit plus AwesomeAssertions on `net10.0;net11.0`, and it is signed because
 everything it tests is `internal`.
 
 - **Protocol tests assert text, not objects.** A client library matches on `id`, `error.code` and — for a
@@ -280,9 +304,9 @@ everything it tests is `internal`.
 - **`Clients/PuppeteerSharpTests.cs` is the only test that can claim client compatibility.** Everything
   else asserts what this server answers; that one asserts a library nobody here wrote is satisfied by it.
   It launches no browser — `ConnectAsync` speaks to an endpoint that already exists.
-- **`Protocol/HandshakeReplayTests.cs` replays the recordings** in
-  `tools/devtools-protocol/handshakes/`: every method a real client was seen sending is sent here, a manifest
-  method must be answered, and every other must be *exactly* `-32601`. Its `Absent` table is what keeps that
+- **`Protocol/HandshakeReplayTests.cs` replays the PuppeteerSharp and DevTools front-end recordings** in
+  `tools/devtools-protocol/handshakes/`: every method they hold is sent here, a manifest method an engine
+  target implements must be answered, and every other must be *exactly* `-32601`. Its `Absent` table is what keeps that
   tolerance a decision, and
   [`Domains/AGENTS.md`](Domains/AGENTS.md#the-absent-table-and-how-a-command-leaves-it) says what an entry
   means and how one is retired.

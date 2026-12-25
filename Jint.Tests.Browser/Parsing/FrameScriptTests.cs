@@ -62,7 +62,7 @@ public class FrameScriptTests
             """)).Should().BeTrue();
         (await page.EvaluateAsync<string>("f.getAttribute('src')")).Should().Be(source);
         page.MainFrame.Frames.Single().Url.Should().Be(source);
-        page.MainFrame.Frames.Single().IsScripted.Should().BeFalse();
+        page.MainFrame.Frames.Single().IsScripted.Should().BeTrue("the blank document has the origin of its creator");
         page.Requests.Should().BeEmpty();
         page.Errors.Should().BeEmpty();
     }
@@ -245,16 +245,29 @@ public class FrameScriptTests
     [Test]
     public async Task AQueuedFrameModuleTimeoutReportsTheFailureAndReleasesReadiness()
     {
-        await using var loopback = await LoopbackPage.CreateAsync(server => server
-            .MapHtml("/", "<!doctype html><iframe id=f></iframe>")
-            .MapHtml("/child", "<script type=module>await new Promise(() => {});</script>"),
-            configureBrowser: options => options.SubresourceTimeout = TimeSpan.FromMilliseconds(100));
-        await loopback.Page.NavigateAsync(loopback.Url("/"));
-        await loopback.Page.EvaluateAsync("window.loads=0;f.onload=()=>loads++;f.contentWindow.location.replace('/child')");
-        (await loopback.Page.WaitForAsync("loads === 1", TestBudgets.WedgeCeiling)).Should().BeTrue();
-        (await loopback.Page.EvaluateAsync<string>("f.contentDocument.readyState")).Should().Be("complete");
-        loopback.Page.Errors.Should().ContainSingle(error => error.Kind == PageErrorKind.ScriptError
+        // The limit applies to the fetch of the child as well. This client has the answer at once, without a socket,
+        // so only the module can exceed it.
+        using var client = new HttpClient(new MarkupHandler("<script type=module>await new Promise(() => {});</script>"));
+        await using var browser = new global::Jint.Browser.Browser(new BrowserOptions { SubresourceTimeout = TimeSpan.FromMilliseconds(100) });
+        await using var context = await browser.NewContextAsync(new BrowserContextOptions { HttpClient = client });
+        var page = await context.NewPageAsync();
+        await page.SetContentAsync("<!doctype html><iframe id=f></iframe>", "https://frames.test/");
+        await page.EvaluateAsync("window.loads=0;f.onload=()=>loads++;f.contentWindow.location.replace('/child')");
+        (await page.WaitForAsync("loads === 1", TestBudgets.WedgeCeiling)).Should().BeTrue();
+        (await page.EvaluateAsync<string>("f.contentDocument.readyState")).Should().Be("complete");
+        page.Errors.Should().ContainSingle(error => error.Kind == PageErrorKind.ScriptError
             && error.Message.Contains("did not finish loading within", StringComparison.Ordinal));
+    }
+
+    /// <summary>Answers every request with one document, before the send returns.</summary>
+    private sealed class MarkupHandler(string markup) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                RequestMessage = request,
+                Content = new StringContent(markup, System.Text.Encoding.UTF8, "text/html"),
+            });
     }
 
     [Test]
@@ -334,6 +347,41 @@ public class FrameScriptTests
         });
         (await loopback.Page.EvaluateAsync<bool>("typeof leaked === 'undefined'")).Should().BeTrue();
         loopback.Page.Errors.Should().BeEmpty();
+    }
+
+    [Test]
+    public async Task AFrameSaysWhetherItsScriptsRun()
+    {
+        const string child = "<!doctype html><script>parent.postMessage(name, '*');</script>";
+        using var other = new LoopbackServer();
+        other.MapHtml("/child", child);
+        await using var loopback = await LoopbackPage.CreateAsync(server => server
+                .MapHtml("/child", child)
+                .MapHtml("/", $"""
+                    <!doctype html><script>var ran = []; onmessage = e => ran.push(e.data);</script>
+                    <iframe name=same src=/child></iframe>
+                    <iframe name=inline srcdoc="{child}"></iframe>
+                    <iframe name=sandboxed src=/child sandbox=allow-scripts></iframe>
+                    <iframe name=foreign src="{other.Url("/child")}"></iframe>
+                    """),
+            context => context.UrlFilter = uri => uri.IsLoopback);
+
+        await loopback.Page.NavigateAsync(loopback.Url("/"));
+
+        (await loopback.Page.WaitForAsync("ran.length >= 2", TestBudgets.WedgeCeiling)).Should().BeTrue();
+        var ran = await loopback.Page.EvaluateAsync<string>("ran.sort().join()");
+        ran.Should().Be("inline,same");
+        other.Received.Should().ContainSingle(request => request.Path == "/child", "the document of the other origin loads");
+        string.Join(",", loopback.Page.MainFrame.Frames.Where(frame => frame.IsScripted).Select(frame => frame.Name).Order())
+            .Should().Be(ran);
+        loopback.Page.MainFrame.IsScripted.Should().BeTrue();
+
+        // What Emulation.setScriptExecutionDisabled sets. It counts from the next document.
+        loopback.Page.Emulation.ScriptExecutionDisabled = true;
+        await loopback.Page.NavigateAsync(loopback.Url("/"));
+
+        loopback.Page.MainFrame.Frames.Should().HaveCount(4);
+        loopback.Page.MainFrame.Frames.Append(loopback.Page.MainFrame).Should().NotContain(frame => frame.IsScripted);
     }
 
     [Test]

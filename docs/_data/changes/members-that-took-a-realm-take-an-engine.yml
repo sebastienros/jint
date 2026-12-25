@@ -1,0 +1,8 @@
+page: values
+kind: change
+title: "Members that took a `Realm` take an `Engine`"
+v4: "`TypeConverter.ToObject`, `ToIndex` and `PropertyDescriptor.ToPropertyDescriptor` take a `Realm`; `Function` and `BindFunction` constructors are accessible."
+v5: "They take the `Engine`; both constructors are gone from the public API."
+todo: "Pass the engine; derive host functions from `HostFunction`."
+must: true
+refs: [3345]

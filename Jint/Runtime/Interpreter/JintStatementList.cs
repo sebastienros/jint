@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Jint.Collections;
 using Jint.Native;
-using Jint.Native.Error;
 using Jint.Runtime.Environments;
 using Jint.Runtime.Interpreter.Expressions;
 using Jint.Runtime.Interpreter.Statements;
@@ -11,10 +10,10 @@ namespace Jint.Runtime.Interpreter;
 
 internal enum CompletionValueObservability : byte
 {
-    /// <summary>Keep the enclosing frame's observability (nested blocks, switch consequents).</summary>
+    /// <summary>Keep the caller's observability (script top-level lists, nested blocks, switch consequents).</summary>
     Inherit = 0,
 
-    /// <summary>Completion values feed Engine.Evaluate / eval / module results (top-level lists).</summary>
+    /// <summary>Completion values are kept whoever the caller is (eval, module and debugger-evaluate lists).</summary>
     Observable = 1,
 
     /// <summary>Function bodies: only Return/Throw completions surface, Normal values may be elided.</summary>
@@ -82,13 +81,15 @@ internal sealed class JintStatementList
             jintStatements[i] = new Pair(stmt, value, NormalValueDead: false);
         }
 
-        // Dead completion-value analysis, top-level (Observable) lists only: a statement's Normal
-        // completion value can never become the list value when a LATER sibling always produces one
-        // (an expression statement), because nothing at script/eval/module top level can jump over
-        // later siblings — break/continue cannot target past them and throw abandons the value
-        // entirely. NOT sound for nested (Inherit) lists: a labeled break out of a block skips the
-        // block's remaining statements, so an earlier value may still surface through UpdateEmpty.
-        if (_observability == CompletionValueObservability.Observable)
+        // Dead completion-value analysis, top-level lists only (script, eval, module — never
+        // block-level lists such as switch cases): a statement's Normal completion value can
+        // never become the list value when a LATER sibling always produces one (an expression
+        // statement), because nothing at script/eval/module top level can jump over later
+        // siblings — break/continue cannot target past them and throw abandons the value
+        // entirely. NOT sound for nested (block-level) lists: a labeled break out of a block
+        // skips the block's remaining statements, so an earlier value may still surface through
+        // UpdateEmpty.
+        if (statement is null && !blockLevel)
         {
             var laterAlwaysValued = false;
             for (var i = jintStatements.Length - 1; i >= 0; i--)
@@ -123,9 +124,10 @@ internal sealed class JintStatementList
 
         // Completion-value elision: inside function bodies Normal-completion values are
         // spec-unobservable (only Return/Throw matter), so expression statements may skip
-        // materializing their value; top-level lists (script, eval text, module) must surface
-        // real values for Engine.Evaluate/eval results, and nested lists (blocks, switch
-        // consequents) inherit the enclosing frame's observability.
+        // materializing their value. Eval, module and debugger-evaluate lists surface real
+        // values; script lists inherit what Engine.ScriptEvaluation set (true for Evaluate,
+        // false for Execute); nested lists (blocks, switch consequents) inherit the enclosing
+        // frame's observability.
         var oldCompletionValuesObservable = context.CompletionValuesObservable;
         if (_observability != CompletionValueObservability.Inherit)
         {
@@ -155,8 +157,8 @@ internal sealed class JintStatementList
                     if (pair.NormalValueDead && context.CompletionValuesObservable)
                     {
                         // a later sibling always overwrites this statement's Normal value, so it may
-                        // run with elision on (unlocking the loop/statement fast paths); the flag was
-                        // just set true for this Observable list, restore it for the next statement
+                        // run with elision on (unlocking the loop/statement fast paths); the flag is
+                        // true for this top-level list, restore it for the next statement
                         context.CompletionValuesObservable = false;
                         c = pair.Statement.Execute(context);
                         context.CompletionValuesObservable = true;
@@ -256,17 +258,15 @@ internal sealed class JintStatementList
 
     /// <summary>
     /// Runs a script's top-level list whose only statement is an expression statement, without the loop of
-    /// <see cref="Execute"/>: completion values observable, and an exception the statement raised handled
-    /// as the catch in <see cref="Execute"/> handles it. The statement always yields a value, so no empty
-    /// completion is left to update.
+    /// <see cref="Execute"/>: an exception the statement raised is handled as the catch in <see cref="Execute"/>
+    /// handles it. A script list inherits <see cref="EvaluationContext.CompletionValuesObservable"/>, so the
+    /// caller must have set it. The completion is never empty, so nothing is left to update.
     /// </summary>
     internal Completion ExecuteOnlyStatement(EvaluationContext context)
     {
         Debug.Assert(_statement is null && _jintStatements!.Length == 1 && _jintStatements[0].Statement is JintExpressionStatement);
 
         var statement = _jintStatements![0].Statement;
-        var oldCompletionValuesObservable = context.CompletionValuesObservable;
-        context.CompletionValuesObservable = true;
         try
         {
             return statement.Execute(context);
@@ -283,10 +283,6 @@ internal sealed class JintStatementList
             var locationNode = (Node?) context.Engine._lastSyntaxElement ?? statement._statement;
             ExceptionDataHelper.TryAttachJavaScriptLocation(ex, context.Engine, locationNode.Location);
             throw;
-        }
-        finally
-        {
-            context.CompletionValuesObservable = oldCompletionValuesObservable;
         }
     }
 
@@ -344,21 +340,8 @@ internal sealed class JintStatementList
     /// </remarks>
     internal static bool ShouldCatch(Exception exception)
         => exception is GeneratorReturnException
-           || BecomesThrowCompletion(exception)
+           || ThrowCompletion.Is(exception)
            || (exception is not JintException && !ExceptionDataHelper.HasJavaScriptLocation(exception));
-
-    /// <summary>
-    /// Whether <see cref="HandleException"/> turns <paramref name="exception"/> into a Throw completion — the
-    /// exceptions a script's <c>catch</c> can see. Asked from exception filters, so it neither allocates nor throws.
-    /// </summary>
-    internal static bool BecomesThrowCompletion(Exception exception) => exception switch
-    {
-        // Keep in lock-step with HandleException's switch below.
-        JavaScriptException or TypeErrorException or RangeErrorException or SyntaxErrorException => true,
-        // A syntax tree too deep for the stack, built while script runs: see SyntaxNesting.
-        ScriptPreparationException tooDeep => SyntaxNesting.IsTooDeep(tooDeep),
-        _ => false,
-    };
 
     internal static Completion HandleException(EvaluationContext context, Exception exception, JintStatement? s)
     {
@@ -373,13 +356,7 @@ internal sealed class JintStatementList
         var completion = exception switch
         {
             JavaScriptException javaScriptException => CreateThrowCompletion(s, javaScriptException),
-            TypeErrorException typeErrorException => CreateThrowCompletion(context.Engine.Realm.Intrinsics.TypeError, typeErrorException, typeErrorException.Node ?? s!._statement),
-            RangeErrorException rangeErrorException => CreateThrowCompletion(context.Engine.Realm.Intrinsics.RangeError, rangeErrorException, s!._statement),
-            SyntaxErrorException syntaxErrorException => CreateThrowCompletion(context.Engine.Realm.Intrinsics.SyntaxError, syntaxErrorException, s!._statement),
-            ScriptPreparationException tooDeep when SyntaxNesting.IsTooDeep(tooDeep) => new Completion(CompletionType.Throw, SyntaxNesting.CreateRangeError(context.Engine.Realm), s!._statement),
-            // Unreachable through the callers, whose filters decline anything this switch cannot map;
-            // kept so the switch stays total and so a future caller without a filter still behaves.
-            _ => throw exception
+            _ => new Completion(CompletionType.Throw, ThrowCompletion.ValueOf(exception, context.Engine.Realm), (exception as TypeErrorException)?.Node ?? s!._statement)
         };
 
         // A throw raised while a return() resumption is on its way out - an iterator's return() failing as the loop
@@ -418,12 +395,6 @@ internal sealed class JintStatementList
         {
             asyncGenerator._returnRequested = false;
         }
-    }
-
-    private static Completion CreateThrowCompletion(ErrorConstructor errorConstructor, Exception e, Node s)
-    {
-        var error = errorConstructor.Construct(e.Message);
-        return new Completion(CompletionType.Throw, error, s);
     }
 
     private static Completion CreateThrowCompletion(JintStatement? s, JavaScriptException v)

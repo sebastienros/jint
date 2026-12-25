@@ -23,6 +23,11 @@ internal sealed class AccessibleName
 
     private readonly CssCascade.Traversal? _cascade;
 
+    private Node? _labelRoot;
+    private ulong _labelStamp;
+    private LabelIndex? _labelIndex;
+    private readonly HashSet<Node> _visited = new(ReferenceEqualityComparer.Instance);
+
     internal AccessibleName(ElementVisibility visibility, CssCascade.Traversal? cascade = null)
     {
         _visibility = visibility;
@@ -30,10 +35,18 @@ internal sealed class AccessibleName
     }
 
     /// <summary>Computes the accessible name of <paramref name="element"/>, or the empty string.</summary>
-    internal string Compute(Element element, string role)
+    /// <param name="element">The element the computation starts on.</param>
+    /// <param name="role">The element's computed role.</param>
+    /// <param name="hiddenRoot">
+    /// Whether the element is named even when it is hidden, the way a reference names its hidden target —
+    /// what a role query that includes hidden elements needs, since step 2A would otherwise name every one
+    /// of them the empty string. Hidden descendants still contribute nothing.
+    /// </param>
+    internal string Compute(Element element, string role, bool hiddenRoot = false)
     {
-        var context = new Context(new HashSet<Node>());
-        var name = Flatten(FromElement(element, role, context, referenced: false, descendant: false));
+        _visited.Clear();
+        var context = new Context(_visited);
+        var name = Flatten(FromElement(element, role, context, referenced: hiddenRoot, descendant: false));
 
         // Step 2I: a title is the last resort, and only for the element the computation started on.
         if (name.Length == 0)
@@ -56,7 +69,8 @@ internal sealed class AccessibleName
         var describedBy = References(element, "aria-describedby");
         if (describedBy.Count > 0)
         {
-            var context = new Context(new HashSet<Node>());
+            _visited.Clear();
+            var context = new Context(_visited);
             var builder = new StringBuilder();
             foreach (var target in describedBy)
             {
@@ -176,10 +190,25 @@ internal sealed class AccessibleName
             // here through a reference or a subtree descent.
             if (descendant || AriaRoles.NameFromContent.Contains(role))
             {
-                var content = FromContent(element, context);
-                if (content.Length > 0)
+                // https://w3c.github.io/accname/#comp_name_from_content step 2F.v: "return the accumulated text
+                // if it is not the empty string". For a node the recursion reached, whitespace is not empty: a
+                // `<span class="icon" title="Edit">` holding an aria-hidden glyph and the indentation around it
+                // contributes that whitespace, and its title is not reached — what Playwright's and the
+                // browsers' implementations answer. The root flattens what its descendants accumulated.
+                var accumulated = AccumulatedContent(element, context);
+
+                // A block-level node's content is set apart with whitespace on both sides — what HTML-AAM's
+                // rendering asks for, and what Playwright and the browsers do — so even an empty one, a
+                // `display: flex` icon holder, has accumulated text and its title is not reached either.
+                if (descendant && accumulated.Length == 0
+                    && !HtmlDisplay.IsInlineLevel(HtmlDisplay.Resolve(element, _visibility.DisplayOnly(element, _cascade))))
                 {
-                    return content;
+                    accumulated = " ";
+                }
+
+                if (descendant ? accumulated.Length > 0 : Flatten(accumulated).Length > 0)
+                {
+                    return descendant ? accumulated : Flatten(accumulated);
                 }
             }
 
@@ -201,10 +230,32 @@ internal sealed class AccessibleName
         }
     }
 
-    private string FromContent(Element element, Context context)
+    private string FromContent(Element element, Context context) => Flatten(AccumulatedContent(element, context));
+
+    /// <summary>Step 2F's accumulated text, whitespace and all, before it is flattened.</summary>
+    private string AccumulatedContent(Element element, Context context)
     {
+        var first = element.FirstChild;
+        if (first is null)
+        {
+            return string.Empty;
+        }
+
+        if (first.NextSibling is null)
+        {
+            if (first is Text singleText)
+            {
+                return singleText.Data;
+            }
+
+            if (first is CDataSection singleCdata)
+            {
+                return singleCdata.Data;
+            }
+        }
+
         var builder = new StringBuilder();
-        foreach (var child in element.ChildNodes)
+        for (var child = first; child is not null; child = child.NextSibling)
         {
             if (child is Element childElement)
             {
@@ -218,7 +269,7 @@ internal sealed class AccessibleName
 
                 // Without a used display there is nothing to measure, so HTML's suggested rendering decides
                 // whether two children run together: "<b>a</b><b>b</b>" is "ab", "<p>a</p><p>b</p>" is "a b".
-                if (!HtmlDisplay.IsInlineLevel(HtmlDisplay.Resolve(childElement, _visibility.Style(childElement, _cascade).Display)))
+                if (!HtmlDisplay.IsInlineLevel(HtmlDisplay.Resolve(childElement, _visibility.DisplayOnly(childElement, _cascade))))
                 {
                     Append(builder, contribution);
                 }
@@ -237,7 +288,7 @@ internal sealed class AccessibleName
             }
         }
 
-        return Flatten(builder.ToString());
+        return builder.ToString();
     }
 
     private string NativeLabel(Element element, string role, Context context)
@@ -324,19 +375,102 @@ internal sealed class AccessibleName
 
     private string LabelElements(Element element, Context context)
     {
-        var builder = new StringBuilder();
         if (element.NamespaceUri != Namespaces.Html)
         {
             return string.Empty;
         }
 
-        foreach (var label in HtmlLabelAssociation.LabelsFor(element))
+        var labels = GetLabelsFor(element);
+        if (labels is null || labels.Count == 0)
         {
-            Append(builder, FromElement(label, AriaRoles.Generic, context, referenced: true, descendant: true));
+            return string.Empty;
+        }
+
+        var builder = new StringBuilder();
+        for (var i = 0; i < labels.Count; i++)
+        {
+            Append(builder, FromElement(labels[i], AriaRoles.Generic, context, referenced: true, descendant: true));
         }
 
         return Flatten(builder.ToString());
     }
+
+    internal bool LabelsAControl(Element label)
+    {
+        if (label.OwnerDocument is { MayHaveLabelElement: false })
+        {
+            return false;
+        }
+
+        return GetLabelIndex(label).ActiveLabels.Contains(label);
+    }
+
+    private List<Element>? GetLabelsFor(Element control)
+    {
+        if (control.OwnerDocument is { MayHaveLabelElement: false } || !HtmlLabelAssociation.IsLabelable(control))
+        {
+            return null;
+        }
+
+        return GetLabelIndex(control).ByControl.TryGetValue(control, out var labels) ? labels : null;
+    }
+
+    private LabelIndex GetLabelIndex(Element element)
+    {
+        Node root = element;
+        while (root.ParentNode is { } parent)
+        {
+            root = parent;
+        }
+
+        var document = root as Document ?? element.OwnerDocument;
+        var stamp = document?.MutationStamp ?? ulong.MaxValue;
+        if (_labelIndex is not null && ReferenceEquals(_labelRoot, root) && stamp != ulong.MaxValue && _labelStamp == stamp)
+        {
+            return _labelIndex;
+        }
+
+        var byControl = new Dictionary<Element, List<Element>>(ReferenceEqualityComparer.Instance);
+        var activeLabels = new HashSet<Element>(ReferenceEqualityComparer.Instance);
+        if (root is Element rootElement && rootElement is { NamespaceUri: Namespaces.Html, LocalName: "label" })
+        {
+            IndexLabel(rootElement, byControl, activeLabels);
+        }
+
+        foreach (var candidate in ContentDom.Descendants(root))
+        {
+            if (candidate is { NamespaceUri: Namespaces.Html, LocalName: "label" })
+            {
+                IndexLabel(candidate, byControl, activeLabels);
+            }
+        }
+
+        var built = new LabelIndex(byControl, activeLabels);
+        _labelRoot = root;
+        _labelStamp = stamp;
+        _labelIndex = built;
+        return built;
+
+        static void IndexLabel(Element label, Dictionary<Element, List<Element>> byControl, HashSet<Element> activeLabels)
+        {
+            if (HtmlLabelAssociation.ControlFor(label) is not { } control)
+            {
+                return;
+            }
+
+            activeLabels.Add(label);
+            if (!byControl.TryGetValue(control, out var list))
+            {
+                byControl[control] = list = [];
+            }
+
+            list.Add(label);
+        }
+    }
+
+    private sealed record LabelIndex(
+        Dictionary<Element, List<Element>> ByControl,
+        HashSet<Element> ActiveLabels);
 
     private string FromFirstChild(Element element, string localName, Context context)
     {
@@ -364,29 +498,47 @@ internal sealed class AccessibleName
     /// the same standing <c>Dom/Views/CssCascade</c> has, so this file's "neither touches an engine" holds.
     /// The idref path below is untouched, and a relationship written as ids still resolves through it.
     /// </remarks>
-    private static List<Node> References(Element element, string attribute)
+    internal static IReadOnlyList<Node> References(Element element, string attribute)
     {
         if (Dom.AriaElementReferences.Explicit(element, attribute) is { } associated)
         {
-            var explicitly = new List<Node>(associated.Length);
-            foreach (var target in associated)
-            {
-                explicitly.Add(target);
-            }
+            return associated;
+        }
 
-            return explicitly;
+        if (element.AttributeCount == 0)
+        {
+            return Array.Empty<Node>();
         }
 
         var value = element.GetAttribute(attribute);
         if (string.IsNullOrWhiteSpace(value))
         {
-            return [];
+            return Array.Empty<Node>();
         }
 
         var document = element.OwnerDocument;
         if (document is null)
         {
-            return [];
+            return Array.Empty<Node>();
+        }
+
+        var span = value.AsSpan().Trim();
+        var hasWhitespace = false;
+        foreach (var ch in span)
+        {
+            if (char.IsWhiteSpace(ch))
+            {
+                hasWhitespace = true;
+                break;
+            }
+        }
+
+        if (!hasWhitespace)
+        {
+            var singleId = span.Length == value.Length ? value : span.ToString();
+            return ContentDom.ElementById(document, singleId) is { } singleTarget
+                ? [singleTarget]
+                : Array.Empty<Node>();
         }
 
         var targets = new List<Node>();
@@ -427,6 +579,41 @@ internal sealed class AccessibleName
         if (text.Length == 0)
         {
             return string.Empty;
+        }
+
+        // Fast scan: return `text` directly without allocating when already trimmed with only single ASCII spaces.
+        if (!char.IsWhiteSpace(text[0]) && !char.IsWhiteSpace(text[^1]))
+        {
+            var needsFlatten = false;
+            var prevSpace = false;
+            for (var i = 0; i < text.Length; i++)
+            {
+                var c = text[i];
+                if (c == ' ')
+                {
+                    if (prevSpace)
+                    {
+                        needsFlatten = true;
+                        break;
+                    }
+
+                    prevSpace = true;
+                }
+                else if (char.IsWhiteSpace(c))
+                {
+                    needsFlatten = true;
+                    break;
+                }
+                else
+                {
+                    prevSpace = false;
+                }
+            }
+
+            if (!needsFlatten)
+            {
+                return text;
+            }
         }
 
         var builder = new StringBuilder(text.Length);

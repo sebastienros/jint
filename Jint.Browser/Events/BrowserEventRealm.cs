@@ -31,7 +31,31 @@ namespace Jint.Browser.Events;
 /// </remarks>
 internal sealed class BrowserEventRealm
 {
-    private static readonly ConditionalWeakTable<Realm, BrowserEventRealm> _realms = new();
+    private readonly record struct LazyGlobalEntry(Key Key, JsString Name, Func<BrowserEventRealm, JsValue> Factory);
+    private static readonly LazyGlobalEntry[] _lazyGlobals = BuildLazyGlobals();
+
+    private static LazyGlobalEntry[] BuildLazyGlobals()
+    {
+        var entries = new LazyGlobalEntry[BrowserEventInterfaces.All.Length + BrowserHostInterfaces.All.Length];
+        var index = 0;
+        foreach (var definition in BrowserEventInterfaces.All)
+        {
+            var captured = definition;
+            entries[index++] = new LazyGlobalEntry(
+                definition.Name,
+                WebApiRegistration.NameOf(definition.Name),
+                r => r.InterfaceObjectOf(captured));
+        }
+        foreach (var host in BrowserHostInterfaces.All)
+        {
+            var captured = host;
+            entries[index++] = new LazyGlobalEntry(
+                host.Name,
+                WebApiRegistration.NameOf(host.Name),
+                r => r.InterfaceObjectOf(captured));
+        }
+        return entries;
+    }
 
     private readonly ObjectInstance?[] _prototypes;
     private readonly BrowserEventInterfaceObject?[] _interfaceObjects;
@@ -64,23 +88,22 @@ internal sealed class BrowserEventRealm
     /// element, or <see langword="null"/> when focus rests on the body (or on nothing, before a document
     /// exists).
     /// </summary>
-    private static readonly ConditionalWeakTable<Document, WeakReference<BrowserEventRealm>> FocusStores = new();
     private Element? _focusedElement;
     private Document? _focusDocument;
+    private WeakReference<BrowserEventRealm>? _selfRef;
     internal Element? FocusedElement
     {
         get => _focusedElement;
         set
         {
             if (!ReferenceEquals(_focusedElement, value)) SpacePressTarget = null;
-            if (_focusDocument is { } previous && FocusStores.TryGetValue(previous, out var slot)
-                && slot.TryGetTarget(out var store) && ReferenceEquals(store, this)) FocusStores.Remove(previous);
+            if (_focusDocument is { } previous && previous._browserFocusStore is WeakReference<BrowserEventRealm> slot
+                && slot.TryGetTarget(out var store) && ReferenceEquals(store, this)) previous._browserFocusStore = null;
             _focusedElement = value;
             _focusDocument = value?.OwnerDocument;
             if (_focusDocument is { } document)
             {
-                FocusStores.Remove(document);
-                FocusStores.Add(document, new WeakReference<BrowserEventRealm>(this));
+                document._browserFocusStore = _selfRef ??= new WeakReference<BrowserEventRealm>(this);
             }
         }
     }
@@ -88,7 +111,7 @@ internal sealed class BrowserEventRealm
     // Native accessibility reads the actual interaction store without creating or touching an Engine.
     // The association is weak and adoption does not silently transfer focus to another document.
     internal static Element? FocusedElementOf(Document? document)
-        => document is not null && FocusStores.TryGetValue(document, out var slot) && slot.TryGetTarget(out var store)
+        => document is not null && document._browserFocusStore is WeakReference<BrowserEventRealm> slot && slot.TryGetTarget(out var store)
             && store._focusedElement is { } focused && ReferenceEquals(focused.OwnerDocument, document) ? focused : null;
 
     /// <summary>
@@ -98,7 +121,32 @@ internal sealed class BrowserEventRealm
     /// </summary>
     internal bool DocumentHasFocus { get; set; } = true;
 
+    internal long FocusUpdateRevision;
+
     internal bool ActivationIsUserInitiated { get; set; }
+
+    /// <summary>
+    /// Whether the focused element indicates its focus — the user agent's half of <c>:focus-visible</c>,
+    /// to which a text-entry control adds its own (<see cref="FocusController.IsFocusVisible"/>).
+    /// </summary>
+    /// <remarks>
+    /// https://drafts.csswg.org/selectors-4/#the-focus-visible-pseudo leaves the heuristics to the user
+    /// agent; these are Chromium's, decided by <see cref="FocusController.Focus"/> and by a key press. Per
+    /// engine, like the focused element they describe, and meaningless while nothing is focused.
+    /// </remarks>
+    internal bool FocusIndicated { get; set; }
+
+    /// <summary>
+    /// Whether <see cref="FocusIndicated"/> came from <c>focus({ focusVisible })</c>, which a later key press
+    /// does not override.
+    /// </summary>
+    internal bool FocusIndicationRequested { get; set; }
+
+    /// <summary>
+    /// Whether the last focus a user moved was moved with a pointer and no key has been pressed since — what
+    /// a script's <c>focus()</c> inherits when the element it takes focus from indicated none.
+    /// </summary>
+    internal bool LastFocusByPointer { get; set; }
 
     /// <summary>
     /// The element the last <c>mousedown</c> was dispatched at, which is half of where a <c>click</c> goes.
@@ -110,6 +158,17 @@ internal sealed class BrowserEventRealm
     /// navigation between a press and a release leaves the new document with no press outstanding.
     /// </remarks>
     internal Element? MousePressTarget { get; set; }
+
+    /// <summary>
+    /// The element the pointer was last over, which is what <c>:hover</c> matches with its ancestors.
+    /// </summary>
+    /// <remarks>
+    /// https://html.spec.whatwg.org/multipage/semantics-other.html#selector-hover — the user designates an
+    /// element with a pointing device; for a headless page the pointer is wherever the client's last mouse
+    /// event put it. Per engine, like <see cref="MousePressTarget"/>, so a navigation starts with nothing
+    /// hovered until the next mouse event.
+    /// </remarks>
+    internal Element? MouseHoverTarget { get; set; }
 
     /// <summary>The button awaiting Space's keyup activation; changing focus abandons the press.</summary>
     internal Element? SpacePressTarget { get; set; }
@@ -128,7 +187,7 @@ internal sealed class BrowserEventRealm
     internal TouchSequence? Touches { get; set; }
 
     /// <summary>
-    /// The image button a pointer release landed inside, and where inside its box, measured from the
+    /// The image button a pointer release landed inside, and where relative to its image, measured from the
     /// hit-test geometry before any listener of that release could run.
     /// </summary>
     /// <remarks>
@@ -141,6 +200,12 @@ internal sealed class BrowserEventRealm
     /// <see cref="MousePressTarget"/>, which is why it holds no wrapper and pins no document.
     /// </remarks>
     internal (Element Image, int X, int Y)? PendingImagePoint { get; set; }
+
+    /// <summary>
+    /// The drag-and-drop operation the mouse is in, or about to start: see <c>InputDispatcher.Drag</c>. Per
+    /// engine, like <see cref="MousePressTarget"/>, so a navigation in the middle of a drag ends it.
+    /// </summary>
+    internal DragOperation? Drag { get; set; }
 
     /// <summary>
     /// https://html.spec.whatwg.org/multipage/input.html#image-button-state-(type=image) — the coordinate
@@ -188,12 +253,26 @@ internal sealed class BrowserEventRealm
     internal void Record(PendingActivation activation) => (_pending ??= []).Add(activation);
 
     /// <summary>The events-bridge state of <paramref name="engine"/>, created on first use.</summary>
-    internal static BrowserEventRealm Of(Engine engine) => Of(engine, engine._mainRealm);
+    internal static BrowserEventRealm Of(Engine engine)
+    {
+        var realm = engine._mainRealm;
+        if (realm._browserEventRealm is BrowserEventRealm existing)
+        {
+            return existing;
+        }
+        return Of(engine, realm);
+    }
 
     internal static BrowserEventRealm Of(Engine engine, Realm realm)
     {
         Dom.DomRealm.Validate(engine, realm);
-        return _realms.GetValue(realm, r => new BrowserEventRealm(engine, r));
+        if (realm._browserEventRealm is BrowserEventRealm existing)
+        {
+            return existing;
+        }
+        existing = new BrowserEventRealm(engine, realm);
+        realm._browserEventRealm = existing;
+        return existing;
     }
 
     /// <summary>
@@ -233,30 +312,16 @@ internal sealed class BrowserEventRealm
 
         var realm = Of(engine, owningRealm);
 
-        foreach (var definition in BrowserEventInterfaces.All)
+        foreach (var entry in _lazyGlobals)
         {
-            if (global.HasOwnProperty(WebApiRegistration.NameOf(definition.Name)))
+            if (global.HasOwnProperty(entry.Name))
             {
                 continue;
             }
 
-            var captured = definition;
             global.SetProperty(
-                definition.Name,
-                new LazyPropertyDescriptor<BrowserEventRealm>(realm, r => r.InterfaceObjectOf(captured), PropertyFlag.NonEnumerable));
-        }
-
-        foreach (var host in BrowserHostInterfaces.All)
-        {
-            if (global.HasOwnProperty(WebApiRegistration.NameOf(host.Name)))
-            {
-                continue;
-            }
-
-            var captured = host;
-            global.SetProperty(
-                host.Name,
-                new LazyPropertyDescriptor<BrowserEventRealm>(realm, r => r.InterfaceObjectOf(captured), PropertyFlag.NonEnumerable));
+                entry.Key,
+                new LazyPropertyDescriptor<BrowserEventRealm>(realm, entry.Factory, PropertyFlag.NonEnumerable));
         }
     }
 

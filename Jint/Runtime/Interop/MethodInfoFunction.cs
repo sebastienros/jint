@@ -274,10 +274,7 @@ internal sealed class MethodInfoFunction : Function
             return _fallbackFunctionInstance.Call(thisObject, jsArguments);
         }
 
-        var message = _engine.Options.Interop.ExposeDetailedResolutionErrors
-            ? InteropErrorHelper.CreateNoMatchingMethodMessage(_targetType, _name, jsArguments, _methods)
-            : "No public methods with the specified arguments were found.";
-        Throw.InteropResolutionError(_engine.Realm, message, _targetType, _name, jsArguments, _methods);
+        Throw.NoMatchingMethod(_engine, _targetType, _name, jsArguments, _methods);
         return null;
     }
 
@@ -305,7 +302,7 @@ internal sealed class MethodInfoFunction : Function
         }
 
         var receiver = thisObject;
-        while (receiver is JsProxy proxy)
+        while (JsProxy.TryAs(receiver, out var proxy))
         {
             if (proxy.IsRevoked)
             {
@@ -423,6 +420,12 @@ internal sealed class MethodInfoFunction : Function
 
             if ((flags & InteropParameterFlags.JsValueAssignable) != InteropParameterFlags.None)
             {
+                if (argument is not null && !InteropHelper.AcceptsJsValue(parameterType, argument))
+                {
+                    // arguments don't match this method
+                    return false;
+                }
+
                 parameters[i] = argument;
             }
             else if (argument is null)
@@ -444,7 +447,7 @@ internal sealed class MethodInfoFunction : Function
                 var result = new JsValue[len];
                 for (uint k = 0; k < len; k++)
                 {
-                    result[k] = arrayInstance.TryGetValue(k, out var value) ? value : Undefined;
+                    result[k] = arrayInstance.GetElement(k);
                 }
 
                 parameters[i] = result;

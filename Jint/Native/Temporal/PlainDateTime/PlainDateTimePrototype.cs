@@ -194,203 +194,16 @@ internal sealed partial class PlainDateTimePrototype : Prototype
             Throw.TypeError(_realm, "timeZone property not supported");
         }
 
-        // PrepareTemporalFields: read and convert each field in alphabetical order
-        // Per spec, each field is read (Get) then immediately converted (valueOf/toString)
-        var any = false;
-        JsValue v;
-
-        var isNonIso8601 = plainDateTime.Calendar is not "iso8601" and not "gregory";
-
-        v = obj.Get("day");
-        int day;
-        if (!v.IsUndefined())
-        {
-            any = true;
-            day = TemporalHelpers.ToPositiveIntegerWithTruncation(_realm, v);
-        }
-        else
-        {
-            day = isNonIso8601
-                ? TemporalHelpers.CalendarDay(plainDateTime.Calendar, plainDateTime.IsoDateTime.Date, _engine)
-                : plainDateTime.IsoDateTime.Day;
-        }
-
-        v = obj.Get("hour");
-        int hour;
-        if (!v.IsUndefined())
-        {
-            any = true;
-            hour = ConvertToInteger(v, "hour");
-        }
-        else { hour = plainDateTime.IsoDateTime.Hour; }
-
-        v = obj.Get("microsecond");
-        int microsecond;
-        if (!v.IsUndefined())
-        {
-            any = true;
-            microsecond = ConvertToInteger(v, "microsecond");
-        }
-        else { microsecond = plainDateTime.IsoDateTime.Microsecond; }
-
-        v = obj.Get("millisecond");
-        int millisecond;
-        if (!v.IsUndefined())
-        {
-            any = true;
-            millisecond = ConvertToInteger(v, "millisecond");
-        }
-        else { millisecond = plainDateTime.IsoDateTime.Millisecond; }
-
-        v = obj.Get("minute");
-        int minute;
-        if (!v.IsUndefined())
-        {
-            any = true;
-            minute = ConvertToInteger(v, "minute");
-        }
-        else { minute = plainDateTime.IsoDateTime.Minute; }
-
-        v = obj.Get("month");
-        int month;
-        var monthExplicit = false;
-        if (!v.IsUndefined())
-        {
-            any = true;
-            monthExplicit = true;
-            month = TemporalHelpers.ToPositiveIntegerWithTruncation(_realm, v);
-        }
-        else
-        {
-            month = isNonIso8601
-                ? TemporalHelpers.CalendarMonth(plainDateTime.Calendar, plainDateTime.IsoDateTime.Date, _engine)
-                : plainDateTime.IsoDateTime.Month;
-        }
-
-        v = obj.Get("monthCode");
-        string? monthCode = null;
-        if (!v.IsUndefined())
-        {
-            any = true;
-            monthCode = TypeConverter.ToString(v);
-        }
-        else if (isNonIso8601 && !monthExplicit)
-        {
-            monthCode = TemporalHelpers.CalendarMonthCode(plainDateTime.Calendar, plainDateTime.IsoDateTime.Date, _engine);
-        }
-
-        v = obj.Get("nanosecond");
-        int nanosecond;
-        if (!v.IsUndefined())
-        {
-            any = true;
-            nanosecond = ConvertToInteger(v, "nanosecond");
-        }
-        else { nanosecond = plainDateTime.IsoDateTime.Nanosecond; }
-
-        v = obj.Get("second");
-        int second;
-        if (!v.IsUndefined())
-        {
-            any = true;
-            second = ConvertToInteger(v, "second");
-        }
-        else { second = plainDateTime.IsoDateTime.Second; }
-
-        v = obj.Get("year");
-        int year;
-        if (!v.IsUndefined())
-        {
-            any = true;
-            year = ConvertToInteger(v, "year");
-        }
-        else
-        {
-            year = isNonIso8601
-                ? TemporalHelpers.CalendarYear(plainDateTime.Calendar, plainDateTime.IsoDateTime.Date, _engine)
-                : plainDateTime.IsoDateTime.Year;
-        }
-
-        // Read era/eraYear only for calendars that support them
-        if (TemporalHelpers.CalendarUsesEras(plainDateTime.Calendar))
-        {
-            var eraValue = obj.Get("era");
-            var eraYearValue = obj.Get("eraYear");
-            if (!eraValue.IsUndefined() || !eraYearValue.IsUndefined())
-            {
-                any = true;
-                if (!eraValue.IsUndefined() && !eraYearValue.IsUndefined())
-                {
-                    var eraYear2 = TemporalHelpers.ReadEraFields(_realm, obj, plainDateTime.Calendar);
-                    if (eraYear2.HasValue)
-                    {
-                        year = eraYear2.Value;
-                    }
-                }
-                else
-                {
-                    Throw.TypeError(_realm, "Mismatching era/eraYear");
-                }
-            }
-        }
-
-        if (!any)
+        var given = CalendarFieldsRecord.Read(_engine, _realm, obj, plainDateTime.Calendar, CalendarFieldNames.Date | CalendarFieldNames.Time);
+        if (given == default)
         {
             Throw.TypeError(_realm, "Temporal date-time-like object must have at least one temporal property");
         }
 
-        // Read options AFTER reading fields but BEFORE algorithmic validation
-        // https://tc39.es/proposal-temporal/#sec-temporal.plaindatetime.prototype.with
         var overflow = TemporalHelpers.GetOverflowOption(_realm, options);
 
-        // Process monthCode (after reading options, before algorithmic validation)
-        int? monthFromCode = null;
-        if (!isNonIso8601 || TemporalHelpers.IsGregorianBasedCalendar(plainDateTime.Calendar))
-        {
-            // ISO/Gregorian-based: validate no leap months, month/monthCode consistency
-            monthFromCode = TemporalHelpers.ValidateMonthCodeForNonLeapCalendar(
-                _realm, monthCode, monthExplicit ? month : null);
-
-            if (monthFromCode.HasValue)
-            {
-                month = monthFromCode.Value;
-            }
-        }
-        else if (monthCode is not null)
-        {
-            // Non-ISO: just parse for well-formedness, let CalendarDateToISO handle validation
-            monthFromCode = TemporalHelpers.ParseMonthCode(_realm, monthCode);
-
-            // When monthCode is explicitly provided but month is not, signal CalendarDateToIso
-            // to use monthCode by passing month=0 (avoids month/monthCode mismatch rejection)
-            if (!monthExplicit)
-            {
-                month = 0;
-            }
-        }
-
-        IsoDate? date;
-        if (isNonIso8601)
-        {
-            date = TemporalHelpers.CalendarDateToISO(_engine, _realm, plainDateTime.Calendar, year, month, day, overflow, monthCode);
-        }
-        else
-        {
-            date = TemporalHelpers.RegulateIsoDate(year, month, day, overflow);
-        }
-
-        if (date is null)
-        {
-            Throw.RangeError(_realm, "Invalid date");
-        }
-
-        var time = TemporalHelpers.RegulateIsoTime(hour, minute, second, millisecond, microsecond, nanosecond, overflow);
-        if (time is null)
-        {
-            Throw.RangeError(_realm, "Invalid time");
-        }
-
-        return _constructor.Construct(new IsoDateTime(date.Value, time.Value), plainDateTime.Calendar);
+        var fields = CalendarFieldsRecord.FromIsoDateTime(_engine, plainDateTime.Calendar, plainDateTime.IsoDateTime).Merge(in given);
+        return _constructor.Construct(fields.ToIsoDateTime(_engine, _realm, plainDateTime.Calendar, overflow), plainDateTime.Calendar);
     }
 
     /// <summary>
@@ -496,7 +309,7 @@ internal sealed partial class PlainDateTimePrototype : Prototype
     private JsDuration Until(JsValue thisObject, JsValue other, JsValue options)
     {
         var plainDateTime = ValidatePlainDateTime(thisObject);
-        var otherDateTime = _constructor.ToTemporalDateTime(other, "constrain");
+        var otherDateTime = _constructor.ToTemporalDateTime(other);
 
         // Calendar equality check (before reading options per spec)
         if (!string.Equals(plainDateTime.Calendar, otherDateTime.Calendar, StringComparison.Ordinal))
@@ -536,7 +349,7 @@ internal sealed partial class PlainDateTimePrototype : Prototype
     private JsDuration Since(JsValue thisObject, JsValue other, JsValue options)
     {
         var plainDateTime = ValidatePlainDateTime(thisObject);
-        var otherDateTime = _constructor.ToTemporalDateTime(other, "constrain");
+        var otherDateTime = _constructor.ToTemporalDateTime(other);
 
         // Calendar equality check (before reading options per spec)
         if (!string.Equals(plainDateTime.Calendar, otherDateTime.Calendar, StringComparison.Ordinal))
@@ -743,7 +556,7 @@ internal sealed partial class PlainDateTimePrototype : Prototype
     private JsBoolean Equals(JsValue thisObject, JsValue other)
     {
         var plainDateTime = ValidatePlainDateTime(thisObject);
-        var otherDateTime = _constructor.ToTemporalDateTime(other, "constrain");
+        var otherDateTime = _constructor.ToTemporalDateTime(other);
         var result = TemporalHelpers.CompareIsoDateTimes(plainDateTime.IsoDateTime, otherDateTime.IsoDateTime) == 0 &&
                      string.Equals(plainDateTime.Calendar, otherDateTime.Calendar, StringComparison.Ordinal);
         return result ? JsBoolean.True : JsBoolean.False;
@@ -1126,33 +939,6 @@ internal sealed partial class PlainDateTimePrototype : Prototype
         }
 
         return sb.ToString();
-    }
-
-    private int ConvertToInteger(JsValue value, string fieldName)
-    {
-        var number = TypeConverter.ToNumber(value);
-        if (!double.IsFinite(number))
-        {
-            Throw.RangeError(_realm, $"DateTime {fieldName} must be a finite number");
-        }
-
-        return (int) System.Math.Truncate(number);
-    }
-
-    private int GetPropertyOrDefault(ObjectInstance obj, string name, int defaultValue, bool usePositiveInteger = false)
-    {
-        var value = obj.Get(name);
-        if (value.IsUndefined())
-            return defaultValue;
-
-        // Use ToPositiveIntegerWithTruncation for fields that require positive values (day, month)
-        // This throws RangeError for values < 1, per spec PrepareCalendarFields
-        if (usePositiveInteger)
-        {
-            return TemporalHelpers.ToPositiveIntegerWithTruncation(_realm, value);
-        }
-
-        return ConvertToInteger(value, name);
     }
 
     private DurationRecord ToDurationRecord(JsValue value)

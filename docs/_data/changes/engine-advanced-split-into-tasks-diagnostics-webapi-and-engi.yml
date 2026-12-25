@@ -1,0 +1,8 @@
+page: setup
+kind: change
+title: "Members of `engine.Advanced` moved to `Tasks`, `Diagnostics` and `Engine`"
+v4: "`ProcessTasks`, `RegisterPromise`, `PromiseRejectionTracker`, `StackTrace`, `HostDefined` and `AddLazyGlobal` are on `engine.Advanced`."
+v5: "They are on `engine.Tasks`, `engine.Diagnostics` or `engine` itself."
+todo: "Use the new place from the Names page. The callbacks of `RegisterPromise` also have a new type."
+must: true
+refs: [3351]

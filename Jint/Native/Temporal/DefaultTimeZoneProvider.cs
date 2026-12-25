@@ -20,8 +20,9 @@ namespace Jint.Native.Temporal;
 /// property alone keeps <see cref="Instance"/>, the shared singleton every unconfigured engine reads.
 /// </para>
 /// <para>
-/// On Windows, Windows time zone IDs are mapped to IANA identifiers where possible. Full IANA coverage
-/// is what a derived provider backed by TimeZoneConverter or NodaTime buys.
+/// Where .NET knows only Windows time zones, as .NET Framework does, an IANA name resolves to the Windows zone CLDR puts it
+/// in. That zone's rules are right today, but it keeps one history for every IANA zone in it; the tz database's own history
+/// is what a derived provider backed by NodaTime buys.
 /// </para>
 /// </remarks>
 /// <example>
@@ -49,7 +50,7 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
 #endif
     }
 
-    private static readonly BigInteger NanosecondsPerTick = 100;
+    private const long NanosecondsPerTick = 100;
     private static readonly BigInteger NanosecondsPerMillisecond = 1_000_000;
     private static readonly BigInteger NanosecondsPerSecond = 1_000_000_000;
 
@@ -82,8 +83,10 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
     /// <summary>The bound <see cref="TimeZoneCacheCount"/> can never exceed for long.</summary>
     internal static int TimeZoneCacheBound => TimeZoneCacheCapacity;
 
-    // Common IANA to Windows mappings (subset for common cases)
-    private static readonly Dictionary<string, string> IanaToWindows = new(StringComparer.OrdinalIgnoreCase)
+    // The names this provider gives the common Windows zones (BuildWindowsToIanaDict), and the zones it resolves otherwise
+    // than CLDR, whose mapping resolves every zone without a row. A name here must be one Intl.Data.TimeZoneData lists: the
+    // row makes it a time zone on Windows, and only that list gives it its spelling and makes it one for Intl.
+    internal static readonly Dictionary<string, string> IanaToWindows = new(StringComparer.OrdinalIgnoreCase)
     {
         ["America/New_York"] = "Eastern Standard Time",
         ["America/Chicago"] = "Central Standard Time",
@@ -105,7 +108,6 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
         ["EET"] = "FLE Standard Time", // Eastern European Time (UTC+2)
         ["MET"] = "Romance Standard Time", // Middle European Time (UTC+1)
         ["WET"] = "GMT Standard Time", // Western European Time (UTC+0)
-        ["America/Ciudad_Juarez"] = "US Mountain Standard Time", // Added in TZDB 2022g
         ["Antarctica/Troll"] = "W. Europe Standard Time", // UTC+0/+2 (approximation)
         ["Antarctica/Vostok"] = "Qyzylorda Standard Time", // UTC+5 (since Dec 2023)
         ["Asia/Urumqi"] = "Central Asia Standard Time", // UTC+6
@@ -137,7 +139,6 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
         ["Asia/Singapore"] = "Singapore Standard Time",
         ["Asia/Kolkata"] = "India Standard Time",
         ["Asia/Calcutta"] = "India Standard Time",
-        ["Asia/Mumbai"] = "India Standard Time",
         ["Asia/Dubai"] = "Arabian Standard Time",
         ["Asia/Bangkok"] = "SE Asia Standard Time",
         ["Asia/Jakarta"] = "SE Asia Standard Time",
@@ -163,9 +164,12 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
         ["GMT"] = "UTC",
     };
 
-    // Case-insensitive lookup mapping IANA IDs to their canonical casing.
-    // Built from IanaToWindows keys at static init time.
-    private static readonly Dictionary<string, string> IanaCanonicalCasing = BuildCanonicalCasingDict();
+    // Rows above that map a zone to a Windows zone it is not in, only because the system has nothing closer. They
+    // resolve through it, but never name it: W. Europe Standard Time is Europe/Berlin, not Antarctica/Troll.
+    private static readonly HashSet<string> ApproximatedByWindowsZone = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Antarctica/Troll", "Antarctica/Vostok", "Asia/Urumqi", "Asia/Kashgar",
+    };
 
     // Reverse lookup: Windows timezone ID → first IANA name. Avoids O(n) scans of IanaToWindows.
     private static readonly Dictionary<string, string> WindowsToIana = BuildWindowsToIanaDict();
@@ -177,6 +181,14 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
     /// Singleton instance of the default provider.
     /// </summary>
     public static DefaultTimeZoneProvider Instance { get; } = new();
+
+    // The first and the last instant an offset is read at: .NET's dates, the years 1 to 9999, but for a day at each end. An
+    // instant outside has the offset of the nearest one inside, so no offset changes out there. The day is for the hours in
+    // which the zone's own time is outside those years, at most the 14 hours an offset may have, where .NET 11 can take the
+    // offset of the other half of the year: Australia/Sydney's +11:00 falls to +10:00 at 9999-12-31T13:00Z, in its summer. .NET 10
+    // and .NET Framework can end a summer from before the year 1 there, as America/Cuiaba's at 0001-01-01T03:00Z.
+    private static readonly long FirstOffsetTicks = DateTime.MinValue.Ticks + TimeSpan.TicksPerDay;
+    private static readonly long LastOffsetTicks = DateTime.MaxValue.Ticks - TimeSpan.TicksPerDay;
 
     /// <inheritdoc />
     public virtual long GetOffsetNanosecondsFor(string timeZoneId, BigInteger epochNanoseconds)
@@ -201,21 +213,21 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
             throw new ArgumentException($"Unknown time zone: {timeZoneId}", nameof(timeZoneId));
         }
 
-        var bigTicks = epochNanoseconds / NanosecondsPerTick + UnixEpochTicks;
-
-        // Clamp to valid .NET DateTime range (using BigInteger comparison to avoid overflow)
-        long epochTicks;
-        if (bigTicks < DateTime.MinValue.Ticks)
-            epochTicks = DateTime.MinValue.Ticks;
-        else if (bigTicks > DateTime.MaxValue.Ticks)
-            epochTicks = DateTime.MaxValue.Ticks;
-        else
-            epochTicks = (long) bigTicks;
-
-        var utcDateTime = new DateTime(epochTicks, DateTimeKind.Utc);
+        var utcDateTime = new DateTime(OffsetTicks(epochNanoseconds), DateTimeKind.Utc);
         var offset = tz.GetUtcOffset(utcDateTime);
 
         return (long) offset.TotalMilliseconds * 1_000_000L;
+    }
+
+    /// <summary>
+    /// The tick the offset of an instant is read at: the one the instant falls in, or the nearest one .NET's offsets are good
+    /// at. It is rounded down, as an instant before 1970 is negative and would be given the tick after it otherwise, which can
+    /// be the one a transition is on.
+    /// </summary>
+    private static long OffsetTicks(BigInteger epochNanoseconds)
+    {
+        var ticks = TemporalHelpers.FloorDivide(epochNanoseconds, NanosecondsPerTick) + UnixEpochTicks;
+        return ticks < FirstOffsetTicks ? FirstOffsetTicks : ticks > LastOffsetTicks ? LastOffsetTicks : (long) ticks;
     }
 
     /// <inheritdoc />
@@ -299,7 +311,25 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// https://tc39.es/proposal-temporal/#sec-temporal-getnamedtimezonenexttransition for a .NET zone, which keeps no list
+    /// of its transitions: its adjustment rules say on which days one may fall - where daylight
+    /// saving time starts or ends, or a rule starts or ends and with it, perhaps, the base offset - but a
+    /// <see cref="TimeZoneInfo.TransitionTime"/> is a wall-clock time in the offset in force before it, and a rule's base
+    /// offset can differ from the zone's. So each candidate day is searched, by halving, for the instant
+    /// <see cref="TimeZoneInfo.GetUtcOffset(DateTime)"/> changes; a day on which it does not is no transition. Nothing
+    /// past the last rule changes, and nothing before the first one is known. .NET has no dates outside the years 1 to 9999,
+    /// so no transition falls there, although a rule that never ends would go on having them.
+    /// </remarks>
     public virtual BigInteger? GetNextTransition(string timeZoneId, BigInteger epochNanoseconds)
+        => FindTransition(timeZoneId, epochNanoseconds, next: true);
+
+    /// <inheritdoc />
+    /// <remarks>Found as <see cref="GetNextTransition"/> finds the next one.</remarks>
+    public virtual BigInteger? GetPreviousTransition(string timeZoneId, BigInteger epochNanoseconds)
+        => FindTransition(timeZoneId, epochNanoseconds, next: false);
+
+    private BigInteger? FindTransition(string timeZoneId, BigInteger epochNanoseconds, bool next)
     {
         if (string.Equals(timeZoneId, "UTC", StringComparison.Ordinal) ||
             string.Equals(timeZoneId, "Etc/UTC", StringComparison.Ordinal))
@@ -308,130 +338,123 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
         }
 
         var tz = ResolveTimeZone(timeZoneId);
-        if (tz is null)
+        return tz is null ? null : FindTransition(tz, epochNanoseconds, next);
+    }
+
+    internal static BigInteger? FindTransition(TimeZoneInfo tz, BigInteger epochNanoseconds, bool next)
+    {
+        var rules = tz.GetAdjustmentRules();
+        if (rules.Length == 0)
         {
             return null;
         }
 
-        // TimeZoneInfo doesn't directly expose transitions, so we approximate
-        // by checking adjustment rules
-        var adjustmentRules = tz.GetAdjustmentRules();
-        if (adjustmentRules.Length == 0)
+        // No offset changes outside the bounds this keeps to, so from an instant out there the search starts at the nearest one.
+        // A transition is on a whole tick, so comparing it with the instant in nanoseconds, below, decides "strictly after" and
+        // "strictly before" exactly.
+        var instant = OffsetTicks(epochNanoseconds);
+        foreach (var day in CandidateTransitionDays(rules, new DateTime(instant), next))
         {
-            return null;
-        }
-
-        var bigTicksNext = epochNanoseconds / NanosecondsPerTick + UnixEpochTicks;
-        if (bigTicksNext < DateTime.MinValue.Ticks || bigTicksNext > DateTime.MaxValue.Ticks)
-        {
-            return null;
-        }
-
-        var currentUtc = new DateTime((long) bigTicksNext, DateTimeKind.Utc);
-
-        // Find the next transition - this is an approximation
-        foreach (var rule in adjustmentRules)
-        {
-            if (rule.DateEnd < currentUtc.Date)
-                continue;
-
-            var year = rule.DateStart.Year;
-            if (currentUtc.Year > year)
-                year = currentUtc.Year;
-
-            // Check DST start transition
-            var dstStart = GetTransitionDateTime(rule.DaylightTransitionStart, year);
-            if (dstStart > currentUtc)
+            // A candidate day is a local or a UTC date; the instant a change falls on is within a day of it either way.
+            var from = System.Math.Max(day.Ticks - TimeSpan.TicksPerDay, FirstOffsetTicks);
+            var to = System.Math.Min(day.Ticks + 2 * TimeSpan.TicksPerDay, LastOffsetTicks);
+            if (next)
             {
-                var transitionTicks = (dstStart.Ticks - UnixEpochTicks);
-                return (BigInteger) transitionTicks * NanosecondsPerTick;
+                from = System.Math.Max(from, instant);
+            }
+            else
+            {
+                to = System.Math.Min(to, instant);
             }
 
-            // Check DST end transition
-            var dstEnd = GetTransitionDateTime(rule.DaylightTransitionEnd, year);
-            if (dstEnd > currentUtc)
+            if (from < to && FirstOffsetChange(tz, from, to) is { } change)
             {
-                var transitionTicks = (dstEnd.Ticks - UnixEpochTicks);
-                return (BigInteger) transitionTicks * NanosecondsPerTick;
-            }
-
-            // Try next year
-            if (year < rule.DateEnd.Year)
-            {
-                year++;
-                dstStart = GetTransitionDateTime(rule.DaylightTransitionStart, year);
-                var transitionTicks = (dstStart.Ticks - UnixEpochTicks);
-                return (BigInteger) transitionTicks * NanosecondsPerTick;
+                var transition = ((BigInteger) change - UnixEpochTicks) * NanosecondsPerTick;
+                if (next ? transition > epochNanoseconds : transition < epochNanoseconds)
+                {
+                    return transition;
+                }
             }
         }
 
         return null;
     }
 
-    /// <inheritdoc />
-    public virtual BigInteger? GetPreviousTransition(string timeZoneId, BigInteger epochNanoseconds)
+    /// <summary>
+    /// The days of <paramref name="rules"/> on which a zone's offset may change, nearest to <paramref name="instant"/> first,
+    /// after it or before it: each rule's start and end, and its daylight saving time's start and end in the years around
+    /// the instant - two years of a rule with daylight saving time hold at least one change.
+    /// </summary>
+    private static List<DateTime> CandidateTransitionDays(TimeZoneInfo.AdjustmentRule[] rules, DateTime instant, bool next)
     {
-        if (string.Equals(timeZoneId, "UTC", StringComparison.Ordinal) ||
-            string.Equals(timeZoneId, "Etc/UTC", StringComparison.Ordinal))
+        var days = new List<DateTime>();
+        foreach (var rule in rules)
         {
-            return null;
-        }
-
-        var tz = ResolveTimeZone(timeZoneId);
-        if (tz is null)
-        {
-            return null;
-        }
-
-        var adjustmentRules = tz.GetAdjustmentRules();
-        if (adjustmentRules.Length == 0)
-        {
-            return null;
-        }
-
-        var bigTicksPrev = epochNanoseconds / NanosecondsPerTick + UnixEpochTicks;
-        if (bigTicksPrev < DateTime.MinValue.Ticks || bigTicksPrev > DateTime.MaxValue.Ticks)
-        {
-            return null;
-        }
-
-        var currentUtc = new DateTime((long) bigTicksPrev, DateTimeKind.Utc);
-        BigInteger? lastTransition = null;
-
-        foreach (var rule in adjustmentRules)
-        {
-            if (rule.DateStart > currentUtc.Date)
-                break;
-
-            var year = currentUtc.Year;
-            if (rule.DateEnd.Year < year)
-                year = rule.DateEnd.Year;
-
-            // Check DST transitions in current and previous years
-            for (var y = year; y >= rule.DateStart.Year && y >= currentUtc.Year - 1; y--)
+            var start = rule.DateStart.Date;
+            var end = rule.DateEnd.Date;
+            if (next ? end.Ticks < instant.Ticks - TimeSpan.TicksPerDay : start.Ticks > instant.Ticks + TimeSpan.TicksPerDay)
             {
-                var dstEnd = GetTransitionDateTime(rule.DaylightTransitionEnd, y);
-                if (dstEnd < currentUtc)
+                continue;
+            }
+
+            days.Add(start);
+            days.Add(end < DateTime.MaxValue.Date ? end.AddDays(1) : end);
+
+            var first = next ? System.Math.Max(start.Year, instant.Year - 1) : System.Math.Max(start.Year, System.Math.Min(end.Year, instant.Year + 1) - 2);
+            var last = next ? System.Math.Min(end.Year, first + 2) : System.Math.Min(end.Year, instant.Year + 1);
+            for (var year = first; year <= last; year++)
+            {
+                if (TransitionDay(rule.DaylightTransitionStart, year) is { } daylightStart)
                 {
-                    var transitionTicks = (dstEnd.Ticks - UnixEpochTicks);
-                    var candidate = (BigInteger) transitionTicks * NanosecondsPerTick;
-                    if (lastTransition is null || candidate > lastTransition)
-                        lastTransition = candidate;
+                    days.Add(daylightStart);
                 }
 
-                var dstStart = GetTransitionDateTime(rule.DaylightTransitionStart, y);
-                if (dstStart < currentUtc)
+                if (TransitionDay(rule.DaylightTransitionEnd, year) is { } daylightEnd)
                 {
-                    var transitionTicks = (dstStart.Ticks - UnixEpochTicks);
-                    var candidate = (BigInteger) transitionTicks * NanosecondsPerTick;
-                    if (lastTransition is null || candidate > lastTransition)
-                        lastTransition = candidate;
+                    days.Add(daylightEnd);
                 }
             }
         }
 
-        return lastTransition;
+        days.Sort();
+        if (!next)
+        {
+            days.Reverse();
+        }
+
+        return days;
     }
+
+    /// <summary>
+    /// The tick in (<paramref name="from"/>, <paramref name="to"/>] at which <paramref name="tz"/>'s offset first differs
+    /// from its offset at <paramref name="from"/>, or <see langword="null"/> when the two ends have one offset. A window is
+    /// three days, which no zone has changed its offset twice in.
+    /// </summary>
+    private static long? FirstOffsetChange(TimeZoneInfo tz, long from, long to)
+    {
+        var before = OffsetAt(tz, from);
+        if (OffsetAt(tz, to) == before)
+        {
+            return null;
+        }
+
+        while (to - from > 1)
+        {
+            var middle = from + (to - from) / 2;
+            if (OffsetAt(tz, middle) == before)
+            {
+                from = middle;
+            }
+            else
+            {
+                to = middle;
+            }
+        }
+
+        return to;
+    }
+
+    private static TimeSpan OffsetAt(TimeZoneInfo tz, long utcTicks) => tz.GetUtcOffset(new DateTime(utcTicks, DateTimeKind.Utc));
 
     /// <inheritdoc />
     public virtual bool IsValidTimeZone(string timeZoneId)
@@ -607,14 +630,7 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
             return tz.Id;
         }
 
-        // On Windows, try to find IANA ID
-        // First check if input was already IANA (case-insensitive match)
-        if (IanaCanonicalCasing.TryGetValue(timeZoneId, out var canonicalIana))
-        {
-            return canonicalIana;
-        }
-
-        // Try reverse lookup via cached dictionary
+        // On Windows, try to find IANA ID by reverse lookup via cached dictionary
         if (WindowsToIana.TryGetValue(tz.Id, out var ianaId))
         {
             return ianaId;
@@ -640,47 +656,43 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
             return local.Id;
         }
 
-        // Try to find IANA equivalent via cached reverse lookup
-        if (WindowsToIana.TryGetValue(local.Id, out var ianaId))
-        {
-            return ianaId;
-        }
-
-        return local.Id;
+        return TryGetIanaIdForWindowsId(local.Id, out var ianaId) ? ianaId : local.Id;
     }
 
     /// <summary>
-    /// Gets the primary IANA identifier for a timezone, resolving aliases.
-    /// E.g., "Asia/Calcutta" → "Asia/Kolkata", "America/Atka" → "America/Adak".
+    /// The IANA name of a Windows time zone Id: this provider's own table first, so a zone keeps the name it
+    /// has always had here, then CLDR's for every other zone - .NET's copy of it on .NET 8 and later, else Jint's.
     /// </summary>
+    internal static bool TryGetIanaIdForWindowsId(string windowsId, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? ianaId)
+    {
+        if (WindowsToIana.TryGetValue(windowsId, out ianaId))
+        {
+            return true;
+        }
+
+#if NET8_0_OR_GREATER
+        // False for every zone where .NET runs without ICU (invariant globalization, or NLS on Windows).
+        if (TimeZoneInfo.TryConvertWindowsIdToIanaId(windowsId, out ianaId))
+        {
+            return true;
+        }
+#endif
+
+        return Intl.Data.MetaZoneData.TryGetNameOfWindowsZone(windowsId, out ianaId);
+    }
+
+    /// <summary>
+    /// Gets the primary identifier of a time zone: a Link resolves to a zone in its own country, and every alias of UTC to "UTC".
+    /// </summary>
+    /// <remarks>
+    /// <c>Asia/Calcutta</c> answers <c>Asia/Kolkata</c>, while <c>Europe/Amsterdam</c> stays itself although the tz database
+    /// links it to <c>Europe/Brussels</c>. A name only the system knows is its own primary.
+    /// </remarks>
     public virtual string? GetPrimaryTimeZoneIdentifier(string timeZoneId)
     {
         if (string.IsNullOrEmpty(timeZoneId))
         {
             return null;
-        }
-
-        // UTC variants all map to "UTC"
-        if (timeZoneId.Equals("UTC", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("Etc/UTC", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("Etc/GMT", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("Etc/UCT", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("Etc/GMT0", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("Etc/GMT+0", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("Etc/GMT-0", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("Etc/Greenwich", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("Etc/Universal", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("Etc/Zulu", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("UCT", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("GMT", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("GMT+0", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("GMT-0", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("GMT0", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("Greenwich", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("Universal", StringComparison.OrdinalIgnoreCase) ||
-            timeZoneId.Equals("Zulu", StringComparison.OrdinalIgnoreCase))
-        {
-            return "UTC";
         }
 
         // Offset strings are their own primary identifier
@@ -689,21 +701,23 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
             return CanonicalizeTimeZone(timeZoneId);
         }
 
-#if NET8_0_OR_GREATER
-        // Use .NET's IANA→Windows mapping to find the primary identifier
-        // Both "Asia/Calcutta" and "Asia/Kolkata" map to "India Standard Time"
-        // Then convert back to get the primary IANA name
-        if (TimeZoneInfo.TryConvertIanaIdToWindowsId(timeZoneId, out var windowsId))
+        if (Intl.Data.TimeZoneData.TryGetPrimaryIdentifier(timeZoneId, out var primary))
         {
-            if (TimeZoneInfo.TryConvertWindowsIdToIanaId(windowsId, out var primaryId))
-            {
-                return primaryId;
-            }
+            return primary;
         }
-#endif
 
-        // Fallback: resolve and return canonicalized form
         return CanonicalizeTimeZone(timeZoneId);
+    }
+
+    /// <summary>
+    /// The .NET zone <see cref="Instance"/> resolves an identifier to, the IANA-to-Windows mapping and Link targets
+    /// included: what <c>Intl.DateTimeFormat</c> reads a zone's daylight saving time from on an engine with this provider,
+    /// and its .NET names from where CLDR has none.
+    /// </summary>
+    internal static bool TryFindTimeZone(string timeZoneId, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out TimeZoneInfo? timeZone)
+    {
+        timeZone = Instance.ResolveTimeZone(timeZoneId);
+        return timeZone is not null;
     }
 
     private TimeZoneInfo? ResolveTimeZone(string timeZoneId)
@@ -779,9 +793,10 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
             return direct;
         }
 
-        // Try IANA to Windows mapping (case-insensitive via dictionary comparer)
+        // Try IANA to Windows mapping (case-insensitive via dictionary comparer): .NET has CLDR's only on .NET 8 and
+        // later with ICU.
         if (IsWindowsPlatform() &&
-            IanaToWindows.TryGetValue(id, out var windowsId) &&
+            (IanaToWindows.TryGetValue(id, out var windowsId) || Intl.Data.MetaZoneData.TryGetWindowsZone(id, out windowsId)) &&
             TimeZoneInfo.TryFindSystemTimeZoneById(windowsId, out var mapped))
         {
             return mapped;
@@ -913,8 +928,15 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
         var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var kvp in IanaToWindows)
         {
-            // First IANA name wins for each Windows ID
-            if (!dict.ContainsKey(kvp.Value))
+            if (ApproximatedByWindowsZone.Contains(kvp.Key))
+            {
+                continue;
+            }
+
+            // The first Area/Location name wins for each Windows ID, and a bare legacy name only where no city
+            // follows it: FLE Standard Time is Europe/Helsinki, not EET, which tzdata 2024b made a Link to
+            // Europe/Athens.
+            if (!dict.TryGetValue(kvp.Value, out var named) || (!IsAreaLocation(named) && IsAreaLocation(kvp.Key)))
             {
                 dict[kvp.Value] = kvp.Key;
             }
@@ -922,6 +944,8 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
 
         return dict;
     }
+
+    private static bool IsAreaLocation(string ianaId) => ianaId.Contains('/');
 
     private static List<string> BuildAvailableTimeZones()
     {
@@ -936,35 +960,12 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
             }
             else
             {
-                // Use cached reverse lookup instead of linear scan
-                result.Add(WindowsToIana.TryGetValue(zone.Id, out var iana) ? iana : zone.Id);
+                result.Add(TryGetIanaIdForWindowsId(zone.Id, out var iana) ? iana : zone.Id);
             }
         }
 
         result.Add("UTC");
         return result.OrderBy(x => x, StringComparer.Ordinal).ToList();
-    }
-
-    private static Dictionary<string, string> BuildCanonicalCasingDict()
-    {
-        var dict = new Dictionary<string, string>(IanaToWindows.Count, StringComparer.OrdinalIgnoreCase);
-        foreach (var key in IanaToWindows.Keys)
-        {
-            dict[key] = key;
-        }
-
-#if NET8_0_OR_GREATER
-        // Also add system timezone IDs (from .NET 6 onwards these include IANA IDs)
-        foreach (var tz in TimeZoneInfo.GetSystemTimeZones())
-        {
-            if (!dict.ContainsKey(tz.Id))
-            {
-                dict[tz.Id] = tz.Id;
-            }
-        }
-#endif
-
-        return dict;
     }
 
     private static long DaysSinceEpoch(int year, int month, int day)
@@ -1060,36 +1061,30 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
         "Singapore", "Turkey",
     };
 
-    private static DateTime GetTransitionDateTime(TimeZoneInfo.TransitionTime transition, int year)
+    /// <summary>
+    /// The date a rule's transition falls on in <paramref name="year"/> - its time of day is in the rule's offset - or
+    /// <see langword="null"/> for a rule without daylight saving time, whose transitions may be left unset.
+    /// </summary>
+    private static DateTime? TransitionDay(TimeZoneInfo.TransitionTime transition, int year)
     {
+        if (transition.Month is < 1 or > 12)
+        {
+            return null;
+        }
+
         if (transition.IsFixedDateRule)
         {
-            return new DateTime(year, transition.Month, transition.Day,
-                transition.TimeOfDay.Hour, transition.TimeOfDay.Minute, transition.TimeOfDay.Second);
+            return new DateTime(year, transition.Month, System.Math.Min(transition.Day, DateTime.DaysInMonth(year, transition.Month)));
         }
 
-        // Floating rule (e.g., "second Sunday of March")
+        // Floating rule (e.g., "second Sunday of March"), week 5 being the last one in the month
         var firstDayOfMonth = new DateTime(year, transition.Month, 1);
-        var firstDayOfWeek = (int) firstDayOfMonth.DayOfWeek;
-        var targetDayOfWeek = (int) transition.DayOfWeek;
-
-        var daysToAdd = (targetDayOfWeek - firstDayOfWeek + 7) % 7;
-        daysToAdd += (transition.Week - 1) * 7;
-
-        // Handle "last week" case (Week == 5)
-        if (transition.Week == 5)
+        var day = 1 + ((int) transition.DayOfWeek - (int) firstDayOfMonth.DayOfWeek + 7) % 7 + (transition.Week - 1) * 7;
+        while (day > DateTime.DaysInMonth(year, transition.Month))
         {
-            var lastDayOfMonth = DateTime.DaysInMonth(year, transition.Month);
-            var candidate = firstDayOfMonth.AddDays(daysToAdd);
-            while (candidate.Day > lastDayOfMonth || candidate.Month != transition.Month)
-            {
-                daysToAdd -= 7;
-                candidate = firstDayOfMonth.AddDays(daysToAdd);
-            }
+            day -= 7;
         }
 
-        var transitionDate = firstDayOfMonth.AddDays(daysToAdd);
-        return new DateTime(transitionDate.Year, transitionDate.Month, transitionDate.Day,
-            transition.TimeOfDay.Hour, transition.TimeOfDay.Minute, transition.TimeOfDay.Second);
+        return new DateTime(year, transition.Month, day);
     }
 }

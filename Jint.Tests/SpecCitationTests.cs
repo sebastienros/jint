@@ -266,65 +266,48 @@ internal static class SpecCitations
 
     private static readonly string[] _scanned = [".cs", ".md", ".js", ".json", ".txt", ".props", ".targets", ".csproj", ".yml"];
 
-    private static readonly string[] _skipped = [".git", ".vs", ".idea", "bin", "obj", "node_modules", "packages", "TestResults", "artifacts"];
-
     /// <summary>
     /// Every citation in the repository, in no particular order.
     /// </summary>
     internal static IReadOnlyList<SpecCitation> InRepository()
     {
-        var root = AgentInstructionFiles.RepositoryRoot;
         var found = new List<SpecCitation>();
-        Collect(root, root, found);
+        foreach (var file in RepositoryFiles.Below(AgentInstructionFiles.RepositoryRoot))
+        {
+            if (_scanned.Contains(Path.GetExtension(file), StringComparer.OrdinalIgnoreCase))
+            {
+                Collect(file, found);
+            }
+        }
+
         return found;
     }
 
-    private static void Collect(string root, string directory, List<SpecCitation> found)
+    private static void Collect(string file, List<SpecCitation> found)
     {
-        foreach (var file in Directory.EnumerateFiles(directory))
+        var relative = AgentInstructionFiles.Relative(file);
+        var line = 0;
+        foreach (var text in File.ReadLines(file))
         {
-            if (!_scanned.Contains(Path.GetExtension(file), StringComparer.OrdinalIgnoreCase))
+            line++;
+            if (text.IndexOf("tc39.es/", StringComparison.Ordinal) < 0)
             {
                 continue;
             }
 
-            var relative = file.Substring(root.Length)
-                .TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-                .Replace('\\', '/');
-
-            var line = 0;
-            foreach (var text in File.ReadLines(file))
+            foreach (Match match in _citation.Matches(text))
             {
-                line++;
-                if (text.IndexOf("tc39.es/", StringComparison.Ordinal) < 0)
+                var anchor = match.Groups[2].Value;
+
+                // "sec-..." is how AGENTS.md writes the shape of a citation, not a citation.
+                if (anchor.Length == 0 || anchor.IndexOf("..", StringComparison.Ordinal) >= 0)
                 {
                     continue;
                 }
 
-                foreach (Match match in _citation.Matches(text))
-                {
-                    var anchor = match.Groups[2].Value;
-
-                    // "sec-..." is how AGENTS.md writes the shape of a citation, not a citation.
-                    if (anchor.Length == 0 || anchor.IndexOf("..", StringComparison.Ordinal) >= 0)
-                    {
-                        continue;
-                    }
-
-                    var location = relative + ":" + line.ToString(CultureInfo.InvariantCulture);
-                    found.Add(new SpecCitation(match.Groups[1].Value, anchor, location));
-                }
+                var location = relative + ":" + line.ToString(CultureInfo.InvariantCulture);
+                found.Add(new SpecCitation(match.Groups[1].Value, anchor, location));
             }
-        }
-
-        foreach (var child in Directory.EnumerateDirectories(directory))
-        {
-            if (_skipped.Contains(Path.GetFileName(child), StringComparer.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            Collect(root, child, found);
         }
     }
 }

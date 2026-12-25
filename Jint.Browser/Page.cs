@@ -41,6 +41,9 @@ namespace Jint.Browser;
 public sealed partial class Page : IAsyncDisposable
 {
     private readonly PageLoop _loop;
+
+    /// <summary>The page's loop, which a parse waiting for a script lets serve the reads a caller is polling with.</summary>
+    internal PageLoop Loop => _loop;
     private readonly PageRecorder _recorder;
     private readonly PageNetworkRecorder _requests;
     private readonly BrowserOptions _options;
@@ -92,14 +95,22 @@ public sealed partial class Page : IAsyncDisposable
     private readonly object _closeGate = new();
     private Task? _closeTask;
 
-    private Page(BrowserContext context, BrowserOptions options, PageRecorder recorder, BrowsingContextHandle? windowHandle)
+    private Page(BrowserContext context, BrowserOptions options, PageRecorder recorder, BrowsingContextHandle? windowHandle, bool lazyInitialAboutBlank)
     {
         Context = context;
         WindowHandle = windowHandle ?? new BrowsingContextHandle();
         _options = options;
         _recorder = recorder;
-        Emulation = new EmulationState(options.Viewport, options.UserAgent) { TouchEnabled = options.HasTouch };
-        _requests = new PageNetworkRecorder(options.MaxRecordedEvents, options.MaxCapturedResponseBytes, () => _loaderId, () => _url);
+        Emulation = new EmulationState(context.Viewport, options.UserAgent) { TouchEnabled = context.HasTouch };
+
+        // The browser's defaults, then the context's over them, before the loop builds the first engine — so
+        // the blank document and the first one navigated to both parse in the emulated media.
+        Emulation.ApplyMediaDefaults(options.MediaEmulation);
+        Emulation.ApplyMediaDefaults(context.MediaEmulation);
+        _requests = new PageNetworkRecorder(options.MaxRecordedEvents, options.MaxCapturedResponseBytes, () => _loaderId, () => _url)
+        {
+            Router = new PageRouter(_routes, context.Routes),
+        };
         _network = context.Network;
         _workers = new ThreadPerWorkerProvider(this, _network, _requests, options);
         _mainFrame = Frame.Detached(this);
@@ -107,12 +118,20 @@ public sealed partial class Page : IAsyncDisposable
             "Jint.Browser page loop",
             options.PumpIdle,
             () => BuildEngine("about:blank", ""),
-            exception => recorder.Add(PumpErrorKind(exception), exception.Message, "PageLoop"),
-            ReportTitleAtEndOfTurn);
+            PumpFailed,
+            ReportTitleAtEndOfTurn,
+            lazyInitialEngine: lazyInitialAboutBlank,
+            onInitialEngine: lazyInitialAboutBlank ? InitializeLazyAboutBlank : null);
 
         // The recorder is built before the page, so it is told here where to read the page's URL from — the
         // same volatile field the network log reads, so an error and a request name one document.
         recorder.DocumentUrl = () => _url;
+    }
+
+    private void InitializeLazyAboutBlank(Engine engine)
+    {
+        LoadInto(engine, "about:blank", "", response: null, referrer: "", onPhase: null, NextLoaderId(), creator: null, signalNavigation: false);
+        RecordFirstHistoryEntry(engine);
     }
 
     /// <summary>
@@ -123,6 +142,8 @@ public sealed partial class Page : IAsyncDisposable
     /// </remarks>
     private void ReportTitleAtEndOfTurn(Engine engine)
     {
+        SignalTurnEnded();
+
         if (_observer is null)
         {
             return;
@@ -152,6 +173,22 @@ public sealed partial class Page : IAsyncDisposable
         observer.TitleChanged(title);
     }
 
+    /// <summary>Records what erupted from the pump, and tells the watcher when it was a budget stopping a task.</summary>
+    /// <remarks>
+    /// Runs on the loop, after the stopped task's bracket has closed and before any other turn opens, which is
+    /// what lets the watcher name the turn that stopped. A protocol command awaiting a promise of that very
+    /// turn is answered from it; see <see cref="IPageObserver.TaskStopped"/>.
+    /// </remarks>
+    private void PumpFailed(Exception exception)
+    {
+        _recorder.Add(PumpErrorKind(exception), exception.Message, "PageLoop");
+
+        if (PageBudget.IsBudgetFailure(exception))
+        {
+            _observer?.TaskStopped(exception);
+        }
+    }
+
     /// <summary>What a page calls something that erupts from its pump rather than from a callback.</summary>
     /// <remarks>
     /// A turn that ran out of its budget is not a callback that threw, and a host reading the log needs to
@@ -169,11 +206,14 @@ public sealed partial class Page : IAsyncDisposable
     /// <remarks>
     /// It outlives every document, because that is what an override means: the engine factory reads it when
     /// it builds the next one, and the window installer reads it on every access. The <c>Emulation</c>
-    /// domain is what writes it, on the loop thread; nothing public exposes it yet.
+    /// domain is what writes it, on the loop thread, and so do the public emulation members —
+    /// <see cref="SetViewportAsync(Jint.Browser.Viewport)"/>, <see cref="SetTouchEmulationAsync"/> and
+    /// <see cref="EmulateMediaAsync"/> — which are mailbox requests over the same state rather than a second
+    /// copy of it.
     /// </remarks>
     internal EmulationState Emulation { get; }
 
-    /// <summary>The page's only scripted frame; child frames are parsed and listed but do not run script.</summary>
+    /// <summary>The page's main frame, whose child frames are listed under it.</summary>
     public Frame MainFrame => _mainFrame;
 
     /// <summary>The URL of the document currently loaded.</summary>
@@ -212,6 +252,13 @@ public sealed partial class Page : IAsyncDisposable
 
     /// <summary>What the page's scripts printed, oldest first, formatted the way a console would.</summary>
     public IReadOnlyList<string> ConsoleMessages => _recorder.ConsoleMessages;
+
+    /// <summary>
+    /// What the page's scripts printed, oldest first, each with the level of the <c>console</c> method that
+    /// printed it — so a caller can ask for the errors without parsing text.
+    /// </summary>
+    /// <remarks>The same messages, and the same bound, as <see cref="ConsoleMessages"/>.</remarks>
+    public IReadOnlyList<PageConsoleMessage> ConsoleEntries => _recorder.ConsoleEntries;
 
     /// <summary>Raised when the page calls <c>alert</c>, <c>confirm</c> or <c>prompt</c>.</summary>
     /// <remarks>
@@ -494,6 +541,11 @@ public sealed partial class Page : IAsyncDisposable
     /// </remarks>
     private void ArmNetworkIdle(string loaderId)
     {
+        if (_observer is null)
+        {
+            return;
+        }
+
         lock (_idleGate)
         {
             _idleLoaderId = loaderId;
@@ -615,14 +667,6 @@ public sealed partial class Page : IAsyncDisposable
     /// </remarks>
     internal string PendingLoaderId => _pendingLoaderId;
 
-    /// <summary>The page's viewport, which is a document's rather than the browser's once one overrides it.</summary>
-    internal Task<Viewport> ViewportAsync()
-        => _loop.PostAsync(engine => PageRuntime.Find(engine)?.Viewport ?? _options.Viewport);
-
-    /// <summary>Overrides what the page believes its window to be, announcing the change to its media queries.</summary>
-    internal Task SetViewportAsync(Viewport viewport)
-        => _loop.PostAsync(engine => PageRuntime.Find(engine)?.SetViewport(viewport));
-
     /// <summary>The context's network position, which owns the cookie jar every document read shares.</summary>
     internal PageNetwork Network => _network;
 
@@ -639,18 +683,25 @@ public sealed partial class Page : IAsyncDisposable
     internal static async Task<Page> CreateAsync(BrowserContext context, BrowserOptions options,
         BrowsingContextHandle? windowHandle = null, CrossPageNavigation? creator = null)
     {
-        var page = new Page(context, options, new PageRecorder(options.MaxRecordedEvents), windowHandle);
+        var lazyInitialAboutBlank = creator is null
+            && options.EngineConfiguration.Count == 0
+            && options.ConsoleSinkDecorator is null;
+        var page = new Page(context, options, new PageRecorder(options.MaxRecordedEvents), windowHandle, lazyInitialAboutBlank);
 
         try
         {
             await page._loop.StartAsync().ConfigureAwait(false);
 
-            // The loop built an engine on the way up, and it is already the about:blank engine this load
-            // wants, so the first document reuses it rather than replacing a realm nothing has run in.
-            await page._loop.PostAsync(engine => page.LoadInto(engine, "about:blank", "", response: null,
-                referrer: creator?.Referrer ?? "", onPhase: null, page.NextLoaderId(),
-                creator: creator is null ? null : new DocumentCreationFacts(creator.Origin, creator.BaseUrl))).ConfigureAwait(false);
-            await page._loop.PostAsync(page.RecordFirstHistoryEntry).ConfigureAwait(false);
+            if (!lazyInitialAboutBlank)
+            {
+                // The loop built an engine on the way up, and it is already the about:blank engine this load
+                // wants, so the first document reuses it rather than replacing a realm nothing has run in.
+                await page._loop.PostAsync(engine => page.LoadInto(engine, "about:blank", "", response: null,
+                    referrer: creator?.Referrer ?? "", onPhase: null, page.NextLoaderId(),
+                    creator: creator is null ? null : new DocumentCreationFacts(creator.Origin, creator.BaseUrl),
+                    signalNavigation: false)).ConfigureAwait(false);
+                await page._loop.PostAsync(page.RecordFirstHistoryEntry).ConfigureAwait(false);
+            }
         }
         catch
         {
@@ -738,11 +789,12 @@ public sealed partial class Page : IAsyncDisposable
                 engine.Tasks.ProcessTask();
                 PageRuntime.Find(engine)?.UpdateRendering();
             }
-            catch (Exception exception) when (PageBudget.IsBudgetFailure(exception))
+            catch (Exception exception)
             {
-                // A job that ran out of budget ends; the wait does not, because the next drain gets a budget
-                // of its own and the caller's own ceiling is what bounds this loop.
-                _recorder.Add(PageErrorKind.BudgetExceeded, exception.Message, "PageLoop");
+                // A task that fails ends; the wait does not, because the next one has limits of its own and the
+                // caller's ceiling is what bounds this loop. Timing alone decides whether a task runs here or in
+                // the page's own loop, so its failure is reported the same way in both.
+                PumpFailed(exception);
             }
 
             if (engine.Tasks.TimeUntilNextScheduledWork is not { } next)

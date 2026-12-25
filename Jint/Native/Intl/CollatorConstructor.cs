@@ -45,7 +45,7 @@ internal sealed partial class CollatorConstructor : Constructor
         // supplementalData.xml's <parentLocales component="collations"> makes zh_Hant its collation
         // parent, whose file defines only a defaultCollation. A row for it would report a set
         // Intl.Collator cannot resolve, because "yue" matches no element of
-        // IntlUtilities.GetAvailableLocales() - Intl.Collator.supportedLocalesOf(['yue']) is empty
+        // IntlUtilities.GetCultureLocales() - Intl.Collator.supportedLocalesOf(['yue']) is empty
         // and new Intl.Collator('yue') resolves to the default locale - so the two views would
         // disagree again. Reporting it needs "yue" to become an available Collator locale first.
     };
@@ -169,19 +169,24 @@ internal sealed partial class CollatorConstructor : Constructor
     {
         var locales = arguments.At(0);
         var options = arguments.At(1);
-        // (handled by runtime)
 
-        // Get options object
+        // https://tc39.es/ecma402/#sec-initializecollator: OrdinaryCreateFromConstructor reads
+        // newTarget.prototype first, then CanonicalizeLocaleList and CoerceOptionsToObject, so a throwing
+        // locales argument is the error the caller sees, not an options one.
+        var proto = GetPrototypeFromConstructor(newTarget, static intrinsics => intrinsics.Collator.PrototypeObject);
+        var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
         var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);
 
-        // Validate localeMatcher option first (must be done before other processing). The resolved
-        // value is threaded through rather than re-read inside ResolveLocale: the spec reads the
-        // option exactly once, so a second Get would run a user-supplied getter a second time.
+        // usage is read before ResolveOptions because the locale data ResolveOptions resolves against
+        // depends on it, then ResolveOptions reads localeMatcher and the collation, numeric and caseFirst
+        // descriptors. The resolved localeMatcher is threaded through rather than re-read inside
+        // ResolveLocale: the spec reads the option exactly once, so a second Get would run a user-supplied
+        // getter a second time.
+        var usage = GetStringOption(optionsObj, "usage", in UsageValues, "sort");
         var localeMatcher = GetStringOption(optionsObj, "localeMatcher", in LocaleMatcherValues, "best fit");
 
         // Resolve locale
-        var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
-        var availableLocales = IntlUtilities.GetAvailableLocales();
+        var availableLocales = IntlUtilities.GetCultureLocales();
         var resolvedLocale = ResolveCollatorLocale(_engine, availableLocales, requestedLocales, localeMatcher);
 
         // Parse Unicode extensions from the first requested locale (if any) since resolved locale may strip them
@@ -194,11 +199,10 @@ internal sealed partial class CollatorConstructor : Constructor
         }
 
         // Get options (options override unicode extensions)
-        var usage = GetStringOption(optionsObj, "usage", in UsageValues, "sort");
-        var sensitivity = GetSensitivity(optionsObj);
         var collation = GetCollationOption(optionsObj, uCollation, resolvedLocale);
         var numeric = GetNumericOption(optionsObj, uNumeric);
         var caseFirst = GetCaseFirstOption(optionsObj, uCaseFirst);
+        var sensitivity = GetSensitivity(optionsObj);
 
         // Build locale with unicode extensions - include extension if it was present AND final value matches
         var finalLocale = BuildLocaleWithExtensions(resolvedLocale,
@@ -217,9 +221,6 @@ internal sealed partial class CollatorConstructor : Constructor
 
         // Map sensitivity to CompareOptions
         var compareOptions = MapSensitivityToCompareOptions(sensitivity, ignorePunctuation);
-
-        // Get prototype from newTarget (for cross-realm construction)
-        var proto = GetPrototypeFromConstructor(newTarget, static intrinsics => intrinsics.Collator.PrototypeObject);
 
         return new JsCollator(
             _engine,
@@ -251,17 +252,16 @@ internal sealed partial class CollatorConstructor : Constructor
             extensions.Add("co-" + collation);
         }
 
-        // Add kn (numeric) extension if extension was present and final value matches extension value
-        // Per spec: canonical form is just "kn" for true, don't include for false (default)
-        if (uNumeric.HasValue && numeric == uNumeric.Value && numeric)
+        // Add kn (numeric) extension if extension was present and final value matches extension value.
+        // The canonical form of "true" is the bare key; "false" is a value like any other.
+        if (uNumeric.HasValue && numeric == uNumeric.Value)
         {
-            extensions.Add("kn");
+            extensions.Add(numeric ? "kn" : "kn-false");
         }
 
         // Add kf (caseFirst) extension if extension was present and final value matches
         if (uCaseFirst != null &&
-            string.Equals(caseFirst, uCaseFirst, StringComparison.Ordinal) &&
-            !string.Equals(caseFirst, "false", StringComparison.Ordinal))
+            string.Equals(caseFirst, uCaseFirst, StringComparison.Ordinal))
         {
             extensions.Add("kf-" + caseFirst);
         }
@@ -518,7 +518,7 @@ internal sealed partial class CollatorConstructor : Constructor
     {
 
         var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
-        var availableLocales = IntlUtilities.GetAvailableLocales();
+        var availableLocales = IntlUtilities.GetCultureLocales();
 
         // Validate localeMatcher option
         var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);

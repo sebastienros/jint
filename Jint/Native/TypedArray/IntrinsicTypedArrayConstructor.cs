@@ -67,6 +67,7 @@ internal sealed partial class IntrinsicTypedArrayConstructor : Constructor
                 var mappedValue = mapping
                     ? ((ICallable) mapFunction).Call(thisArg, kValue, k)
                     : kValue;
+                _engine.CheckAmortizedConstraintsAfterNativeStep();
                 iteratorTarget[k] = mappedValue;
             }
 
@@ -79,14 +80,14 @@ internal sealed partial class IntrinsicTypedArrayConstructor : Constructor
         }
 
         var arrayLike = TypeConverter.ToObject(_realm, source);
-        var len = arrayLike.GetLength();
+        var len = arrayLike.LengthOfArrayLike();
 
         var argumentList = new JsValue[] { JsNumber.Create(len) };
         var targetObj = TypedArrayCreate(_realm, (IConstructor) c, argumentList);
         targetObj._viewedArrayBuffer.AssertNotImmutable();
 
         var invoker = mapping ? CallbackInvoker.Create(_engine, (ICallable) mapFunction, 2) : default;
-        for (uint k = 0; k < len; ++k)
+        for (ulong k = 0; k < len; ++k)
         {
             var Pk = JsNumber.Create(k);
             var kValue = arrayLike.Get(Pk);
@@ -160,7 +161,7 @@ internal sealed partial class IntrinsicTypedArrayConstructor : Constructor
             {
                 Throw.TypeError(realm, "TypedArray is out of bounds");
             }
-            if (newTypedArray.GetLength() < number._value)
+            if (taRecord.Object.GetLength() < number._value)
             {
                 Throw.TypeError(realm, "Derived TypedArray constructor created an array which was too small");
             }

@@ -180,7 +180,10 @@ interop, or arbitrary code execution with the worker's identity.
   and projected members.
 - `AllowGetType` does not expose the static `System.Type.GetType(string)` family. Its
   `clrHelper` type-widening operations also enforce the namespace type policy.
-- `AllowSystemReflection` gates namespace discovery and wrapping for `System.Reflection`.
+- `AllowSystemReflection` gates namespace discovery and wrapping for `System.Reflection` and for the runtime
+  handles (`RuntimeTypeHandle`, `RuntimeMethodHandle`, `RuntimeFieldHandle`, `ModuleHandle`). While it is off, a
+  projected `Type` hides its reflection-invocation and handle-shaped members, and a refused value is a catchable
+  `TypeError`. `Type.GetTypeArray` is hidden with `GetType` while `AllowGetType` is off.
 - `ForUntrustedCode` resets all three controls and removes configured assemblies.
 - `ExposeDetailedResolutionErrors` is disabled by default.
 
@@ -637,11 +640,20 @@ incorrect authorization context, cross-request disclosure, crashes, or hangs.
   unwrap or import, or a host thread is parked on `Engine.Tasks.WaitForScheduledWork` or its
   asynchronous form; Jint yields and transfers the reserved engine one callback turn at a time
   without admitting unrelated public callers.
+- A callback may also take its turn on an engine nothing is using, and a wait of the host's (an unwrap, or
+  `Engine.Tasks.WaitForScheduledWork`) may arrive during that turn. It lets the turn finish, within its own
+  timeout and cancellation. A callback that arrives while such a wait has begun but its window is not open
+  yet, or is closing, waits likewise. `Engine.Tasks.ProcessTasks` lets the turn finish too, for at most
+  `Options.Constraints.PromiseTimeout`, but opens no window, so it refuses a callback that arrives while it
+  runs. Nothing ever waits for an ordinary public entry, and every other entry, a blocking import included,
+  is still refused at once during such a turn.
 - How narrowly a window admits is decided by whether an operation token is in force under it, never by
   where the frame sits on the stack. A window opened under one — a host call that was handed a callback,
-  an outstanding async engine API — admits only callbacks issued under that same operation. A window
-  opened where none is in force is anonymous, and admits any callback this engine ever authorized,
-  including one whose operation ended long ago. A blocking drain therefore opens a window wherever it
+  an outstanding async engine API that starts script — admits only callbacks issued under that same
+  operation. A window opened where none is in force is anonymous, and admits any callback this engine ever
+  authorized, including one whose operation ended long ago. `UnwrapIfPromiseAsync` is of the second kind:
+  the operation that made its promise has ended, and the callback it waits for belongs to that one. A
+  blocking drain therefore opens a window wherever it
   runs, nested inside a running evaluation included, and it is anonymous exactly when the enclosing entry
   has not yet handed a callback to a host call. That is deliberate rather than an oversight, and a pump is
   deliberately not the same case: a pump executes no script, so a callback admitted there would be the only
@@ -661,10 +673,13 @@ incorrect authorization context, cross-request disclosure, crashes, or hangs.
 - Authorized callback transfers may wait for the preceding callback turn to release ownership.
   The fail-fast guarantee applies to unrelated public host entries, not this explicitly serialized
   continuation of the operation that already owns the engine.
-- An authorized callback arriving when no admission window is open is refused with the same
-  `InvalidOperationException` an unrelated caller receives. Waiting there would mean blocking on a
-  thread that may itself be blocked on that callback, so the refusal is deliberate rather than a
-  gap; a host must keep the engine inside a window for as long as its callbacks may arrive.
+- An authorized callback arriving while an ordinary entry or another callback has the engine, with no
+  admission window open and no unwrap outstanding, is refused with the same `InvalidOperationException` an
+  unrelated caller receives. Waiting there would mean blocking on a thread that may itself be blocked on
+  that callback, so the refusal is deliberate rather than a gap; a host must keep the engine inside a
+  window for as long as its callbacks may arrive.
+- An unwrap that waits for a callback's turn is stalled by a callback that blocks on the unwrapping thread,
+  until the unwrap's timeout or cancellation ends it. `UnwrapIfPromise(CancellationToken)` has no timeout.
 - A host that blocks its own engine turn on a *second* authorized callback — one it was not itself
   handed — can wedge the engine, because that callback can only run after the turn that is waiting
   for it. The shape already exists at the blocking drain; the park extends its reach by one frame.
@@ -1263,11 +1278,11 @@ returned value never sees it happen.
   than four:
   - `MaxStatements` — adding a listener adds its statements to the dispatch's count instead of
     starting a new one, so the second listener spends what the first one left.
-  - `TimeoutInterval` — the deadline is captured in `TimeConstraint.Reset` and nowhere else, so
-    one deadline spans the dispatch and a listener does not get a fresh interval.
+  - `TimeoutInterval` — the interval starts with the entry, so one deadline spans the dispatch
+    and a listener does not get a fresh interval.
   - `LimitMemory` — one accounting segment covers the dispatch, so the allocations are summed
     across listeners. Note that without the bracket this one would still be bounded, but *per
-    listener*: `Engine.BeginImplicitMemoryOperation` opens an operation on the first execution
+    listener*: `Engine.BeginImplicitOperation` opens an operation on the first execution
     context a listener pushes.
   - a host-written `Constraint` — reset on the same two edges as the built-ins, whatever it
     counts.
@@ -1301,10 +1316,11 @@ returned value never sees it happen.
   budgets part company differently ([TM-09](#tm-09-a-sequence-of-engine-entries-escapes-a-per-entry-budget)).
   A listener that answers with a promise has returned before the promise's reaction runs, and
   `Tasks.ProcessTasks` is not a bracket. So the reaction gets a **fresh** `MaxStatements`
-  allowance — the reset on the way out of the dispatch refilled it — and runs against a
-  `TimeoutInterval` deadline armed at that same moment; refilled *once*, note, because nothing
-  resets a constraint again until the engine is next entered, so every turn pumped after that
-  accumulates against the one allowance. Its **allocations, meanwhile, are still charged to the
+  allowance and a fresh `TimeoutInterval` — the reset on the way out of the dispatch refilled
+  both; refilled *once*, note, because nothing resets a constraint again until the engine is next
+  entered, so every turn pumped after that accumulates against the one allowance. The interval
+  counts only while such a turn runs, not while the host leaves the engine alone. Its
+  **allocations, meanwhile, are still charged to the
   request**, because a promise reaction captures the operation's accounting state when it is
   registered and resumes it when it runs. A constraint that fires in a pumped turn erupts from
   the host's pump — the invocation has long since returned, so there is no call left for it to

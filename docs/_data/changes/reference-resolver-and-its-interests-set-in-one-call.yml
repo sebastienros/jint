@@ -1,0 +1,8 @@
+page: clr
+kind: change
+title: "Reference resolver and its interests set in one call"
+v4: "`ReferenceResolver` and `ReferenceResolverInterests` are settable; setting the resolver resets the interests."
+v5: "Both are read-only; `SetReferencesResolver` is `SetReferenceResolver(resolver, interests)`."
+todo: "Call `options.SetReferenceResolver(resolver, interests)`."
+must: true
+refs: [3310]

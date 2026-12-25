@@ -447,6 +447,49 @@ public class GarbageCollectionTests
     }
 
     [Test]
+    public void SharedEvalCacheDoesNotRetainEngines()
+    {
+        // SharedEvalCache retains only immutable AST + static-analysis artifacts across engines, never
+        // JintScript handler trees, environments, or Engine/Realm references. Engines that populate and
+        // hit the shared eval cache must remain collectable once dropped.
+        const string evalSource = """
+            "use strict";
+            var sum = 0;
+            for (let i = 0; i < 4; i++) {
+                const x = i + 1;
+                sum += x;
+            }
+            function inc(n) { return n + 1; }
+            inc(sum);
+            """;
+
+        const int count = 20;
+        var references = new List<WeakReference>(count);
+        for (var i = 0; i < count; i++)
+        {
+            references.Add(EvalTwiceAndForget(evalSource));
+        }
+
+        GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+        GC.WaitForPendingFinalizers();
+        GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+
+        var aliveCount = references.Count(static r => r.IsAlive);
+        aliveCount.Should().Be(0, $"{aliveCount} of {count} engines were not collected — SharedEvalCache still pins engines.");
+
+        // NoInlining so the engine reference cannot be stack-rooted in this frame across the GC.Collect calls.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static WeakReference EvalTwiceAndForget(string source)
+        {
+            var engine = new Engine();
+            engine.SetValue("src", source);
+            engine.Evaluate("eval(src)").AsNumber().Should().Be(11);
+            engine.Evaluate("eval(src)").AsNumber().Should().Be(11);
+            return new WeakReference(engine);
+        }
+    }
+
+    [Test]
     public void SharedParseOnlyPreparedScriptDoesNotRetainEngines()
     {
         // Same claim, made where it is harder to keep: with StaticAnalysis off nothing is on the AST when the

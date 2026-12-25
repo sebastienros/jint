@@ -1,0 +1,4 @@
+page: intl
+kind: fix
+title: "Intl reads numeric strings and BigInts exactly"
+refs: [4944]

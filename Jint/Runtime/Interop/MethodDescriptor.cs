@@ -155,6 +155,14 @@ internal sealed class MethodDescriptor
     /// </summary>
     public InteropParameterFlags[] ParameterFlags { get; }
 
+    /// <summary>
+    /// Whether the parameter at <paramref name="index"/> takes <paramref name="value"/> as far as its kind goes: only
+    /// one typed as a kind of <see cref="JsValue"/> refuses any, because nothing converts for it.
+    /// </summary>
+    internal bool AcceptsJsValue(int index, JsValue value)
+        => (ParameterFlags[index] & InteropParameterFlags.JsValueAssignable) == InteropParameterFlags.None
+           || InteropHelper.AcceptsJsValue(Parameters[index].ParameterType, value);
+
     public static InteropParameterFlags ComputeParameterFlags(Type parameterType)
     {
         var flags = InteropParameterFlags.None;
@@ -687,7 +695,10 @@ internal enum InteropParameterFlags : byte
 {
     None = 0,
 
-    /// <summary>The parameter accepts a JsValue directly, no conversion needed.</summary>
+    /// <summary>
+    /// The parameter is a JsValue or one kind of it: the argument is passed as it is, when
+    /// <see cref="InteropHelper.AcceptsJsValue"/> says that it fits.
+    /// </summary>
     JsValueAssignable = 1,
 
     /// <summary>Generic parameter or generic type — the only shapes the generic-binding probe can match.</summary>

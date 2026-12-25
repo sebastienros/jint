@@ -57,9 +57,8 @@ internal enum CustomElementReactionKind
 /// <param name="NewDocument">The node document the element joined, for <see cref="CustomElementReactionKind.Adopted"/>.</param>
 /// <remarks>
 /// <b>The two documents are held strongly, and a reaction is the one place that may hold one</b>, because a
-/// reaction outlives nothing: it is enqueued and drained inside the DOM operation that caused it, or at the
-/// next microtask checkpoint when it arrived on the parser's thread, and the element queue already holds
-/// every element on it the same way for the same span. What must not happen is a document living on a
+/// reaction outlives nothing: it is enqueued and drained inside the DOM operation or the parser step that
+/// caused it, and the element queue already holds every element on it the same way for the same span. What must not happen is a document living on a
 /// <see cref="CustomElementRecord"/>, which is keyed on the element in a <c>ConditionalWeakTable</c> and
 /// lasts as long as the element does: a document parked there would be pinned by every element that ever
 /// left it.

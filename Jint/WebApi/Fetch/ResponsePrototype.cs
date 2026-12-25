@@ -29,6 +29,8 @@ internal sealed partial class ResponsePrototype : Prototype
 {
     private static readonly JsString _typeDefault = new("default");
     private static readonly JsString _typeBasic = new("basic");
+    private static readonly JsString _typeCors = new("cors");
+    private static readonly JsString _typeOpaque = new("opaque");
     private static readonly JsString _typeError = new("error");
 
     [JsProperty(Name = "constructor", Flags = PropertyFlag.NonEnumerable)]
@@ -61,6 +63,8 @@ internal sealed partial class ResponsePrototype : Prototype
     {
         ResponseType.Basic => _typeBasic,
         ResponseType.Error => _typeError,
+        ResponseType.Cors => _typeCors,
+        ResponseType.Opaque => _typeOpaque,
         _ => _typeDefault,
     };
 

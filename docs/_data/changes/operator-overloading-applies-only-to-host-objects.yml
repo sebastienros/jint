@@ -1,0 +1,8 @@
+page: clr
+kind: change
+title: "Operator overloading applies only to host objects"
+v4: "With `AllowOperatorOverloading`, BigInt, string and Date operands used their CLR type's operators; `5n + 1` gave 6."
+v5: "CLR operators run only when an operand is a host object; other operands follow the specification."
+todo: "Expose a host method where script relied on `date1 - date2` being a `TimeSpan`."
+also: "4.18.2"
+refs: [4737]

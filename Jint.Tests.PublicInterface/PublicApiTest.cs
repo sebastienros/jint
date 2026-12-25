@@ -2,10 +2,7 @@
 #nullable enable
 
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using PublicApiGenerator;
-using VerifyTests;
-using VerifyNUnit;
 
 namespace Jint.Tests.PublicInterface;
 
@@ -17,7 +14,7 @@ namespace Jint.Tests.PublicInterface;
 /// This is the only guard the repository has against an unintended public API change — there is no ApiCompat
 /// run and no shipped/unshipped API files. A failure here is therefore not automatically a bug: read the
 /// diff, and when the change is deliberate, accept the new baseline and carry the same diff into the v5
-/// migration guide. When it is not deliberate, the diff is the bug report. Never hand-edit a baseline.
+/// upgrade guide. When it is not deliberate, the diff is the bug report. Never hand-edit a baseline.
 /// </remarks>
 /// <remarks>
 /// <para>
@@ -25,8 +22,8 @@ namespace Jint.Tests.PublicInterface;
 /// <see cref="MetadataLoadContext"/>, rather than from the <c>Jint</c> this test process loaded. That is the
 /// whole point: Jint ships five target frameworks whose public surfaces genuinely differ — everything under
 /// <c>Jint/WebApi/</c> is behind <c>#if NET8_0_OR_GREATER</c>, and <c>SUPPORTS_HALF</c> and its siblings add
-/// members downlevel targets do not have — while a test project can only ever <em>load</em> two of them
-/// (<c>net10.0</c>, and <c>net472</c> on Windows). A single newest-target-framework
+/// members downlevel targets do not have — while a test project can only ever <em>load</em> three of them
+/// (<c>net10.0</c>, <c>net11.0</c>, and <c>net472</c> on Windows). A single newest-target-framework
 /// baseline would hide exactly what a downlevel consumer needs to know, and <c>netstandard2.0</c> and
 /// <c>netstandard2.1</c> — which no test project can execute at all — would never be covered.
 /// </para>
@@ -54,7 +51,7 @@ public class PublicApiTest
     public static TestCases<string> ShippedTargetFrameworks() => new(_shippedTargetFrameworks);
 
     [TestCaseSource(nameof(ShippedTargetFrameworks))]
-    public async Task PublicApiHasNotChangedUnintentionally(string targetFramework)
+    public void PublicApiHasNotChangedUnintentionally(string targetFramework)
     {
         var assemblyPath = ShippedJintBuildOutput.AssemblyPath(targetFramework);
         if (!File.Exists(assemblyPath))
@@ -86,10 +83,7 @@ public class PublicApiTest
 
         var publicApi = assembly.GeneratePublicApi(options);
 
-        await Verifier.Verify(publicApi, extension: "txt")
-            .UseDirectory("Verify")
-            .UseFileName($"PublicApiTest_{targetFramework}")
-            .DisableRequireUniquePrefix();
+        Snapshot.Verify($"Verify/PublicApiTest_{targetFramework}.txt", publicApi);
     }
 
     /// <summary>
@@ -136,16 +130,5 @@ public class PublicApiTest
             {(found.Count == 0 ? "  (nothing)" : string.Join(Environment.NewLine, found))}
             """);
     }
-}
-
-internal static class PublicApiDiffFormat
-{
-    /// <summary>
-    /// Makes a baseline mismatch print the lines that changed. Without it Verify falls back to printing both
-    /// files in full, and a baseline here is 2,800 lines of API — a diff nobody reads is a baseline nobody
-    /// reviews, which is the one thing this suite cannot afford.
-    /// </summary>
-    [ModuleInitializer]
-    public static void Initialize() => VerifierSettings.UseTextDiffFormat(DiffEngine.TextDiffFormat.Compact);
 }
 #endif

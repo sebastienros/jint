@@ -1,0 +1,14 @@
+- label: Upgrade from 4.x
+  items:
+  - label: Start here
+    link: /upgrade/
+  - /upgrade/names/
+  - /upgrade/clr/
+  - /upgrade/values/
+  - /upgrade/setup/
+  - /upgrade/host-objects/
+  - /upgrade/limits/
+  - /upgrade/errors/
+  - /upgrade/async/
+  - /upgrade/language/
+  - /upgrade/intl/

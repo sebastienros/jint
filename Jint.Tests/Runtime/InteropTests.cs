@@ -3242,7 +3242,7 @@ new Thrower().ThrowExceptionWithMessage('boom');";
             ");
 
         c.ToString().Should().NotBeNull();
-        c.AsObject().GetLength().Should().Be((uint) 0);
+        c.AsObject().LengthOfArrayLike().Should().Be(0ul);
     }
 
     private class DictionaryWrapper
@@ -3564,7 +3564,7 @@ new Thrower().ThrowExceptionWithMessage('boom');";
     [Test]
     public void ObjectWrapperWrappingDictionaryShouldNotBeArrayLike()
     {
-        var wrapper = ObjectWrapper.Create(_engine, new Dictionary<string, object>());
+        var wrapper = (ObjectWrapper) ObjectWrapper.Create(_engine, new Dictionary<string, object>());
         wrapper.IsArrayLike.Should().BeFalse();
     }
 

@@ -18,7 +18,7 @@ namespace Jint.Browser.Runtime.Parsing;
 /// <remarks>
 /// HTML §13.2: tokenizer and script run on the page loop. Cooperative parser quotas check
 /// the page budget without pumping unrelated tasks. Parser-blocking resource waits use
-/// <see cref="ParserBaton"/>'s existing budgeted resource pump.
+/// <see cref="ParserPump"/>, which gives each task it runs its own budget.
 /// </remarks>
 internal sealed partial class ParserDriver : IDisposable
 {
@@ -26,7 +26,7 @@ internal sealed partial class ParserDriver : IDisposable
     private readonly PageNetwork _network;
     private readonly PageNetworkRecorder _requests;
     private readonly HttpClient _client;
-    private readonly ParserBaton _baton;
+    private readonly ParserPump _pump;
     private readonly Engine.TaskOperations _resourceTasks;
     private readonly string _url;
     private readonly long _maxBytes;
@@ -57,7 +57,7 @@ internal sealed partial class ParserDriver : IDisposable
         _timeout = runtime.Options.SubresourceTimeout;
         _cancellationToken = cancellationToken;
         _resourceTasks = runtime.Engine.Tasks;
-        _baton = new ParserBaton(runtime.Engine, runtime.Options.PumpIdle, OnPumpError, cancellationToken);
+        _pump = new ParserPump(runtime.Engine, runtime.Options.PumpIdle, OnPumpError, cancellationToken);
     }
 
     /// <summary>Parses <paramref name="markup"/> as <paramref name="url"/> and runs the document's scripts.</summary>
@@ -76,18 +76,38 @@ internal sealed partial class ParserDriver : IDisposable
         string contentType,
         Action<NavigationPhase>? onPhase,
         DateTimeOffset? lastModified = null,
-        string? defaultStyle = null)
+        string? defaultStyle = null,
+        Action<ParserDriver>? beforeParse = null)
     {
-        using var construction = runtime.Layout.BeginMutation();
+        // Tree construction is a native writer geometry cannot track, so retained measurements are suspended until
+        // the parser reaches the end; what runs after it — deferred and module scripts, DOMContentLoaded, load —
+        // writes through tracked bindings and attaches resources in scopes of its own.
+        var construction = runtime.Layout.BeginMutation();
+        var constructing = true;
         var driver = new ParserDriver(runtime, url, runtime.Cancellation?.Token ?? CancellationToken.None);
+        driver._endConstruction = EndConstruction;
         runtime.Parser = driver;
         runtime.Engine.Disposed += (_, _) => driver.Dispose();
-        try { return driver.Run(markup, contentType, onPhase, lastModified, defaultStyle); }
+        try { return driver.Run(markup, contentType, onPhase, lastModified, defaultStyle, beforeParse); }
         catch { driver.Dispose(); runtime.Parser = null; throw; }
+        finally { EndConstruction(); }
+
+        void EndConstruction()
+        {
+            if (constructing)
+            {
+                constructing = false;
+                construction.Dispose();
+            }
+        }
     }
 
-    /// <summary>Releases the baton, once the parse it served has finished.</summary>
+    // Ends the initial tree construction's mutation scope, once; see Load.
+    private Action? _endConstruction;
+
     private bool _disposed;
+
+    /// <summary>Ends the subscriptions and the module waits of this load.</summary>
     public void Dispose()
     {
         if (_disposed) return;
@@ -105,11 +125,10 @@ internal sealed partial class ParserDriver : IDisposable
         ClearNativeRecovery();
         _resourceRecords.Clear();
         _candidateShadowHosts.Clear();
-        _baton.Dispose();
     }
 
     private PageLoad Run(string markup, string contentType, Action<NavigationPhase>? onPhase,
-        DateTimeOffset? lastModified, string? defaultStyle)
+        DateTimeOffset? lastModified, string? defaultStyle, Action<ParserDriver>? beforeParse)
     {
         var document = new Document(DomContentType.IsXml(contentType) ? DocumentKind.Xml : DocumentKind.Html, contentType, new CustomElementRegistryIdentity(isScoped: false));
         DomDocumentMetadata.Initialize(document, _runtime.DocumentCreationOrigin ?? DomDocumentOrigin.FromUrl(_url), lastModified);
@@ -121,6 +140,9 @@ internal sealed partial class ParserDriver : IDisposable
         _runtime.Document = document;
         try
         {
+            // The document exists, is empty and is loading, which is where Chromium runs a client's
+            // new-document scripts: after the window object is cleared and before the parser reads a byte.
+            if (beforeParse is not null) RunBeforeParse(document, beforeParse);
             Parse(document, markup);
             // Parsed nodes default to the document's realm; adoption captures the brand lazily.
             _runtime.Dom.CreationRealmOf(document);
@@ -140,6 +162,58 @@ internal sealed partial class ParserDriver : IDisposable
             _runtime.Document = null;
             context.Dispose();
             throw;
+        }
+    }
+
+    /// <summary>Runs the init scripts into the empty document, which counts as being parsed while they run.</summary>
+    /// <remarks>
+    /// Registered as parsing so a <c>document.write</c> or <c>document.open</c> from one is refused and
+    /// recorded, as it is during this document's own parse outside a script, rather than taking HTML's open
+    /// steps on the document the parse below is about to fill.
+    /// </remarks>
+    private void RunBeforeParse(Document document, Action<ParserDriver> beforeParse)
+    {
+        ActiveParsers.AddOrUpdate(document, this);
+        try
+        {
+            beforeParse(this);
+        }
+        finally
+        {
+            ActiveParsers.Remove(document);
+        }
+    }
+
+    /// <summary>Runs one init script the way an inline classic script runs, before the document is parsed.</summary>
+    /// <param name="run">What runs the script in the engine.</param>
+    /// <param name="location">What a page error names the script by.</param>
+    /// <remarks>
+    /// A turn of its own, so each script is bounded and a script that exhausts its budget does not fail the
+    /// parse that follows; a throw is reported as HTML reports one, the global <c>error</c> event first.
+    /// Cancellation is not a script failure, and ends the load.
+    /// </remarks>
+    internal void RunInitScript(Action<Engine> run, string location)
+    {
+        try
+        {
+            using (_runtime.Budget.BeginTurn())
+            {
+                RecoverNativeMutationNotifications();
+                using var deferred = _runtime.Engine.Tasks.DeferTaskDrain();
+                run(_runtime.Engine);
+            }
+        }
+        catch (JavaScriptException exception)
+        {
+            ReportException(exception, location);
+        }
+        catch (Exception exception) when (PageBudget.IsBudgetFailure(exception))
+        {
+            Report(PageErrorKind.BudgetExceeded, exception.Message, location);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            Report(PageErrorKind.ScriptError, exception.Message, location);
         }
     }
 
@@ -383,6 +457,11 @@ internal sealed partial class ParserDriver : IDisposable
         {
             var images = _runtime.Images;
 
+            if (Media.ImageSourceSet.UsesSourceSet(_runtime, image))
+            {
+                images.RememberSourceSet(image);
+            }
+
             // https://html.spec.whatwg.org/multipage/images.html#update-the-source-set
             // Select from the native element's attributes using the page's viewport and media state.
             // The recorded request URL alone does not account for srcset descriptors or picture sources.
@@ -568,7 +647,7 @@ internal sealed partial class ParserDriver : IDisposable
                 // The outer native parse owns a CPU turn, while the resource wait owns the
                 // subresource timeout. Nested callback tasks retain their own actual turn bounds.
                 _runtime.Engine.Constraints.Check();
-                using (_runtime.Budget.BeginTurn()) fetched = _baton.PumpUntil(fetch);
+                using (_runtime.Budget.BeginTurn()) fetched = _pump.PumpUntil(fetch);
             }
             else fetched = fetch.GetAwaiter().GetResult();
             return new FetchedBody(
@@ -786,7 +865,7 @@ internal sealed partial class ParserDriver : IDisposable
             {
                 RecoverNativeMutationNotifications();
                 using var deferred = _runtime.Engine.Tasks.DeferTaskDrain();
-                _runtime.Engine.Execute(text, source, ParsingFrom(line));
+                ExecuteClassic(text, source, line);
             }
         }
         catch (JavaScriptException exception)
@@ -850,7 +929,16 @@ internal sealed partial class ParserDriver : IDisposable
     // After the parse: modules, then the lifecycle.
     // ---------------------------------------------------------------------------------------------------
 
-    private void FinishLoad(Document document, Action<NavigationPhase>? onPhase)
+    /// <param name="document">The document whose parse ended.</param>
+    /// <param name="onPhase">Who hears <c>DOMContentLoaded</c> and <c>Loaded</c>.</param>
+    /// <param name="recordTiming">Whether the navigation-timing entry records the moments.</param>
+    /// <param name="isCurrent">
+    /// <see langword="null"/> for a navigation's parse, which waits for its resource events by pumping. A
+    /// <c>document.open()</c> parse ends in a task and never pumps: it finishes once its last resource event
+    /// is delivered, if this still answers <see langword="true"/> by then.
+    /// </param>
+    private void FinishLoad(Document document, Action<NavigationPhase>? onPhase, bool recordTiming = true,
+        Func<bool>? isCurrent = null)
     {
         if (_runtime.Document is { } nativeDocument) DomDocumentState.SelectNavigationTarget(_runtime.Dom, nativeDocument);
 
@@ -870,7 +958,8 @@ internal sealed partial class ParserDriver : IDisposable
 
         // https://html.spec.whatwg.org/multipage/parsing.html#the-end step 2. Browser owns readiness and
         // its events; native tree construction does not advance the page lifecycle.
-        SetReadyState("interactive");
+        SetReadyState("interactive", recordTiming);
+        _endConstruction?.Invoke();
 
         // Module execution is Browser work and must honor the same scripting policy as classic scripts.
         if (_runtime.ScriptingEnabled)
@@ -878,19 +967,18 @@ internal sealed partial class ParserDriver : IDisposable
             RunModules(document);
         }
 
-        var window = _runtime.Engine._webApi?.GlobalEventTarget;
         var wrapper = _runtime.DocumentWrapper;
 
         if (wrapper is not null)
         {
-            if (_runtime.NavigationTiming is { } start) start.DomContentLoadedEventStart = _runtime.Engine._webApi!.CurrentHighResolutionTime;
+            if (recordTiming && _runtime.NavigationTiming is { } start) start.DomContentLoadedEventStart = _runtime.Engine._webApi!.CurrentHighResolutionTime;
             PageEvents.Dispatch(
                 _runtime,
                 wrapper,
                 _runtime.Engine._mainRealm.Intrinsics.Event.CreateTrustedEvent(
                     JsString.Create("DOMContentLoaded"),
                     new EventInit(Bubbles: true, Cancelable: false, Composed: false)));
-            if (_runtime.NavigationTiming is { } end) end.DomContentLoadedEventEnd = _runtime.Engine._webApi!.CurrentHighResolutionTime;
+            if (recordTiming && _runtime.NavigationTiming is { } end) end.DomContentLoadedEventEnd = _runtime.Engine._webApi!.CurrentHighResolutionTime;
         }
 
         onPhase?.Invoke(NavigationPhase.DomContentLoaded);
@@ -912,20 +1000,59 @@ internal sealed partial class ParserDriver : IDisposable
 
         // A style sheet's or an image's completion handler can insert further subresources. Keep their
         // load-event delay until the entire chain has delivered, each event on its own budgeted task.
+        if (isCurrent is not null)
+        {
+            CompleteLoadAfterResourceEvents(onPhase, recordTiming, isCurrent);
+            return;
+        }
+
         while (_pendingResourceEvents > 0 && !_cancellationToken.IsCancellationRequested)
         {
-            _baton.PumpUntil(_resourceEventsCompleted!.Task);
+            _pump.PumpUntil(_resourceEventsCompleted!.Task);
         }
+
+        CompleteLoad(onPhase, recordTiming);
+    }
+
+    /// <summary>
+    /// The end's steps 6 and 7 for a parse that may not pump: wait for the resource events as tasks, then
+    /// complete the load in a task of its own.
+    /// </summary>
+    private void CompleteLoadAfterResourceEvents(Action<NavigationPhase>? onPhase, bool recordTiming, Func<bool> isCurrent)
+    {
+        if (_cancellationToken.IsCancellationRequested || !isCurrent())
+        {
+            return;
+        }
+
+        if (_pendingResourceEvents > 0)
+        {
+            var tasks = _runtime.Engine.Tasks;
+            _resourceEventsCompleted!.Task.ContinueWith(
+                _ => tasks.Post(() => CompleteLoadAfterResourceEvents(onPhase, recordTiming, isCurrent)),
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            return;
+        }
+
+        CompleteLoad(onPhase, recordTiming);
+    }
+
+    /// <summary>https://html.spec.whatwg.org/multipage/parsing.html#the-end steps 9 onward.</summary>
+    private void CompleteLoad(Action<NavigationPhase>? onPhase, bool recordTiming)
+    {
+        var window = _runtime.Engine._webApi?.GlobalEventTarget;
 
         // Step 9: readiness becomes "complete" and only then does load fire, which is why a load listener
         // reads "complete" rather than "interactive".
-        SetReadyState("complete");
+        SetReadyState("complete", recordTiming);
 
         if (window is not null)
         {
-            if (_runtime.NavigationTiming is { } start) start.LoadEventStart = _runtime.Engine._webApi!.CurrentHighResolutionTime;
+            if (recordTiming && _runtime.NavigationTiming is { } start) start.LoadEventStart = _runtime.Engine._webApi!.CurrentHighResolutionTime;
             PageEvents.Fire(_runtime, window, "load");
-            if (_runtime.NavigationTiming is { } end)
+            if (recordTiming && _runtime.NavigationTiming is { } end)
             {
                 end.LoadEventEnd = _runtime.Engine._webApi!.CurrentHighResolutionTime;
                 _runtime.Engine._webApi.PerformanceObservers.QueuePerformanceEntry(end);
@@ -952,11 +1079,9 @@ internal sealed partial class ParserDriver : IDisposable
     /// that holds it; walking the tree the other way round would tell a page the outer frame loaded first.
     /// </para>
     /// <para>
-    /// <b>Only a frame that has a document fires.</b> One whose fetch failed already heard <c>error</c> from
-    /// <see cref="FailSubresource"/>, one over <see cref="BrowserOptions.MaxFrameDocuments"/> hears nothing
-    /// because nothing was attempted, and one with no <c>src</c> and no <c>srcdoc</c> has no document at all
-    /// — where a browser would give it <c>about:blank</c> and fire. That last one is the divergence this
-    /// leaves: a frame is given a document by what it points at, and an empty frame points at nothing.
+    /// <b>Only a frame that has a document fires.</b> One whose fetch failed has the unreadable document
+    /// <see cref="LoadFrame"/> gives it, and one with no <c>src</c> has <c>about:blank</c>; one over
+    /// <see cref="BrowserOptions.MaxFrameDocuments"/> has none and hears nothing, because nothing was attempted.
     /// </para>
     /// <para>
     /// <see cref="FireAt"/> dispatches completion through Jint's event system. A <c>&lt;frame&gt;</c> is not
@@ -1022,7 +1147,12 @@ internal sealed partial class ParserDriver : IDisposable
     }
 
     /// <summary>Moves the page's <c>document.readyState</c> and fires <c>readystatechange</c> at the document.</summary>
-    internal void SetReadyState(string state)
+    /// <param name="state">The readiness to move to.</param>
+    /// <param name="recordTiming">
+    /// Whether the navigation-timing entry records the moment; <see langword="false"/> for the readiness a
+    /// <c>document.open()</c> moves, which belongs to no navigation.
+    /// </param>
+    internal void SetReadyState(string state, bool recordTiming = true)
     {
         if (string.Equals(_runtime.ReadyState, state, StringComparison.Ordinal))
         {
@@ -1030,7 +1160,7 @@ internal sealed partial class ParserDriver : IDisposable
         }
 
         _runtime.ReadyState = state;
-        if (_runtime.NavigationTiming is { } navigation)
+        if (recordTiming && _runtime.NavigationTiming is { } navigation)
         {
             if (state == "interactive") navigation.DomInteractive = _runtime.Engine._webApi!.CurrentHighResolutionTime;
             else if (state == "complete") navigation.DomComplete = _runtime.Engine._webApi!.CurrentHighResolutionTime;
@@ -1251,7 +1381,7 @@ internal sealed partial class ParserDriver : IDisposable
         // The graph loads over the network and settles into the engine's own job queue, so the loop has to
         // give it turns — the same pump a parser-blocking fetch runs, and the reason a page's timers keep
         // firing while its modules load.
-        if (!_baton.PumpUntil(() => operation.IsCompleted, _timeout))
+        if (!_pump.PumpUntil(() => operation.IsCompleted, _timeout))
         {
             Report(
                 PageErrorKind.ScriptError,
@@ -1352,6 +1482,41 @@ internal sealed partial class ParserDriver : IDisposable
         => DomDocumentState.BaseUri(document, _runtime.Engine.Constraints.Check, _cancellationToken);
 
     /// <summary>
+    /// Runs a classic script's text, through the process's parse of it when <see cref="BrowserOptions.ShareParsedScripts"/>
+    /// allows and the engine parses with the defaults.
+    /// </summary>
+    /// <remarks>
+    /// A bundle every page of a test suite loads is the same program every time, and a prepared script is
+    /// shareable between engines; React's two files were parsed again for every page. A script that does not
+    /// parse is handed to the engine's own parse, which reports the <c>SyntaxError</c> the way it always has.
+    /// </remarks>
+    private void ExecuteClassic(string text, string? source, int line)
+    {
+        var engine = _runtime.Engine;
+        if (text.Length >= Jint.DevTools.PreparedScriptCache.MinimumLength && _runtime.Options.ShareParsedScripts
+            && Jint.DevTools.PreparedScriptCache.Suits(engine.Options))
+        {
+            Prepared<Acornima.Ast.Script> prepared = default;
+            try
+            {
+                prepared = Jint.DevTools.PreparedScriptCache.GetOrPrepare(
+                    text, source, line, engine.Options.Strict, engine.Options.RetainFunctionSourceText);
+            }
+            catch (ScriptPreparationException)
+            {
+            }
+
+            if (prepared.IsValid)
+            {
+                engine.Execute(prepared);
+                return;
+            }
+        }
+
+        engine.Execute(text, source, ParsingFrom(line));
+    }
+
+    /// <summary>
     /// The parsing options an inline script gets: the engine's own, plus the position in the document its
     /// text begins at, so a syntax error and a stack frame both name a line of the <i>document</i>.
     /// </summary>
@@ -1424,19 +1589,31 @@ internal sealed partial class ParserDriver : IDisposable
         => _runtime.Recorder.Add(kind, message, source);
 
     /// <summary>
-    /// What erupted out of the baton's pump — a job the diagnostics sink does not cover, or a constraint
+    /// What erupted out of the pump — a job the diagnostics sink does not cover, or a constraint
     /// aborting one.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// It is the same debt <c>PageLoop.Pump</c> pays to its own <c>onPumpError</c>: the pump must not end
     /// the load, and what it swallows must not vanish. A constraint abort in particular is the whole reason
     /// this exists — a page bounded by a budget that fires into nothing is a page nobody can debug.
+    /// </para>
+    /// <para>
+    /// A budget stop is also told to the page's watcher, as <c>Page</c>'s own pump tells it: a protocol command
+    /// drained by this pump while the parse waits on the network is a task like any other, and one awaiting a
+    /// promise of the turn that stopped would otherwise wait for ever (#4619).
+    /// </para>
     /// </remarks>
     private void OnPumpError(Exception exception)
-        => Report(
-            PageBudget.IsBudgetFailure(exception) ? PageErrorKind.BudgetExceeded : PageErrorKind.UncaughtCallbackError,
-            exception.Message,
-            "ParserDriver");
+    {
+        var budget = PageBudget.IsBudgetFailure(exception);
+        Report(budget ? PageErrorKind.BudgetExceeded : PageErrorKind.UncaughtCallbackError, exception.Message, "ParserDriver");
+
+        if (budget)
+        {
+            _runtime.Page.Observer?.TaskStopped(exception);
+        }
+    }
 
     // Primary parser coordinates are exact. Inserted or mixed text is script-relative.
     private static int LineOf(Element element, string text)

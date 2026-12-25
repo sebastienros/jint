@@ -1,0 +1,4 @@
+page: intl
+kind: fix
+title: "`NumberFormat` rounds a Number by its decimal digits"
+refs: [4997]

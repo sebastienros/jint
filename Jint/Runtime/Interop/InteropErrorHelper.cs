@@ -31,6 +31,9 @@ internal static class InteropErrorHelper
         return sb.ToString();
     }
 
+    public static string AppendWriteDetails(string message, Type targetType, string name, Type memberType, JsValue value)
+        => $"{message} Target: {targetType}.{name} ({memberType}); provided value: {DescribeArgument(value)}";
+
     private static void AppendArguments(StringBuilder sb, JsCallArguments arguments)
     {
         sb.Append("; provided arguments: (");

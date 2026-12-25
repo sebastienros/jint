@@ -265,7 +265,6 @@ internal sealed partial class ZonedDateTimePrototype : Prototype
         }
 
         var obj = temporalZonedDateTimeLike.AsObject();
-        var current = zdt.GetIsoDateTime();
 
         // RejectObjectWithCalendarOrTimeZone
         // Step 1: Check for Temporal types with internal slots
@@ -288,233 +287,22 @@ internal sealed partial class ZonedDateTimePrototype : Prototype
             Throw.TypeError(_realm, "Temporal ZonedDateTime-like must not have a timeZone property");
         }
 
-        // Read fields in strict alphabetical order: day, hour, microsecond, millisecond, minute, month, monthCode, nanosecond, offset, second, year
-        // Each field is read and immediately converted, defaulting to current value if undefined
-        // Track if at least one property is present
-
-        var isNonIso8601 = zdt.Calendar is not "iso8601" and not "gregory";
-
-        var dayValue = obj.Get("day");
-        int day;
-        if (!dayValue.IsUndefined())
-        {
-            day = GetIntegerFromValue(dayValue);
-        }
-        else
-        {
-            day = isNonIso8601
-                ? TemporalHelpers.CalendarDay(zdt.Calendar, current.Date, _engine)
-                : current.Day;
-        }
-
-        var hourValue = obj.Get("hour");
-        var hour = hourValue.IsUndefined() ? current.Hour : GetIntegerFromValue(hourValue);
-
-        var microsecondValue = obj.Get("microsecond");
-        var microsecond = microsecondValue.IsUndefined() ? current.Microsecond : GetIntegerFromValue(microsecondValue);
-
-        var millisecondValue = obj.Get("millisecond");
-        var millisecond = millisecondValue.IsUndefined() ? current.Millisecond : GetIntegerFromValue(millisecondValue);
-
-        var minuteValue = obj.Get("minute");
-        var minute = minuteValue.IsUndefined() ? current.Minute : GetIntegerFromValue(minuteValue);
-
-        var monthValue = obj.Get("month");
-        int month;
-        var monthExplicit = false;
-        if (!monthValue.IsUndefined())
-        {
-            monthExplicit = true;
-            month = GetIntegerFromValue(monthValue);
-        }
-        else
-        {
-            month = isNonIso8601
-                ? TemporalHelpers.CalendarMonth(zdt.Calendar, current.Date, _engine)
-                : current.Month;
-        }
-
-        // monthCode - read in alphabetical order, convert to string but defer validation
-        var monthCodeValue = obj.Get("monthCode");
-        string? monthCode = null;
-        if (!monthCodeValue.IsUndefined())
-        {
-            // monthCode must be a string (per spec)
-            // Handle objects specially: call ToPrimitive and ensure result is a string
-            if (monthCodeValue.IsObject())
-            {
-                var primitive = TypeConverter.ToPrimitive(monthCodeValue, Types.String);
-                if (!primitive.IsString())
-                {
-                    Throw.TypeError(_realm, "monthCode must be a string");
-                }
-
-                monthCode = primitive.ToString();
-            }
-            else if (monthCodeValue.IsString())
-            {
-                monthCode = TypeConverter.ToString(monthCodeValue);
-            }
-            else
-            {
-                // Number, BigInt, Boolean, Null - reject; Symbol throws from ToString
-                if (monthCodeValue.Type != Types.Symbol)
-                {
-                    Throw.TypeError(_realm, "monthCode must be a string");
-                }
-
-                monthCode = TypeConverter.ToString(monthCodeValue);
-            }
-        }
-        else if (isNonIso8601 && !monthExplicit)
-        {
-            monthCode = TemporalHelpers.CalendarMonthCode(zdt.Calendar, current.Date, _engine);
-        }
-
-        var nanosecondValue = obj.Get("nanosecond");
-        var nanosecond = nanosecondValue.IsUndefined() ? current.Nanosecond : GetIntegerFromValue(nanosecondValue);
-
-        // offset - read in alphabetical order, convert to string but defer parsing
-        var offsetValue = obj.Get("offset");
-        string? offsetStr = null;
-        if (!offsetValue.IsUndefined())
-        {
-            offsetStr = TemporalHelpers.ToOffsetString(_realm, offsetValue);
-        }
-
-        var secondValue = obj.Get("second");
-        var second = secondValue.IsUndefined() ? current.Second : GetIntegerFromValue(secondValue);
-
-        var yearValue = obj.Get("year");
-        int year;
-        if (!yearValue.IsUndefined())
-        {
-            year = GetIntegerFromValue(yearValue);
-        }
-        else
-        {
-            year = isNonIso8601
-                ? TemporalHelpers.CalendarYear(zdt.Calendar, current.Date, _engine)
-                : current.Year;
-        }
-
-        // Read era/eraYear only for calendars that support them
-        var hasEraFields = false;
-        if (TemporalHelpers.CalendarUsesEras(zdt.Calendar))
-        {
-            var eraValue = obj.Get("era");
-            var eraYearValue = obj.Get("eraYear");
-            if (!eraValue.IsUndefined() || !eraYearValue.IsUndefined())
-            {
-                hasEraFields = true;
-                if (!eraValue.IsUndefined() && !eraYearValue.IsUndefined())
-                {
-                    var eraYear2 = TemporalHelpers.ReadEraFields(_realm, obj, zdt.Calendar);
-                    if (eraYear2.HasValue)
-                    {
-                        year = eraYear2.Value;
-                    }
-                }
-                else
-                {
-                    Throw.TypeError(_realm, "Mismatching era/eraYear");
-                }
-            }
-        }
-
-        // Check that at least one property is present
-        if (dayValue.IsUndefined() && hourValue.IsUndefined() && microsecondValue.IsUndefined() &&
-            millisecondValue.IsUndefined() && minuteValue.IsUndefined() && monthValue.IsUndefined() &&
-            monthCodeValue.IsUndefined() && nanosecondValue.IsUndefined() && offsetValue.IsUndefined() &&
-            secondValue.IsUndefined() && yearValue.IsUndefined() && !hasEraFields)
+        var given = CalendarFieldsRecord.Read(_engine, _realm, obj, zdt.Calendar,
+            CalendarFieldNames.Date | CalendarFieldNames.Time | CalendarFieldNames.Offset);
+        if (given == default)
         {
             Throw.TypeError(_realm, "with() requires at least one temporal property");
         }
 
-        // Check for fundamentally invalid values BEFORE reading options
-        // (so that RangeError is thrown before TypeError for wrong options type)
-        if (year < -271821 || year > 275760 || month < 1 || day < 1 ||
-            hour < 0 || minute < 0 || second < 0 ||
-            millisecond < 0 || microsecond < 0 || nanosecond < 0)
-        {
-            Throw.RangeError(_realm, "Invalid datetime");
-        }
-
-        // Read options in alphabetical order per spec: disambiguation, offset, overflow
-        // ALL options must be read BEFORE any other algorithmic validation (monthCode parsing, etc.)
         var disambiguation = GetDisambiguationOption(options, _realm);
         var offsetOption = GetOffsetOption(options, _realm);
         var overflow = TemporalHelpers.GetOverflowOption(_realm, options);
 
-        // NOW do remaining algorithmic validation(after all fields and options are read)
+        var fields = CalendarFieldsRecord.FromIsoDateTime(_engine, zdt.Calendar, zdt.GetIsoDateTime()).Merge(in given);
+        var newDateTime = fields.ToIsoDateTime(_engine, _realm, zdt.Calendar, overflow);
 
-        // Parse and validate offset
-        // Per spec: if offset not provided in the property bag, use the existing ZonedDateTime's offset
-        long? offsetNs = null;
-        if (offsetStr is not null)
-        {
-            offsetNs = TemporalHelpers.ParseOffsetString(offsetStr);
-            if (offsetNs is null)
-            {
-                Throw.RangeError(_realm, "Invalid offset string");
-            }
-        }
-        else
-        {
-            offsetNs = zdt.OffsetNanoseconds;
-        }
-
-        // Parse and validate monthCode
-        int? parsedMonthCode = null;
-        if (!isNonIso8601 || TemporalHelpers.IsGregorianBasedCalendar(zdt.Calendar))
-        {
-            // ISO/Gregorian-based: validate no leap months, month/monthCode consistency
-            parsedMonthCode = TemporalHelpers.ValidateMonthCodeForNonLeapCalendar(
-                _realm, monthCode, !monthValue.IsUndefined() ? month : null);
-
-            if (parsedMonthCode.HasValue)
-            {
-                month = parsedMonthCode.Value;
-            }
-        }
-        else if (monthCode is not null)
-        {
-            // Non-ISO: just parse for well-formedness, let CalendarDateToISO handle validation
-            parsedMonthCode = TemporalHelpers.ParseMonthCode(_realm, monthCode);
-
-            // When monthCode is explicitly provided but month is not, signal CalendarDateToIso
-            // to use monthCode by passing month=0 (avoids month/monthCode mismatch rejection)
-            if (monthValue.IsUndefined())
-            {
-                month = 0;
-            }
-        }
-
-        // Regulate date with user's overflow option
-        IsoDate? date;
-        if (isNonIso8601)
-        {
-            date = TemporalHelpers.CalendarDateToISO(_engine, _realm, zdt.Calendar, year, month, day, overflow, monthCode);
-        }
-        else
-        {
-            date = TemporalHelpers.RegulateIsoDate(year, month, day, overflow);
-        }
-
-        if (date is null)
-        {
-            Throw.RangeError(_realm, "Invalid date");
-        }
-
-        var time = TemporalHelpers.RegulateIsoTime(hour, minute, second, millisecond, microsecond, nanosecond, overflow);
-        if (time is null)
-        {
-            Throw.RangeError(_realm, "Invalid time");
-        }
-
-        var newDateTime = new IsoDateTime(date.Value, time.Value);
-
-        // Use the offset value already read and parsed earlier
+        // Without an offset of its own, the object keeps the one the date-time has now
+        var offsetNs = given.OffsetNanoseconds ?? zdt.OffsetNanoseconds;
         var epochNs = GetEpochFromIsoDateTime(newDateTime, zdt.TimeZone, disambiguation, offsetNs, offsetOption);
 
         // Validate the result instant is within valid range
@@ -1387,37 +1175,6 @@ internal sealed partial class ZonedDateTimePrototype : Prototype
         }
 
         return number;
-    }
-
-    private int GetIntegerPropertyOrDefault(ObjectInstance obj, string name, int defaultValue)
-    {
-        var value = obj.Get(name);
-        if (value.IsUndefined())
-            return defaultValue;
-        var number = TypeConverter.ToNumber(value);
-        if (double.IsNaN(number))
-            return defaultValue;
-        if (double.IsInfinity(number))
-        {
-            Throw.RangeError(_realm, $"{name} must be finite");
-            return defaultValue; // Unreachable
-        }
-
-        return (int) System.Math.Truncate(number);
-    }
-
-    private int GetIntegerFromValue(JsValue value)
-    {
-        var number = TypeConverter.ToNumber(value);
-        if (double.IsNaN(number))
-            return 0;
-        if (double.IsInfinity(number))
-        {
-            Throw.RangeError(_realm, "Value must be finite");
-            return 0; // Unreachable
-        }
-
-        return (int) System.Math.Truncate(number);
     }
 
     private static long GetSmallestUnitDivisor(string unit)

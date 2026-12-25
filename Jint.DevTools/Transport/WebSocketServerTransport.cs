@@ -26,6 +26,11 @@ namespace Jint.DevTools.Transport;
 /// directly, and messages on it carry no <c>sessionId</c> at all. Anything else is 404 <i>before</i> the
 /// upgrade, so a client that guessed a path is told so rather than left holding an open socket.
 /// </para>
+/// <para>
+/// Ahead of both, <see cref="RequestGate"/> refuses with <c>403</c> a request whose <c>Host</c> or
+/// <c>Origin</c> says a web page sent it, which is what keeps a page the user has open from reaching the
+/// endpoint directly or by DNS rebinding.
+/// </para>
 /// </remarks>
 internal sealed class WebSocketServerTransport : IAsyncDisposable
 {
@@ -186,6 +191,14 @@ internal sealed class WebSocketServerTransport : IAsyncDisposable
 
             try
             {
+                // Before the route, the upgrade and any document: a refused caller learns nothing, not even
+                // whether an identifier it guessed names a target.
+                if (_server.Gate.Refusal(request) is { } refusal)
+                {
+                    await WriteResponseAsync(stream, new HttpDiscoveryResponse(403, "Forbidden", "text/plain; charset=UTF-8", refusal), cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+
                 if (request.IsWebSocketUpgrade)
                 {
                     await UpgradeAsync(stream, request, cancellationToken).ConfigureAwait(false);
@@ -220,10 +233,16 @@ internal sealed class WebSocketServerTransport : IAsyncDisposable
             response = new HttpDiscoveryResponse(500, "Internal Server Error", "text/plain; charset=UTF-8", exception.Message);
         }
 
+        await WriteResponseAsync(stream, response, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Writes one complete response and ends the connection's sending half.</summary>
+    private static async Task WriteResponseAsync(NetworkStream stream, HttpDiscoveryResponse response, CancellationToken cancellationToken)
+    {
         var body = Encoding.UTF8.GetBytes(response.Body);
         var head = string.Create(
             CultureInfo.InvariantCulture,
-            $"HTTP/1.1 {response.Status} {response.Reason}\r\nContent-Type: {response.ContentType}\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n");
+            $"HTTP/1.1 {response.Status} {response.Reason}\r\nContent-Type: {response.ContentType}\r\nContent-Length: {body.Length}\r\n{(response.Allow is { } allow ? "Allow: " + allow + "\r\n" : "")}Connection: close\r\n\r\n");
 
         await stream.WriteAsync(Encoding.ASCII.GetBytes(head), cancellationToken).ConfigureAwait(false);
         await stream.WriteAsync(body, cancellationToken).ConfigureAwait(false);

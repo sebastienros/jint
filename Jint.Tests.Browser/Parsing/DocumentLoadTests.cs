@@ -5,7 +5,7 @@ namespace Jint.Tests.Browser.Parsing;
 
 /// <summary>
 /// What a load is once the parser driver owns it: the readiness transitions, the subresources it fetches and
-/// the ones it deliberately does not, and the timing the baton buys.
+/// the ones it deliberately does not, and what runs while the parser waits.
 /// </summary>
 public class DocumentLoadTests
 {
@@ -85,12 +85,9 @@ public class DocumentLoadTests
 
         await loopback.Page.NavigateAsync(loopback.Url("/"));
 
-        // The baton's proof: the parser was parked on the fetch, the loop held the baton and pumped, so the
-        // interval ran — which is exactly what a browser does and what a blocking parse could not.
+        // The loop pumped while the parser waited for the fetch, so the interval ran, as it does in a browser.
         (await loopback.Page.EvaluateAsync<int>("window.ticksWhenSlowRan"))
             .Should().BeGreaterThan(0, "the page loop must keep running timers while a script is fetched");
-
-        // And the parse never hopped threads while it waited, which is the other half of the invariant.
         loopback.Page.Errors.Should().BeEmpty();
     }
 
@@ -155,8 +152,6 @@ public class DocumentLoadTests
         (await loopback.Page.EvaluateAsync<string>("getComputedStyle(document.getElementById('p')).color"))
             .Should().Contain("1, 2, 3");
 
-        // A style sheet's own parse happens on the parser thread after the baton went back, so this is also
-        // where a genuinely asynchronous step in the former CSS integration would show up as a reported parser hop.
         loopback.Page.Errors.Should().BeEmpty();
     }
 

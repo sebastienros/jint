@@ -1,0 +1,7 @@
+page: clr
+kind: change
+title: "A delegate converts its arguments with `TryConvert`"
+v4: "Delegates asked `ITypeConverter.Convert`, methods asked `TryConvert`."
+v5: "Both ask `ClrTypeConverter.TryConvert`."
+todo: "If your converter overrides only `Convert`, override `TryConvert` instead. `DefaultTypeConverter.Convert` asks it first."
+refs: [5069]

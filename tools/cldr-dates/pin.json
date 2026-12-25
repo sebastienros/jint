@@ -14,14 +14,44 @@
       "integrity": "sha512-zfmLothncSwfv2jlevoSrgI2VGgH8SDGHXst6jUEotHA8nq9Igeg9jzdJDFtBso9pgJuG89DK16TzrmZDdo2Bg=="
     },
     {
+      "name": "cldr-localenames-full",
+      "tarball": "https://registry.npmjs.org/cldr-localenames-full/-/cldr-localenames-full-48.2.0.tgz",
+      "integrity": "sha512-4o0paYDz0UXhfhChAVFkmVl2CP0YTSEqE6WrC0fNafaSC5u5DAXphxH3SZ1Ujczarikr8DToKZfiok6EqWLdNQ=="
+    },
+    {
+      "name": "cldr-numbers-full",
+      "tarball": "https://registry.npmjs.org/cldr-numbers-full/-/cldr-numbers-full-48.2.0.tgz",
+      "integrity": "sha512-0EQ+UkVDsyXOlxnWnL1RIENVZFqCnb04D1Yrku0obnOyttbuZz8tHmUd5c5AEvhGS/Gg2zI4fTaCm51LSGITog=="
+    },
+    {
+      "name": "cldr-misc-full",
+      "tarball": "https://registry.npmjs.org/cldr-misc-full/-/cldr-misc-full-48.2.0.tgz",
+      "integrity": "sha512-dSc2Tr53dQcUGwsTinamEeoP2YXOhQrIZ+SyeuUrv4MzJOSjT/Q0qkSmX11ZwfcTbYSkIqbrgALQLhAm1yf5fA=="
+    },
+    {
+      "name": "cldr-units-full",
+      "tarball": "https://registry.npmjs.org/cldr-units-full/-/cldr-units-full-48.2.0.tgz",
+      "integrity": "sha512-BjDC7V46eeXzgalnIumrJ1XQDk8wJaOxNLME4hmkBT9Q0hnzxn3XgtavigPUwnljk7FxlNQW9Wx+hbFrARPrQg=="
+    },
+    {
       "name": "cldr-cal-buddhist-full",
       "tarball": "https://registry.npmjs.org/cldr-cal-buddhist-full/-/cldr-cal-buddhist-full-48.2.0.tgz",
       "integrity": "sha512-bdc08W3e/uGGypQYUCNIrM2TldixnIQpW0Ybr2ynxQkojmqgkPk9f6FpOR370eblCMTO57SEgSx59ZXYaBE/og=="
     },
     {
+      "name": "cldr-cal-chinese-full",
+      "tarball": "https://registry.npmjs.org/cldr-cal-chinese-full/-/cldr-cal-chinese-full-48.2.0.tgz",
+      "integrity": "sha512-sGKamCWxdYLx8o215sSfYkX/Nwq56nU5osVI2eLafpZlNGA0rferEGmlTg6Y2Dn+G5BSTsP6SXEIB84ktVhYhQ=="
+    },
+    {
       "name": "cldr-cal-coptic-full",
       "tarball": "https://registry.npmjs.org/cldr-cal-coptic-full/-/cldr-cal-coptic-full-48.2.0.tgz",
       "integrity": "sha512-7M5D01WMan8VyISCdZmqMDpjUmaYM/7W7Vry4M5SNejZn5F3RfTxSx67XFtHT8gqPgy6t2TUIypCcKFEsJsm2Q=="
+    },
+    {
+      "name": "cldr-cal-dangi-full",
+      "tarball": "https://registry.npmjs.org/cldr-cal-dangi-full/-/cldr-cal-dangi-full-48.2.0.tgz",
+      "integrity": "sha512-4UDwj+PEE9Ki1ydwoz+e9rT98LlVXwLNBzbLI1Rbi6Qn1QIUpbGBZINfbBJ5MFVocVF4/5i7Mceko2XsEt77mw=="
     },
     {
       "name": "cldr-cal-ethiopic-full",

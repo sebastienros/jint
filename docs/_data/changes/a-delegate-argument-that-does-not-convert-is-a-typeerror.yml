@@ -1,0 +1,7 @@
+page: clr
+kind: change
+title: "A delegate argument that does not convert is a `TypeError`"
+v4: "A script that passed the wrong argument ended `Evaluate` with `InvalidCastException`, `FormatException` or `OverflowException`."
+v5: "The script gets the `TypeError` of a host method and can catch it."
+todo: "Catch `JavaScriptException` instead of the .NET exceptions."
+refs: [5069]

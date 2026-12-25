@@ -215,9 +215,9 @@ internal sealed partial class ReadableStreamConstructor : Constructor
 
             return StreamPromises.ResolvedWith(_engine, _realm, nextResult);
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
-            return StreamPromises.RejectedWith(_engine, _realm, e.Error);
+            return StreamPromises.RejectedWith(_engine, _realm, ThrowCompletion.ValueOf(e, _realm));
         }
     }
 
@@ -240,9 +240,9 @@ internal sealed partial class ReadableStreamConstructor : Constructor
 
             returnResult = returnMethod.Call(iteratorObject, reason);
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
-            return StreamPromises.RejectedWith(_engine, _realm, e.Error);
+            return StreamPromises.RejectedWith(_engine, _realm, ThrowCompletion.ValueOf(e, _realm));
         }
 
         var returnPromise = StreamPromises.ResolvedWith(_engine, _realm, returnResult);

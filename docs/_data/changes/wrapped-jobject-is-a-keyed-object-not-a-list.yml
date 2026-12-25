@@ -1,0 +1,8 @@
+page: clr
+kind: change
+title: "Wrapped `JObject` and `JsonObject` are keyed objects, not lists"
+v4: "`jobj[0]` gave the first property node; `forEach` and other array methods visited those nodes."
+v5: "`jobj[0]` is the key `\"0\"`; there are no array methods. `OrderedDictionary<string, T>` changes the same way."
+todo: "Use `Object.entries(jobj)` or `for`-`of` in script, or pass `jobj.Properties().ToList()` for a `JObject`."
+also: "the next 4.x"
+refs: [4501, 4523]

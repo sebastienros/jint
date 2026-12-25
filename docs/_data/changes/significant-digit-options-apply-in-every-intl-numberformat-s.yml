@@ -1,0 +1,4 @@
+page: intl
+kind: fix
+title: "Significant-digit options apply in every `Intl.NumberFormat` style"
+refs: [3499, 3516]

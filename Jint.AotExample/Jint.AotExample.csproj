@@ -58,7 +58,7 @@
       the whole measurement: every host type declared beside Program.cs is rooted wholesale, so a probe
       over one cannot tell "the annotation preserved this member" from "the root did". The types in this
       assembly have nothing but the attribute on the entry point they are registered through, so removing
-      that attribute makes a probe fail - which is what turns section 6.6 of docs/v5-migration.md from a
+      that attribute makes a probe fail - which is what turns docs/_content/reference/native-aot.md from a
       claim into a measurement.
     -->
     <ProjectReference Include="..\Jint.AotExample.UnrootedHost\Jint.AotExample.UnrootedHost.csproj" />

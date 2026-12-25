@@ -101,6 +101,68 @@ public sealed class HitTestEventOffsetTests
         page.Errors.Should().BeEmpty();
     }
 
+    /// <summary>
+    /// A real pointer's events start <c>offsetX</c> inside the target's border as well: the first, which takes the box of
+    /// the hit test, those that reuse it, and those that measure again because a listener moved the target.
+    /// </summary>
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task EveryPointerEventMeasuresFromInsideTheBorder(bool moves)
+    {
+        await using var browser = new Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<div style='display: flex'><div id=before style='flex: none; width: 30px'></div>"
+            + "<button id=target style='flex: none; width: 100px; padding: 0 7px; border: 5px solid'>target</button></div>");
+        await page.EvaluateAsync($$"""
+            globalThis.seen = [];
+            const target = document.getElementById('target');
+            for (const type of ['pointermove', 'mousemove', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dblclick', 'wheel']) {
+              target.addEventListener(type, e => {
+                seen.push(type + ':' + (e.offsetX + target.clientLeft + target.getBoundingClientRect().x - e.clientX));
+                if ({{(moves ? "true" : "false")}} && type.startsWith('pointer')) {
+                  document.getElementById('before').style.width = (parseInt(document.getElementById('before').style.width) + 1) + 'px';
+                }
+              });
+            }
+            """);
+        await page.RunOnLoopAsync(engine =>
+        {
+            var runtime = PageRuntime.Find(engine)!;
+            var target = DomDocumentReads.ById(runtime.Dom, runtime.Document!, "target")!;
+            var box = runtime.Layout.Current().ClientBoxOf(target)!.Value;
+            foreach (var kind in new[] { MouseInputKind.Moved, MouseInputKind.Pressed, MouseInputKind.Released, MouseInputKind.Wheel })
+            {
+                InputDispatcher.DispatchMouse(runtime, new MouseInput(kind, box.X + 20, box.Y + 3, 0, 0, 2, EventModifiers.None, 0, 0));
+            }
+
+            return true;
+        });
+
+        (await page.EvaluateAsync<string>("seen.join(' ')")).Should().Be(
+            "pointermove:0 mousemove:0 pointerdown:0 mousedown:0 pointerup:0 mouseup:0 click:0 dblclick:0 wheel:0");
+        page.Errors.Should().BeEmpty();
+    }
+
+    /// <summary>A click through the public API, whose box was measured before the pointer moved.</summary>
+    [Test]
+    public async Task APublicClickMeasuresFromInsideTheBorder()
+    {
+        await using var browser = new Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<button id=target style='display: block; box-sizing: border-box; width: 100px; border: 5px solid'>target</button>");
+        await page.EvaluateAsync("""
+            globalThis.seen = [];
+            for (const type of ['pointermove', 'mousemove', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+              document.getElementById('target').addEventListener(type, e => seen.push(e.offsetX));
+            }
+            """);
+
+        (await page.ClickAsync("#target")).Should().BeTrue();
+
+        (await page.EvaluateAsync<string>("seen.join(' ')")).Should().Be("45 45 45 45 45 45 45");
+        page.Errors.Should().BeEmpty();
+    }
+
     [Test]
     public async Task PublicHoverKeepsTheOffsetBeforeTheListenerRemovesTheTarget()
     {

@@ -1,0 +1,4 @@
+page: limits
+kind: fix
+title: "Changing the system clock does not affect `PromiseTimeout`"
+refs: [3406, 3476]

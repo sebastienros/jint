@@ -1,0 +1,4 @@
+page: host-objects
+kind: fix
+title: "A host `Constructor` inherits from `Function.prototype`"
+refs: [3345]

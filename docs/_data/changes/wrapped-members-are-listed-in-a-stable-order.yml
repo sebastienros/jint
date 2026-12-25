@@ -1,0 +1,4 @@
+page: clr
+kind: fix
+title: "Wrapped members are listed in a stable order"
+refs: [4638]

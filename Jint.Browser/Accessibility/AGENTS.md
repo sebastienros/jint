@@ -19,15 +19,18 @@ The native DOM and text cascade are described in
 
 `Accessibility/` computes an accessibility tree over the native DOM and `Extraction/` renders the same
 document as text or CommonMark. Both are pure C# over `Jint.HtmlParser.Document`/`Element`; neither touches an engine, and
-that is why they were built before the page runtime existed. **Two helpers under `Dom/` are read from here and
-neither breaks that**, because both take an `Element` and nothing else: `Dom/Views/CssCascade`, and
+that is why they were built before the page runtime existed. **The helpers under `Dom/` that are read from here do
+not break that**, because each works on native nodes alone. Two matter most: `Dom/Views/CssCascade`, and
 `Dom/AriaElementReferences`, which is the *engine-free half* of ARIA's element reflection — a relationship a
 page made with `el.ariaLabelledByElements` writes the empty string to the content attribute and holds the
 elements by reference, so an accessible name computed from the attribute alone would miss exactly the case a
-page went out of its way to express. What that file must never grow is a realm: `DomRealm.Of(engine)` creates
+page went out of its way to express. What such a helper must never grow is a realm: `DomRealm.Of(engine)` creates
 one if there is none, so asking the binding proper would let a name computation **construct a realm**, and
 `Jint.Tests.Browser/Accessibility/PageFixture` has no engine on purpose. The consumers are the CDP `Accessibility` domain,
-the custom `Jint.getMarkdown`/`getText`/`getAccessibilitySnapshot` domain, and the MCP server's `snapshot`.
+the custom `Jint.getMarkdown`/`getText`/`getAccessibilitySnapshot` domain, the content members of `Page` (which the
+MCP server's `snapshot` and the tool's `--dump` call), script's `innerText`, the text waits, and every `Page` target written `role=…`: `AccessibilityTree.Query` is the builder's own element walk — same role,
+name and hidden verdict, no identifiers assigned, a name computed only for a candidate — so **a change to what
+the snapshot prints changes what a role target finds**, and the two must not grow separate walks.
 
 **Three things a browser answers from its layout tree are answered from somewhere else, and every one is a
 place where this can be wrong.**
@@ -58,10 +61,12 @@ role (`html-abbr`, `html-audio`, `keyboard`, `variable` and their kind) the elem
 anything at all), and `Full` is what `Accessibility.getFullAXTree` answers with. A snapshot states each
 string once — text that is already a node's accessible name is not published again as a text node.
 
-**A snapshot owns one visibility cascade**, shared by its tree walk and accessible-name computations.
-The builder and cascade live only for that synchronous query; the next snapshot rebuilds them so same-turn
-CSSOM, class, attribute and media changes remain visible. A stand-alone name computation can still use
-an uncached visibility resolver.
+**A snapshot uses one visibility cascade**, shared by its tree walk and accessible-name computations.
+The builder lives only for that synchronous query, but the cascade is the document's
+`CssCascade.Traversal.Current`, shared with script's style reads and the next snapshot. It is reused only
+while `IsReusable` and the page witness hold, so a same-turn CSSOM, class, attribute or media change retires
+it and the next query builds another. A query carrying diagnostics or a work budget builds its own. A
+stand-alone name computation can still use an uncached visibility resolver.
 
 The four fixture pages under `Jint.Tests.Browser/Accessibility/Golden/` are rendered up to three ways each and the
 output is checked in. **`JINT_BROWSER_GOLDEN=update` rewrites them**, the same discipline `JINT_SPEC_ANCHORS`

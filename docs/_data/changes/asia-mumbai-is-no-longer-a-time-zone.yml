@@ -1,0 +1,7 @@
+page: intl
+kind: change
+title: "Asia/Mumbai is no longer a time zone"
+v4: "On Windows, Temporal accepted Asia/Mumbai."
+v5: "It is a `RangeError`, as in `Intl.DateTimeFormat`."
+todo: "Use Asia/Kolkata in scripts and stored data."
+refs: [4949, 4950]

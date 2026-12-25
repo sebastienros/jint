@@ -81,9 +81,40 @@ internal static class WindowInstaller
         "error", "unhandledrejection", "rejectionhandled",
     ];
 
+    private static readonly string[] _selfAliases = ["window", "self", "frames", "top", "parent"];
     private static readonly JsObjectShape _frameWindowShape = BuildFrameWindowShape();
     private static readonly JsObjectShape _windowShape = BuildWindowShape();
     private static readonly JsObjectShape _mediaQueryListShape = BuildMediaQueryListShape();
+
+    private static ObjectInstance GetMediaQueryListPrototype(PageRuntime runtime)
+    {
+        if (runtime.MediaQueryListPrototype is { } existing)
+        {
+            return existing;
+        }
+
+        var engine = runtime.Engine;
+        var realm = engine._mainRealm;
+        var prototype = _mediaQueryListShape.Instantiate(engine, realm.Intrinsics.EventTarget.PrototypeObject);
+        var iface = new MediaQueryListInterfaceObject(engine, realm, prototype);
+        prototype.DefineOwnPropertyUnchecked(
+            "constructor",
+            new PropertyDescriptor(iface, PropertyFlag.NonEnumerable));
+        runtime.MediaQueryListPrototype = prototype;
+        runtime.MediaQueryListInterface = iface;
+        return prototype;
+    }
+
+    private static ObjectInstance GetMediaQueryListInterface(PageRuntime runtime)
+    {
+        if (runtime.MediaQueryListInterface is { } existing)
+        {
+            return existing;
+        }
+
+        GetMediaQueryListPrototype(runtime);
+        return runtime.MediaQueryListInterface!;
+    }
 
 
     /// <summary>Installs <c>Window</c> on <paramref name="runtime"/>'s engine. Called once, at construction.</summary>
@@ -103,6 +134,7 @@ internal static class WindowInstaller
         var namedProperties = new WindowNamedProperties(runtime)
         {
             Prototype = realm.Intrinsics.EventTarget.PrototypeObject,
+            Global = realm.GlobalObject,
         };
 
         var windowPrototype = _windowShape.Instantiate(engine, namedProperties);
@@ -115,15 +147,6 @@ internal static class WindowInstaller
             new PropertyDescriptor(windowInterface, PropertyFlag.NonEnumerable));
 
         runtime.WindowPrototype = windowPrototype;
-
-        var mediaQueryListPrototype = _mediaQueryListShape.Instantiate(engine, realm.Intrinsics.EventTarget.PrototypeObject);
-        var mediaQueryListInterface = new MediaQueryListInterfaceObject(engine, realm, mediaQueryListPrototype);
-
-        mediaQueryListPrototype.DefineOwnPropertyUnchecked(
-            "constructor",
-            new PropertyDescriptor(mediaQueryListInterface, PropertyFlag.NonEnumerable));
-
-        runtime.MediaQueryListPrototype = mediaQueryListPrototype;
 
         // Before anything reads a property off the global, so no cached lookup predates the new chain.
         global.Prototype = windowPrototype;
@@ -155,7 +178,7 @@ internal static class WindowInstaller
                     PropertyFlag.Configurable | PropertyFlag.Enumerable));
         }
 
-        foreach (var name in (string[]) ["window", "self", "frames", "top", "parent"])
+        foreach (var name in _selfAliases)
         {
             engine.AddLazyGlobal(name, static e => e._mainRealm.GlobalObject);
         }
@@ -193,7 +216,7 @@ internal static class WindowInstaller
         // Both interface objects are handed in as state rather than built by the factory, because the one the
         // global names has to be the one the prototype's `constructor` slot already holds.
         engine.AddLazyGlobal("Window", windowInterface, static (_, value) => value, PropertyFlag.NonEnumerable);
-        engine.AddLazyGlobal("MediaQueryList", mediaQueryListInterface, static (_, value) => value, PropertyFlag.NonEnumerable);
+        engine.AddLazyGlobal("MediaQueryList", static e => GetMediaQueryListInterface(PageRuntime.Find(e)!), PropertyFlag.NonEnumerable);
 
         // The observers and the views the window carries, each as lazy globals of their own so that a page
         // touching none of them builds none of their prototypes.
@@ -205,6 +228,7 @@ internal static class WindowInstaller
         // client set before this document existed: both are read on every access, so this is only the
         // installation and never a snapshot.
         NavigatorInstaller.Install(runtime);
+        WebAuthnInstaller.Install(runtime);
         SystemState.SystemStateRealm.Install(runtime);
         PerformanceNavigation.Install(runtime);
         TouchEmulation.Apply(runtime);
@@ -229,7 +253,7 @@ internal static class WindowInstaller
         var target = engine._webApi!.GlobalEventTargetFor(realm);
         dom.WindowTarget = target;
         target.IsWindow = true;
-        var named = new WindowNamedProperties(runtime, document) { Prototype = realm.Intrinsics.EventTarget.PrototypeObject };
+        var named = new WindowNamedProperties(runtime, document) { Prototype = realm.Intrinsics.EventTarget.PrototypeObject, Global = realm.GlobalObject };
         var prototype = _frameWindowShape.Instantiate(engine, named);
         var constructor = new WindowInterfaceObject(engine, realm, prototype);
         prototype.DefineOwnPropertyUnchecked("constructor", new PropertyDescriptor(constructor, PropertyFlag.NonEnumerable));
@@ -439,7 +463,7 @@ internal static class WindowInstaller
                 return dialog.Accepted ? JsString.Create(dialog.PromptText) : JsValue.Null;
             }), enumerable: true)
             .PerRealmSlot("matchMedia", Operation("matchMedia", 1, static (runtime, args) =>
-                new JsMediaQueryList(runtime, runtime.MediaQueryListPrototype!, TypeConverter.ToString(args.At(0)))), enumerable: true)
+                new JsMediaQueryList(runtime, GetMediaQueryListPrototype(runtime), TypeConverter.ToString(args.At(0)))), enumerable: true)
             .PerRealmSlot("getComputedStyle", Operation("getComputedStyle", 1, GetComputedStyle), enumerable: true)
             .PerRealmSlot("requestAnimationFrame", Operation("requestAnimationFrame", 1, static (runtime, args) =>
             {
@@ -575,8 +599,21 @@ internal static class WindowInstaller
             return JsValue.Undefined;
         }
 
-        // The pseudo-element argument remains outside the native cascade's implemented surface.
-        return dom.Wrap(new Dom.Views.ReadOnlyStyleDeclaration(runtime, element));
+        return dom.Wrap(new Dom.Views.ReadOnlyStyleDeclaration(runtime, element, PseudoElementArgument(arguments.At(1))));
+    }
+
+    // CSSOM §9 getComputedStyle() step 4: a pseudoElt that is provided, non-empty and starts with ':' names a
+    // pseudo-element. ::before and ::after (and their legacy single-colon forms) answer from their own cascade;
+    // any other string keeps answering for the element, the renderless divergence for other pseudo-elements.
+    private static Jint.HtmlParser.Css.Selectors.SelectorPseudoElement? PseudoElementArgument(JsValue value)
+    {
+        if (value.IsNullOrUndefined()) return null;
+        var text = TypeConverter.ToString(value);
+        if (text.Length == 0 || text[0] != ':') return null;
+        var name = text.Substring(text.Length > 1 && text[1] == ':' ? 2 : 1);
+        if (Jint.HtmlParser.Css.Syntax.CssAscii.EqualsIgnoreCase(name, "before")) return Jint.HtmlParser.Css.Selectors.SelectorPseudoElement.Before;
+        if (Jint.HtmlParser.Css.Syntax.CssAscii.EqualsIgnoreCase(name, "after")) return Jint.HtmlParser.Css.Selectors.SelectorPseudoElement.After;
+        return null;
     }
 
     private static JsValue PostMessage(PageRuntime runtime, JsValue[] arguments)
@@ -625,9 +662,11 @@ internal static class WindowInstaller
         List<JsValue>? transfers;
         if (arguments.Length < 3 && (second is ObjectInstance || second.IsNullOrUndefined()))
         {
+            // WindowPostMessageOptions inherits StructuredSerializeOptions, whose transfer is read (and
+            // converted) before targetOrigin (https://webidl.spec.whatwg.org/#es-dictionary step 4).
+            transfers = StructuredSerializeOptions.ReadTransferOption(realm, second, "postMessage");
             var origin = second is ObjectInstance options ? options.Get("targetOrigin") : JsValue.Undefined;
             targetOrigin = origin.IsUndefined() ? "/" : TypeConverter.ToString(origin);
-            transfers = StructuredSerializeOptions.ReadTransferOption(realm, second, "postMessage");
         }
         else
         {

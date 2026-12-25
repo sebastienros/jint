@@ -318,7 +318,7 @@ public class HostEngineConcurrencyTests
     public async Task OutstandingEvaluateAsyncOwnsTheEngineUntilItsTaskCompletes()
     {
         var gate = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var engine = new Engine();
+        var engine = new Engine(options => options.Constraints.PromiseTimeout = HandoffCeiling);
         engine.SetValue("hostWork", new Func<Task<int>>(() => gate.Task));
 
         var pending = engine.EvaluateAsync("(async () => (await hostWork()) + 1)()");
@@ -341,7 +341,7 @@ public class HostEngineConcurrencyTests
     {
         var callbackReady = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var invokeCallback = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var engine = new Engine();
+        var engine = new Engine(options => options.Constraints.PromiseTimeout = HandoffCeiling);
         engine.SetValue("schedule", new Func<Func<int>, Task<int>>(callback =>
         {
             callbackReady.SetResult(true);
@@ -363,7 +363,7 @@ public class HostEngineConcurrencyTests
     [Test]
     public async Task ImmediateCrossThreadCallbacksDoNotLeakAsyncOwnership()
     {
-        var engine = new Engine();
+        var engine = new Engine(options => options.Constraints.PromiseTimeout = HandoffCeiling);
         engine.SetValue("schedule", new Func<Func<int>, Task<int>>(callback => Task.Run(callback)));
 
         for (var i = 0; i < 50; i++)
@@ -392,7 +392,7 @@ public class HostEngineConcurrencyTests
     private static readonly TimeSpan ContinuationDelay = TimeSpan.FromMilliseconds(50);
 
     /// <summary>
-    /// The window docs/guide/thread-safety.md and THREAT_MODEL.md TM-13 promise an authorized callback
+    /// The window docs/_content/guide/thread-safety.md and THREAT_MODEL.md TM-13 promise an authorized callback
     /// may wait in - "such an authorized transfer may wait for the current callback turn" - reached
     /// deterministically. An <c>async</c> host method returns at its first <c>await</c>, so by the time its
     /// captured callback is invoked from another thread the host call it was handed to is long gone; the
@@ -539,7 +539,7 @@ public class HostEngineConcurrencyTests
     public async Task AsyncRejectionReleasesOwnership()
     {
         var gate = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var engine = new Engine();
+        var engine = new Engine(options => options.Constraints.PromiseTimeout = HandoffCeiling);
         engine.SetValue("hostWork", new Func<Task<int>>(() => gate.Task));
 
         var pending = engine.EvaluateAsync("(async () => await hostWork())()");
@@ -732,7 +732,7 @@ public class HostEngineConcurrencyTests
     public async Task DisposeFailsFastWhileAnAsyncOperationOwnsTheEngine()
     {
         var gate = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var engine = new Engine();
+        var engine = new Engine(options => options.Constraints.PromiseTimeout = HandoffCeiling);
         engine.SetValue("hostWork", new Func<Task<int>>(() => gate.Task));
         var pending = engine.EvaluateAsync("(async () => await hostWork())()");
 

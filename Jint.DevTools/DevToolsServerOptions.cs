@@ -4,8 +4,9 @@
 /// How a <see cref="DevToolsServer"/> listens, what it calls itself, and what it refuses.
 /// </summary>
 /// <remarks>
-/// Read once, when the server is constructed. Changing an instance afterwards changes nothing about a
-/// server already built from it.
+/// Read when the server is constructed, except <see cref="Host"/> and <see cref="Port"/>, which the listener
+/// and the discovery documents read when it starts - and the request gate with them, so the name a server
+/// listens on is always one it accepts. Changing an instance once the server has started changes nothing.
 /// </remarks>
 public sealed class DevToolsServerOptions
 {
@@ -27,6 +28,50 @@ public sealed class DevToolsServerOptions
     /// binds it to a routable address has published a remote code execution endpoint.
     /// </remarks>
     public string Host { get; set; } = "127.0.0.1";
+
+    /// <summary>
+    /// Gets the host names, besides <c>localhost</c> and <see cref="Host"/>, that a request's <c>Host</c>
+    /// header may name. Empty by default.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A request whose <c>Host</c> header is neither an IP address, <c>localhost</c>, the name
+    /// <see cref="Host"/> was set to, nor a name listed here is answered <c>403</c> before anything else is
+    /// read — Chrome's own remote-debugging check, and what stops a web page from reaching the endpoint by
+    /// DNS rebinding, since such a page's <c>Host</c> is its own name. A request with no <c>Host</c> header
+    /// is not refused by this check.
+    /// </para>
+    /// <para>
+    /// Add a name here when clients reach the server through one that is not the listening address — a
+    /// container's service name, a reverse proxy's. Names are compared without regard to case and carry no
+    /// port. Binding <see cref="Host"/> to <c>0.0.0.0</c> needs nothing here for clients that connect by IP
+    /// address, and still publishes the endpoint to the network.
+    /// </para>
+    /// </remarks>
+    public IList<string> AllowedHostNames { get; } = [];
+
+    /// <summary>
+    /// Gets the origins a request carrying an <c>Origin</c> header may come from, or <c>*</c> for any.
+    /// Empty by default.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Browsers send <c>Origin</c> on every WebSocket they open, and a WebSocket is not subject to CORS, so
+    /// without this check any web page open on the machine could connect to the endpoint and evaluate script
+    /// in the host process. A request — a discovery document or a WebSocket upgrade — whose <c>Origin</c> is
+    /// not listed is answered <c>403</c>, as Chrome answers it without <c>--remote-allow-origins</c>.
+    /// </para>
+    /// <para>
+    /// <b>A request with no <c>Origin</c> header is always accepted</b>: protocol clients — Puppeteer,
+    /// Playwright, chromedp, PuppeteerSharp, .NET's <c>ClientWebSocket</c> — send none. Neither does
+    /// <c>devtools://devtools</c>, the origin of Chrome's bundled front end that a <c>devtoolsFrontendUrl</c>
+    /// opens, need listing: it is always accepted, since no web page or extension can send it. List an origin
+    /// here only for a client that runs in a web page. Entries are compared without regard to case, in the serialized form a
+    /// browser sends (<c>https://example.com:8443</c>); <c>*</c> accepts every origin and is, for anything
+    /// reachable from a browser, the absence of this check.
+    /// </para>
+    /// </remarks>
+    public IList<string> AllowedOrigins { get; } = [];
 
     /// <summary>Gets or sets the port to listen on, or <c>0</c> for an ephemeral one. Defaults to <c>0</c>.</summary>
     /// <remarks>
@@ -50,7 +95,10 @@ public sealed class DevToolsServerOptions
     /// </summary>
     /// <remarks>
     /// It bounds the client's wait, not the command: a command that times out still runs when the engine is
-    /// next pumped. See <see cref="ThreadMode.HostOwned"/>.
+    /// next pumped. See <see cref="ThreadMode.HostOwned"/>. It does not bound a command the engine has
+    /// already run and that is waiting on a promise — <c>Runtime.evaluate</c> with <c>awaitPromise</c> —
+    /// because that engine is being pumped, which is all the timeout diagnoses; such a command waits for as
+    /// long as the promise takes, as it does in Chrome, and is answered when the engine is replaced under it.
     /// </remarks>
     public TimeSpan CommandTimeout { get; set; } = DefaultCommandTimeout;
 
@@ -94,7 +142,7 @@ public sealed class DevToolsServerOptions
     public bool CloseIsDisconnect { get; set; } = true;
 
     /// <summary>
-    /// Gets or sets what builds an engine for <c>Target.createTarget</c> and <c>/json/new</c>, or
+    /// Gets or sets what builds an engine for <c>Target.createTarget</c> and <c>PUT /json/new</c>, or
     /// <see langword="null"/> to refuse both.
     /// </summary>
     /// <remarks>

@@ -1,4 +1,3 @@
-using System.Globalization;
 using Jint.Native.Function;
 using Jint.Native.Object;
 using Jint.Runtime;
@@ -49,150 +48,22 @@ internal sealed partial class PlainDateConstructor : Constructor
             }
 
             // Now perform the conversion (overflow is ignored for these types)
-            return ToTemporalDate(item, "constrain");
+            return ToTemporalDate(item);
         }
 
-        // For strings, parse first (fail fast if invalid), then read options
         if (item.IsString())
         {
-            // Parse string first - this will throw if string is invalid
-            var result = ToTemporalDate(item, "constrain");
-            // Only read options if parsing succeeded
-            if (!optionsValue.IsUndefined())
-            {
-                TemporalHelpers.GetOverflowOption(_realm, optionsValue);
-            }
-
-            return result;
+            return ToTemporalDateFromString(item.ToString(), optionsValue);
         }
 
         // For object, read fields first, then options (per spec order)
         if (item.IsObject())
         {
-            return ToTemporalDateFromObjectWithOptions(item.AsObject(), optionsValue);
+            return ToTemporalDateFromFields(item.AsObject(), optionsValue);
         }
 
         Throw.TypeError(_realm, "Invalid date");
         return null!;
-    }
-
-    private JsPlainDate ToTemporalDateFromObjectWithOptions(ObjectInstance obj, JsValue options)
-    {
-        // Read and convert properties in alphabetical order per spec: calendar, day, era, eraYear, month, monthCode, year
-        // Each property must be fully read and converted before moving to the next
-
-        // 1. calendar
-        var calendarValue = obj.Get("calendar");
-        string calendar = "iso8601";
-        if (!calendarValue.IsUndefined())
-        {
-            // Use ToTemporalCalendarIdentifier for spec-compliant conversion
-            // This handles Temporal objects (fast path) and string calendars
-            calendar = TemporalHelpers.ToTemporalCalendarIdentifier(_engine, _realm, calendarValue);
-        }
-
-        TemporalHelpers.RejectTemporalUnsupportedCalendar(_engine, _realm, calendar);
-
-        // 2. day - read and convert immediately
-        var dayValue = obj.Get("day");
-        if (dayValue.IsUndefined())
-        {
-            Throw.TypeError(_realm, "Missing day");
-        }
-
-        var day = TemporalHelpers.ToPositiveIntegerWithTruncation(_realm, dayValue);
-
-        // 2.5. era/eraYear - read for era-supporting calendars (alphabetically between day and month)
-        var eraYear = TemporalHelpers.ReadEraFields(_realm, obj, calendar);
-
-        // 3. month - read and convert immediately
-        var monthValue = obj.Get("month");
-        int month = 0;
-        if (!monthValue.IsUndefined())
-        {
-            month = TemporalHelpers.ToPositiveIntegerWithTruncation(_realm, monthValue);
-        }
-
-        // 4. monthCode - read and convert immediately, validate well-formedness
-        var monthCodeValue = obj.Get("monthCode");
-        string? monthCodeStr = null;
-        int monthFromCode = 0;
-        if (!monthCodeValue.IsUndefined())
-        {
-            // monthCode must be a string (per spec)
-            // Handle objects specially: call ToPrimitive and ensure result is a string
-            if (monthCodeValue.IsObject())
-            {
-                var primitive = TypeConverter.ToPrimitive(monthCodeValue, Types.String);
-                if (!primitive.IsString())
-                {
-                    Throw.TypeError(_realm, "monthCode must be a string");
-                }
-
-                monthCodeStr = primitive.ToString();
-            }
-            else if (monthCodeValue.IsString())
-            {
-                // String primitive - use directly (but call ToString for any side effects)
-                monthCodeStr = TypeConverter.ToString(monthCodeValue);
-            }
-            else
-            {
-                // Number, BigInt, Boolean, Null - reject
-                // Symbol - will throw TypeError from ToString
-                if (monthCodeValue.Type != Types.Symbol)
-                {
-                    Throw.TypeError(_realm, "monthCode must be a string");
-                }
-
-                // Let ToString throw for Symbol
-                monthCodeStr = TypeConverter.ToString(monthCodeValue);
-            }
-
-            // Validate well-formedness (format) - this happens before year type validation
-            monthFromCode = TemporalHelpers.ParseMonthCode(_realm, monthCodeStr);
-        }
-
-        // 5. year - use eraYear if computed, otherwise read from property.
-        var year = TemporalHelpers.ResolveYearFromEraOrYear(_realm, obj, eraYear, requireYear: true, out _);
-
-        // 6. Read options AFTER all fields (but BEFORE algorithmic validation)
-        var overflow = TemporalHelpers.GetOverflowOption(_realm, options);
-
-        // Validate monthCode suitability
-        if (monthCodeStr is not null)
-        {
-            if (TemporalHelpers.IsGregorianBasedCalendar(calendar))
-            {
-                // For ISO 8601 calendar: validate monthCode is valid (01-12, no leap months)
-                if (monthCodeStr.Length == 4 && monthCodeStr[3] == 'L')
-                {
-                    Throw.RangeError(_realm, $"Leap months are not valid for ISO 8601 calendar: {monthCodeStr}");
-                }
-
-                if (monthFromCode < 1 || monthFromCode > 12)
-                {
-                    Throw.RangeError(_realm, $"Month {monthFromCode} is not valid for ISO 8601 calendar");
-                }
-            }
-        }
-
-        if (month == 0 && monthCodeStr is null)
-        {
-            Throw.TypeError(_realm, "Missing month/monthCode");
-        }
-
-        // Range validation: month/monthCode mismatch — must come AFTER all required-field
-        // (TypeError) checks per CalendarResolveFields error ordering.
-        month = TemporalHelpers.ValidateMonthAndMonthCode(_realm, calendar, year, month, monthCodeStr, monthFromCode);
-
-        var date = TemporalHelpers.CalendarDateToISO(_engine, _realm, calendar, year, month, day, overflow, monthCodeStr);
-        if (date is null)
-        {
-            Throw.RangeError(_realm, "Invalid date");
-        }
-
-        return Construct(date.Value, calendar);
     }
 
     /// <summary>
@@ -202,8 +73,8 @@ internal sealed partial class PlainDateConstructor : Constructor
     private JsNumber Compare(JsValue thisObject, JsValue one, JsValue two)
     {
         return JsNumber.Create(TemporalHelpers.CompareIsoDates(
-            ToTemporalDate(one, "constrain").IsoDate,
-            ToTemporalDate(two, "constrain").IsoDate));
+            ToTemporalDate(one).IsoDate,
+            ToTemporalDate(two).IsoDate));
     }
 
     protected internal override JsValue Call(JsValue thisObject, JsCallArguments arguments)
@@ -222,28 +93,7 @@ internal sealed partial class PlainDateConstructor : Constructor
         var day = TemporalHelpers.ToIntegerWithTruncationAsInt(_realm, arguments.At(2));
         var calendarArg = arguments.At(3);
 
-        string calendar;
-        if (calendarArg.IsUndefined())
-        {
-            calendar = "iso8601";
-        }
-        else
-        {
-            // Calendar argument must be a calendar ID, not an ISO string
-            // Check the original input before canonicalization
-            if (calendarArg.IsString())
-            {
-                var calendarStr = calendarArg.ToString();
-                if (TemporalHelpers.LooksLikeIsoDateString(calendarStr))
-                {
-                    Throw.RangeError(_realm, $"Unsupported calendar: {calendarStr}");
-                }
-            }
-
-            // Use ToTemporalCalendarIdentifier for spec-compliant conversion
-            // This handles Temporal objects (fast path) and string calendars
-            calendar = TemporalHelpers.ToTemporalCalendarIdentifier(_engine, _realm, calendarArg);
-        }
+        var calendar = TemporalHelpers.ToConstructorCalendar(_engine, _realm, calendarArg);
 
         var date = TemporalHelpers.RegulateIsoDate(year, month, day, "reject");
         if (date is null)
@@ -267,7 +117,7 @@ internal sealed partial class PlainDateConstructor : Constructor
     /// <summary>
     /// https://tc39.es/proposal-temporal/#sec-temporal-totemporaldate
     /// </summary>
-    internal JsPlainDate ToTemporalDate(JsValue item, string overflow)
+    internal JsPlainDate ToTemporalDate(JsValue item)
     {
         if (item is JsPlainDate plainDate)
         {
@@ -288,279 +138,49 @@ internal sealed partial class PlainDateConstructor : Constructor
 
         if (item.IsString())
         {
-            var str = item.ToString();
-            var parsed = ParseDateString(str);
-            if (parsed is null)
-            {
-                Throw.RangeError(_realm, "Invalid date string");
-            }
-
-            return Construct(parsed.Value.Date, parsed.Value.Calendar ?? "iso8601");
+            return ToTemporalDateFromString(item.ToString(), Undefined);
         }
 
         if (item.IsObject())
         {
-            var obj = item.AsObject();
-            return ToTemporalDateFromFields(obj, overflow);
+            return ToTemporalDateFromFields(item.AsObject(), Undefined);
         }
 
         Throw.TypeError(_realm, "Invalid date");
         return null!;
     }
 
-    private JsPlainDate ToTemporalDateFromFields(ObjectInstance obj, string overflow)
+    /// <summary>
+    /// The string steps of https://tc39.es/proposal-temporal/#sec-temporal-totemporaldate.
+    /// The options are read once the string is known to be valid, and before its date is checked against the limits.
+    /// </summary>
+    private JsPlainDate ToTemporalDateFromString(string item, JsValue options)
     {
-        // Read and convert properties in alphabetical order per spec: calendar, day, month, monthCode, year
-        // Each property must be fully read and converted before moving to the next
-
-        // 1. calendar
-        var calendarValue = obj.Get("calendar");
-        string calendar = "iso8601";
-        if (!calendarValue.IsUndefined())
-        {
-            // Use ToTemporalCalendarIdentifier for spec-compliant conversion
-            // This handles Temporal objects (fast path) and string calendars
-            calendar = TemporalHelpers.ToTemporalCalendarIdentifier(_engine, _realm, calendarValue);
-        }
-
-        // 2. day - read and convert immediately
-        var dayValue = obj.Get("day");
-        if (dayValue.IsUndefined())
-        {
-            Throw.TypeError(_realm, "Missing day");
-        }
-
-        var day = TemporalHelpers.ToPositiveIntegerWithTruncation(_realm, dayValue);
-
-        // 2.5. era/eraYear - read for era-supporting calendars
-        var eraYear = TemporalHelpers.ReadEraFields(_realm, obj, calendar);
-
-        // 3. month - read and convert immediately
-        var monthValue = obj.Get("month");
-        int month = 0;
-        if (!monthValue.IsUndefined())
-        {
-            month = TemporalHelpers.ToPositiveIntegerWithTruncation(_realm, monthValue);
-        }
-
-        // 4. monthCode - read and convert immediately
-        var monthCodeValue = obj.Get("monthCode");
-        int? monthFromCode = null;
-        string? code = null;
-        if (!monthCodeValue.IsUndefined())
-        {
-            // monthCode must be a string (per spec)
-            // Handle objects specially: call ToPrimitive and ensure result is a string
-            if (monthCodeValue.IsObject())
-            {
-                var primitive = TypeConverter.ToPrimitive(monthCodeValue, Types.String);
-                if (!primitive.IsString())
-                {
-                    Throw.TypeError(_realm, "monthCode must be a string");
-                }
-
-                code = primitive.ToString();
-            }
-            else if (monthCodeValue.IsString())
-            {
-                code = TypeConverter.ToString(monthCodeValue);
-            }
-            else
-            {
-                // Number, BigInt, Boolean, Null - reject; Symbol throws from ToString
-                if (monthCodeValue.Type != Types.Symbol)
-                {
-                    Throw.TypeError(_realm, "monthCode must be a string");
-                }
-
-                code = TypeConverter.ToString(monthCodeValue);
-            }
-
-            if (code.Length >= 2 && code[0] == 'M')
-            {
-                if (int.TryParse(code.AsSpan(1), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedMonth))
-                {
-                    monthFromCode = parsedMonth;
-                }
-            }
-
-            // If we couldn't parse monthCode, it's invalid
-            if (!monthFromCode.HasValue)
-            {
-                Throw.RangeError(_realm, $"Invalid monthCode: {code}");
-            }
-        }
-
-        // 5. year - use eraYear if computed, otherwise read from property
-        int year;
-        if (eraYear.HasValue)
-        {
-            year = eraYear.Value;
-            obj.Get("year");
-        }
-        else
-        {
-            var yearValue = obj.Get("year");
-            if (yearValue.IsUndefined())
-            {
-                Throw.TypeError(_realm, "Missing year/era/eraYear");
-            }
-
-            year = TemporalHelpers.ToIntegerWithTruncationAsInt(_realm, yearValue);
-        }
-
-        // Required-field check (TypeError) MUST come before mismatch check (RangeError).
-        if (month == 0 && !monthFromCode.HasValue)
-        {
-            Throw.TypeError(_realm, "Missing month/monthCode");
-        }
-
-        // Validate: both month and monthCode provided - they must match
-        if (month != 0 && monthFromCode.HasValue && month != monthFromCode.Value)
-        {
-            Throw.RangeError(_realm, "Mismatching month/monthCode");
-        }
-
-        // Use whichever is provided
-        if (monthFromCode.HasValue)
-        {
-            month = monthFromCode.Value;
-        }
-
-        var date = TemporalHelpers.CalendarDateToISO(_engine, _realm, calendar, year, month, day, overflow);
+        var date = TemporalHelpers.ParsePlainString(_engine, _realm, item, out var calendar).Date;
         if (date is null)
         {
-            Throw.RangeError(_realm, "Invalid date");
+            Throw.RangeError(_realm, "Invalid date string");
+        }
+
+        TemporalHelpers.GetOverflowOption(_realm, options);
+
+        if (!TemporalHelpers.IsValidIsoDateTime(date.Value.Year, date.Value.Month, date.Value.Day))
+        {
+            Throw.RangeError(_realm, "Date is outside valid range");
         }
 
         return Construct(date.Value, calendar);
     }
 
-    private ParsedDateResult? ParseDateString(string input)
+    /// <summary>
+    /// The property bag steps of https://tc39.es/proposal-temporal/#sec-temporal-totemporaldate.
+    /// </summary>
+    private JsPlainDate ToTemporalDateFromFields(ObjectInstance obj, JsValue options)
     {
-        // Empty strings are invalid
-        if (string.IsNullOrEmpty(input))
-        {
-            return null;
-        }
+        var calendar = TemporalHelpers.ToTemporalCalendarIdentifierWithIsoDefault(_engine, _realm, obj);
+        var fields = CalendarFieldsRecord.Read(_engine, _realm, obj, calendar, CalendarFieldNames.Date);
+        var overflow = TemporalHelpers.GetOverflowOption(_realm, options);
 
-        // Strip annotations and extract calendar if present
-        var error = TemporalHelpers.StripAnnotations(_engine, input, out var coreString, out var calendar);
-        if (error is not null)
-        {
-            // Annotation parsing error - return null to let caller throw the error
-            // (or we could return an error in ParsedDateResult, but null is simpler)
-            return null;
-        }
-
-        // Check for negative zero year
-        var firstDash = coreString.IndexOf('-', 1);
-        if (firstDash > 0)
-        {
-            var yearStr = coreString.Substring(0, firstDash);
-            if (TemporalHelpers.IsNegativeZeroYear(yearStr))
-            {
-                return null;
-            }
-        }
-
-        // Check if there's a UTC offset or Z without a time component
-        // UTC offsets are only valid when there's a time component (T, t, or space)
-        // Per spec: date-only strings like "2022-09-15Z" or "2022-09-15+00:00" are invalid
-        // But "2000-05-02T00Z" or "2000-05-02T00+00:00" are valid (time present, offset allowed)
-        var hasTimeSeparator = coreString.Contains('T') || coreString.Contains('t') || coreString.Contains(' ');
-        if (!hasTimeSeparator)
-        {
-            // For date-only strings (no time component), reject UTC designators and offsets
-            // Standard date: "YYYY-MM-DD" (2 dashes)
-            // Extended year: "±YYYYYY-MM-DD" (3 dashes: sign + 2 separators)
-            // Date with offset: "YYYY-MM-DD±HH:MM" (3+ dashes) - INVALID
-
-            var isExtendedYear = coreString.Length > 0 && (coreString[0] == '+' || coreString[0] == '-');
-            var expectedDashes = isExtendedYear ? 3 : 2;
-            var dashCount = 0;
-
-            for (var i = 0; i < coreString.Length; i++)
-            {
-                var c = coreString[i];
-
-                // Z is always invalid for date-only strings
-                if (c == 'Z' || c == 'z')
-                {
-                    return null;
-                }
-
-                // + at any position except 0 (extended year sign) is an offset sign
-                if (c == '+' && i > 0)
-                {
-                    return null;
-                }
-
-                // Count dashes
-                if (c == '-')
-                {
-                    dashCount++;
-                    // More dashes than expected for a valid date means there's an offset
-                    if (dashCount > expectedDashes)
-                    {
-                        return null;
-                    }
-                }
-            }
-        }
-
-        // Try parsing as simple date
-        var parsed = TemporalHelpers.ParseIsoDate(coreString);
-        if (parsed is not null)
-        {
-            // Validate date limits
-            if (!TemporalHelpers.IsValidIsoDateTime(parsed.Value.Year, parsed.Value.Month, parsed.Value.Day))
-            {
-                return null;
-            }
-
-            return new ParsedDateResult(parsed.Value, calendar ?? "iso8601");
-        }
-
-        // Try parsing date-time string and extract date part
-        var tIndex = coreString.IndexOf('T');
-        if (tIndex < 0)
-            tIndex = coreString.IndexOf('t');
-        if (tIndex < 0)
-            tIndex = coreString.IndexOf(' ');
-        if (tIndex > 0)
-        {
-            var dateString = coreString.Substring(0, tIndex);
-            parsed = TemporalHelpers.ParseIsoDate(dateString);
-            if (parsed is not null)
-            {
-                // Validate that the time component (after T) is well-formed
-                // Extract everything after the date: time, offset, etc.
-                var timeAndOffset = coreString.Substring(tIndex + 1);
-                if (!TemporalHelpers.IsValidTimeWithOffset(timeAndOffset))
-                {
-                    return null;
-                }
-
-                // PlainDate must not have Z designator (UTC indicator)
-                // Per spec, PlainDate represents a calendar date without time zone information
-                if (timeAndOffset.Contains('Z') || timeAndOffset.Contains('z'))
-                {
-                    return null;
-                }
-
-                // Validate date limits
-                if (!TemporalHelpers.IsValidIsoDateTime(parsed.Value.Year, parsed.Value.Month, parsed.Value.Day))
-                {
-                    return null;
-                }
-
-                return new ParsedDateResult(parsed.Value, calendar ?? "iso8601");
-            }
-        }
-
-        return null;
+        return Construct(fields.ToIsoDate(_engine, _realm, calendar, overflow), calendar);
     }
-
-    private readonly record struct ParsedDateResult(IsoDate Date, string? Calendar);
 }

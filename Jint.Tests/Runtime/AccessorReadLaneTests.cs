@@ -66,15 +66,13 @@ public class AccessorReadLaneTests
     }
 
     [Test]
-    public void AGetterThatIsAProxyOverANonCallableTargetReadsUndefined()
+    public void AGetterThatIsAProxyOverANonCallableTargetIsRejected()
     {
-        // ToPropertyDescriptor accepts it (JsProxy implements ICallable whatever it wraps) but the proxy
-        // reports no [[Call]], so the read answers undefined rather than throwing.
+        // a proxy has no [[Call]] unless its target does, so ToPropertyDescriptor rejects it as a getter
+        // (https://tc39.es/ecma262/#sec-topropertydescriptor step 11.a) and it never reaches the read lane (#4780)
         _engine.Evaluate("""
-            var o = {};
-            Object.defineProperty(o, 'x', { get: new Proxy({}, {}) });
-            typeof o.x;
-            """).Should().Be("undefined");
+            try { Object.defineProperty({}, 'x', { get: new Proxy({}, {}) }); 'no throw'; } catch (e) { e.constructor.name; }
+            """).Should().Be("TypeError");
     }
 
     [Test]

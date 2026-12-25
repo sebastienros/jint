@@ -818,7 +818,13 @@ public sealed class ScriptFunction : Function, IConstructor
             var context = _engine._evaluationContext;
 
             var result = _functionDefinition.EvaluateBody(context, this, arguments, state);
-            result = constructorEnv.DisposeResources(result);
+
+            // The body's `using` declarations registered in its lexical environment, which parameter expressions,
+            // a sloppy direct eval or a debugger make a child of the constructor's own. Read it off the live
+            // context: calleeContext is stale once the context stack has grown under the body.
+            result = state.HasParameterExpressions || state.NeedsEvalContext || _engine._isDebugMode
+                ? _engine.ExecutionContext.LexicalEnvironment.DisposeResources(result)
+                : constructorEnv.DisposeResources(result);
 
             // The DebugHandler needs the current execution context before the return for stepping through the return point
             // We exclude the constructors Jint synthesizes for classes without an explicit one: their body

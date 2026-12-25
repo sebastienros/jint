@@ -79,17 +79,13 @@ public class InputNumericStateTests
         state.GetNumericFacts(default);
         state.GetValueAsDate(default);
         var stamp = input.OwnerDocument!.MutationStamp;
-        var bytes = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 1000; i++)
+        AllocatedBytes.Fewest(() =>
         {
             state.GetValue(default); state.GetValueAsNumber(default); state.GetNumericFacts(default); state.GetValueAsDate(default);
-        }
-        (GC.GetAllocatedBytesForCurrentThread() - bytes).Should().Be(0);
+        }).Should().Be(0);
         input.OwnerDocument.MutationStamp.Should().Be(stamp);
         state.GetValueAsDate(default);
-        bytes = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 1000; i++) { state.GetValueAsDate(default); state.GetNumericFacts(default); }
-        (GC.GetAllocatedBytesForCurrentThread() - bytes).Should().Be(0);
+        AllocatedBytes.Fewest(() => { state.GetValueAsDate(default); state.GetNumericFacts(default); }).Should().Be(0);
     }
 
     [Test]

@@ -44,13 +44,147 @@ internal static class FetchValues
     /// A browser refuses these because they are the shapes of a proxy tunnel and of a cross-site tracing
     /// attack; the reasons survive server-side, where a script that could open a <c>CONNECT</c> tunnel through
     /// the host's network position would be a far larger hole than in a browser. So unlike the forbidden
-    /// <i>header</i> lists — which Jint deliberately does not enforce, see <see cref="HeadersGuard"/> — this
-    /// one is kept.
+    /// <i>header</i> lists — which Jint enforces only for a browser host, see <see cref="HeadersGuard"/> —
+    /// this one is kept.
     /// </remarks>
     internal static bool IsForbiddenMethod(string method)
         => method.Equals("CONNECT", StringComparison.OrdinalIgnoreCase)
         || method.Equals("TRACE", StringComparison.OrdinalIgnoreCase)
         || method.Equals("TRACK", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// https://fetch.spec.whatwg.org/#forbidden-request-header — the names only the user agent may set.
+    /// </summary>
+    /// <remarks>
+    /// Consulted only where <c>Options.WebApi.Fetch.EnforceForbiddenHeaders</c> is on — see
+    /// <see cref="HeadersGuard"/> for why an engine running server-side does without it.
+    /// </remarks>
+    internal static bool IsForbiddenRequestHeader(string name, string value)
+    {
+        // Step 1: the fixed list.
+        foreach (var forbidden in _forbiddenRequestHeaderNames)
+        {
+            if (name.Equals(forbidden, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        // Step 2: "If name when byte-lowercased starts with `proxy-` or `sec-`, then return true."
+        if (name.StartsWith("proxy-", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("sec-", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // Step 3: a method-override header naming a forbidden method smuggles that method past the check
+        // the method itself is held to.
+        if (name.Equals("x-http-method", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("x-http-method-override", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("x-method-override", StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (var method in GetDecodeAndSplit(value))
+            {
+                if (IsForbiddenMethod(method))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// https://fetch.spec.whatwg.org/#forbidden-response-header-name — <c>Set-Cookie</c> and
+    /// <c>Set-Cookie2</c>, which script never reads, HttpOnly or not.
+    /// </summary>
+    internal static bool IsForbiddenResponseHeaderName(string name)
+        => name.Equals(HeaderList.SetCookieName, StringComparison.OrdinalIgnoreCase)
+        || name.Equals("set-cookie2", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Drops every forbidden response-header name from a header list about to reach script.
+    /// </summary>
+    internal static void RemoveForbiddenResponseHeaders(List<HeaderEntry> headers)
+        => headers.RemoveAll(static header => IsForbiddenResponseHeaderName(header.LowerName));
+
+    private static readonly string[] _forbiddenRequestHeaderNames =
+    [
+        "accept-charset", "accept-encoding", "access-control-request-headers", "access-control-request-method",
+        "connection", "content-length", "cookie", "cookie2", "date", "dnt", "expect", "host", "keep-alive",
+        "origin", "referer", "set-cookie", "te", "trailer", "transfer-encoding", "upgrade", "via",
+    ];
+
+    /// <summary>
+    /// https://fetch.spec.whatwg.org/#header-value-get-decode-and-split — a header value split on the commas
+    /// that are not inside an HTTP quoted string, each piece trimmed of tabs and spaces.
+    /// </summary>
+    internal static List<string> GetDecodeAndSplit(string input)
+    {
+        var values = new List<string>();
+        var temporary = new System.Text.StringBuilder();
+        var position = 0;
+
+        while (true)
+        {
+            // "Append the result of collecting a sequence of code points that are not U+0022 (") or U+002C (,)."
+            while (position < input.Length && input[position] is not ('"' or ','))
+            {
+                temporary.Append(input[position++]);
+            }
+
+            if (position < input.Length && input[position] == '"')
+            {
+                // https://fetch.spec.whatwg.org/#collect-an-http-quoted-string, with extract-value false: the
+                // quotes and the backslashes stay in the value.
+                var start = position++;
+                while (true)
+                {
+                    while (position < input.Length && input[position] is not ('"' or '\\'))
+                    {
+                        position++;
+                    }
+
+                    if (position >= input.Length)
+                    {
+                        break;
+                    }
+
+                    var quoteOrBackslash = input[position++];
+                    if (quoteOrBackslash == '\\')
+                    {
+                        if (position >= input.Length)
+                        {
+                            break;
+                        }
+
+                        position++;
+                        continue;
+                    }
+
+                    break;
+                }
+
+                temporary.Append(input, start, position - start);
+                if (position < input.Length)
+                {
+                    continue;
+                }
+            }
+
+            values.Add(temporary.ToString().Trim('\t', ' '));
+            temporary.Clear();
+
+            if (position >= input.Length)
+            {
+                return values;
+            }
+
+            // The code point at position is a comma.
+            position++;
+        }
+    }
 
     /// <summary>
     /// https://fetch.spec.whatwg.org/#concept-method-normalize — the six methods whose casing is corrected,

@@ -157,6 +157,67 @@ internal sealed class InteropHelper
     }
 
     /// <summary>
+    /// Whether a target typed as <see cref="JsValue"/> or as one kind of it can hold <paramref name="value"/>. Such a
+    /// target takes the value as it is, so another kind is refused where it is bound: the invocation would report it as
+    /// a CLR exception, which script cannot catch.
+    /// </summary>
+    internal static bool AcceptsJsValue(Type jsValueType, JsValue value)
+        => jsValueType == typeof(JsValue) || jsValueType.IsInstanceOfType(value);
+
+    /// <summary>
+    /// Converts a value script writes to a member or an element of a host object. One that does not convert is refused
+    /// with <see cref="Throw.UnconvertibleWrite"/>, because script could not catch the CLR exception of the conversion.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="ClrTypeConverter.Convert"/> is asked and not <see cref="ClrTypeConverter.TryConvert"/>: it gives
+    /// <paramref name="refusal"/>, and it is what lets <see cref="Options.InteropOptions.ExceptionHandler"/> tell the
+    /// script the reason. An exception that ends the run is no refusal, and neither is a
+    /// <see cref="NotSupportedException"/>: a trimmed or Native AOT publication lacks the conversion, which is for the
+    /// host to know.
+    /// </remarks>
+    internal static bool TryConvertForWrite(Engine engine, Type type, JsValue value, out object? converted, out Exception? refusal)
+    {
+        refusal = null;
+
+        if (type == typeof(JsValue))
+        {
+            converted = value;
+            return true;
+        }
+
+        if (ReflectionExtensions.TryConvertViaTypeCoercion(type, engine.Options.Interop.ValueCoercion, value, out converted))
+        {
+            return true;
+        }
+
+        if (type.IsInstanceOfType(value) && typeof(JsValue).IsAssignableFrom(type))
+        {
+            // one kind of JsValue takes that kind as it is, as a parameter does
+            converted = value;
+            return true;
+        }
+
+        converted = value.ToObject();
+        if (converted is null || converted.GetType() == type)
+        {
+            return true;
+        }
+
+        try
+        {
+            converted = engine._typeConverter.Convert(converted, type, CultureInfo.InvariantCulture);
+            return true;
+        }
+        catch (Exception exception) when (exception is not (JintException or NotSupportedException)
+            && !Throw.MustPropagateHostException(exception))
+        {
+            engine.CheckAmortizedConstraintsAtHostBoundary();
+            refusal = exception;
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Determines how well parameter type matches target method's type.
     /// </summary>
     private static int CalculateMethodParameterScore(Engine engine, ParameterInfo parameter, JsValue parameterValue)
@@ -420,11 +481,7 @@ internal sealed class InteropHelper
         var worstElementScore = 0;
         for (uint i = 0; i < scoredElements; i++)
         {
-            if (!array.TryGetValue(i, out var element))
-            {
-                element = JsValue.Undefined;
-            }
-
+            var element = array.GetElement(i);
             var elementScore = CalculateParameterTypeScore(engine, elementType, isOptional: false, element);
             if (elementScore < 0)
             {
@@ -458,6 +515,18 @@ internal sealed class InteropHelper
         {
             var jsValue = arguments[i];
 
+            if (jsValue is null)
+            {
+                // an optional parameter that was left out, see TypeReference.Construct
+                continue;
+            }
+
+            if (!method.AcceptsJsValue(i, jsValue))
+            {
+                // nothing converts for such a parameter, null included, so the rules below do not apply
+                return -1;
+            }
+
             var parameterScore = CalculateMethodParameterScore(engine, method.Parameters[i], jsValue);
             if (parameterScore < 0)
             {
@@ -477,7 +546,7 @@ internal sealed class InteropHelper
             return true;
         }
 
-        if (value is not IConvertible)
+        if (value is not IConvertible || ChangeTypeMustFail(value, targetType, CultureInfo.InvariantCulture))
         {
             return false;
         }
@@ -493,6 +562,118 @@ internal sealed class InteropHelper
             return false;
         }
     }
+
+    /// <summary>
+    /// Whether <see cref="Convert.ChangeType(object, Type, IFormatProvider)"/> is certain to throw for this value and
+    /// target type, so that a probe can decline without throwing and catching.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Overload scoring probes every candidate it has no structural rule for, on every call, and a first-chance
+    /// exception per probe made such calls several times slower - and unusable under a debugger
+    /// (<see href="https://github.com/sebastienros/jint/issues/4337">#4337</see>). This answers
+    /// <see langword="true"/> only where the outcome is already fixed and leaves the rest to the call.
+    /// </para>
+    /// <para>
+    /// A value that is not <see cref="IConvertible"/> converts to nothing but its own type. A BCL convertible - a
+    /// primitive, <see cref="string"/>, <see cref="decimal"/>, <see cref="DateTime"/>, <see cref="DBNull"/> or an
+    /// enum - is converted by <c>ChangeType</c> itself to the <see cref="TypeCode"/> types, <see cref="object"/>
+    /// and <see cref="Enum"/>, and handed to its own <c>ToType</c> for anything else, which is
+    /// <c>Convert.DefaultToType</c> and refuses every such type. Between two <see cref="TypeCode"/> types the
+    /// refusals are the fixed cells of the <see cref="IConvertible"/> matrix, and a string is the target's own
+    /// <c>Parse</c>, asked here through the matching <c>TryParse</c>.
+    /// </para>
+    /// <para>
+    /// A host type implementing <see cref="IConvertible"/> answers <c>ToType</c> itself, so it is never refused.
+    /// <c>InteropOverloadProbeExceptionTests</c> holds every refusal to the call itself, on each target framework.
+    /// </para>
+    /// </remarks>
+    internal static bool ChangeTypeMustFail(object value, Type targetType, IFormatProvider? provider)
+    {
+        var valueType = value.GetType();
+        if (valueType == targetType)
+        {
+            return false;
+        }
+
+        if (value is not IConvertible)
+        {
+            return true;
+        }
+
+        var valueCode = Type.GetTypeCode(valueType);
+        if (valueCode == TypeCode.Object)
+        {
+            return false;
+        }
+
+        // an enum reports its underlying type's code, but ChangeType converts to the TypeCode types themselves only
+        var targetCode = targetType.IsEnum ? TypeCode.Object : Type.GetTypeCode(targetType);
+        if (targetCode is TypeCode.Object or TypeCode.DBNull or TypeCode.Empty)
+        {
+            return targetType != typeof(object) && targetType != typeof(Enum);
+        }
+
+        if (valueCode == TypeCode.String)
+        {
+            return !CanParse((string) value, targetCode, provider);
+        }
+
+        return IsFixedRefusal(valueCode, targetCode);
+    }
+
+    /// <summary>
+    /// The fixed refusals of the <see cref="IConvertible"/> matrix: <see cref="DateTime"/> converts only to and from
+    /// <see cref="string"/>, and <see cref="char"/> refuses <see cref="bool"/>, the floating-point types and
+    /// <see cref="decimal"/> in both directions.
+    /// </summary>
+    private static bool IsFixedRefusal(TypeCode from, TypeCode to)
+    {
+        if (from == to)
+        {
+            return false;
+        }
+
+        if (from == TypeCode.DateTime || to == TypeCode.DateTime)
+        {
+            return from != TypeCode.String && to != TypeCode.String;
+        }
+
+        if (from == TypeCode.Char)
+        {
+            return to is TypeCode.Boolean or TypeCode.Single or TypeCode.Double or TypeCode.Decimal;
+        }
+
+        if (to == TypeCode.Char)
+        {
+            return from is TypeCode.Boolean or TypeCode.Single or TypeCode.Double or TypeCode.Decimal;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Whether <c>Convert.ChangeType</c> parses <paramref name="value"/> as the target: the styles are the ones
+    /// <c>Convert.ToInt32(string, IFormatProvider)</c> and its siblings pass to <c>Parse</c>.
+    /// </summary>
+    private static bool CanParse(string value, TypeCode targetCode, IFormatProvider? provider) => targetCode switch
+    {
+        TypeCode.Boolean => bool.TryParse(value, out _),
+        TypeCode.Char => value.Length == 1,
+        TypeCode.SByte => sbyte.TryParse(value, NumberStyles.Integer, provider, out _),
+        TypeCode.Byte => byte.TryParse(value, NumberStyles.Integer, provider, out _),
+        TypeCode.Int16 => short.TryParse(value, NumberStyles.Integer, provider, out _),
+        TypeCode.UInt16 => ushort.TryParse(value, NumberStyles.Integer, provider, out _),
+        TypeCode.Int32 => int.TryParse(value, NumberStyles.Integer, provider, out _),
+        TypeCode.UInt32 => uint.TryParse(value, NumberStyles.Integer, provider, out _),
+        TypeCode.Int64 => long.TryParse(value, NumberStyles.Integer, provider, out _),
+        TypeCode.UInt64 => ulong.TryParse(value, NumberStyles.Integer, provider, out _),
+        TypeCode.Single => float.TryParse(value, NumberStyles.Float | NumberStyles.AllowThousands, provider, out _),
+        TypeCode.Double => double.TryParse(value, NumberStyles.Float | NumberStyles.AllowThousands, provider, out _),
+        TypeCode.Decimal => decimal.TryParse(value, NumberStyles.Number, provider, out _),
+        TypeCode.DateTime => DateTime.TryParse(value, provider, DateTimeStyles.None, out _),
+        _ => true,
+    };
 
     internal static readonly HashSet<Type> GenericCollectionTypeDefinitions =
     [

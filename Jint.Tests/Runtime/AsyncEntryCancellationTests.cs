@@ -352,8 +352,8 @@ public class AsyncEntryCancellationTests
     public async Task AHostThatAlsoRegisteredObserveCancellationGetsTheEntrysExceptionForAPreCancelledToken()
     {
         // Nothing runs for a token already cancelled, so the registered constraint is never checked: the
-        // call fails the way every *Async call does, which is the migration guide's "what could break" for
-        // a host that caught only ExecutionCanceledException.
+        // call fails the way every *Async call does, which a host that caught only
+        // ExecutionCanceledException has to know (docs/_content/upgrade/async.md).
         using var cts = new CancellationTokenSource();
         cts.Cancel();
         var engine = new Engine(options => options.ObserveCancellation(cts.Token));
@@ -477,7 +477,7 @@ public class AsyncEntryCancellationTests
     public async Task AHostCancellationRaisedWhileAwaitingKeepsItsOwnIdentity()
     {
         using var cts = new CancellationTokenSource();
-        var engine = new Engine();
+        var engine = new Engine(options => options.Constraints.PromiseTimeout = TestBudgets.WedgeCeiling);
         var io = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
         var hostOwn = new OperationCanceledException("the host's own");
         engine.SetValue("io", new Func<Task<int>>(() => io.Task));
@@ -539,7 +539,7 @@ public class AsyncEntryCancellationTests
     // host code returns, and this has to be the interpreter's own cadence noticing the cancel.
     private static Engine CreateEngineWithCancel(CancellationTokenSource cts)
     {
-        var engine = new Engine();
+        var engine = new Engine(options => options.Constraints.PromiseTimeout = TestBudgets.WedgeCeiling);
         engine.SetValue("cancel", new ClrFunction(engine, "cancel", (_, _) =>
         {
             cts.Cancel();

@@ -1,0 +1,9 @@
+page: clr
+kind: change
+title: "Refused reflection values throw a catchable `TypeError`"
+v4: "A refused `MethodInfo` or Assembly threw `InvalidOperationException`; runtime handles crossed; `Type.GetTypeArray` was visible."
+v5: "The refusal is a `TypeError` (`JavaScriptException`); handles are refused; `GetTypeArray` follows `AllowGetType`."
+todo: "Catch `JavaScriptException` instead of `InvalidOperationException`. `AllowGetType` is needed only for `GetTypeArray`."
+restore: "options.Interop.AllowSystemReflection = true; options.Interop.AllowGetType = true;"
+also: "the next 4.x"
+refs: [4754]

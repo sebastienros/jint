@@ -31,6 +31,10 @@ internal sealed class DomDocumentOrigin
     internal static bool MatchesAboutBlank(string url)
         => UrlParser.Parse(url) is { Scheme: "about", OpaquePath: "blank" };
 
+    // https://html.spec.whatwg.org/multipage/urls-and-fetching.html#matches-about:srcdoc
+    internal static bool MatchesAboutSrcdoc(string url)
+        => UrlParser.Parse(url) is { Scheme: "about", OpaquePath: "srcdoc", Query: null };
+
     internal bool IsSameOrigin(DomDocumentOrigin other)
         => ReferenceEquals(this, other) || !IsOpaque && !other.IsOpaque && Serialized == other.Serialized;
 }

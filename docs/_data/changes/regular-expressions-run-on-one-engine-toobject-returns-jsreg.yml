@@ -1,0 +1,8 @@
+page: language
+kind: change
+title: "A script `RegExp` reaches .NET as `JsRegExp`, not `Regex`"
+v4: "`ToObject()` returned a `Regex`, and `/a/` could be passed to a `Regex` parameter."
+v5: "`ToObject()` returns the `JsRegExp`; passing `/a/` to a `Regex` parameter throws. Patterns no longer run on .NET `Regex`."
+todo: "Take a `JsRegExp` and read `Source` and `Flags`. To match from C#, call the object's `exec` method."
+must: true
+refs: [4300]

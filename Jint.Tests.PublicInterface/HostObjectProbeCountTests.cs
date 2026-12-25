@@ -41,7 +41,8 @@ namespace Jint.Tests.PublicInterface;
 /// <b>Ordinary + value hook</b> — the same host, additionally overriding <c>TryGetOwnPropertyValue</c>.
 /// <b>Zero</b> probes and no descriptor, on every outcome: the hook's <c>true</c> carries the value, and its
 /// <c>false</c> is an authoritative own miss the read continues past without asking again. It is not
-/// member-read-only — the base of a member call resolves through <c>Get</c>, which consults the hook too.
+/// member-read-only — <c>Get</c> consults the hook too, so a computed key or <c>Reflect.get</c> is answered by it
+/// with no descriptor as well.
 /// </description></item>
 /// <item><description>
 /// <b>Exotic</b> — a host overriding <c>Get</c>. Every read is routed through <c>Get</c> and the engine probes
@@ -92,11 +93,11 @@ public class HostObjectProbeCountTests
     private static ProbeCosts CostsFor(ProbeCountingHostKind kind) => kind switch
     {
         ProbeCountingHostKind.Ordinary => HostContractVerificationSwitch.Enabled
-            ? new ProbeCosts(OwnHit: 3, OwnMiss: 3, PrototypeHit: 3, MemberCallBase: 1)
+            ? new ProbeCosts(OwnHit: 3, OwnMiss: 3, PrototypeHit: 3, MemberCallBase: 3)
             : new ProbeCosts(OwnHit: 1, OwnMiss: 1, PrototypeHit: 1, MemberCallBase: 1),
 
         ProbeCountingHostKind.OrdinaryWithValueHook => HostContractVerificationSwitch.Enabled
-            ? new ProbeCosts(OwnHit: 3, OwnMiss: 3, PrototypeHit: 3, MemberCallBase: 1)
+            ? new ProbeCosts(OwnHit: 3, OwnMiss: 3, PrototypeHit: 3, MemberCallBase: 3)
             : new ProbeCosts(OwnHit: 0, OwnMiss: 0, PrototypeHit: 0, MemberCallBase: 0),
 
         // The exotic host's Get delegates to base.Get, which probes once whatever the outcome: on a hit the
@@ -104,11 +105,12 @@ public class HostObjectProbeCountTests
         // interpreter probes on its own behalf for an exotic receiver, so these are entirely the host's own
         // doing — which is also why no verifier runs for them and the counts do not depend on the configuration.
         //
-        // The base of a member call resolves straight through ObjectInstance.Get rather than through the
-        // member-read lane, so it costs one probe in the two descriptor columns — and the member lane's verifier
-        // never runs for it. This was already true before the derivation; it is what showed that the extra probe
-        // on the value lane was removable rather than intrinsic. The value hook does reach this lane, because
-        // Get consults it, which is what shows the hook is not member-read-only.
+        // The base of a member call (`host.prop` in `host.prop.toUpperCase()`) is read through the same
+        // member-read lane as any other property read, so it costs what the table above says an own hit costs:
+        // one probe for the ordinary host, none for the value hook — and, in the verified column, the same
+        // three the own-hit row pays, because the lane's verifier is now running for it. (It used to resolve
+        // straight through ObjectInstance.Get, which no verifier of that lane ever saw, so this row read 1 in
+        // both columns.) The exotic host is untouched either way: nothing in the interpreter probes for it.
         _ => new ProbeCosts(OwnHit: 1, OwnMiss: 1, PrototypeHit: 1, MemberCallBase: 1),
     };
 
@@ -211,10 +213,12 @@ public class HostObjectProbeCountTests
         host.Reset();
         engine.Evaluate("host.prop.toUpperCase();").Should().Be("VALUE-OF-PROP");
 
-        // Reading a host property as the base of a member call takes a different lane than reading it as a
-        // value: it goes straight through ObjectInstance.Get, so it already cost only one probe before any of
-        // this — which is the evidence that the extra probe on the value lane was removable rather than
-        // intrinsic. Neither derived Get outcome changes it; the value hook does, because Get consults it.
+        // Reading a host property as the base of a member call is the member-read lane's own-property hit, so
+        // it costs what an own hit costs: one probe for the ordinary host, none for the value hook, whose answer
+        // the lane consults — which is what shows the hook is not member-read-only. With verification on the
+        // lane's verifier recomputes the read through Get and GetOwnProperty and the row reads three, as the
+        // own-hit row does; before the base of a call took this lane it read one, the probe ObjectInstance.Get
+        // made, because no verifier ran for it.
         host.GetOwnPropertyCallCount.Should().Be(expectedProbes);
     }
 }

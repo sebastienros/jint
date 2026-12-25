@@ -1,0 +1,8 @@
+page: setup
+kind: change
+title: "`Options` and its groups are sealed"
+v4: "A class could derive from `Options` or from one of its groups."
+v5: "They are sealed: compiler error `CS0509`."
+todo: "Configure an `Options` object instead of deriving from it."
+must: true
+refs: [3320]

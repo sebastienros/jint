@@ -82,7 +82,7 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
     {
         InitializePrototypeAndValidateCapacity(engine, System.Math.Max(capacity, length), constructor);
 
-        if (capacity < MaxDenseArrayLength)
+        if (capacity <= MaxDenseArrayLength)
         {
             _dense = capacity > 0 ? new JsValue?[capacity] : [];
         }
@@ -137,8 +137,6 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
             ThrowMaximumArraySizeReachedException(engine, capacity);
         }
     }
-
-    internal sealed override bool IsArrayLike => true;
 
     internal sealed override bool IsSpecArray() => true;
 
@@ -209,7 +207,9 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
     {
         if (CommonProperties.Length.Equals(property))
         {
-            return DefineLength(desc);
+            var defined = DefineLength(desc);
+            TrackReadOnlyLength();
+            return defined;
         }
 
         var isArrayIndex = IsArrayIndex(property, out var index);
@@ -393,7 +393,10 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal override uint GetLength() => (uint) GetJsNumberLength()._value;
+    internal uint GetLength() => (uint) GetJsNumberLength()._value;
+
+    // An array's "length" is an own data property that is always an array length, so the read observes nothing.
+    internal sealed override ulong LengthOfArrayLike() => GetLength();
 
     protected sealed override bool TryGetProperty(JsValue property, [NotNullWhen(true)] out PropertyDescriptor? descriptor)
     {
@@ -428,9 +431,20 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         }
         else
         {
-            foreach (var entry in _sparse!)
+            var unordered = SparseKeysSortedIfUnordered();
+            if (unordered is null)
             {
-                properties.Add(JsString.Create(entry.Key));
+                foreach (var entry in _sparse!)
+                {
+                    properties.Add(JsString.Create(entry.Key));
+                }
+            }
+            else
+            {
+                foreach (var key in unordered)
+                {
+                    properties.Add(JsString.Create(key));
+                }
             }
         }
 
@@ -442,6 +456,42 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         properties.AddRange(base.GetOwnPropertyKeys(types));
 
         return properties;
+    }
+
+    /// <summary>
+    /// The sparse store's keys in ascending order, or <see langword="null"/> when the dictionary already
+    /// enumerates them that way. Every own-key route over an array lists its indices in ascending numeric
+    /// order (https://tc39.es/ecma262/#sec-ordinaryownpropertykeys step 2), but a dictionary hands keys back
+    /// in insertion order, and in no particular order once a removal has freed a slot for reuse. The common
+    /// case, indices written upwards, costs one comparison per key and allocates nothing.
+    /// </summary>
+    private uint[]? SparseKeysSortedIfUnordered()
+    {
+        var sparse = _sparse!;
+        var ascending = true;
+        var first = true;
+        uint previous = 0;
+        foreach (var key in sparse.Keys)
+        {
+            if (!first && key < previous)
+            {
+                ascending = false;
+                break;
+            }
+
+            first = false;
+            previous = key;
+        }
+
+        if (ascending)
+        {
+            return null;
+        }
+
+        var keys = new uint[sparse.Count];
+        sparse.Keys.CopyTo(keys, 0);
+        System.Array.Sort(keys);
+        return keys;
     }
 
     /// <summary>
@@ -638,39 +688,21 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         return false;
     }
 
-    internal JsValue Get(uint index)
-    {
-        if (!TryGetValue(index, out var value))
-        {
-            // Reading a hole walks the prototype chain, but when nothing relevant has changed
-            // (no exotic descriptors here, prototypes pristine — the same invariant the write
-            // fast path trusts) the walk provably yields undefined: skip it and the per-hole
-            // JsString the probe would allocate.
-            if (CanUseFastAccess)
-            {
-                return Undefined;
-            }
-
-            value = Prototype?.Get(JsString.Create(index)) ?? Undefined;
-        }
-
-        return value;
-    }
+    /// <summary>
+    /// <c>Get(O, ! ToString(𝔽(index)))</c> with this array as the receiver; see <see cref="GetElement"/>. Kept out
+    /// of line: <c>ArrayReadOperations.Get</c> calls it only for a hole once the chain has changed, and inlining it
+    /// there grows that hot method by the whole of the lane it never takes.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal JsValue Get(uint index) => GetElement(index);
 
     public sealed override JsValue Get(JsValue property, JsValue receiver)
     {
         if (IsSafeSelfTarget(receiver) && IsArrayIndex(property, out var index))
         {
-            if (TryGetValue(index, out var value))
-            {
-                return value;
-            }
-
-            // hole/out-of-range read with pristine prototypes: see Get(uint)
-            if (CanUseFastAccess)
-            {
-                return Undefined;
-            }
+            // the whole of [[Get]] for an index: an own element, or the prototype chain's answer, which
+            // GetElement settles itself, so nothing is left for the generic read below to find
+            return GetElement(index);
         }
 
         if (CommonProperties.Length.Equals(property))
@@ -790,6 +822,7 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         {
             _lengthDescriptor = desc;
             _lengthValue = null;
+            TrackReadOnlyLength();
         }
         else
         {
@@ -816,6 +849,25 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         else
         {
             _objectChangeFlags |= property.IsSymbol() ? ObjectChangeFlags.Symbol : ObjectChangeFlags.Property;
+        }
+    }
+
+    /// <summary>
+    /// A non-writable <c>length</c> makes every index at or past it a refusal: the array's
+    /// [[DefineOwnProperty]] returns false there (https://tc39.es/ecma262/#sec-array-exotic-objects-defineownproperty-p-desc
+    /// step 1.f), which [[Set]] reports and only strict code turns into a TypeError
+    /// (https://tc39.es/ecma262/#sec-putvalue). The fast element lanes — [[Set]]'s own, the interpreter's
+    /// dense write and append, <see cref="ArrayOperations"/>' writes, <c>push</c> — grow the length as a
+    /// side effect and never ask, so this takes the array off all of them at once, the way a non-default
+    /// element descriptor does: <see cref="CanUseFastAccess"/> already reads the flag, and a length that is
+    /// non-writable can never become writable again. Called only where length is defined or replaced,
+    /// so an array that keeps a writable length pays nothing for it.
+    /// </summary>
+    private void TrackReadOnlyLength()
+    {
+        if (_lengthDescriptor is { Writable: false })
+        {
+            _objectChangeFlags |= ObjectChangeFlags.NonDefaultDataDescriptorUsage;
         }
     }
 
@@ -896,7 +948,17 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal void SetLength(ulong length) => SetLength(JsNumber.Create(length));
+    internal void SetLength(ulong length)
+    {
+        if (length > ArrayOperations.MaxArrayLength)
+        {
+            // https://tc39.es/ecma262/#sec-arraysetlength refuses it with a RangeError
+            Set(CommonProperties.Length, JsNumber.Create(length), true);
+            return;
+        }
+
+        SetLength(JsNumber.Create(length));
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void SetLength(JsNumber length)
@@ -1046,6 +1108,14 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
     /// bridging a JavaScript array into a sparse-aware representation can tell the two apart in a single
     /// pass. Getters on the array or its prototype chain are invoked, exactly as an indexed read from
     /// script would.
+    /// <para>
+    /// An index the array does not hold is answered as <c>HasProperty</c> and then <c>Get</c> would answer it
+    /// (https://tc39.es/ecma262/#sec-hasproperty, https://tc39.es/ecma262/#sec-get-o-p). For a chain of ordinary
+    /// objects that is one walk; an object on the chain whose <c>[[Get]]</c> is not the ordinary one — a Proxy, a
+    /// typed array, an arguments object, a host object overriding <c>Get</c> — is asked both questions, so a Proxy
+    /// there runs its <c>has</c> trap and then, when that answers <see langword="true"/>, its <c>get</c> trap with
+    /// this array as the receiver.
+    /// </para>
     /// </summary>
     /// <param name="index">The array index to read.</param>
     /// <param name="value">The resolved value, or <see cref="JsValue.Undefined"/> when the result is <see langword="false"/>.</param>
@@ -1062,6 +1132,18 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
 
         return TryGetValueUnlikely(index, out value);
     }
+
+    /// <summary>
+    /// <c>Get(O, ! ToString(𝔽(index)))</c> with this array as the receiver, for the readers that want the value
+    /// and not whether the index exists: an indexed read, a step of the array iterator
+    /// (https://tc39.es/ecma262/#sec-createarrayiterator), and the array-pattern lanes that stand in for that
+    /// iterator. A hole, or an index past the end, reads on the prototype chain, where an object whose
+    /// <c>[[Get]]</c> is not the ordinary one is asked only that, so a Proxy there runs its <c>get</c> trap and
+    /// nothing else. <see cref="TryGetValue(uint, out JsValue)"/> asks it <c>HasProperty</c> first.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal JsValue GetElement(uint index)
+        => GetValue(index, unwrapFromNonDataDescriptor: true) ?? GetInheritedElement(index);
 
     /// <summary>
     /// Fast read of a present dense element: returns true only when <paramref name="index"/> is in
@@ -1161,23 +1243,8 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
             return false;
         }
 
-        if (index < (uint) temp.Length)
-        {
-            WriteDenseUnchecked(temp, index, value);
-        }
-        else
-        {
-            // same growth policy as WriteArrayValueUnlikely's dense arm
-            var newSize = System.Math.Max(index, System.Math.Max((uint) temp.Length, 2)) * 2;
-            if (newSize >= MaxDenseArrayLength)
-            {
-                return false;
-            }
-
-            EnsureCapacity(newSize);
-            WriteDenseUnchecked(_dense!, index, value);
-        }
-
+        EnsureCapacityAmortized(index + 1);
+        WriteDenseUnchecked(_dense!, index, value);
         SetLengthValue(JsNumber.Create(index + 1));
         return true;
     }
@@ -1188,24 +1255,112 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         if (!CanUseFastAccess)
         {
             // slow path must be checked for prototype
-            var prototype = Prototype;
-            JsValue key = index;
-            while (prototype is not null)
-            {
-                // The hook's base body is this level's GetOwnProperty plus the same unwrap against the
-                // same receiver (the one-argument UnwrapJsValue forwards `this`), so nothing in the walk
-                // changes for an in-box prototype; a host one gets to answer without a descriptor.
-                if (prototype.TryGetOwnPropertyValue(key, this, out value))
-                {
-                    return true;
-                }
-
-                prototype = prototype.Prototype;
-            }
+            return TryGetFromPrototypeChain(index, askPresence: true, out value);
         }
 
         value = Undefined;
         return false;
+    }
+
+    /// <summary>
+    /// The missing-element half of <see cref="FindWithCallback"/>'s read, so that its loops inline one own-element
+    /// read each, as they did when they read through <see cref="TryGetValue(uint, out JsValue)"/>. FindViaPredicate,
+    /// behind <c>find</c>, <c>findIndex</c>, <c>findLast</c> and <c>findLastIndex</c>, visits every index and reads
+    /// it with <c>Get</c> alone (https://tc39.es/ecma262/#sec-findviapredicate); <c>some</c> skips an index
+    /// <c>HasProperty</c> says is absent. Only an element the array does not hold tells the two apart.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool TryGetMissingElement(uint index, bool visitUnassigned, out JsValue value)
+    {
+        if (CanUseFastAccess)
+        {
+            value = Undefined;
+            return visitUnassigned;
+        }
+
+        return TryGetFromPrototypeChain(index, askPresence: !visitUnassigned, out value) || visitUnassigned;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private JsValue GetInheritedElement(uint index)
+    {
+        if (!CanUseFastAccess)
+        {
+            TryGetFromPrototypeChain(index, askPresence: false, out var value);
+            return value;
+        }
+
+        // Reading a hole walks the prototype chain, but when nothing relevant has changed (no exotic
+        // descriptors here, prototypes pristine — the same invariant the write fast path trusts) the walk
+        // provably yields undefined: skip it and the per-hole key the probe would allocate.
+        return Undefined;
+    }
+
+    /// <summary>
+    /// OrdinaryGet once this array has no own element at <paramref name="index"/>: <c>parent.[[Get]](P, Receiver)</c>
+    /// (https://tc39.es/ecma262/#sec-ordinary-object-internal-methods-and-internal-slots-get-p-receiver, OrdinaryGet
+    /// step 2.c). An ordinary parent answers that from its own property or hands the same step to its own parent,
+    /// which is why the walk can run it as a loop asking each link for an own value — but only while the link's
+    /// <c>[[Get]]</c> is the ordinary one. A link carrying <see cref="InternalTypes.ExoticGet"/> has an algorithm of
+    /// its own: a Proxy's runs its <c>get</c> trap, never <c>getOwnPropertyDescriptor</c> or <c>getPrototypeOf</c>
+    /// (https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-get-p-receiver), and a typed
+    /// array's answers a canonical numeric key itself without consulting its own prototype
+    /// (https://tc39.es/ecma262/#sec-typedarray-get). So the walk hands the rest of the read to the first such link, as
+    /// <c>ObjectInstance</c>'s own chain walk does. <paramref name="askPresence"/> says whether the caller needs to
+    /// know the index exists — asks <c>HasProperty</c> before <c>Get</c> — which only an exotic link makes a second
+    /// question.
+    /// </summary>
+    private bool TryGetFromPrototypeChain(uint index, bool askPresence, out JsValue value)
+    {
+        var prototype = Prototype;
+        JsValue key = index;
+        while (prototype is not null)
+        {
+            if ((prototype._type & InternalTypes.ExoticGet) != InternalTypes.Empty)
+            {
+                return TryGetFromExoticPrototype(prototype, index, askPresence, out value);
+            }
+
+            // The hook's base body is this level's GetOwnProperty plus the same unwrap against the
+            // same receiver (the one-argument UnwrapJsValue forwards `this`), so nothing in the walk
+            // changes for an in-box prototype; a host one gets to answer without a descriptor.
+            if (prototype.TryGetOwnPropertyValue(key, this, out value))
+            {
+                return true;
+            }
+
+            prototype = prototype.Prototype;
+        }
+
+        value = Undefined;
+        return false;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool TryGetFromExoticPrototype(ObjectInstance prototype, uint index, bool askPresence, out JsValue value)
+    {
+        // The hand-over is a native frame, and what the link does next is its own algorithm — a Proxy forwarding
+        // to a chain of proxies is a recursion script controls — so this is where the walk probes the stack, as
+        // ObjectInstance's does (sebastienros/jint#4076).
+        _engine._stackGuard.EnsureNativeStackHeadroom();
+
+        var property = JsString.Create(index);
+        if (askPresence)
+        {
+            // HasProperty(O, P), whose ordinary part the walk has just done, and then Get(O, P) from the array
+            // itself: a has trap that changes the chain is seen by the read after it, as by the two operations.
+            if (!prototype.HasProperty(property))
+            {
+                value = Undefined;
+                return false;
+            }
+
+            value = Get(property, this);
+            return true;
+        }
+
+        value = prototype.Get(property, this);
+        return true;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1278,11 +1433,7 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void WriteArrayValueUnlikely(uint index, JsValue? value)
     {
-        // calculate eagerly so we know if we outgrow
         var dense = _dense;
-        var newSize = dense != null && index >= (uint) dense.Length
-            ? System.Math.Max(index, System.Math.Max(dense.Length, 2)) * 2
-            : 0;
 
         // Lazy-backed arrays from `new Array(N)` start with _dense.Length=0 but _length=N;
         // a write to an index within N is not sparse intent, just realising the lazy capacity.
@@ -1292,12 +1443,11 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
 
         var canUseDense = dense != null
                           && index < MaxDenseArrayLength
-                          && newSize < MaxDenseArrayLength
                           && index < denseHeadroom + 50; // looks sparse
 
         if (canUseDense)
         {
-            EnsureCapacity((uint) newSize);
+            EnsureCapacityAmortized(index + 1);
             WriteDenseUnchecked(_dense!, index, value);
         }
         else
@@ -1404,10 +1554,10 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
     }
 
     /// <summary>
-    /// Variant of <see cref="EnsureCapacity"/> that grows geometrically when a grow is needed
-    /// (doubles current size, falling back to <paramref name="capacity"/> if that overflows the
-    /// dense bound). Use for hot paths that call this in a loop (e.g. repeated push/unshift) so
-    /// the cumulative copy cost stays amortized O(N) instead of O(N²).
+    /// Variant of <see cref="EnsureCapacity"/> that grows geometrically when a grow is needed: it doubles the
+    /// current size, or goes to the largest size <see cref="MaxDenseArrayLength"/> and <c>MaxArraySize</c> allow when that
+    /// is less. Use for whatever grows an array element by element (writes, push, unshift), so the cumulative copy cost
+    /// stays amortized O(N) instead of O(N²).
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void EnsureCapacityAmortized(uint capacity)
@@ -1417,17 +1567,10 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         {
             return;
         }
-        var doubled = (uint) dense.Length * 2;
-        if (doubled < 4)
-        {
-            doubled = 4;
-        }
-        var grown = System.Math.Max(doubled, capacity);
-        if (grown > MaxDenseArrayLength)
-        {
-            grown = capacity;
-        }
-        EnsureCapacity(grown);
+
+        var doubled = System.Math.Max((uint) dense.Length * 2, 4);
+        var limit = System.Math.Min(MaxDenseArrayLength, _engine.Options.Constraints.MaxArraySize);
+        EnsureCapacity(System.Math.Max(capacity, System.Math.Min(doubled, limit)));
     }
 
     /// <summary>
@@ -1477,8 +1620,7 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         var array = new JsValue[length];
         for (uint i = 0; i < length; i++)
         {
-            TryGetValue(i, out var outValue);
-            array[i] = outValue;
+            array[i] = GetElement(i);
         }
 
         return array;
@@ -1507,8 +1649,7 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
             var length = GetLength();
             for (uint i = 0; i < length; i++)
             {
-                TryGetValue(i, out var outValue);
-                yield return new IndexedEntry((int) i, outValue);
+                yield return new IndexedEntry((int) i, GetElement(i));
             }
 
             yield break;
@@ -1529,12 +1670,26 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         }
         else
         {
-            foreach (var entry in _sparse!)
+            var unordered = SparseKeysSortedIfUnordered();
+            if (unordered is null)
             {
-                var descriptor = entry.Value;
-                if (descriptor is not null)
+                foreach (var entry in _sparse!)
                 {
-                    yield return new IndexedEntry((int) entry.Key, descriptor.Value);
+                    var descriptor = entry.Value;
+                    if (descriptor is not null)
+                    {
+                        yield return new IndexedEntry((int) entry.Key, descriptor.Value);
+                    }
+                }
+            }
+            else
+            {
+                foreach (var key in unordered)
+                {
+                    if (_sparse!.TryGetValue(key, out var descriptor) && descriptor is not null)
+                    {
+                        yield return new IndexedEntry((int) key, descriptor.Value);
+                    }
                 }
             }
         }
@@ -1699,6 +1854,11 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         var invoker = CallbackInvoker.Rent(_engine, callable, 3, this);
         for (uint k = 0; k < len; k++)
         {
+            if (k > 0 && k % Engine.ConstraintCheckInterval == 0)
+            {
+                _engine.Constraints.Check();
+            }
+
             if (TryGetValue(k, out var kvalue))
             {
                 var mappedValue = invoker.Call(thisArg, kvalue, k);
@@ -1802,16 +1962,18 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
                         _engine.Constraints.Check();
                     }
 
-                    if (TryGetValue(k, out var kvalue) || visitUnassigned)
+                    var kvalue = GetValue(k, unwrapFromNonDataDescriptor: true);
+                    if (kvalue is null && !TryGetMissingElement(k, visitUnassigned, out kvalue))
                     {
-                        kvalue ??= Undefined;
-                        var testResult = invoker.Call(thisArg, kvalue, k);
-                        if (TypeConverter.ToBoolean(testResult))
-                        {
-                            index = k;
-                            value = kvalue;
-                            return true;
-                        }
+                        continue;
+                    }
+
+                    var testResult = invoker.Call(thisArg, kvalue, k);
+                    if (TypeConverter.ToBoolean(testResult))
+                    {
+                        index = k;
+                        value = kvalue;
+                        return true;
                     }
                 }
             }
@@ -1825,16 +1987,18 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
                     }
 
                     var idx = (uint) k;
-                    if (TryGetValue(idx, out var kvalue) || visitUnassigned)
+                    var kvalue = GetValue(idx, unwrapFromNonDataDescriptor: true);
+                    if (kvalue is null && !TryGetMissingElement(idx, visitUnassigned, out kvalue))
                     {
-                        kvalue ??= Undefined;
-                        var testResult = invoker.Call(thisArg, kvalue, idx);
-                        if (TypeConverter.ToBoolean(testResult))
-                        {
-                            index = idx;
-                            value = kvalue;
-                            return true;
-                        }
+                        continue;
+                    }
+
+                    var testResult = invoker.Call(thisArg, kvalue, idx);
+                    if (TypeConverter.ToBoolean(testResult))
+                    {
+                        index = idx;
+                        value = kvalue;
+                        return true;
                     }
                 }
             }
@@ -1853,11 +2017,7 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
 
     public JsValue this[uint index]
     {
-        get
-        {
-            TryGetValue(index, out var kValue);
-            return kValue;
-        }
+        get => GetElement(index);
         set
         {
             SetIndexValue(index, value, updateLength: true);
@@ -1868,16 +2028,13 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
     {
         get
         {
-            JsValue? kValue;
             if (index >= 0)
             {
-                TryGetValue((uint) index, out kValue);
+                return GetElement((uint) index);
             }
-            else
-            {
-                // slow path
-                TryGetValue(JsNumber.Create(index), out kValue);
-            }
+
+            // slow path
+            TryGetValue(JsNumber.Create(index), out var kValue);
             return kValue;
         }
         set
@@ -1894,8 +2051,24 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
     }
 
     /// <summary>
-    /// Fast path for concatenating sane-sized arrays, we assume size has been calculated.
+    /// Copies <paramref name="length"/> elements of <paramref name="source"/>, starting at
+    /// <paramref name="sourceStartIndex"/>, to <paramref name="targetStartIndex"/> onward, skipping every index
+    /// the source does not have: the <c>HasProperty</c> then <c>Get</c> loop of
+    /// https://tc39.es/ecma262/#sec-array.prototype.slice and https://tc39.es/ecma262/#sec-array.prototype.concat.
+    /// <c>HasProperty</c> asks the prototype chain too, so a hole is only a hole when nothing inherited fills it,
+    /// and a hole adds no property to the target, so whatever the target already holds at that index stays.
+    /// The caller sizes the result and sets its length; this never does.
     /// </summary>
+    /// <remarks>
+    /// The dense lane copies the backing store as it stands, which answers every index of it without asking
+    /// anyone, so it is sound only while no prototype holds an index and no element is an accessor: exactly
+    /// <see cref="CanUseFastAccess"/>, tested once up front because nothing in the lane can run script. Under it
+    /// the part of the range past the backing is nothing but holes, so it is neither visited nor given room, and
+    /// a null slot inside it is skipped rather than written: a target that was not freshly allocated (a species
+    /// constructor can return an array it filled) keeps its element there. A source that fails the test is read
+    /// an index at a time through <see cref="TryGetValue(uint, out JsValue)"/>, which resolves a hole against the
+    /// chain afresh each turn, so an accessor that mutates the source is observed by the indices after it.
+    /// </remarks>
     internal void CopyValues(JsArray source, uint sourceStartIndex, uint targetStartIndex, uint length)
     {
         if (length == 0)
@@ -1907,43 +2080,69 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
 
         if (sourceDense is not null)
         {
-            EnsureCapacity((uint) (targetStartIndex + sourceDense.LongLength));
-        }
+            var fastAccess = source.CanUseFastAccess;
 
-        var dense = _dense;
-        if (dense != null
-            && sourceDense != null
-            && (uint) dense.Length >= targetStartIndex + length
-            && dense[targetStartIndex] is null)
-        {
-            uint j = 0;
-            for (var i = sourceStartIndex; i < sourceStartIndex + length; ++i, j++)
+            // the part of the range the backing store holds; everything after it is a hole
+            var backing = (uint) sourceDense.Length;
+            var count = sourceStartIndex < backing ? System.Math.Min(length, backing - sourceStartIndex) : 0u;
+            if (fastAccess && count == 0)
             {
-                JsValue? sourceValue;
-                if (i < (uint) sourceDense.Length)
+                return;
+            }
+
+            var needed = (ulong) targetStartIndex + count;
+            if (needed <= MaxDenseArrayLength)
+            {
+                EnsureCapacity((uint) needed);
+            }
+
+            var dense = _dense;
+            if (fastAccess && dense is not null && (ulong) dense.Length >= needed)
+            {
+                var targetIndex = targetStartIndex;
+                for (var i = sourceStartIndex; i < sourceStartIndex + count; ++i, ++targetIndex)
                 {
-                    sourceValue = sourceDense[i];
-                }
-                else
-                {
-                    source.TryGetValue(i, out sourceValue);
+                    var sourceValue = sourceDense[i];
+                    if (sourceValue is not null)
+                    {
+                        dense[targetIndex] = sourceValue;
+                    }
                 }
 
-                dense[targetStartIndex + j] = sourceValue;
+                return;
             }
         }
-        else
-        {
-            // slower version
-            for (uint k = sourceStartIndex; k < length; k++)
-            {
-                if (source.TryGetValue(k, out var subElement))
-                {
-                    SetIndexValue(targetStartIndex, subElement, updateLength: false);
-                }
 
-                targetStartIndex++;
+        // slower version: counted rather than bounded by an end index, so the range is `length` elements
+        // whatever the start, and the end cannot wrap
+        for (uint c = 0; c < length; c++)
+        {
+            if (source.TryGetValue(sourceStartIndex + c, out var subElement))
+            {
+                SetIndexValue(targetStartIndex, subElement, updateLength: false);
             }
+
+            targetStartIndex++;
+        }
+    }
+
+    /// <summary>
+    /// The copy of https://tc39.es/ecma262/#sec-array.prototype.slice into this result: <paramref name="length"/>
+    /// elements of <paramref name="source"/> from <paramref name="sourceStartIndex"/> to index 0, and then the length
+    /// its closing <c>Set(A, "length", n, true)</c> gives it. <c>ArrayCreate(count)</c> already gave a default result
+    /// that length, so the fresh case pays one comparison; a species constructor can return an array of any other,
+    /// which the <c>Set</c> grows or truncates.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal void CopySlice(JsArray source, uint sourceStartIndex, uint length)
+    {
+        CopyValues(source, sourceStartIndex, 0, length);
+
+        // a length that is not writable refuses the Set whatever the value (OrdinarySetWithOwnDescriptor), so it is
+        // asked even when the length already matches
+        if (!LengthIsWritable || GetJsNumberLength()._value != length)
+        {
+            Set(CommonProperties.Length, JsNumber.Create(length), true);
         }
     }
 
@@ -1956,7 +2155,35 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         return "(" + GetJsNumberLength() + ")[]";
     }
 
+    /// <summary>
+    /// The <c>MaxArraySize</c> check for a list whose length script chose and which is built without an array
+    /// constructor to make it: an argument list a run-time count lengthens, or a list a web API hands out. A call, not
+    /// an inlined compare, because every caller is either cold or has already found the limit set
+    /// (<see cref="Engine._hasMaxArraySize"/>).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static void ValidateListLength(Engine engine, ulong length)
+    {
+        if (length > engine.Options.Constraints.MaxArraySize)
+        {
+            ThrowMaximumArraySizeReachedException(engine, length);
+        }
+    }
+
     internal static void ThrowMaximumArraySizeReachedException(Engine engine, uint capacity)
+    {
+        Throw.MemoryLimitExceededException(
+            $"The array size {capacity} is larger than maximum allowed ({engine.Options.Constraints.MaxArraySize})"
+        );
+    }
+
+    /// <summary>
+    /// <see cref="ThrowMaximumArraySizeReachedException(Engine, uint)"/> for a list whose count can pass
+    /// <see cref="uint.MaxValue"/>, such as a spread list's running total. Same message.
+    /// </summary>
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static void ThrowMaximumArraySizeReachedException(Engine engine, ulong capacity)
     {
         Throw.MemoryLimitExceededException(
             $"The array size {capacity} is larger than maximum allowed ({engine.Options.Constraints.MaxArraySize})"

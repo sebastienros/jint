@@ -1,0 +1,8 @@
+page: setup
+kind: change
+title: "Option lists are `OptionsList<T>`; `AllowedAssemblies` has no setter"
+v4: "Lists such as `Interop.ExtensionMethodTypes` are `List<T>`; `Interop.AllowedAssemblies` can be assigned."
+v5: "They are `OptionsList<T>`, which is an `IList<T>`; none can be assigned."
+todo: "Use `Clear` and `Add` instead of assigning. Declare variables as `IList<T>`."
+must: true
+refs: [3327]

@@ -61,9 +61,9 @@ internal sealed partial class WritableStreamPrototype : Prototype
 
             return WritableStreamOperations.Abort(stream, reason);
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
-            return StreamPromises.RejectedWith(_engine, _realm, e.Error);
+            return StreamPromises.RejectedWith(_engine, _realm, ThrowCompletion.ValueOf(e, _realm));
         }
     }
 

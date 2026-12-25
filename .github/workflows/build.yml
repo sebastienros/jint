@@ -8,6 +8,10 @@ on:
     - 'doc/**'
     - '**.md'
 
+# Nothing in these jobs writes to the repository: the publish step pushes to Feedz with its own key.
+permissions:
+  contents: read
+
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: 1
@@ -26,18 +30,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
 
-    - name: Setup NET
-      uses: actions/setup-dotnet@v6
-      with:
-        # 8.0 alongside 10.0 because Jint.Tests and Jint.Tests.PublicInterface run a net8.0 leg:
-        # net8.0 is the asset most consumers resolve, and it used to be compiled but never executed.
-        # global.json still pins the SDK to 10.0.100, so 10.0 is what actually builds.
-        dotnet-version: |
-          8.0
-          10.0
-
     - name: Checkout source code
-      uses: actions/checkout@v7
+      uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Setup NET
+      uses: actions/setup-dotnet@v6.1.0
+      with:
+        global-json-file: global.json
+        # Also install .NET 10 for runtime coverage.
+        dotnet-version: 10.0
 
     # This job (push to main) is the only one that seeds a cache the PR workflow can read: PR jobs
     # can restore caches from the base branch, but a cache saved inside a PR is scoped to that PR
@@ -48,7 +51,7 @@ jobs:
     # below runs right after the suite is generated, before publishing.
     - name: Restore Test262 generated suite
       id: cache-test262
-      uses: actions/cache/restore@v6
+      uses: actions/cache/restore@v6.1.0
       with:
         path: Jint.Tests.Test262/Generated
         key: test262-generated-${{ hashFiles('Jint.Tests.Test262/Test262Harness.settings.json', 'Jint.Tests.Test262/.config/dotnet-tools.json') }}
@@ -57,7 +60,7 @@ jobs:
 
     - name: Restore W3C XML conformance corpus
       id: cache-xml
-      uses: actions/cache/restore@v6
+      uses: actions/cache/restore@v6.1.0
       with:
         path: Jint.Tests.HtmlParser/Xml/Conformance/Cache/xmlts20130923.tar.gz
         key: xml-conformance-${{ hashFiles('Jint.Tests.HtmlParser/Xml/Conformance/corpus.lock.json') }}
@@ -69,7 +72,7 @@ jobs:
 
     - name: Save Test262 generated suite
       if: steps.cache-test262.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v6
+      uses: actions/cache/save@v6.1.0
       with:
         path: Jint.Tests.Test262/Generated
         key: test262-generated-${{ hashFiles('Jint.Tests.Test262/Test262Harness.settings.json', 'Jint.Tests.Test262/.config/dotnet-tools.json') }}
@@ -77,7 +80,7 @@ jobs:
 
     - name: Save W3C XML conformance corpus
       if: steps.cache-xml.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v6
+      uses: actions/cache/save@v6.1.0
       with:
         path: Jint.Tests.HtmlParser/Xml/Conformance/Cache/xmlts20130923.tar.gz
         key: xml-conformance-${{ hashFiles('Jint.Tests.HtmlParser/Xml/Conformance/corpus.lock.json') }}
@@ -102,7 +105,7 @@ jobs:
     - name: Pack Jint.Browser.Mcp with dotnet
       run: dotnet pack Jint.Browser.Mcp/Jint.Browser.Mcp.csproj --output artifacts --configuration Release -p:VersionSuffix=preview.$GITHUB_RUN_NUMBER -p:ContinuousIntegrationBuild=True
 
-    # The preview tool is the managed, framework-dependent build (net8.0 and net10.0, run by `dotnet`), not the
+    # The preview tool is the managed, framework-dependent build (net10.0 and net11.0, run by `dotnet`), not the
     # release's manifest over six Native AOT RID packages: building those on every push to main is the cost this
     # workflow no longer pays. release.yml builds them; run browser-tool.yml by hand for a native build of a branch.
     - name: Pack Jint.Browser.Tool with dotnet
@@ -135,13 +138,16 @@ jobs:
 
     steps:
 
-    - name: Setup NET
-      uses: actions/setup-dotnet@v6
-      with:
-        dotnet-version: 10.0
-
     - name: Checkout source code
-      uses: actions/checkout@v7
+      uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Setup NET
+      uses: actions/setup-dotnet@v6.1.0
+      with:
+        global-json-file: global.json
+        dotnet-version: 10.0
 
     - name: Pack
       run: dotnet pack Jint/Jint.csproj --configuration Release
@@ -180,6 +186,13 @@ jobs:
         set -o pipefail
         ./tools/package-consumer/bin/Release/net472/PackageConsumer.exe | tee net472.log
         grep -q '^ALL PROBES PASSED' net472.log
+
+    - name: Run it on net11.0
+      shell: bash
+      run: |
+        set -o pipefail
+        ./tools/package-consumer/bin/Release/net11.0/PackageConsumer.exe | tee net11.log
+        grep -q '^ALL PROBES PASSED' net11.log
 
     - name: A promoted decline fails the consumer's build
       shell: bash

@@ -1,4 +1,5 @@
-﻿using Jint.Constraints;
+﻿using System.Text.RegularExpressions;
+using Jint.Constraints;
 using Jint.Native;
 using Jint.Native.Function;
 using Jint.Runtime;
@@ -7,49 +8,50 @@ namespace Jint.Tests.Runtime;
 
 public class ExecutionConstraintTests
 {
-    [TestCase("input.replace(/a/g, 'b')")]
-    [TestCase("input.replaceAll(/a/g, 'b')")]
-    [TestCase("input.replace(/a/g, Boolean)")]
+    /// <summary>A regexp on a .NET <see cref="Regex"/> the host built, which no script pattern reaches.</summary>
+    private static void SetHostRegex(Engine engine, string pattern, string flags)
+        => engine.SetValue("host", engine.Intrinsics.RegExp.Construct(new Regex(pattern), pattern, flags));
+
     [TestCase("input.replaceAll('a', 'b')")]
-    public void ShouldCheckConstraintsDuringNativeReplacement(string script)
+    [TestCase("input.replace(host, 'b')")]
+    [TestCase("input.replaceAll(host, 'b')")]
+    [TestCase("input.replace(host, Boolean)")]
+    public void NativeReplacementChargesTheStatementLimit(string script)
     {
         var engine = new Engine(cfg => cfg.LimitStatements(2));
+        SetHostRegex(engine, "a", "g");
         engine.SetValue("input", new string('a', 40_000));
 
         Invoking(() => engine.Evaluate(script)).Should().ThrowExactly<StatementsCountOverflowException>();
     }
 
-    [Test]
-    public void ShouldCheckConstraintsBeforeCollectingAllNativeRegexMatches()
+    [TestCase("input.replaceAll('a', 'b')")]
+    [TestCase("input.replace(host, 'b')")]
+    [TestCase("input.replace(host, Boolean)")]
+    public void NativeReplacementBelowTheCheckIntervalChargesNothing(string script)
     {
-        var engine = new Engine(cfg => cfg.LimitStatements(2).Constraints.RegexTimeout = TimeSpan.FromSeconds(2));
-        engine.SetValue("input", new string('a', 40_000) + new string('b', 40) + "!");
+        var engine = new Engine(cfg => cfg.LimitStatements(2));
+        SetHostRegex(engine, "a", "g");
+        engine.SetValue("input", new string('a', 9_999));
 
-        // Reaching the expensive suffix before checking the statement budget throws RegexMatchTimeoutException instead.
-        Invoking(() => engine.Evaluate("input.match(/a|(b+)+$/g)"))
-            .Should().ThrowExactly<StatementsCountOverflowException>();
+        Invoking(() => engine.Evaluate(script)).Should().NotThrow();
     }
 
-    [Test]
-    public void NativeStickyRegexMatchEnforcesArraySizeBeforeScanningMoreMatches()
+    // The statement limit would end the scan first if the array size were checked only when it is over.
+    [TestCase("/a/g", "g")]
+    [TestCase("/a/gy", "g")]
+    [TestCase("host", "g")]
+    [TestCase("host", "gy")]
+    public void GlobalMatchChecksTheArraySizeWhileItScans(string regexp, string hostFlags)
     {
         var engine = new Engine(cfg => cfg.LimitStatements(2).Constraints.MaxArraySize = 4);
+        SetHostRegex(engine, "a", hostFlags);
+
+        engine.SetValue("input", "aaaa");
+        engine.Evaluate($"input.match({regexp}).length").Should().Be(4);
+
         engine.SetValue("input", new string('a', 40_000));
-
-        Invoking(() => engine.Evaluate("input.match(/a/gy)")).Should().ThrowExactly<MemoryLimitExceededException>();
-    }
-
-    [TestCase(3)]
-    [TestCase(5)]
-    public void NativeRegexMatchAllowsResultsAtTheArraySizeLimit(int limit)
-    {
-        var engine = new Engine(cfg => cfg.Constraints.MaxArraySize = (uint) limit);
-        engine.SetValue("input", new string('a', limit));
-        engine.Evaluate("input.match(/a/g).length").Should().Be(limit);
-
-        engine.SetValue("input", new string('a', limit + 1));
-        Invoking(() => engine.Evaluate("input.match(/a/g)"))
-            .Should().ThrowExactly<MemoryLimitExceededException>();
+        Invoking(() => engine.Evaluate($"input.match({regexp})")).Should().ThrowExactly<MemoryLimitExceededException>();
     }
 
     [Test]
@@ -1206,8 +1208,7 @@ myarr[0](0);
     [Test]
     public void HostSideAccessToWrappedObjectDoesNotObserveExpiredTimeoutAfterExecution()
     {
-        // the time constraint's CTS is re-armed at the end of every run and keeps counting while
-        // the engine is idle; an expired timer must not make later C#-side reads throw.
+        // the time the engine is idle after a run must not make later C#-side reads throw.
         // the executed script deliberately does no interop so the run itself cannot race the timer
         var engine = new Engine(cfg => cfg.LimitExecutionTime(TimeSpan.FromMilliseconds(50)));
         var probe = new HostBoundaryProbe();

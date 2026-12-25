@@ -31,7 +31,10 @@ internal sealed class FetchNetworkContext
     /// <summary>https://html.spec.whatwg.org/multipage/webappapis.html#api-base-url, or null for none.</summary>
     internal UrlRecord? BaseUrl { get; private init; }
 
-    /// <summary>The environment's referrer — what a request whose referrer is "client" resolves to.</summary>
+    /// <summary>
+    /// The configured environment referrer — what a request whose referrer is "client" resolves to unless the
+    /// host's <c>WebApiEngineState.EnvironmentSettings</c> answers for its realm.
+    /// </summary>
     internal UrlRecord? Referrer { get; private init; }
 
     /// <summary>The URL <c>Options.WebApi.Fetch.Origin</c> named, kept for its origin alone.</summary>
@@ -42,6 +45,15 @@ internal sealed class FetchNetworkContext
     internal CookieJar? CookieJar { get; private init; }
 
     internal FetchObserver? Observer { get; private init; }
+
+    /// <summary>
+    /// <c>Options.WebApi.Fetch.EnforceForbiddenHeaders</c>: whether the <c>request</c> and <c>response</c>
+    /// guards drop the forbidden names, and whether a response's <c>Set-Cookie</c> is kept from script.
+    /// </summary>
+    internal bool EnforceForbiddenHeaders { get; private init; }
+
+    /// <summary><c>Options.WebApi.Fetch.EnforceCors</c>: whether a request leaving <see cref="Origin"/> is CORS-checked.</summary>
+    internal bool EnforceCors { get; private init; }
 
     /// <summary>
     /// What <c>credentials: "same-origin"</c> compares a hop against: the configured origin, or the base
@@ -64,6 +76,8 @@ internal sealed class FetchNetworkContext
             ReferrerPolicy = options.ReferrerPolicy,
             CookieJar = options.CookieJar,
             Observer = options.Observer,
+            EnforceForbiddenHeaders = options.EnforceForbiddenHeaders,
+            EnforceCors = options.EnforceCors,
         };
     }
 

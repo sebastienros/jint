@@ -308,7 +308,8 @@ public abstract partial class JsValue
     /// A pending promise is driven to settlement on the calling thread, bounded by the engine's own
     /// <c>Options.Constraints.PromiseTimeout</c>, which defaults to ten seconds. Use
     /// <see cref="UnwrapIfPromise(TimeSpan)"/> for a different bound, or
-    /// <see cref="UnwrapIfPromiseAsync"/> not to block at all.
+    /// <see cref="UnwrapIfPromiseAsync"/> not to block at all. A host callback that is running on another thread
+    /// is waited for within that bound; any other use of the engine there fails the call at once.
     /// </remarks>
     public JsValue UnwrapIfPromise() => UnwrapIfPromiseCore(timeout: null, CancellationToken.None);
 

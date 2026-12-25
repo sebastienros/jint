@@ -1,0 +1,21 @@
+- label: Jint.DevTools
+  collapsed: false
+  items:
+  - label: Overview
+    link: /packages/jint-devtools/
+  - label: Getting started
+    link: /packages/jint-devtools/getting-started/
+  - label: Hosting
+    link: /packages/jint-devtools/hosting/
+  - label: Connecting
+    link: /packages/jint-devtools/connecting/
+  - label: Debugging
+    link: /packages/jint-devtools/debugging/
+  - label: Profiling and coverage
+    link: /packages/jint-devtools/profiling/
+  - label: Supported domains
+    link: /packages/jint-devtools/domains/
+  - label: Native AOT
+    link: /packages/jint-devtools/native-aot/
+  - label: Security
+    link: /packages/jint-devtools/security/

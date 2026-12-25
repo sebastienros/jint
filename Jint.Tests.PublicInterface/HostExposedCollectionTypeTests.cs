@@ -86,6 +86,21 @@ public class HostExposedCollectionTypeTests
     }
 
     /// <summary>
+    /// The length is read through the exposed type, so a target that does not implement it has none to give.
+    /// </summary>
+    [TestCase("host.length")]
+    [TestCase("host[0]")]
+    [TestCase("Array.prototype.push.call(host, 4)")]
+    [TestCase("JSON.stringify(host)")]
+    public void TheLengthOfAnExposedTypeTheTargetDoesNotImplementIsATypeError(string script)
+    {
+        var engine = CreateEngine("GenericItems", "IReadOnlyList<int>", out _);
+
+        engine.Evaluate($"try {{ {script} }} catch (e) {{ (e instanceof TypeError) + ' ' + e.message }}").AsString()
+            .Should().Be("true Cannot read the length of a host object that does not implement the type it is exposed as");
+    }
+
+    /// <summary>
     /// Every read an <c>Array.prototype</c> generic makes over the exposed collection, plus the element read
     /// and the two iteration forms. These answered correctly before too — through the plain wrapper's
     /// reflection lane — so they are the half that must not change.
@@ -180,11 +195,13 @@ public class HostExposedCollectionTypeTests
 
     /// <summary>
     /// Whatever the exposure names, nothing script can do to the collection leaves a CLR exception to the
-    /// embedder. The two rows are the two contracts that name a view — a growable one and a read-only one —
-    /// so the same sixteen operations are answered from opposite ends of what the exposure permits.
+    /// embedder. The first two rows are the two contracts that name a view — a growable one and a read-only one —
+    /// so the same sixteen operations are answered from opposite ends of what the exposure permits. The third names a
+    /// contract its target does not implement.
     /// </summary>
     [TestCase("IndexedItems", "IList<int>")]
     [TestCase("List<int>", "IReadOnlyList<int>")]
+    [TestCase("GenericItems", "IReadOnlyList<int>")]
     public void NoOperationOnAnExposedCollectionLetsAClrExceptionPastScript(string target, string exposedAs)
     {
         foreach (var script in new[]
@@ -253,6 +270,7 @@ public class HostExposedCollectionTypeTests
     private static object Target(string target) => target switch
     {
         "IndexedItems" => new IndexedItems(1, 2, 3),
+        "GenericItems" => new GenericItems(1, 2, 3),
         "ReadOnlyItems" => new ReadOnlyItems(1, 2, 3),
         "List<int>" => new List<int> { 1, 2, 3 },
         "int[]" => new[] { 1, 2, 3 },
@@ -276,11 +294,24 @@ public class HostExposedCollectionTypeTests
     /// <c>ArrayOperations</c> reads the count, and the absence of the non-generic <see cref="IList"/> is what
     /// left the exposure with no <c>ListWrapper</c> to fall back to and therefore no view at all.
     /// </summary>
-    private sealed class IndexedItems : IList<int>, ICollection
+    private sealed class IndexedItems(params int[] items) : GenericItems(items), ICollection
+    {
+        bool ICollection.IsSynchronized => false;
+
+        object ICollection.SyncRoot => this;
+
+        void ICollection.CopyTo(Array array, int index) => CopyTo((int[]) array, index);
+    }
+
+    /// <summary>
+    /// A list by <see cref="IList{T}"/> alone: no <see cref="ICollection"/> to read a count from, and no
+    /// <see cref="IReadOnlyList{T}"/>, although it could be one.
+    /// </summary>
+    private class GenericItems : IList<int>
     {
         private readonly List<int> _items;
 
-        public IndexedItems(params int[] items) => _items = [.. items];
+        public GenericItems(params int[] items) => _items = [.. items];
 
         public int this[int index] { get => _items[index]; set => _items[index] = value; }
 
@@ -307,12 +338,6 @@ public class HostExposedCollectionTypeTests
         public IEnumerator<int> GetEnumerator() => _items.GetEnumerator();
 
         IEnumerator IEnumerable.GetEnumerator() => _items.GetEnumerator();
-
-        bool ICollection.IsSynchronized => false;
-
-        object ICollection.SyncRoot => this;
-
-        void ICollection.CopyTo(Array array, int index) => ((ICollection) _items).CopyTo(array, index);
     }
 
     /// <summary>The read-only sibling, reachable only through <see cref="IReadOnlyList{T}"/>.</summary>

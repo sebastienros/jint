@@ -701,7 +701,7 @@ return Promise.all(promiseArray);") // Returning and array through Promise.any()
     [Test]
     public async Task UnwrapIfPromiseAsync_WithIOBoundTask_DoesNotBlockCallerThread()
     {
-        var engine = new Engine();
+        var engine = new Engine(options => options.Constraints.PromiseTimeout = TestBudgets.WedgeCeiling);
         var ioStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         // The IO ends when this test says so, never on an interval. `await Task.Delay(100)` used to stand in

@@ -312,9 +312,10 @@ internal sealed class JsToggleEvent : JsEvent
 
     /// <summary>
     /// A trusted <c>ToggleEvent</c> in <paramref name="dom"/>'s realm, which is what HTML's "fire an event
-    /// named <i>e</i> using <c>ToggleEvent</c>" builds for a dialog or a details element.
+    /// named <i>e</i> using <c>ToggleEvent</c>" builds for a dialog, a details element or a popover; a popover's
+    /// carries the invoker that showed or hid it as its <paramref name="source"/>.
     /// </summary>
-    internal static JsToggleEvent CreateTrusted(Dom.DomRealm dom, string type, string oldState, string newState, bool cancelable)
+    internal static JsToggleEvent CreateTrusted(Dom.DomRealm dom, string type, string oldState, string newState, bool cancelable, JsEventTarget? source = null)
     {
         var events = BrowserEventRealm.Of(dom.Engine, dom.OwningRealm);
         var created = new JsToggleEvent(
@@ -324,7 +325,7 @@ internal sealed class JsToggleEvent : JsEvent
             EventConstructor.TimeStampNow(dom.Engine),
             oldState,
             newState,
-            source: null)
+            source)
         {
             IsTrusted = true,
         };

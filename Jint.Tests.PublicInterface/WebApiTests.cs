@@ -141,6 +141,19 @@ public class WebApiTests
     }
 
     [Test]
+    public void ConsoleIsNotEnumerableOnTheGlobalUntilAScriptMakesItSo()
+    {
+        var engine = new Engine(options => options.UseConsole(ConsoleSink.Null));
+
+        engine.Evaluate("Object.keys(globalThis).includes('console')").AsBoolean().Should().BeFalse();
+
+        // The line the upgrade guide gives a host that relied on the old attribute.
+        engine.Execute("Object.defineProperty(globalThis, 'console', { enumerable: true })");
+        engine.Evaluate("Object.keys(globalThis).includes('console')").AsBoolean().Should().BeTrue();
+        engine.Evaluate("typeof console.log").AsString().Should().Be("function");
+    }
+
+    [Test]
     public void OneOptionsInstanceServesSeveralEnginesIndependently()
     {
         var sink = new RecordingSink();

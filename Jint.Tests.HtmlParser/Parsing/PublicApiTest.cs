@@ -1,26 +1,23 @@
 #nullable enable
-using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using Jint.HtmlParser;
 using PublicApiGenerator;
-using VerifyTests;
-using VerifyNUnit;
 
 namespace Jint.Tests.HtmlParser.Parsing;
 
-/// <summary>Records the implemented Jint.HtmlParser public surface on both shipped frameworks.</summary>
+/// <summary>Records the implemented Jint.HtmlParser public surface on each shipped framework.</summary>
 public class PublicApiTest
 {
     [Test]
-    public async Task PublicApiHasNotChangedUnintentionally()
+    public void PublicApiHasNotChangedUnintentionally()
     {
         var assembly = typeof(Document).Assembly;
         var framework = assembly.GetCustomAttributes(typeof(TargetFrameworkAttribute), false)
             .Cast<TargetFrameworkAttribute>().Single().FrameworkName;
         var targetFramework = framework switch
         {
-            ".NETCoreApp,Version=v8.0" => "net8.0",
             ".NETCoreApp,Version=v10.0" => "net10.0",
+            ".NETCoreApp,Version=v11.0" => "net11.0",
             _ => throw new InvalidOperationException($"Unexpected parser target framework: {framework}")
         };
 
@@ -41,15 +38,6 @@ public class PublicApiTest
         };
 
         var publicApi = assembly.GeneratePublicApi(options);
-        await Verifier.Verify(publicApi, extension: "txt")
-            .UseDirectory("Verify")
-            .UseFileName($"PublicApiTest_{targetFramework}")
-            .DisableRequireUniquePrefix();
+        Snapshot.Verify($"Parsing/Verify/PublicApiTest_{targetFramework}.txt", publicApi);
     }
-}
-
-internal static class PublicApiDiffFormat
-{
-    [ModuleInitializer]
-    public static void Initialize() => VerifierSettings.UseTextDiffFormat(DiffEngine.TextDiffFormat.Compact);
 }

@@ -217,7 +217,7 @@ public class HostAsyncEntryCancellationTests
     public async Task UnwrapIfPromiseAsyncStopsALoopingContinuation()
     {
         using var request = new CancellationTokenSource();
-        var engine = new Engine();
+        var engine = new Engine(options => options.Constraints.PromiseTimeout = TestBudgets.WedgeCeiling);
         var io = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
         engine.SetValue("io", new Func<Task<int>>(() => io.Task));
         engine.SetValue("cancel", Cancel(engine, request));

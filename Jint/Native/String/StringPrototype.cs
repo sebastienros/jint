@@ -4,6 +4,9 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+#if NET11_0_OR_GREATER
+using System.Text.Unicode;
+#endif
 using Jint.Extensions;
 using Jint.Native.Intl;
 using Jint.Native.Json;
@@ -1017,26 +1020,12 @@ internal sealed partial class StringPrototype : StringInstance
                cp == 0xFF1A;                                      // FULLWIDTH COLON (Word_Break=MidLetter)
     }
 
-    private static int ToIntegerSupportInfinity(JsValue numberVal)
-    {
-        return numberVal._type == InternalTypes.Integer
-            ? numberVal.AsInteger()
-            : ToIntegerSupportInfinityUnlikely(numberVal);
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static int ToIntegerSupportInfinityUnlikely(JsValue numberVal)
-    {
-        var doubleVal = TypeConverter.ToInteger(numberVal);
-        int intVal;
-        if (double.IsPositiveInfinity(doubleVal))
-            intVal = int.MaxValue;
-        else if (double.IsNegativeInfinity(doubleVal))
-            intVal = int.MinValue;
-        else
-            intVal = (int) doubleVal;
-        return intVal;
-    }
+    /// <summary>
+    /// "The result of clamping ? ToIntegerOrInfinity(position) between 0 and length": how every method but <c>slice</c>,
+    /// <c>substr</c> and <c>at</c> reads a position. A negative one does not count from the end.
+    /// </summary>
+    private static int ToClampedPosition(JsValue position, int length)
+        => (int) TypeConverter.ClampIndex(TypeConverter.ToIntegerOrInfinity(position), (uint) length);
 
     // The arguments stay plain JsValue — migrating them to [ToNumber] double would move the coercion
     // into the dispatcher, ahead of the ToJsString(this) of step 2, and step 5 needs `end ===
@@ -1051,25 +1040,11 @@ internal sealed partial class StringPrototype : StringInstance
     private static JsValue Substring(JsValue thisObject, JsValue startArg, JsValue endArg)
     {
         var s = TypeConverter.ToJsString(thisObject);
-        var start = TypeConverter.ToNumber(startArg);
-        var end = TypeConverter.ToNumber(endArg);
-
-        if (double.IsNaN(start) || start < 0)
-        {
-            start = 0;
-        }
-
-        if (double.IsNaN(end) || end < 0)
-        {
-            end = 0;
-        }
-
         var len = s.Length;
-        var intStart = ToIntegerSupportInfinity(start);
 
-        var intEnd = endArg.IsUndefined() ? len : ToIntegerSupportInfinity(end);
-        var finalStart = System.Math.Min(len, System.Math.Max(intStart, 0));
-        var finalEnd = System.Math.Min(len, System.Math.Max(intEnd, 0));
+        var finalStart = ToClampedPosition(startArg, len);
+        var finalEnd = endArg.IsUndefined() ? len : ToClampedPosition(endArg, len);
+
         // Swap the two if finalStart > finalEnd (substring, unlike slice, orders its endpoints)
         var from = System.Math.Min(finalStart, finalEnd);
         var to = System.Math.Max(finalStart, finalEnd);
@@ -1106,20 +1081,14 @@ internal sealed partial class StringPrototype : StringInstance
     private static JsValue Substr(JsValue thisObject, JsValue arg0, JsValue arg1)
     {
         var s = TypeConverter.ToJsString(thisObject);
-        var start = TypeConverter.ToInteger(arg0);
-        var length = arg1.IsUndefined()
-            ? double.PositiveInfinity
-            : TypeConverter.ToInteger(arg1);
-
-        start = start >= 0 ? start : System.Math.Max(s.Length + start, 0);
-        length = System.Math.Min(System.Math.Max(length, 0), s.Length - start);
-        if (length <= 0)
+        var startIndex = (int) TypeConverter.ToClampedIndex(arg0, (uint) s.Length);
+        var remaining = s.Length - startIndex;
+        var l = arg1.IsUndefined() ? remaining : ToClampedPosition(arg1, remaining);
+        if (l == 0)
         {
             return JsString.Empty;
         }
 
-        var startIndex = TypeConverter.ToInt32(start);
-        var l = TypeConverter.ToInt32(length);
         if (l == 1)
         {
             return TypeConverter.ToString(s[startIndex]);
@@ -1226,18 +1195,17 @@ internal sealed partial class StringPrototype : StringInstance
         // Coerce into a number, true will become 1
         var lim = limit.IsUndefined() ? uint.MaxValue : TypeConverter.ToUint32(limit);
 
-        // Per spec, if we got here the separator didn't have @@split, so just ToString it.
-        // Don't call IsRegExp - it would be an observable extra property access (@@match).
+        // Step 6: ? ToString(separator). If we got here the separator has no @@split, so it is converted
+        // exactly once, before the zero-limit return, and a RegExp is no exception (its toString reads
+        // "source" and "flags"). Don't call IsRegExp - it would be an observable extra property access (@@match).
+        // SplitWithStringSeparator takes the converted JsString, so its own ToString does not convert again.
         if (separator.IsNull())
         {
             separator = "null";
         }
         else if (!separator.IsUndefined())
         {
-            if (separator is not JsRegExp)
-            {
-                separator = TypeConverter.ToJsString(separator); // Coerce into a string, for an object call toString()
-            }
+            separator = TypeConverter.ToJsString(separator); // Coerce into a string, for an object call toString()
         }
 
         if (lim == 0)
@@ -1255,17 +1223,57 @@ internal sealed partial class StringPrototype : StringInstance
         return SplitWithStringSeparator(_engine, _realm, separator, s, lim);
     }
 
+    /// <summary>
+    /// Writes one single-character string per code unit of <paramref name="s"/> into <paramref name="items"/>, which
+    /// the caller allocated as exactly <c>new JsValue[n]</c>, checking the constraints once per
+    /// <see cref="ConstraintCheckInterval"/> elements.
+    /// </summary>
+    private static void FillWithCodeUnits(Engine engine, string s, JsValue[] items)
+    {
+        for (var start = 0; start < items.Length; start += ConstraintCheckInterval)
+        {
+            if (start > 0)
+            {
+                engine.Constraints.Check();
+            }
+
+            var end = System.Math.Min(start + ConstraintCheckInterval, items.Length);
+            for (var i = start; i < end; i++)
+            {
+                Arguments.WriteNoTypeCheck(items, i, JsString.Create(s[i]));
+            }
+        }
+    }
+
     internal static JsValue SplitWithStringSeparator(Engine engine, Realm realm, JsValue separator, string s, uint lim)
     {
         var sep = TypeConverter.ToString(separator);
 
         if (sep.Length == 0)
         {
-            // split("") yields the individual UTF-16 code units. Build the result array directly at
-            // exact capacity from the cached single-char JsStrings (JsString.Create(char)), skipping
-            // the intermediate segment list and its per-char string allocations for cached chars.
+            // https://tc39.es/ecma262/#sec-string.prototype.split step 10: with an empty separator the result holds
+            // the first lim UTF-16 code units of the subject, one element each. A surrogate pair is two elements and
+            // a lone surrogate is one. The elements are the cached single-character JsStrings
+            // (JsString.Create(char)), written straight into the exact-size store the result array then owns.
             var count = (uint) System.Math.Min((long) s.Length, lim);
-            var emptyResult = realm.Intrinsics.Array.ArrayCreate(count);
+            var arrayConstructor = realm.Intrinsics.Array;
+            if (count == 0)
+            {
+                return arrayConstructor.ArrayCreate(0);
+            }
+
+            if (count < Jint.Native.Array.ArrayInstance.MaxDenseArrayLengthInternal)
+            {
+                // The ownership-taking constructor does not validate its length, so the MaxArraySize check ArrayCreate
+                // makes is made here, before the store is allocated.
+                arrayConstructor.ValidateElementCount(count);
+                var items = new JsValue[count];
+                FillWithCodeUnits(engine, s, items);
+                return new JsArray(arrayConstructor, items);
+            }
+
+            // Past the dense limit the array has to be sparse-backed, which only element writes through ArrayCreate give.
+            var emptyResult = arrayConstructor.ArrayCreate(count);
             for (var i = 0; i < count; i++)
             {
                 if (i > 0 && i % ConstraintCheckInterval == 0)
@@ -1349,26 +1357,14 @@ internal sealed partial class StringPrototype : StringInstance
 
         // Step 2 is ToString(O), which rejects a Symbol receiver and honours a user-defined toString.
         var o = TypeConverter.ToString(thisObject);
-        long len = o.Length;
+        var k = TypeConverter.ToAbsoluteIndex(start, (ulong) o.Length);
 
-        var relativeIndex = TypeConverter.ToInteger(start);
-        int k;
-
-        if (relativeIndex < 0)
-        {
-            k = (int) (len + relativeIndex);
-        }
-        else
-        {
-            k = (int) relativeIndex;
-        }
-
-        if (k < 0 || k >= len)
+        if (k < 0 || k >= o.Length)
         {
             return Undefined;
         }
 
-        return o[k];
+        return o[(int) k];
     }
 
     /// <summary>
@@ -1389,11 +1385,9 @@ internal sealed partial class StringPrototype : StringInstance
         var s = TypeConverter.ToJsString(thisObject);
         var len = s.Length;
 
-        var intStart = ToIntegerSupportInfinity(startArg);
-        var intEnd = endArg.IsUndefined() ? len : ToIntegerSupportInfinity(endArg);
-        var from = intStart < 0 ? System.Math.Max(len + intStart, 0) : System.Math.Min(intStart, len);
-        var to = intEnd < 0 ? System.Math.Max(len + intEnd, 0) : System.Math.Min(intEnd, len);
-        var span = System.Math.Max(to - from, 0);
+        TypeConverter.ToClampedRange(startArg, endArg, (uint) len, out var start, out var end);
+        var from = (int) start;
+        var span = System.Math.Max((int) end - from, 0);
 
         if (span == 0)
         {
@@ -1416,6 +1410,9 @@ internal sealed partial class StringPrototype : StringInstance
         return JsString.CreateSliced(s, from, span);
     }
 
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-string.prototype.search
+    /// </summary>
     [JsFunction(Length = 1, FastCall = true)]
     [RequireObjectCoercible]
     private JsValue Search(JsValue thisObject, JsValue arg0)
@@ -1431,8 +1428,8 @@ internal sealed partial class StringPrototype : StringInstance
             }
         }
 
-        var rx = _realm.Intrinsics.RegExp.RegExpCreate(regex, JsValue.Undefined);
         var s = TypeConverter.ToJsString(thisObject);
+        var rx = _realm.Intrinsics.RegExp.RegExpCreate(regex, JsValue.Undefined);
         return _engine.Invoke(rx, GlobalSymbolRegistry.Search, [s]);
     }
 
@@ -1527,18 +1524,20 @@ internal sealed partial class StringPrototype : StringInstance
 
         var functionalReplace = replaceValue is ICallable;
 
-        var searchLength = searchString.Length;
         if (!functionalReplace)
         {
             replaceValue = TypeConverter.ToJsString(replaceValue);
-            var replacement = replaceValue.ToString();
-            if (searchLength > 0 && !replacement.Contains('$'))
+
+            // check fast case
+            var newValue = replaceValue.ToString();
+            if (!newValue.Contains('$') && searchString.Length > 0)
             {
-                var maxMatches = thisString.Length / searchLength;
-                if (maxMatches < ConstraintCheckInterval
-                    && thisString.Length + (long) maxMatches * System.Math.Max(0, replacement.Length - searchLength) <= JsString.MaxLength)
+                // string.Replace neither checks a constraint nor bounds its result, so it takes only what needs neither.
+                var maxMatches = thisString.Length / searchString.Length;
+                if ((maxMatches < ConstraintCheckInterval || (_engine._constraints.Length == 0 && !_engine.ObservesNativeSteps))
+                    && thisString.Length + (long) maxMatches * System.Math.Max(0, newValue.Length - searchString.Length) <= JsString.MaxLength)
                 {
-                    return thisString.Replace(searchString, replacement);
+                    return thisString.Replace(searchString, newValue);
                 }
             }
         }
@@ -1556,6 +1555,7 @@ internal sealed partial class StringPrototype : StringInstance
                 : -1;
         }
 
+        var searchLength = searchString.Length;
         var advanceBy = System.Math.Max(1, searchLength);
 
         var endOfLastMatch = 0;
@@ -1575,6 +1575,7 @@ internal sealed partial class StringPrototype : StringInstance
             if (functionalReplace)
             {
                 var replValue = ((ICallable) replaceValue).Call(Undefined, searchString, position, thisString);
+                _engine.CheckAmortizedConstraintsAfterNativeStep();
                 replacement = TypeConverter.ToString(replValue);
             }
             else
@@ -1601,6 +1602,9 @@ internal sealed partial class StringPrototype : StringInstance
         return result.ToString();
     }
 
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-string.prototype.match
+    /// </summary>
     [JsFunction(Length = 1, FastCall = true)]
     [RequireObjectCoercible]
     private JsValue Match(JsValue thisObject, JsValue arg0)
@@ -1615,12 +1619,14 @@ internal sealed partial class StringPrototype : StringInstance
             }
         }
 
-        var rx = _realm.Intrinsics.RegExp.RegExpCreate(regex, JsValue.Undefined);
-
         var s = TypeConverter.ToJsString(thisObject);
+        var rx = _realm.Intrinsics.RegExp.RegExpCreate(regex, JsValue.Undefined);
         return _engine.Invoke(rx, GlobalSymbolRegistry.Match, [s]);
     }
 
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-string.prototype.matchall
+    /// </summary>
     [JsFunction(Length = 1, FastCall = true)]
     [RequireObjectCoercible]
     private JsValue MatchAll(JsValue thisObject, JsValue arg0)
@@ -1647,7 +1653,7 @@ internal sealed partial class StringPrototype : StringInstance
         }
 
         var s = TypeConverter.ToJsString(thisObject);
-        var rx = (JsRegExp) _realm.Intrinsics.RegExp.Construct([regex, "g"]);
+        var rx = _realm.Intrinsics.RegExp.RegExpCreate(regex, "g");
 
         return _engine.Invoke(rx, GlobalSymbolRegistry.MatchAll, [s]);
     }
@@ -1679,16 +1685,10 @@ internal sealed partial class StringPrototype : StringInstance
     {
         var jsString = TypeConverter.ToJsString(thisObject);
         var searchStr = TypeConverter.ToString(arguments.At(0));
-        double numPos = double.NaN;
-        if (arguments.Length > 1 && !arguments[1].IsUndefined())
-        {
-            numPos = TypeConverter.ToNumber(arguments[1]);
-        }
-
-        var pos = double.IsNaN(numPos) ? double.PositiveInfinity : TypeConverter.ToInteger(numPos);
+        var numPos = TypeConverter.ToNumber(arguments.At(1));
 
         var len = jsString.Length;
-        var start = (int) System.Math.Min(System.Math.Max(pos, 0), len);
+        var start = double.IsNaN(numPos) ? len : (int) TypeConverter.ClampIndex(TypeConverter.ToInteger(numPos), (uint) len);
         var searchLen = searchStr.Length;
 
         if (searchLen > len)
@@ -1726,23 +1726,7 @@ internal sealed partial class StringPrototype : StringInstance
     {
         var s = TypeConverter.ToJsString(thisObject);
         var searchStr = TypeConverter.ToString(searchArg);
-        double pos = 0;
-        if (!posArg.IsUndefined())
-        {
-            pos = TypeConverter.ToInteger(posArg);
-        }
-
-        if (pos > s.Length)
-        {
-            pos = s.Length;
-        }
-
-        if (pos < 0)
-        {
-            pos = 0;
-        }
-
-        return s.IndexOf(searchStr, (int) pos);
+        return s.IndexOf(searchStr, ToClampedPosition(posArg, s.Length));
     }
 
     // FastCall only: both the receiver's ToString and each argument's Append coerce, so any of them
@@ -1804,9 +1788,13 @@ internal sealed partial class StringPrototype : StringInstance
     }
 
     [StructLayout(LayoutKind.Auto)]
-    private readonly record struct CodePointResult(int CodePoint, int CodeUnitCount, bool IsUnpairedSurrogate);
+    internal readonly record struct CodePointResult(int CodePoint, int CodeUnitCount, bool IsUnpairedSurrogate);
 
-    private static CodePointResult CodePointAt(string s, int position)
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-codepointat, which <c>codePointAt</c>, <c>toWellFormed</c> and the string iterator
+    /// (<see cref="Jint.Native.Iterator.IteratorInstance.StringIterator"/>) all step by.
+    /// </summary>
+    internal static CodePointResult CodePointAt(string s, int position)
     {
         var size = s.Length;
         var first = s.CharCodeAt(position);
@@ -1989,12 +1977,7 @@ internal sealed partial class StringPrototype : StringInstance
 
         var searchStr = TypeConverter.ToString(searchString);
 
-        var pos = TypeConverter.ToInt32(arg1);
-
-        var len = s.Length;
-        var start = System.Math.Min(System.Math.Max(pos, 0), len);
-
-        return s.StartsWith(searchStr, start);
+        return s.StartsWith(searchStr, ToClampedPosition(arg1, s.Length));
     }
 
     /// <summary>
@@ -2029,8 +2012,7 @@ internal sealed partial class StringPrototype : StringInstance
         // whole string". Reading the argument positionally is what makes that spelling the only one
         // available, and it is the spec's - an explicit `undefined` used to be coerced to 0 here, which
         // made `'abc'.endsWith('c', undefined)` false.
-        var pos = arg1.IsUndefined() ? len : TypeConverter.ToInt32(arg1);
-        var end = System.Math.Min(System.Math.Max(pos, 0), len);
+        var end = arg1.IsUndefined() ? len : ToClampedPosition(arg1, len);
 
         return s.EndsWith(searchStr, end);
     }
@@ -2054,23 +2036,7 @@ internal sealed partial class StringPrototype : StringInstance
         }
 
         var searchStr = TypeConverter.ToString(searchString);
-        double pos = 0;
-        if (!arg1.IsUndefined())
-        {
-            pos = TypeConverter.ToInteger(arg1);
-        }
-
-        if (searchStr.Length == 0)
-        {
-            return JsBoolean.True;
-        }
-
-        if (pos < 0)
-        {
-            pos = 0;
-        }
-
-        return s.IndexOf(searchStr, (int) pos) > -1;
+        return s.IndexOf(searchStr, ToClampedPosition(arg1, s.Length)) > -1;
     }
 
     [JsFunction(Length = 0, FastCall = true)]
@@ -2109,7 +2075,80 @@ internal sealed partial class StringPrototype : StringInstance
                 break;
         }
 
-        return str.Normalize(nf);
+        return NormalizeCodePoints(str, nf);
+    }
+
+    /// <summary>
+    /// Normalizes <paramref name="s"/> as the sequence of code points
+    /// https://tc39.es/ecma262/#sec-string.prototype.normalize reads it as, lone surrogates included.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="string.Normalize(NormalizationForm)"/> refuses a lone surrogate with an <see cref="ArgumentException"/>,
+    /// which used to escape the engine, and so does the noncharacter U+FFFE. Both are code points of canonical combining
+    /// class 0 with no decomposition that compose with nothing, so every form leaves them in place and nothing is
+    /// reordered or composed across them: normalizing each run between them on its own, keeping them in between, is
+    /// the whole answer.
+    /// </remarks>
+    internal static string NormalizeCodePoints(string s, NormalizationForm form)
+    {
+        if (!s.AsSpan().ContainsAnyInRange('\uD800', '\uDFFF') && s.IndexOf(NonCharacterFFFE) < 0)
+        {
+            return NormalizeRun(s, form);
+        }
+
+        var result = new StringBuilder(s.Length);
+        var runStart = 0;
+        for (var i = 0; i < s.Length; i++)
+        {
+            var c = s[i];
+            if (c != NonCharacterFFFE)
+            {
+                if (!char.IsSurrogate(c))
+                {
+                    continue;
+                }
+
+                if (char.IsHighSurrogate(c) && i + 1 < s.Length && char.IsLowSurrogate(s[i + 1]))
+                {
+                    i++;
+                    continue;
+                }
+            }
+
+            if (i > runStart)
+            {
+                result.Append(NormalizeRun(s.Substring(runStart, i - runStart), form));
+            }
+
+            result.Append(c);
+            runStart = i + 1;
+        }
+
+        if (runStart < s.Length)
+        {
+            result.Append(NormalizeRun(s.Substring(runStart), form));
+        }
+
+        return result.ToString();
+    }
+
+    /// <summary>U+FFFE, a noncharacter <see cref="string.Normalize(NormalizationForm)"/> refuses as it refuses a lone surrogate.</summary>
+    private const char NonCharacterFFFE = '\uFFFE';
+
+    /// <summary>
+    /// Normalizes one run that holds no lone surrogate and no U+FFFE, and returns it unchanged in the one case the
+    /// platform's normalizer still refuses it, so that no input a script can build reaches the host as a CLR exception.
+    /// </summary>
+    private static string NormalizeRun(string run, NormalizationForm form)
+    {
+        try
+        {
+            return run.Normalize(form);
+        }
+        catch (ArgumentException)
+        {
+            return run;
+        }
     }
 
     /// <summary>
@@ -2166,7 +2205,7 @@ internal sealed partial class StringPrototype : StringInstance
     {
         var s = TypeConverter.ToString(thisObject);
 
-        return IsStringWellFormedUnicode(s);
+        return Utf16.IsValid(s.AsSpan());
     }
 
     [JsFunction]
@@ -2178,7 +2217,7 @@ internal sealed partial class StringPrototype : StringInstance
         // An already well-formed string maps to the same sequence of code units, so there is nothing
         // to rebuild — hand back the receiver's own string instead of copying it through the builder.
         // This is the overwhelmingly common case, and it was previously paying a full copy.
-        if (IsStringWellFormedUnicode(s))
+        if (Utf16.IndexOfInvalidSubsequence(s.AsSpan()) < 0)
         {
             return thisObject.IsString() ? thisObject : JsString.Create(s);
         }
@@ -2209,40 +2248,5 @@ internal sealed partial class StringPrototype : StringInstance
         }
 
         return result.ToString();
-    }
-
-    private static bool IsStringWellFormedUnicode(string s)
-    {
-        // Only a surrogate code unit can make a string ill-formed, and most strings contain none.
-        // One vectorized range scan settles those, leaving the pairing walk below for the rest.
-        if (!s.AsSpan().ContainsAnyInRange('\uD800', '\uDFFF'))
-        {
-            return true;
-        }
-
-        for (var i = 0; i < s.Length; ++i)
-        {
-            var isSurrogate = (s.CharCodeAt(i) & 0xF800) == 0xD800;
-            if (!isSurrogate)
-            {
-                continue;
-            }
-
-            var isLeadingSurrogate = s.CharCodeAt(i) < 0xDC00;
-            if (!isLeadingSurrogate)
-            {
-                return false; // unpaired trailing surrogate
-            }
-
-            var isFollowedByTrailingSurrogate = i + 1 < s.Length && (s.CharCodeAt(i + 1) & 0xFC00) == 0xDC00;
-            if (!isFollowedByTrailingSurrogate)
-            {
-                return false; // unpaired leading surrogate
-            }
-
-            ++i;
-        }
-
-        return true;
     }
 }

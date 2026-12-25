@@ -30,15 +30,18 @@ namespace Jint.Tests.PublicInterface;
 public class HostRegexTimeoutTests
 {
     /// <summary>
-    /// A pattern that .NET's <see cref="Regex"/> backtracks catastrophically on, and that stays on the
-    /// .NET lane rather than being handed to Jint's custom engine — which matters because only the .NET
-    /// lane carries the timeout inside the compiled <see cref="Regex"/>, i.e. only there is the value the
-    /// adaptation was given the value that is actually enforced.
+    /// A pattern Jint's ECMAScript matcher backtracks exponentially on: each <c>a</c> can be taken by either
+    /// alternative, and the run is followed by a <c>!</c> rather than the <c>b</c> the pattern demands, so
+    /// every partition is tried. The lookahead is what keeps it hostile: without one, <c>test</c> runs the
+    /// pattern on a linear-time automaton and answers before any budget could fire.
     /// </summary>
-    private const string Catastrophic = "^(a+)+$";
+    private const string Catastrophic = "^(?:(?=a)a|a)*b";
 
-    /// <summary>A subject the pattern cannot match, so every partition of it is tried.</summary>
-    private const string Subject = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!";
+    /// <summary>
+    /// A subject the pattern cannot match, so every partition of it is tried; the trailing <c>b</c> keeps a
+    /// required-literal prefilter from rejecting it before matching starts.
+    /// </summary>
+    private const string Subject = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!b";
 
     /// <summary>
     /// The host's budget. Deliberately unlike any default in the stack — Jint's own 10 s
@@ -108,12 +111,13 @@ public class HostRegexTimeoutTests
     }
 
     /// <summary>
-    /// Two engines configured differently get their own budget each, in either order. Jint caches regex
-    /// adaptations process-wide, so the question this asks is whether whichever engine ran first decided
-    /// for the other — the cache key covers the timeout, and this is what says so from outside.
+    /// Two engines configured differently get their own budget each. Jint caches compiled matchers process-wide
+    /// by pattern and flags, so both engines can be handed the same one, and the one that compiled it must not
+    /// decide for the other: a matcher holds no timeout, and every match reads the budget of the engine that
+    /// runs it.
     /// </summary>
     [Test]
-    public void TwoEnginesWithDifferentBudgetsDoNotShareOneAdaptation()
+    public void TwoEnginesWithDifferentBudgetsEachRunUnderTheirOwn()
     {
         var tighter = TimeSpan.FromMilliseconds(400);
         var looser = TimeSpan.FromMilliseconds(900);
@@ -125,7 +129,32 @@ public class HostRegexTimeoutTests
         first.MatchTimeout.Should().Be(tighter);
         second.MatchTimeout.Should().Be(
             looser,
-            "the process-wide adaptation cache is keyed on the timeout, so the first engine to construct a pattern cannot decide the budget of the next one");
+            "the process-wide matcher cache can hand both engines one compiled matcher, so the budget has to be read from the engine at match time rather than from whichever engine compiled first");
+    }
+
+    /// <summary>
+    /// The regex timeout also bounds the work a compile may do. A refusal is the refusing engine's alone: an engine
+    /// with a larger budget compiles the same pattern afterwards.
+    /// </summary>
+    /// <remarks>
+    /// That the tight engine is served the matcher once roomier ones have cached it is pinned by
+    /// <c>RegExpParseCacheTests</c> in <c>Jint.Tests</c>, which runs beside no other fixture. It cannot be asked
+    /// here: the process-wide cache admits a pattern on its second compile only while no other pattern has taken
+    /// its slot in between, and the fixtures running beside this one compile patterns of their own.
+    /// </remarks>
+    [Test]
+    public void ACompileRefusedUnderATightBudgetIsNotRefusedUnderARoomierOne()
+    {
+        // Enough i-flag class-set-operation classes to charge more compile work than a 1 ms timeout allows, with a
+        // unique tail so no other test can have compiled this pattern before.
+        var heavy = $"'[\\\\p{{L}}--\\\\p{{Lu}}]'.repeat(1500) + '{Guid.NewGuid():N}'";
+        var construct = $"new RegExp({heavy}, 'iv')";
+        var tight = new Engine(o => o.Constraints.RegexTimeout = TimeSpan.FromMilliseconds(1));
+
+        Invoking(() => tight.Evaluate(construct)).Should().ThrowExactly<RegexMatchTimeoutException>();
+
+        new Engine().Evaluate($"{construct}.test('')").AsBoolean().Should().BeFalse(
+            "the refusal belongs to the engine whose budget ran out, so another engine gets a working matcher for the same pattern");
     }
 
     /// <summary>

@@ -22,6 +22,34 @@ public sealed class JsError : ErrorInstance, IErrorData
     internal ErrorStackCapture? _stackCapture;
 
     /// <summary>
+    /// The stack trace this error's <c>[[ErrorData]]</c> holds: what <c>get Error.prototype.stack</c> returns for
+    /// it (https://tc39.es/proposal-error-stacks/#sec-get-error.prototype-stack step 4), read without running script.
+    /// </summary>
+    /// <remarks>
+    /// The first read renders the snapshot captured at construction, caches it and releases the snapshot with its
+    /// retained frames; the string is the one an eager build at construction would have produced. An error with
+    /// neither has an empty stack.
+    /// </remarks>
+    internal JsValue StackFromErrorData()
+    {
+        if (_stack is not null)
+        {
+            return _stack;
+        }
+
+        var capture = _stackCapture;
+        if (capture is null)
+        {
+            return JsString.Empty;
+        }
+
+        var rendered = JsString.Create(capture.Render());
+        _stack = rendered;
+        _stackCapture = null;
+        return rendered;
+    }
+
+    /// <summary>
     /// Virtual storage for the <c>message</c> own property. When an error is constructed with a message
     /// argument, that message is a writable/non-enumerable/configurable own data property — but the vast
     /// majority of errors carry only this one own property, so materializing the full dictionary machinery

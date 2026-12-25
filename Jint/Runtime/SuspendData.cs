@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Jint.Native;
 using Jint.Native.Iterator;
 using Jint.Native.Object;
@@ -436,14 +437,15 @@ internal sealed class TemplateLiteralSuspendData : SuspendData
 }
 
 /// <summary>
-/// Stores the resolved tag callable, this binding, and partially-evaluated
+/// Stores the resolved tag callable (null for a tag that is not callable, a TypeError once the
+/// interpolations are evaluated), this binding, and partially-evaluated
 /// arguments array for a tagged template expression. <c>Args[0]</c> is the
 /// template object; <c>Args[1..]</c> are the already-evaluated interpolation
 /// values up to (but not including) <see cref="NextExpressionIndex"/>.
 /// </summary>
 internal sealed class TaggedTemplateSuspendData : SuspendData
 {
-    public ICallable Tagger { get; set; } = null!;
+    public ICallable? Tagger { get; set; }
 
     public JsValue ThisObject { get; set; } = JsValue.Undefined;
 
@@ -631,15 +633,19 @@ internal sealed class VariableDeclarationSuspendData : SuspendData
 }
 
 /// <summary>
+/// Says that <c>for (var a = init in obj)</c> has run its initializer, parked when <c>obj</c> suspends, so that the
+/// resume does not run it again. It shares the key of the loop with the data of the body, which starts later.
+/// </summary>
+internal sealed class ForInInitializerSuspendData : SuspendData;
+
+/// <summary>
 /// Stores what a call (<c>f(…)</c>, <c>o.m(…)</c>, <c>super(…)</c>) or a <c>new</c> had resolved when its
 /// argument list suspended, so the resume goes back into the arguments instead of evaluating the callee, and
 /// every call and member read inside it, a second time.
 /// </summary>
 /// <remarks>
-/// The handler parks it keyed by itself and the resume that re-enters the handler takes it back, reading it and
-/// removing it, so an entry lives only from a suspension in the arguments to the next resume through them. A
-/// throw that leaves through the arguments finds nothing left to go stale. Only a handler whose arguments may
-/// suspend, which is decided at build time, ever parks one.
+/// The handler parks it keyed by itself. Only a handler whose arguments may suspend, which is decided at build time,
+/// ever parks one.
 /// </remarks>
 internal sealed class CallSuspendData : SuspendData
 {
@@ -672,8 +678,8 @@ internal sealed class CallSuspendData : SuspendData
 /// into the options instead of evaluating the specifier, and every call and getter inside it, a second time.
 /// </summary>
 /// <remarks>
-/// Parked and taken back as <see cref="CallSuspendData"/> is: keyed by the handler, read and removed by the resume
-/// that re-enters it, and parked only by a handler whose operands may suspend, which is decided at build time.
+/// Parked as <see cref="CallSuspendData"/> is: keyed by the handler, and only by one whose operands may suspend, which
+/// is decided at build time.
 /// </remarks>
 internal sealed class ImportCallSuspendData : SuspendData
 {
@@ -777,7 +783,7 @@ internal sealed class SuspendDataDictionary
     /// <summary>
     /// Tries to get existing suspend data of the specified type.
     /// </summary>
-    public bool TryGet<T>(object key, out T? data) where T : SuspendData
+    public bool TryGet<T>(object key, [NotNullWhen(true)] out T? data) where T : SuspendData
     {
         if (_suspendData?.TryGetValue(key, out var baseData) == true && baseData is T d)
         {
@@ -786,6 +792,25 @@ internal sealed class SuspendDataDictionary
         }
         data = null;
         return false;
+    }
+
+    /// <summary>
+    /// Takes the suspend data of the specified type back, so it is read and removed in one step.
+    /// </summary>
+    /// <remarks>
+    /// What an expression uses when it resumes. Its entry then lives only from a suspension to the next resume through
+    /// it, and an error that leaves the expression has nothing to clean up. An entry that outlives the error is
+    /// taken for the state of the next evaluation, in the next round of a loop that catches the error.
+    /// </remarks>
+    public bool TryTake<T>(object key, [NotNullWhen(true)] out T? data) where T : SuspendData
+    {
+        if (!TryGet(key, out data))
+        {
+            return false;
+        }
+
+        Clear(key);
+        return true;
     }
 
     /// <summary>

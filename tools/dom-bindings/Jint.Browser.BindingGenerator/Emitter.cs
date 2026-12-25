@@ -120,7 +120,7 @@ internal sealed class Emitter
         var builder = new StringBuilder(Header);
         builder.Append("""
             /// <summary>
-            /// HTML §2.6.1's reflected content attributes, from <c>overrides.json</c>'s <c>reflected</c> list:
+            /// HTML §2.6.1's reflected content attributes, from the <c>Reflected</c> list of <c>contract.json</c>:
             /// one descriptor per IDL attribute, named by the generated accessor pair that reads it.
             /// </summary>
             internal static class DomReflected
@@ -154,19 +154,6 @@ internal sealed class Emitter
     private string EmitShapes(string group)
     {
         var builder = new StringBuilder(Header);
-
-        // Imports belong to the member bodies in the explicit contract. Native bodies use qualified
-        // helpers and need no legacy extension namespaces. The optional metadata extractor still records
-        // extension imports to disambiguate the pinned assemblies' identically named extension classes.
-        foreach (var extensionNamespace in _model.ExtensionNamespaces)
-        {
-            builder.Append("using ").Append(extensionNamespace).Append(";\n");
-        }
-
-        if (_model.ExtensionNamespaces.Count > 0)
-        {
-            builder.Append('\n');
-        }
 
         builder.Append("internal static partial class DomInterfaces\n{\n");
 

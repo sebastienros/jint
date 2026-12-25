@@ -1,0 +1,5 @@
+page: clr
+kind: fix
+title: "Array methods work on collections without an index"
+also: "4.18.2"
+refs: [3302, 3356]

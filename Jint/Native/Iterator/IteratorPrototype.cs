@@ -1,5 +1,8 @@
+using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Text;
+using Jint.Native.Array;
 using Jint.Native.Number;
 using Jint.Native.Object;
 using Jint.Native.Symbol;
@@ -21,6 +24,10 @@ internal partial class IteratorPrototype : Prototype
     // nothing - %Iterator.prototype% itself, which has no `next` - for which both methods below answer an
     // ObjectIterator and the iteration goes through the `next` it reads.
     private protected FunctionInstance? _originalNextFunction;
+
+    // The brand of the iterators this prototype's own `next` steps (Next), and so of those the native lane may step in
+    // its place (ToIteratorRecord). IteratorBrand.None on %Iterator.prototype%, which has no `next`.
+    private readonly IteratorBrand _brand;
 
     // Stands in for an own `next` that is not a data property; its value is never a function.
     private static readonly PropertyDescriptor NotADataProperty = new(Undefined, PropertyFlag.None);
@@ -55,6 +62,8 @@ internal partial class IteratorPrototype : Prototype
     /// <paramref name="iterator"/> itself while it still does. Otherwise the record is an
     /// <see cref="IteratorInstance.ObjectIterator"/> holding what was read, which never reads it again
     /// (sebastienros/jint#4408). The array iterators ask it, and <see cref="ToIteratorRecord"/> falls back to it.
+    /// Both callers have established that <paramref name="iterator"/>'s brand is this prototype's: the array
+    /// iterators by their sealed prototype test, <see cref="ToIteratorRecord"/> by comparing the two.
     /// </summary>
     private protected IteratorInstance ToIteratorRecordReadingNext(IteratorInstance iterator)
     {
@@ -72,10 +81,22 @@ internal partial class IteratorPrototype : Prototype
     /// answer. When it is not, nothing has been read and the <see cref="IteratorInstance.ObjectIterator"/> makes the
     /// one read. An instance that has an own property takes the read here.
     /// <see cref="IteratorInstance.ToIteratorRecord"/> asks it.
+    /// <para>
+    /// Native stepping stands in for a call to this prototype's built-in <c>next</c>, which refuses an iterator of
+    /// another kind (<see cref="Next"/>). So an iterator whose brand is not this prototype's - one a script moved onto
+    /// it - is never stepped natively: the <see cref="IteratorInstance.ObjectIterator"/> reads <c>next</c> and calls it,
+    /// which throws where the specification does (sebastienros/jint#4451). An iterator's prototype is its own kind's
+    /// until a script moves it, so on every other path the comparison is one more test that holds.
+    /// </para>
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal IteratorInstance ToIteratorRecord(IteratorInstance iterator)
     {
+        if (iterator._brand != _brand)
+        {
+            return IteratorInstance.WrapReadingNext(iterator);
+        }
+
         if (iterator._properties is not null)
         {
             return ToIteratorRecordReadingNext(iterator);
@@ -341,12 +362,27 @@ internal partial class IteratorPrototype : Prototype
         }
     }
 
+    /// <summary>
+    /// %Iterator.prototype% (https://tc39.es/ecma262/#sec-%iteratorprototype%-object), which has no <c>next</c>.
+    /// </summary>
     internal IteratorPrototype(
         Engine engine,
         Realm realm,
-        ObjectInstance objectPrototype) : base(engine, realm)
+        ObjectInstance objectPrototype) : this(engine, realm, objectPrototype, IteratorBrand.None)
+    {
+    }
+
+    /// <summary>
+    /// A concrete iterator prototype, whose own <c>next</c> steps the iterators of <paramref name="brand"/>.
+    /// </summary>
+    private protected IteratorPrototype(
+        Engine engine,
+        Realm realm,
+        ObjectInstance objectPrototype,
+        IteratorBrand brand) : base(engine, realm)
     {
         _prototype = objectPrototype;
+        _brand = brand;
     }
 
     protected override void Initialize()
@@ -463,13 +499,15 @@ internal partial class IteratorPrototype : Prototype
         // innerResult is inspected, so nothing raised while closing may replace the error that
         // triggered the close. That covers the GetMethod in step 2 as much as the call in step 3.c:
         // a throwing "return" accessor, or a "return" that is present but not callable, must leave
-        // the original TypeError/RangeError/coercion error standing.
+        // the original TypeError/RangeError/coercion error standing. Never an exception that ends the run, though: a
+        // constraint that trips inside "return" is no completion of the script's, and propagates
+        // (Throw.MustPropagateHostException), as IteratorInstance's IteratorClose lets it.
         ICallable? returnMethod;
         try
         {
             returnMethod = obj.GetMethod(CommonProperties.Return);
         }
-        catch when (completionType == CompletionType.Throw)
+        catch (Exception e) when (completionType == CompletionType.Throw && !Throw.MustPropagateHostException(e))
         {
             return;
         }
@@ -483,7 +521,7 @@ internal partial class IteratorPrototype : Prototype
         {
             returnMethod.Call(obj, Arguments.Empty);
         }
-        catch when (completionType == CompletionType.Throw)
+        catch (Exception e) when (completionType == CompletionType.Throw && !Throw.MustPropagateHostException(e))
         {
             // Ignore errors from return when completion is throw
         }
@@ -862,6 +900,7 @@ internal partial class IteratorPrototype : Prototype
                 accumulator = reducer.Call(Undefined, [accumulator, value, counter]);
                 // d. Set counter to counter + 1.
                 counter++;
+                _engine.CheckConstraintsPeriodically();
             }
             catch
             {
@@ -887,9 +926,12 @@ internal partial class IteratorPrototype : Prototype
 
         var iterated = GetIteratorDirect(o);
         var builder = new JsValueListBuilder(16);
+
+        // The list grows with what the source yields, so the limit is checked as it grows and the iterator is closed
+        // when it is passed, rather than after the source has been drained (sebastienros/jint#4520).
+        var maxLength = _engine.Options.Constraints.MaxArraySize;
         try
         {
-            var iterations = 0;
             while (iterated.TryIteratorStep(out var iteratorResult))
             {
                 // `? IteratorStepValue(iterated)`: a throwing "value" getter marks the record done and
@@ -898,11 +940,11 @@ internal partial class IteratorPrototype : Prototype
 
                 try
                 {
-                    // Check constraints periodically so a huge (or native-backed) iterator
-                    // cannot run uninterrupted; the catch closes the iterator.
-                    if (++iterations % Engine.ConstraintCheckInterval == 0)
+                    _engine.CheckConstraintsPeriodically();
+
+                    if ((uint) builder.Length >= maxLength)
                     {
-                        _engine.Constraints.Check();
+                        ArrayInstance.ThrowMaximumArraySizeReachedException(_engine, (ulong) builder.Length + 1);
                     }
 
                     builder.Add(value);
@@ -960,6 +1002,7 @@ internal partial class IteratorPrototype : Prototype
             {
                 procedureCallable.Call(Undefined, [value, counter]);
                 counter++;
+                _engine.CheckConstraintsPeriodically();
             }
             catch
             {
@@ -1010,6 +1053,8 @@ internal partial class IteratorPrototype : Prototype
             {
                 var result = predicateCallable.Call(Undefined, [value, counter]);
                 matched = TypeConverter.ToBoolean(result);
+                counter++;
+                _engine.CheckConstraintsPeriodically();
             }
             catch
             {
@@ -1026,8 +1071,6 @@ internal partial class IteratorPrototype : Prototype
                 iterated.Close(CompletionType.Normal);
                 return JsBoolean.True;
             }
-
-            counter++;
         }
 
         return JsBoolean.False;
@@ -1094,7 +1137,6 @@ internal partial class IteratorPrototype : Prototype
         var iterated = GetIteratorDirect(o);
 
         // 11. Repeat, stepping the iterator until it is exhausted or the search element is found.
-        var iterations = 0;
         while (iterated.TryIteratorStep(out var iteratorResult))
         {
             // a. Let value be ? IteratorStepValue(iterated). A throwing "value" getter marks the record
@@ -1116,12 +1158,7 @@ internal partial class IteratorPrototype : Prototype
 
                 if (!found)
                 {
-                    // skippedElements may be +Infinity, so this loop is unbounded even for a well
-                    // behaved iterator; keep the engine interruptible.
-                    if (++iterations % Engine.ConstraintCheckInterval == 0)
-                    {
-                        _engine.Constraints.Check();
-                    }
+                    _engine.CheckConstraintsPeriodically();
                 }
             }
             catch
@@ -1183,6 +1220,8 @@ internal partial class IteratorPrototype : Prototype
             {
                 var result = predicateCallable.Call(Undefined, [value, counter]);
                 satisfied = TypeConverter.ToBoolean(result);
+                counter++;
+                _engine.CheckConstraintsPeriodically();
             }
             catch
             {
@@ -1197,8 +1236,6 @@ internal partial class IteratorPrototype : Prototype
                 iterated.Close(CompletionType.Normal);
                 return JsBoolean.False;
             }
-
-            counter++;
         }
 
         return JsBoolean.True;
@@ -1243,6 +1280,8 @@ internal partial class IteratorPrototype : Prototype
             {
                 var result = predicateCallable.Call(Undefined, [value, counter]);
                 matched = TypeConverter.ToBoolean(result);
+                counter++;
+                _engine.CheckConstraintsPeriodically();
             }
             catch
             {
@@ -1257,8 +1296,6 @@ internal partial class IteratorPrototype : Prototype
                 iterated.Close(CompletionType.Normal);
                 return value;
             }
-
-            counter++;
         }
 
         return Undefined;
@@ -1305,7 +1342,6 @@ internal partial class IteratorPrototype : Prototype
         // 6. Let R be the empty String. 7. Let first be true.
         using var sb = new ValueStringBuilder();
         var first = true;
-        var iterations = 0;
 
         // 8. Repeat,
         //    a. Let next be ? IteratorStepValue(iterated). b. If next is DONE, return R.
@@ -1333,12 +1369,7 @@ internal partial class IteratorPrototype : Prototype
                     sb.Append(TypeConverter.ToString(value));
                 }
 
-                // Check constraints periodically so a huge (or native-backed) iterator cannot run
-                // uninterrupted; the catch closes the iterator.
-                if (++iterations % Engine.ConstraintCheckInterval == 0)
-                {
-                    _engine.Constraints.Check();
-                }
+                _engine.CheckConstraintsPeriodically();
             }
             catch
             {
@@ -1372,19 +1403,58 @@ internal partial class IteratorPrototype : Prototype
     /// The step every concrete prototype's own <c>next</c> takes: <c>%ArrayIteratorPrototype%.next</c>,
     /// <c>%MapIteratorPrototype%.next</c>, <c>%IntlSegmentIteratorPrototype%.next</c> and their peers. %Iterator.prototype%
     /// itself has no <c>next</c> (https://tc39.es/ecma262/#sec-%iteratorprototype%-object), so deleting a concrete
-    /// prototype's leaves nothing to inherit, and until sebastienros/jint#4407 it uncovered a built-in one here. The
-    /// receiver check is <see cref="IteratorInstance"/>, never the iterator's kind, which is what lets
-    /// <see cref="IteratorInstance.TryGetIterator"/> step natively whichever built-in prototype an iterator inherits.
+    /// prototype's leaves nothing to inherit, and until sebastienros/jint#4407 it uncovered a built-in one here.
+    /// <para>
+    /// The receiver must be an iterator of this prototype's own kind, whichever realm it comes from, or the step is a
+    /// <c>TypeError</c> and nothing is stepped. That is the internal-slot requirement of
+    /// https://tc39.es/ecma262/#sec-%arrayiteratorprototype%.next and https://tc39.es/ecma262/#sec-%regexpstringiteratorprototype%.next,
+    /// the brand GeneratorValidate compares for https://tc39.es/ecma262/#sec-%mapiteratorprototype%.next,
+    /// https://tc39.es/ecma262/#sec-%setiteratorprototype%.next and https://tc39.es/ecma262/#sec-%stringiteratorprototype%.next
+    /// (https://tc39.es/ecma262/#sec-generatorvalidate), the segment iterator's [[IteratingSegmenter]], and a WebIDL
+    /// iterator's interface. Until sebastienros/jint#4451 any built-in iterator passed, so one kind's <c>next</c> stepped
+    /// another kind's iterator. The native lane stands in for this call only for an iterator of this prototype's kind
+    /// (<see cref="ToIteratorRecord"/>).
+    /// </para>
+    /// <para>
+    /// <paramref name="brand"/> is this prototype's own brand, which each concrete prototype's <c>next</c> passes as a
+    /// constant. Iterator.prototype.toArray and the other helpers call <c>next</c> once per step, and where the JIT
+    /// inlines this into such a loop the check is then one byte compare against an immediate, with no read of the
+    /// prototype. The shape is the one this method had before the check, so that the JIT still inlines it
+    /// (sebastienros/jint#4536).
+    /// </para>
     /// </summary>
-    internal JsValue Next(JsValue thisObject, JsCallArguments arguments)
+    internal JsValue Next(JsValue thisObject, IteratorBrand brand)
     {
+        Debug.Assert(brand == _brand, "a prototype's next passes its own brand");
+
         var iterator = thisObject as IteratorInstance;
-        if (iterator is null)
+        if (iterator is null || iterator._brand != brand)
         {
-            Throw.TypeError(_engine.Realm);
+            ThrowIncompatibleReceiver();
         }
 
         iterator.TryIteratorStep(out var result);
         return result;
+    }
+
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void ThrowIncompatibleReceiver()
+    {
+        var name = _brand switch
+        {
+            IteratorBrand.Array => "Array Iterator",
+            IteratorBrand.Map => "Map Iterator",
+            IteratorBrand.Set => "Set Iterator",
+            IteratorBrand.String => "String Iterator",
+            IteratorBrand.RegExpString => "RegExp String Iterator",
+            IteratorBrand.Segment => "Segmenter String Iterator",
+            IteratorBrand.Headers => "Headers Iterator",
+            IteratorBrand.UrlSearchParams => "URLSearchParams Iterator",
+            IteratorBrand.FormData => "FormData Iterator",
+            _ => "Iterator",
+        };
+
+        Throw.TypeError(_realm, "Method " + name + ".prototype.next called on incompatible receiver");
     }
 }

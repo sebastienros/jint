@@ -522,9 +522,9 @@ public sealed class JsonSerializer
             if (oi.IsSpecArray())
             {
                 _propertyList = new List<JsValue>();
-                var len = oi.GetLength();
-                CountProperties(len);
-                var k = 0;
+                var len = oi.LengthOfArrayLike();
+                CountProperties((long) len);
+                ulong k = 0;
                 while (k < len)
                 {
                     if (k > 0 && k % ConstraintCheckInterval == 0)
@@ -568,17 +568,15 @@ public sealed class JsonSerializer
 
     private string BuildSpacingGap(JsValue space)
     {
-        if (space.IsObject())
+        // Step 6 asks for a [[NumberData]] or [[StringData]] internal slot, which is what these two types have.
+        // ObjectInstance.Class is not that question: a Proxy copies the class of its target and has neither slot.
+        if (space is NumberInstance)
         {
-            var spaceObj = space.AsObject();
-            if (spaceObj.Class == ObjectClass.Number)
-            {
-                space = TypeConverter.ToNumber(spaceObj);
-            }
-            else if (spaceObj.Class == ObjectClass.String)
-            {
-                space = TypeConverter.ToJsString(spaceObj);
-            }
+            space = TypeConverter.ToNumber(space);
+        }
+        else if (space is StringInstance)
+        {
+            space = TypeConverter.ToJsString(space);
         }
 
         // defining the gap
@@ -779,7 +777,7 @@ public sealed class JsonSerializer
             return true;
         }
 
-        if (value is JsProxy proxyInstance && CanSerializesAsArray(proxyInstance._target))
+        if (JsProxy.TryAs(value, out var proxyInstance) && CanSerializesAsArray(proxyInstance._target))
         {
             return true;
         }
@@ -945,17 +943,18 @@ public sealed class JsonSerializer
     /// </summary>
     private void SerializeJSONArray(ObjectInstance value, ref ValueStringBuilder json)
     {
-        var len = TypeConverter.ToUint32(value.Get(CommonProperties.Length));
+        // Steps 1-2 come before the length is read: a cycle is reported without touching the value again.
+        EnterContainer(value);
+
+        var len = (long) value.LengthOfArrayLike();
         CountProperties(len);
         if (len == 0)
         {
-            EnterContainer(value);
             ExitContainer();
             json.Append("[]");
             return;
         }
 
-        EnterContainer(value);
         var stepback = _indent;
         if (_gap.Length > 0)
         {
@@ -965,7 +964,7 @@ public sealed class JsonSerializer
         const char separator = ',';
         bool hasPrevious = false;
 
-        for (int i = 0; i < len; i++)
+        for (long i = 0; i < len; i++)
         {
             if (i > 0 && i % ConstraintCheckInterval == 0)
             {
@@ -979,7 +978,7 @@ public sealed class JsonSerializer
             // null. So this is a lower bound on the finished document, and it is what makes an array
             // whose length alone puts the result out of reach fail here instead of after half a
             // billion characters have been built.
-            ThrowIfDocumentLengthExceeded(json.Length + 2L * (len - i));
+            ThrowIfDocumentLengthExceeded(json.Length + 2 * (len - i));
 
             if (hasPrevious)
             {
@@ -1028,6 +1027,10 @@ public sealed class JsonSerializer
     /// </summary>
     private void SerializeJSONObject(ObjectInstance value, ref ValueStringBuilder json)
     {
+        // Steps 1-2, once for both arms below, come before the keys are listed: a cycle is reported without
+        // touching the value again.
+        EnterContainer(value);
+
         // Shape-mode fast arm, valid only when serializing ALL string-keyed own enumerable properties
         // (no replacer-array PropertyList overriding the key set/order). May refuse — having written
         // nothing — when slot order cannot express own-key order; the generic path below then handles it.
@@ -1035,6 +1038,7 @@ public sealed class JsonSerializer
             && (value._type & InternalTypes.ShapeMode) != InternalTypes.Empty
             && TrySerializeShapedJSONObject(Unsafe.As<JsObject>(value), ref json))
         {
+            ExitContainer();
             return;
         }
 
@@ -1054,13 +1058,11 @@ public sealed class JsonSerializer
 
         if (enumeration.IsEmpty)
         {
-            EnterContainer(value);
             ExitContainer();
             json.Append("{}");
             return;
         }
 
-        EnterContainer(value);
         var stepback = _indent;
         if (_gap.Length > 0)
         {
@@ -1146,7 +1148,8 @@ public sealed class JsonSerializer
     /// pipeline (toJSON, replacer function, wrapper unwrapping, the value switch) is shared with the
     /// generic path. Returns <c>false</c>, before writing anything, when a digit-leading key is
     /// present: own-key order then places integer indices first, which slot order cannot express, so
-    /// the caller falls back to the generic (sorting) path.
+    /// the caller falls back to the generic (sorting) path. The caller has entered <paramref name="value"/> as a
+    /// container and leaves it again, whichever answer it gets.
     /// </summary>
     private bool TrySerializeShapedJSONObject(JsObject value, ref ValueStringBuilder json)
     {
@@ -1164,14 +1167,11 @@ public sealed class JsonSerializer
 
         if (keys.Length == 0)
         {
-            EnterContainer(value);
-            ExitContainer();
             json.Append("{}");
             return true;
         }
 
         CountProperties(keys.Length);
-        EnterContainer(value);
         var stepback = _indent;
         if (_gap.Length > 0)
         {
@@ -1250,7 +1250,6 @@ public sealed class JsonSerializer
 
         if (!hasPrevious)
         {
-            ExitContainer();
             _indent = stepback;
             json.Append("{}");
             return true;
@@ -1263,7 +1262,6 @@ public sealed class JsonSerializer
         }
         json.Append('}');
 
-        ExitContainer();
         _indent = stepback;
         return true;
     }

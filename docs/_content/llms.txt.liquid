@@ -1,0 +1,25 @@
+---
+title: Jint
+permalink: /llms.txt
+layout: none
+---
+# Jint
+
+> Jint is a JavaScript interpreter for .NET. It runs scripts inside a .NET process, shares .NET objects with them and limits what they can do.
+
+Which version to read: `dotnet add package Jint` installs 4.x, the stable version. Its pages are under `/4.x/`. The other pages are about 5, a preview from its own feed. The packages Jint.DevTools, Jint.HtmlParser, Jint.Browser, Jint.Browser.Tool and Jint.Browser.Mcp exist for 5 only.
+
+Every address below is Markdown. The same address without `index.html.md` is the web page.
+{%- assign pages = collections.all %}
+
+## Jint 4.x (stable)
+{% assign leaves4 = sidebars["4.x"] | nav_flatten -%}
+{%- for leaf in leaves4 %}{%- assign file = leaf.link | append: "index.html" -%}{%- assign page = pages | where: "url", file | first -%}{%- if page %}
+- [{{ page.data.title | raw }}]({{ file | append: ".md" | absolute_url }}): {{ page.data.description | raw }}{%- endif -%}{%- endfor %}
+{%- for section in sidebar %}
+
+## Jint 5: {{ section.label | raw }}
+{% assign leaves = section.items | nav_flatten -%}
+{%- for leaf in leaves %}{%- assign file = leaf.link | append: "index.html" -%}{%- assign page = pages | where: "url", file | first -%}{%- if page %}
+- [{{ page.data.title | raw }}]({{ file | append: ".md" | absolute_url }}): {{ page.data.description | raw }}{%- endif -%}{%- endfor -%}
+{%- endfor %}

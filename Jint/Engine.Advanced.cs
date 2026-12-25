@@ -281,7 +281,7 @@ public partial class Engine
                 Throw.ArgumentNullException(nameof(handler));
             }
 
-            return new JsProxy(_engine, target, handler);
+            return JsProxy.Create(_engine, target, handler);
         }
 
         /// <summary>
@@ -305,7 +305,7 @@ public partial class Engine
                 Throw.ArgumentNullException(nameof(handler));
             }
 
-            return new RevocableProxy(new JsProxy(_engine, target, handler));
+            return new RevocableProxy(JsProxy.Create(_engine, target, handler));
         }
 
         /// <summary>

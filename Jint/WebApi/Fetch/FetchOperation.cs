@@ -142,9 +142,9 @@ internal sealed class FetchOperation
             // URL, a FormData body and a GET with a body are all rejections rather than throws.
             request = (JsRequest) realm.Intrinsics.Request.Construct(arguments, realm.Intrinsics.Request);
         }
-        catch (JavaScriptException ex)
+        catch (Exception ex) when (ThrowCompletion.Is(ex))
         {
-            capability.Reject(ex.Error);
+            capability.Reject(ThrowCompletion.ValueOf(ex, realm));
             return capability.PromiseInstance;
         }
         catch (Exception ex) when (!ConstraintFailure.MustPropagate(ex))
@@ -213,6 +213,7 @@ internal sealed class FetchOperation
             SameOriginReference = network.SameOriginReference,
             CookieJar = network.CookieJar,
             UserAgent = options.UserAgent,
+            EnforceCors = network.EnforceCors,
         };
 
         // The first hop's policy check runs here, on the engine thread, so a refused URL never reaches a
@@ -259,12 +260,12 @@ internal sealed class FetchOperation
         state.RegisterFetch(operation);
 
         // https://fetch.spec.whatwg.org/#concept-request-referrer: "client" is resolved here, on the engine
-        // thread, because it names a setting the transport is not allowed to read.
+        // thread, because a browser host answers it from the realm's document, which the transport may not read.
         var referrer = request.ReferrerSource switch
         {
             FetchReferrerSource.NoReferrer => null,
             FetchReferrerSource.Url => request.ReferrerUrl,
-            _ => network.Referrer,
+            _ => state.ClientReferrer(realm),
         };
 
         FetchRequestSnapshot Snapshot(ReadOnlyMemory<byte>? body, HttpContent? content = null) => new()
@@ -567,6 +568,14 @@ internal sealed class FetchOperation
         var list = new HeaderList();
         list.Entries.AddRange(snapshot.Headers);
 
+        // https://fetch.spec.whatwg.org/#concept-filtered-response-basic: what a page's script is handed never
+        // carries a forbidden response-header name. The jar, the HTTP cache and the observer all read the
+        // transport's own response, so only script loses sight of Set-Cookie.
+        if (_engine._webApi?.FetchNetwork.EnforceForbiddenHeaders == true)
+        {
+            FetchValues.RemoveForbiddenResponseHeaders(list.Entries);
+        }
+
         // "Set responseObject to the result of creating a Response object, given response, "immutable", and
         // relevantRealm" — https://fetch.spec.whatwg.org/#dom-global-fetch. What the server said is not the
         // script's to rewrite: a header edited in place here would look like an edit of the response while
@@ -578,6 +587,12 @@ internal sealed class FetchOperation
         response.StatusText = snapshot.StatusText;
         response.Url = snapshot.Url;
         response.Redirected = snapshot.Redirected;
+        response.Kind = snapshot.Tainting switch
+        {
+            ResponseTainting.Cors => ResponseType.Cors,
+            ResponseTainting.Opaque => ResponseType.Opaque,
+            _ => ResponseType.Basic,
+        };
 
         // The transport gives no body at all for a null body status, and a zero-byte read would not be the
         // same thing: a 204's bodyUsed must stay false however often the script reads it.

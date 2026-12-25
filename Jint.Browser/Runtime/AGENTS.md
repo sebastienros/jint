@@ -22,12 +22,16 @@ is that thread: it drains a mailbox of requests, processes one engine task and i
 engine-owning operations, and a navigation replaces the engine from inside a mailbox request rather than from
 outside. Jint starts no thread of its own; this is what makes a page's timers fire at all.
 
-**The page thread explicitly requests an 8 MiB native stack through `Thread(ThreadStart, int)`.**
+**The page thread explicitly requests an 8 MiB native stack through `Thread(ThreadStart, int)`, and idle threads are pooled across pages.**
 The platform default can be only about 512 KiB on macOS, where a finite framework traversal exhausts it
 before its JavaScript work is finished (#3884). The runtime/OS governs the actual reservation, rounding and
 commitment; the request is not 8 MiB of managed allocation per page. `StackOverflowGuard` and configured
 recursion limits stay in force. All public and protocol page creation, including the test fixtures, uses
-this same `PageLoop` constructor; never compensate with a larger stack only in a test host.
+this same `PageLoop` constructor; never compensate with a larger stack only in a test host. Each live page
+still owns one dedicated thread exclusively for its lifetime; after `CloseAsync`, `PageLoopThreadPool` parks
+up to 16 idle workers for 30 s to avoid repeated OS thread/stack churn. Pooled workers start under
+`ExecutionContext.SuppressFlow()` and run every page inside a clean captured `ExecutionContext` with
+`CurrentCulture` / `CurrentUICulture` reset on exit so no page can leak ambient thread state to the next.
 
 Five rules follow, and each of them is a way to break the package silently:
 
@@ -64,13 +68,12 @@ page's cancellation token: a wait that closing could not end would make closing 
 
 Read the repository-root [`AGENTS.md`](../../AGENTS.md#gotchas) constraints gotcha and
 [`Jint/Constraints/AGENTS.md`](../../Jint/Constraints/AGENTS.md#bounding-a-host-driven-sequence) before
-changing anything here; neither is restated. What they mean *for a page* is that the trap applies twice over,
-so almost nothing an embedder would reach for bounds one. A page is a host-driven sequence of entries, so
-`LimitExecutionTime` arms a fresh deadline for every `Page` call and bounds no sequence of them; and a page's
-event loop is **pumped**, so a job chain under `Tasks.ProcessTasks` never reaches `ExecuteWithConstraints` at
-all and a per-entry timeout there never fires even once. The two whose window the *host* owns are the two that
-survive both — `OperationDeadlineConstraint` and `MemoryLimitConstraint` — and `Runtime/PageBudget` is where a
-page arms them.
+changing anything here; neither is restated. What they mean *for a page* is that the trap applies twice over.
+A page is a host-driven sequence of entries, each of which starts `LimitStatements` and `LimitExecutionTime`
+again, so neither bounds a turn that makes several; and a page's event loop is **pumped**, so a task never
+reaches `ExecuteWithConstraints` and nothing would start them again for it. `Runtime/PageBudget` does both
+jobs: it starts the resettable constraints for each turn, and arms the two whose window the *host* owns, which
+no entry inside the turn starts again — `OperationDeadlineConstraint` and `MemoryLimitConstraint`.
 
 **A budget turn is one mailbox request, one engine task together with its complete microtask checkpoint,
 or one inline `<script>`.** A timer callback, a rendering/observer task, an animation-frame batch and a
@@ -82,9 +85,12 @@ empty pass, not these potentially nested budget scopes. Four consequences are ea
 
 - **A request's bracket is outside `PostAsync`'s own `try`/`catch`**, which is what makes a budget failure the
   *caller's*: `Page.EvaluateAsync` faults with `TimeoutException`. A task's erupts into the pump, becomes a
-  `PageErrorKind.BudgetExceeded` entry, and the loop goes on — a page survives its scripts.
+  `PageErrorKind.BudgetExceeded` entry, and the loop goes on — a page survives its scripts. A protocol command
+  is told which budget stopped it (`PageBudget.Describe`), and one awaiting a promise of the stopped turn is
+  answered through `IPageObserver.TaskStopped` (#4619).
 - **A request that pumps is posted `bracketed: false`.** `WaitForIdleAsync` is one; the engine brackets each
-  task, so bracketing the wait would charge unrelated tasks and parks to one budget. Page, parser and worker
+  task, so bracketing the wait would charge unrelated tasks and parks to one budget. Timing decides whether it or
+  the loop runs a task, so both report a failed one through `Page.PumpFailed` and go on. Page, parser and worker
   pumps use internal `ProcessTask`, returning after one task and its checkpoint so a busy task source cannot
   hide cancellation or the page mailbox. A `Page` member added later wants the default request bracket.
 - **`ReplaceEngine` closes the outgoing engine's turn and opens one on the incoming engine.** A constraint
@@ -94,7 +100,8 @@ empty pass, not these potentially nested budget scopes. Four consequences are ea
 - **A nested turn re-arms the deadline and hands the enclosing turn a full budget back**, so a document with
   many scripts is not failed for having many, while each script is bounded. The *allocation* budget is not
   re-armed: `MemoryLimitConstraint.Begin` refuses to start while the engine is executing, which is exactly
-  where the parser driver will open a nested turn from.
+  where the parser driver opens a nested turn from. Nor are the resettable constraints while a script runs, or
+  `document.write` would renew the limits of the script that calls it.
 
 A worker's pump takes the same bracket over its own engine's constraints, which it has because
 `WorkerRequest.CreateDefaultOptions` replays the parent's constraint **factories**. What that replay does
@@ -127,7 +134,7 @@ one its own task/checkpoint budget too.
 construction callback, so the profile is expanded before the engine builds anything and re-expanded over the
 host's `ConfigureEngine` callbacks. It registers the same two constraints, which is why `PageBudget` *finds*
 them on the engine rather than creating them: one code path arms a turn under either profile. Two things it
-costs a page and both are deliberate — there is no module loader (a page has none anyway; a worker's is
+costs a page and both are deliberate — there is no module loader (the profile replaces the page's own, so its module scripts do not run; a worker's is
 installed by the provider afterwards and is untouched) and `RetainFunctionSourceText` is off, so a recorded
 stack names less.
 
@@ -184,9 +191,7 @@ the engine** (`WindowInstaller.Operation`), and only an operation that needs not
 
 Some members are own properties of their object rather than accessors on a shaped prototype. **`document` is no
 longer one of them**: its eight runtime-answered members are getter hooks on `Document.prototype` (and
-`Node.prototype`, for `baseURI`), so `Object.getOwnPropertyNames(document)` is empty as a browser's is. Left: the four touch handler attributes on `document` under emulation; `submit` and
-`requestSubmit` on a **form wrapper**, installed by `DomHostHooks.WrapperCreated` and routed to Browser's
-validation/event/navigation sequence rather than a native DOM submission method; and **`Location`**, which
+`Node.prototype`, for `baseURI`), so `Object.getOwnPropertyNames(document)` is empty as a browser's is. Left: the four touch handler attributes on `document` under emulation; and **`Location`**, which
 `Runtime/LocationInstaller` owns outright and where own properties are the *correct* answer, every member of
 `Location` being `[LegacyUnforgeable]`. **Such a member shadows the prototype and is visible to
 `Object.getOwnPropertyNames`**: the right tool for one object and the wrong one for a class, since a shaped
@@ -227,11 +232,13 @@ submission whose first half is `Events/FormSubmission`, cut where HTML cuts it.
 ### The expression wait, and why it is not a pump
 
 `Page.WaitForAsync(expression, timeout)` is the general form of `Page.Input.cs`'s two other waits, and it
-is built the same way rather than the obvious way: the page is looked at from **off** the loop, every
-`WaitPoll`, through one mailbox request per look. Holding the loop and pumping inside a single request —
+is built the same way rather than the obvious way: the page is looked at from **off** the loop, after
+each turn of it and at least every `WaitPoll`, through one `PostReentrantAsync` read per look, which a parse
+waiting for a script answers too. Holding the loop and pumping inside a single request —
 which is what `WaitForIdleAsync` does — would be a wait for something the page could never do, because the
 loop it is holding is the one a navigation commits on and the one a mailbox request runs on. One wait
-mechanism, three public members over it.
+mechanism, every native `WaitFor*` member over it. **A caller's `Regex` or predicate runs off the loop**,
+over the detached value a look read (`Page.States.cs`), so it can neither touch page state nor hold the loop.
 
 **An expression that throws is not yet true**, so a condition written against an element a framework has
 not rendered is usable; the last failure is kept, and a timeout rethrows it rather than answering
@@ -249,11 +256,12 @@ zeros, no client rectangles, and `-32000` rather than a box of zeros over the pr
 reads zeros as a real box at the origin. **`PageLayout` owns Browser-local invalidation and may reuse measurements across unchanged reads.**
 Generated setters and operations other than classified reads enter a mutation scope; manual/native writes
 must enter the same scope through `DomRealm.MutateLayout()` or `PageLayout.BeginMutation()`. A scope retires
-queries on entry and exit and disables reuse inside callbacks, including exceptional exits. Typed native
+queries on entry and exit and disables reuse inside callbacks, including exceptional exits. It does not retire
+the shared computed-style traversal: [that has its own witnesses](../../docs/design/layout-invalidation.md#the-computed-style-traversal). Typed native
 dirty summaries may preserve unrelated rendered flags/rows/children, never old cascade/work/token ownership;
 unknown writes and unclassified callbacks discard them. Never
-add a native write without this bracket. Document replacement clears the cache; media, URL, focus and
-pointer-press state are also checked before reuse. Construction, unclassified `RunOnLoopAsync` callbacks,
+add a native write without this bracket. Document replacement clears the cache; media and URL are also checked before reuse, and focus,
+press and hover only when the rule plan says a selector names them. Construction, unclassified `RunOnLoopAsync` callbacks,
 any `ConfigureEngine` customization and active CSS coverage keep query-local behavior. External stylesheet
 attachment/import changes have independent resource and CSSOM witnesses. No document-wide layout mutation
 observer is installed; the first eligible geometry read installs only a bounded native dirty sink. The complete contract
@@ -289,9 +297,10 @@ needs from `Dom/Views`, the virtual scroll and the members that expose all of it
   `Constraints.Find<CancellationConstraint>()`, so a document's requests die with its engine only because
   `BrowserEngineFactory` registered one linked to the page's own.
 - **`WaitUntil` is three signals, not three implementations** — `PageDocument.Load` reports
-  `NavigationPhase.Committed`, `DomContentLoaded` and `Loaded`, and the caller awaits the one it asked for
-  racing the whole request. All three land in one turn while the parse is synchronous; the parser driver makes
-  them separate moments.
+  `NavigationPhase.Committed`, `DomContentLoaded` and `Loaded`. `Commit` and `DomContentLoaded` race their
+  signal against the commit request; `Load` awaits the commit request itself so `_load`, `_mainFrame` and
+  `popstate` are published before `NavigateAsync` returns. All three land in one turn while the parse is
+  synchronous; the parser driver makes them separate moments.
 - **One navigation at a time**, behind a `SemaphoreSlim`. A script's is `Task.Run` plus a page error on
   failure, because the document that script is in is the one being replaced and there is nobody to throw to.
 - **A same-document fragment move never leaves the loop.** It neither fetches, replaces the engine nor can
@@ -328,8 +337,9 @@ the first call. Everything a client is told about a page is one of its calls; no
 
 - **`DocumentCreated` is the load-bearing one.** It fires in `LoadInto`, after the engine is built and its
   window installed and **before `ParserDriver.Load`**, on the loop — the only moment at which a watcher can
-  replace its engine, re-install what a client added and run what a client asked to run on every new
-  document, all of which must be in place before the document's first script.
+  replace its engine and re-install what a client added. The init scripts (`Runtime/NewDocumentScripts`: the
+  context's, then the page's, which CDP shares) run after it, from `ParserDriver.Run`'s `beforeParse`: the
+  empty document exists and is `loading`, and nothing is parsed. Child frames run none.
 - **A `loaderId` names one committed document**, minted when the navigation starts so that
   `NavigationStarted` and every `Phase` of that load agree, and carried by a same-document move because the
   document did not change. Each is prefixed per page, so two pages never mint the same.
@@ -352,6 +362,6 @@ the first call. Everything a client is told about a page is one of its calls; no
 Native `HtmlParserSession` runs cooperatively on the page loop, not on a second parser thread.
 Its host requests, bounded drive steps, resource watches, scripts, modules, import maps and stylesheets are
 [`Parsing/AGENTS.md`](Parsing/AGENTS.md). A parser yield checks work and continues without running unrelated
-tasks; eligible network waits use `ParserBaton.PumpUntil`, while a fetch a *script* triggered never pumps.
+tasks; eligible network waits use `ParserPump.PumpUntil`, while a fetch a *script* triggered never pumps.
 Preserve the resource watch's inert-character omission and lazy document/adoption realm capture: Browser
 must not add per-node bookkeeping to parsing.

@@ -46,11 +46,9 @@ public class NotificationLifetimeTests
     [Test]
     public void NeverSubscribedDataMutationAllocatesNoNotificationOrTrackingStructures()
     {
-        var doc = Document.CreateHtml(); var text = doc.CreateTextNode("abc"); text.Data = "abc";
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 1000; i++) text.Data = "abc";
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-        allocated.Should().Be(0); doc.RangeBuckets.Should().BeNull(); doc.IteratorSlots.Should().BeNull(); doc.ChangedRanges.Should().BeNull();
+        var doc = Document.CreateHtml(); var text = doc.CreateTextNode("abc");
+        AllocatedBytes.Fewest(() => text.Data = "abc").Should().Be(0);
+        doc.RangeBuckets.Should().BeNull(); doc.IteratorSlots.Should().BeNull(); doc.ChangedRanges.Should().BeNull();
     }
 
     [Test]
@@ -94,9 +92,7 @@ public class NotificationLifetimeTests
         foreach (var item in dropped) item.TryGetTarget(out _).Should().BeFalse();
         text.Data = "abc";
         text.RangeEndpoints.Should().BeNull(); doc.RangeBuckets.Should().BeNull();
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 1000; i++) text.Data = "abc";
-        (GC.GetAllocatedBytesForCurrentThread() - before).Should().Be(0);
+        AllocatedBytes.Fewest(() => text.Data = "abc").Should().Be(0);
     }
 
     [TestCase(false)]

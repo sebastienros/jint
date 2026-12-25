@@ -1,6 +1,7 @@
 using Jint.Browser.Dom;
 using Jint.Browser.Workers;
 using Jint.Constraints;
+using Jint.DevTools;
 using Jint.WebApi;
 
 namespace Jint.Browser.Runtime;
@@ -54,7 +55,8 @@ internal static class BrowserEngineFactory
             request.Requests,
             request.Emulation,
             request.Url,
-            options.MaxSubresourceBytes);
+            options.MaxSubresourceBytes,
+            options.ShareParsedScripts);
 
         var engine = new Engine(o =>
         {
@@ -171,11 +173,29 @@ internal static class BrowserEngineFactory
             {
                 configure(o);
             }
+
+            // https://chromedevtools.github.io/devtools-protocol/tot/Runtime/#event-consoleAPICalled: a page
+            // target is adopted after its engine is built and re-adopts every document's engine, so the sink
+            // a target binds to has to be there already, wrapping whatever the page and the host installed.
+            // Outermost and last, so that it sees what every decorator and host callback produced, and
+            // skipped when a host's own callback already called UseDevTools. Until a client attaches it only
+            // forwards, and asks the engine for no stack trace the inner sink did not want (#4589).
+            if (o.WebApi.Console.Sink is not DevToolsConsoleSink)
+            {
+                o.WebApi.Console.Sink = new DevToolsConsoleSink(o.WebApi.Console.Sink);
+            }
         });
 
         var runtime = PageRuntime.Attach(engine, page, options, recorder, request.Network, request.Requests, request.Emulation, request.Url, request.Referrer);
         runtime.Cancellation = cancellation;
         runtime.Modules = ReferenceEquals(engine.Options.Modules.ModuleLoader, modules) ? modules : null;
+
+        // What a script's request resolves a relative URL against and sends as its referrer: the calling
+        // realm's document, read when the request is made rather than once here.
+        if (engine._webApi is { } webApi)
+        {
+            webApi.EnvironmentSettings = runtime;
+        }
 
         Dom.Files.FileTransferInstaller.Install(runtime);
         DomBindings.Install(engine);
@@ -209,6 +229,17 @@ internal static class BrowserEngineFactory
         fetch.HttpCache = request.Network.HttpCache;
         fetch.Observer = request.Requests;
 
+        // A page's script is not the user: it may not set Host, Cookie, Origin and the rest of the
+        // forbidden request-headers, nor read a Set-Cookie off a response. Core fetch leaves both to the
+        // host, because server-side they are exactly what a script needs; a page is where they belong.
+        fetch.EnforceForbiddenHeaders = true;
+
+        // And it is held to the same-origin policy: a fetch, an XMLHttpRequest or an EventSource that leaves the
+        // document's origin is CORS-checked, preflighted where it must be, and read through the CORS or opaque
+        // filter. So is a module script, which is a cors-mode fetch; the document and its classic subresources are
+        // this package's own loads and are not.
+        fetch.EnforceCors = true;
+
         // The socket half of the same recorder. Two engine seams, one page-side consumer: a socket is not a
         // request, so it takes no entry in the log and only reaches the Network domain's own four events.
         fetch.WebSocketObserver = request.Requests.Sockets;
@@ -231,23 +262,20 @@ internal static class BrowserEngineFactory
             fetch.HttpClientFactory = factory;
         }
 
-        // https://html.spec.whatwg.org/multipage/webappapis.html#api-base-url: a relative URL a script hands
-        // to fetch, XMLHttpRequest or new URL() resolves against the document's URL.
-        if (Uri.TryCreate(request.Url, UriKind.Absolute, out var baseUrl))
-        {
-            fetch.BaseUrl = baseUrl;
-        }
+        // https://html.spec.whatwg.org/multipage/webappapis.html#api-base-url is the document's *base* URL, and
+        // the referrer of a script's request is the document's own URL
+        // (https://w3c.github.io/webappsec-referrer-policy/#determine-requests-referrer), never the document it
+        // came from. A <base href> and pushState move both after this is read, so Create installs the page
+        // runtime to answer per realm; these are only what a realm with no document yet uses.
+        var documentUrl = Uri.TryCreate(request.Url, UriKind.Absolute, out var parsed) ? parsed : null;
+        fetch.BaseUrl = documentUrl;
 
-        if (Uri.TryCreate(request.Referrer, UriKind.Absolute, out var referrer))
-        {
-            fetch.Referrer = referrer;
-        }
-
-        // An opaque origin sends no Origin header and makes every same-origin credentials check fail, which
-        // is exactly what a document with no origin should do.
+        // An opaque origin sends no Origin header and no referrer, and makes every same-origin credentials check
+        // fail, which is exactly what a document with no origin should do.
         if (!string.Equals(origin, PageUrl.OpaqueOrigin, StringComparison.Ordinal))
         {
             fetch.Origin = origin;
+            fetch.Referrer = documentUrl;
         }
     }
 #pragma warning restore JINT0002

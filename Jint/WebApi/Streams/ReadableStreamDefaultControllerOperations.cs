@@ -145,9 +145,9 @@ internal static class ReadableStreamDefaultControllerOperations
             {
                 chunkSize = controller.StrategySizeAlgorithm!(chunk);
             }
-            catch (JavaScriptException e)
+            catch (Exception e) when (ThrowCompletion.Is(e))
             {
-                Error(controller, e.Error);
+                Error(controller, ThrowCompletion.ValueOf(e, controller.Realm));
                 throw;
             }
 

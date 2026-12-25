@@ -2,15 +2,13 @@
 
 namespace Jint.Tests.SourceGenerators;
 
-#pragma warning disable NUnit1032 // Verify is used as a static helper, not async-disposable infra
-
 [TestFixture]
 public class ObjectGeneratorTests
 {
     [Test]
-    public Task MinimalClass()
+    public void MinimalClass()
     {
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -31,13 +29,13 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task FunctionFlags()
+    public void FunctionFlags()
     {
         // [JsFunction] defaults to ECMA-262's attributes for a built-in function property
         // (NonEnumerable). WebIDL's operations, and the next/return of an iterator prototype object, are
         // enumerable instead — https://webidl.spec.whatwg.org/#es-operations — so the declaration has to
         // be able to say so. Both paths are covered: the dictionary one here, the shape one below.
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -62,9 +60,9 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task ShapedFunctionFlags()
+    public void ShapedFunctionFlags()
     {
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -89,9 +87,9 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task PropertyConstants()
+    public void PropertyConstants()
     {
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -119,9 +117,9 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task SymbolMember()
+    public void SymbolMember()
     {
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -143,9 +141,9 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task RestParameter()
+    public void RestParameter()
     {
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using System;
             using Jint;
             using Jint.Native;
@@ -168,9 +166,9 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task PassthroughArguments()
+    public void PassthroughArguments()
     {
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -191,9 +189,9 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task InstanceMethod()
+    public void InstanceMethod()
     {
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -216,9 +214,9 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task NotPartial_ProducesDiagnostic()
+    public void NotPartial_ProducesDiagnostic()
     {
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -235,9 +233,9 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task OverloadCollision_ProducesDiagnostic()
+    public void OverloadCollision_ProducesDiagnostic()
     {
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -256,9 +254,9 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task UnsupportedReturnType_ProducesDiagnostic()
+    public void UnsupportedReturnType_ProducesDiagnostic()
     {
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -276,9 +274,9 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task ToNumberConversion()
+    public void ToNumberConversion()
     {
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -304,9 +302,9 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task IntegerConversions()
+    public void IntegerConversions()
     {
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -332,9 +330,9 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task ConversionTypeMismatch_ProducesDiagnostic()
+    public void ConversionTypeMismatch_ProducesDiagnostic()
     {
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -352,9 +350,9 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task ConflictingConversionAttrs_ProducesDiagnostic()
+    public void ConflictingConversionAttrs_ProducesDiagnostic()
     {
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -372,9 +370,9 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task RichConversions()
+    public void RichConversions()
     {
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -407,9 +405,9 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task AccessorGetterAndSetter()
+    public void AccessorGetterAndSetter()
     {
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -433,9 +431,9 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task AccessorGetterOnly()
+    public void AccessorGetterOnly()
     {
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -456,9 +454,9 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task ThrowerAccessor()
+    public void ThrowerAccessor()
     {
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -477,9 +475,9 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task SymbolFunctionMethod()
+    public void SymbolFunctionMethod()
     {
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -500,9 +498,9 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task SymbolAccessorGetterOnly()
+    public void SymbolAccessorGetterOnly()
     {
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -523,9 +521,9 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task ThisObjectCastToCallable()
+    public void ThisObjectCastToCallable()
     {
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -549,9 +547,9 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task ThisObjectCastToObjectInstance()
+    public void ThisObjectCastToObjectInstance()
     {
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -574,9 +572,9 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task ConflictingAccessorFlags_ProducesDiagnostic()
+    public void ConflictingAccessorFlags_ProducesDiagnostic()
     {
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -601,9 +599,9 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task MissingRealmField_ProducesDiagnostic()
+    public void MissingRealmField_ProducesDiagnostic()
     {
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -626,9 +624,9 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task AccessorWrongArity_ProducesDiagnostic()
+    public void AccessorWrongArity_ProducesDiagnostic()
     {
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -650,9 +648,9 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task DuplicateThrower_ProducesDiagnostic()
+    public void DuplicateThrower_ProducesDiagnostic()
     {
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -671,9 +669,9 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task IntrinsicReference()
+    public void IntrinsicReference()
     {
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -699,9 +697,9 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task ShapeIntrinsicReference()
+    public void ShapeIntrinsicReference()
     {
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -728,9 +726,9 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task ShapeThrowerAccessor()
+    public void ShapeThrowerAccessor()
     {
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -757,9 +755,9 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task DuplicateIntrinsicReference_ProducesDiagnostic()
+    public void DuplicateIntrinsicReference_ProducesDiagnostic()
     {
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -780,9 +778,9 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task IntrinsicReferenceWithoutRealmField_ProducesDiagnostic()
+    public void IntrinsicReferenceWithoutRealmField_ProducesDiagnostic()
     {
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -803,13 +801,13 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task CoercedRestSpan()
+    public void CoercedRestSpan()
     {
         // [Rest, ToNumber] ReadOnlySpan<double>: dispatcher emits a stackalloc-or-heap span +
         // coerce-loop preamble that runs before the host method (per spec, every element's
         // ToNumber must complete before any scanning logic — observable via valueOf side effects).
         // This shape replaces the hand-rolled pattern in MathInstance.Max/Min/Hypot.
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using System;
             using Jint;
             using Jint.Native;
@@ -836,12 +834,12 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task SymbolAlias()
+    public void SymbolAlias()
     {
         // [JsSymbolAlias] registers the SAME function object under a well-known symbol as a generated
         // string-keyed member — Array.prototype[@@iterator] === values — with an optional capture
         // field for host identity fast paths.
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -865,11 +863,11 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task ShapeSymbolAlias()
+    public void ShapeSymbolAlias()
     {
         // Shape host variant: symbols live beside the shape in the symbol dictionary, and the alias
         // materializes the target's shape slot before wrapping it.
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -891,13 +889,13 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task FunctionCaptureField()
+    public void FunctionCaptureField()
     {
         // [JsFunction(CaptureField = ...)]: after SetProperties the generated code materializes the
         // member's descriptor value (GetOwnProperty(...).Value — idempotent, LazyPropertyDescriptor
         // caches on first read) and assigns the SAME instance to the named host field — the
         // ReferenceEquals fast-path snapshot pattern (WeakSetPrototype.OriginalAddFunction).
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -923,12 +921,12 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task ShapeFunctionCaptureField()
+    public void ShapeFunctionCaptureField()
     {
         // Shape-host variant: the capture materializes the member's shape slot via GetOwnProperty
         // (cached in the per-realm descriptor array, so the captured instance is identity-stable) —
         // mirrors ArrayIteratorPrototype._originalNextFunction.
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -951,12 +949,12 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task SymbolFunctionCaptureField()
+    public void SymbolFunctionCaptureField()
     {
         // [JsSymbolFunction(CaptureField = ...)] forces the member EAGER: the dispatcher Function is
         // constructed inside CreateSymbols_Generated, assigned to the capture field, and that same
         // instance registered under the symbol — mirrors StringPrototype._originalIteratorFunction.
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -983,11 +981,11 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task StringAliasSharesDescriptor()
+    public void StringAliasSharesDescriptor()
     {
         // [JsAlias] on both storage paths: the alias entry shares the target member's descriptor
         // (function-identity aliases like Set.prototype.keys === values).
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -1009,11 +1007,11 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task ShapeAliasAndInstanceSlot()
+    public void ShapeAliasAndInstanceSlot()
     {
         // Shape-path [JsAlias] (builder.Alias shares the target slot) and [JsInstanceSlot] (a
         // reserved host-filled slot appended last, populated via SetBuiltinSlotByName in Initialize).
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -1036,10 +1034,10 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task CoercedRestSpanTypeMismatch_ProducesDiagnostic()
+    public void CoercedRestSpanTypeMismatch_ProducesDiagnostic()
     {
         // [Rest, ToNumber] requires ReadOnlySpan<double>. Span<int> here is wrong — JINT013 fires.
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using System;
             using Jint;
             using Jint.Native;
@@ -1062,7 +1060,7 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task FastCallLanes()
+    public void FastCallLanes()
     {
         // The two lanes side by side, plus an opted-out slot so the switch keeps a default arm.
         // Plain (FastCall) reports Supported with no guards — the frame is still pushed, so passing
@@ -1070,7 +1068,7 @@ public class ObjectGeneratorTests
         // which frame elision is legal: [ToNumber] is a no-op for an actual number, [ToJsString] for
         // an actual string, [ToInteger] for a number again. Every Leaf value parameter must declare
         // its conversion; an undeclared one is rejected (see LeafOnUnguardableHazards).
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -1100,13 +1098,13 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task FastCallTypedReceiver()
+    public void FastCallTypedReceiver()
     {
         // The receiver guard comes from the declared cast type, not from a hand-written check:
         // JsDate is sealed and FastCallGuard.Date tests `is JsDate`, so a passing guard proves the
         // emitted cast succeeds and its TypeError is unreachable. ArrayInstance maps to
         // FastCallGuard.Array the same way (InternalTypes.Array is set by exactly that hierarchy).
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Array;
@@ -1133,11 +1131,11 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task FastCallSingleSlot()
+    public void FastCallSingleSlot()
     {
         // A host with exactly one [JsFunction] has no Slot enum and no _slot field, so both fast-call
         // overrides collapse to expression/flat bodies with no switch.
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -1158,12 +1156,12 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task ArgCountParameter()
+    public void ArgCountParameter()
     {
         // [ArgCount] lets a body that must tell an ABSENT argument from an explicit `undefined` keep
         // declaring its real parameters positionally instead of taking the raw JsCallArguments array
         // — the Date-setter and reduce shapes. It is not JS-visible: `length` still reports 2.
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -1185,13 +1183,13 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task FastCallOnRawArguments_ProducesDiagnostic()
+    public void FastCallOnRawArguments_ProducesDiagnostic()
     {
         // The raw array has no positional model, so there is nothing to put in the registers — JINT023.
         // Spelled JsValue[] rather than the JsCallArguments alias, which is a global using in the Jint
         // project and so is not bound in this standalone test compilation (see PassthroughArguments,
         // where it degrades to JINT011 before the array shape is ever recognized).
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -1212,11 +1210,11 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task FastCallOnOverlongArity_ProducesDiagnostic()
+    public void FastCallOnOverlongArity_ProducesDiagnostic()
     {
         // Three declared value parameters overflow the two argument registers, and unlike a variadic
         // tail there is no arity at which they fit — JINT023 rather than a silent no-op.
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using System;
             using Jint;
             using Jint.Native;
@@ -1238,7 +1236,7 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task FastCallVariadicLanes()
+    public void FastCallVariadicLanes()
     {
         // A [Rest] tail takes the lane through CallFastVariadic, which carries a span sized to the
         // call site's arity instead of two registers padded with undefined — the distinction a
@@ -1247,7 +1245,7 @@ public class ObjectGeneratorTests
         // publishes the tail's guard only for the registers the tail actually receives, so
         // `Max(a)` is still leaf even though register 1 holds padding. The fixed-arity slot
         // alongside keeps its own CallFast entry point.
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using System;
             using Jint;
             using Jint.Native;
@@ -1281,11 +1279,11 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task FastCallVariadicSingleSlot()
+    public void FastCallVariadicSingleSlot()
     {
         // A host with one [JsFunction] has no Slot enum, so the arity switch is the whole body of
         // GetFastCallShape and CallFastVariadic collapses to a flat one.
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using System;
             using Jint;
             using Jint.Native;
@@ -1308,7 +1306,7 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task FastCallDeclaredArgumentGuards()
+    public void FastCallDeclaredArgumentGuards()
     {
         // LeafArg0/LeafArg1 are how a body that takes a raw JsValue and coerces it itself earns the
         // frameless lane back: the declaration names the values it is leaf-safe for, and the runtime
@@ -1329,7 +1327,7 @@ public class ObjectGeneratorTests
         // travels as a number, so a stub with different values would exercise a different rendering
         // than the one that ships. That the real enum has these values is pinned by
         // FastCallGuardValuesMatchInternalTypes; what is being verified here is the rendering.
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -1377,7 +1375,7 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task FastCallKeyedCollectionGuards()
+    public void FastCallKeyedCollectionGuards()
     {
         // The keyed-collection shape: a receiver guard naming the brand the body checks, and arguments
         // declared AnyValue. AnyValue is the one declaration-only kind — a Map key is hashed and
@@ -1386,7 +1384,7 @@ public class ObjectGeneratorTests
         // FastCallGuard.Any, not as a member the runtime enum would treat as unmatchable, and it must
         // subsume anything composed with it (Impostor below). What is verified here is that rendering;
         // that the numbers are the real ones is pinned by FastCallGuardValuesMatchInternalTypes.
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -1438,13 +1436,13 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task LeafOnUncoercedRest_ProducesDiagnostic()
+    public void LeafOnUncoercedRest_ProducesDiagnostic()
     {
         // A [Rest] tail with no declared conversion hands the body raw JsValues, which is the same
         // unguardable hazard a plain JsValue parameter is — and unlike one, no per-position
         // declaration could speak for a list of unbounded length. FastCall alone is fine; Leaf is
         // JINT023.
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using System;
             using Jint;
             using Jint.Native;
@@ -1467,11 +1465,11 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task FastCallOnArgCount_ProducesDiagnostic()
+    public void FastCallOnArgCount_ProducesDiagnostic()
     {
         // CallFast carries a receiver and two argument registers but no arity, so a body reading the
         // argument count cannot be invoked through it — the two features are mutually exclusive.
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;
@@ -1493,7 +1491,7 @@ public class ObjectGeneratorTests
     }
 
     [Test]
-    public Task LeafOnUnguardableHazards_ProducesDiagnostic()
+    public void LeafOnUnguardableHazards_ProducesDiagnostic()
     {
         // Frame elision needs every route to user code or a JS error closed off by a guard the
         // runtime can check. None of these four can be: ObjectInstance has no matching
@@ -1503,7 +1501,7 @@ public class ObjectGeneratorTests
         // does with it — the shape that let four String.prototype methods run a user valueOf
         // frameless. Each is an error at the declaration rather than a silent downgrade to the
         // non-leaf lane.
-        return VerifyGenerator("""
+        VerifyGenerator("""
             using Jint;
             using Jint.Native;
             using Jint.Native.Object;

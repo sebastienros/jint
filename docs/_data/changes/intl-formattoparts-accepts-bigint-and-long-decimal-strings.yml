@@ -1,0 +1,4 @@
+page: intl
+kind: fix
+title: "Intl `formatToParts` accepts BigInt and long decimal strings"
+refs: [3494, 3503]

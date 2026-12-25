@@ -1,0 +1,4 @@
+page: language
+kind: fix
+title: "A built-in iterator's next checks its receiver"
+refs: [4451, 4536]

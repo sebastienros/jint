@@ -23,13 +23,6 @@ parents before children. The emitter builds the registry and orders type-map can
 JavaScript conversions live in the recorded member bodies: changing a native CLR signature does not
 automatically update the contract's WebIDL behavior.
 
-### The override table
-
-`overrides.json` and `pin.json` retain the old extraction decisions and assembly provenance. They are **not
-generation inputs**, and changing them alone changes no binding. `Inventory`, `ModelBuilder`, `Conversions`
-and `Nullability` remain in the generator sources as extraction-era code; the active entry point does not
-call them. Do not revive assembly reflection or infer behavior from their old `[DomName]` rules.
-
 When replacing a getter, setter or operation, preserve its contract name, length, conversions and descriptor
 attributes. Keep computed getters when changing only reflection on setting: a meter getter's clamping is
 not the same algorithm as serializing its setter's argument. Record the actual body/adapter in the contract,
@@ -50,11 +43,11 @@ The manual surface is an explicit implementation choice, not a limitation of ext
   The SVG anchor inherits `SVGGraphicsElement`, like the generated graphics elements.
   `Svg/` owns the live value objects; its per-realm weak element table caches raw attribute strings
   and reparses only on access. Never add SVG parse state to native elements or tree construction.
-- **`XMLDocument` and `StaticRange` are manual brands.** `DocumentKind.Xml` selects the former, except that
+- **`XMLDocument`, `StaticRange`, `RadioNodeList` and `CDATASection` are manual brands.** `DocumentKind.Xml` selects the first, except that
   `new Document()` explicitly wraps its native XML document as `Document`.
 - **Constructibility is decided by `DomConstructors` and `DomInterfaceObject`.** The table includes
   `Document`, `DocumentFragment`, `Comment`, `Text`, `ProcessingInstruction`, `Range` and `StaticRange`,
-  plus the separate legacy `Image` factory. Ordinary element interface objects remain illegal constructors
+  plus the separate legacy `Image` and `Option` factories. Ordinary element interface objects remain illegal constructors
   except through a registered custom-element subclass. The associated document comes from the owning
   `DomRealm`, with an inert XML document used when none is associated.
 
@@ -84,12 +77,18 @@ Several observable rules must survive changes to the projection:
   `NodeList.prototype[Symbol.iterator] === Array.prototype[Symbol.iterator]`.
 - **ARIA element references are not only reflected strings.** `AriaElementReflection` retains an explicitly
   set element; it detects later attribute changes by value. A manual write of the same empty string cannot
-  be distinguished from the IDL setter's own empty string, so it retains the reference.
+  be distinguished from the IDL setter's own empty string, so it retains the reference. The `FrozenArray`
+  cache belongs to the getter alone, which compares contents ([HTML](https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#reflecting-content-attributes-in-idl-attributes)):
+  the setter converts first and never reads or writes it, so a refused set, and a set of the same elements,
+  keep the array's identity.
 - **Repeated property reads of a multi-match `document.all[name]` reuse a live collection.**
   `namedItem`, `item` and the legacy caller can create fresh collections, but the property lane memoizes
   its last named result so value and descriptor reads agree during host-contract verification.
 - **Absent `tabindex` still reflects as 0.** That is not a focusability test; `FocusController` uses the
   element kind and content attribute directly.
+- **A sequence conversion closes its iterator when an element fails to convert, and only then**, as the web APIs
+  do ([the rule](../../Jint/WebApi/AGENTS.md#when-a-sequence-conversion-closes-its-iterator));
+  `BrowserWebIdlSequenceCloseTests` runs that matrix over every Browser lane.
 
 ### Every member body goes through one invoker, and that is where a refusal is converted
 
@@ -130,6 +129,16 @@ evaluation and `CSS.supports` are described in
 A node retained by the tree keeps its wrapper and expandos alive; a node dropped by both tree and script
 can collect with its wrapper. `DomRealm` is reached through a weak table on the engine rather than through
 `Engine.HostDefined`, which belongs to the embedder.
+
+**A node's own views live on the node, not in a table.** `childNodes`, `children`, `attributes` and `classList`
+keep their view in the node's `DomNodeViews`, held in native rare data (`Node.BrowserViews`, with the child-list
+cursor beside it), because every table entry is a GC dependent handle and a page that reads them on most nodes it
+touches creates and drops them by the thousand. A view holds no engine, so it lives on the node even for standalone
+bindings. Its **wrapper** holds the engine, so it sits on the view (`IDomWrapperSlot`) only where
+`DomRealm.CanUseNodeHostSlots` says the engine owns its nodes, as `Node._browserWrapper` does; a standalone
+`DomBindings` keeps it in the table, and a wrapper another engine stored is never returned. `Release()` clears the
+document's. Add a view to the bundle only when a page reads it on most nodes it touches; `dataset`, `labels`, every
+token list but `classList`, and state like popovers stay in tables, where a rare per-node cost is the right price.
 
 **Constructor and prototype state is per Realm; wrapper identity is shared per engine.** Read
 `DomRealm.OwningRealm`, never the realm that happens to be executing. `RealmScope` binds shaped prototype

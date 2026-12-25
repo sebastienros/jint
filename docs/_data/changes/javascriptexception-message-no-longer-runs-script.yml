@@ -1,0 +1,8 @@
+page: errors
+kind: change
+title: "`JavaScriptException.Message` no longer runs script"
+v4: "A throw ran a `message` getter or proxy trap, twice for each function it left."
+v5: "It does not. `Message` is empty when `message` is a getter, an object or on a proxy."
+todo: "Call `ex.Error.Get(\"message\")` on the thread of the engine if you need that text."
+also: "the next 4.x"
+refs: [4186]

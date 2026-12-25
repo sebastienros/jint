@@ -62,8 +62,17 @@ internal sealed partial class DateTimeFormatPrototype : Prototype
     {
         var dateTimeFormat = ValidateDateTimeFormat(thisObject);
 
-        // Return a bound format function
-        return new ClrFunction(Engine, "", (_, args) =>
+        // [[BoundFormat]] is created once, by the first read, and every later read answers it.
+        return dateTimeFormat.BoundFormat ??= CreateBoundFormat(dateTimeFormat);
+    }
+
+    /// <summary>
+    /// The bound format function of the getter, https://tc39.es/ecma402/#sec-intl.datetimeformat.prototype.format: anonymous, length 1,
+    /// created in the realm of the getter that made it.
+    /// </summary>
+    private ClrFunction CreateBoundFormat(JsDateTimeFormat dateTimeFormat)
+    {
+        return new ClrFunction(Engine, _realm, "", (_, args) =>
         {
             var dateValue = args.At(0);
             var formattable = ToDateTimeFormattable(dateValue);
@@ -301,8 +310,7 @@ internal sealed partial class DateTimeFormatPrototype : Prototype
                     dtf.TimeZone, dtf.HourCycle, effectiveDateStyle, effectiveTimeStyle,
                     dtf.Weekday, dtf.Era, dtf.Year, dtf.Month, dtf.Day, dtf.DayPeriod,
                     dtf.Hour, dtf.Minute, dtf.Second, dtf.FractionalSecondDigits,
-                    dtf.TimeZoneName, dtf.HasExplicitFormatComponents,
-                    dtf.DateTimeFormatInfo, dtf.CultureInfo, dateStyleFields);
+                    dtf.TimeZoneName, dtf.HasExplicitFormatComponents, dateStyleFields);
             }
             return dtf;
         }
@@ -361,7 +369,7 @@ internal sealed partial class DateTimeFormatPrototype : Prototype
                 _engine, dtf._prototype!, dtf.Locale, dtf.Calendar, dtf.ResolvedNumberingSystem,
                 dtf.TimeZone, dtf.HourCycle, null, null,
                 null, era, year, month, day, null, hour, minute, second, null,
-                timeZoneName, false, dtf.DateTimeFormatInfo, dtf.CultureInfo);
+                timeZoneName, false);
         }
 
         // User specified explicit component options - filter to relevant components
@@ -411,7 +419,7 @@ internal sealed partial class DateTimeFormatPrototype : Prototype
             _engine, dtf._prototype!, dtf.Locale, dtf.Calendar, dtf.ResolvedNumberingSystem,
             dtf.TimeZone, dtf.HourCycle, null, null,
             fWeekday, era, fYear, fMonth, fDay, fDayPeriod, fHour, fMinute, fSecond, fFractionalSecondDigits,
-            fTimeZoneName, true, dtf.DateTimeFormatInfo, dtf.CultureInfo);
+            fTimeZoneName, true);
     }
 
     /// <summary>
@@ -434,7 +442,8 @@ internal sealed partial class DateTimeFormatPrototype : Prototype
             JsPlainYearMonth ym => CreateDateTimeSafe(ym.IsoDate.Year, ym.IsoDate.Month, ym.IsoDate.Day, 12, 0, 0, 0, out originalYear),
             JsPlainMonthDay md => new DateTime(md.IsoDate.Year, md.IsoDate.Month, md.IsoDate.Day, 12, 0, 0, DateTimeKind.Unspecified),
             JsInstant inst => EpochNanosecondsToDateTime(inst.EpochNanoseconds),
-            _ => DateTime.Now
+            // GetTemporalFormatDtf refuses a ZonedDateTime and a Duration before anything is converted.
+            _ => throw new ArgumentException("Not a Temporal value DateTimeFormat formats.", nameof(temporal)),
         };
     }
 
@@ -638,40 +647,16 @@ internal sealed partial class DateTimeFormatPrototype : Prototype
     /// </summary>
     private DateTime ToDateTimeWithOriginalYear(JsValue value, out int? originalYear)
     {
+        // An undefined date is Date.now(), which reads the engine's clock.
         if (value.IsUndefined())
         {
             originalYear = null;
-            return DateTime.Now;
+            return _engine.Options.TimeSystem.GetUtcNow().UtcDateTime;
         }
 
-        if (value is JsDate jsDate)
-        {
-            // ToDateTimeFormattable keeps a Date object as itself where the spec converts it to a
-            // Number, so HandleDateTimeValue's "If x is not a finite Number, throw a RangeError" has to
-            // be made here as well. It reached the Number branch below and nothing else, which was
-            // invisible only because the year the clamp produced for a NaN time value was garbage
-            // either way; decomposing the time value would have answered 1/1/1970 instead.
-            if (double.IsNaN(jsDate.DateValue))
-            {
-                Throw.RangeError(_realm, "Invalid time value");
-            }
-
-            if (!jsDate.DateTimeRangeValid)
-            {
-                return FromTimeValueUtc(jsDate.DateValue, out originalYear);
-            }
-
-            // ECMA-402 requires formatting in local time unless a specific timezone is provided
-            var dateTime = jsDate.ToDateTime();
-            if (dateTime.Kind == DateTimeKind.Utc || dateTime.Kind == DateTimeKind.Unspecified)
-            {
-                dateTime = dateTime.ToLocalTime();
-            }
-            originalYear = null;
-            return dateTime;
-        }
-
-        var timeValue = TypeConverter.ToNumber(value);
+        // ToDateTimeFormattable keeps a Date object as itself where the spec converts it to a Number, so a Date is
+        // read as its time value and checked as a Number is, "If x is not a finite Number, throw a RangeError" included.
+        var timeValue = value is JsDate jsDate ? jsDate.DateValue : TypeConverter.ToNumber(value);
         DatePresentation presentation = timeValue;
         presentation = presentation.TimeClip();
 
@@ -685,8 +670,10 @@ internal sealed partial class DateTimeFormatPrototype : Prototype
             return FromTimeValueUtc(presentation, out originalYear);
         }
 
+        // An instant in UTC, which the formatter shows in its time zone: the one it was given, else the engine's.
+        // Never DateTime.ToLocalTime(), which is the machine's zone whatever the engine was configured with.
         originalYear = null;
-        return presentation.ToDateTime().ToLocalTime();
+        return presentation.ToDateTime();
     }
 
     /// <summary>
@@ -706,35 +693,17 @@ internal sealed partial class DateTimeFormatPrototype : Prototype
 
         result.CreateDataPropertyOrThrow("numberingSystem", dateTimeFormat.NumberingSystem);
 
-        // timeZone is always present - use local timezone if not specified
-        // Convert Windows timezone IDs to IANA format per ECMA-402
-        string timeZoneId;
-        if (dateTimeFormat.TimeZone != null)
-        {
-            // User explicitly specified timezone - preserve as-is
-            timeZoneId = dateTimeFormat.TimeZone;
-        }
-        else
-        {
-            // Default timezone from system - canonicalize Etc/UTC variants to UTC
-            timeZoneId = TimeZoneInfo.Local.Id;
-            // On Linux, TimeZoneInfo.Local.Id often returns "Etc/UTC" which should be
-            // canonicalized to "UTC" for default timezone (but preserved if user-specified)
-            if (string.Equals(timeZoneId, "Etc/UTC", StringComparison.Ordinal) ||
-                string.Equals(timeZoneId, "Etc/UCT", StringComparison.Ordinal) ||
-                string.Equals(timeZoneId, "Etc/Universal", StringComparison.Ordinal) ||
-                string.Equals(timeZoneId, "Etc/Zulu", StringComparison.Ordinal))
-            {
-                timeZoneId = "UTC";
-            }
-        }
-        result.CreateDataPropertyOrThrow("timeZone", ToIanaTimeZoneId(timeZoneId));
+        // timeZone is always present: the one the formatter was given, preserved as written, or else the engine's, which
+        // it formats in, named as Temporal names it (https://tc39.es/ecma402/#sec-createdatetimeformat takes
+        // SystemTimeZoneIdentifier for an undefined timeZone option).
+        var timeZoneId = dateTimeFormat.TimeZone
+            ?? TemporalHelpers.TimeZoneIdentifierOf(_engine.Options.TimeSystem.DefaultTimeZone, _engine.Options.Temporal.TimeZoneProvider);
+        result.CreateDataPropertyOrThrow("timeZone", timeZoneId);
 
         // https://tc39.es/ecma402/#sec-intl.datetimeformat.prototype.resolvedoptions reads a component bag's fields off
         // dtf.[[DateTimeFormat]], the format record the matcher chose, not off the options that asked for it: an
         // en-GB { month: "numeric", day: "numeric" } resolves to "dd/MM" and reports "2-digit" for both, a Japanese
-        // { month: "long" } resolves to "M月" and reports "numeric". A Chinese or Dangi date is not written through a
-        // pattern, and reports what it was asked for.
+        // { month: "long" } resolves to "M月" and reports "numeric".
         var record = dateTimeFormat.UsesComponentPattern ? dateTimeFormat.GetComponentPattern() : null;
         var weekday = record is null ? dateTimeFormat.Weekday : record.Weekday;
         var era = record is null ? dateTimeFormat.Era : record.Era;
@@ -835,102 +804,14 @@ internal sealed partial class DateTimeFormatPrototype : Prototype
     [JsFunction]
     private JsValue FormatRange(JsValue thisObject, JsValue startDate, JsValue endDate)
     {
-        var dateTimeFormat = ValidateDateTimeFormat(thisObject);
-
-        // Validate arguments
-        if (startDate.IsUndefined() || endDate.IsUndefined())
+        // https://tc39.es/ecma402/#sec-formatdatetimerange is the concatenation of the parts.
+        var builder = new ValueStringBuilder(stackalloc char[64]);
+        foreach (var part in PartitionRange(thisObject, startDate, endDate))
         {
-            Throw.TypeError(_realm, "startDate and endDate are required");
+            builder.Append(part.Value);
         }
 
-        // Per spec: ToDateTimeFormattable on both before checking kinds
-        var x = ToDateTimeFormattable(startDate);
-        var y = ToDateTimeFormattable(endDate);
-
-        // Check SameTemporalType
-        ValidateTemporalRangeTypes(x, y);
-
-        // Check calendars match for Temporal objects
-        ValidateTemporalCalendarsMatch(x, y);
-
-        var start = HandleDateTimeTemporalOrOtherForRange(dateTimeFormat, x, out var startOrigYear);
-        var end = HandleDateTimeTemporalOrOtherForRange(dateTimeFormat, y, out var endOrigYear);
-
-        // For Temporal objects, use per-type DTF and isPlain flag
-        var isTemporalInput = IsTemporalObject(x);
-        var isPlain = isTemporalInput && x is not JsInstant;
-        var effectiveDtf = isTemporalInput ? GetTemporalFormatDtf(dateTimeFormat, x) : dateTimeFormat;
-
-        // A component bag and a dateStyle/timeStyle are written through their range patterns
-        // (https://tc39.es/ecma402/#sec-formatdatetimerange is the concatenation of
-        // https://tc39.es/ecma402/#sec-partitiondatetimerangepattern's parts). The Chinese and Dangi calendars keep the
-        // lane below, which joins two dates with CLDR's fallback separator, U+2009 EN DASH U+2009, as the other lane does.
-        if (effectiveDtf.UsesIntervalFormat)
-        {
-            var rangeParts = effectiveDtf.FormatRangeToParts(start, startOrigYear, end, endOrigYear, isPlain);
-            var builder = new ValueStringBuilder(stackalloc char[64]);
-            foreach (var part in rangeParts)
-            {
-                builder.Append(part.Value);
-            }
-
-            return builder.ToString();
-        }
-
-        // Format both dates
-        var startFormatted = effectiveDtf.Format(start, startOrigYear, isPlain: isPlain);
-        var endFormatted = effectiveDtf.Format(end, endOrigYear, isPlain: isPlain);
-
-        // If the dates are the same when formatted, return just one
-        if (string.Equals(startFormatted, endFormatted, StringComparison.Ordinal))
-        {
-            return startFormatted;
-        }
-
-        // Get parts to determine shared prefix/suffix for collapsing
-        var startParts = effectiveDtf.FormatToParts(start, startOrigYear, isPlain: isPlain);
-        var endParts = effectiveDtf.FormatToParts(end, endOrigYear, isPlain: isPlain);
-
-        var sharedPrefixEnd = FindNaturalBoundaryPrefix(startParts, endParts);
-        var sharedSuffixLen = FindNaturalBoundarySuffix(startParts, endParts, sharedPrefixEnd);
-
-        if (sharedPrefixEnd > 0 || sharedSuffixLen > 0)
-        {
-            var result = new System.Text.StringBuilder();
-            var startUniqueEnd = startParts.Count - sharedSuffixLen;
-            var endUniqueEnd = endParts.Count - sharedSuffixLen;
-
-            // Shared prefix
-            for (var i = 0; i < sharedPrefixEnd; i++)
-            {
-                result.Append(startParts[i].Value);
-            }
-
-            // Start range unique part
-            for (var i = sharedPrefixEnd; i < startUniqueEnd; i++)
-            {
-                result.Append(startParts[i].Value);
-            }
-
-            result.Append("\u2009\u2013\u2009");
-
-            // End range unique part
-            for (var i = sharedPrefixEnd; i < endUniqueEnd; i++)
-            {
-                result.Append(endParts[i].Value);
-            }
-
-            // Shared suffix
-            for (var i = startUniqueEnd; i < startParts.Count; i++)
-            {
-                result.Append(startParts[i].Value);
-            }
-
-            return result.ToString();
-        }
-
-        // Return a range string without collapsing
-        return $"{startFormatted}\u2009\u2013\u2009{endFormatted}";
+        return builder.ToString();
     }
 
     /// <summary>
@@ -939,6 +820,28 @@ internal sealed partial class DateTimeFormatPrototype : Prototype
     [JsFunction]
     private JsArray FormatRangeToParts(JsValue thisObject, JsValue startDate, JsValue endDate)
     {
+        // https://tc39.es/ecma402/#sec-formatdatetimerangetoparts
+        var parts = PartitionRange(thisObject, startDate, endDate);
+        var result = new JsArray(Engine, (uint) parts.Count);
+        for (var i = 0; i < parts.Count; i++)
+        {
+            var part = parts[i];
+            var partObj = OrdinaryObjectCreate(Engine, Engine.Realm.Intrinsics.Object.PrototypeObject);
+            partObj.Set("type", part.Type);
+            partObj.Set("value", part.Value);
+            partObj.Set("source", part.Source);
+            result.SetIndexValue((uint) i, partObj, updateLength: true);
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// The steps <c>formatRange</c> and <c>formatRangeToParts</c> share: their arguments checked, and
+    /// https://tc39.es/ecma402/#sec-partitiondatetimerangepattern of the two dates.
+    /// </summary>
+    private List<JsDateTimeFormat.DateTimeRangePart> PartitionRange(JsValue thisObject, JsValue startDate, JsValue endDate)
+    {
         var dateTimeFormat = ValidateDateTimeFormat(thisObject);
 
         // Validate arguments
@@ -965,287 +868,6 @@ internal sealed partial class DateTimeFormatPrototype : Prototype
         var isPlain = isTemporalInput && x is not JsInstant;
         var effectiveDtf = isTemporalInput ? GetTemporalFormatDtf(dateTimeFormat, x) : dateTimeFormat;
 
-        // https://tc39.es/ecma402/#sec-formatdatetimerangetoparts over the range patterns of a component bag or a style.
-        if (effectiveDtf.UsesIntervalFormat)
-        {
-            var rangeParts = effectiveDtf.FormatRangeToParts(start, startOrigYear, end, endOrigYear, isPlain);
-            var array = new JsArray(Engine, (uint) rangeParts.Count);
-            for (var i = 0; i < rangeParts.Count; i++)
-            {
-                var part = rangeParts[i];
-                AddPartToResult(array, (uint) i, part.Type, part.Value, part.Source);
-            }
-
-            return array;
-        }
-
-        // Get parts for both dates
-        var startParts = effectiveDtf.FormatToParts(start, startOrigYear, isPlain: isPlain);
-        var endParts = effectiveDtf.FormatToParts(end, endOrigYear, isPlain: isPlain);
-
-        // Check if dates are practically equal (same formatted output)
-        var startFormatted = effectiveDtf.Format(start, startOrigYear, isPlain: isPlain);
-        var endFormatted = effectiveDtf.Format(end, endOrigYear, isPlain: isPlain);
-
-        var result = new JsArray(Engine);
-        uint index = 0;
-
-        if (string.Equals(startFormatted, endFormatted, StringComparison.Ordinal))
-        {
-            // Dates are practically equal - return parts with source "shared"
-            foreach (var part in startParts)
-            {
-                AddPartToResult(result, ref index, part.Type, part.Value, "shared");
-            }
-        }
-        else
-        {
-            // Find shared prefix and suffix at natural boundaries
-            var sharedPrefixEnd = FindNaturalBoundaryPrefix(startParts, endParts);
-            var sharedSuffixLen = FindNaturalBoundarySuffix(startParts, endParts, sharedPrefixEnd);
-
-            if (sharedPrefixEnd > 0 || sharedSuffixLen > 0)
-            {
-                var startUniqueEnd = startParts.Count - sharedSuffixLen;
-                var endUniqueEnd = endParts.Count - sharedSuffixLen;
-
-                // Output shared prefix
-                for (var i = 0; i < sharedPrefixEnd; i++)
-                {
-                    AddPartToResult(result, ref index, startParts[i].Type, startParts[i].Value, "shared");
-                }
-
-                // Output start range unique part
-                for (var i = sharedPrefixEnd; i < startUniqueEnd; i++)
-                {
-                    AddPartToResult(result, ref index, startParts[i].Type, startParts[i].Value, "startRange");
-                }
-
-                // Separator
-                AddPartToResult(result, ref index, "literal", "\u2009\u2013\u2009", "shared");
-
-                // Output end range unique part
-                for (var i = sharedPrefixEnd; i < endUniqueEnd; i++)
-                {
-                    AddPartToResult(result, ref index, endParts[i].Type, endParts[i].Value, "endRange");
-                }
-
-                // Output shared suffix
-                for (var i = startUniqueEnd; i < startParts.Count; i++)
-                {
-                    AddPartToResult(result, ref index, startParts[i].Type, startParts[i].Value, "shared");
-                }
-            }
-            else
-            {
-                // No collapsing - output full dates with separator
-                foreach (var part in startParts)
-                {
-                    AddPartToResult(result, ref index, part.Type, part.Value, "startRange");
-                }
-
-                AddPartToResult(result, ref index, "literal", "\u2009\u2013\u2009", "shared");
-
-                foreach (var part in endParts)
-                {
-                    AddPartToResult(result, ref index, part.Type, part.Value, "endRange");
-                }
-            }
-        }
-
-        return result;
-    }
-
-    private void AddPartToResult(JsArray result, ref uint index, string type, string value, string source)
-    {
-        AddPartToResult(result, index++, type, value, source);
-    }
-
-    private void AddPartToResult(JsArray result, uint index, string type, string value, string source)
-    {
-        var partObj = OrdinaryObjectCreate(Engine, Engine.Realm.Intrinsics.Object.PrototypeObject);
-        partObj.Set("type", type);
-        partObj.Set("value", value);
-        partObj.Set("source", source);
-        result.SetIndexValue(index, partObj, updateLength: true);
-    }
-
-    /// <summary>
-    /// dateStyle and timeStyle's range, until they are written through CLDR's patterns too (issue #4158): finds the
-    /// length of the shared prefix between start and end parts,
-    /// but only if the prefix ends at a natural boundary (e.g., the ", " literal
-    /// separating date from time components, or a multi-char literal separator).
-    /// Internal separators like "/" and ":" within date/time groups are not natural boundaries.
-    /// Also ensures the remaining unique part has at least 2 non-literal components to avoid
-    /// over-collapsing (e.g., collapsing "Mar 4, " when only year differs).
-    /// Returns 0 if no valid shared prefix exists.
-    /// </summary>
-    private static int FindNaturalBoundaryPrefix(List<JsDateTimeFormat.DateTimePart> startParts, List<JsDateTimeFormat.DateTimePart> endParts)
-    {
-        var minLen = System.Math.Min(startParts.Count, endParts.Count);
-
-        // Find how many parts match from the start
-        var matchLen = 0;
-        while (matchLen < minLen)
-        {
-            var sp = startParts[matchLen];
-            var ep = endParts[matchLen];
-
-            if (!string.Equals(sp.Type, ep.Type, StringComparison.Ordinal) ||
-                !string.Equals(sp.Value, ep.Value, StringComparison.Ordinal))
-            {
-                break;
-            }
-
-            matchLen++;
-        }
-
-        // No shared prefix at all, or entire sequence matches (handled separately as "shared")
-        if (matchLen == 0 || matchLen >= minLen)
-        {
-            return 0;
-        }
-
-        // Check if the prefix ends at a natural boundary.
-        var lastPart = startParts[matchLen - 1];
-        if (!string.Equals(lastPart.Type, "literal", StringComparison.Ordinal))
-        {
-            return 0;
-        }
-
-        var val = lastPart.Value;
-        // Reject single-char internal separators
-        if (val.Length == 1 && (val[0] == '/' || val[0] == ':' || val[0] == '.' || val[0] == '-'))
-        {
-            return 0;
-        }
-
-        // Ensure at least 2 non-literal parts remain in the unique section.
-        // This prevents over-collapsing like "Mar 4, 2019 – 2020" when only years differ.
-        var remainingNonLiteral = 0;
-        for (var i = matchLen; i < startParts.Count; i++)
-        {
-            if (!string.Equals(startParts[i].Type, "literal", StringComparison.Ordinal))
-            {
-                remainingNonLiteral++;
-            }
-        }
-
-        if (remainingNonLiteral < 2)
-        {
-            return 0;
-        }
-
-        return matchLen;
-    }
-
-    /// <summary>
-    /// Finds the number of shared suffix parts between start and end parts,
-    /// starting from the given offset (to avoid overlapping with a shared prefix).
-    /// Only accepts suffixes that start at a natural boundary (multi-char literal).
-    /// Returns 0 if no valid shared suffix exists.
-    /// </summary>
-    private static int FindNaturalBoundarySuffix(List<JsDateTimeFormat.DateTimePart> startParts, List<JsDateTimeFormat.DateTimePart> endParts, int prefixEnd)
-    {
-        var startLen = startParts.Count;
-        var endLen = endParts.Count;
-
-        // Find how many parts match from the end
-        var matchLen = 0;
-        while (matchLen < startLen - prefixEnd && matchLen < endLen - prefixEnd)
-        {
-            var sp = startParts[startLen - 1 - matchLen];
-            var ep = endParts[endLen - 1 - matchLen];
-
-            if (!string.Equals(sp.Type, ep.Type, StringComparison.Ordinal) ||
-                !string.Equals(sp.Value, ep.Value, StringComparison.Ordinal))
-            {
-                break;
-            }
-
-            matchLen++;
-        }
-
-        if (matchLen == 0)
-        {
-            return 0;
-        }
-
-        // Check if the suffix starts at a natural boundary
-        // The first suffix part (counting from the end) should be preceded by a natural boundary literal
-        var firstSuffixIdx = startLen - matchLen;
-        var boundaryPart = startParts[firstSuffixIdx];
-        if (string.Equals(boundaryPart.Type, "literal", StringComparison.Ordinal))
-        {
-            var val = boundaryPart.Value;
-            // Reject single-char internal separators
-            if (val.Length == 1 && (val[0] == '/' || val[0] == ':' || val[0] == '.' || val[0] == '-'))
-            {
-                return 0;
-            }
-
-            // Accept multi-char literals like ", " as natural boundaries
-            return matchLen;
-        }
-
-        return 0;
-    }
-
-    /// <summary>
-    /// Converts a timezone ID to IANA format.
-    /// Windows uses names like "FLE Standard Time" but ECMA-402 requires IANA names like "Europe/Helsinki".
-    /// </summary>
-    private static string ToIanaTimeZoneId(string timeZoneId)
-    {
-        // UTC is already valid
-        if (string.Equals(timeZoneId, "UTC", StringComparison.OrdinalIgnoreCase))
-        {
-            return "UTC";
-        }
-
-        // Offset timezones are already valid (e.g., "+03:00")
-        if (timeZoneId.Length > 0 && (timeZoneId[0] == '+' || timeZoneId[0] == '-'))
-        {
-            return timeZoneId;
-        }
-
-#if NET8_0_OR_GREATER
-        // Try to convert Windows ID to IANA
-        if (TimeZoneInfo.TryConvertWindowsIdToIanaId(timeZoneId, out var ianaId))
-        {
-            return ianaId;
-        }
-#endif
-
-        // Check if it's already an IANA ID (contains '/')
-        if (timeZoneId.Contains('/'))
-        {
-            return timeZoneId;
-        }
-
-        // Fallback: try to get the IANA ID from the TimeZoneInfo
-        try
-        {
-            var tz = TimeZoneInfo.FindSystemTimeZoneById(timeZoneId);
-#if NET8_0_OR_GREATER
-            // On .NET 6+, check if HasIanaId is available
-            if (tz.HasIanaId)
-            {
-                return tz.Id;
-            }
-            // Try conversion again with the found timezone
-            if (TimeZoneInfo.TryConvertWindowsIdToIanaId(tz.Id, out ianaId))
-            {
-                return ianaId;
-            }
-#endif
-        }
-        catch
-        {
-            // Ignore errors
-        }
-
-        // Last resort: return as-is (won't pass validation but better than crashing)
-        return timeZoneId;
+        return effectiveDtf.FormatRangeToParts(start, startOrigYear, end, endOrigYear, isPlain);
     }
 }

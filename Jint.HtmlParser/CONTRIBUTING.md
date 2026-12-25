@@ -1,14 +1,15 @@
 # Contributing to Jint.HtmlParser
 
 Read [AGENTS.md](AGENTS.md) and the repository [instructions](../AGENTS.md) before editing.
-The [package README](README.md) owns supported embedding usage, parse defaults and threading limits.
+The [package pages](../docs/_content/packages/jint-htmlparser/index.md) own supported embedding usage, parse defaults
+and [threading limits](../docs/_content/packages/jint-htmlparser/limits-and-threading.md#share-immutable-inspection-safely).
 This guide owns implementation and verification recipes. The [architecture](../docs/design/html-parser.md)
 and [acceptance tracker](../docs/design/html-parser-completeness.md) retain design history and open gates;
 current contracts here take precedence over historical typed CSS proposals.
 
 ## Verification and acceptance
 
-Run fresh Release builds and relevant tests. The package ships net8.0 and net10.0; exercise both in CI.
+Run fresh Release builds and relevant tests. The package ships net10.0 and net11.0; exercise both in CI.
 A locally restricted framework run is partial evidence, not permission to remove a shipped framework.
 For a focused .NET 10 run from the repository root:
 
@@ -23,8 +24,9 @@ Review public API snapshots in `Jint.Tests.HtmlParser/Parsing/Verify/` when sign
 Browser integration changes also need the Browser suite and its internal-surface snapshot; do not
 accept snapshots as a substitute for verifying observable behavior.
 
-ACC-06 remains open. The package stays experimental even for repository GA version inputs;
-[the package version policy](README.md) describes the calculated version. Promotion needs a reviewed
+ACC-06 remains open. The package stays experimental even for repository GA version inputs: a prerelease
+version such as `5.0.0-preview.123` is kept, a stable one becomes `5.0.0-experimental-<BuildNumber>`
+(`-0` without a build number), also for an explicit `Version` or `PackageVersion`. Promotion needs a reviewed
 policy change and external acceptance evidence, not only friend tests. Browser's packed dependency must
 be an exact range around the calculated parser version because it binds parser internals. Treat NuGet
 NU1608 as an error in integrations that directly override that dependency.
@@ -76,9 +78,8 @@ and, in release builds only, a parser-only Linux net10.0 Native AOT publish/run.
 Browser AOT compatibility. Preserve `IsAotCompatible` only with warning-free trimming/AOT evidence.
 Private nuget.org trusted-publishing authorization remains an owner check before release.
 
-When changing these Markdown files, run the documentation lint, tooling tests, snippet currency check,
-production site build and generated link/anchor check from [the documentation instructions](../docs/README.md).
-Keep historical README heading links working through pointers when moving a contract.
+When changing these Markdown files, run the build of the site from [the documentation instructions](../docs/README.md#check).
+When you move a contract, update the links to it.
 
 ## Parser layers and demand
 
@@ -190,7 +191,7 @@ object; tokenizer slices keep their existing layout.
 Source slices are not a new public API or raw-markup provenance contract.
 
 For supported immutable inspection and synchronization requirements, see
-[Threading](README.md#threading).
+[Threading](../docs/_content/packages/jint-htmlparser/limits-and-threading.md#share-immutable-inspection-safely).
 
 `HtmlParserValueAccessBenchmark` measures complete parsing plus string or span
 consumption separately, so parse-only measurements cannot hide deferred work.
@@ -283,12 +284,16 @@ Other allocation rules the hot paths rely on:
 
 CSS intentionally targets [LightPanda](https://github.com/lightpanda-io/browser), not a rendering
 engine. Syntax, the complete existing selector engine, media queries, CSSOM mutation and
-style/media/supports/layer/import/font-face models remain. Every other at-rule is an opaque
+style/media/supports/layer/scope/import/font-face models remain. Every other at-rule is an opaque
 `CSSRule` retaining its source `cssText`; it contributes nothing to matching or the cascade.
 
 Declarations store property names, text and importance. A data-only catalog supplies known names,
 inheritance flags, a small initial-value table and the layout shorthands (overflow, flex, flex-flow,
-margin, padding, inset, gap, border-width/style). A small token grammar gate discards invalid
+margin, padding, inset, gap, border-width/style) and the box shorthands (`background`, `background-position`,
+`border`, its four sides, `border-color` and `mask`, in `CssBoxShorthands`; the `-webkit-mask` names are
+legacy aliases resolved by `CssPropertyRegistry.NormalizeName`), and `animation`/`transition` in
+`CssMotionShorthands`. A shorthand holding `var()` defers its
+expansion to the cascade, after substitution. A small token grammar gate discards invalid
 visibility/layout keywords, lengths, numeric ranges and shorthand arity before declarations replace
 earlier valid values. It covers display, visibility, position, float/clear, box sizing, direction/writing
 mode, whitespace, dimensions, physical insets, margins/padding, border widths/styles, font size/line
@@ -308,7 +313,7 @@ Intentional conveniences beyond LightPanda include the existing UA/shadow/import
 broader selectors/media conditions, synthetic flex geometry, and small textual `var()` substitution
 for ordinary properties (depth 32, bounded expansion). Custom properties themselves remain
 declared text and inherit. Variables resolve at the consuming element, not in a typed declaration
-environment; there is no deferred shorthand or token-graph substitution engine.
+environment; there is no token-graph substitution engine.
 Literal invalid declarations are discarded before cascading ([CSS Cascade §4.1](https://drafts.csswg.org/css-cascade-5/#declared)).
 CSS-wide keywords remain accepted; a declaration containing `var()` defers validity until substitution.
 An invalid substituted visibility/layout value defaults to inheritance or the initial value instead of
@@ -369,7 +374,8 @@ the public document API. The grant is a reviewed contract, not a convenience:
 
 - It covers native DOM hooks (`INodeAdoptionObserver`, mutation subscriptions,
   character data, shadow trees and slot assignment, live ranges), the form-control
-  state the selector matcher also reads (`Html*State`, `HtmlFormState`), the
+  state the selector matcher also reads (`Html*State`, `HtmlFormState`, and the popover
+  visibility state and top layer in `HtmlPopoverState`, whose removing steps run natively), the
   parser session and host requests Browser pumps on its page loop
   (`HtmlParserSession`, `HtmlHostRequest`), and the CSSOM, selector and cascade
   inputs (`Css.Model`, `SelectorMatcher`, `SelectorEnvironment`, `CssValueWork`,

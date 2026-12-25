@@ -1307,6 +1307,7 @@ public class AsyncModuleLoaderTests
                 ["./broken.js"] = "export const ok = 1;\nexport const = broken;",
             }));
             options.Modules.ExposeDetailedLoadErrors = true;
+            options.Constraints.PromiseTimeout = TestBudgets.WedgeCeiling;
         });
 
         var ex = Invoking(() => engine.Modules.Import("./broken.js"))

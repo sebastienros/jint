@@ -16,28 +16,35 @@ is one method — `DevToolsServerExtensions.AddBrowser(server, browser)`. Read
 target/runtime split and the manifest are there and none of it is repeated here.
 
 - **A target is a page and a runtime is a document.** `PageTarget : DevToolsTarget` holds what a client keeps
-  addressing — the identifier, the frame it names, the bindings, the new-document scripts, the emulation —
+  addressing — the identifier, the frame it names, the bindings, the emulation, and (through the page's own
+  store) the new-document scripts —
   and the engine under it is replaced on every navigation. The frame identifier **is** the target
   identifier: there is one scripted frame per page, and a client matching the frame it navigated against the
   context it evaluates in gets one string from both.
-- **`IPageObserver` is the only seam, and a page has exactly one observer.** Every event a client hears is
-  one of its calls turned into a protocol event. `DocumentCreated` runs after the window installer and
-  before the parse, on the loop, which is what makes it the place to replace the engine, re-install the
-  bindings and run `addScriptToEvaluateOnNewDocument` — all of which have to be in place before the
-  document's first inline script. `DocumentParsed` is the commit, with the runtime: it is the first moment
+- **`IPageObserver` is the page-lifecycle seam, and a page has exactly one observer.** Every navigation,
+  lifecycle and dialog event a client hears is one of its calls turned into a protocol event. `DocumentCreated` runs after the window installer and
+  before the parse, on the loop, which is what makes it the place to replace the engine and re-install the
+  bindings. `addScriptToEvaluateOnNewDocument` writes the **page's** store, the one `Page.AddInitScriptAsync`
+  writes, and the page runs it — with no client attached too — once the empty document exists, before the parser. `DocumentParsed` is the commit, with the runtime: it is the first moment
   there is a tree, so it is where anything that watches a document arms itself, and why the mutation bridge
   needs no field remembering an engine from before the parse.
 - **Frame commit is not engine creation.** Publish `lifecycleEvent(init)` and `frameNavigated` at
   `DocumentParsed`, before fulfilling the host's commit signal. Publishing the frame before the parse
   releases Playwright's click barrier while a parser-blocking script can still hide the success DOM.
-  Context replacement and new-document scripts still happen at `DocumentCreated`. Buffer navigation and
+  Context replacement still happens at `DocumentCreated`, the new-document scripts just after it. Buffer navigation and
   history notices raised during that parse until after its frame commit, or that commit consumes the next
   navigation or masks its URL. Chromium can commit a streaming document earlier; Jint's commit is the
   parsed-document boundary, not a promise to await unrelated later redirects or asynchronous scripts.
   Input delivered during the parse must await publication of notices it creates before replying, without
   blocking the loop. A failed parse discards its history notices, still publishes queued cross-document
   requests, and fails waiting input replies; none may leak into the next document's commit.
-- **Every command runs on the page loop**, so it may touch the DOM directly — and one that waits
+- **The console does not cross `IPageObserver`.** `Runtime.consoleAPICalled` comes
+  from `Jint.DevTools`' own `DevToolsConsoleSink`, which a `TargetRuntime` binds to — so
+  `BrowserEngineFactory` installs it, outermost and last, on every document's engine whether or not a
+  client is attached (#4589). Unbound it only forwards and asks for no stack trace. `ConsoleSinkDecorator`
+  and `EngineConfiguration` run before it and are wrapped; a host that replaces `Options.WebApi.Console.Sink`
+  after the engine is built has a page whose console no client hears.
+- **Every command runs on the page loop**, except those `PageTarget.RunsOffThread` names, so it may touch the DOM directly — and one that waits
   (`Page.navigate`) waits by `await`ing, never by blocking: the loop it is on runs the commit it waits for.
 - **`DOM` and `Input` are where a client stops evaluating and starts driving.** A node reaches a client as a
   `RemoteObject` the `DomRemoteObjectDescriber` named — `subtype: "node"`, the interface, `div#id.cls` — and
@@ -54,21 +61,17 @@ target/runtime split and the manifest are there and none of it is repeated here.
   rather than answered with zeros. `performSearch` is Chrome's three arms in Chrome's order — a selector,
   an XPath expression (the same evaluator `document.evaluate` answers from), then a text substring — and a
   query that is none of them contributes nothing rather than failing, because a search box is typed into
-  one character at a time. `Input` is `dispatchMouseEvent`, `dispatchKeyEvent`, `insertText` and an
-  `imeSetComposition` that is accepted and changes nothing; touch, drag and the synthesized gestures are
-  honestly `-32601`, and the public `Page.ClickAsync`/`TypeAsync`/`PressAsync` reach the same dispatcher
-  rather than a second one. **`DOM.setFileInputFiles` is the file chooser there is none of**: clicking an
+  one character at a time. **`DOM.setFileInputFiles` is the file chooser there is none of**: clicking an
   `<input type=file>` only records that a page asked for a picker, so this command, `Page.SetInputFilesAsync`
   and the Playwright adapter all run one algorithm, `Dom/Files/FileSelection`. It reads the host paths on the
   loop before it changes anything — a `File` here is memory the engine owns, not a handle, so a failed read
-  leaves the previous selection standing and is `-32000` naming the path rather than an empty selection. The keyboard's own rules are
-  one character at a time. `Input` is `dispatchMouseEvent`, `dispatchKeyEvent`, `dispatchTouchEvent`,
+  leaves the previous selection standing and is `-32000` naming the path rather than an empty selection. `Input` is `dispatchMouseEvent`, `dispatchKeyEvent`, `dispatchTouchEvent`,
   `insertText` and an `imeSetComposition` that is accepted and changes nothing; drag and the synthesized
   gestures are honestly `-32601`, and the public `Page.ClickAsync`/`TypeAsync`/`PressAsync`/`TapAsync` reach
   the same dispatcher rather than a second one. A touch is delivered whether or not
   `Emulation.setTouchEmulationEnabled` was sent — that command decides what a page *detects* — and the
   gesture's own rules are [`../Events/AGENTS.md`](../Events/AGENTS.md#touch-a-gesture-outlives-the-command). The keyboard's own rules are
-  [above](../Events/AGENTS.md#the-keyboard-and-the-editor-under-it).
+  in [the same file](../Events/AGENTS.md#the-keyboard-and-the-editor-under-it).
 - **A named isolated world is made again over every document.** Chrome does that, and Puppeteer and
   Playwright each create one utility world when they attach and then use it for the life of the page — so a
   world that ended with the first document leaves `$`, `$$` and `waitForSelector` waiting for a context that
@@ -91,15 +94,16 @@ target/runtime split and the manifest are there and none of it is repeated here.
   subresource, every `fetch` and `XMLHttpRequest` and a worker's module loads, so `Page.Requests` and the
   protocol say the same thing about the same request and the two domains share identifiers. **The
   notifications and the interception run on the transport thread, not the page loop**, and
-  [`Runtime/AGENTS.md`](../Runtime/AGENTS.md#the-request-log-is-the-protocols-seam-too) argues why moving them
-  would deadlock the one fetch a page cannot pump through. **The three commands that release a pause run
+  [the section on it](#the-request-log-is-the-protocols-seam-too) argues why moving them
+  would deadlock the one fetch a page cannot pump through. **The commands that answer a pause run
   there too**, which is what makes "a pause never blocks the loop's answer" unconditional rather than true
   with one exception: `PageTarget.RunsOffThread` names `Fetch.continueRequest`, `failRequest`,
-  `fulfillRequest` and `continueResponse` — they look one entry up and complete a promise, touching no
+  `fulfillRequest`, `continueResponse`, `continueWithAuth` and `getResponseBody` — the first five look one entry up
+  and complete a promise, the last reads the socket the loop is blocked on, all touching no
   engine, no `JsValue` and no node, which is the bar
   [`Jint.DevTools/AGENTS.md`](../../Jint.DevTools/AGENTS.md#the-thread-rule) sets — so a `<script src>` a
   running script inserted, fetched with the loop *blocked* rather than pumping, is released while it
-  blocks. **`continueResponse` is on that list for a reason no weaker than the other three's**: the loop is
+  blocks. **`continueResponse` is on that list for a reason no weaker than the request-stage commands'**: the loop is
   blocked on the *whole* fetch (`ParserDriver`'s `fetch.GetAwaiter().GetResult()`), from the request stage
   through the body read, so a response-stage pause holds it exactly as a request-stage pause does. `Fetch.enable` and `disable` are deliberately not named: they are the domain's
   own state, not a request's. The document's request carries the `loaderId` as its `requestId`, which is how
@@ -144,8 +148,8 @@ target/runtime split and the manifest are there and none of it is repeated here.
   so `requestTime` and `receiveHeaders*` are real and every phase behind the host's own `HttpClient` (proxy,
   DNS, connect, TLS, worker, push) is `-1`, the protocol's own value for a phase that did not happen here,
   rather than the zero that would read as one which happened instantly. **`Emulation` is no longer among any
-  of it either**: every command of that domain is either effective or an accepted no-op whose summary says
-  what there is none of.
+  of it either**: every command of that domain the manifest lists is either effective or an accepted no-op
+  whose summary says what there is none of.
 - **`Accessibility` publishes the tree `Accessibility/` computes**, in Chrome's `AXNode` shape with the `DOM`
   domain's `backendNodeId` on every node — which is what makes a node a client found by role one it can then
   measure and click. It is computed per request and never maintained, which is why `loadComplete` and
@@ -185,8 +189,7 @@ every parameter **shape** they sent it with, the second built out of each call's
 from the vendored protocol, because the two Playwright defects C7 found were shapes (`Target.getTargetInfo`
 with no parameters, a default-context page naming no context) and a name-only pin cannot see one —
 `PageProtocolManifestTests` (the page half of the property `Jint.Tests.DevTools`
-holds for the engine half), a suite per domain — `DomDomainTests`, `NetworkDomainTests`, `FetchDomainTests`,
-`EmulationDomainTests`, `AccessibilityDomainTests`, `FrontEndDomainTests` — and the two client suites, the
+holds for the engine half), a suite per domain (`*DomainTests`), and the two client suites, the
 only tests here that can claim client compatibility, because they are the only ones that satisfy a library
 nobody here wrote.
 
@@ -233,6 +236,14 @@ a second truth about the same request.
   remain and are not interchangeable: `setBlockedURLs`' deprecated `urls` are Chromium's unanchored `*`
   glob (`BlockedUrlGlob`), `Fetch.enable`'s are `base::MatchPattern` (`FetchUrlGlob`) — anchored, `?` for at
   most one character, backslash escapes, the fragment removed — and neither is URLPattern syntax.
+- **A host's routes answer through the same decision, after the listener.** `Page.RouteAsync` and
+  `BrowserContext.RouteAsync` fill `Runtime/PageRoutes`, which the recorder asks only about a hop the listener
+  let through (a protocol pause, a blocked URL and the offline switch decide first) and whose answer is a
+  `PageNetworkDecision` translated exactly as a `Fetch` pause's is — one interception, two clients. Unlike
+  a pause, which only awaits, a host matcher or handler may block, so `PageRouter` moves to the thread pool
+  when a script's `fetch` or a parser's subresource reaches it on the loop; its throw fails the request
+  rather than being swallowed, because a route is asked to decide. The context's `UrlFilter` still refuses the first hop before
+  either is asked.
 - **A navigation's request is addressed by its `loaderId`**, passed into `DocumentFetch.LoadAsync` rather
   than read from the page: the field still holds the document that is showing while the fetch is in flight,
   and a client tells the navigation apart from every other request by exactly that string.
@@ -251,9 +262,11 @@ a second truth about the same request.
 
 **The URL is the runtime's.** `PageRuntime.DocumentUrl` is what `location`, `document.URL` and relative
 resolution read, and `pushState` and a fragment navigation move it without reloading. `LocationInstaller`
-implements the script-visible interface and schedules navigation on the owning page loop. One divergence
-stays: `Options.WebApi.Fetch.BaseUrl` is read once per engine, so `fetch('./x')` after a `pushState` resolves
-against the URL the document *loaded* from. Closing it is an engine seam, not a second URL kept here.
+implements the script-visible interface and schedules navigation on the owning page loop. A script's request
+resolves against its realm's document base URL and sends that document's URL as its referrer, through the
+engine's `IEnvironmentSettingsProvider` seam (`PageRuntime` implements it), so a `pushState` and a
+`<base href>` move them too; `Options.WebApi.Fetch.BaseUrl` and `Referrer` only answer for a realm with no
+document yet.
 
 **The history entry is not the document.** Each loaded document gets an id and every entry carries one, so a
 traversal within a cluster (`pushState` siblings, a fragment) is same-document — `popstate`, `hashchange`, no

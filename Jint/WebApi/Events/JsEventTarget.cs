@@ -406,6 +406,24 @@ internal class JsEventTarget : ObjectInstance
     }
 
     /// <summary>
+    /// https://html.spec.whatwg.org/multipage/webappapis.html#erase-all-event-listeners-and-handlers — every
+    /// listener removed, event-handler attributes included, each through the removal algorithm so a dispatch
+    /// already in flight stops invoking it and an abort signal forgets it.
+    /// </summary>
+    internal void EraseEventListeners()
+    {
+        if (_listeners is not { Count: > 0 } listeners)
+        {
+            return;
+        }
+
+        foreach (var listener in listeners.ToArray())
+        {
+            RemoveListener(listener);
+        }
+    }
+
+    /// <summary>
     /// https://dom.spec.whatwg.org/#dom-eventtarget-removeeventlistener steps 2 and 3.
     /// </summary>
     internal void RemoveListener(string type, JsValue callback, bool capture)
@@ -618,13 +636,14 @@ internal class JsEventTarget : ObjectInstance
                     _engine.CleanUpAfterRunningScript();
                 }
             }
-            catch (JavaScriptException exception) when (_engine._webApi?.Diagnostics is { } diagnostics)
+            catch (Exception e) when (_engine._webApi?.Diagnostics is { } diagnostics && ThrowCompletion.Is(e))
             {
+                var exception = ThrowCompletion.ToJavaScriptException(e, callbackRealm);
                 ev.ListenersThrew = true;
                 // Inner invoke step 2.10: "If this throws an exception exception: Report exception for
                 // listener's callback's ... global object." Reporting it is what lets the dispatch carry on to
                 // the next listener, which is the behaviour a page relies on and which is only honest once
-                // there is somewhere for the report to go. Only a JavaScriptException: everything that bounds
+                // there is somewhere for the report to go. Only a throw completion: everything that bounds
                 // execution is a JintException but not one of these, so a constraint still stops the dispatch
                 // dead. With no sink there is no catch at all — see the class remarks.
                 //

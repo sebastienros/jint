@@ -1,0 +1,5 @@
+page: clr
+kind: fix
+title: "A wrapper's `Symbol.dispose` and `toJSON` belong to its realm"
+also: "4.18.2"
+refs: [3365, 3427]

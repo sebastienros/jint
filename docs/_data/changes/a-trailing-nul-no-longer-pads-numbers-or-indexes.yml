@@ -1,0 +1,5 @@
+page: language
+kind: fix
+title: "A trailing NUL no longer pads numbers or indexes"
+also: "4.18.2"
+refs: [3541, 3544]

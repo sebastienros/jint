@@ -356,7 +356,46 @@ public static class TypeConverter
         // a large negative index there and a positive one here, from the same source. Math.Truncate is
         // exact at any magnitude and is the same round-toward-zero this open-coded abs/floor/negate was
         // spelling out for the in-range case.
-        return Math.Truncate(number);
+        // The zero of the reals has no sign, but Math.Truncate(-0.5) is -0.0; adding +0.0 makes that +0.0 and changes
+        // no other value.
+        return Math.Truncate(number) + 0.0;
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-toabsoluteindex
+    /// </summary>
+    /// <remarks>
+    /// The answer can be out of range, or infinite, so compare it before casting it. A length is at most 2^53 - 1, which
+    /// makes every answer that is in range exact.
+    /// </remarks>
+    internal static double ToAbsoluteIndex(JsValue value, ulong length)
+    {
+        var integer = ToIntegerOrInfinity(value);
+        return integer < 0 ? (long) length + integer : integer;
+    }
+
+    /// <summary>
+    /// The result of clamping an integer or an infinity between 0 and <paramref name="length"/>.
+    /// </summary>
+    internal static ulong ClampIndex(double index, ulong length)
+    {
+        // Compared before the cast: a number outside the range of an integer type has no defined value in it. The cast goes
+        // through long because the direct one to ulong costs enough to show in indexOf of a short string.
+        return index <= 0 ? 0 : index >= (long) length ? length : (ulong) (long) index;
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-toclampedindex
+    /// </summary>
+    internal static ulong ToClampedIndex(JsValue value, ulong length) => ClampIndex(ToAbsoluteIndex(value, length), length);
+
+    /// <summary>
+    /// The start and the end of a range, as <c>slice</c> and <c>fill</c> read them: an undefined end is the length.
+    /// </summary>
+    internal static void ToClampedRange(JsValue start, JsValue end, ulong length, out ulong from, out ulong to)
+    {
+        from = ToClampedIndex(start, length);
+        to = end.IsUndefined() ? length : ToClampedIndex(end, length);
     }
 
     /// <summary>
@@ -493,20 +532,9 @@ public static class TypeConverter
             }
         }
 
-        var number = ToNumber(o);
-        if (double.IsNaN(number) || number == 0 || double.IsInfinity(number))
-        {
-            return 0;
-        }
-
-        var intValue = Math.Floor(Math.Abs(number));
-        if (number < 0)
-        {
-            intValue *= -1;
-        }
-
-        var int16Bit = intValue % 65_536; // 2^16
-        return (ushort) int16Bit;
+        // The low 16 bits of ToInt32 (the value modulo 2^32) are the value modulo 2^16. A CLR (ushort) cast of
+        // the double itself is not: from .NET 11 it saturates, so -1 became 0 rather than 65535.
+        return (ushort) ToInt32(ToNumber(o));
     }
 
     /// <summary>
@@ -516,7 +544,7 @@ public static class TypeConverter
     {
         return o._type == InternalTypes.Integer
             ? (short) o.AsInteger()
-            : (short) (long) ToNumber(o);
+            : (short) ToInt32(ToNumber(o));
     }
 
     /// <summary>
@@ -526,7 +554,7 @@ public static class TypeConverter
     {
         return o._type == InternalTypes.Integer
             ? (sbyte) o.AsInteger()
-            : (sbyte) (long) ToNumber(o);
+            : (sbyte) ToInt32(ToNumber(o));
     }
 
     /// <summary>
@@ -536,7 +564,7 @@ public static class TypeConverter
     {
         return o._type == InternalTypes.Integer
             ? (byte) o.AsInteger()
-            : (byte) (long) ToNumber(o);
+            : (byte) ToInt32(ToNumber(o));
     }
 
     /// <summary>
@@ -804,7 +832,10 @@ public static class TypeConverter
     {
         if (value is JsNumber jsNumber)
         {
-            return jsNumber._value;
+            // A Number key stands for the String ToPropertyKey makes of it, and ToString(-0) is "0": only the
+            // String "-0" is the canonical numeric string for -0. Adding +0 maps -0 to +0 and leaves every
+            // other value, NaN included, as it is, without a branch.
+            return jsNumber._value + 0d;
         }
 
         if (value is JsString jsString)
@@ -946,7 +977,11 @@ public static class TypeConverter
         // (double.Epsilon * 100, i.e. ~4.94e-322) instead classified every subnormal below it as the
         // integer zero, so String(Number.MIN_VALUE) answered "0" while (5e-324).toString(), which does
         // not come through here, answered "5e-324". JSON.stringify had the same hole.
-        return d > long.MinValue && d < long.MaxValue && d % 1 == 0;
+        // The range is the safe integers, not the long range: above 2^53 an integral double's exact
+        // value is not its shortest round-tripping spelling, which is what Number::toString produces
+        // (https://tc39.es/ecma262/#sec-numeric-types-number-tostring) - 2 ** 60 is "1152921504606847000",
+        // not the "1152921504606846976" a long prints.
+        return d >= -NumberConstructor.MaxSafeInteger && d <= NumberConstructor.MaxSafeInteger && d % 1 == 0;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

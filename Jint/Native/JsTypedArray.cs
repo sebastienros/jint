@@ -53,10 +53,22 @@ public sealed class JsTypedArray : ObjectInstance
 
     public uint Length => GetLength();
 
-    internal override uint GetLength()
+    internal uint GetLength()
     {
         var record = IntrinsicTypedArrayPrototype.MakeTypedArrayWithBufferWitnessRecord(this, ArrayBufferOrder.Unordered);
         return record.IsTypedArrayOutOfBounds ? 0 : record.TypedArrayLength;
+    }
+
+    /// <summary>
+    /// The bytes of the buffer that this view covers now, from its own byte offset. There are none once the buffer is detached
+    /// or ends before the view does. The span is a window onto the buffer, so a caller that keeps the bytes copies them.
+    /// </summary>
+    internal Span<byte> GetViewedBytes()
+    {
+        var record = IntrinsicTypedArrayPrototype.MakeTypedArrayWithBufferWitnessRecord(this, ArrayBufferOrder.Unordered);
+        return record.IsTypedArrayOutOfBounds
+            ? default
+            : _viewedArrayBuffer._arrayBufferData.AsSpan(_byteOffset, (int) record.TypedArrayByteLength);
     }
 
     public override bool PreventExtensions()
@@ -90,8 +102,6 @@ public sealed class JsTypedArray : ObjectInstance
             return true;
         }
     }
-
-    internal override bool IsArrayLike => true;
 
     internal override bool IsIntegerIndexedArray => true;
 
@@ -144,7 +154,11 @@ public sealed class JsTypedArray : ObjectInstance
                 return PropertyDescriptor.Undefined;
             }
 
-            return new PropertyDescriptor(value, PropertyFlag.ConfigurableEnumerableWritable);
+            // https://tc39.es/proposal-immutable-arraybuffer/#sec-typedarray-getownproperty
+            var flags = _viewedArrayBuffer.IsImmutableBuffer
+                ? PropertyFlag.OnlyEnumerable
+                : PropertyFlag.ConfigurableEnumerableWritable;
+            return new PropertyDescriptor(value, flags);
         }
 
         return base.GetOwnProperty(property);
@@ -162,7 +176,7 @@ public sealed class JsTypedArray : ObjectInstance
     /// method reports the property absent exactly when <c>IntegerIndexedElementGet</c> yields
     /// <c>undefined</c>, which it does exactly when <see cref="IsValidIntegerIndex(double)"/> is false (a
     /// valid index always decodes to a number or a BigInt, never <c>undefined</c>), and otherwise builds
-    /// a <see cref="PropertyFlag.ConfigurableEnumerableWritable"/> descriptor. Detached, out-of-bounds and
+    /// an enumerable descriptor, immutable buffer or not. Detached, out-of-bounds and
     /// length-tracking buffers are all covered because <c>IsValidIntegerIndex</c> is the same witness the
     /// element read consults. Non-index keys keep the ordinary lookup.
     /// </remarks>
@@ -201,6 +215,13 @@ public sealed class JsTypedArray : ObjectInstance
         var numericIndex = TypeConverter.CanonicalNumericIndexString(property);
         if (numericIndex is not null)
         {
+            // https://tc39.es/proposal-immutable-arraybuffer/#sec-typedarray-set
+            // Refused before the value is converted, whatever the receiver and even out of bounds.
+            if (_viewedArrayBuffer.IsImmutableBuffer)
+            {
+                return false;
+            }
+
             if (ReferenceEquals(this, receiver))
             {
                 IntegerIndexedElementSet(numericIndex.Value, value);
@@ -227,6 +248,14 @@ public sealed class JsTypedArray : ObjectInstance
             if (!IsValidIntegerIndex(numericIndex.Value))
             {
                 return false;
+            }
+
+            // https://tc39.es/proposal-immutable-arraybuffer/#sec-typedarray-defineownproperty
+            // The current descriptor is neither configurable nor writable, so validation accepts only a
+            // restatement of it, and refuses a new value even when it would convert to the current one.
+            if (_viewedArrayBuffer.IsImmutableBuffer)
+            {
+                return ValidateAndApplyPropertyDescriptor(this, property, extensible: false, desc, GetOwnProperty(property));
             }
 
             if (desc is { ConfigurableSet: true, Configurable: false })
@@ -270,26 +299,30 @@ public sealed class JsTypedArray : ObjectInstance
     /// </summary>
     public override List<JsValue> GetOwnPropertyKeys(Types types = Types.Empty | Types.String | Types.Symbol)
     {
-        var taRecord = IntrinsicTypedArrayPrototype.MakeTypedArrayWithBufferWitnessRecord(this, ArrayBufferOrder.SeqCst);
         var keys = new List<JsValue>();
-        if (!taRecord.IsTypedArrayOutOfBounds)
+        if ((types & Types.String) != Types.Empty)
         {
-            var length = GetLength();
-            for (uint i = 0; i < length; ++i)
+            var taRecord = IntrinsicTypedArrayPrototype.MakeTypedArrayWithBufferWitnessRecord(this, ArrayBufferOrder.SeqCst);
+            if (!taRecord.IsTypedArrayOutOfBounds)
             {
-                keys.Add(JsString.Create(i));
+                var length = GetLength();
+                for (uint i = 0; i < length; ++i)
+                {
+                    keys.Add(JsString.Create(i));
+                }
+            }
+
+            if (_properties is not null)
+            {
+                foreach (var pair in _properties)
+                {
+                    keys.Add(pair.Key.Name);
+                }
             }
         }
 
-        if (_properties is not null)
-        {
-            foreach (var pair in _properties)
-            {
-                keys.Add(pair.Key.Name);
-            }
-        }
-
-        if (_symbols is not null)
+        // https://tc39.es/ecma262/#sec-getownpropertykeys keeps only the keys of the requested type
+        if ((types & Types.Symbol) != Types.Empty && _symbols is not null)
         {
             foreach (var pair in _symbols)
             {
@@ -468,9 +501,9 @@ public sealed class JsTypedArray : ObjectInstance
 
     internal T[] ToNativeArray<T>()
     {
-        if (_byteOffset == 0 && typeof(T) == typeof(byte) && _arrayElementType == TypedArrayElementType.Uint8)
+        if (typeof(T) == typeof(byte) && _arrayElementType == TypedArrayElementType.Uint8)
         {
-            var result = _viewedArrayBuffer._arrayBufferData.AsSpan().Slice(0, (int) GetLength()).ToArray() as T[];
+            var result = GetViewedBytes().ToArray() as T[];
             if (result != null)
             {
                 return result;

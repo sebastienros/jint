@@ -6,8 +6,9 @@ paths:
   - "tools/sync_html5lib_corpus.py"
 ---
 
-Read [Jint.HtmlParser/AGENTS.md](../../Jint.HtmlParser/AGENTS.md) before editing: it defines parser/Browser
-ownership, experimental APIs, limits, cooperative work, source ownership and threading.
-[The contributor guide](../../Jint.HtmlParser/CONTRIBUTING.md) holds regeneration, corpus and package/AOT
-recipes; [the package README](../../Jint.HtmlParser/README.md) holds embedding usage and defaults.
-Read [Jint.Tests/AGENTS.md](../../Jint.Tests/AGENTS.md) before writing parser tests.
+[`Jint.HtmlParser/AGENTS.md`](../../Jint.HtmlParser/AGENTS.md) governs the parser, its tests and its package contracts. It loads
+when you open a file under `Jint.HtmlParser/`. The tests and `tools/` do not load it, so read it first when the
+change is only there, and [`Jint.Tests/AGENTS.md`](../../Jint.Tests/AGENTS.md) before you write a parser test.
+
+[The contributor guide](../../Jint.HtmlParser/CONTRIBUTING.md) holds the regeneration, corpus and package/AOT
+recipes, and [the package README](../../Jint.HtmlParser/README.md) embedding usage and defaults.

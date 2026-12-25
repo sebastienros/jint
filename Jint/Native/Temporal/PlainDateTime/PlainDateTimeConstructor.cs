@@ -46,21 +46,12 @@ internal sealed partial class PlainDateTimeConstructor : Constructor
                 TemporalHelpers.GetOverflowOption(_realm, optionsValue);
             }
 
-            return ToTemporalDateTime(item, "constrain");
+            return ToTemporalDateTime(item);
         }
 
-        // For strings, parse first (fail fast if invalid), then read options
         if (item.IsString())
         {
-            // Parse string first - this will throw if string is invalid
-            var result = ToTemporalDateTime(item, "constrain");
-            // Only read options if parsing succeeded
-            if (!optionsValue.IsUndefined())
-            {
-                TemporalHelpers.GetOverflowOption(_realm, optionsValue);
-            }
-
-            return result;
+            return ToTemporalDateTimeFromString(item.ToString(), optionsValue);
         }
 
         // For objects, read fields first, then options (order matters for observable side effects)
@@ -81,8 +72,8 @@ internal sealed partial class PlainDateTimeConstructor : Constructor
     private JsNumber Compare(JsValue thisObject, JsValue one, JsValue two)
     {
         return JsNumber.Create(TemporalHelpers.CompareIsoDateTimes(
-            ToTemporalDateTime(one, "constrain").IsoDateTime,
-            ToTemporalDateTime(two, "constrain").IsoDateTime));
+            ToTemporalDateTime(one).IsoDateTime,
+            ToTemporalDateTime(two).IsoDateTime));
     }
 
     protected internal override JsValue Call(JsValue thisObject, JsCallArguments arguments)
@@ -107,35 +98,7 @@ internal sealed partial class PlainDateTimeConstructor : Constructor
         var nanosecond = TemporalHelpers.ToIntegerWithTruncationAsInt(_realm, arguments.At(8), 0);
         var calendarArg = arguments.At(9);
 
-        string calendar;
-        if (calendarArg.IsUndefined())
-        {
-            calendar = "iso8601";
-        }
-        else
-        {
-            // Calendar must be a string, not other types
-            if (!calendarArg.IsString())
-            {
-                Throw.TypeError(_realm, "calendar must be a string");
-            }
-
-            var calendarStr = TypeConverter.ToString(calendarArg);
-
-            // Calendar argument must be a calendar ID, not an ISO string
-            if (TemporalHelpers.LooksLikeIsoDateString(calendarStr))
-            {
-                Throw.RangeError(_realm, $"Unsupported calendar: {calendarStr}");
-            }
-
-            var canonical = TemporalHelpers.CanonicalizeCalendar(_engine, calendarStr);
-            if (canonical is null)
-            {
-                Throw.RangeError(_realm, $"Unsupported calendar: {calendarStr}");
-            }
-
-            calendar = canonical;
-        }
+        var calendar = TemporalHelpers.ToConstructorCalendar(_engine, _realm, calendarArg);
 
         // Validate ISO date limits
         if (!TemporalHelpers.IsValidIsoDateTime(year, month, day))
@@ -178,7 +141,7 @@ internal sealed partial class PlainDateTimeConstructor : Constructor
     /// <summary>
     /// https://tc39.es/proposal-temporal/#sec-temporal-totemporaldatetime
     /// </summary>
-    internal JsPlainDateTime ToTemporalDateTime(JsValue item, string overflow)
+    internal JsPlainDateTime ToTemporalDateTime(JsValue item)
     {
         if (item is JsPlainDateTime plainDateTime)
         {
@@ -200,540 +163,51 @@ internal sealed partial class PlainDateTimeConstructor : Constructor
 
         if (item.IsString())
         {
-            var str = item.ToString();
-            var parsed = ParseDateTimeString(str);
-            if (parsed.Error is not null)
-            {
-                Throw.RangeError(_realm, parsed.Error);
-            }
-
-            if (parsed.DateTime is null)
-            {
-                Throw.RangeError(_realm, "Invalid date-time string");
-            }
-
-            return Construct(parsed.DateTime.Value, TemporalHelpers.ExtractCalendarIdentifierFromString(_engine, str));
+            return ToTemporalDateTimeFromString(item.ToString(), Undefined);
         }
 
         if (item.IsObject())
         {
-            // For internal callers that pass objects, use the overflow parameter
-            var obj = item.AsObject();
-            return ToTemporalDateTimeFromFields(obj, Undefined);
+            return ToTemporalDateTimeFromFields(item.AsObject(), Undefined);
         }
 
         Throw.TypeError(_realm, "Invalid date-time");
         return null!;
     }
 
-    private JsPlainDateTime ToTemporalDateTimeFromFields(ObjectInstance obj, JsValue optionsValue)
+    /// <summary>
+    /// The string steps of https://tc39.es/proposal-temporal/#sec-temporal-totemporaldatetime.
+    /// The options are read once the string is known to be valid, and before its date is checked against the limits.
+    /// </summary>
+    private JsPlainDateTime ToTemporalDateTimeFromString(string item, JsValue options)
     {
-        // Read and process properties in alphabetical order per spec
-        // Each property must be read and converted before moving to the next
-        // Order: calendar, day, hour, microsecond, millisecond, minute, month, monthCode, nanosecond, second, year
-
-        // 1. calendar - read and process immediately
-        var calendarProp = obj.Get("calendar");
-        string calendar = "iso8601";
-        if (!calendarProp.IsUndefined())
+        var parts = TemporalHelpers.ParsePlainString(_engine, _realm, item, out var calendar);
+        if (parts.Date is null)
         {
-            // Use ToTemporalCalendarIdentifier for spec-compliant conversion
-            // This handles Temporal objects (fast path) and string calendars
-            calendar = TemporalHelpers.ToTemporalCalendarIdentifier(_engine, _realm, calendarProp);
+            Throw.RangeError(_realm, "Invalid date-time string");
         }
 
-        TemporalHelpers.RejectTemporalUnsupportedCalendar(_engine, _realm, calendar);
+        TemporalHelpers.GetOverflowOption(_realm, options);
 
-        // 2. day - read and convert immediately
-        var dayValue = obj.Get("day");
-        if (dayValue.IsUndefined())
+        var date = parts.Date.Value;
+        var time = parts.Time ?? new IsoTime(0, 0, 0, 0, 0, 0);
+        if (!TemporalHelpers.IsValidIsoDateTime(date.Year, date.Month, date.Day, time.Hour, time.Minute, time.Second, time.Millisecond, time.Microsecond, time.Nanosecond))
         {
-            Throw.TypeError(_realm, "Missing day");
+            Throw.RangeError(_realm, "Date-time is outside valid range");
         }
 
-        var day = TemporalHelpers.ToPositiveIntegerWithTruncation(_realm, dayValue);
-
-        // 2.5. era/eraYear - read for era-supporting calendars (alphabetically between day and hour)
-        var eraYear = TemporalHelpers.ReadEraFields(_realm, obj, calendar);
-
-        // 3. hour - read and convert immediately
-        var hourValue = obj.Get("hour");
-        var hour = hourValue.IsUndefined() ? 0 : TemporalHelpers.ToIntegerWithTruncationAsInt(_realm, hourValue);
-
-        // 4. microsecond - read and convert immediately
-        var microsecondValue = obj.Get("microsecond");
-        var microsecond = microsecondValue.IsUndefined() ? 0 : TemporalHelpers.ToIntegerWithTruncationAsInt(_realm, microsecondValue);
-
-        // 5. millisecond - read and convert immediately
-        var millisecondValue = obj.Get("millisecond");
-        var millisecond = millisecondValue.IsUndefined() ? 0 : TemporalHelpers.ToIntegerWithTruncationAsInt(_realm, millisecondValue);
-
-        // 6. minute - read and convert immediately
-        var minuteValue = obj.Get("minute");
-        var minute = minuteValue.IsUndefined() ? 0 : TemporalHelpers.ToIntegerWithTruncationAsInt(_realm, minuteValue);
-
-        // 7. month - read and convert immediately
-        var monthValue = obj.Get("month");
-        int month = 0;
-        if (!monthValue.IsUndefined())
-        {
-            month = TemporalHelpers.ToPositiveIntegerWithTruncation(_realm, monthValue);
-        }
-
-        // 8. monthCode - read and convert immediately, validate well-formedness
-        var monthCodeValue = obj.Get("monthCode");
-        string? monthCodeStr = null;
-        int monthFromCode = 0;
-        if (!monthCodeValue.IsUndefined())
-        {
-            // monthCode must be a string (per spec)
-            // Handle objects specially: call ToPrimitive and ensure result is a string
-            if (monthCodeValue.IsObject())
-            {
-                var primitive = TypeConverter.ToPrimitive(monthCodeValue, Types.String);
-                if (!primitive.IsString())
-                {
-                    Throw.TypeError(_realm, "monthCode must be a string");
-                }
-
-                monthCodeStr = primitive.ToString();
-            }
-            else if (monthCodeValue.IsString())
-            {
-                monthCodeStr = TypeConverter.ToString(monthCodeValue);
-            }
-            else
-            {
-                // Number, BigInt, Boolean, Null - reject; Symbol throws from ToString
-                if (monthCodeValue.Type != Types.Symbol)
-                {
-                    Throw.TypeError(_realm, "monthCode must be a string");
-                }
-
-                monthCodeStr = TypeConverter.ToString(monthCodeValue);
-            }
-
-            // Validate well-formedness (format) - this happens before year type validation
-            monthFromCode = TemporalHelpers.ParseMonthCode(_realm, monthCodeStr);
-        }
-
-        // 9. nanosecond - read and convert immediately
-        var nanosecondValue = obj.Get("nanosecond");
-        var nanosecond = nanosecondValue.IsUndefined() ? 0 : TemporalHelpers.ToIntegerWithTruncationAsInt(_realm, nanosecondValue);
-
-        // 10. second - read and convert immediately
-        var secondValue = obj.Get("second");
-        var second = secondValue.IsUndefined() ? 0 : TemporalHelpers.ToIntegerWithTruncationAsInt(_realm, secondValue);
-
-        // 11. year - use eraYear if computed, otherwise read from property.
-        var year = TemporalHelpers.ResolveYearFromEraOrYear(_realm, obj, eraYear, requireYear: true, out _);
-
-        // 12. Read options.overflow AFTER all fields (but BEFORE algorithmic validation)
-        var overflow = optionsValue.IsUndefined() ? "constrain" : TemporalHelpers.GetOverflowOption(_realm, optionsValue);
-
-        // NOW validate monthCode suitability (ISO calendar checks) - after year type validation AND options reading
-        if (monthCodeStr is not null && string.Equals(calendar, "iso8601", StringComparison.Ordinal))
-        {
-            // Check for leap month suffix (not allowed in ISO calendar)
-            if (monthCodeStr.Length == 4 && monthCodeStr[3] == 'L')
-            {
-                Throw.RangeError(_realm, $"Leap months are not valid for ISO 8601 calendar: {monthCodeStr}");
-            }
-
-            // Check month is in range 01-12 (not 00, 13, etc.)
-            if (monthFromCode < 1 || monthFromCode > 12)
-            {
-                Throw.RangeError(_realm, $"Month {monthFromCode} is not valid for ISO 8601 calendar");
-            }
-        }
-
-        // Required-field check (TypeError) MUST come before mismatch check (RangeError).
-        if (month == 0 && monthCodeStr is null)
-        {
-            Throw.TypeError(_realm, "Missing month/monthCode");
-        }
-
-        // Range validation: month/monthCode mismatch — must come AFTER required-field checks.
-        month = TemporalHelpers.ValidateMonthAndMonthCode(_realm, calendar, year, month, monthCodeStr, monthFromCode);
-
-        // Validate year range for ISO calendars only (non-ISO will validate during conversion)
-        if (TemporalHelpers.IsGregorianBasedCalendar(calendar) && (year < -271821 || year > 275760))
-        {
-            Throw.RangeError(_realm, "Date is outside valid range");
-        }
-
-        var date = TemporalHelpers.CalendarDateToISO(_engine, _realm, calendar, year, month, day, overflow, monthCodeStr);
-        if (date is null)
-        {
-            Throw.RangeError(_realm, "Invalid date");
-        }
-
-        var time = TemporalHelpers.RegulateIsoTime(hour, minute, second, millisecond, microsecond, nanosecond, overflow);
-        if (time is null)
-        {
-            Throw.RangeError(_realm, "Invalid time");
-        }
-
-        return Construct(new IsoDateTime(date.Value, time.Value), calendar);
+        return Construct(new IsoDateTime(date, time), calendar);
     }
 
     /// <summary>
-    /// Parses a PlainDateTime string according to the Temporal spec.
-    /// Returns null for invalid strings, but may also throw for specific violations.
+    /// The property bag steps of https://tc39.es/proposal-temporal/#sec-temporal-totemporaldatetime.
     /// </summary>
-    private static ParsedDateTimeResult ParseDateTimeString(string input)
+    private JsPlainDateTime ToTemporalDateTimeFromFields(ObjectInstance obj, JsValue options)
     {
-        // Empty strings are invalid
-        if (string.IsNullOrEmpty(input))
-        {
-            return default;
-        }
+        var calendar = TemporalHelpers.ToTemporalCalendarIdentifierWithIsoDefault(_engine, _realm, obj);
+        var fields = CalendarFieldsRecord.Read(_engine, _realm, obj, calendar, CalendarFieldNames.Date | CalendarFieldNames.Time);
+        var overflow = TemporalHelpers.GetOverflowOption(_realm, options);
 
-        // Try to parse as ISO date-time
-        // Accept both 'T' (uppercase), 't' (lowercase), and space as time separators
-        var tIndex = input.IndexOf('T');
-        if (tIndex < 0)
-            tIndex = input.IndexOf('t');
-        if (tIndex < 0)
-            tIndex = input.IndexOf(' ');
-
-        string dateString;
-        string timeString;
-
-        if (tIndex < 0)
-        {
-            // No time part, try parsing as date only
-            dateString = input;
-            timeString = "";
-
-            // Check for negative zero year
-            if (TemporalHelpers.IsNegativeZeroYear(ExtractYearString(dateString)))
-            {
-                return new ParsedDateTimeResult(null, "Negative zero year is not allowed");
-            }
-
-            // Date-only strings (no time component) cannot have UTC designators or offsets
-            // Per spec: "2022-09-15Z" or "2022-09-15+00:00" are invalid for PlainDateTime
-            // Same validation as PlainDate - reject Z, +, or excess dashes indicating offsets
-            var isExtendedYear = dateString.Length > 0 && (dateString[0] == '+' || dateString[0] == '-');
-            var expectedDashes = isExtendedYear ? 3 : 2;
-            var dashCount = 0;
-
-            for (var i = 0; i < dateString.Length; i++)
-            {
-                var c = dateString[i];
-
-                // Z is invalid for date-only strings
-                if (c == 'Z' || c == 'z')
-                {
-                    return new ParsedDateTimeResult(null, "UTC designator not valid for date-only string");
-                }
-
-                // + at any position except 0 (extended year sign) is an offset sign
-                if (c == '+' && i > 0)
-                {
-                    return new ParsedDateTimeResult(null, "UTC offset not valid for date-only string");
-                }
-
-                // Count dashes - more than expected means there's an offset
-                if (c == '-')
-                {
-                    dashCount++;
-                    if (dashCount > expectedDashes)
-                    {
-                        return new ParsedDateTimeResult(null, "UTC offset not valid for date-only string");
-                    }
-                }
-            }
-
-            var dateOnly = TemporalHelpers.ParseIsoDate(dateString);
-            if (dateOnly is null)
-            {
-                return new ParsedDateTimeResult(null, "Invalid date string");
-            }
-
-            // Check date limits - validate full date-time with midnight time
-            if (!TemporalHelpers.IsValidIsoDateTime(dateOnly.Value.Year, dateOnly.Value.Month, dateOnly.Value.Day, 0, 0, 0, 0, 0, 0))
-            {
-                return new ParsedDateTimeResult(null, "Date is outside valid range");
-            }
-
-            return new ParsedDateTimeResult(new IsoDateTime(dateOnly.Value, new IsoTime(0, 0, 0, 0, 0, 0)), null);
-        }
-
-        dateString = input.Substring(0, tIndex);
-        var remainder = input.Substring(tIndex + 1);
-
-        // Check for negative zero year
-        if (TemporalHelpers.IsNegativeZeroYear(ExtractYearString(dateString)))
-        {
-            return new ParsedDateTimeResult(null, "Negative zero year is not allowed");
-        }
-
-        // Parse time and annotations
-        var timeZoneCount = 0;
-        var calendarCount = 0;
-        var hasCriticalCalendar = false;
-        var hasUtcDesignator = false;
-
-        // Find where time ends and annotations begin
-        var timeEnd = remainder.Length;
-
-        // Check for Z or offset before brackets
-        for (var i = 0; i < remainder.Length; i++)
-        {
-            var c = remainder[i];
-
-            if (c == 'Z' || c == 'z')
-            {
-                hasUtcDesignator = true;
-                timeEnd = System.Math.Min(timeEnd, i);
-                break;
-            }
-
-            if ((c == '+' || c == '-') && i > 0)
-            {
-                // Check if this could be an offset (not just a negative sign in ISO date-time)
-                // Offset should follow time: HH:MM[:SS[.sss...]][+-]HH:MM
-                timeEnd = System.Math.Min(timeEnd, i);
-                break;
-            }
-
-            if (c == '[')
-            {
-                timeEnd = i;
-                break;
-            }
-        }
-
-        // PlainDateTime cannot have UTC designator
-        if (hasUtcDesignator)
-        {
-            return new ParsedDateTimeResult(null, "UTC designator Z is not allowed for PlainDateTime");
-        }
-
-        // PlainDateTime CAN have numeric UTC offset (it will be ignored)
-        // Per spec: offsets in PlainDateTime strings are allowed but have no effect
-        // Example: "1976-11-18T15:23:30.1+00:00" is valid, offset is simply ignored
-
-        timeString = remainder.Substring(0, timeEnd);
-
-        // Parse annotations in brackets
-        var pos = timeEnd;
-        // Validate and skip offset portion (+HH:MM or +HH:MM:SS or similar)
-        if (pos < remainder.Length && (remainder[pos] == '+' || remainder[pos] == '-'))
-        {
-            var offsetStart = pos;
-            pos++;
-            // Consume valid offset characters (digits, colons, dots/commas for fractions)
-            while (pos < remainder.Length && (char.IsDigit(remainder[pos]) || remainder[pos] == ':' || remainder[pos] == '.' || remainder[pos] == ','))
-            {
-                pos++;
-            }
-
-            // Validate the offset format
-            var offsetStr = remainder.Substring(offsetStart + 1, pos - offsetStart - 1);
-            if (!IsValidOffsetFormat(offsetStr))
-            {
-                return new ParsedDateTimeResult(null, "Invalid UTC offset format");
-            }
-        }
-
-        while (pos < remainder.Length)
-        {
-            if (remainder[pos] == '[')
-            {
-                var endBracket = remainder.IndexOf(']', pos);
-                if (endBracket < 0)
-                {
-                    return new ParsedDateTimeResult(null, "Unclosed bracket annotation");
-                }
-
-                var annotation = remainder.Substring(pos + 1, endBracket - pos - 1);
-
-                // Check for critical flag (!) - strip it for checking annotation type
-                var isCritical = annotation.Length > 0 && annotation[0] == '!';
-                var annotationContent = isCritical ? annotation.Substring(1) : annotation;
-
-                // Check for key-value annotations (contains '=')
-                var equalsIdx = annotationContent.IndexOf('=');
-                if (equalsIdx >= 0)
-                {
-                    // Key-value annotation - validate that key is lowercase only
-                    var key = annotationContent.Substring(0, equalsIdx);
-                    if (!TemporalHelpers.IsLowercaseAnnotationKey(key))
-                    {
-                        return new ParsedDateTimeResult(null, "Annotation keys must be lowercase");
-                    }
-
-                    // Check if it's a calendar annotation (u-ca=...)
-                    if (StartsWithOrdinal(annotationContent, "u-ca="))
-                    {
-                        // Calendar annotation
-                        calendarCount++;
-                        if (isCritical)
-                        {
-                            hasCriticalCalendar = true;
-                        }
-                    }
-                    else
-                    {
-                        // Unknown key annotation - accepted unless critical
-                        if (isCritical)
-                        {
-                            return new ParsedDateTimeResult(null, "Critical unknown annotation");
-                        }
-                        // Non-critical unknown annotations are accepted (just ignored)
-                    }
-                }
-                else
-                {
-                    // Time zone annotation (no '=' sign) - critical flag is ignored
-                    timeZoneCount++;
-                }
-
-                pos = endBracket + 1;
-            }
-            else
-            {
-                // Trailing junk after annotations or offset
-                return new ParsedDateTimeResult(null, "Trailing characters after annotations");
-            }
-        }
-
-        // Check for multiple time zones
-        if (timeZoneCount > 1)
-        {
-            return new ParsedDateTimeResult(null, "Multiple time zone annotations");
-        }
-
-        // Validate: Multiple calendar annotations with any critical flag is invalid
-        if (calendarCount > 1 && hasCriticalCalendar)
-        {
-            return new ParsedDateTimeResult(null, "Multiple calendar annotations with critical flag");
-        }
-
-        var date = TemporalHelpers.ParseIsoDate(dateString);
-        if (date is null)
-        {
-            return new ParsedDateTimeResult(null, "Invalid date string");
-        }
-
-        // A trailing T with no time digits is invalid (e.g., "2020-01-01T")
-        if (string.IsNullOrEmpty(timeString))
-        {
-            return new ParsedDateTimeResult(null, "Invalid time string");
-        }
-
-        var time = TemporalHelpers.ParseIsoTime(timeString);
-        if (time is null)
-        {
-            return new ParsedDateTimeResult(null, "Invalid time string");
-        }
-
-        var resultTime = time ?? new IsoTime(0, 0, 0, 0, 0, 0);
-
-        // Check date-time limits with full time components
-        if (!TemporalHelpers.IsValidIsoDateTime(date.Value.Year, date.Value.Month, date.Value.Day,
-                resultTime.Hour, resultTime.Minute, resultTime.Second,
-                resultTime.Millisecond, resultTime.Microsecond, resultTime.Nanosecond))
-        {
-            return new ParsedDateTimeResult(null, "Date-time is outside valid range");
-        }
-
-        return new ParsedDateTimeResult(new IsoDateTime(date.Value, resultTime), null);
+        return Construct(fields.ToIsoDateTime(_engine, _realm, calendar, overflow), calendar);
     }
-
-    private static bool StartsWithOrdinal(string str, string prefix)
-    {
-        if (str.Length < prefix.Length)
-            return false;
-        for (var i = 0; i < prefix.Length; i++)
-        {
-            if (str[i] != prefix[i])
-                return false;
-        }
-
-        return true;
-    }
-
-    private static string ExtractYearString(string dateString)
-    {
-        // Extract the year portion from a date string
-        // Handles both YYYY-MM-DD and [+-]YYYYYY-MM-DD formats
-        var startIndex = (dateString.Length > 0 && (dateString[0] == '-' || dateString[0] == '+')) ? 1 : 0;
-        var firstDash = dateString.IndexOf('-', startIndex);
-        if (firstDash < 0)
-            return dateString;
-        return dateString.Substring(0, firstDash);
-    }
-
-
-    /// <summary>
-    /// Validates offset format: HH, HHMM, HH:MM, HHMMSS, HH:MM:SS (with optional fractional seconds).
-    /// Separator style must be consistent (all colons or none).
-    /// </summary>
-    private static bool IsValidOffsetFormat(string offset)
-    {
-        if (offset.Length < 2)
-            return false;
-
-        // Must start with 2 digits (hours)
-        if (!char.IsDigit(offset[0]) || !char.IsDigit(offset[1]))
-            return false;
-
-        if (offset.Length == 2)
-            return true; // Just HH
-
-        var hasColon = offset[2] == ':';
-
-        if (hasColon)
-        {
-            // Extended format: HH:MM or HH:MM:SS[.fff...]
-            if (offset.Length < 5 || !char.IsDigit(offset[3]) || !char.IsDigit(offset[4]))
-                return false;
-            if (offset.Length == 5)
-                return true; // HH:MM
-            if (offset[5] != ':')
-                return false; // Must have colon before seconds
-            if (offset.Length < 8 || !char.IsDigit(offset[6]) || !char.IsDigit(offset[7]))
-                return false;
-            if (offset.Length == 8)
-                return true; // HH:MM:SS
-            // Fractional seconds: must have separator and 1-9 fraction digits
-            if (offset[8] != '.' && offset[8] != ',')
-                return false;
-            var fractionDigits = offset.Length - 9;
-            return fractionDigits >= 1 && fractionDigits <= 9 && AllDigits(offset.AsSpan(9));
-        }
-        else
-        {
-            // Basic format: HHMM or HHMMSS[.fff...]
-            if (!char.IsDigit(offset[2]) || !char.IsDigit(offset[3]))
-                return false;
-            if (offset.Length == 4)
-                return true; // HHMM
-            if (!char.IsDigit(offset[4]) || !char.IsDigit(offset[5]))
-                return false;
-            if (offset.Length == 6)
-                return true; // HHMMSS
-            // Fractional seconds: must have separator and 1-9 fraction digits
-            if (offset[6] != '.' && offset[6] != ',')
-                return false;
-            var fractionDigits = offset.Length - 7;
-            return fractionDigits >= 1 && fractionDigits <= 9 && AllDigits(offset.AsSpan(7));
-        }
-    }
-
-    private static bool AllDigits(ReadOnlySpan<char> span)
-    {
-        foreach (var c in span)
-        {
-            if (!char.IsDigit(c))
-                return false;
-        }
-        return true;
-    }
-
-    private readonly record struct ParsedDateTimeResult(IsoDateTime? DateTime, string? Error);
 }

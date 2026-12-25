@@ -39,7 +39,7 @@ starts sharing an engine fails somewhere else, intermittently, in a test nobody 
 ## Local Microsoft Testing Platform runs
 
 All NUnit test projects use MTP v2 through `NUnit3TestAdapter`, with `EnableNUnitRunner`
-and `OutputType=Exe`. The .NET 10 SDK selects the native MTP runner via `global.json`.
+and `OutputType=Exe`. The .NET 11 SDK selects the native MTP runner via `global.json`.
 `dotnet test --project <project> -c Release --filter "FullyQualifiedName~<fixture>"`
 builds and runs a filtered suite;
 `dotnet run --project <project> -c Release -f <framework> -- --timeout 30s`
@@ -102,6 +102,8 @@ is exactly how two suites compiled from the same conventions file drift apart an
 | a bigger stack, a join timeout, or a thread that is not the pool's | `DedicatedThread.Run` / `RunAsync` | `new Thread(...)` per test |
 | `engine.Evaluate("1 + 1").Should().Be(2)` | `JsValueAssertions` | unwrapping to CLR first |
 | a top-level park on `WaitForScheduledWork` | `TopLevelPark` | a bare `Task.Run` and a sleep |
+| every file of the repository, for a test that reads the checkout | `RepositoryFiles.Below` | `SearchOption.AllDirectories`, which also reads build output and every worktree kept inside the checkout |
+| a text baseline checked in beside the test | `Snapshot.Verify`, linked in as the suites with baselines do | Verify, dropped for its license terms |
 
 A gate that reports a **pass** for an unrun test is the failure mode all of these are shaped against: a
 skipped test is reported skipped, and an unrunnable one is reported unrunnable.
@@ -111,19 +113,17 @@ skipped test is reported skipped, and an unrunnable one is reported unrunnable.
 None of them is satisfied by editing the thing it checks.
 
 - **`AgentInstructionFileTests`** — the byte budgets on every `AGENTS.md` and both halves of the routing map
-  (the root index and `.claude/rules`). When it fails, relocate the material to the file that governs it and
-  update both halves; the failure message prints every file's headroom precisely so there is an answer to
-  "where does this go instead". Do not trim to fit.
+  (the root index and the one-line `CLAUDE.md` beside each file). When it fails, relocate the material to the
+  file that governs it and update both halves; the failure message prints every file's headroom precisely so
+  there is an answer to "where does this go instead". Do not trim to fit.
 - **`SpecCitationTests`** — every `tc39.es` anchor the tree cites, against the register in
   `Jint.Tests/SpecAnchors.txt`. A fragment that no longer exists does not 404, it silently lands the reader
   at the top of the document, which is why this is checked at all. An ordinary run only compares against the
   register; re-verifying against the living documents is `JINT_SPEC_ANCHORS=update`, which is a periodic
   chore rather than a gate. The `!` lines are **debt with a reason**, not configuration, and an update will
   not add one on its own.
-- **`MigrationGuideTests`** — the numbering rule `docs/guide/migrating-to-v5.md` states for itself. Two pull requests
-  that each pick "the next free subsection" append to different parts of one file, so **git merges them
-  cleanly** and the duplicate exists only in the rendered document. Gaps are legitimate; duplication and
-  disorder are not.
+- **`UpgradeGuideTests`** — the fields and the length of each file in `docs/_data/changes/`, from which the upgrade
+  guide is built. A row that does not fit is shortened, or its details go to the page of the feature.
 - **`TestFrameworkConventions`** — the two assembly attributes above, which is the section to read before
   touching it.
 
@@ -135,7 +135,7 @@ repository-wide, so the annotation you add has to be right rather than approxima
 
 ## Two things about the project shape
 
-- **The target frameworks are `net8.0;net10.0`, plus `net472` on Windows.** A test written against a modern
+- **The target frameworks are `net10.0;net11.0`, plus `net472` on Windows.** A test written against a modern
   BCL API still has to compile on `net472`; the polyfill discipline that answers that is
   [`Jint/Extensions/AGENTS.md`](../Jint/Extensions/AGENTS.md), and it applies to test code too.
 - **The dependency on `Jint.Tests.Browser` is one way.** This assembly grants it `InternalsVisibleTo` so the
@@ -151,7 +151,7 @@ entry.
 The repository-root [`AGENTS.md`](../AGENTS.md#build--test) states the trap — the project a change needs is
 often not the one it edits. This is the roster it points at.
 
-- **`Jint.Tests`** — Main unit tests (NUnit, AwesomeAssertions), with `Wpt/` the web-platform-tests area. Use a 30-second timeout when invoking the runner.
+- **`Jint.Tests`** — Main unit tests (NUnit, AwesomeAssertions), with `Wpt/` the web-platform-tests area.
 - **`Jint.Tests.Test262`** — Official TC39 conformance suite (NUnit); `Test262Harness.settings.json` holds its exclusions and which of test262's `test/` sub-directories are generated at all, and [`Jint.Tests.Test262/AGENTS.md`](../Jint.Tests.Test262/AGENTS.md) says where the suite's own sources are and how to reproduce a failure. **Never "fix" these tests.** No runner timeout needed; the engine defaults to 30 seconds.
 - **`Jint.Tests.CommonScripts`** — Real-world scripts (crypto, 3D rendering, …) run as correctness and performance validation (NUnit).
 - **`Jint.Tests.PublicInterface`** — API contract tests (NUnit). See [the third-party integration surface](../AGENTS.md#third-party-integration-surface).

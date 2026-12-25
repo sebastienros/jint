@@ -248,6 +248,31 @@ public class BigIntTests
     }
 
     /// <summary>
+    /// <c>Number(bigint)</c> is the Number value for the integer, rounded to nearest with ties to even
+    /// (https://tc39.es/ecma262/#sec-number-constructor-number-value). Every row is past <c>long.MaxValue</c>,
+    /// where the conversion places the rounding point from the value's bit length. A bit length one too large
+    /// rounds a bit early and overflows below <c>2^1024</c>, which the sticky-bit and top-of-range rows catch.
+    /// net472 is the only tested target whose bit length comes from a polyfill.
+    /// </summary>
+    [TestCase("2n ** 64n", "2 ** 64")]
+    [TestCase("2n ** 64n - 1n", "2 ** 64")]
+    [TestCase("2n ** 64n + 1n", "2 ** 64")]
+    [TestCase("2n ** 64n + 2n ** 11n", "2 ** 64")]
+    [TestCase("2n ** 64n + 2n ** 11n + 1n", "2 ** 64 + 2 ** 12")]
+    [TestCase("2n ** 64n + 3n * 2n ** 11n", "2 ** 64 + 2 ** 13")]
+    [TestCase("-(2n ** 64n + 2n ** 11n + 1n)", "-(2 ** 64 + 2 ** 12)")]
+    [TestCase("2n ** 1023n", "2 ** 1023")]
+    [TestCase("2n ** 1024n - 2n ** 970n - 1n", "Number.MAX_VALUE")]
+    [TestCase("2n ** 1024n - 2n ** 970n", "Infinity")]
+    [TestCase("-(2n ** 1024n)", "-Infinity")]
+    public void NumberOfABigIntBeyondInt64RoundsToNearestEven(string bigint, string expected)
+    {
+        var engine = new Engine();
+
+        engine.Evaluate($"Number({bigint})").AsNumber().Should().Be(engine.Evaluate(expected).AsNumber());
+    }
+
+    /// <summary>
     /// The constructor name of whatever <paramref name="source"/> throws, or <c>did not throw</c>. Written in
     /// script so that a CLR exception leaking out of the engine fails the test instead of being caught.
     /// </summary>
@@ -270,5 +295,52 @@ public class BigIntTests
             """)).Should().ThrowExactly<JavaScriptException>().Which;
 
         exception.Error.AsObject().Get("message").AsString().Should().Be("boom");
+    }
+
+    // https://tc39.es/ecma262/#sec-bigint-constructor-number-value step 1: with a NewTarget it throws, before it looks at the value.
+    [TestCase("new BigInt()")]
+    [TestCase("new BigInt(1n)")]
+    [TestCase("new BigInt('5')")]
+    [TestCase("new BigInt(1.5)")]
+    [TestCase("new BigInt('not a number')")]
+    [TestCase("new BigInt({ valueOf() { throw new RangeError('converted'); } })")]
+    [TestCase("Reflect.construct(BigInt, [1n])")]
+    [TestCase("Reflect.construct(BigInt, [1n], Object)")]
+    [TestCase("new (class X extends BigInt {})(1n)")]
+    [TestCase("new (class X extends BigInt { constructor() { super(1n); } })()")]
+    [TestCase("Reflect.construct(BigInt, [], new Proxy(function () {}, { get() { throw new RangeError('read prototype'); } }))")]
+    public void BigIntIsNotAConstructor(string expression)
+    {
+        ThrownErrorName(expression).Should().Be("TypeError");
+    }
+
+    [Test]
+    public void NewBigIntConvertsNothing()
+    {
+        new Engine().Evaluate("""
+            var log = [];
+            for (var value of [1n, '5', { valueOf() { log.push('valueOf called'); return 1n; } }]) {
+              try {
+                log.push(typeof new BigInt(value));
+              } catch (e) {
+                log.push(e.name);
+              }
+            }
+            log.join();
+            """).AsString().Should().Be("TypeError,TypeError,TypeError");
+    }
+
+    [TestCase("typeof BigInt('5')", "bigint")]
+    [TestCase("typeof Object(1n)", "object")]
+    [TestCase("Object(1n) instanceof BigInt", "true")]
+    [TestCase("Object.getPrototypeOf(Object(1n)) === BigInt.prototype", "true")]
+    [TestCase("Object(1n) + 1n", "2")]
+    [TestCase("(function () { return typeof this; }).call(1n)", "object")]
+    [TestCase("Object.getPrototypeOf(Reflect.construct(Object, [], BigInt)) === BigInt.prototype", "true")]
+    [TestCase("class X extends BigInt {} X.asIntN(8, 255n)", "-1")]
+    [TestCase("class X extends BigInt {} Object.getPrototypeOf(X.prototype) === BigInt.prototype", "true")]
+    public void BigIntStaysAFunctionANewTargetAndASuperclass(string script, string expected)
+    {
+        new Engine().Evaluate(script).ToString().Should().Be(expected);
     }
 }

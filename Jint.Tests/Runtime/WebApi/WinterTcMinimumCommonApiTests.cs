@@ -10,7 +10,7 @@ namespace Jint.Tests.Runtime.WebApi;
 /// </summary>
 /// <remarks>
 /// <para>
-/// This is the pin behind the conformance summary in <c>docs/reference/web-api-features.md</c>. The documentation claims which
+/// This is the pin behind the conformance summary in <c>docs/_content/reference/web-api-features.md</c>. The documentation claims which
 /// <see cref="WebApiFeatures"/> flag provides each member and which ones are absent; a change that installs a
 /// global WinterTC does not name, stops installing one it does, or quietly closes one of the documented gaps
 /// fails here, so the table cannot go stale without the build saying so.

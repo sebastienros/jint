@@ -152,6 +152,10 @@ public class QueryStringTests
             "JSON.stringify(querystring.parse('a%20b=c', null, null, { decodeURIComponent() { throw new Error('no'); } }))");
 
         result.AsString().Should().Be("{\"a b\":\"c\"}");
+
+        // A built-in for a decoder: its error comes from a conversion, not from a throw statement.
+        engine.Evaluate("JSON.stringify(querystring.parse('a%20b=c', null, null, { decodeURIComponent: isNaN.bind(null, Symbol()) }))")
+            .AsString().Should().Be("{\"a b\":\"c\"}");
     }
 
     /// <summary>

@@ -164,7 +164,20 @@ internal static class Throw
     {
         var engine = realm.GlobalObject.Engine;
         var location = engine.GetLastSyntaxElement()?.Location ?? default;
+        var error = CreateInteropTypeError(realm, message, clrType, memberName);
 
+        var decorator = engine.Options.Interop.ClrResolutionErrorDecorator;
+        if (decorator is not null)
+        {
+            // the info object (and its argument copy) is only built when a decorator is configured - cold path
+            decorator(engine, error, new ClrResolutionErrorInfo(clrType, memberName, arguments, candidates));
+        }
+
+        throw new JavaScriptException(error).SetJavaScriptLocation(in location);
+    }
+
+    private static ObjectInstance CreateInteropTypeError(Realm realm, string message, Type clrType, string? memberName)
+    {
         var error = realm.Intrinsics.TypeError.Construct(message);
 
         // The error value survives the interpreter's throw-completion reconstruction (the .NET exception
@@ -174,13 +187,57 @@ internal static class Throw
             errorInstance.SetClrResolutionInfo(clrType, memberName);
         }
 
-        var decorator = engine.Options.Interop.ClrResolutionErrorDecorator;
-        if (decorator is not null)
+        return error;
+    }
+
+    /// <summary>
+    /// Throws the TypeError of a call whose arguments no CLR signature binds: the one answer a reflected method,
+    /// a generated one and a delegate give.
+    /// </summary>
+    [DoesNotReturn]
+    public static void NoMatchingMethod(
+        Engine engine,
+        Type clrType,
+        string memberName,
+        JsCallArguments arguments,
+        MethodDescriptor[] candidates)
+    {
+        var message = engine.Options.Interop.ExposeDetailedResolutionErrors
+            ? InteropErrorHelper.CreateNoMatchingMethodMessage(clrType, memberName, arguments, candidates)
+            : "No public methods with the specified arguments were found.";
+
+        InteropResolutionError(engine.Realm, message, clrType, memberName, arguments, candidates);
+    }
+
+    /// <summary>
+    /// Throws the TypeError of a value that does not convert to the type of the CLR member or element it is written to.
+    /// The host can read the CLR type and the member name from it, as for a call no signature binds, and
+    /// <paramref name="refusal"/>, the exception of the conversion.
+    /// </summary>
+    [DoesNotReturn]
+    public static void UnconvertibleWrite(
+        Engine engine,
+        object target,
+        string memberName,
+        Type memberType,
+        JsValue value,
+        Exception? refusal)
+    {
+        // a static member is written on its type
+        var clrType = target as Type ?? target.GetType();
+        var message = $"The value assigned to '{memberName}' does not convert to the type of the property.";
+        if (engine.Options.Interop.ExposeDetailedResolutionErrors)
         {
-            // the info object (and its argument copy) is only built when a decorator is configured - cold path
-            decorator(engine, error, new ClrResolutionErrorInfo(clrType, memberName, arguments, candidates));
+            message = InteropErrorHelper.AppendWriteDetails(message, clrType, memberName, memberType, value);
         }
 
+        var error = CreateInteropTypeError(engine.Realm, message, clrType, memberName);
+        if (refusal is not null && error is ErrorInstance errorInstance)
+        {
+            errorInstance.SetClrException(refusal);
+        }
+
+        var location = engine.GetLastSyntaxElement()?.Location ?? default;
         throw new JavaScriptException(error).SetJavaScriptLocation(in location);
     }
 
@@ -230,6 +287,23 @@ internal static class Throw
     public static void TimeoutException()
     {
         var exception = new TimeoutException();
+        MarkEngineAbort(exception);
+        throw exception;
+    }
+
+    /// <summary>
+    /// Reports a violated host contract to the host. It ends the run as an exceeded limit does.
+    /// </summary>
+    /// <remarks>
+    /// The mark is what every catch that asks <see cref="MustPropagateHostException"/> looks for, so the report also
+    /// passes a conversion that refuses its value, and <see cref="Options.InteropOptions.ExceptionHandler"/>, which
+    /// <see cref="OptionsExtensions.CatchClrExceptions(Options)"/> sets. A report that became an error of the script
+    /// would be one the host never sees.
+    /// </remarks>
+    [DoesNotReturn]
+    public static void HostContractViolation(string message)
+    {
+        var exception = new InvalidOperationException(message);
         MarkEngineAbort(exception);
         throw exception;
     }
@@ -370,10 +444,7 @@ internal static class Throw
             ExceptionDispatchInfo.Capture(clrException).Throw();
         }
 
-        var message = engine.Options.Interop.ExposeDetailedExceptionMessages
-            ? clrException.Message
-            : GenericHostErrorMessage;
-        var error = CreateClrError(engine, clrException, message);
+        var error = CreateClrError(engine, clrException, HostErrorMessage(engine, clrException));
 
         var jsException = new JavaScriptException(error);
         var location = engine._lastSyntaxElement?.Location ?? default;
@@ -385,6 +456,39 @@ internal static class Throw
         }
 
         throw jsException;
+    }
+
+    /// <summary>
+    /// The message script reads of a host failure: a general one, unless the host chose to expose the exception's own.
+    /// </summary>
+    internal static string HostErrorMessage(Engine engine, Exception clrException)
+        => engine.Options.Interop.ExposeDetailedExceptionMessages
+            ? clrException.Message
+            : GenericHostErrorMessage;
+
+    /// <summary>
+    /// The reason of a promise that host code rejects with <paramref name="reason"/>, itself or by a task that failed. An
+    /// exception becomes what script catches when a synchronous host method throws it. The one difference is an exception
+    /// that <see cref="Options.InteropOptions.ExceptionHandler"/> leaves to the host. A synchronous call lets it end the
+    /// run, but a promise has to be settled, so it becomes the same redacted error as one the handler takes. Any other
+    /// value is converted as a resolution is.
+    /// </summary>
+    internal static JsValue CreateRejectionReason(Engine engine, object? reason)
+    {
+        if (reason is not Exception exception)
+        {
+            return JsValue.FromObject(engine, reason);
+        }
+
+        // A value that script threw, or that the host threw for it to see, passes through as it is. What the promise of a
+        // script callback was rejected with is such a value too.
+        var rejected = exception as PromiseRejectedException;
+        if ((rejected is not null || ThrowCompletion.Is(exception)) && !engine.Options.Interop.ExceptionHandler(exception))
+        {
+            return rejected?.RejectedValue ?? ThrowCompletion.ValueOf(exception, engine.Realm);
+        }
+
+        return CreateClrError(engine, exception, HostErrorMessage(engine, exception));
     }
 
     internal static ObjectInstance CreateClrError(
@@ -399,7 +503,7 @@ internal static class Throw
             : clrException;
         errorConstructor ??= clrException is JavaScriptException { Error: ObjectInstance javaScriptError }
             ? GetErrorConstructor(engine, javaScriptError)
-            : engine.Realm.Intrinsics.Error;
+            : ThrowCompletion.EngineLessErrorConstructor(clrException, engine.Realm) ?? engine.Realm.Intrinsics.Error;
         var error = errorConstructor.Construct(message);
 
         // The error value survives the interpreter's throw-completion reconstruction (the .NET exception

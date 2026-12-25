@@ -172,6 +172,7 @@ internal class JsMouseEvent : JsUiEvent
     /// <summary>
     /// https://drafts.csswg.org/cssom-view/#dom-mouseevent-offsetx step 1 — the coordinate relative to the
     /// padding edge of the target node, as the event found it. Outside a dispatch, step 2: <see cref="PageX"/>.
+    /// Vertically that is the top of its box: a top border takes no row in the flat box model.
     /// </summary>
     internal double OffsetX
     {
@@ -255,7 +256,7 @@ internal class JsMouseEvent : JsUiEvent
             if (sizes.HasBox(element))
             {
                 var box = sizes.Place(element);
-                _offsetX = _pageX - box.X;
+                _offsetX = _pageX - box.X - sizes.BorderLeft(element);
                 _offsetY = _pageY - box.Y;
             }
         }

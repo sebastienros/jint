@@ -2,8 +2,8 @@
 
 > Historical campaign design, written before the native parser cutover. Dependency descriptions and
 > retired integration details below record that campaign; current architecture and ownership are in
-> [the Browser guide](../packages/jint-browser/index.md) and
-> [the native parser guide](../packages/jint-htmlparser/index.md).
+> [the Browser guide](../_content/packages/jint-browser/index.md) and
+> [the native parser guide](../_content/packages/jint-htmlparser/index.md).
 
 **Status: finalized design; implementation under way.** The authoritative statement of this design is the body
 of [sebastienros/jint#3575](https://github.com/sebastienros/jint/issues/3575); where this
@@ -12,7 +12,7 @@ the longer form: the mechanisms each decision rests on, named so that a reader c
 is [`devtools-protocol.md`](devtools-protocol.md), and
 [§12](#12-what-shipped-and-where-it-differs) is the index of what was built against this design and the one
 line in which each item differs from it. For what the package does rather than why, read
-[the Jint.Browser package guide](../packages/jint-browser/index.md) instead of this file.
+[the Jint.Browser package guide](../_content/packages/jint-browser/index.md) instead of this file.
 
 Everything normative here was read from the [DOM](https://dom.spec.whatwg.org/), [HTML](https://html.spec.whatwg.org/multipage/),
 [Fetch](https://fetch.spec.whatwg.org/), [XMLHttpRequest](https://xhr.spec.whatwg.org/) and
@@ -200,8 +200,9 @@ task was already queued; ordinary engine hosts retain their existing FIFO. A req
 task with `TimeoutException`; a drain's and a script's are recorded as a `PageErrorKind.BudgetExceeded` entry
 and the page survives. `BrowserOptions.MemoryLimit` arms a per-page `MemoryLimitConstraint` over the same turn,
 and a worker's pump takes the same bracket over the constraint factories its parent replayed. `Page.Close` and
-`Target.closeTarget` cancel the page token registered with `ObserveCancellation`; `LimitExecutionTime` still
-governs each `Runtime.evaluate` / `Page.Evaluate` entry as well. `MaxDomNodes` is one number checked against two
+`Target.closeTarget` cancel the page token registered with `ObserveCancellation`. `LimitStatements` and
+`LimitExecutionTime` govern each `Runtime.evaluate` / `Page.Evaluate` entry as well, and start again for each
+turn, so one task cannot use up what the next one has. `MaxDomNodes` is one number checked against two
 quantities — the parse refuses a document holding more, and the wrapper factory refuses the projection that
 would take one engine past the same number of node wrappers. `MaxActiveTimers`, `MaxResponseBytes` and `FetchTimeout` are the
 page-sized names for their engine settings, applied to page and worker engines alike before any host callback;
@@ -224,15 +225,17 @@ never straddle, and the deepest box containing a point is always the owner of th
 a hit test is a division, the centre of a leaf hits the leaf, the centre of a container hits a descendant as a
 browser does, and the click bubbles back up. Rendered is HTML's set minus what a rendering would have needed:
 `<head>` and its subtree, `<script>`/`<style>`/`<template>`/`<noscript>` wherever they sit, and whatever the
-accessibility layer's `ElementVisibility` calls not rendered (`hidden`, `display: none`,
-`visibility: hidden|collapse`); `aria-hidden` does not remove a box. An element with no box answers zeros in
-script and `-32000` over the protocol, because a client reads zeros as a real box at the origin.
+accessibility layer's `ElementVisibility` calls not rendered (`hidden`, `display: none`); `aria-hidden` does
+not remove a box, and a `visibility: hidden|collapse` box keeps its rows but is never hit. An element with no
+box answers zeros in script and `-32000` over the protocol, because a client reads zeros as a real box at the
+origin.
 
-**Single-line horizontal flex rows refine that model.** Computed flex bases, growth and shrinkage partition
-the containing width; direct children share vertical space, with stretch/start/center/end cross-axis
-alignment. Their synthetic intrinsic sizes still come from rows, not fonts. DOM and protocol rectangles,
-offsets, hit testing and resize observations share those boxes. Wrapping, gaps, margins, min/max sizing, main-axis justification,
-ordering and positioned layout remain outside this model. The original ordinal fast path remains for
+**Horizontal flex rows refine that model.** Computed flex bases, min and max widths, growth, shrinkage and
+`column-gap` partition the containing width, and a wrapping row is collected into lines that stack one below the
+other; direct children share vertical space, with stretch/start/center/end cross-axis alignment inside their
+line. Their synthetic intrinsic sizes still come from rows, not fonts. DOM and protocol rectangles,
+offsets, hit testing and resize observations share those boxes. Margins, `row-gap`, `align-content`, main-axis
+justification, ordering and positioned layout remain outside this model. The original ordinal fast path remains for
 documents without horizontal flex rows.
 
 **Scrolling is virtual and is the only state the model keeps.** A page holds a `scrollY` clamped to its
@@ -305,8 +308,10 @@ a value of the document that replaced it.
 
 `Jint.Browser` reaches all of that through one seam, `IPageObserver`, and a page has exactly one observer.
 `DocumentCreated` fires after the window installer and before the parse, on the loop thread, which is what
-makes it the place to replace the engine, re-install the bindings and run the new-document scripts: every one
-of them has to be in place before the document's first inline script. `Phase`, `SameDocumentNavigated`,
+makes it the place to replace the engine and re-install the bindings: both have to be in place before the
+document's first inline script. The new-document scripts are the page's (`Page.AddInitScriptAsync` adds to the
+same store, `BrowserContext.AddInitScriptAsync` to one run first), and the page runs them a moment later, once
+the empty document exists with `readyState` `loading` and before the parser reads a byte. `Phase`, `SameDocumentNavigated`,
 `TitleChanged`, `DialogOpening`/`DialogClosed`, `NetworkIdle` and `Closed` are the rest.
 
 The events of a cross-document navigation, in the order the recordings show Chrome sending them:

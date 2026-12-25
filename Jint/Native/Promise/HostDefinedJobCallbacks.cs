@@ -1,3 +1,4 @@
+using Jint.Native.Object;
 using Jint.Runtime;
 
 namespace Jint.Native.Promise;
@@ -93,6 +94,7 @@ internal sealed class HostDefinedReactionHandlers : IPromiseContinuation
             return;
         }
 
+        using var realm = PromiseOperations.EnterJobRealm(engine, handler);
         try
         {
             JsValue result;
@@ -110,9 +112,9 @@ internal sealed class HostDefinedReactionHandlers : IPromiseContinuation
 
             _capability?.Resolve(result);
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
-            _capability?.Reject(e.Error);
+            _capability?.Reject(ThrowCompletion.ValueOf(e, ((ObjectInstance) handler).CreationRealm));
         }
     }
 }

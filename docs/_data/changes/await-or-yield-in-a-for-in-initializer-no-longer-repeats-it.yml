@@ -1,0 +1,4 @@
+page: language
+kind: fix
+title: "`await` or `yield` in a `for`-`in` initializer no longer repeats it"
+refs: [5080]

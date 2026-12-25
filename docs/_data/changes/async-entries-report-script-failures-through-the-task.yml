@@ -1,0 +1,7 @@
+page: async
+kind: change
+title: "`EvaluateAsync` and `InvokeAsync` report script errors through the `Task`"
+v4: "They threw script errors from the call itself."
+v5: "All script failures fault the `Task`. Only misuse, such as null or an engine in use, throws directly."
+todo: "Put the `try`/`catch` around the `await`, not only around the call."
+refs: [3241, 3252]

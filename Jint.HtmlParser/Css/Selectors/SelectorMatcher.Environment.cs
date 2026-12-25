@@ -15,13 +15,14 @@ internal static partial class SelectorMatcher
     {
         ArgumentNullException.ThrowIfNull(program);
         ArgumentNullException.ThrowIfNull(element);
-        work.Enter(element, shadowScope ?? scopingRoot, environment);
+        // An explicit scoping root (CSS Cascade 6 @scope) wins over the shadow tree's own :scope.
+        work.Enter(element, scopingRoot ?? shadowScope, environment);
         try
         {
             work.VerifyRead();
-            var local = new Work(ref work, environment, shadowScope);
+            var local = new Work(ref work, environment, shadowScope, ReferenceEquals(scopingRoot, shadowScope));
             ValidateImplemented(program, ref local, work.Token);
-            var matched = TryMatchCore(program, element, ScopeFor(shadowScope ?? scopingRoot ?? element, ref local),
+            var matched = TryMatchCore(program, element, ScopeFor(scopingRoot ?? (Node?) shadowScope ?? element, ref local),
                 ref local, out specificity);
             work.VerifyRead();
             return matched;
@@ -66,13 +67,8 @@ internal static partial class SelectorMatcher
             work.VerifyRead();
             var local = new Work(ref work, environment);
             ValidateImplemented(program, ref local, work.Token);
-            // Selectors §6.7: quirks-mode ID matching is ASCII case-insensitive.
-            // Keep that lane on the matcher, and classify the parsed program (including escapes).
-            if ((root as Document ?? root.OwnerDocument)?.Mode != DocumentMode.Quirks &&
-                program.BranchArray is [var branch] && branch.LeadingCombinator is null &&
-                branch.CompoundArray is [var compound] && !compound.HasExplicitType &&
-                compound.PredicateArray is [{ Kind: PredicateKind.Id, IsNestingReference: false } id])
-                return NativeIdIndex.Find(root, id.Name!, ref work);
+            if (IsLoneId(program, root) is { } id)
+                return NativeIdIndex.Find(root, id, ref work);
             var scope = ScopeFor(root, ref local);
             for (var node = root.FirstChild; node is not null; node = NextWithin(root, node, ref local))
             {
@@ -88,6 +84,16 @@ internal static partial class SelectorMatcher
         }
         finally { work.Exit(); }
     }
+
+    // The ID of a selector that is one ID alone, which the ID index answers. Selectors §6.7: quirks-mode ID
+    // matching is ASCII case-insensitive; keep that lane on the matcher, and classify the parsed program
+    // (including escapes).
+    private static string? IsLoneId(CompiledSelector program, Node root)
+        => (root as Document ?? root.OwnerDocument)?.Mode != DocumentMode.Quirks &&
+            program.BranchArray is [var branch] && branch.LeadingCombinator is null &&
+            branch.CompoundArray is [var compound] && !compound.HasExplicitType &&
+            compound.PredicateArray is [{ Kind: PredicateKind.Id, IsNestingReference: false } id]
+                ? id.Name : null;
 
     internal static IReadOnlyList<Element> QuerySelectorAll(CompiledSelector program, Node root,
         in SelectorEnvironment environment, ref SelectorMatchWork work)
@@ -110,6 +116,12 @@ internal static partial class SelectorMatcher
             work.VerifyRead();
             var local = new Work(ref work, environment);
             ValidateImplemented(program, ref local, work.Token);
+            // A lone ID, as querySelector answers it: from the index when at most one descendant carries it.
+            if (IsLoneId(program, root) is { } id && NativeIdIndex.TryFindOnly(root, id, ref work, out var only))
+            {
+                work.VerifyRead();
+                return only is null ? [] : [only];
+            }
             var scope = ScopeFor(root, ref local);
             for (var node = root.FirstChild; node is not null; node = NextWithin(root, node, ref local))
             {
@@ -197,11 +209,25 @@ internal static partial class SelectorMatcher
                 }
                 work.Step();
                 return (kind == PredicateKind.Focus ? cell.Focus! : cell.FocusWithin!).Contains(element);
+            case PredicateKind.FocusVisible:
+                // Selectors 4 §9.4: https://drafts.csswg.org/selectors-4/#the-focus-visible-pseudo — the
+                // focused element when the host's heuristics indicate focus. A shadow host matches :focus
+                // for a focused descendant but is not itself the element whose focus is indicated.
+                if (!environment.FocusVisible || !ReferenceEquals(element, environment.FocusedElement)) return false;
+                if (cell.Focus is null)
+                    SelectorStateTraversal.BuildFocus(environment, ref work.Shared);
+                work.Step();
+                return cell.Focus!.Contains(element);
             case PredicateKind.Active:
                 if (cell.ActiveElements is null)
                     SelectorStateTraversal.BuildActive(environment, ref work.Shared);
                 work.Step();
                 return cell.ActiveElements!.Contains(element);
+            case PredicateKind.Hover:
+                if (cell.HoverElements is null)
+                    SelectorStateTraversal.BuildHover(environment, ref work.Shared);
+                work.Step();
+                return cell.HoverElements!.Contains(element);
             default:
                 throw Unsupported(kind.ToString());
         }

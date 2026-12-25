@@ -1,0 +1,4 @@
+page: language
+kind: fix
+title: "`Array.fromAsync` passes unawaited values to its mapper"
+refs: [4526]

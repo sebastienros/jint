@@ -7,27 +7,32 @@ internal sealed partial class NativeCssQuery
 {
     private void WarmParents(Element element, ref SelectorMatchWork matching)
     {
-        var pending = new Stack<Element>();
+        Stack<Element>? pending = null;
         var parent = InheritanceParent(element);
-        while (parent is not null && !StateOf(parent, ref matching).Computed.ContainsKey("display"))
+        while (parent is not null && StateFor(parent, "display", ref matching, verifyEntry: false).Computed?.ContainsKey("display") != true)
         {
             _work.Charge(1);
-            pending.Push(parent);
+            (pending ??= new Stack<Element>()).Push(parent);
             parent = InheritanceParent(parent);
         }
-        while (pending.TryPop(out parent))
+        if (pending is not null)
         {
-            _work.Charge(1);
-            GetProperty(parent, "display", ref matching);
+            while (pending.TryPop(out parent))
+            {
+                _work.Charge(1);
+                GetProperty(parent, "display", ref matching);
+            }
         }
     }
 
     // CSS Display 3 §2.7: preserve the box kinds used by renderless visibility and flex placement.
-    private string Display(Element element, string value, ref SelectorMatchWork matching)
+    // A pseudo-element is never the root, and its parent box is its originating element's.
+    private string Display(State state, string value, ref SelectorMatchWork matching)
     {
-        var root = element.ParentNode is Document;
+        var element = state.Element;
+        var root = state.Pseudo is null && element.ParentNode is Document;
         if (value == "none" || value == "contents" && !root) return value;
-        var parent = InheritanceParent(element);
+        var parent = state.Pseudo is null ? InheritanceParent(element) : element;
         string? parentDisplay = null;
         while (parent is not null)
         {
@@ -36,7 +41,7 @@ internal sealed partial class NativeCssQuery
             if (parentDisplay != "contents") break;
             parent = InheritanceParent(parent);
         }
-        var positioned = GetProperty(element, "position", ref matching).Text is "absolute" or "fixed";
+        var positioned = GetProperty(element, state.Pseudo, "position", ref matching).Text is "absolute" or "fixed";
         if (!root && !positioned && parentDisplay is not ("flex" or "grid" or "inline-flex" or "inline-grid")) return value;
         return value switch
         {

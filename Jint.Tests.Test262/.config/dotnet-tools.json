@@ -3,7 +3,7 @@
   "isRoot": true,
   "tools": {
     "test262harness.console": {
-      "version": "1.4.0",
+      "version": "1.5.0",
       "commands": [
         "test262"
       ]

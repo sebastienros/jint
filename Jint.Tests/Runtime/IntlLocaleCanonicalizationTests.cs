@@ -111,7 +111,7 @@ public class IntlLocaleCanonicalizationTests
 
     /// <summary>
     /// https://tc39.es/ecma402/#sec-Intl.Locale step 22 reads the option with
-    /// <c>GetOption(options, "firstDayOfWeek", string, empty, undefined)</c>, so ToString runs before
+    /// <c>GetStringOption(options, "firstDayOfWeek", coerce, any, undefined)</c>, so ToString runs before
     /// anything else looks at the value, and only then does
     /// https://tc39.es/ecma402/#sec-weekdaytouvalue map the numeral strings <c>"0"</c> to <c>"7"</c>.
     /// Reading the Number first is what made <c>NaN</c> and <c>Infinity</c> collapse onto weekday names.

@@ -219,8 +219,7 @@ public class IntlDateTimeFormatRangeTests
     /// <summary>
     /// CLDR 48.2 writes U+2009 THIN SPACE around the dash of its intervals and fallback, and a range keeps it, as V8 does;
     /// U+202F, which CLDR writes in its times, is U+0020 here as in every lane (V8 keeps it in a range). A component bag's
-    /// range and a <c>dateStyle</c> range agree on the separator test262 reads off the latter, and so does the Chinese
-    /// and Dangi lane, whose fixed separator is the fallback's.
+    /// range and a <c>dateStyle</c> range agree on the separator test262 reads off the latter.
     /// </summary>
     [Test]
     public void ARangeKeepsCldrsThinSpacesAroundItsDash()
@@ -234,10 +233,6 @@ public class IntlDateTimeFormatRangeTests
         separator.Should().Be("\u2009\u2013\u2009");
         engine.Evaluate("new Intl.DateTimeFormat('en-US').formatRangeToParts(new Date(2019, 0, 3), new Date(2019, 0, 5)).find(function (p) { return p.type === 'literal' && p.source === 'shared'; }).value")
             .AsString().Should().Be(separator);
-        engine.Evaluate("new Intl.DateTimeFormat('en-u-ca-chinese', { dateStyle: 'medium', timeZone: 'UTC' }).formatRange(Date.UTC(2022, 11, 24), Date.UTC(2023, 2, 6))")
-            .AsString().Should().Contain(separator);
-        engine.Evaluate("new Intl.DateTimeFormat('en-u-ca-chinese', { dateStyle: 'medium', timeZone: 'UTC' }).formatRangeToParts(Date.UTC(2022, 11, 24), Date.UTC(2023, 2, 6)).map(function (p) { return p.value; }).join('')")
-            .AsString().Should().Contain(separator);
     }
 
     /// <summary>
@@ -322,7 +317,8 @@ public class IntlDateTimeFormatRangeTests
     public void TemporalValuesAreWrittenWithTheirOwnRangePatterns(string values, string expected)
     {
         var engine = new Engine();
-        engine.Evaluate($"new Intl.DateTimeFormat('en-US', {{ timeZone: 'Pacific/Apia' }}).formatRange({values})").AsString().Should().Be(expected);
+        // A zone far from UTC that the Plain values must ignore, and one every target's time zone provider resolves.
+        engine.Evaluate($"new Intl.DateTimeFormat('en-US', {{ timeZone: 'Pacific/Auckland' }}).formatRange({values})").AsString().Should().Be(expected);
     }
 
     /// <summary>
@@ -342,19 +338,16 @@ public class IntlDateTimeFormatRangeTests
     }
 
     /// <summary>
-    /// A style's range goes through the interval patterns (<see cref="AStyleRangeIsWrittenWithTheLocalesIntervalPattern"/>);
-    /// the Chinese calendar keeps the lane it had, the collapsing it wrote, joined by U+2009 EN DASH U+2009.
+    /// A style's range goes through the interval patterns (<see cref="AStyleRangeIsWrittenWithTheLocalesIntervalPattern"/>).
     /// </summary>
     [Test]
-    public void StylesUseTheIntervalPatternsAndTheChineseCalendarKeepsItsLane()
+    public void StylesUseTheIntervalPatterns()
     {
         var engine = new Engine();
         engine.Evaluate("new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'UTC' }).formatRange(Date.UTC(2022, 11, 24), Date.UTC(2022, 11, 27))")
             .AsString().Should().Be("Dec 24\u2009–\u200927, 2022");
         engine.Evaluate("new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'UTC' }).formatRange(Date.UTC(2022, 10, 24), Date.UTC(2023, 11, 27))")
             .AsString().Should().Be("Nov 24, 2022\u2009–\u2009Dec 27, 2023");
-        engine.Evaluate("new Intl.DateTimeFormat('en-u-ca-chinese', { timeZone: 'UTC' }).formatRangeToParts(Date.UTC(2000, 0, 1), Date.UTC(1900, 0, 1)).filter(function (p) { return p.type === 'relatedYear'; }).map(function (p) { return p.source + '=' + p.value; }).join()")
-            .AsString().Should().Be("startRange=1999,endRange=1899");
     }
 
     /// <summary>

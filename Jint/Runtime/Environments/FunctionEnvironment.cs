@@ -296,12 +296,7 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
             && array.HasOriginalIterator(out iteratorMethod)
             && (!_engine._builtinIteratorChainMayHaveReturn || array.OriginalIteratorInheritsNoReturnMethod))
         {
-            var arrayContents = array.ToArray();
-            for (var i = 0; i < arrayPattern.Elements.Count; i++)
-            {
-                SetFunctionParameter(context, arrayPattern.Elements[i], arrayContents, i, initiallyEmpty);
-            }
-
+            BindArrayPatternFromArray(context, initiallyEmpty, arrayPattern, array);
             return;
         }
 
@@ -311,6 +306,77 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
         }
 
         BindArrayPatternFromIterator(context, initiallyEmpty, arrayPattern, iterator);
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-runtime-semantics-iteratorbindinginitialization for a parameter's array pattern over
+    /// an array whose iterator would be the built-in one, read by index in its place. Each element makes the step
+    /// %ArrayIteratorPrototype%.next would (https://tc39.es/ecma262/#sec-createarrayiterator): read the length, then
+    /// get the element at the next index, through a hole to the prototype chain, or find the iterator done, which it
+    /// then stays. An element steps only once the one before it has bound, so an initializer that pushes or pops is
+    /// seen by the steps after it, and nothing past the last element is read. Jint copied the whole array before
+    /// binding, which ran every getter past the pattern and bound against the length from before any initializer ran.
+    /// </summary>
+    private void BindArrayPatternFromArray(EvaluationContext context, bool initiallyEmpty, ArrayPattern arrayPattern, JsArray array)
+    {
+        ref readonly var elements = ref arrayPattern.Elements;
+        uint position = 0;
+        var done = false;
+        for (var i = 0; i < elements.Count; i++)
+        {
+            var element = elements[i];
+            if (element is RestElement restElement)
+            {
+                // The rest element is the last one, and takes every step left: none, once the iterator is done.
+                var rest = DestructuringPatternAssignmentExpression.CollectRestFromArray(_engine, array, position, done);
+                BindRestElement(context, restElement, rest, initiallyEmpty);
+                return;
+            }
+
+            var value = Undefined;
+            if (!done)
+            {
+                if (position < array.GetLength())
+                {
+                    value = array.GetElement(position);
+                    position++;
+                }
+                else
+                {
+                    done = true;
+                }
+            }
+
+            // An elision makes its step and binds nothing.
+            if (element is Identifier identifier)
+            {
+                SetItemSafely(identifier.Name, value, initiallyEmpty);
+            }
+            else if (element is not null)
+            {
+                BindPatternElement(context, element, value, initiallyEmpty);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Binds an element of an array pattern that is a nested pattern or has an initializer to the value its step
+    /// produced: what <see cref="SetFunctionParameterUnlikely"/> does for one, without an argument list to read it from.
+    /// </summary>
+    private void BindPatternElement(EvaluationContext context, Node element, JsValue value, bool initiallyEmpty)
+    {
+        if (element is ArrayPattern arrayPattern)
+        {
+            HandleArrayPattern(context, initiallyEmpty, value, arrayPattern);
+        }
+        else if (element is ObjectPattern objectPattern)
+        {
+            HandleObjectPattern(context, initiallyEmpty, value, objectPattern);
+        }
+        else if (element is AssignmentPattern assignmentPattern)
+        {
+            HandleAssignmentPatternOrExpression(context, assignmentPattern.Left, assignmentPattern.Right, value, initiallyEmpty);
+        }
     }
 
     /// <summary>
@@ -335,21 +401,8 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
                 {
                     var rest = _engine.Realm.Intrinsics.Array.ArrayCreate(0);
                     uint count = 0;
-                    var iterations = 0;
-                    while (!iterator.Done)
+                    while (!iterator.Done && iterator.TryIteratorStepValue(out var next))
                     {
-                        // A built-in iterator's steps cross no statement boundary, so the loop checks the constraints
-                        // itself, as IteratorProtocol.Execute does; the catch below closes the iterator if one throws.
-                        if (++iterations % Engine.ConstraintCheckInterval == 0)
-                        {
-                            _engine.Constraints.Check();
-                        }
-
-                        if (!iterator.TryIteratorStepValue(out var next))
-                        {
-                            break;
-                        }
-
                         rest.SetIndexValue(count++, next, updateLength: false);
                     }
 
@@ -358,12 +411,20 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
                     continue;
                 }
 
-                // An elision steps too, and binds nothing.
-                value[0] = !iterator.Done && iterator.TryIteratorStepValue(out var stepped) ? stepped : Undefined;
-                if (element is not null)
+                if (element is null)
                 {
-                    SetFunctionParameter(context, element, value, 0, initiallyEmpty);
+                    // An elision steps too, and binds nothing: IteratorStep, which never reads the result's `value`
+                    // (https://tc39.es/ecma262/#sec-runtime-semantics-iteratordestructuringassignmentevaluation).
+                    if (!iterator.Done)
+                    {
+                        iterator.TryIteratorStepWithoutValue();
+                    }
+
+                    continue;
                 }
+
+                value[0] = !iterator.Done && iterator.TryIteratorStepValue(out var stepped) ? stepped : Undefined;
+                SetFunctionParameter(context, element, value, 0, initiallyEmpty);
             }
         }
         catch
@@ -432,14 +493,6 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
         JsValue argument,
         bool initiallyEmpty)
     {
-        var idLeft = left as Identifier;
-        if (idLeft != null
-            && right is Identifier idRight
-            && string.Equals(idLeft.Name, idRight.Name, StringComparison.Ordinal))
-        {
-            Throw.ReferenceNameError(_functionObject._realm, idRight.Name);
-        }
-
         if (argument.IsUndefined())
         {
             var expression = (Expression) right;
@@ -455,12 +508,9 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
             // to look up through the environment chain: funcEnv -> varEnv -> outer.
             // But since varEnv's outer is funcEnv, not the other way around, this doesn't work by default.
             // The spec's handling of this is complex; we prioritize the SyntaxError detection.
-            argument = jintExpression.GetValue(context);
-
-            if (idLeft != null && right.IsFunctionDefinition())
-            {
-                ((Function) argument).SetFunctionName(idLeft.Name);
-            }
+            argument = left is Identifier idLeft && right.IsAnonymousFunctionDefinition()
+                ? jintExpression.EvaluateNamed(context, idLeft.Name)
+                : jintExpression.GetValue(context);
         }
 
         SetFunctionParameter(context, left, [argument], 0, initiallyEmpty);

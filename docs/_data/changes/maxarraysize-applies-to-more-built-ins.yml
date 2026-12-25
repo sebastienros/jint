@@ -1,0 +1,8 @@
+page: limits
+kind: change
+title: "`MaxArraySize` applies to more built-ins"
+v4: "`Promise.all`, spreads, `apply`, `toSorted`, `Array.from` and others could exceed `MaxArraySize`."
+v5: "They throw `MemoryLimitExceededException` above the limit. Exactly the limit is allowed."
+todo: "Raise `MaxArraySize` if scripts need larger lists. Build host arrays with `new JsArray(engine, items)`."
+also: "4.18.2"
+refs: [4493]

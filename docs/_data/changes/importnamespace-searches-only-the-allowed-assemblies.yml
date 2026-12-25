@@ -1,0 +1,8 @@
+page: clr
+kind: change
+title: "`importNamespace` searches only the allowed assemblies"
+v4: "The core library and Jint's own assembly were searched too, and internal types were found."
+v5: "Only `AllowedAssemblies` are searched, and only public types. `clrHelper.unwrap` also needs `AllowGetType`."
+todo: "Name each assembly, and the core library for `System` types: `options.AllowClr(typeof(MyModel).Assembly, typeof(object).Assembly)`."
+must: true
+refs: [3052]

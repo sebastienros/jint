@@ -29,42 +29,49 @@ namespace Jint.Browser.Dom;
 /// <c>DOMTokenList</c>, a <c>CSSStyleDeclaration</c> — which keeps one wrapper for exactly as long as
 /// native DOM keeps handing back one object.
 /// </para>
+/// <para>
+/// <b>The exception, where the table would cost too much.</b> A page reads <c>childNodes</c>, <c>children</c>,
+/// <c>attributes</c> and <c>classList</c> on most of the nodes it touches, and every table entry is a GC
+/// dependent handle. Those views live on their node (<see cref="DomNodeViews"/>), and when
+/// <see cref="CanUseNodeHostSlots"/> says this engine owns its nodes the wrapper lives on the view
+/// (<see cref="IDomWrapperSlot"/>), exactly as a node's own wrapper lives on the node. Identity is the same
+/// either way; only where the single answer is kept differs.
+/// </para>
 /// </remarks>
 internal sealed class DomRealm
 {
-    private static readonly ConditionalWeakTable<Engine, DomRealm> _realms = new();
-
     private readonly ObjectInstance?[] _prototypes;
     private readonly DomInterfaceObject?[] _interfaceObjects;
     private readonly ObjectInstance?[] _pristineLengthGetters;
-    private readonly ConditionalWeakTable<object, ObjectInstance> _wrappers;
+    private ConditionalWeakTable<object, ObjectInstance>? _wrappers;
     private readonly DomRealm _principal;
-    private readonly ConditionalWeakTable<Realm, DomRealm> _secondaryRealms = new();
-    private readonly ConditionalWeakTable<object, DomRealm> _creationRealms;
-    private readonly ConditionalWeakTable<object, DomRealm>.CreateValueCallback _creationRealmFactory;
-    private readonly ConditionalWeakTable<DomBrowsingContext, DomRealm> _contexts;
-    private readonly ConditionalWeakTable<Element, AriaElementReflection.Cache> _ariaCaches = new();
+    private ConditionalWeakTable<object, DomRealm>? _creationRealms;
+    private ConditionalWeakTable<object, DomRealm>.CreateValueCallback? _creationRealmFactory;
+    private ConditionalWeakTable<DomBrowsingContext, DomRealm>? _contexts;
+    private ConditionalWeakTable<Document, Views.CssCascade.Traversal>? _cssTraversals;
+    private ConditionalWeakTable<Element, AriaElementReflection.Cache>? _ariaCaches;
     private ConditionalWeakTable<HtmlParser.Css.Model.CssLayerStatementRule, ObjectInstance>? _cssLayerNames;
     private Dictionary<string, JsString>? _htmlUppercasedTagNames;
     private int _nodes;
     private DomHostHooks _hooks = DomHostHooks.Default;
     private int _maxNodes;
     private bool _scriptingEnabled = true;
+    private bool _canUseNodeHostSlots;
+
+    private ConditionalWeakTable<object, ObjectInstance> Wrappers => _principal._wrappers ??= new();
+    private ConditionalWeakTable<object, DomRealm> CreationRealms => _principal._creationRealms ??= new();
+    private ConditionalWeakTable<DomBrowsingContext, DomRealm> Contexts => _principal._contexts ??= new();
+    internal ConditionalWeakTable<Document, Views.CssCascade.Traversal> CssTraversals => _principal._cssTraversals ??= new();
+    private ConditionalWeakTable<object, DomRealm>.CreateValueCallback CreationRealmFactory => _creationRealmFactory ??= EstablishCreationRealm;
 
     private DomRealm(Engine engine, Realm? realm = null, DomRealm? principal = null)
     {
         Engine = engine;
         OwningRealm = realm ?? engine._mainRealm;
         _principal = principal ?? this;
-        _wrappers = principal?._wrappers ?? new();
-        _creationRealms = principal?._creationRealms ?? new();
-        // Creation associations are weak and permanent (DOM's create-node/adoption rules). Reuse one
-        // callback per realm rather than allocating a closure for every node visited, including hits.
-        _creationRealmFactory = EstablishCreationRealm;
-        _contexts = principal?._contexts ?? new();
         if (principal is null)
         {
-            engine.Disposed += (_, _) => Release();
+            engine.Disposed += OnEngineDisposed;
         }
         // The manual interfaces continue the generated ones' indices, so the two together stay one dense
         // array; DomManualInterfaces says why there are any.
@@ -74,18 +81,55 @@ internal sealed class DomRealm
         _pristineLengthGetters = new ObjectInstance?[interfaceCount];
     }
 
+    private void OnEngineDisposed(object? sender, EventArgs e) => Release();
+
     private void Release()
     {
-        _wrappers.Clear();
-        _creationRealms.Clear();
-        _contexts.Clear();
-        _secondaryRealms.Clear();
+        _wrappers?.Clear();
+        _creationRealms?.Clear();
+        _contexts?.Clear();
+        _cssTraversals?.Clear();
+        if (Document is { } document)
+        {
+            if (ReferenceEquals(document._browserCreationRealm, this))
+            {
+                document._browserCreationRealm = null;
+            }
+            if (document._browserWrapper is DomNodeObject wrapper && ReferenceEquals(wrapper.DomRealm._principal, _principal))
+            {
+                document._browserWrapper = null;
+            }
+            if (DomNodeViews.Existing(document) is { } views)
+            {
+                // The views hold no engine, but the wrappers a page runtime stored on them do.
+                ReleaseViewWrapper(views.ChildNodes);
+                ReleaseViewWrapper(views.Children);
+            }
+            document._browserCssTraversal = null;
+        }
         Document = null;
-        _realms.Remove(Engine);
+        Engine._browserDomRealm = null;
+        Engine._browserPageRuntime = null;
+    }
+
+    private void ReleaseViewWrapper(IDomWrapperSlot? view)
+    {
+        if (view?.Wrapper is IDomWrapper wrapper && ReferenceEquals(wrapper.DomRealm._principal, _principal))
+        {
+            view.Wrapper = null;
+        }
     }
 
     /// <summary>The engine every object in this realm belongs to.</summary>
     internal Engine Engine { get; }
+
+    /// <summary>
+    /// Whether this engine exclusively owns its native DOM nodes (true for <see cref="Page"/> runtimes, false
+    /// for standalone <see cref="DomBindings"/> where a host may retain a <see cref="Document"/> past engine
+    /// disposal). When false, node-to-wrapper/realm associations stay in <see cref="ConditionalWeakTable{TKey,TValue}"/>s
+    /// owned by this realm so a retained native node can never keep a disposed engine alive.
+    /// </summary>
+    internal bool CanUseNodeHostSlots { get => _principal._canUseNodeHostSlots; set => _principal._canUseNodeHostSlots = value; }
 
     /// <summary>Brackets a Browser-owned native mutation, including reentrant script and failures.</summary>
     internal Layout.PageLayout.MutationScope MutateLayout()
@@ -161,7 +205,7 @@ internal sealed class DomRealm
     /// Keyed on the native element and never on the wrapper, so it dies with the element rather than with
     /// whichever wrapper happened to reach it first.
     /// </remarks>
-    internal AriaElementReflection.Cache AriaCacheFor(Element element) => _ariaCaches.GetOrCreateValue(element);
+    internal AriaElementReflection.Cache AriaCacheFor(Element element) => (_ariaCaches ??= new()).GetOrCreateValue(element);
 
     internal ConditionalWeakTable<HtmlParser.Css.Model.CssLayerStatementRule, ObjectInstance> CssLayerNames =>
         _cssLayerNames ??= new();
@@ -217,17 +261,38 @@ internal sealed class DomRealm
     }
 
     /// <summary>The binding state of <paramref name="engine"/>, created on first use.</summary>
-    internal static DomRealm Of(Engine engine) => _realms.GetValue(engine, static e => new DomRealm(e));
+    internal static DomRealm Of(Engine engine)
+    {
+        if (engine._browserDomRealm is DomRealm realm)
+        {
+            return realm;
+        }
+        realm = new DomRealm(engine);
+        engine._browserDomRealm = realm;
+        return realm;
+    }
 
     /// <summary>Constructor/prototype state in a fully initialized same-engine realm.</summary>
     internal static DomRealm Of(Engine engine, Realm realm)
     {
         Validate(engine, realm);
-        var principal = Of(engine);
-        return ReferenceEquals(realm, engine._mainRealm)
-            ? principal
-            : principal._secondaryRealms.GetValue(realm, r => new DomRealm(engine, r, principal));
+        if (ReferenceEquals(realm, engine._mainRealm))
+        {
+            return Of(engine);
+        }
+        if (realm._browserDomRealm is DomRealm secondary)
+        {
+            return secondary;
+        }
+        secondary = new DomRealm(engine, realm, Of(engine));
+        realm._browserDomRealm = secondary;
+        return secondary;
     }
+
+    /// <summary>The binding state <paramref name="realm"/> already has, or null; unlike <see cref="Of(Engine, Realm)"/> it creates none.</summary>
+    internal DomRealm? Find(Realm realm)
+        => ReferenceEquals(realm, Engine._mainRealm) ? _principal
+            : realm._browserDomRealm is DomRealm dom && ReferenceEquals(dom._principal, _principal) ? dom : null;
 
     internal static void Validate(Engine engine, Realm realm)
     {
@@ -259,16 +324,16 @@ internal sealed class DomRealm
 
     internal void AssociateContext(DomBrowsingContext context)
     {
-        if (_contexts.TryGetValue(context, out var existing) && !ReferenceEquals(existing, this))
+        if (_principal._contexts is { } contexts && contexts.TryGetValue(context, out var existing) && !ReferenceEquals(existing, this))
         {
             throw new ArgumentException("The browsing context already belongs to another realm.", nameof(context));
         }
-        _contexts.GetValue(context, _ => this);
+        Contexts.GetValue(context, _ => this);
     }
 
     internal void AssociateDocument(Document document, bool associatedGlobal = false)
     {
-        var associated = _creationRealms.TryGetValue(document, out var existing);
+        var associated = TryGetNodeCreationRealm(document, out var existing);
         if (associated && !ReferenceEquals(existing, this))
         {
             throw new ArgumentException("The document already belongs to another realm.", nameof(document));
@@ -277,7 +342,7 @@ internal sealed class DomRealm
         {
             AssociateContext(context);
         }
-        _creationRealms.GetValue(document, _creationRealmFactory);
+        RecordNodeCreationRealm(document, this);
         if (!associated)
         {
             RecordSubtree(document);
@@ -297,7 +362,7 @@ internal sealed class DomRealm
     {
         if (DomBrowsingContext.Of(document) is { } context)
         {
-            _contexts.Remove(context);
+            _principal._contexts?.Remove(context);
         }
         AssociateDocument(document, associatedGlobal: true);
     }
@@ -315,8 +380,8 @@ internal sealed class DomRealm
     /// <summary>Records the document's template contents owner under the document's own realm.</summary>
     internal void AssociateTemplateContents(Document document)
     {
-        if (document.ExistingTemplateContentsOwnerDocument is { } inert && !_creationRealms.TryGetValue(inert, out _))
-            _creationRealms.GetValue(inert, RealmOfDocument(document)._creationRealmFactory);
+        if (document.ExistingTemplateContentsOwnerDocument is { } inert && !TryGetNodeCreationRealm(inert, out _))
+            RecordNodeCreationRealm(inert, RealmOfDocument(document));
     }
 
     // A node that was never asked about takes its owner document's realm, which is what a walk at
@@ -338,46 +403,78 @@ internal sealed class DomRealm
         }
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool TryGetNodeCreationRealm(Node node, out DomRealm? realm)
+    {
+        if (_principal._canUseNodeHostSlots && node._browserCreationRealm is DomRealm cached && ReferenceEquals(cached._principal, _principal))
+        {
+            realm = cached;
+            return true;
+        }
+        if (_principal._creationRealms is { } realms)
+        {
+            return realms.TryGetValue(node, out realm);
+        }
+        realm = null;
+        return false;
+    }
+
+    private DomRealm RecordNodeCreationRealm(Node node, DomRealm target)
+    {
+        if (_principal._canUseNodeHostSlots)
+        {
+            if (node._browserCreationRealm is DomRealm existing && ReferenceEquals(existing._principal, _principal))
+            {
+                return existing;
+            }
+            if (node._browserCreationRealm is null)
+            {
+                target.EstablishCreationRealm(node);
+                node._browserCreationRealm = target;
+                return target;
+            }
+        }
+        return CreationRealms.GetValue(node, target.CreationRealmFactory);
+    }
+
     internal bool TryGetDocumentRealm(Document document, out DomRealm? realm)
-        => _creationRealms.TryGetValue(document, out realm);
+        => TryGetNodeCreationRealm(document, out realm);
 
     internal DomRealm RealmOfDocument(Document document)
     {
-        if (_creationRealms.TryGetValue(document, out var realm))
+        if (TryGetNodeCreationRealm(document, out var realm))
         {
-            return realm;
+            return realm!;
         }
-        realm = DomBrowsingContext.Of(document) is { } context && _contexts.TryGetValue(context, out var contextRealm) ? contextRealm : this;
-        _creationRealms.GetValue(document, realm._creationRealmFactory);
-        return realm;
+        realm = DomBrowsingContext.Of(document) is { } context && _principal._contexts is { } contexts && contexts.TryGetValue(context, out var contextRealm) ? contextRealm : this;
+        return RecordNodeCreationRealm(document, realm);
     }
 
     // https://dom.spec.whatwg.org/#concept-create-node: a node retains its creation realm through
     // adoption. The owner is consulted only at the creation/adoption boundary, never for a known node.
     internal DomRealm CreationRealmOf(Node node)
     {
-        if (_creationRealms.TryGetValue(node, out var known))
+        if (TryGetNodeCreationRealm(node, out var known))
         {
-            return known;
+            return known!;
         }
         if (node is Document document)
         {
-            var documentRealm = DomBrowsingContext.Of(document) is { } context && _contexts.TryGetValue(context, out var contextRealm) ? contextRealm : this;
-            _creationRealms.GetValue(document, documentRealm._creationRealmFactory);
-            return documentRealm;
+            var documentRealm = DomBrowsingContext.Of(document) is { } context && _principal._contexts is { } contexts && contexts.TryGetValue(context, out var contextRealm) ? contextRealm : this;
+            return RecordNodeCreationRealm(document, documentRealm);
         }
         var realm = node.OwnerDocument is { } owner ? RealmOfDocument(owner) : this;
-        return _creationRealms.GetValue(node, realm._creationRealmFactory);
+        return RecordNodeCreationRealm(node, realm);
     }
 
     internal DomRealm CreationRealmOf(Attr attribute)
     {
-        if (_creationRealms.TryGetValue(attribute, out var known))
+        if (_principal._creationRealms is { } realms && realms.TryGetValue(attribute, out var known))
         {
             return known;
         }
         var realm = RealmOfDocument(attribute.OwnerDocument);
-        return _creationRealms.GetValue(attribute, _ => realm);
+        return CreationRealms.GetValue(attribute, _ => realm);
     }
 
     /// <summary>Records a new or about-to-be-adopted subtree, including non-light-tree descendants.</summary>
@@ -405,12 +502,12 @@ internal sealed class DomRealm
                 {
                     work.Step();
                     var attribute = element.GetAttributeAt(i)!;
-                    if (!_creationRealms.TryGetValue(attribute, out _))
+                    if (_principal._creationRealms is null || !_principal._creationRealms.TryGetValue(attribute, out _))
                     {
                         // A new attribute uses the current document, even when its element was adopted
                         // from another realm. Previously recorded attributes keep their original brand.
                         var realm = node.OwnerDocument is { } owner ? RealmOfDocument(owner) : this;
-                        _creationRealms.GetValue(attribute, realm._creationRealmFactory);
+                        CreationRealms.GetValue(attribute, realm.CreationRealmFactory);
                     }
                 }
                 if (element.AttachedShadowRoot is { } shadow)
@@ -556,7 +653,26 @@ internal sealed class DomRealm
             return JsValue.Null;
         }
 
-        if (_wrappers.TryGetValue(value, out var cached))
+        if (value is Node fastNode)
+        {
+            if (_principal._canUseNodeHostSlots && fastNode._browserWrapper is DomNodeObject fastCached && ReferenceEquals(fastCached.DomRealm._principal, _principal))
+            {
+                return fastCached;
+            }
+            if (_principal._wrappers is { } nodeWrappers && nodeWrappers.TryGetValue(fastNode, out var nodeCached))
+            {
+                return nodeCached;
+            }
+            definition ??= DomTypeMap.For(fastNode);
+            return Cache(fastNode, CreationRealmOf(fastNode).Create(definition!, fastNode));
+        }
+
+        if (_principal._canUseNodeHostSlots && value is IDomWrapperSlot view && TryGetViewWrapper(view, out var viewWrapper))
+        {
+            return viewWrapper;
+        }
+
+        if (_principal._wrappers is { } wrappers && wrappers.TryGetValue(value, out var cached))
         {
             return cached;
         }
@@ -591,11 +707,117 @@ internal sealed class DomRealm
     internal JsValue WrapNodeValue(Node? node) => node is null ? JsValue.Null : WrapNode(node);
 
     private Action<int>? _nativeReadCheckpoint;
-    // Trusted host-only checks. Native read work owns polling and never retains this callback.
-    internal Action<int> NativeReadCheckpoint => _nativeReadCheckpoint ??= _ => Engine.Constraints.Check();
+    // Trusted host-only checks. Native read work owns polling and never retains this callback. It is polled as
+    // often as the cascade's checkpoint — at every element a selector visits — so it shares that cadence: the
+    // exact constraints on every poll, the observation-only ones (a clock read, a token) amortized.
+    internal Action<int> NativeReadCheckpoint => _nativeReadCheckpoint ??= CreateNativeReadCheckpoint();
 
+    private Action<int> CreateNativeReadCheckpoint()
+    {
+        var css = CssCheckpoint;
+        var token = CancellationToken;
+        var cancellation = _cancellation;
+        if (cancellation is null)
+        {
+            return _ => css();
+        }
+
+        return _ =>
+        {
+            css();
+            if (token.IsCancellationRequested)
+            {
+                cancellation.Check();
+            }
+        };
+    }
+
+    private Action? _nativeCheckpoint;
+
+    /// <summary>Zero-argument form of <see cref="NativeReadCheckpoint"/> for native selector matching.</summary>
+    internal Action NativeCheckpoint => _nativeCheckpoint ??= CreateNativeCheckpoint();
+
+    private Action CreateNativeCheckpoint()
+    {
+        var css = CssCheckpoint;
+        var token = CancellationToken;
+        var cancellation = _cancellation;
+        if (cancellation is null)
+        {
+            return css;
+        }
+
+        return () =>
+        {
+            css();
+            if (token.IsCancellationRequested)
+            {
+                cancellation.Check();
+            }
+        };
+    }
+
+    /// <summary>
+    /// The selectors <c>matches</c>, <c>closest</c> and the query methods compiled, by their text; see
+    /// <see cref="DomSelectors.Compile"/>.
+    /// </summary>
+    internal Dictionary<string, Jint.HtmlParser.Css.Selectors.CompiledSelector>? CompiledSelectors;
+
+    private Action? _cssCheckpoint;
+    private int _cssChecks;
+
+    /// <summary>
+    /// The engine's constraints as the native cascade's host checkpoint, on the interpreter's own partition.
+    /// </summary>
+    internal Action CssCheckpoint => _cssCheckpoint ??= CreateCssCheckpoint();
+
+    private Action CreateCssCheckpoint()
+    {
+        var constraints = Engine.Constraints;
+        var exact = Engine._exactConstraints;
+        if (exact.Length == 0)
+        {
+            return () =>
+            {
+                if ((_cssChecks++ & 255) == 0)
+                {
+                    constraints.Check();
+                }
+            };
+        }
+
+        return () =>
+        {
+            if ((_cssChecks++ & 63) == 0)
+            {
+                constraints.Check();
+                return;
+            }
+
+            foreach (var constraint in exact)
+            {
+                constraint.Check();
+            }
+        };
+    }
+
+    private Jint.Constraints.CancellationConstraint? _cancellation;
+    private bool _cancellationFound;
+
+    // An engine's constraints are fixed when it is built, so the lookup is made once.
     internal CancellationToken CancellationToken
-        => Engine.Constraints.Find<Jint.Constraints.CancellationConstraint>()?.Token ?? default;
+    {
+        get
+        {
+            if (!_cancellationFound)
+            {
+                _cancellation = Engine.Constraints.Find<Jint.Constraints.CancellationConstraint>();
+                _cancellationFound = true;
+            }
+
+            return _cancellation?.Token ?? default;
+        }
+    }
 
     private Jint.Browser.Geometry.GeometryRealm? _geometry;
 
@@ -633,7 +855,12 @@ internal sealed class DomRealm
     /// <summary>Projects a node, giving back the one wrapper it has for the life of this engine.</summary>
     internal DomNodeObject WrapNode(Node node)
     {
-        if (_wrappers.TryGetValue(node, out var cached))
+        if (_principal._canUseNodeHostSlots && node._browserWrapper is DomNodeObject fastCached && ReferenceEquals(fastCached.DomRealm._principal, _principal))
+        {
+            return fastCached;
+        }
+
+        if (_principal._wrappers is { } wrappers && wrappers.TryGetValue(node, out var cached))
         {
             return (DomNodeObject) cached;
         }
@@ -662,7 +889,13 @@ internal sealed class DomRealm
             return JsValue.Null;
         }
 
-        if (_wrappers.TryGetValue(collection, out var cached))
+        // Cast through object: the generic argument is open here, and only the one sealed class can be a slot.
+        if (_principal._canUseNodeHostSlots && (object) collection is DomChildHtmlCollection children && TryGetViewWrapper(children, out var childrenWrapper))
+        {
+            return childrenWrapper;
+        }
+
+        if (_principal._wrappers is { } wrappers && wrappers.TryGetValue(collection, out var cached))
         {
             return cached;
         }
@@ -718,16 +951,20 @@ internal sealed class DomRealm
         => Wrap(DomLabelNodeList.Of(control), DomInterfaces.NodeList);
 
     /// <summary>Projects an element's <c>dataset</c> through HTML's name conversion algorithms.</summary>
-    private readonly ConditionalWeakTable<Element, DomStringMapAdapter> _datasets = new();
+    private ConditionalWeakTable<Element, DomStringMapAdapter>? _datasets;
+    private ConditionalWeakTable<Element, DomStringMapAdapter>.CreateValueCallback? _datasetFactory;
 
     internal JsValue WrapStringMap(Element element)
     {
-        var map = _datasets.GetValue(element, owner => new DomStringMapAdapter(this, owner));
-        if (_wrappers.TryGetValue(map, out var cached))
+        var map = (_datasets ??= new()).GetValue(element, _datasetFactory ??= (owner => new DomStringMapAdapter(this, owner)));
+        if (map.Wrapper is { } cached)
         {
             return cached;
         }
-        return Cache(map, new DomNamedMapObject(this, DomInterfaces.DOMStringMap, map, DomAccessorDOMStringMap.Instance));
+
+        var wrapper = new DomNamedMapObject(this, DomInterfaces.DOMStringMap, map, DomAccessorDOMStringMap.Instance);
+        map.Wrapper = wrapper;
+        return Cache(map, wrapper);
     }
 
     private ObjectInstance Create(DomInterfaceDefinition definition, object value)
@@ -767,17 +1004,50 @@ internal sealed class DomRealm
         return null!;
     }
 
+    /// <summary>
+    /// The wrapper a view carries on itself, when it is this engine's. A wrapper another engine stored is never
+    /// returned, as for <c>Node._browserWrapper</c>: that engine owns the node, and this one falls back to its
+    /// own table.
+    /// </summary>
+    private bool TryGetViewWrapper(IDomWrapperSlot view, out ObjectInstance wrapper)
+    {
+        if (view.Wrapper is { } stored && stored is IDomWrapper dom && ReferenceEquals(dom.DomRealm._principal, _principal))
+        {
+            wrapper = stored;
+            return true;
+        }
+
+        wrapper = null!;
+        return false;
+    }
+
     private ObjectInstance Cache(object key, ObjectInstance wrapper)
     {
-        // GetValue rather than Add: two wrappers for one object can only be built by a re-entrant member, and
-        // the table is what decides which one wins, so identity is never split.
-        var cached = _wrappers.GetValue(key, _ => wrapper);
-
-        // Only the wrapper that won the race is decorated, and only once, because the table is what decides
-        // which one exists at all.
-        if (!ReferenceEquals(cached, wrapper))
+        ObjectInstance cached;
+        if (_principal._canUseNodeHostSlots && key is Node node && wrapper is DomNodeObject nodeWrapper && node._browserWrapper is null)
         {
-            return cached;
+            node._browserWrapper = nodeWrapper;
+            cached = nodeWrapper;
+        }
+        else if (_principal._canUseNodeHostSlots && key is IDomWrapperSlot view && view.Wrapper is null)
+        {
+            // A node's own view keeps its wrapper the same way a node does, and for the same reason: no table
+            // entry, and the wrapper dies with the node that owns the view.
+            view.Wrapper = wrapper;
+            cached = wrapper;
+        }
+        else
+        {
+            // GetValue rather than Add: two wrappers for one object can only be built by a re-entrant member, and
+            // the table is what decides which one wins, so identity is never split.
+            cached = Wrappers.GetValue(key, _ => wrapper);
+
+            // Only the wrapper that won the race is decorated, and only once, because the table is what decides
+            // which one exists at all.
+            if (!ReferenceEquals(cached, wrapper))
+            {
+                return cached;
+            }
         }
 
         Hooks.WrapperCreated((wrapper as IDomWrapper)?.DomRealm ?? this, key, wrapper);

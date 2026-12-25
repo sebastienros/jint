@@ -147,14 +147,14 @@ public class WptTestRunner
         ("compression/compression-output-length.any.js", "fetches a 384 kB binary media fixture from the wpt server"),
         ("compression/compression-stream.any.js", "fetches binary media fixtures from the wpt server, at file scope"),
 
-        // The file writes a member plus one trailing byte and never closes the writer, so the second
+        // On targets before .NET 11, the file writes a member plus one trailing byte and never closes the writer, so the second
         // `reader.read()` settles only if the trailing byte errors the stream. It does not here — that is the
         // second of the two divergences DecompressionCodec documents (see WptDivergence.NeedsIncrementalInflater)
         // — so the read waits for input that cannot arrive and the *file* stalls rather than any test failing.
         // A stalled run is a harness error for the whole file, which no per-test exclusion can name. The
         // divergence itself is still asserted, by decompression-corrupt-input.any.js's six excluded rows.
         ("compression/decompression-extra-input.any.js",
-            "hangs on the trailing-byte divergence rather than failing a test"),
+            "hangs on the trailing-byte divergence before .NET 11 rather than failing a test"),
 
         // ---------------------------------------------------------------- urlpattern
         // Byte-identical to urlpattern.any.js — upstream ships both so a browser runs the corpus over http
@@ -871,6 +871,13 @@ public class WptTestRunner
         ["web-locks/resource-names.https.any.js"] = 8,
         ["web-locks/signal.https.any.js"] = 13,
         ["web-locks/steal.https.any.js"] = 5,
+
+        ["console/console-is-a-namespace.any.js"] = 4,
+        ["console/console-label-conversion.any.js"] = 10,
+        ["console/console-log-large-array.any.js"] = 1,
+        ["console/console-log-symbol.any.js"] = 1,
+        ["console/console-namespace-object-class-string.any.js"] = 4,
+        ["console/console-tests-historical.any.js"] = 3,
     };
 
     /// <summary>
@@ -1165,7 +1172,8 @@ public class WptTestRunner
         new("compression/decompression-bad-chunks.any.js", "chunk of type SharedArrayBuffer should error the stream for *", WptDivergence.NeedsWebAssembly),
         new("compression/decompression-bad-chunks.any.js", "chunk of type shared Uint8Array should error the stream for *", WptDivergence.NeedsWebAssembly),
 
-        // The two lenient-decompression divergences DecompressionCodec documents, and the only six rows in
+#if !NET11_0_OR_GREATER
+        // The two lenient-decompression divergences on older targets, and the only six rows in
         // the whole corpus that assert them: a member that ends early and a member with something after it.
         // Globbed over the format now, because all three of the formats this file carries — deflate, gzip and
         // brotli, the fourth value deflate-raw not being one of them — diverge in exactly the same way and for
@@ -1175,6 +1183,7 @@ public class WptTestRunner
         // passes, which is what the driver's no-passing-test rule holds these two globs to.
         new("compression/decompression-corrupt-input.any.js", "truncating the input for * should give an error", WptDivergence.NeedsIncrementalInflater),
         new("compression/decompression-corrupt-input.any.js", "trailing junk for * should give an error", WptDivergence.NeedsIncrementalInflater),
+#endif
 
         // ---------------------------------------------------------------- FileAPI
         // Nothing: the corpus is 342-for-342. Blob.textStream() arrived with sebastienros/jint#3211, and the
@@ -1578,6 +1587,8 @@ public class WptTestRunner
     /// </summary>
     public static IEnumerable<object[]> WebLocksSuiteFiles() => Cases("web-locks");
 
+    public static IEnumerable<object[]> ConsoleSuiteFiles() => Cases("console");
+
     [TestCaseSource(nameof(UrlSuiteFiles))]
     public void RunsTheUrlSuite(string file) => RunSuiteFile(file);
 
@@ -1712,6 +1723,9 @@ public class WptTestRunner
 
     [TestCaseSource(nameof(WebLocksSuiteFiles))]
     public void RunsTheWebLocksSuite(string file) => RunSuiteFile(file);
+
+    [TestCaseSource(nameof(ConsoleSuiteFiles))]
+    public void RunsTheConsoleSuite(string file) => RunSuiteFile(file);
 
     /// <summary>
     /// The inventory check: what is vendored, what is run, and what is deliberately absent must all agree.

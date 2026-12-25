@@ -235,9 +235,9 @@ internal sealed class PerformanceObserverRegistry(Engine engine)
     /// (https://webidl.spec.whatwg.org/#invoke-a-callback-function).
     /// </summary>
     /// <remarks>
-    /// The fifth of the sites that turn a <c>JavaScriptException</c> escaping an engine-invoked callback into
+    /// The fifth of the sites that turn a throw completion escaping an engine-invoked callback into
     /// a <c>DiagnosticsSink</c> report — same shape, same reasons, and the same rule that only a
-    /// <c>JavaScriptException</c> is caught, so a constraint still bounds. With no sink there is no catch at
+    /// <see cref="ThrowCompletion"/> is caught, so a constraint still bounds. With no sink there is no catch at
     /// all and the throw erupts out of whatever is pumping; the observers behind it are delivered to either
     /// way only in the reported case, exactly as a throwing event listener leaves the listeners behind it.
     /// </remarks>
@@ -269,8 +269,9 @@ internal sealed class PerformanceObserverRegistry(Engine engine)
                 _engine.CleanUpAfterRunningScript();
             }
         }
-        catch (JavaScriptException exception) when (_engine._webApi?.Diagnostics is { } diagnostics)
+        catch (Exception e) when (_engine._webApi?.Diagnostics is { } diagnostics && ThrowCompletion.Is(e))
         {
+            var exception = ThrowCompletion.ToJavaScriptException(e, realm);
             _engine._webApi?.FireGlobalErrorEvent(realm, exception);
             diagnostics.Report(DiagnosticEvent.ForUncaughtCallbackError(exception, DiagnosticCallbackSource.PerformanceObserver));
         }

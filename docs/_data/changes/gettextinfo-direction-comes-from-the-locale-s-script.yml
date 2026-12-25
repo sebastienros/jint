@@ -1,0 +1,4 @@
+page: intl
+kind: fix
+title: "`getTextInfo()`.direction comes from the locale's script"
+refs: [4411]

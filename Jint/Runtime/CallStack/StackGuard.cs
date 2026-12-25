@@ -13,6 +13,27 @@ internal sealed class StackGuard
 {
     public const int Disabled = -1;
 
+    /// <summary>
+    /// How much stack the <see cref="Options.ConstraintOptions.MaxExecutionStackCount"/> lane asks for on top of the
+    /// runtime's reserve before it lets a call stay on the current thread.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A call that stays goes on to native code that probes for the reserve alone and cannot move to another thread
+    /// (<see cref="EnsureNativeStackHeadroom"/>). Those probes sit below the lane's, so if the lane asked for no more
+    /// than they do, a call just above the edge would stay and then throw a few frames later. The margin is the
+    /// distance such code may have to its probe. A probe further down, in a built-in that recurses over a deeply
+    /// nested value, still throws a <c>RangeError</c> when the reserve is reached.
+    /// </para>
+    /// <para>
+    /// Measured on .NET 10 as the distance from a call expression to each probe below it: 4.5 KB or less for 99.9 % of
+    /// the 15.6 million probes of a Test262 run, and never more than 22 KB; <c>JSON.stringify</c> adds about 0.85 KB per
+    /// level of nesting before its code is optimised. 32 KB is a quarter of the reserve in a 64-bit process and half of
+    /// it in a 32-bit one.
+    /// </para>
+    /// </remarks>
+    private const int HopMargin = 32 * 1024;
+
     private readonly Engine _engine;
 
     // Snapshot of Options.Constraints.MaxExecutionStackCount, taken at construction like the
@@ -24,10 +45,9 @@ internal sealed class StackGuard
 
     // Snapshot of Options.Constraints.StackOverflowGuard, which is on for a default engine. The two
     // lanes are exclusive, and the reason is ordering rather than taste: the
-    // backstop sits inside ScriptFunction, i.e. a few native frames *below* TryEnterOnCurrentStack's
-    // call site, so on a stack low enough for either to fire the backstop reaches the condition first
-    // and would throw where the older lane wanted to hop. MaxExecutionStackCount is the older and more
-    // specific request, so it wins.
+    // backstop sits inside ScriptFunction, i.e. some native frames *below* TryEnterOnCurrentStack's
+    // call site, and wherever those frames take more than HopMargin the backstop would throw where the
+    // older lane wanted to hop. MaxExecutionStackCount is the older and more specific request, so it wins.
     private readonly bool _backstopEnabled;
 
     // The same snapshot without that exclusion, for recursions that cannot take the call-path hop.
@@ -49,8 +69,8 @@ internal sealed class StackGuard
     /// <see cref="TryEnterOnCurrentStack"/> adds it to the call-stack count, so the
     /// <see cref="Options.ConstraintOptions.MaxExecutionStackCount"/> lane counts such an eval as the call it
     /// is. Without it a recursion made only of direct evals (<c>var s = 'eval(s)'; eval(s)</c>) never grew the
-    /// count, so every time the stack ran low the lane hopped to a fresh thread-pool thread, left the one below
-    /// it blocked, and never reached its limit — a host thread per hop, for as long as the process lasted.
+    /// count, so every time the stack ran low the lane hopped to a fresh thread, left the one below it blocked,
+    /// and never reached its limit — a host thread per hop, for as long as the process lasted.
     /// </para>
     /// <para>
     /// The other ways a call expression reaches <c>eval</c> are counted already: the call pushes the
@@ -60,6 +80,9 @@ internal sealed class StackGuard
     /// </para>
     /// </remarks>
     internal int _unframedEvalDepth;
+
+    // Whether the next TryEnterOnCurrentStack comes from a call that has just moved; see StayOnEmptyStack.
+    private bool _onEmptyStack;
 
     public StackGuard(Engine engine)
     {
@@ -94,12 +117,11 @@ internal sealed class StackGuard
     /// strict tail recursion once per hop.
     /// </para>
     /// <para>
-    /// <c>EvalFunction.PerformEval</c> is the one caller besides those four, for the one entry into
-    /// interpreted code that enters no function: evaluating <c>eval</c>'s source text. It takes this flag
-    /// rather than <see cref="EnsureNativeStackHeadroom"/>'s for the reason <c>_backstopEnabled</c> gives way
-    /// to the count lane: eval is reached through a call expression too, so on that lane a probe a few
-    /// frames below the hop would sometimes throw where the lane hops, and which of the two fires first moves
-    /// with the JIT's frame sizes. The lane bounds eval by counting it instead.
+    /// Two callers besides those four enter no function: <c>EvalFunction.PerformEval</c>, evaluating
+    /// <c>eval</c>'s source text, and a deep chain's probe (<c>JintStackProbeExpression.MustMoveToFreshStack</c>).
+    /// They take this flag rather than <see cref="EnsureNativeStackHeadroom"/>'s because both come after a probe of
+    /// the count lane, which has decided already whether the evaluation stays. The lane bounds eval by counting it
+    /// instead.
     /// </para>
     /// <para>
     /// The probe is <c>RuntimeHelpers.TryEnsureSufficientExecutionStack</c>: it asks the runtime
@@ -160,7 +182,8 @@ internal sealed class StackGuard
     /// <remarks>
     /// Native paths may hold ref structs, pooled arrays, or state whose identity the continuation must preserve,
     /// so <see cref="Options.ConstraintOptions.MaxExecutionStackCount"/> cannot move them to another thread.
-    /// The default backstop therefore remains active for these paths even when interpreted calls use that lane.
+    /// The default backstop therefore remains active for these paths even when interpreted calls use that lane, which
+    /// moves early enough for a call to reach the probes below it (<see cref="HopMargin"/>).
     /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void EnsureNativeStackHeadroom()
@@ -194,7 +217,13 @@ internal sealed class StackGuard
             return true;
         }
 
-        if (RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        if (_onEmptyStack)
+        {
+            _onEmptyStack = false;
+            return true;
+        }
+
+        if (HasHopHeadroom())
         {
             return true;
         }
@@ -208,8 +237,42 @@ internal sealed class StackGuard
     }
 
     /// <summary>
-    /// Continues the evaluation on a fresh thread-pool thread, with the calling thread blocked for the whole
-    /// of it, and hands engine ownership over for the duration.
+    /// Lets the call that <see cref="RunOnEmptyStack{T1,TR}"/> has just moved stay where it is when it asks
+    /// <see cref="TryEnterOnCurrentStack"/> again.
+    /// </summary>
+    /// <remarks>
+    /// The next thread would have no more stack than this one. In a process whose threads are too small for the reserve
+    /// and the margin, the call would otherwise move from one to the next without end.
+    /// </remarks>
+    internal void StayOnEmptyStack() => _onEmptyStack = true;
+
+    /// <summary>
+    /// Whether the stack still holds <see cref="HopMargin"/> and the runtime's reserve below it.
+    /// </summary>
+    /// <remarks>
+    /// The runtime answers for the reserve only, so the margin is put in use while it is asked. The reserve is asked for
+    /// at the current position first: a recursion that makes no call expression reaches one with next to nothing left,
+    /// and putting the margin in use there would itself overflow the stack.
+    /// </remarks>
+    private static bool HasHopHeadroom() => RuntimeHelpers.TryEnsureSufficientExecutionStack() && HasReserveBelowMargin();
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool HasReserveBelowMargin()
+    {
+        Span<byte> margin = stackalloc byte[HopMargin];
+        margin[0] = 1;
+
+        // Read after the probe, so that the margin is still in use while it runs.
+        return HasReserve() && margin[0] == 1;
+    }
+
+    // Not inlined, so that the probe runs below the margin also on a runtime that inlines the probe itself.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool HasReserve() => RuntimeHelpers.TryEnsureSufficientExecutionStack();
+
+    /// <summary>
+    /// Continues the evaluation on a fresh thread of <see cref="StackHopScheduler"/>, with the calling thread
+    /// blocked for the whole of it, and hands engine ownership over for the duration.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -251,8 +314,14 @@ internal sealed class StackGuard
 
     private static R RunOnEmptyStackCore<R>(Func<object, R> action, object state)
     {
-        // Using default scheduler rather than picking up the current scheduler.
-        Task<R> task = Task.Factory.StartNew((Func<object?, R>) action, state, CancellationToken.None, TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
+        // The scheduler is hidden from the script's host callbacks, so a task one of them starts goes to the thread
+        // pool as it would have without the hop.
+        Task<R> task = Task.Factory.StartNew(
+            (Func<object?, R>) action,
+            state,
+            CancellationToken.None,
+            TaskCreationOptions.DenyChildAttach | TaskCreationOptions.HideScheduler,
+            StackHopScheduler.Instance);
 
         // Avoid AsyncWaitHandle lazy allocation of ManualResetEvent in the rare case we finish quickly.
         if (!task.IsCompleted)

@@ -7,10 +7,25 @@ namespace Jint.Browser.CustomElements;
 /// Collects native tree and attribute mutation records for custom-element reactions.
 /// </summary>
 /// <remarks>
+/// <para>
 /// Tree subscriptions watch documents and shadow roots. Per-element attribute subscriptions also watch
 /// detached elements and retain old values. Trusted pending-record callbacks only enqueue work;
 /// FlushNativeMutations consumes records and the reaction drain decides when script may run.
 /// A DOM mutator must finish before delivering reactions, and parser-thread arrivals never run script.
+/// </para>
+/// <para>
+/// <b>Nothing is watched until the first definition.</b> A connected, disconnected, adopted or
+/// attribute reaction needs an element in the custom state, which needs a definition, and an upgrade needs
+/// one too; <c>define</c> itself walks the document for the elements already there
+/// (https://html.spec.whatwg.org/multipage/custom-elements.html#dom-customelementregistry-define step 14,
+/// shadow-including tree order). Until then every record a subscription queued would be translated by
+/// <see cref="FlushNativeMutations"/> into nothing, so <see cref="EnsureWatchingNode"/> returns before it
+/// allocates, walks or subscribes, and a page whose script merely reads <c>customElements</c> pays no
+/// <c>MutationRecord</c> and no drain job per DOM mutation. A definition is never removed, so the gate
+/// only ever opens. A shadow root holding a custom element is watched from the element's record
+/// (<see cref="ObserveAttributes"/>), which <c>define</c>'s upgrades create, so a tree that matters is
+/// still watched when its elements are moved out by a receiver in some other tree.
+/// </para>
 /// </remarks>
 internal sealed partial class CustomElementRegistry
 {
@@ -19,17 +34,38 @@ internal sealed partial class CustomElementRegistry
     private readonly Queue<MutationSubscription> _pendingNativeMutations = new();
     private readonly HashSet<MutationSubscription> _pendingNativeSubscriptions = new();
 
+    // Built once, because the method-group and closure forms allocate a delegate at every use.
+    private readonly Action<int> _constraintCheckpoint;
+    private readonly Action<Element> _connectedVisit;
+    private readonly Action<Element> _disconnectedVisit;
+    private readonly Action<Element> _tryUpgradeVisit;
+
     internal void EnsureWatching(Document document)
     {
         EnsureWatchingTree(document);
     }
 
+    /// <summary>
+    /// Watches the tree <paramref name="node"/> is about to be mutated in, so its reactions are seen. A no-op
+    /// until a definition exists; see the type's remarks.
+    /// </summary>
     internal void EnsureWatchingNode(Node node)
     {
+        if (_byName.Count == 0) return;
         if ((node as Document ?? node.OwnerDocument) is { } document) EnsureWatching(document);
-        var work = new DomReadWork(_ => _runtime.Engine.Constraints.Check(), _runtime.Dom.CancellationToken);
-        work.Check();
-        if (work.Root(node) is ShadowRoot shadow) EnsureWatchingTree(shadow);
+        if (RootOf(node) is ShadowRoot shadow) EnsureWatchingTree(shadow);
+    }
+
+    /// <summary>
+    /// The root of <paramref name="node"/>'s own tree, checked against the engine's constraints and the
+    /// page's cancellation the way every walk over an unbounded depth is.
+    /// </summary>
+    private Node RootOf(Node node)
+    {
+        var token = _runtime.Dom.CancellationToken;
+        token.ThrowIfCancellationRequested();
+        _runtime.Engine.Constraints.Check();
+        return ShadowTree.GetRoot(node, composed: false, _constraintCheckpoint, token);
     }
 
     private void EnsureWatchingTree(Node root)
@@ -52,9 +88,7 @@ internal sealed partial class CustomElementRegistry
     private void ObserveAttributes(Element element, CustomElementRecord record)
     {
         EnsureWatching(element.OwnerDocument!);
-        var work = new DomReadWork(_ => _runtime.Engine.Constraints.Check(), _runtime.Dom.CancellationToken);
-        work.Check();
-        var root = work.Root(element);
+        var root = RootOf(element);
         if (root is ShadowRoot) EnsureWatchingTree(root);
         if (record.NativeAttributes is not null) return;
         var subscription = element.OwnerDocument!.ObserveMutations(element,
@@ -89,8 +123,8 @@ internal sealed partial class CustomElementRegistry
                 if (mutation.Kind == MutationRecordKind.ChildList)
                 {
                     if (!mutation.TargetWasConnected) continue;
-                    foreach (var removed in mutation.RemovedNodes) Walk(removed, Disconnected);
-                    foreach (var added in mutation.AddedNodes) Walk(added, Connected);
+                    foreach (var removed in mutation.RemovedNodes) Walk(removed, _disconnectedVisit);
+                    foreach (var added in mutation.AddedNodes) Walk(added, _connectedVisit);
                 }
                 else if (mutation.Kind == MutationRecordKind.Attributes && mutation.Target is Element element
                     && TryGetRecord(element) is { State: CustomElementState.Custom } record)

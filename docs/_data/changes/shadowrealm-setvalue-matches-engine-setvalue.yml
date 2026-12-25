@@ -1,0 +1,7 @@
+page: setup
+kind: change
+title: "`ShadowRealm.SetValue` has the overloads of `Engine.SetValue`"
+v4: "No overloads for `Type` and `T`; a null string throws; the `Delegate` overload gives a trimming warning."
+v5: "Same overloads as `Engine`; a null string becomes `null`; the `object` overload gives the warning."
+todo: "In trimmed applications, use `SetValue<T>` for objects and cast delegates to `Delegate`."
+refs: [3321]

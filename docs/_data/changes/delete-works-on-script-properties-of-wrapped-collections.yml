@@ -1,0 +1,5 @@
+page: clr
+kind: fix
+title: "`delete` works on script properties of wrapped collections"
+also: "4.18.2"
+refs: [4457, 4499]

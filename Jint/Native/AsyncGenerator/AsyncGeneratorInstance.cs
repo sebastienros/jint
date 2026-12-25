@@ -286,9 +286,9 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
         {
             promise = PromiseConstructor.ResolveForAwaitToPromise(_engine, value);
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
-            error = e.Error;
+            error = ThrowCompletion.ValueOf(e, _asyncGeneratorContext.Realm);
         }
         finally
         {
@@ -496,10 +496,10 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
         {
             promise = PromiseConstructor.ResolveForAwaitToPromise(_engine, value);
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
             _asyncGeneratorState = AsyncGeneratorState.Completed;
-            AsyncGeneratorReject(e.Error, promiseCapability);
+            AsyncGeneratorReject(ThrowCompletion.ValueOf(e, _asyncGeneratorContext.Realm), promiseCapability);
             AsyncGeneratorResumeNext();
             return;
         }

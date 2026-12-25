@@ -9,15 +9,18 @@
 //   cldr-cal-coptic-full-48.2.0.tgz, npm integrity sha512-7M5D01WMan8VyISCdZmqMDpjUmaYM/7W7Vry4M5SNejZn5F3RfTxSx67XFtHT8gqPgy6t2TUIypCcKFEsJsm2Q==
 //   cldr-cal-ethiopic-full-48.2.0.tgz, npm integrity sha512-u/zKRom3PAk2LIk3o/iS30dgg8EHsYhVlbYY6uWq3JtWz6y8tGBO6gR3CVjPmVneoS7PRrB9GE5HIk+x8yM1Lw==
 //   cldr-cal-islamic-full-48.2.0.tgz, npm integrity sha512-iMu/LMaU/hN8u7RiD9toZD7UkhaeeqCwWta56RJRENpvS10VWEzYXvOOfcqrJUPzs2PsN4KqYX/9plouOrsVqA==
+//   cldr-cal-chinese-full-48.2.0.tgz, npm integrity sha512-sGKamCWxdYLx8o215sSfYkX/Nwq56nU5osVI2eLafpZlNGA0rferEGmlTg6Y2Dn+G5BSTsP6SXEIB84ktVhYhQ==
+//   cldr-cal-dangi-full-48.2.0.tgz, npm integrity sha512-4UDwj+PEE9Ki1ydwoz+e9rT98LlVXwLNBzbLI1Rbi6Qn1QIUpbGBZINfbBJ5MFVocVF4/5i7Mceko2XsEt77mw==
 // and the generic calendar's availableFormats, from cldr-dates-full-48.2.0.tgz, which DateTimePatternData.Data.cs pins.
-// DateTimeCalendarPatterns.bin carries, for each of the 766 locales and each of 10 calendars
-// (buddhist, japanese, roc, hebrew, persian, indian, coptic, ethiopic, ethiopic-amete-alem, islamic),
+// DateTimeCalendarPatterns.bin carries, for each of the 766 locales and each of 12 calendars
+// (buddhist, japanese, roc, hebrew, persian, indian, coptic, ethiopic, ethiopic-amete-alem, islamic, chinese, dangi),
 // the calendar's availableFormats, dateFormats, the time formats and atTime patterns ICU reads for it, appendItems, the
-// month names of a calendar with months of its own, the era names, and the intervalFormats with their fallback. Every
-// locale but the root stores only what differs from its CLDR parent's, in DateTimePatterns.bin's language blocks
-// (323). tools/cldr-dates/README.md describes the layout.
-//   DateTimeCalendarPatterns.bin: 178824 bytes, SHA-256 49af654ebc410b2dda609d29c0fb06bd2a6fe04984f457cd211af5c633c98ff1
-//   inflated content: 3610343 bytes, SHA-256 617cb165b0763fbf1e232bff696d1dca8403ff1372d34d9a121e488d3a8cfcb9
+// month names of a calendar with months of its own, the era names, the leap-month patterns, year names and day numerals
+// of the Chinese and Dangi calendars, and the intervalFormats with their fallback. Every locale but the root stores
+// only what differs from its CLDR parent's, in DateTimePatterns.bin's language blocks (323). tools/cldr-dates/README.md describes
+// the layout.
+//   DateTimeCalendarPatterns.bin: 197600 bytes, SHA-256 e237c75dfc794304bee63e5243f032470ffdcdf4ba6ae42703f94fe24f69ee86
+//   inflated content: 3780231 bytes, SHA-256 66ce05e923f38f049699e996d84e50aadafdb72310118ffa601f9c099cc90d69
 // Unicode License v3 (CREDITS.txt). The data is CLDR's own: update it from a later release, not entry by entry.
 
 namespace Jint.Native.Intl.Data;
@@ -26,11 +29,11 @@ internal sealed partial class DateTimeCalendarPatternData
 {
     internal const string CldrVersion = "48.2";
     internal const int LocaleCount = 766;
-    internal const int CalendarCount = 10;
+    internal const int CalendarCount = 12;
 
     /// <summary>
     /// The SHA-256 of the inflated index followed by every inflated block in order, which does not depend on the
     /// deflate encoder that wrote the resource.
     /// </summary>
-    internal const string PayloadSha256 = "617cb165b0763fbf1e232bff696d1dca8403ff1372d34d9a121e488d3a8cfcb9";
+    internal const string PayloadSha256 = "66ce05e923f38f049699e996d84e50aadafdb72310118ffa601f9c099cc90d69";
 }

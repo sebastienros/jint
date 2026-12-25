@@ -1,0 +1,8 @@
+page: async
+kind: change
+title: "A module with only `await using` is evaluated asynchronously"
+v4: "It was evaluated synchronously, and its importers ran at once."
+v5: "It counts as a module with top-level `await`: importers run after pending jobs."
+todo: "`Modules.Import` of it inside a promise job throws. Use `Modules.StartImport`, or `import()` in the script."
+also: "the next 4.x"
+refs: [4367]

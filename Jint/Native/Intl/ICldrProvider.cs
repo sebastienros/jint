@@ -73,9 +73,13 @@ public interface ICldrProvider
     /// Gets unit formatting patterns for a locale.
     /// </summary>
     /// <param name="locale">The locale identifier.</param>
-    /// <param name="unit">The unit identifier (e.g., "meter", "kilogram").</param>
+    /// <param name="unit">The unit identifier (e.g., "meter", "kilometer-per-hour").</param>
     /// <param name="style">Style: "long", "short", or "narrow".</param>
-    /// <returns>Unit patterns or null if not available.</returns>
+    /// <returns>Unit patterns, or null to fall back to the CLDR data embedded in the engine.</returns>
+    /// <remarks>
+    /// Read once per <c>Intl.NumberFormat</c> with <c>style: "unit"</c>, when it first formats. The number's plural category in
+    /// the locale picks the pattern, and <see cref="UnitPatterns.Other"/> stands in for a category without one.
+    /// </remarks>
     UnitPatterns? GetUnitPatterns(string locale, string unit, string style);
 
     // === Date/Time Formatting (DateTimeFormat) ===
@@ -113,7 +117,8 @@ public interface ICldrProvider
     /// <see cref="DefaultCldrProvider.Instance"/>'s answer for the same arguments, and then in both contexts; so a
     /// provider that delegates this member, or derives from <see cref="DefaultCldrProvider"/> without overriding it,
     /// leaves the CLDR names in place. A calendar that counts months of its own writes this member's answer for it where
-    /// there is one, indexed by the calendar's month number, and the calendar's CLDR names otherwise.
+    /// there is one, indexed by the calendar's month number, and the calendar's CLDR names otherwise. A Chinese or Dangi
+    /// leap month has the number of the month it repeats, and CLDR's pattern for a leap month is written around its name.
     /// </remarks>
     string[]? GetMonthNames(string locale, string style, string? calendar);
 
@@ -129,7 +134,7 @@ public interface ICldrProvider
     /// its pattern asks. This member's answer replaces them only where it differs from
     /// <see cref="DefaultCldrProvider.Instance"/>'s answer for the same arguments, and then in both contexts; so a
     /// provider that delegates this member, or derives from <see cref="DefaultCldrProvider"/> without overriding it,
-    /// leaves the CLDR names in place. The Chinese and Dangi calendars still write this member's answer.
+    /// leaves the CLDR names in place.
     /// </remarks>
     string[]? GetWeekdayNames(string locale, string style);
 
@@ -146,8 +151,7 @@ public interface ICldrProvider
     /// <see cref="DefaultCldrProvider.Instance"/>'s answer for the same arguments, so a provider that delegates this
     /// member, or derives from <see cref="DefaultCldrProvider"/> without overriding it, leaves the CLDR names in place.
     /// The <c>dayPeriod</c> option writes CLDR's flexible day periods, which this member does not replace, and its
-    /// answer only where the locale writes am/pm in their place. The Chinese and Dangi calendars still write this
-    /// member's answer.
+    /// answer only where the locale writes am/pm in their place.
     /// </remarks>
     string[]? GetDayPeriods(string locale, string style, string? calendar);
 
@@ -165,18 +169,19 @@ public interface ICldrProvider
     /// member, or derives from <see cref="DefaultCldrProvider"/> without overriding it, leaves the CLDR names in place.
     /// The other calendars the engine carries CLDR data for — <c>buddhist</c>, <c>japanese</c>, <c>roc</c>,
     /// <c>hebrew</c>, <c>persian</c>, <c>indian</c>, <c>coptic</c>, <c>ethiopic</c>, <c>ethioaa</c> and the Islamic
-    /// ones — write their own CLDR eras, and this member is not read for them.
+    /// ones — write their own CLDR eras, and this member is not read for them, nor for <c>chinese</c> and <c>dangi</c>,
+    /// which have no eras.
     /// </remarks>
     string[]? GetEraNames(string locale, string style, string? calendar);
 
     // === Display Names ===
 
     /// <summary>
-    /// Gets the display name for a currency code.
+    /// Gets the name <c>Intl.DisplayNames</c> shows for a currency. E.g., "US Dollar".
     /// </summary>
-    /// <param name="locale">The locale for localization.</param>
-    /// <param name="code">The currency code to get the name for.</param>
-    /// <returns>Display name or null if not available.</returns>
+    /// <param name="locale">The locale whose language the name is in.</param>
+    /// <param name="code">The currency's code, in upper case.</param>
+    /// <returns>The name, or null for a currency without one, which script sees as the code or as undefined.</returns>
     string? GetCurrencyDisplayName(string locale, string code);
 
     // === Locale Data ===

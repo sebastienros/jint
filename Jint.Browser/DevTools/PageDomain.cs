@@ -111,17 +111,23 @@ internal sealed partial class PageDomain : PageDomainBase, IDetachableDomain
 
     /// <inheritdoc/>
     /// <remarks>
+    /// <para>
+    /// It is the page's own <see cref="Page.ReloadAsync"/>, not a navigation to <see cref="Page.Url"/>: a
+    /// reload rewrites the current history entry, so <c>history.length</c> stays and a later back lands on the
+    /// entry before the reloaded one, and a URL with a fragment is fetched again rather than taken as a
+    /// same-document fragment move (#4639).
+    /// </para>
+    /// <para>
     /// <c>ignoreCache</c> is accepted and ignored; use <c>Network.setCacheDisabled</c> for a cache bypass.
     /// <c>scriptToEvaluateOnLoad</c> is the deprecated half of
     /// <c>addScriptToEvaluateOnNewDocument</c>, which is the one every recorded client sends.
+    /// </para>
     /// </remarks>
     protected override async ValueTask<EmptyResult> ReloadAsync(ReloadRequest parameters, CommandContext context)
     {
-        var url = Page.Url;
-
         try
         {
-            await Page.NavigateAsync(url, new NavigationOptions { WaitUntil = WaitUntilState.Commit }).ConfigureAwait(false);
+            await Page.ReloadAsync(new NavigationOptions { WaitUntil = WaitUntilState.Commit }).ConfigureAwait(false);
         }
         catch (NavigationFailedException)
         {
@@ -139,11 +145,9 @@ internal sealed partial class PageDomain : PageDomainBase, IDetachableDomain
     /// Answers the page's one frame, which is its main frame.
     /// </summary>
     /// <remarks>
-    /// <b>No child frames, and that is the runtime's shape rather than an omission here.</b> An
-    /// <c>&lt;iframe&gt;</c> has a document now — it is fetched and parsed and <c>contentDocument</c> answers
-    /// it — and it still has no realm, so it runs no script and a client told about it would be told about a
-    /// frame it could never evaluate in. <c>childFrames</c> is therefore absent rather than
-    /// empty-but-present.
+    /// <b>Child frames are not reported.</b> They have documents and run scripts of the page's origin, but the
+    /// protocol layer publishes no execution context for them, so a client told about one would have a frame it
+    /// could not evaluate in. <c>childFrames</c> is therefore absent rather than empty-but-present.
     /// </remarks>
     protected override ValueTask<GetFrameTreeResponse> GetFrameTreeAsync(EmptyParameters parameters, CommandContext context)
     {
@@ -221,7 +225,7 @@ internal sealed partial class PageDomain : PageDomainBase, IDetachableDomain
         AddScriptToEvaluateOnNewDocumentRequest parameters,
         CommandContext context)
     {
-        var identifier = _target.NewDocumentScripts.Add(parameters.Source);
+        var identifier = _target.NewDocumentScripts.Add(_target, "Page.addScriptToEvaluateOnNewDocument", parameters.Source);
         return new ValueTask<AddScriptToEvaluateOnNewDocumentResponse>(new AddScriptToEvaluateOnNewDocumentResponse { Identifier = identifier });
     }
 
@@ -231,14 +235,15 @@ internal sealed partial class PageDomain : PageDomainBase, IDetachableDomain
         CommandContext context)
     {
         // A script nobody knows about is not an error: a client removing what it already removed is tidying.
-        _target.NewDocumentScripts.Remove(parameters.Identifier);
+        // Only a script a client added is removable here; the page's own init scripts are the host's.
+        _target.NewDocumentScripts.Remove(_target, parameters.Identifier);
         return new ValueTask<EmptyResult>(EmptyResult.Instance);
     }
 
     /// <inheritdoc/>
     /// <remarks>
     /// A world is a second name for the document's own realm — the divergence
-    /// <c>Jint.DevTools/AGENTS.md</c> states — so this mints a context identifier and announces it, and a
+    /// <c>Jint.DevTools/Session/AGENTS.md</c> states — so this mints a context identifier and announces it, and a
     /// script a client evaluates against it runs in the page.
     /// </remarks>
     protected override ValueTask<CreateIsolatedWorldResponse> CreateIsolatedWorldAsync(CreateIsolatedWorldRequest parameters, CommandContext context)
@@ -396,9 +401,9 @@ internal sealed partial class PageDomain : PageDomainBase, IDetachableDomain
     }
 
     private Viewport Viewport()
-        => PageRuntime.Find(_target.Runtime.Engine)?.Viewport ?? _target.Emulation.DefaultViewport;
+        => PageRuntime.Find(_target.Runtime.Engine)?.Viewport ?? _target.Emulation.Viewport;
 
-    /// <summary>Refuses a frame identifier that is not the page's one scripted frame.</summary>
+    /// <summary>Refuses a frame identifier that is not the page's main frame, the only one the protocol names.</summary>
     private void RequireMainFrame(string? frameId)
     {
         if (frameId is not null && frameId.Length != 0 && !string.Equals(frameId, _target.FrameId, StringComparison.Ordinal))

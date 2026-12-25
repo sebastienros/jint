@@ -1,0 +1,9 @@
+page: errors
+kind: change
+title: "Diagnostic methods need `JINT0001` suppressed"
+v4: "`GetObjectRepresentation` and `GetInteropConversionDiagnostics` compile without it."
+v5: "Using them is compiler error `JINT0001`: they may change in any release. New preview types give `JINT0002`."
+todo: "Suppress it at the call, or with `<NoWarn>$(NoWarn);JINT0001</NoWarn>` in the project file."
+restore: "#pragma warning disable JINT0001"
+must: true
+refs: [3304]

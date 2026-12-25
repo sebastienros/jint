@@ -21,6 +21,10 @@ internal sealed class JintCallExpression : JintExpression
     // `_calleeMember` doubles as the already-narrowed receiver for the fast member-call lane.
     private readonly bool _calleeIsSuper;
     private readonly JintMemberExpression? _calleeMember;
+    private readonly bool _calleeMemberFastEligible;
+
+    // A bare-name callee other than `eval` (whose direct form needs the reference) and `arguments`.
+    private readonly JintIdentifierExpression? _calleeIdentifier;
     private readonly bool _isTailPosition;
 
     /// <summary>
@@ -108,6 +112,17 @@ internal sealed class JintCallExpression : JintExpression
         _calleeExpression = Build(expression.Callee);
         _calleeIsSuper = _calleeExpression._expression.Type == NodeType.Super;
         _calleeMember = _calleeExpression as JintMemberExpression;
+        _calleeMember?.HandsOnBaseAsReceiver();
+        _calleeMemberFastEligible = _calleeMember is not null
+                                    && _calleeMember.IsFastCallEligible
+                                    && !expression.IsOptional();
+        // An optional call (`f?.()`) stays on the Reference path, which owns the short circuit.
+        if (_calleeExpression is JintIdentifierExpression { HasEvalOrArguments: false } identifier
+            && !expression.IsOptional())
+        {
+            identifier.MarkAsCallee();
+            _calleeIdentifier = identifier;
+        }
         _isTailPosition = ReferenceEquals(expression.UserData, TailCallMarker.Instance);
 
         // A ChainExpression callee is a chain of its own whose value has already been taken
@@ -152,12 +167,18 @@ internal sealed class JintCallExpression : JintExpression
     /// </summary>
     private JsValue ShortCircuit() => _propagatesShortCircuit ? ShortCircuited : JsValue.Undefined;
 
+    private object EvaluateOnEmptyStack(EvaluationContext context)
+    {
+        context.Engine._stackGuard.StayOnEmptyStack();
+        return EvaluateInternal(context);
+    }
+
     protected override object EvaluateInternal(EvaluationContext context)
     {
 
         if (!context.Engine._stackGuard.TryEnterOnCurrentStack())
         {
-            return context.Engine._stackGuard.RunOnEmptyStack(EvaluateInternal, context);
+            return context.Engine._stackGuard.RunOnEmptyStack(EvaluateOnEmptyStack, context);
         }
 
         if (_delegatesEvaluation)
@@ -180,40 +201,68 @@ internal sealed class JintCallExpression : JintExpression
         JsValue func;
         JsValue thisObject;
 
-        // Fast path: obj.method() / this.method() where the receiver is a plain identifier or `this`
-        // and the property is a literal name. Reuse the member expression's own-property inline cache
-        // to resolve the callee and `this` without renting a Reference. Only callables take the fast
-        // path; a non-callable result falls through to the Reference path so the exact "Property 'x'
-        // of object is not a function" error and this-binding are preserved (the identifier/`this`
-        // receiver is side-effect-free, so re-evaluating it on that rare path is unobservable).
-        JsValue? fastFunc = null;
-        var fastThis = JsValue.Undefined;
-        var member = _calleeMember;
-        // Only a resolver watching object/primitive property bases has to disarm this: GetCalleeForCall
-        // returns Undefined for a null/undefined receiver and for a non-callable result, and both of those
-        // fall through to the Reference path where CheckCoercible / TryUnresolvableReference / TryGetCallable
-        // still run.
-        if (member is not null
-            && member.IsFastCallEligible
-            && !engine._resolverWatchesValueBase)
+        // Fast path: non-computed, non-optional member calls (`obj.m()`, `this.left.itemCheck()`,
+        // `arr[i].m()`). Reuses JintMemberExpression's own-property and prototype inline caches to
+        // resolve the callee and `this` without renting a Reference. When the resolved value is not
+        // callable or the base is a non-object that missed the string-method cache, a Reference is
+        // built from the already-evaluated base so the base is never evaluated twice.
+        if (_calleeMemberFastEligible && !engine._resolverWatchesValueBase)
         {
-            fastFunc = member.GetCalleeForCall(context, out fastThis);
+            var member = _calleeMember!;
+            var fastFunc = member.GetCalleeForCall(context, out var fastThis);
             if (suspendable is not null && suspendable.IsSuspended)
             {
-                return fastFunc;
+                return fastFunc ?? JsValue.Undefined;
             }
-            if (!IsCallableFlagged(fastFunc))
+
+            if (fastFunc is not null)
             {
-                fastFunc = null;
+                func = fastFunc;
+                thisObject = fastThis;
+                if (IsCallableFlagged(func))
+                {
+                    referenceRecord = null;
+                    reference = func;
+                }
+                else
+                {
+                    referenceRecord = engine._referencePool.Rent(fastThis, member.DeterminedPropertyString, engine.ExecutionContext.Strict, thisValue: null);
+                    reference = referenceRecord;
+                }
+            }
+            else
+            {
+                referenceRecord = engine._referencePool.Rent(fastThis, member.DeterminedPropertyString, engine.ExecutionContext.Strict, thisValue: null);
+                func = engine.GetValue(referenceRecord, false);
+                thisObject = referenceRecord.ThisValue;
+                reference = referenceRecord;
             }
         }
-
-        if (fastFunc is not null)
+        else if (_calleeIdentifier is { } identifier
+                 && !engine._hasWithEnvironment
+                 && !engine._resolverWatchesUnresolvable
+                 && !engine._resolverWatchesCallee)
         {
-            func = fastFunc;
-            thisObject = fastThis;
-            referenceRecord = null;
-            reference = fastFunc;
+            // Identifier lane. EvaluateCall (https://tc39.es/ecma262/#sec-evaluatecall) takes the callee's
+            // value from its Reference and the this value from the base environment's WithBaseObject,
+            // which is undefined for every environment but a with-object's. With no with
+            // statement ever run there is none on any chain, so the value can come from the identifier's own
+            // read path — its slot, global and environment caches — and no Reference is built for a call by
+            // name. The read happens exactly once either way: an unresolvable name throws the same
+            // ReferenceError from it, and a value that is not callable gets the reference the error
+            // messages below are built from, by name only, rather than being read a second time.
+            func = identifier.GetValue(context);
+            thisObject = JsValue.Undefined;
+            if (IsCallableFlagged(func))
+            {
+                referenceRecord = null;
+                reference = func;
+            }
+            else
+            {
+                referenceRecord = engine._referencePool.Rent(JsValue.Undefined, identifier.Identifier.Value, engine.ExecutionContext.Strict, thisValue: null);
+                reference = referenceRecord;
+            }
         }
         else
         {
@@ -519,12 +568,9 @@ internal sealed class JintCallExpression : JintExpression
         bool directEval;
 
         if (suspendable is { IsResuming: true }
-            && suspendable.Data.TryGet(this, out CallSuspendData? parked))
+            && suspendable.Data.TryTake(this, out CallSuspendData? parked))
         {
-            // Taken back rather than read, so a throw out of the arguments below leaves nothing behind for the
-            // next evaluation of this site to mistake for its own. A second suspension parks it again.
-            suspendable.Data.Clear(this);
-            func = parked!.Function;
+            func = parked.Function;
             thisObject = parked.ThisValue;
             reference = parked.Callee!;
             directEval = parked.DirectEval;
@@ -1141,10 +1187,9 @@ internal sealed class JintCallExpression : JintExpression
 
         ObjectInstance? func;
         if (suspendable is { IsResuming: true }
-            && suspendable.Data.TryGet(this, out CallSuspendData? parked))
+            && suspendable.Data.TryTake(this, out CallSuspendData? parked))
         {
-            suspendable.Data.Clear(this);
-            func = parked!.Function as ObjectInstance;
+            func = parked.Function as ObjectInstance;
         }
         else
         {

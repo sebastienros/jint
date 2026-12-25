@@ -6,7 +6,7 @@ document and that issue disagree, the issue wins and this file is brought back i
 the longer form: the engine mechanisms each decision rests on, named so that a reader can find them.
 [§9](#9-what-shipped-and-where-it-differs) is the index of what was built against this design and the one line
 in which each item differs from it. For what the package does rather than why, read
-[the Jint.DevTools package guide](../packages/jint-devtools/index.md) instead of this file.
+[the Jint.DevTools package guide](../_content/packages/jint-devtools/index.md) instead of this file.
 
 Everything normative here was read from the [Chrome DevTools Protocol](https://chromedevtools.github.io/devtools-protocol/)
 (the pinned `js_protocol.json` / `browser_protocol.json` under `tools/devtools-protocol/`), from V8's inspector
@@ -147,8 +147,11 @@ the vendored JSON by `ProtocolCitationTests`.
 | `Target`, `Browser`, `Schema` | the session core and the manifest | none |
 
 **All eight engine seams are merged**, and every one is additive and public — so that a third party (AngleSharp.Js,
-a DAP adapter, a host's own tooling) can build the same thing without `InternalsVisibleTo`. `Jint.DevTools`
-itself consumes only public Jint API; that is deliberate, and it is what proves the seams are reachable.
+a DAP adapter, a host's own tooling) can build the same thing without `InternalsVisibleTo`. Every domain in
+`Jint.DevTools` consumes only public Jint API; that is deliberate, and it is what proves the seams are reachable.
+The package's one `InternalsVisibleTo` use is not a domain: its prepared-script cache derives a script that differs
+from a cached one inside one literal through an engine-internal path copy, an optimisation whose correctness rests
+on private AST conventions ([`Jint.DevTools/AGENTS.md`](https://github.com/sebastienros/jint/blob/main/Jint.DevTools/AGENTS.md#visibility-and-what-is-public)).
 
 Every seam the build wanted it now has; the three it was missing at design time are
 [#3630](https://github.com/sebastienros/jint/issues/3630),
@@ -220,7 +223,7 @@ planned. A blank last column means the section above describes what exists.
 
 Two things a reader of §5 should know are decisions rather than omissions. The eight engine seams the table
 in that section names all merged, and every one is public and additive, so a third party can build the same
-server without an `InternalsVisibleTo` grant — `Jint.DevTools` consumes only Jint's published API, and that is
-what proves it. And the page domains (`Page`, `DOM`, `Network`, `Fetch`, `Input`, `Emulation`, `Storage`,
+server without an `InternalsVisibleTo` grant — every `Jint.DevTools` domain consumes only Jint's published API,
+and that is what proves it. And the page domains (`Page`, `DOM`, `Network`, `Fetch`, `Input`, `Emulation`, `Storage`,
 `Accessibility`) are in the same manifest but are implemented in `Jint.Browser`; on an engine target every one
 of them is `-32601`.

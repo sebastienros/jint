@@ -49,8 +49,7 @@ internal sealed partial class PluralRulesPrototype : Prototype
     private JsValue Select(JsValue thisObject, JsValue n)
     {
         var pluralRules = ValidatePluralRules(thisObject);
-        var x = TypeConverter.ToNumber(n);
-        return pluralRules.Select(x);
+        return pluralRules.Select(IntlMathematicalValue.From(n));
     }
 
     /// <summary>
@@ -71,17 +70,15 @@ internal sealed partial class PluralRulesPrototype : Prototype
             Throw.TypeError(_realm, "end is undefined");
         }
 
-        var x = TypeConverter.ToNumber(start);
-        var y = TypeConverter.ToNumber(end);
+        var x = IntlMathematicalValue.From(start);
+        var y = IntlMathematicalValue.From(end);
 
-        if (double.IsNaN(x) || double.IsNaN(y))
+        if (x.IsNaN || y.IsNaN)
         {
             Throw.RangeError(_realm, "Invalid number");
         }
 
-        // For range, we typically use the end value's plural category
-        // This is a simplification - full CLDR data would have specific range rules
-        return pluralRules.Select(y);
+        return pluralRules.SelectRange(in x, in y);
     }
 
     /// <summary>
@@ -94,33 +91,17 @@ internal sealed partial class PluralRulesPrototype : Prototype
 
         var result = OrdinaryObjectCreate(Engine, Engine.Realm.Intrinsics.Object.PrototypeObject);
 
-        // Properties in spec-defined order:
-        // locale, type, notation, minimumIntegerDigits,
-        // then either (minimumFractionDigits, maximumFractionDigits) OR (minimumSignificantDigits, maximumSignificantDigits),
-        // then pluralCategories
         result.CreateDataPropertyOrThrow("locale", pluralRules.Locale);
         result.CreateDataPropertyOrThrow("type", pluralRules.PluralRuleType);
-        result.CreateDataPropertyOrThrow("notation", pluralRules.Notation);
+        result.CreateDataPropertyOrThrow("notation", pluralRules.NumberFormat.Notation);
 
         // [[CompactDisplay]] is only present (non-undefined) when notation is "compact".
-        if (pluralRules.CompactDisplay is not null)
+        if (string.Equals(pluralRules.NumberFormat.Notation, "compact", StringComparison.Ordinal))
         {
-            result.CreateDataPropertyOrThrow("compactDisplay", pluralRules.CompactDisplay);
+            result.CreateDataPropertyOrThrow("compactDisplay", pluralRules.NumberFormat.CompactDisplay);
         }
 
-        result.CreateDataPropertyOrThrow("minimumIntegerDigits", pluralRules.MinimumIntegerDigits);
-
-        // Include either fraction digits or significant digits (not both)
-        if (pluralRules.MinimumSignificantDigits.HasValue)
-        {
-            result.CreateDataPropertyOrThrow("minimumSignificantDigits", pluralRules.MinimumSignificantDigits.Value);
-            result.CreateDataPropertyOrThrow("maximumSignificantDigits", pluralRules.MaximumSignificantDigits!.Value);
-        }
-        else
-        {
-            result.CreateDataPropertyOrThrow("minimumFractionDigits", pluralRules.MinimumFractionDigits!.Value);
-            result.CreateDataPropertyOrThrow("maximumFractionDigits", pluralRules.MaximumFractionDigits!.Value);
-        }
+        pluralRules.NumberFormat.DigitOptions.DefineDigits(result);
 
         // Return plural categories
         var categories = pluralRules.GetPluralCategories();
@@ -130,6 +111,7 @@ internal sealed partial class PluralRulesPrototype : Prototype
             categoriesArray.SetIndexValue((uint) i, categories[i], updateLength: true);
         }
         result.CreateDataPropertyOrThrow("pluralCategories", categoriesArray);
+        pluralRules.NumberFormat.DigitOptions.DefineRounding(result);
 
         return result;
     }

@@ -820,7 +820,7 @@ public class SchedulerTests
         var global = engine.Realm.GlobalObject;
 
         // scheduler is an ordinary enumerable data property — the documented simplification of the
-        // [Replaceable] accessor pair, the same one console, crypto and performance carry.
+        // [Replaceable] accessor pair, the same one crypto and performance carry.
         var scheduler = global.GetOwnProperty("scheduler");
         scheduler.Should().BeOfType<LazyPropertyDescriptor<Realm>>();
         scheduler.Enumerable.Should().BeTrue();
@@ -986,7 +986,11 @@ public class SchedulerTests
     [Test]
     public async Task AnAsynchronousEvaluationRunsTheWholeChain()
     {
-        var engine = new Engine(options => options.UseWebApis());
+        var engine = new Engine(options =>
+        {
+            options.UseWebApis();
+            options.Constraints.PromiseTimeout = TestBudgets.WedgeCeiling;
+        });
 
         var result = await engine.EvaluateAsync("""
             (async () => {

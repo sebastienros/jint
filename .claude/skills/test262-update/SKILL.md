@@ -5,8 +5,8 @@ description: Bump Jint's pinned tc39/test262 SHA in Jint.Tests.Test262/Test262Ha
 
 # Updating the pinned test262 suite
 
-The visible change is one line — `SuiteGitSha` in `Jint.Tests.Test262/Test262Harness.settings.json`.
-Treat it as a **code** change anyway. Upstream lands tests for normative changes that Jint has not
+The visible change is two lines — `SuiteGitSha` in `Jint.Tests.Test262/Test262Harness.settings.json` and the
+corpus digest `CorpusContentSha256` in `Jint.Tests.Test262/State.cs`. Treat it as a **code** change anyway: upstream lands tests for normative changes that Jint has not
 implemented, and those turn green features red. The whole job is triaging the range before you run
 anything, then fixing the engine — never the tests.
 
@@ -15,8 +15,8 @@ anything, then fixing the engine — never the tests.
 - **Never edit or "fix" a test262 test.** If a test is wrong, the answer is an engine fix or, as a last
   resort, an `ExcludedFiles` entry.
 - **test262 at the pinned SHA outranks the published prose.** See [Normative changes](#3-normative-changes--the-part-that-actually-costs-time).
-- Exclusions outside `intl402/` must be temporary and carry a comment naming what removes them. Today every
-  `ExcludedFiles` entry is intl402 — keep that invariant.
+- An `ExcludedFiles` entry is temporary by default and carries a comment naming what removes it. The banners it can go
+  under, and the one that is not debt, are in [`Jint.Tests.Test262/AGENTS.md`](../../../Jint.Tests.Test262/AGENTS.md#updating-the-test262-suite).
 - A feature that arrives unimplemented parks in `ExcludedFeatures`; the PR that implements it removes the entry.
 - Work in a worktree, not the primary checkout, and start from a fresh `main`.
 
@@ -25,9 +25,10 @@ anything, then fixing the engine — never the tests.
 | Thing | Where |
 | --- | --- |
 | The pin | `Jint.Tests.Test262/Test262Harness.settings.json` → `SuiteGitSha` |
+| The pinned corpus's digest | `Jint.Tests.Test262/State.cs` → `CorpusContentSha256` (see [step 4](#4-bump-build-run)) |
 | Local suite checkout (read-only aid) | `../test262` — `origin` = your fork, `upstream` = `tc39/test262` |
 | Generator | `dotnet test262 generate`, from `Jint.Tests.Test262/.config/dotnet-tools.json` |
-| Generated tests | `Jint.Tests.Test262/Generated/` — **gitignored**, so the committed diff stays one line |
+| Generated tests | `Jint.Tests.Test262/Generated/` — **gitignored**, so they never show in the committed diff |
 
 The runner does **not** read `../test262`. `State.Test262StreamLoader` downloads the suite from GitHub at
 `SuiteGitSha`, so the local checkout exists only so you can read the range. Fetch it anyway — you cannot
@@ -81,7 +82,8 @@ Write the assertions as plain `if (…) throw new Error('FAIL …')` — the REP
 
 **The published spec can be behind test262.** A normative PR that reaches consensus gets test262 coverage
 while `tc39.es/ecma262` still renders the old algorithm, and an already-merged proposal's own page
-(`tc39.es/proposal-*/`) is frozen at its pre-merge text and will confidently show you the wrong steps. Both
+(`tc39.es/proposal-*/`) is frozen at its pre-merge text and will confidently show you the wrong steps, so never
+cite it as current. Both
 happened on the `Promise.try` bump: the proposal page and the living spec agreed with each other and with
 Jint, and all three were what the new tests were written to reject.
 
@@ -95,8 +97,7 @@ gh pr diff <n> --repo tc39/ecma262        # the spec.html algorithm diff is the 
 ```
 
 Labels tell you the status: `has consensus` + `needs implementations` means implement it. `mergedAt: null` is
-**not** a reason to skip — AGENTS.md is explicit that where prose and test262 disagree, test262 at the pinned
-SHA wins.
+**not** a reason to skip: where prose and test262 disagree, test262 at the pinned SHA wins.
 
 When you implement one:
 
@@ -111,11 +112,19 @@ When you implement one:
 ## 4. Bump, build, run
 
 ```bash
-# edit SuiteGitSha, then:
-dotnet test -c Release Jint.Tests.Test262/Jint.Tests.Test262.csproj
+# edit SuiteGitSha and CorpusContentSha256 (below), then:
+dotnet test -c Release --project Jint.Tests.Test262/Jint.Tests.Test262.csproj
 ```
 
-The build regenerates before it compiles; no separate generate step. ~3 minutes, ~99.9k tests. No runner
+`CorpusContentSha256` is a canonical SHA-256 over every `harness/` and `test/` path of the downloaded archive and
+each file's own SHA-256 (`Test262CorpusAcquisition.ComputeDigest`). With the old value the runner refuses the
+corpus: one case fails with `Test262CorpusUnavailableException`, naming the digest it got, and every other case is
+skipped — so a run of 18 passed and 103k skipped is a refused corpus, not a green one. Do not paste that reported
+value in unchecked: compute it from the reviewed commit in `../test262` and require the two to agree. `git archive`
+needs `-c core.autocrlf=false`, or a Windows checkout hands it CRLF files and a different digest. Run the same
+computation on the old pin first; it must reproduce the old constant, which proves the computation.
+
+The build regenerates before it compiles; no separate generate step. ~3 minutes, ~103k tests. No runner
 timeout needed — the engine defaults to 30 s per test.
 
 Verify the regeneration actually happened rather than trusting a green run over a stale `Generated/`:
@@ -129,8 +138,8 @@ A negative parse test appears **twice** per file (strict + sloppy). Deleted upst
 Then, because a spec fix moves engine behaviour that unit tests pin:
 
 ```bash
-dotnet test -c Release Jint.Tests/Jint.Tests.csproj
-dotnet test -c Release Jint.Tests.PublicInterface/Jint.Tests.PublicInterface.csproj
+dotnet test -c Release --project Jint.Tests/Jint.Tests.csproj
+dotnet test -c Release --project Jint.Tests.PublicInterface/Jint.Tests.PublicInterface.csproj
 ```
 
 ## 5. Fixing what fails
@@ -141,7 +150,7 @@ internals; a crash on an input no test262 test exercises still needs a pin).
 
 ## 6. Decide whether there is a PR at all
 
-If the suite is green with only the pin moved, there is nothing to ship but a one-line pin bump — say so and
+If the suite is green with only the pin moved, there is nothing to ship but the pin and its digest — say so and
 ask before opening a PR. A bump that needs engine fixes is a real PR: pin + fix + regression tests, targeting
 `sebastienros/jint` `main`.
 
@@ -157,9 +166,6 @@ cd ../test262 && git fetch upstream && git merge --ff-only upstream/main   # the
 
 ## Gotchas this task has actually hit
 
-- **Author date lies about ordering.** `%ad` is not topology; use `%cd` or `--is-ancestor`.
-- **The proposal page is frozen at merge.** `tc39.es/proposal-promise-try/` still shows the pre-normative
-  algorithm. Never cite it as current for a merged feature.
 - **`spec.html` is too big for a fetch tool.** Asking a fetcher for one section of the living spec returns a
   truncated prefix and a confident "not found". Go through `gh pr diff` instead.
 - **A reorder exposes latent bugs.** `Promise.try` moved `NewPromiseCapability` after the callback call; the

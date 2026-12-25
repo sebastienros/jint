@@ -133,11 +133,28 @@ public class HostNativeRecursionGuardTests
 
     [TestCaseSource(nameof(NativeTraversals))]
     public void NativeTraversalRaisesACatchableErrorAndTheEngineRecovers(string route, string script)
+        => NativeTraversalRaisesACatchableError(route, script, new Options());
+
+    /// <summary>
+    /// The same traversals on the <see cref="Options.ConstraintOptions.MaxExecutionStackCount"/> lane. The one call
+    /// expression in them has the whole stack before it and stays, and nothing below it can move to another thread, so
+    /// the traversal's own probe is all that stands between it and the end of the process: it must not stand down for
+    /// the lane as the one at a script function's entry does.
+    /// </summary>
+    [TestCaseSource(nameof(NativeTraversals))]
+    public void OnTheExecutionStackCountLaneANativeTraversalRaisesACatchableErrorAndTheEngineRecovers(string route, string script)
+    {
+        var options = new Options();
+        options.Constraints.MaxExecutionStackCount = 100_000;
+        NativeTraversalRaisesACatchableError(route, script, options);
+    }
+
+    private static void NativeTraversalRaisesACatchableError(string route, string script, Options options)
     {
         _ = route;
         DedicatedThread.Run(() =>
         {
-            using var engine = new Engine();
+            using var engine = new Engine(options);
             var outcome = engine.Evaluate("""
                 var caught;
                 try {
@@ -678,13 +695,11 @@ public class HostNativeRecursionGuardTests
 
     /// <summary>
     /// What the lane is <em>for</em>, through eval: a recursion deeper than the thread holds, but finite and
-    /// inside the configured count, continues on a fresh thread and returns its answer. It is what rules out
-    /// the other way to bound the rows above — probing eval under
-    /// <see cref="Options.ConstraintOptions.StackOverflowGuard"/> on this lane too. That probe sits a few
-    /// frames below the call expression's hop, so whichever of the two finds the stack low first decides, and
-    /// measured on .NET 10 it was the probe: this recursion threw where it used to return, while .NET Framework,
-    /// with other frame sizes, still hopped. Every level counts twice here (the function and the eval), which
-    /// the count leaves ample room for.
+    /// inside the configured count, continues on a fresh thread and returns its answer. The call expression has to
+    /// find the stack low before anything below it does. When it asked for no more stack than the probe of
+    /// <see cref="Options.ConstraintOptions.StackOverflowGuard"/>, that probe, placed in eval on this lane too, made
+    /// this recursion throw on .NET 10. Every level counts twice here (the function and the eval), which the count
+    /// leaves ample room for.
     /// </summary>
     public static TestCases<string, string> FiniteRecursionsThroughEval => new()
     {

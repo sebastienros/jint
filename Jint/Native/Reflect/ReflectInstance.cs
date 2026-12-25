@@ -40,7 +40,9 @@ internal sealed partial class ReflectInstance : BuiltinShapeObject
             Throw.TypeError(_realm, "Reflect.apply requires the first argument to be a function");
         }
 
-        var args = FunctionPrototype.CreateListFromArrayLike(_realm, argumentsList);
+        var args = _engine._hasMaxArraySize
+            ? FunctionPrototype.CreateListFromArrayLikeWithinLimit(_realm, argumentsList, FunctionPrototype.AnyElementType)
+            : FunctionPrototype.CreateListFromArrayLike(_realm, argumentsList);
 
         // 3. Perform PrepareForTailCall().
 
@@ -62,7 +64,9 @@ internal sealed partial class ReflectInstance : BuiltinShapeObject
         var newTargetArgument = arguments.At(2, arguments[0]);
         AssertConstructor(_engine, newTargetArgument);
 
-        var args = FunctionPrototype.CreateListFromArrayLike(_realm, arguments.At(1));
+        var args = _engine._hasMaxArraySize
+            ? FunctionPrototype.CreateListFromArrayLikeWithinLimit(_realm, arguments.At(1), FunctionPrototype.AnyElementType)
+            : FunctionPrototype.CreateListFromArrayLike(_realm, arguments.At(1));
 
         return target.Construct(args, newTargetArgument);
     }
@@ -118,15 +122,16 @@ internal sealed partial class ReflectInstance : BuiltinShapeObject
     private JsValue Set(JsValue thisObject, JsCallArguments arguments)
     {
         var target = arguments.At(0);
-        var property = TypeConverter.ToPropertyKey(arguments.At(1));
-        var value = arguments.At(2);
-        var receiver = arguments.At(3, target);
-
         var o = target as ObjectInstance;
         if (o is null)
         {
             Throw.TypeError(_realm, "Reflect.set called on non-object");
         }
+
+        // the target is checked before the key is converted
+        var property = TypeConverter.ToPropertyKey(arguments.At(1));
+        var value = arguments.At(2);
+        var receiver = arguments.At(3, target);
 
         return o.Set(property, value, receiver);
     }

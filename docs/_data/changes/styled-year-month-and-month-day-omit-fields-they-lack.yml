@@ -1,0 +1,4 @@
+page: intl
+kind: fix
+title: "Styled year-month and month-day omit fields they lack"
+refs: [3590, 3601]

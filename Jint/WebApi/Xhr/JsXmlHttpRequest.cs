@@ -32,10 +32,13 @@ namespace Jint.WebApi.Xhr;
 /// pump, because firing it means running script.
 /// </para>
 /// <para>
-/// <b>The forbidden request-header list is deliberately not enforced</b>, which is the choice
+/// <b>The forbidden request-header list is not enforced by default</b>, which is the choice
 /// <see cref="HeadersGuard"/> already documents for <c>fetch</c>: those names protect headers a
 /// <i>browser</i> alone controls, and server-side they are exactly what a script legitimately sets. A
 /// <c>setRequestHeader</c> that a browser would silently drop is honoured here, and the two interfaces agree.
+/// A host that is a browser — <c>Jint.Browser</c> — turns <c>Options.WebApi.Fetch.EnforceForbiddenHeaders</c>
+/// on, and then <c>setRequestHeader</c> drops a forbidden name and the response headers never show
+/// <c>Set-Cookie</c>, exactly as in <c>fetch</c>.
 /// </para>
 /// </remarks>
 internal sealed class JsXmlHttpRequest : JsXmlHttpRequestEventTarget
@@ -130,7 +133,7 @@ internal sealed class JsXmlHttpRequest : JsXmlHttpRequestEventTarget
     private bool UploadCompleteFlag { get; set; } = true;
 
     /// <summary>https://xhr.spec.whatwg.org/#upload-listener-flag.</summary>
-    private bool UploadListenerFlag { get; set; }
+    internal bool UploadListenerFlag { get; private set; }
 
     /// <summary>https://xhr.spec.whatwg.org/#dom-xmlhttprequest-timeout, in milliseconds; 0 means none.</summary>
     internal uint TimeoutMilliseconds { get; private set; }
@@ -195,9 +198,10 @@ internal sealed class JsXmlHttpRequest : JsXmlHttpRequestEventTarget
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <b>A relative URL needs <c>Options.WebApi.Fetch.BaseUrl</c>.</b> The specification parses against "the
-    /// entry settings object's API base URL", which is a document's URL; an engine has one only when the host
-    /// gave it one, and without it a relative URL is the specification's parse failure — a <c>SyntaxError</c>.
+    /// <b>A relative URL needs an API base URL.</b> The specification parses against "this's relevant settings
+    /// object", which is a document's base URL; an engine has one only when the host gave it one (a browser
+    /// host's answer for the realm, or <c>Options.WebApi.Fetch.BaseUrl</c>), and without it a relative URL is
+    /// the specification's parse failure — a <c>SyntaxError</c>.
     /// </para>
     /// <para>
     /// <b>The <c>username</c> and <c>password</c> arguments are read and dropped.</b> They set the request
@@ -461,6 +465,13 @@ internal sealed class JsXmlHttpRequest : JsXmlHttpRequestEventTarget
         NetworkErrorResponse = false;
         ResponseStatus = status;
         ResponseStatusText = statusText;
+        // https://xhr.spec.whatwg.org/#dom-xmlhttprequest-getallresponseheaders reads the response's header
+        // list, and a page's response is a filtered one: it never carries Set-Cookie.
+        if (_engine._webApi?.FetchNetwork.EnforceForbiddenHeaders == true)
+        {
+            FetchValues.RemoveForbiddenResponseHeaders(headers.Entries);
+        }
+
         ResponseHeaders = headers;
         ResponseUrl = url;
         ResponseBodyLength = bodyLength;

@@ -1,0 +1,4 @@
+page: language
+kind: fix
+title: "yield* reads the next method once"
+refs: [4424, 4435]

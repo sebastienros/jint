@@ -142,9 +142,9 @@ internal static class TransformStreamOperations
         {
             algorithm?.Invoke(chunk);
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
-            return StreamPromises.RejectedWith(engine, realm, e.Error);
+            return StreamPromises.RejectedWith(engine, realm, ThrowCompletion.ValueOf(e, realm));
         }
 
         return StreamPromises.ResolvedWithUndefined(engine, realm);
@@ -259,9 +259,9 @@ internal static class TransformStreamOperations
                 ControllerEnqueue(controller, chunk);
                 return StreamPromises.ResolvedWithUndefined(engine, realm);
             }
-            catch (JavaScriptException e)
+            catch (Exception e) when (ThrowCompletion.Is(e))
             {
-                return StreamPromises.RejectedWith(engine, realm, e.Error);
+                return StreamPromises.RejectedWith(engine, realm, ThrowCompletion.ValueOf(e, realm));
             }
         }
 
@@ -310,11 +310,11 @@ internal static class TransformStreamOperations
         {
             ReadableStreamDefaultControllerOperations.Enqueue(readableController, chunk);
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
             // This is the readable strategy's size() throwing. Both sides fail, and the caller is told the
             // readable side's stored error rather than the raw exception.
-            ErrorWritableAndUnblockWrite(stream, e.Error);
+            ErrorWritableAndUnblockWrite(stream, ThrowCompletion.ValueOf(e, controller.Realm));
             throw new JavaScriptException(stream.Readable.StoredError);
         }
 

@@ -1,0 +1,96 @@
+- label: Start
+  items:
+  - label: Guide overview
+    link: /guide/
+  - label: Getting started
+    link: /guide/getting-started/
+  - label: Supported platforms
+    link: /guide/supported-platforms/
+  - label: Upgrade from 4.x
+    link: /upgrade/
+- label: Use Jint
+  items:
+  - label: Create an engine
+    link: /guide/creating-an-engine/
+  - label: Run scripts
+    link: /guide/execution/
+  - label: Values
+    link: /guide/values/
+  - label: Expose .NET values
+    link: /guide/host-values/
+  - label: Advanced hosting
+    link: /guide/advanced-hosting/
+  - label: CLR interop
+    link: /guide/clr-interop/
+  - label: Modules
+    link: /guide/modules/
+  - label: Async and promises
+    link: /guide/async/
+- label: Runtime features
+  items:
+  - label: Web APIs
+    link: /guide/web-apis/
+    collapsed: true
+    items:
+    - label: Enable Web APIs
+      link: /guide/web-apis/enabling/
+    - label: Console and timers
+      link: /guide/web-apis/console-and-timers/
+    - label: Events and messaging
+      link: /guide/web-apis/events-and-messaging/
+    - label: Encoding, files and streams
+      link: /guide/web-apis/encoding-files-and-streams/
+    - label: Fetch and networking
+      link: /guide/web-apis/fetch-and-networking/
+    - label: Storage and cache
+      link: /guide/web-apis/storage-and-cache/
+    - label: IndexedDB
+      link: /guide/web-apis/indexeddb/
+    - label: Crypto and performance
+      link: /guide/web-apis/crypto-and-performance/
+    - label: Web Locks
+      link: /guide/web-apis/locks/
+    - label: Workers
+      link: /guide/web-apis/workers/
+  - label: Node compatibility
+    link: /guide/node-compatibility/
+  - label: Internationalization
+    link: /guide/internationalization/
+- label: Safe hosting
+  items:
+  - label: Execution constraints
+    link: /guide/constraints/
+  - label: Untrusted code
+    link: /guide/untrusted-code/
+  - label: Errors and diagnostics
+    link: /guide/errors/
+  - label: Thread safety
+    link: /guide/thread-safety/
+- label: Performance and debugging
+  items:
+  - label: Performance
+    link: /guide/performance/
+  - label: Engine comparison
+    link: /guide/engine-comparison/
+  - label: Profiling
+    link: /guide/profiling/
+  - label: Debugging
+    link: /guide/debugging/
+  - label: Code coverage
+    link: /guide/code-coverage/
+- label: Packages
+  items:
+  - label: Choose a package
+    link: /guide/choosing-a-package/
+  - label: Preview packages
+    link: /guide/preview-packages/
+  - label: Jint.HtmlParser
+    link: /packages/jint-htmlparser/
+  - label: Jint.DevTools
+    link: /packages/jint-devtools/
+  - label: Jint.Browser
+    link: /packages/jint-browser/
+  - label: Jint.Browser.Tool
+    link: /packages/jint-browser-tool/
+  - label: Jint.Browser.Mcp
+    link: /packages/jint-browser-mcp/

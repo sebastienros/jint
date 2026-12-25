@@ -1,0 +1,8 @@
+page: limits
+kind: change
+title: "Long operator and `else if` chains are allowed"
+v4: "A chain of 256 operands, or about as many `else if` arms, failed with `ScriptPreparationException`."
+v5: "Only the stack limits a chain. Much longer ones fail with `ScriptPreparationException` or a `RangeError`."
+todo: "For untrusted scripts, set `options.Parsing.MaxSourceLength` and `options.Parsing.MaxNodeCount`."
+also: "the next 4.x"
+refs: [4356, 4363]

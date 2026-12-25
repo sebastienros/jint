@@ -507,7 +507,7 @@ internal sealed partial class NumberPrototype : NumberInstance
 
         if (fraction != 0)
         {
-            result += "." + ToFractionBase(fraction, radix);
+            result += "." + ToFractionBase(x, radix);
         }
 
         return result;
@@ -565,26 +565,44 @@ internal sealed partial class NumberPrototype : NumberInstance
         return sb.ToString();
     }
 
-    internal static string ToFractionBase(double n, int radix)
+    /// <summary>
+    /// The fraction digits of a positive, non-integral <paramref name="x"/>: no more than it takes to tell it from the
+    /// neighbouring doubles, as Number::toString does for radix 10. This is the algorithm V8 uses.
+    /// </summary>
+    internal static string ToFractionBase(double x, int radix)
     {
-        // based on the repeated multiplication method
-        // http://www.mathpath.org/concepts/Num/frac.htm
-
         const string Digits = "0123456789abcdefghijklmnopqrstuvwxyz";
-        if (n == 0)
-        {
-            return "0";
-        }
+
+        var n = x - System.Math.Truncate(x);
+
+        // Half the distance to the next double: a remainder below it does not change which double the digits mean.
+        var next = BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(x) + 1);
+        var delta = System.Math.Max(0.5 * (next - x), double.Epsilon);
 
         var result = new ValueStringBuilder(stackalloc char[64]);
-        while (n > 0 && result.Length < 50) // arbitrary limit
+        do
         {
-            var c = n * radix;
-            var d = (int) c;
-            n = c - d;
+            n *= radix;
+            delta *= radix;
+            var digit = (int) n;
+            n -= digit;
 
-            result.Append(Digits[d]);
-        }
+            if ((n > 0.5 || (n == 0.5 && (digit & 1) != 0)) && n + delta > 1)
+            {
+                // Round up and drop the digits that carry. The carry ends before the radix point, because the next
+                // integer is at least one double away from x and delta is only half of that.
+                while (digit == radix - 1)
+                {
+                    digit = Digits.IndexOf(result[result.Length - 1]);
+                    result.Length--;
+                }
+
+                result.Append(Digits[digit + 1]);
+                break;
+            }
+
+            result.Append(Digits[digit]);
+        } while (n >= delta);
 
         return result.ToString();
     }

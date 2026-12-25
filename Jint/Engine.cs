@@ -38,7 +38,9 @@ public sealed partial class Engine : IDisposable
     /// <summary>
     /// How often (in loop iterations) bulk built-in operations should call <see cref="ConstraintOperations.Check"/>
     /// so that long native loops over JS-controlled sizes remain interruptible by execution constraints.
-    /// Single source of truth shared by every built-in that uses the periodic-check idiom.
+    /// Single source of truth shared by every built-in that uses the periodic-check idiom. A loop that is not
+    /// indexed counts through <see cref="CheckConstraintsPeriodically"/>, and one whose step can itself be slow
+    /// also calls <see cref="CheckAmortizedConstraintsAfterNativeStep"/> after each one.
     /// </summary>
     internal const int ConstraintCheckInterval = 10_000;
 
@@ -50,6 +52,8 @@ public sealed partial class Engine : IDisposable
     internal ParsingConstraints? _parsingConstraintsOverride;
     internal ParserOptions? _parserOptionsOverride;
     private ParserOptions? _defaultModuleParserOptions; // cache default ParserOptions for ModuleBuilder instances
+    internal object? _browserPageRuntime;
+    internal object? _browserDomRealm;
 
     private readonly ExecutionContextStack _executionContexts;
 
@@ -284,6 +288,11 @@ public sealed partial class Engine : IDisposable
             + "while no thread does.");
     }
 
+    /// <summary>
+    /// Gives an authorized callback its turn: behind the frame whose admission window it matches, or on an
+    /// engine nobody has. It waits for a drain whose window is not open yet or closing already, and is refused
+    /// by anything else that has the engine.
+    /// </summary>
     internal HostCallScope EnterTransferredHostCallback(object? expectedAuthorization)
     {
         if (expectedAuthorization is not HostCallbackAuthorization authorization)
@@ -291,39 +300,55 @@ public sealed partial class Engine : IDisposable
             return EnterHostCall();
         }
 
-        var expectedOwner = authorization.Owner;
-        var owner = Volatile.Read(ref _asyncOwner);
+        return TryEnterAdmittedCallback(authorization, Volatile.Read(ref _asyncOwner), out var turn)
+            ? turn
+            : EnterUnadmittedCallback(authorization);
+    }
+
+    /// <summary>
+    /// Takes a turn through the admission window reserved under <paramref name="owner"/>, if it is open and
+    /// admits this callback.
+    /// </summary>
+    private bool TryEnterAdmittedCallback(HostCallbackAuthorization authorization, object? owner, out HostCallScope turn)
+    {
         if (owner is null
-            || (!ReferenceEquals(owner, expectedOwner)
-                && !ReferenceEquals(owner, Volatile.Read(ref _ownershipReleased))))
+            || (!ReferenceEquals(owner, authorization.Owner)
+                && !ReferenceEquals(owner, Volatile.Read(ref _ownershipReleased)))
+            || !TryAdmitHostCallback(owner))
         {
-            return EnterHostCall();
-        }
-
-        lock (owner)
-        {
-            if (!ReferenceEquals(Volatile.Read(ref _asyncOwner), owner)
-                || ReferenceEquals(Volatile.Read(ref _hostCallbackAdmissionClosed), owner))
-            {
-                return EnterHostCall();
-            }
-
-            // The converted delegate is the capability. Count it under the operation-token lock so
-            // completion cannot close and release the reservation between admission and transfer.
-            Interlocked.Increment(ref _hostCallbackAdmission);
+            turn = default;
+            return false;
         }
 
         try
         {
-            return EnterTransferredHostCall(
+            turn = EnterTransferredHostCall(
                 owner,
                 callback: true,
                 authorization.MemoryState);
+            return true;
         }
         catch
         {
             ReleaseHostCallbackAdmission(owner);
             throw;
+        }
+    }
+
+    private bool TryAdmitHostCallback(object owner)
+    {
+        lock (owner)
+        {
+            if (!ReferenceEquals(Volatile.Read(ref _asyncOwner), owner)
+                || ReferenceEquals(Volatile.Read(ref _hostCallbackAdmissionClosed), owner))
+            {
+                return false;
+            }
+
+            // The converted delegate is the capability. Count it under the operation-token lock so
+            // completion cannot close and release the reservation between admission and transfer.
+            Interlocked.Increment(ref _hostCallbackAdmission);
+            return true;
         }
     }
 
@@ -560,11 +585,17 @@ public sealed partial class Engine : IDisposable
         {
             if (spinWait.NextSpinWillYield)
             {
+                // The owner lets go and then looks for the event to set, with no full fence in between, because every
+                // host call pays for that path. So one that looked before the event existed may have let go unseen by
+                // the read below, and nothing would ever set the event. By the end of a short wait it is seen.
+                // Only the thread that creates the event has to look again. It goes on trying for the engine, and
+                // whoever gets that next finds the event when letting go and wakes everyone else.
+                var isNew = Volatile.Read(ref _ownershipReleased) is null;
                 var released = OwnershipReleasedEvent;
                 released.Reset();
                 if (Volatile.Read(ref _ownerThreadId) != 0)
                 {
-                    released.Wait();
+                    released.Wait(isNew ? 1 : Timeout.Infinite);
                 }
             }
             else
@@ -608,7 +639,7 @@ public sealed partial class Engine : IDisposable
     /// duration of <c>WaitForWork</c> alone, so on every iteration it was dropped again across
     /// <see cref="RunAvailableContinuations"/> - which runs arbitrary script - and re-taken. A callback
     /// landing in that gap took the "no reservation" path, was treated as an unrelated caller and destroyed
-    /// with <see cref="InvalidOperationException"/>, which contradicts what docs/guide/thread-safety.md
+    /// with <see cref="InvalidOperationException"/>, which contradicts what docs/_content/guide/thread-safety.md
     /// section and THREAT_MODEL.md TM-13 both promise: "such an authorized transfer may wait for the current
     /// callback turn". Whether a given callback was served or destroyed came down to where the OS scheduler
     /// happened to put it (sebastienros/jint#3206, sebastienros/jint#3220).
@@ -625,8 +656,8 @@ public sealed partial class Engine : IDisposable
     /// throughout the drain before - the drain thread held <see cref="_ownerThreadId"/> for all of it - and
     /// is refused throughout it now. The window is deliberately scoped to a frame whose entire purpose is to
     /// wait for outside work, because an admitted callback waits for the engine thread to yield and only
-    /// such a frame provably does; that is why the fail-fast branches in
-    /// <see cref="EnterTransferredHostCallback"/> stay fail-fast rather than becoming waits.
+    /// such a frame provably does. That is why <see cref="EnterTransferredHostCallback"/> waits for a drain
+    /// (<see cref="_drains"/>) and is refused by an ordinary entry.
     /// </para>
     /// <para>
     /// Returns a no-op window when a reservation already exists - an outstanding async host operation, or an
@@ -650,7 +681,7 @@ public sealed partial class Engine : IDisposable
     /// The claiming scope would in any case be the wrong question here, for a reason that has nothing to do
     /// with script: <see cref="ModuleOperations.Import(string)"/> claims the engine before this drain
     /// re-enters, so a blocking import <em>on an otherwise idle engine, from the host's own thread</em> is
-    /// not a claiming scope either. That drain is one of the windows docs/guide/thread-safety.md
+    /// not a claiming scope either. That drain is one of the windows docs/_content/guide/thread-safety.md
     /// enumerates, so keying the window on the claiming scope would close a documented top-level window
     /// rather than a nested one. Nor is there a middle option: reserving under a fresh token instead would
     /// admit only callbacks converted <em>inside</em> the drain, which is the "latent fourth" gap
@@ -959,7 +990,19 @@ public sealed partial class Engine : IDisposable
 
     private void ReleaseHostCallbackAdmission(object owner)
     {
-        if (Interlocked.Decrement(ref _hostCallbackAdmission) != 0)
+        var outstanding = Interlocked.Decrement(ref _hostCallbackAdmission);
+
+        // The callback may have settled what a wait is for, and settling a promise nothing reacts to enqueues
+        // nothing that would wake it. On the draining thread itself the wait is not parked.
+        var drainingThreadId = _eventLoop._waitingThreadId;
+        if (drainingThreadId == -1
+                ? Volatile.Read(ref _pendingAsyncOperations) > 0
+                : drainingThreadId != System.Environment.CurrentManagedThreadId)
+        {
+            _eventLoop.Signal();
+        }
+
+        if (outstanding != 0)
         {
             return;
         }
@@ -987,37 +1030,27 @@ public sealed partial class Engine : IDisposable
     }
 
     /// <summary>
-    /// Reserves the engine for an asynchronous host operation and returns the reservation's identity.
+    /// Reserves the engine for an asynchronous host operation that starts script, and returns the
+    /// reservation's identity: a fresh token of this operation's own.
     /// </summary>
-    /// <param name="reservationOwner">
-    /// The identity to reserve under, or <see langword="null"/> for a fresh token of this operation's own.
-    /// <para>
+    /// <remarks>
     /// That identity is the whole of what <see cref="EnterTransferredHostCallback"/> matches an authorized
     /// cross-thread callback against, so it decides <em>which</em> callbacks may wait for a turn here. The
     /// rule is the one <see cref="OpenHostCallbackAdmissionWindow"/> and
     /// <see cref="SuspendHostCallForCallbacks"/> apply: a frame under which an operation token is in force
     /// keeps that token, so only a callback issued under it may wait; a frame with no token of its own
     /// reserves under <see cref="OwnershipReleasedEvent"/>, the anonymous wildcard that means "any authorized
-    /// callback may take a turn here". A fresh token is right for a frame that <em>runs script</em> - every
-    /// <c>*Async</c> entry - because a callback converted during it carries that very token. It is wrong for
-    /// a frame that runs none, where nothing can ever carry it and the match is empty rather than narrow.
-    /// </para>
-    /// </param>
-    /// <param name="allowRetired">Whether a non-script wait may return <see langword="false"/> after retirement.</param>
+    /// callback may take a turn here". A fresh token is right for a frame that <em>starts script</em>, because
+    /// a callback converted during it carries that very token. It is wrong for a drain, which waits for what
+    /// was handed out before it began; those reserve in <see cref="StartOnOwnReservation"/>.
+    /// </remarks>
     /// <param name="entryToken">
     /// The token of the <c>*Async</c> entry this reservation is for, installed as <see cref="_asyncEntryToken"/>
-    /// for exactly as long as the reservation is held; see that field. <see langword="default"/> for a frame
-    /// that runs no script.
+    /// for exactly as long as the reservation is held; see that field.
     /// </param>
-    internal object ReserveAsyncHostOperation(
-        object? reservationOwner = null,
-        bool allowRetired = false,
-        CancellationToken entryToken = default)
+    internal object ReserveAsyncHostOperation(CancellationToken entryToken = default)
     {
-        if (!allowRetired)
-        {
-            ThrowIfRetired();
-        }
+        ThrowIfRetired();
 
         var activeOwner = Volatile.Read(ref _ownerThreadId);
         if (activeOwner != 0)
@@ -1025,7 +1058,7 @@ public sealed partial class Engine : IDisposable
             Throw.InvalidOperationException(ConcurrentUseMessage);
         }
 
-        var owner = reservationOwner ?? new object();
+        var owner = new object();
         if (Interlocked.CompareExchange(ref _asyncOwner, owner, null) is not null)
         {
             Throw.InvalidOperationException(ConcurrentUseMessage);
@@ -1117,10 +1150,14 @@ public sealed partial class Engine : IDisposable
         private readonly bool _isEntryRoot;
 
         /// <summary>
+        /// Whether this scope is a turn counted in <see cref="_callbackTurns"/>. Such a scope is an entry root too.
+        /// </summary>
+        private readonly bool _isCallbackTurn;
+
+        /// <summary>
         /// Whether this scope claimed the engine, rather than nesting inside a claim somebody else made. It
         /// is the same claiming-scope rule <see cref="ReleaseEntryReservationIfHeld"/> is keyed on, and never
-        /// <see cref="_ownerDepth"/> reaching zero, for the reason recorded there. A frame that only opens an
-        /// admission window while it is the outermost one - <see cref="WaitForScheduledWork"/> - asks this.
+        /// <see cref="_ownerDepth"/> reaching zero, for the reason recorded there.
         /// </summary>
         internal bool IsEntryRoot => _isEntryRoot;
 
@@ -1131,6 +1168,7 @@ public sealed partial class Engine : IDisposable
             _memorySegment = default;
             _hasMemorySegment = false;
             _isEntryRoot = false;
+            _isCallbackTurn = false;
         }
 
         internal HostCallScope(Engine engine, object? callbackOwner)
@@ -1140,15 +1178,17 @@ public sealed partial class Engine : IDisposable
             _memorySegment = default;
             _hasMemorySegment = false;
             _isEntryRoot = false;
+            _isCallbackTurn = false;
         }
 
-        internal HostCallScope(Engine engine, object? callbackOwner, bool isEntryRoot)
+        internal HostCallScope(Engine engine, object? callbackOwner, bool isEntryRoot, bool isCallbackTurn = false)
         {
             _engine = engine;
             _callbackOwner = callbackOwner;
             _memorySegment = default;
             _hasMemorySegment = false;
             _isEntryRoot = isEntryRoot;
+            _isCallbackTurn = isCallbackTurn;
         }
 
         /// <summary>
@@ -1166,6 +1206,7 @@ public sealed partial class Engine : IDisposable
             _memorySegment = memorySegment;
             _hasMemorySegment = true;
             _isEntryRoot = false;
+            _isCallbackTurn = false;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1195,6 +1236,11 @@ public sealed partial class Engine : IDisposable
                 if (_isEntryRoot)
                 {
                     _engine.ReleaseEntryReservationIfHeld();
+                    if (_isCallbackTurn)
+                    {
+                        _engine.EndCallbackTurn();
+                    }
+
                     // Retirement can arrive after the check above but before ownership is released.
                     _engine.CompleteRetirementIfUnowned();
                 }
@@ -1393,7 +1439,7 @@ public sealed partial class Engine : IDisposable
         {
             // First evaluation on this engine (fresh-engine-per-op hosts only ever hit this):
             // build fresh and cache nothing, byte-identical to the historical path.
-            return new JintStatementList(null, script.Body);
+            return new JintStatementList(null, script.Body, CompletionValueObservability.Inherit);
         }
 
         var cache = _scriptStatementLists ??= new Dictionary<Script, JintStatementList>();
@@ -1406,7 +1452,7 @@ public sealed partial class Engine : IDisposable
                 cache.Clear();
             }
 
-            cache[script] = list = new JintStatementList(null, script.Body);
+            cache[script] = list = new JintStatementList(null, script.Body, CompletionValueObservability.Inherit);
         }
 
         return list;
@@ -1463,6 +1509,9 @@ public sealed partial class Engine : IDisposable
 
         _functionDefinitions.Clear();
         _scriptStatementLists = null;
+
+        // the run-time folds hold their read sites; ending them lets those go with the trees
+        InvalidateRuntimeUndefinedFolds();
 
         // _evaluatedScripts is kept on purpose: it holds only ASTs, and it is what makes the next run of a
         // script cache its rebuilt tree straight away instead of going through the uncached first evaluation.
@@ -1633,8 +1682,17 @@ public sealed partial class Engine : IDisposable
     internal readonly Constraint[] _exactConstraints = [];
     internal readonly Constraint[] _amortizedConstraints = [];
     internal readonly MemoryLimitConstraint? _memoryLimitConstraint;
-    private MemoryLimitConstraint.SegmentToken _implicitMemorySegment;
+    private readonly TimeConstraint? _timeConstraint;
+
+    // Script that starts outside any entry (a job, a callback, a getter the host reads) is bounded from the first
+    // execution context it pushes to the pop of that context: LimitMemory charges it to an operation of its own,
+    // and LimitExecutionTime runs its clock. The depths are those of the contexts that began the two, 0 for none,
+    // and _implicitOperationDepth is the inner one, which is all LeaveExecutionContext has to compare.
+    private bool _beginsImplicitOperations;
+    private int _implicitOperationDepth;
     private int _implicitMemoryContextDepth;
+    private int _implicitClockContextDepth;
+    private MemoryLimitConstraint.SegmentToken _implicitMemorySegment;
 
     /// <summary>
     /// Set when the exact partition consists of nothing but a <see cref="MaxStatementsConstraint"/>. That
@@ -1667,6 +1725,18 @@ public sealed partial class Engine : IDisposable
     /// </para>
     /// </summary>
     internal int _amortizedConstraintCountdown = EvaluationContext.AmortizedConstraintCheckInterval;
+
+    /// <summary>
+    /// The <see cref="System.Environment.TickCount"/> at which <see cref="CheckAmortizedConstraintsAfterNativeStep"/>
+    /// last checked. Like the countdown above it paces checks rather than budgeting anything, so it is not reset.
+    /// </summary>
+    private int _lastNativeStepTick;
+
+    /// <summary>
+    /// What <see cref="CountBuiltInStep"/> has counted since the last check. An entry starts at 0, so that what a
+    /// script is charged does not depend on what ran before it.
+    /// </summary>
+    private int _builtInSteps;
 
     /// <summary>
     /// The sampling session recording this engine's call stack, or <see langword="null"/> — which it is
@@ -1993,6 +2063,8 @@ public sealed partial class Engine : IDisposable
         }
         _memoryLimitConstraint = memoryLimitConstraint;
         memoryLimitConstraint?.Attach(this);
+        _timeConstraint = FindConstraint<TimeConstraint>();
+        RefreshImplicitOperations();
 
         // Everything the context snapshots is settled by now: debug mode, coverage and the constraint
         // partition are all read above, from options Apply has finished with.
@@ -2017,6 +2089,7 @@ public sealed partial class Engine : IDisposable
             && ReferenceEquals(_referenceResolver, NullPropagatingReferenceResolver.Instance);
 
         _maxRecursionDepth = Options.Constraints.EffectiveMaxRecursionDepth;
+        _hasMaxArraySize = Options.Constraints.MaxArraySize != uint.MaxValue;
 
         _operatorOverloadingAllowed = Options.Interop.AllowOperatorOverloading;
 
@@ -2027,6 +2100,7 @@ public sealed partial class Engine : IDisposable
         // converter here would have cost every engine with one the whole shared cache.
         _interopResolutionProfile = new InteropResolutionProfile(
             Options.Interop.AllowGetType,
+            Options.Interop.AllowSystemReflection,
             Options.Interop.ObjectWrapperReportedFieldBindingFlags,
             Options.Interop.ObjectWrapperReportedPropertyBindingFlags,
             Options.Interop.ObjectWrapperReportedMethodBindingFlags,
@@ -2208,12 +2282,71 @@ public sealed partial class Engine : IDisposable
 
     internal Node? _lastSyntaxElement;
 
+    /// <summary>
+    /// Set, and never cleared, the first time a with-environment is created
+    /// (<c>JintEnvironment.NewObjectEnvironment</c> with <c>withEnvironment: true</c>): a <c>with</c> statement's,
+    /// or one a host builds, such as the scope of an HTML event handler content attribute. Until then every binding an identifier can resolve to lives in a declarative or the global
+    /// environment, whose <c>WithBaseObject</c> is <c>undefined</c>, so a call through a bare identifier can
+    /// take its callee from the identifier's read caches without building a <see cref="Reference"/>
+    /// (<c>JintCallExpression</c>'s identifier lane).
+    /// </summary>
+    internal bool _hasWithEnvironment;
+
     // Bumped when a binding is injected into a PRE-EXISTING environment mid-execution (sloppy
     // direct eval var/function hoisting, AnnexB block-function var-scope copies). Nested-scope
     // global-read memos pin environment chains by identity and re-validate against this — chain
     // identity alone cannot see a name added to a pinned env. Creates into fresh environments
     // never bump: a fresh environment cannot appear in a previously pinned chain.
     internal int _envBindingInjectionEpoch;
+
+    // Every `undefined` read folded at run time (JintIdentifierExpression.TryFoldUndefinedAtRunTime). Such a read
+    // validates nothing, exactly like one the static analysis folded, so this list is how a fold is undone: whatever
+    // may add a binding named `undefined` to an environment that already exists calls InvalidateRuntimeUndefinedFolds.
+    // Bounded, so a host evaluating fresh sources on one engine never grows it without limit.
+    private const int MaxRuntimeUndefinedFolds = 1024;
+    private List<JintIdentifierExpression>? _runtimeUndefinedFolds;
+
+    // Set for good by a debugger evaluation of a prepared script, whose code runs in whatever environment the
+    // debugger is stopped in and whose functions share one definition between those environments.
+    internal bool _runtimeUndefinedFoldsDisabled;
+
+    internal void RegisterRuntimeUndefinedFold(JintIdentifierExpression site)
+    {
+        var folds = _runtimeUndefinedFolds ??= new List<JintIdentifierExpression>();
+        if (folds.Count >= MaxRuntimeUndefinedFolds)
+        {
+            InvalidateRuntimeUndefinedFolds();
+        }
+
+        folds.Add(site);
+    }
+
+    /// <summary>
+    /// Undoes every run-time fold of <c>undefined</c>; each of those reads resolves in full next time and may fold
+    /// again. Called wherever a binding named <c>undefined</c> may have been added to an environment that already
+    /// exists, and wherever the engine lets go of the read sites (<see cref="DiscardInterpreterCaches"/>).
+    /// </summary>
+    internal void InvalidateRuntimeUndefinedFolds()
+    {
+        var folds = _runtimeUndefinedFolds;
+        if (folds is null || folds.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var site in folds)
+        {
+            site.DropRuntimeUndefinedFold();
+        }
+
+        folds.Clear();
+    }
+
+    internal void DisableRuntimeUndefinedFolds()
+    {
+        _runtimeUndefinedFoldsDisabled = true;
+        InvalidateRuntimeUndefinedFolds();
+    }
 
     // Set, and never cleared, once a `return` has been put on a built-in iterator prototype or on an Object.prototype of
     // this engine, or a built-in iterator prototype's [[Prototype]] has been changed. Until then every built-in
@@ -2248,6 +2381,15 @@ public sealed partial class Engine : IDisposable
     // brand-new-key lane of ObjectInstance.CreateDataProperty all exclude a built-in-shape object, so by the time one of
     // them can reach this prototype, this field is already set.
     internal bool _arrayIteratorNextMayBeReplaced;
+
+    // Whether Options.Constraints.MaxArraySize is set (it is not uint.MaxValue), for the lists a run-time count lengthens:
+    // a spread, an array-like handed to apply/Reflect.apply/Reflect.construct, a script ownKeys trap's result, a bound
+    // function's arguments (sebastienros/jint#4505). Taken beside _maxRecursionDepth, after Options.Apply, and read only
+    // by code that runs script; the limit itself is read from the option behind it, on an engine that has one. A bool
+    // so that a default engine pays one byte test, and declared after the other flags so that it lands in the padding
+    // before the struct fields: an 8-byte snapshot moved every primitive field after it, the hot flags and counters
+    // among them, by 8 bytes.
+    internal readonly bool _hasMaxArraySize;
 
     /// <summary>
     /// The block-level function declarations of the sloppy direct or indirect eval whose body is
@@ -2431,18 +2573,18 @@ public sealed partial class Engine : IDisposable
             strict: strict);
 
         _executionContexts.Push(in context);
-        if (_memoryLimitConstraint is not null)
+        if (_beginsImplicitOperations)
         {
-            BeginImplicitMemoryOperation();
+            BeginImplicitOperation();
         }
     }
 
     internal void EnterExecutionContext(in ExecutionContext context)
     {
         _executionContexts.Push(in context);
-        if (_memoryLimitConstraint is not null)
+        if (_beginsImplicitOperations)
         {
-            BeginImplicitMemoryOperation();
+            BeginImplicitOperation();
         }
     }
 
@@ -2468,9 +2610,9 @@ public sealed partial class Engine : IDisposable
             generator: null,
             function: function,
             strict: strict));
-        if (_memoryLimitConstraint is not null)
+        if (_beginsImplicitOperations)
         {
-            BeginImplicitMemoryOperation();
+            BeginImplicitOperation();
         }
     }
 
@@ -2610,9 +2752,10 @@ public sealed partial class Engine : IDisposable
 
     internal void LeaveExecutionContext()
     {
-        if (_implicitMemoryContextDepth != 0 && _implicitMemoryContextDepth == _executionContexts.Count)
+        // The base context is never left, so the depth here is at least 1 and never equals the 0 of "none".
+        if (_implicitOperationDepth == _executionContexts.Count)
         {
-            LeaveImplicitMemoryOperation();
+            LeaveImplicitOperation();
             return;
         }
 
@@ -2620,71 +2763,95 @@ public sealed partial class Engine : IDisposable
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private void LeaveImplicitMemoryOperation()
+    private void LeaveImplicitOperation()
+    {
+        try
+        {
+            if (_implicitMemoryContextDepth == _implicitOperationDepth)
+            {
+                EndImplicitMemoryOperation(check: true);
+            }
+        }
+        finally
+        {
+            if (_implicitClockContextDepth == _executionContexts.Count)
+            {
+                _implicitClockContextDepth = 0;
+                _implicitOperationDepth = 0;
+                StopExecutionClock();
+            }
+
+            _executionContexts.Pop();
+        }
+    }
+
+    private void EndImplicitMemoryOperation(bool check)
     {
         var memoryLimit = _memoryLimitConstraint!;
         var segment = _implicitMemorySegment;
         try
         {
-            memoryLimit.Check();
+            if (check)
+            {
+                memoryLimit.Check();
+            }
         }
         finally
         {
-            try
-            {
-                memoryLimit.EndSegment(in segment);
-            }
-            finally
-            {
-                _implicitMemoryContextDepth = 0;
-                _implicitMemorySegment = default;
-                _executionContexts.Pop();
-            }
+            _implicitMemoryContextDepth = 0;
+            _implicitOperationDepth = _implicitClockContextDepth;
+            _implicitMemorySegment = default;
+            memoryLimit.EndSegment(in segment);
         }
     }
 
-    private void BeginImplicitMemoryOperation()
+    private void BeginImplicitOperation()
     {
-        var memoryLimit = _memoryLimitConstraint;
-        if (memoryLimit is null
-            || _executionContexts.Count <= 1
-            || memoryLimit.CurrentOperationState is not null
-            || _implicitMemoryContextDepth != 0)
+        var depth = _executionContexts.Count;
+        if (depth <= 1)
         {
             return;
         }
 
-        try
+        if (_memoryLimitConstraint is { } memoryLimit
+            && _implicitMemoryContextDepth == 0
+            && memoryLimit.CurrentOperationState is null)
         {
-            var state = memoryLimit.BeginEntry();
-            _implicitMemorySegment = memoryLimit.BeginSegment(state);
-            _implicitMemoryContextDepth = _executionContexts.Count;
+            try
+            {
+                var state = memoryLimit.BeginEntry();
+                _implicitMemorySegment = memoryLimit.BeginSegment(state);
+                _implicitMemoryContextDepth = depth;
+                _implicitOperationDepth = depth;
+            }
+            catch
+            {
+                _executionContexts.Pop();
+                throw;
+            }
         }
-        catch
+
+        // The clock never stops under a script, so a stopped one means that this context is the first of its turn.
+        if (TryStartExecutionClock())
         {
-            _executionContexts.Pop();
-            throw;
+            _implicitClockContextDepth = depth;
+            _implicitOperationDepth = depth;
         }
     }
 
     /// <summary>
     /// Ends the implicit operation without its exit check, for a caller that is about to throw a failure of
-    /// its own. <see cref="LeaveImplicitMemoryOperation"/> checks the memory budget on the way out, and a
+    /// its own. <see cref="LeaveImplicitOperation"/> checks the memory budget on the way out, and a
     /// limit raised there would replace the failure being thrown — a memory error reported where the script
     /// actually ran out of time, or out of stack. The constraint that fired is the one that has to reach the
     /// host, so the operation is ended silently and the caller's exception propagates.
     /// </summary>
     internal void AbandonImplicitMemoryOperation()
     {
-        if (_implicitMemoryContextDepth == 0)
+        if (_implicitMemoryContextDepth != 0)
         {
-            return;
+            EndImplicitMemoryOperation(check: false);
         }
-
-        var segment = _implicitMemorySegment;
-        _memoryLimitConstraint!.EndSegment(in segment);
-        _implicitMemoryContextDepth = 0;
-        _implicitMemorySegment = default;
     }
 
     /// <summary>
@@ -2728,11 +2895,29 @@ public sealed partial class Engine : IDisposable
         return cleanupFailure;
     }
 
-    internal void ResetConstraints()
+    /// <summary>
+    /// Rewinds the constraints, for an entry that begins or, when <paramref name="entryEnded"/>, for whatever
+    /// runs without an entry of its own before the next one. The time limit stands still until then: how long
+    /// the engine is left alone is not the script's doing.
+    /// </summary>
+    internal void ResetConstraints(bool entryEnded = false)
     {
+        // The clock first, so that a custom constraint whose Reset throws does not leave it running.
+        if (entryEnded)
+        {
+            _timeConstraint?.Rewind();
+        }
+        else
+        {
+            _timeConstraint?.Reset();
+        }
+
+        RefreshImplicitOperations();
+        _builtInSteps = 0;
+
         foreach (var constraint in _constraints)
         {
-            if (!ReferenceEquals(constraint, _memoryLimitConstraint))
+            if (!ReferenceEquals(constraint, _memoryLimitConstraint) && !ReferenceEquals(constraint, _timeConstraint))
             {
                 constraint.Reset();
             }
@@ -2770,7 +2955,7 @@ public sealed partial class Engine : IDisposable
     /// </summary>
     /// <exception cref="InvalidOperationException">A top-level entry is attempted after retirement.</exception>
     public JsValue Evaluate(in Prepared<Script> preparedScript)
-        => ExecuteForCompletion(in preparedScript);
+        => ExecuteForCompletion(in preparedScript, completionValueObservable: true);
 
     /// <summary>
     /// Executes code into engine and returns the engine instance (useful for chaining).
@@ -2796,7 +2981,7 @@ public sealed partial class Engine : IDisposable
     /// <exception cref="InvalidOperationException">A top-level entry is attempted after retirement.</exception>
     public Engine Execute(in Prepared<Script> preparedScript)
     {
-        ExecuteForCompletion(in preparedScript);
+        ExecuteForCompletion(in preparedScript, completionValueObservable: false);
         return this;
     }
 
@@ -2833,7 +3018,7 @@ public sealed partial class Engine : IDisposable
     /// Returns the script's completion value directly (a per-frame local), so a re-entrant drain
     /// during <see cref="RunAvailableContinuations"/> cannot clobber it via shared engine state.
     /// </summary>
-    private JsValue ExecuteForCompletion(in Prepared<Script> preparedScript)
+    private JsValue ExecuteForCompletion(in Prepared<Script> preparedScript, bool completionValueObservable)
     {
         if (!preparedScript.IsValid)
         {
@@ -2848,7 +3033,7 @@ public sealed partial class Engine : IDisposable
         return ExecuteWithConstraints(
             strict,
             default,
-            new ScriptEvaluationState(this, script, parserOptions, parsingConstraints),
+            new ScriptEvaluationState(this, script, parserOptions, parsingConstraints, completionValueObservable),
             static (_, state) =>
             {
                 var constraints = state.ParsingConstraints;
@@ -2860,7 +3045,8 @@ public sealed partial class Engine : IDisposable
                         constraints,
                         state.ParserOptions),
                     state.ParserOptions,
-                    in constraints);
+                    in constraints,
+                    state.CompletionValueObservable);
             });
     }
 
@@ -2869,7 +3055,8 @@ public sealed partial class Engine : IDisposable
         Engine Engine,
         Script Script,
         ParserOptions ParserOptions,
-        ParsingConstraints ParsingConstraints);
+        ParsingConstraints ParsingConstraints,
+        bool CompletionValueObservable);
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-runtime-semantics-scriptevaluation
@@ -2877,7 +3064,8 @@ public sealed partial class Engine : IDisposable
     private JsValue ScriptEvaluation(
         ScriptRecord scriptRecord,
         ParserOptions parserOptions,
-        in ParsingConstraints parsingConstraints)
+        in ParsingConstraints parsingConstraints,
+        bool completionValueObservable)
     {
         // Reading Debugger creates the handler (and claims the engine) on first use. Only a host that already
         // touched it can have subscribed to BeforeEvaluate; debug mode still creates it here, so its initial
@@ -2937,6 +3125,8 @@ public sealed partial class Engine : IDisposable
             // never pins a dropped engine through the shared prepared AST).
             var list = GetOrBuildScriptStatementList(script, reEvaluation);
 
+            var oldCompletionValuesObservable = _evaluationContext.CompletionValuesObservable;
+            _evaluationContext.CompletionValuesObservable = completionValueObservable;
             Completion result;
             try
             {
@@ -2950,6 +3140,10 @@ public sealed partial class Engine : IDisposable
                 // unhandled exception
                 CallStack.TrimTo(callStackDepthOnEntry);
                 throw;
+            }
+            finally
+            {
+                _evaluationContext.CompletionValuesObservable = oldCompletionValuesObservable;
             }
 
             if (result.Type == CompletionType.Throw)
@@ -2984,7 +3178,9 @@ public sealed partial class Engine : IDisposable
     /// <para>
     /// The settle functions take a CLR value and convert it inside the enqueued job — on the engine's
     /// thread — so a host settling from a background thread never has to build an engine-affine value where
-    /// it stands. A <see cref="JsValue"/> passed in is returned by the conversion unchanged.
+    /// it stands. A <see cref="JsValue"/> passed in is returned by the conversion unchanged, and an exception passed to
+    /// reject becomes an error, as <see cref="Throw.CreateRejectionReason"/> says. The job runs in the realm the promise
+    /// was made in, which is where what the conversion creates belongs.
     /// </para>
     /// <para>
     /// <paramref name="drainInline"/> decides what a settle does after enqueueing. The host-facing
@@ -3016,7 +3212,7 @@ public sealed partial class Engine : IDisposable
         // fire-and-forget Task across a restore rather than settling it into the restored globals.
         var registration = CaptureEventLoopRegistration();
 
-        Action<object?> SettleWith(Function settle) => value =>
+        Action<object?> SettleWith(Function settle, Func<Engine, object?, JsValue> convert) => value =>
         {
             // Both halves go on the event loop: the conversion as much as the call. The settle may be
             // invoked from a background thread (a Task.ContinueWith callback, an HTTP completion), and
@@ -3024,15 +3220,17 @@ public sealed partial class Engine : IDisposable
             // race the enqueue exists to avoid.
             AddToEventLoop(() =>
             {
-                settle.Call(JsValue.Undefined, [JsValue.FromObject(this, value)]);
+                using var realm = PromiseOperations.EnterJobRealm(this, settle);
+                settle.Call(JsValue.Undefined, [convert(this, value)]);
             }, registration, EventLoopJobKind.Task);
 
             // Signal the CompletedEvent so that UnwrapIfPromise knows there's work to process.
             promise.CompletedEvent.Set();
 
             // A completion may arrive on any thread. Drain inline only when this thread can claim
-            // exclusive ownership; otherwise the next host turn or async waiter owns the drain.
-            if (drainInline && TryEnterHostCall(out var ownership))
+            // exclusive ownership; otherwise the next host turn or async waiter owns the drain. A host
+            // that comes to unwrap the promise meanwhile waits for this turn as for a callback's.
+            if (drainInline && TryEnterCallbackTurn(out var ownership))
             {
                 using (ownership)
                 {
@@ -3041,7 +3239,10 @@ public sealed partial class Engine : IDisposable
             }
         };
 
-        return new ManualPromise(promise, SettleWith(resolve), SettleWith(reject));
+        return new ManualPromise(
+            promise,
+            SettleWith(resolve, JsValue.FromObject),
+            SettleWith(reject, Throw.CreateRejectionReason));
     }
 
     /// <summary>
@@ -3540,6 +3741,12 @@ public sealed partial class Engine : IDisposable
     }
 
     /// <summary>
+    /// What <see cref="GetWaitTimestamp"/> reads once <paramref name="timeout"/> has passed.
+    /// </summary>
+    private long GetWaitTimestampAfter(TimeSpan timeout)
+        => GetWaitTimestamp() + ConstraintClock.ToTimestampTicks(timeout, WaitTimestampFrequency);
+
+    /// <summary>
     /// The tick frequency <see cref="GetWaitTimestamp"/>'s readings are expressed in.
     /// </summary>
     internal long WaitTimestampFrequency
@@ -3550,6 +3757,21 @@ public sealed partial class Engine : IDisposable
             return ConstraintClock.FrequencyOf(_waitClock);
 #else
             return Stopwatch.Frequency;
+#endif
+        }
+    }
+
+    /// <summary>
+    /// Whether <see cref="GetWaitTimestamp"/> reads a clock of the host's rather than the system's.
+    /// </summary>
+    private bool WaitsOnHostClock
+    {
+        get
+        {
+#if NET8_0_OR_GREATER
+            return _waitClock is not null;
+#else
+            return false;
 #endif
         }
     }
@@ -3579,7 +3801,10 @@ public sealed partial class Engine : IDisposable
     /// <see cref="ThrowWaitCancellation"/> decides which contract applies. They are linked only when more than
     /// one can actually fire, so every caller that passes nothing allocates nothing.
     /// </param>
-    /// <returns>Whether the condition held when the drain ended, i.e. false on timeout.</returns>
+    /// <returns>
+    /// Whether the condition held when the drain ended, i.e. false on timeout. The timeout covers the wait for a
+    /// callback that has the engine when the drain begins, see <see cref="TryEnterDrain"/>.
+    /// </returns>
     internal bool DrainEventLoopUntil(
         Func<object, bool> isSettled,
         object state,
@@ -3587,9 +3812,17 @@ public sealed partial class Engine : IDisposable
         TimeSpan timeout,
         System.Threading.CancellationToken cancellationToken = default)
     {
-        using var ownership = EnterHostCall();
+        // Monotonic, and on the clock the host named. Two things follow, and the second is the point of
+        // the first. A deadline read off DateTime.UtcNow - which this was - is cut short by an NTP step
+        // forwards and stretched by one backwards, which is exactly the reason the pump's own ceiling
+        // has always been measured on Stopwatch instead (see Engine.Pump.ElapsedSince). And once the
+        // reading goes through the engine's clock, Options.Constraints.TimeProvider reaches the promise
+        // budget that sits beside it on the same options group, so "the wait ended on the budget it
+        // names" is a claim a test can make exactly rather than by racing a stopwatch against the
+        // ten-second default (sebastienros/jint#3406).
+        long? deadline = timeout > TimeSpan.Zero ? GetWaitTimestampAfter(timeout) : null;
 
-        // Hold the callback-admission window for the whole drain, not only for the blocking wait
+        // Holds the callback-admission window for the whole drain, not only for the blocking wait
         // below. A drain is exactly the frame the thread-safety contract lets an authorized
         // cross-thread callback wait in, and dropping the reservation across RunAvailableContinuations
         // every iteration turned that promise into a scheduling coin flip (sebastienros/jint#3206).
@@ -3601,7 +3834,16 @@ public sealed partial class Engine : IDisposable
         // so the window would survive the drain and stay open for the rest of that entry. Measured: a
         // callback dispatched after a nested drain returned is refused as things stand and admitted with
         // that guard in place. The guard is not a narrowing; it is a widening in duration.
-        using var admission = OpenHostCallbackAdmissionWindow();
+        if (!TryEnterDrain(isSettled, state, deadline, cancellationToken, out var drain))
+        {
+            return false;
+        }
+
+        using var ownership = drain;
+        if (isSettled(state))
+        {
+            return true;
+        }
 
         // Claim this thread as the one draining the loop so background threads (Task completions)
         // don't race to execute JavaScript continuations on the engine. Save/restore to support
@@ -3619,19 +3861,6 @@ public sealed partial class Engine : IDisposable
 
         try
         {
-            // Monotonic, and on the clock the host named. Two things follow, and the second is the point of
-            // the first. A deadline read off DateTime.UtcNow - which this was - is cut short by an NTP step
-            // forwards and stretched by one backwards, which is exactly the reason the pump's own ceiling
-            // has always been measured on Stopwatch instead (see Engine.Pump.ElapsedSince). And once the
-            // reading goes through the engine's clock, Options.Constraints.TimeProvider reaches the promise
-            // budget that sits beside it on the same options group, so "the wait ended on the budget it
-            // names" is a claim a test can make exactly rather than by racing a stopwatch against the
-            // ten-second default (sebastienros/jint#3406).
-            var hasTimeout = timeout > TimeSpan.Zero;
-            var frequency = WaitTimestampFrequency;
-            var deadline = hasTimeout ? GetWaitTimestamp() + ConstraintClock.ToTimestampTicks(timeout, frequency) : 0;
-            var pollInterval = TimeSpan.FromMilliseconds(10);
-
             while (!isSettled(state))
             {
                 ThrowIfRetired();
@@ -3654,20 +3883,9 @@ public sealed partial class Engine : IDisposable
                     break;
                 }
 
-                var waitInterval = pollInterval;
-                if (hasTimeout)
+                if (!TryGetDrainWaitInterval(deadline, DrainPollInterval, out var waitInterval))
                 {
-                    var remainingTicks = deadline - GetWaitTimestamp();
-                    if (remainingTicks <= 0)
-                    {
-                        break;
-                    }
-
-                    var remaining = ConstraintClock.ToTimeSpan(remainingTicks, frequency);
-                    if (remaining < waitInterval)
-                    {
-                        waitInterval = remaining;
-                    }
+                    break;
                 }
 
                 // Work the engine scheduled for itself — an Atomics.waitAsync timeout, a web-API timer —
@@ -3701,10 +3919,7 @@ public sealed partial class Engine : IDisposable
                     // settle arriving from a background thread only enqueues, and this thread is the one that
                     // has to run it — before the wake it idled out the rest of the poll slice first, which a
                     // chain of sequential asynchronous loads paid on every hop.
-                    using (SuspendHostCallForCallbacks(yieldForCallbacks: true))
-                    {
-                        _eventLoop.WaitForWork(completedEvent, waitInterval, waitToken);
-                    }
+                    WaitForWork(completedEvent, waitInterval, yieldForCallbacks: true, waitToken);
                 }
                 catch (OperationCanceledException)
                 {
@@ -3719,6 +3934,68 @@ public sealed partial class Engine : IDisposable
             linkedTokenSource?.Dispose();
             _eventLoop._waitingThreadId = previousWaitingThreadId;
         }
+    }
+
+    /// <summary>
+    /// Blocks until there is work for this thread, <paramref name="completedEvent"/> is set or
+    /// <paramref name="interval"/> has passed. The engine is given up to callbacks meanwhile when
+    /// <paramref name="yieldForCallbacks"/> says so.
+    /// </summary>
+    private void WaitForWork(
+        System.Threading.ManualResetEventSlim? completedEvent,
+        TimeSpan interval,
+        bool yieldForCallbacks,
+        System.Threading.CancellationToken cancellationToken)
+    {
+        // Stopped while this thread still has the engine: a callback that takes it runs the clock for itself.
+        var stoppedClock = TryStopExecutionClockForWait();
+        try
+        {
+            using (SuspendHostCallForCallbacks(yieldForCallbacks))
+            {
+                _eventLoop.WaitForWork(completedEvent, interval, cancellationToken);
+            }
+        }
+        finally
+        {
+            if (stoppedClock)
+            {
+                TryStartExecutionClock();
+            }
+        }
+    }
+
+    /// <summary>
+    /// How often a drain looks at its condition when nothing wakes it.
+    /// </summary>
+    private static readonly TimeSpan DrainPollInterval = TimeSpan.FromMilliseconds(10);
+
+    /// <summary>
+    /// How long a drain may block before it looks at its condition again: <paramref name="longest"/>, or what is
+    /// left until <paramref name="deadline"/> when that is less.
+    /// </summary>
+    /// <returns><see langword="false"/> when the deadline has passed.</returns>
+    private bool TryGetDrainWaitInterval(long? deadline, TimeSpan longest, out TimeSpan interval)
+    {
+        interval = longest;
+        if (deadline is not { } end)
+        {
+            return true;
+        }
+
+        var remainingTicks = end - GetWaitTimestamp();
+        if (remainingTicks <= 0)
+        {
+            return false;
+        }
+
+        var remaining = ConstraintClock.ToTimeSpan(remainingTicks, WaitTimestampFrequency);
+        if (remaining < interval)
+        {
+            interval = remaining;
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -3872,9 +4149,17 @@ public sealed partial class Engine : IDisposable
             return;
         }
 
-        // Host-side projection is not an execution entry, so an ordinary timeout has no active
-        // budget to enforce. Cancellation and a host-armed operation deadline do span entries, and an
-        // *Async entry's token covers everything done under that entry.
+        // Host-side projection is not an execution entry.
+        CheckConstraintsSpanningEntries();
+    }
+
+    /// <summary>
+    /// The amortized constraints that mean something where neither an entry nor script is running. The time limit
+    /// stands still there. Cancellation and a host-armed operation deadline do span entries, and an
+    /// <c>*Async</c> entry's token covers everything done under it.
+    /// </summary>
+    private void CheckConstraintsSpanningEntries()
+    {
         foreach (var constraint in _amortizedConstraints)
         {
             if (constraint is CancellationConstraint or OperationDeadlineConstraint)
@@ -3906,11 +4191,10 @@ public sealed partial class Engine : IDisposable
     /// being deeper than the engine's base frame, which covers every execution shape (script
     /// evaluation, function calls, generator/async resumes, module evaluation, event-loop drains
     /// driven by host APIs such as UnwrapIfPromise) because each pushes a context. Outside that
-    /// window constraint state is meaningless: <see cref="Constraints.TimeConstraint"/>'s timer
-    /// is re-armed at the end of every run and keeps counting while the engine is idle, and a
-    /// cancellation token may be cancelled during normal teardown, so host-initiated access to
-    /// wrapped objects from C# must not observe either. Deliberately execution-context depth alone
-    /// rather than <see cref="IsEvaluationInProgress"/>: a host <see cref="Call(JsValue, JsValue, JsCallArguments)"/>
+    /// window constraint state is meaningless: a custom constraint may measure from the end of the
+    /// last run, and a cancellation token may be cancelled during normal teardown, so
+    /// host-initiated access to wrapped objects from C# must not observe either. Deliberately
+    /// execution-context depth alone rather than <see cref="IsEvaluationInProgress"/>: a host <see cref="Call(JsValue, JsValue, JsCallArguments)"/>
     /// of a pure <see cref="Runtime.Interop.ClrFunction"/> raises <see cref="_hostEntryDepth"/>
     /// without any script being on the stack, and that is exactly the host-initiated access this
     /// gate must not fire for.</item>
@@ -3923,7 +4207,8 @@ public sealed partial class Engine : IDisposable
     /// never left unobserved.</item>
     /// <item>Not wired into built-in <see cref="ClrFunction"/> dispatch (would reintroduce the
     /// per-call cost on hot built-ins that the amortization removed; long-running built-ins bound
-    /// their own latency via <see cref="ConstraintCheckInterval"/> self-checks), nor into
+    /// their own latency via <see cref="ConstraintCheckInterval"/> self-checks and
+    /// <see cref="CheckAmortizedConstraintsAfterNativeStep"/>), nor into
     /// user-supplied converter/factory callbacks — embedder-authored code hosting long operations
     /// can observe the CancellationToken itself.</item>
     /// </list>
@@ -3935,6 +4220,104 @@ public sealed partial class Engine : IDisposable
         {
             _memoryLimitConstraint?.Check();
             CheckAmortizedConstraints();
+        }
+    }
+
+    /// <summary>
+    /// Counts one step of a loop inside a built-in.
+    /// </summary>
+    /// <returns>Whether the loop owes a check, which it does every <see cref="ConstraintCheckInterval"/> steps.</returns>
+    /// <remarks>
+    /// One count for the whole entry. A loop that counted for itself would never get there when each of many loops is
+    /// short, as in <c>Iterator.concat</c> over a hundred thousand empty iterables.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool CountBuiltInStep()
+    {
+        if (++_builtInSteps < ConstraintCheckInterval)
+        {
+            return false;
+        }
+
+        _builtInSteps = 0;
+        return true;
+    }
+
+    /// <summary>
+    /// The check a loop inside a built-in owes every <see cref="ConstraintCheckInterval"/> steps, for a loop to call
+    /// once per step. Where a <c>try</c> closes an iterator, it belongs inside, so that a limit closes it too.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void CheckConstraintsPeriodically()
+    {
+        if (CountBuiltInStep())
+        {
+            Constraints.Check();
+        }
+    }
+
+    /// <summary>
+    /// Whether <see cref="CheckAmortizedConstraintsAfterNativeStep"/> has anything to observe: something on
+    /// the amortized cadence, or a memory limit.
+    /// </summary>
+    internal bool ObservesNativeSteps => _evaluationContext.RunsAmortizedChecks || _memoryLimitConstraint is not null;
+
+    /// <summary>
+    /// Re-checks the constraints that only observe state after a built-in has run one step whose cost the
+    /// script chose: a regular expression match, or a call to a function that may itself be native.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="ConstraintCheckInterval"/> bounds a loop by counting its steps, which bounds its time only
+    /// while a step is cheap; ten thousand matches of a few milliseconds each are most of a minute. Counting
+    /// such steps more often would only move the threshold, so this asks the clock instead, and the coarse one:
+    /// <see cref="System.Environment.TickCount"/> costs a tenth of a <see cref="Stopwatch"/> read and moves
+    /// every 16 ms or less, so cheap steps pay for almost no checks and a slow one is always followed by a check.
+    /// <para>
+    /// The exact constraints are left out, except memory, whose check reads and never consumes. How often this
+    /// checks depends on the machine, and a statement budget must not.
+    /// </para>
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void CheckAmortizedConstraintsAfterNativeStep()
+    {
+        if (ObservesNativeSteps)
+        {
+            CheckAmortizedConstraintsOnClockTick();
+        }
+    }
+
+    /// <summary>
+    /// <see cref="CheckAmortizedConstraintsAfterNativeStep"/> for a loop that has asked
+    /// <see cref="ObservesNativeSteps"/> once, before its first step.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal void CheckAmortizedConstraintsOnClockTick()
+    {
+        var tick = System.Environment.TickCount;
+        if (tick == _lastNativeStepTick)
+        {
+            return;
+        }
+
+        _lastNativeStepTick = tick;
+
+        if (!IsEvaluationInProgress || _debuggerEvaluating)
+        {
+            return;
+        }
+
+        _memoryLimitConstraint?.Check();
+        if (_hostEntryDepth > 0)
+        {
+            CheckAmortizedConstraints();
+        }
+        else
+        {
+            // Script the host reached without an entry: a getter it read, a job it pumped, the continuation of
+            // an *Async call. The time limit runs on what the last entry left. A custom constraint may hold a
+            // deadline that entry armed, perhaps long ago, so a single match here must not be what fails on it.
+            _timeConstraint?.Check();
+            CheckConstraintsSpanningEntries();
         }
     }
 
@@ -4014,15 +4397,16 @@ public sealed partial class Engine : IDisposable
 
         if (reference.IsPropertyReference)
         {
+            // Every arm below hands a rented reference back only once it has read all it needs from it. Step
+            // 3.c's ToPropertyKey can run script (a key's toString), that script rents references of its own,
+            // and a reference already back in the pool is the first one it is handed: the read would then take
+            // its key and its this value from whatever that script last did with it (sebastienros/jint#4756).
+            // A throw out of the conversion leaves this one to the collector, as any throw out of a callee does.
             var property = reference.ReferencedName;
-            if (returnReferenceToPool)
-            {
-                _referencePool.Return(reference);
-            }
 
             if (baseValue.IsNullOrUndefined())
             {
-                ThrowPropertyNotFound(property, baseValue);
+                ThrowPropertyNotFound(property, baseValue, returnReferenceToPool ? reference : null);
             }
 
             if (baseValue.IsObject())
@@ -4031,7 +4415,12 @@ public sealed partial class Engine : IDisposable
 
                 if (reference.IsPrivateReference)
                 {
-                    return baseObj.PrivateGet((PrivateName) reference.ReferencedName);
+                    if (returnReferenceToPool)
+                    {
+                        _referencePool.Return(reference);
+                    }
+
+                    return baseObj.PrivateGet((PrivateName) property);
                 }
 
                 // An object-base-watching resolver already evaluated the key above (the branch's guard is
@@ -4042,26 +4431,56 @@ public sealed partial class Engine : IDisposable
                     reference.EvaluateAndCachePropertyKey();
                 }
 
-                var v = baseObj.Get(reference.ReferencedName, reference.ThisValue);
-                return v;
+                var key = reference.ReferencedName;
+                var receiver = reference.ThisValue;
+                if (returnReferenceToPool)
+                {
+                    _referencePool.Return(reference);
+                }
+
+                return baseObj.Get(key, receiver);
             }
 
             // check if we are accessing a string, boxing operation can be costly to do index access
             // we have good chance to have fast path with integer or string indexer
             ObjectInstance? o = null;
-            if ((property._type & (InternalTypes.String | InternalTypes.Integer)) != InternalTypes.Empty
-                && baseValue is JsString s
-                && TryHandleStringValue(property, s, ref o, out var jsValue))
+            if ((property._type & (InternalTypes.String | InternalTypes.Integer)) != InternalTypes.Empty)
             {
-                return jsValue;
+                if (baseValue is JsString s && TryHandleStringValue(property, s, ref o, out var jsValue))
+                {
+                    if (returnReferenceToPool)
+                    {
+                        _referencePool.Return(reference);
+                    }
+
+                    return jsValue;
+                }
+            }
+            else if ((property._type & (InternalTypes.Number | InternalTypes.Symbol | InternalTypes.PrivateName)) == InternalTypes.Empty)
+            {
+                // Step 3.c for a primitive base, once and before any lookup. A number needs no conversion here:
+                // every lookup below reads it as the canonical string it stands for, and converting one is not
+                // observable. Anything else must be converted first — left to the lookups, an object key's
+                // toString ran once per link of the prototype chain, and a BigInt or object key never matched a
+                // string's own index or length (sebastienros/jint#4762). Cached in the reference, as for an object
+                // base, so a compound assignment's PutValue finds a property key and does not convert again.
+                reference.EvaluateAndCachePropertyKey();
+                property = reference.ReferencedName;
+            }
+
+            var thisValue = reference.ThisValue;
+            if (returnReferenceToPool)
+            {
+                _referencePool.Return(reference);
             }
 
             // Number / Boolean / BigInt primitives box to a wrapper that owns no properties, so the member
             // resolves entirely on the intrinsic prototype chain. Read straight from that prototype with the
-            // primitive as the receiver (reference.ThisValue) — identical to ToObject(base).Get(...) but with
-            // no wrapper allocated. Private references keep the boxing path so their "not declared" error and
-            // PrivateGet semantics are preserved.
-            if (o is null && !reference.IsPrivateReference)
+            // primitive as the receiver (thisValue) — identical to ToObject(base).Get(...) but with no wrapper
+            // allocated. Private references keep the boxing path so their "not declared" error and PrivateGet
+            // semantics are preserved.
+            var isPrivate = property.IsPrivateName();
+            if (o is null && !isPrivate)
             {
                 o = Runtime.TypeConverter.PrimitiveLookupPrototypeOrNull(Realm, baseValue);
             }
@@ -4071,12 +4490,12 @@ public sealed partial class Engine : IDisposable
                 o = Runtime.TypeConverter.ToObject(Realm, baseValue);
             }
 
-            if (reference.IsPrivateReference)
+            if (isPrivate)
             {
-                return o.PrivateGet((PrivateName) reference.ReferencedName);
+                return o.PrivateGet((PrivateName) property);
             }
 
-            return o.Get(property, reference.ThisValue);
+            return o.Get(property, thisValue);
         }
 
         var record = (Environment) baseValue;
@@ -4114,8 +4533,15 @@ public sealed partial class Engine : IDisposable
         return baseValue.IsObject() ? _resolverWatchesObjectBase : _resolverWatchesPrimitiveBase;
     }
 
-    private void ThrowPropertyNotFound(JsValue property, JsValue baseValue)
+    /// <summary>
+    /// Raises the TypeError a read from a null or undefined base owes, handing back the rented
+    /// <paramref name="rentedReference"/> first, if any; nothing here runs script.
+    /// </summary>
+    [DoesNotReturn]
+    private void ThrowPropertyNotFound(JsValue property, JsValue baseValue, Reference? rentedReference)
     {
+        _referencePool.Return(rentedReference);
+
         // The property may carry a custom toString that throws, so it goes through the safe renderer.
         // baseValue does not: the only caller guards this with baseValue.IsNullOrUndefined(), so it is
         // always JsUndefined or JsNull, whose ToString() is a constant. Interpolating it keeps the
@@ -4135,14 +4561,17 @@ public sealed partial class Engine : IDisposable
         if (property is JsNumber number && number.IsInteger())
         {
             var index = number.AsInteger();
-            if (index < 0 || index >= s.Length)
+            if ((uint) index < (uint) s.Length)
             {
-                jsValue = JsValue.Undefined;
+                jsValue = JsString.Create(s[index]);
                 return true;
             }
 
-            jsValue = JsString.Create(s[index]);
-            return true;
+            // Outside the string it is no own property (https://tc39.es/ecma262/#sec-stringgetownproperty), so
+            // the read goes on to the prototype like any other miss (sebastienros/jint#4759).
+            o = Realm.Intrinsics.String.PrototypeObject;
+            jsValue = JsValue.Undefined;
+            return false;
         }
 
         if (property is JsString { Length: > 0 } propertyString && char.IsLower(propertyString[0]))
@@ -4461,7 +4890,7 @@ public sealed partial class Engine : IDisposable
                 _hostEntryDepth--;
                 if (!isNested)
                 {
-                    ResetConstraints();
+                    ResetConstraints(entryEnded: true);
                 }
                 _agent.ClearKeptObjects();
                 if (!isNested && IsRetired)
@@ -4542,7 +4971,7 @@ public sealed partial class Engine : IDisposable
                 memoryLimit.EndSegment(in memorySegment);
                 if (!isNested)
                 {
-                    ResetConstraints();
+                    ResetConstraints(entryEnded: true);
                 }
                 _agent.ClearKeptObjects();
                 if (!isNested && IsRetired)
@@ -4975,8 +5404,10 @@ public sealed partial class Engine : IDisposable
         var arguments = canInitializeParametersOnDeclaration ? argumentsList : null;
         env.InitializeParameters(parameterNames, hasDuplicates, arguments);
 
+        // The debugger can name an arguments object that the source does not, so it gets one built too - but only
+        // where the function has one at all, or an arrow would hide the outer function's behind its own.
         JsArguments? ao = null;
-        if (configuration.ArgumentsObjectNeeded || _isDebugMode)
+        if (configuration.ArgumentsObjectNeeded || (_isDebugMode && configuration.ArgumentsObjectReachable))
         {
             if (strict || !simpleParameterList)
             {
@@ -4988,6 +5419,15 @@ public sealed partial class Engine : IDisposable
                 // any parameter default value initializers, or any destructured parameters — all three make the
                 // parameter list non-simple, which is what the arm above already selected on.
                 ao = CreateMappedArgumentsObject(function, parameterNames, argumentsList, env);
+            }
+
+            if (configuration.ArgumentsMayOutliveCall || _isDebugMode)
+            {
+                // An arrow (or what a direct eval leaves behind) can read this binding after the call returns,
+                // which is too late for that read to keep the caller's argument array or the pooled object, so
+                // copy the values now and keep the object out of the pool. A debugger can read it that late
+                // whatever the source says: from a closure's scope, or from a resumed generator or async body.
+                ao.Materialize();
             }
 
             if (strict)
@@ -5143,7 +5583,9 @@ public sealed partial class Engine : IDisposable
                     {
                         if (declaration.IsConstantDeclaration)
                         {
-                            dictionary.CreateImmutableBinding(bn, strict);
+                            // A const is a strict binding in sloppy code too: CreateImmutableBinding(dn, true)
+                            // (https://tc39.es/ecma262/#sec-functiondeclarationinstantiation).
+                            dictionary.CreateImmutableBinding(bn, strict: true);
                         }
                         else
                         {
@@ -5206,7 +5648,7 @@ public sealed partial class Engine : IDisposable
         {
             // Sloppy direct eval hoists vars/functions into the CALLER's pre-existing variable
             // environment — the one mutation that invalidates pinned nested-global chain memos.
-            _envBindingInjectionEpoch++;
+            DeclarativeEnvironment.NoteInjectedBinding(this, varEnvRec);
         }
 
         if (!strict && hoistingScope._variablesDeclarations != null)
@@ -5393,6 +5835,7 @@ public sealed partial class Engine : IDisposable
                     var bindingExists = varEnvRec.HasBinding(fn);
                     if (!bindingExists)
                     {
+                        NoteInjectedBinding(fn);
                         varEnvRec.CreateMutableBinding(fn, canBeDeleted: true);
                         varEnvRec.InitializeBinding(fn, fo, DisposeHint.Normal);
                     }
@@ -5417,6 +5860,7 @@ public sealed partial class Engine : IDisposable
                     var bindingExists = varEnvRec.HasBinding(vn);
                     if (!bindingExists)
                     {
+                        NoteInjectedBinding(vn);
                         varEnvRec.CreateMutableBinding(vn, canBeDeleted: true);
                         varEnvRec.InitializeBinding(vn, JsValue.Undefined, DisposeHint.Normal);
                     }
@@ -5450,6 +5894,7 @@ public sealed partial class Engine : IDisposable
                             var bindingExists = varEnvRec.HasBinding(fn);
                             if (!bindingExists)
                             {
+                                NoteInjectedBinding(fn);
                                 varEnvRec.CreateMutableBinding(fn, canBeDeleted: true);
                                 varEnvRec.InitializeBinding(fn, JsValue.Undefined, DisposeHint.Normal);
                             }
@@ -5457,6 +5902,18 @@ public sealed partial class Engine : IDisposable
                     }
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// A sloppy direct eval is about to add <paramref name="name"/> to the caller's variable environment, which
+    /// already exists; a read of <c>undefined</c> folded at run time beneath it would no longer see the global one.
+    /// </summary>
+    internal void NoteInjectedBinding(Key name)
+    {
+        if (name == KnownKeys.Undefined)
+        {
+            InvalidateRuntimeUndefinedFolds();
         }
     }
 

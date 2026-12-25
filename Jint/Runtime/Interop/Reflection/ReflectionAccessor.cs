@@ -1,5 +1,4 @@
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 using System.Reflection;
 using Jint.Extensions;
 using Jint.Native;
@@ -64,6 +63,13 @@ internal abstract class ReflectionAccessor
     /// missed.
     /// </summary>
     protected bool HasIndexer => _indexer is not null;
+
+    /// <summary>
+    /// Whether the indexer probe <see cref="GetValue"/> runs first answers <paramref name="memberName"/> on
+    /// <paramref name="target"/>, so that what the member's name reads is the target's entry under that key rather
+    /// than the member. Always <see langword="false"/> without such a probe.
+    /// </summary>
+    internal bool IndexerAnswers(object target, string memberName) => TryReadFromIndexer(target, memberName) is not null;
 
     protected abstract object? DoGetValue(object target, string memberName);
 
@@ -167,30 +173,21 @@ internal abstract class ReflectionAccessor
         }
     }
 
-    public void SetValue(Engine engine, object target, string memberName, JsValue value)
+    /// <summary>
+    /// Writes the member, answering <see langword="false"/> only when the target refused the write the way a
+    /// read-only collection does (see <see cref="RefusesAsReadOnly"/>). Any other failure is thrown.
+    /// </summary>
+    public bool SetValue(Engine engine, object target, string memberName, JsValue value)
     {
         // compiled fast lane: an exact-typed value is written without boxing and without the
         // conversion dispatch below; anything else declines here having written nothing
         if (TrySetJsValue(engine, target, value))
         {
             engine.CheckAmortizedConstraintsAtHostBoundary();
-            return;
+            return true;
         }
 
-        object? converted;
-        if (_memberType == typeof(JsValue))
-        {
-            converted = value;
-        }
-        else if (!ReflectionExtensions.TryConvertViaTypeCoercion(_memberType, engine.Options.Interop.ValueCoercion, value, out converted))
-        {
-            // attempt to convert the JsValue to the target type
-            converted = value.ToObject();
-            if (converted != null && converted.GetType() != _memberType)
-            {
-                converted = ConvertValueToSet(engine, converted);
-            }
-        }
+        var converted = ConvertValueToSet(engine, target, memberName, value);
 
         try
         {
@@ -199,28 +196,42 @@ internal abstract class ReflectionAccessor
         catch (TargetInvocationException exception)
         {
             engine.CheckAmortizedConstraintsAtHostBoundary();
+            if (RefusesAsReadOnly(exception))
+            {
+                return false;
+            }
+
             Throw.MeaningfulException(engine, exception);
         }
 
         engine.CheckAmortizedConstraintsAtHostBoundary();
+        return true;
     }
 
-    /// <remarks>
-    /// <paramref name="value"/> carried a <c>[DynamicallyAccessedMembers]</c> annotation until it was
-    /// noticed that the attribute is honoured only on a <see cref="Type"/> or a <see cref="string"/>
-    /// parameter — on an <see cref="object"/> it is inert, which is what <c>IL2098</c> was reporting in
-    /// every embedder's Native AOT publish. The requirement it meant to express is not expressible from
-    /// here: the conversion target is <c>_memberType</c> when there is one and <c>value.GetType()</c>
-    /// otherwise, and neither is a parameter the caller could annotate.
-    /// </remarks>
-    protected virtual object? ConvertValueToSet(Engine engine, object value)
+    protected virtual object? ConvertValueToSet(Engine engine, object target, string memberName, JsValue value)
     {
-        var memberType = _memberType ?? value.GetType();
-        return engine._typeConverter.Convert(value, memberType, CultureInfo.InvariantCulture);
+        if (!InteropHelper.TryConvertForWrite(engine, _memberType!, value, out var converted, out var refusal))
+        {
+            Throw.UnconvertibleWrite(engine, target, memberName, _memberType!, value, refusal);
+        }
+
+        return converted;
     }
 
     public virtual PropertyDescriptor CreatePropertyDescriptor(Engine engine, object target, string memberName, bool enumerable = true)
     {
         return new ReflectionDescriptor(engine, this, target, memberName, enumerable);
     }
+
+    /// <summary>
+    /// Whether <paramref name="exception"/>, thrown by the target's setter, is a refusal the caller reports as
+    /// <c>[[Set]]</c> returning <see langword="false"/> rather than an error. Only a dictionary's indexer
+    /// answers yes, see <see cref="IndexerAccessor"/>.
+    /// </summary>
+    /// <remarks>
+    /// Declared last, so that it moves no other virtual's vtable slot. The read lane calls
+    /// <see cref="CreatePropertyDescriptor"/> through its slot whenever the guarded devirtualization of it does not
+    /// apply (#4518).
+    /// </remarks>
+    protected virtual bool RefusesAsReadOnly(TargetInvocationException exception) => false;
 }

@@ -1,0 +1,5 @@
+page: language
+kind: fix
+title: "U+0085 is no longer white space, U+FEFF is"
+also: "4.18.2"
+refs: [3539]

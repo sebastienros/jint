@@ -14,6 +14,8 @@ internal sealed class JintAssignmentExpression : JintExpression
 {
     private readonly JintExpression _left;
     private readonly JintIdentifierExpression? _leftIdentifier;
+    private readonly JintMemberExpression? _leftMember;
+    private readonly bool _isCompoundMemberEligible;
 
     private readonly JintExpression _right;
     private readonly Operator _operator;
@@ -47,14 +49,23 @@ internal sealed class JintAssignmentExpression : JintExpression
     {
         _left = Build((Expression) expression.Left);
         _leftIdentifier = _left as JintIdentifierExpression;
+        _leftMember = _left as JintMemberExpression;
 
         _right = Build(expression.Right);
         _operator = expression.Operator;
+        _isCompoundMemberEligible = _leftMember is not null
+            && _operator is not (Operator.NullishCoalescingAssignment or Operator.LogicalAndAssignment or Operator.LogicalOrAssignment);
         _rightIsLiteral = expression.Right is Literal
         {
             Kind: TokenKind.StringLiteral or TokenKind.NumericLiteral or TokenKind.BooleanLiteral or TokenKind.NullLiteral or TokenKind.BigIntLiteral
         };
     }
+
+    internal JintExpression RightExpression => _right;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal JsValue ComputeCompoundValue(EvaluationContext context, JsValue originalLeftValue, JsValue rval)
+        => ComputeCompound(context, originalLeftValue, rval);
 
     internal static JintExpression Build(AssignmentExpression expression)
     {
@@ -89,6 +100,14 @@ internal sealed class JintAssignmentExpression : JintExpression
             && (outcome = TryCompoundSlotValue(context, slotEnvironment, fastSlotIndex, out result)) != CompoundOutcome.Declined)
         {
             return outcome == CompoundOutcome.DoneOwned ? HandOut(result) : result;
+        }
+
+        if (_isCompoundMemberEligible
+            && !context.OperatorOverloadingAllowed
+            && engine.ExecutionContext.Suspendable is null
+            && _leftMember!.TryCompoundAssignFast(context, this, out var memberResult))
+        {
+            return memberResult;
         }
 
         if (_operator == Operator.AdditionAssignment && _leftIdentifier is not null)
@@ -156,12 +175,10 @@ internal sealed class JintAssignmentExpression : JintExpression
             return null;
         }
 
-        var rval = _right.GetValue(context);
-
         JsValue result;
         if (canOwnStrings)
         {
-            result = AppendToOwningBinding(context, (DeclarativeEnvironment) record, left, ownsString, rval, out var stored);
+            result = AppendToOwningBinding(context, (DeclarativeEnvironment) record, left, ownsString, out var stored);
             if (stored)
             {
                 return result;
@@ -169,7 +186,7 @@ internal sealed class JintAssignmentExpression : JintExpression
         }
         else
         {
-            result = ComputeCompound(context, left, rval);
+            result = ComputeCompound(context, left, _right.GetValue(context));
         }
 
         var lref = engine._referencePool.Rent(record, identifier.Value, strict, thisValue: null);
@@ -192,12 +209,12 @@ internal sealed class JintAssignmentExpression : JintExpression
         JsValue originalLeftValue;
         Reference lref;
         if (suspendable is { IsResuming: true }
-            && suspendable.Data.TryGet(this, out AssignmentSuspendData? suspendData))
+            && suspendable.Data.TryTake(this, out AssignmentSuspendData? suspendData))
         {
             // Resuming: the left-hand side was evaluated and read before the right-hand side suspended
             // (HandleSuspendedRight), so neither happens again. Re-evaluating would repeat a side effect
             // (obj[++i]), and re-reading would see a write made while the frame was suspended.
-            lref = suspendData!.Lref;
+            lref = suspendData.Lref;
             originalLeftValue = suspendData.OriginalLeftValue;
         }
         else if (_leftIdentifier is not null && JintEnvironment.TryGetIdentifierEnvironmentWithBindingValue(
@@ -260,7 +277,6 @@ internal sealed class JintAssignmentExpression : JintExpression
                         if (!originalLeftValue.IsNullOrUndefined())
                         {
                             engine._referencePool.Return(lref);
-                            suspendable?.Data.Clear(this);
                             return MaterializeIfArguments(originalLeftValue);
                         }
 
@@ -280,7 +296,6 @@ internal sealed class JintAssignmentExpression : JintExpression
                         if (!TypeConverter.ToBoolean(originalLeftValue))
                         {
                             engine._referencePool.Return(lref);
-                            suspendable?.Data.Clear(this);
                             return MaterializeIfArguments(originalLeftValue);
                         }
 
@@ -300,7 +315,6 @@ internal sealed class JintAssignmentExpression : JintExpression
                         if (TypeConverter.ToBoolean(originalLeftValue))
                         {
                             engine._referencePool.Return(lref);
-                            suspendable?.Data.Clear(this);
                             return MaterializeIfArguments(originalLeftValue);
                         }
 
@@ -333,7 +347,6 @@ internal sealed class JintAssignmentExpression : JintExpression
         engine.PutValue(lref, newLeftValue!);
 
         engine._referencePool.Return(lref);
-        suspendable?.Data.Clear(this);
         return newLeftValue!;
     }
 
@@ -356,8 +369,8 @@ internal sealed class JintAssignmentExpression : JintExpression
     }
 
     /// <summary>
-    /// <c>s += t</c> where <c>s</c> is a declarative binding that may own its string (see
-    /// <see cref="JsString.ConcatenatedString"/>): a string it owns and nothing has read is extended in place and
+    /// Runs the right-hand side of <c>s += t</c> and appends it, where <c>s</c> is a declarative binding that may own
+    /// its string (see <see cref="JsString.ConcatenatedString"/>): a string it owns and nothing has read is extended in place and
     /// nothing is stored; any string result the append creates is stored owned, so the next append can be. Reports
     /// in <paramref name="stored"/> whether the binding already holds the result, so the caller skips its store and,
     /// if the value is used, marks it shared. (It is held but not owned only if the claim was refused, which never
@@ -368,7 +381,6 @@ internal sealed class JintAssignmentExpression : JintExpression
         DeclarativeEnvironment environment,
         JsValue left,
         bool ownsString,
-        JsValue rval,
         out bool stored)
     {
         var name = _leftIdentifier!.Identifier.Key;
@@ -376,12 +388,16 @@ internal sealed class JintAssignmentExpression : JintExpression
         if (left is JsString.ConcatenatedString concatenated)
         {
             // ComputeCompound's string path, taken here so the string can be extended in place: the left operand is a
-            // string, so ToPrimitive leaves it as it is and the integer lane cannot apply. ToPrimitive of the right-hand
-            // side may run user code, which may read the binding (ending its ownership) or assign it, so ownership is
-            // checked after it - by a second lookup, unless the right-hand side is a literal and ran nothing.
-            var text = TypeConverter.ToString(TypeConverter.ToPrimitive(rval));
+            // string, so ToPrimitive leaves it as it is and the integer lane cannot apply. The right-hand side and its
+            // ToPrimitive may run user code, which may read the binding (ending its ownership) or assign it, so
+            // ownership is checked after them - by a second lookup, unless the right-hand side is a literal and ran
+            // nothing. It may also append to the binding, which leaves it owning the same string, only longer: the
+            // length says so, and the append then starts from the text as it was read.
+            var length = concatenated.Length;
+            var text = TypeConverter.ToString(TypeConverter.ToPrimitive(_right.GetValue(context)));
             if (ownsString
                 && concatenated.IsExtensibleInPlace
+                && concatenated.Length == length
                 && (_rightIsLiteral || environment.StillOwns(name, concatenated)))
             {
                 concatenated.AppendInPlace(context.Engine.Realm, text);
@@ -389,11 +405,11 @@ internal sealed class JintAssignmentExpression : JintExpression
                 return concatenated;
             }
 
-            result = concatenated.Append(context.Engine.Realm, text);
+            result = concatenated.AsReadAt(length).Append(context.Engine.Realm, text);
         }
         else
         {
-            result = ComputeCompound(context, left, rval);
+            result = ComputeCompound(context, left, _right.GetValue(context));
         }
 
         // A string the append has just created is held by nothing else, so the binding can own it. Only when the left
@@ -418,9 +434,9 @@ internal sealed class JintAssignmentExpression : JintExpression
         {
             case Operator.AdditionAssignment:
                 {
-                    if (AreIntegerOperands(originalLeftValue, rval))
+                    if (originalLeftValue.IsNumber() && rval.IsNumber())
                     {
-                        return JsNumber.Create((long) originalLeftValue.AsInteger() + rval.AsInteger());
+                        return JsNumber.Create(((JsNumber) originalLeftValue)._value + ((JsNumber) rval)._value);
                     }
 
                     var lprim = TypeConverter.ToPrimitive(originalLeftValue);
@@ -455,9 +471,9 @@ internal sealed class JintAssignmentExpression : JintExpression
 
             case Operator.SubtractionAssignment:
                 {
-                    if (AreIntegerOperands(originalLeftValue, rval))
+                    if (originalLeftValue.IsNumber() && rval.IsNumber())
                     {
-                        return JsNumber.Create((long) originalLeftValue.AsInteger() - rval.AsInteger());
+                        return JsNumber.Create(((JsNumber) originalLeftValue)._value - ((JsNumber) rval)._value);
                     }
 
                     var leftNumeric = TypeConverter.ToNumeric(originalLeftValue);
@@ -474,14 +490,9 @@ internal sealed class JintAssignmentExpression : JintExpression
 
             case Operator.MultiplicationAssignment:
                 {
-                    if (AreIntegerOperands(originalLeftValue, rval))
+                    if (originalLeftValue.IsNumber() && rval.IsNumber())
                     {
-                        var product = (long) originalLeftValue.AsInteger() * rval.AsInteger();
-                        // Number::multiply gives -0 for zero products of opposite signs (0 * -5),
-                        // which integer math cannot represent — route through double arithmetic
-                        return product != 0
-                            ? JsNumber.Create(product)
-                            : JsNumber.Create((double) originalLeftValue.AsInteger() * rval.AsInteger());
+                        return JsNumber.Create(((JsNumber) originalLeftValue)._value * ((JsNumber) rval)._value);
                     }
 
                     var leftNumeric = TypeConverter.ToNumeric(originalLeftValue);
@@ -497,27 +508,55 @@ internal sealed class JintAssignmentExpression : JintExpression
                 }
 
             case Operator.DivisionAssignment:
+                if (originalLeftValue.IsNumber() && rval.IsNumber())
+                {
+                    return JsNumber.Create(((JsNumber) originalLeftValue)._value / ((JsNumber) rval)._value);
+                }
                 return Divide(context, TypeConverter.ToNumeric(originalLeftValue), TypeConverter.ToNumeric(rval));
 
             case Operator.RemainderAssignment:
                 return Remainder(context, originalLeftValue, rval);
 
             case Operator.BitwiseAndAssignment:
+                if (originalLeftValue.IsNumber() && rval.IsNumber())
+                {
+                    return JsNumber.Create(TypeConverter.ToInt32(((JsNumber) originalLeftValue)._value) & TypeConverter.ToInt32(((JsNumber) rval)._value));
+                }
                 return JintBinaryExpression.EvaluateBitwiseOperation(context.Engine, Operator.BitwiseAnd, TypeConverter.ToNumeric(originalLeftValue), TypeConverter.ToNumeric(rval), _left._expression);
 
             case Operator.BitwiseOrAssignment:
+                if (originalLeftValue.IsNumber() && rval.IsNumber())
+                {
+                    return JsNumber.Create(TypeConverter.ToInt32(((JsNumber) originalLeftValue)._value) | TypeConverter.ToInt32(((JsNumber) rval)._value));
+                }
                 return JintBinaryExpression.EvaluateBitwiseOperation(context.Engine, Operator.BitwiseOr, TypeConverter.ToNumeric(originalLeftValue), TypeConverter.ToNumeric(rval), _left._expression);
 
             case Operator.BitwiseXorAssignment:
+                if (originalLeftValue.IsNumber() && rval.IsNumber())
+                {
+                    return JsNumber.Create(TypeConverter.ToInt32(((JsNumber) originalLeftValue)._value) ^ TypeConverter.ToInt32(((JsNumber) rval)._value));
+                }
                 return JintBinaryExpression.EvaluateBitwiseOperation(context.Engine, Operator.BitwiseXor, TypeConverter.ToNumeric(originalLeftValue), TypeConverter.ToNumeric(rval), _left._expression);
 
             case Operator.LeftShiftAssignment:
+                if (originalLeftValue.IsNumber() && rval.IsNumber())
+                {
+                    return JsNumber.Create(TypeConverter.ToInt32(((JsNumber) originalLeftValue)._value) << (int) (TypeConverter.ToUint32(((JsNumber) rval)._value) & 0x1F));
+                }
                 return JintBinaryExpression.EvaluateBitwiseOperation(context.Engine, Operator.LeftShift, TypeConverter.ToNumeric(originalLeftValue), TypeConverter.ToNumeric(rval), _left._expression);
 
             case Operator.RightShiftAssignment:
+                if (originalLeftValue.IsNumber() && rval.IsNumber())
+                {
+                    return JsNumber.Create(TypeConverter.ToInt32(((JsNumber) originalLeftValue)._value) >> (int) (TypeConverter.ToUint32(((JsNumber) rval)._value) & 0x1F));
+                }
                 return JintBinaryExpression.EvaluateBitwiseOperation(context.Engine, Operator.RightShift, TypeConverter.ToNumeric(originalLeftValue), TypeConverter.ToNumeric(rval), _left._expression);
 
             case Operator.UnsignedRightShiftAssignment:
+                if (originalLeftValue.IsNumber() && rval.IsNumber())
+                {
+                    return JsNumber.Create(TypeConverter.ToUint32(((JsNumber) originalLeftValue)._value) >> (int) (TypeConverter.ToUint32(((JsNumber) rval)._value) & 0x1F));
+                }
                 return JintBinaryExpression.EvaluateBitwiseOperation(context.Engine, Operator.UnsignedRightShift, TypeConverter.ToNumeric(originalLeftValue), TypeConverter.ToNumeric(rval), _left._expression);
 
             case Operator.ExponentiationAssignment:
@@ -537,6 +576,10 @@ internal sealed class JintAssignmentExpression : JintExpression
         context.PrepareFor(_expression);
 
         if (!TryCompoundUnboxed(context)
+            && !(_isCompoundMemberEligible
+                && !context.OperatorOverloadingAllowed
+                && context.Engine.ExecutionContext.Suspendable is null
+                && _leftMember!.TryCompoundAssignFast(context, this, out _))
             && (_operator != Operator.AdditionAssignment || _leftIdentifier is null || TryAppendToIdentifier(context) is null))
         {
             // straight to the materialized path — TryCompoundUnboxed already ran the same
@@ -576,11 +619,10 @@ internal sealed class JintAssignmentExpression : JintExpression
             return TryCompoundSlotValue(context, declarativeEnvironment, slotIndex, out _) != CompoundOutcome.Declined;
         }
 
-        var rval = _right.GetValue(context);
+        var rval = _right.EvaluateNumberOrValue(context, out var right);
 
-        if (rval is JsNumber rightNumber && _operator != Operator.ExponentiationAssignment)
+        if (rval is null && _operator != Operator.ExponentiationAssignment)
         {
-            var right = rightNumber._value;
             double result;
             switch (_operator)
             {
@@ -603,22 +645,22 @@ internal sealed class JintAssignmentExpression : JintExpression
                     result = RemainderUnboxed(left, right);
                     break;
                 case Operator.BitwiseAndAssignment:
-                    result = TypeConverter.ToInt32(left) & TypeConverter.ToInt32(right);
+                    result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.BitwiseAnd, left, right);
                     break;
                 case Operator.BitwiseOrAssignment:
-                    result = TypeConverter.ToInt32(left) | TypeConverter.ToInt32(right);
+                    result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.BitwiseOr, left, right);
                     break;
                 case Operator.BitwiseXorAssignment:
-                    result = TypeConverter.ToInt32(left) ^ TypeConverter.ToInt32(right);
+                    result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.BitwiseXor, left, right);
                     break;
                 case Operator.LeftShiftAssignment:
-                    result = TypeConverter.ToInt32(left) << (int) (TypeConverter.ToUint32(right) & 0x1F);
+                    result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.LeftShift, left, right);
                     break;
                 case Operator.RightShiftAssignment:
-                    result = TypeConverter.ToInt32(left) >> (int) (TypeConverter.ToUint32(right) & 0x1F);
+                    result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.RightShift, left, right);
                     break;
                 case Operator.UnsignedRightShiftAssignment:
-                    result = (uint) TypeConverter.ToInt32(left) >> (int) (TypeConverter.ToUint32(right) & 0x1F);
+                    result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.UnsignedRightShift, left, right);
                     break;
                 default:
                     Throw.NotImplementedException();
@@ -630,7 +672,7 @@ internal sealed class JintAssignmentExpression : JintExpression
         }
 
         // rare: number op= non-number (string concat, BigInt mix error, exponentiation)
-        var newLeftValue = ComputeCompound(context, JsNumber.Create(left), rval);
+        var newLeftValue = ComputeCompound(context, JsNumber.Create(left), rval ?? JsNumber.Create(right));
         declarativeEnvironment.SetMutableBinding(_leftIdentifier.Identifier.Key, newLeftValue, context.Engine.ExecutionContext.Strict);
         return true;
     }
@@ -663,12 +705,15 @@ internal sealed class JintAssignmentExpression : JintExpression
         }
 
         // The lane's own read of its operand, which it hands nowhere but into its result: a string the slot owns
-        // stays owned, so it can be extended in place below.
+        // stays owned, so it can be extended in place below. The right-hand side can do that too, by appending to the
+        // same variable, so the operand is the text up to the length it has here, whatever the operator.
         var originalLeftValue = binding.PeekValue!;
+        var concatenated = originalLeftValue as JsString.ConcatenatedString;
+        var length = concatenated is null ? 0 : concatenated.Length;
         var rval = _right.GetValue(context);
 
         JsValue newLeftValue;
-        if (_operator == Operator.AdditionAssignment && originalLeftValue is JsString.ConcatenatedString concatenated)
+        if (concatenated is not null && _operator == Operator.AdditionAssignment)
         {
             // ComputeCompound's string path, taken here so the string can be extended in place: the left operand is
             // a string, so ToPrimitive leaves it as it is and the integer lane cannot apply. ToPrimitive of the
@@ -676,6 +721,7 @@ internal sealed class JintAssignmentExpression : JintExpression
             // ownership is checked after it, against the slot itself.
             var text = TypeConverter.ToString(TypeConverter.ToPrimitive(rval));
             if (concatenated.IsExtensibleInPlace
+                && concatenated.Length == length
                 && ReferenceEquals(environment._slots, slots)
                 && binding.OwnsString
                 && ReferenceEquals(binding.PeekValue, concatenated))
@@ -685,11 +731,11 @@ internal sealed class JintAssignmentExpression : JintExpression
                 return CompoundOutcome.DoneOwned;
             }
 
-            newLeftValue = concatenated.Append(context.Engine.Realm, text);
+            newLeftValue = concatenated.AsReadAt(length).Append(context.Engine.Realm, text);
         }
         else
         {
-            newLeftValue = ComputeCompound(context, originalLeftValue, rval);
+            newLeftValue = ComputeCompound(context, concatenated is null ? originalLeftValue : concatenated.AsReadAt(length), rval);
         }
 
         // Through the slot already resolved, re-validated as TryAssignSlot does; the full store only if the
@@ -860,6 +906,7 @@ internal sealed class JintAssignmentExpression : JintExpression
         // arithmetic op. Computed eagerly (from the AST, before the lazy Initialize) so HasDiscardFastPath
         // only routes this shape through EvaluateAndDiscard; every other assignment keeps its exact path.
         private readonly bool _structurallyNumeric;
+        private readonly bool _hasIdentifierLeft;
 
         // Sum-of-products right-hand sides (the 3d-cube matrix kernels) evaluate on raw doubles
         // and box once instead of per binary node; see JintBinaryExpression.SumOfProductsLane.
@@ -875,6 +922,7 @@ internal sealed class JintAssignmentExpression : JintExpression
 
         public SimpleAssignmentExpression(AssignmentExpression expression) : base(expression)
         {
+            _hasIdentifierLeft = expression.Left is Identifier;
             _structurallyNumeric = IsNumericAssignmentShape(expression);
         }
 
@@ -981,7 +1029,6 @@ internal sealed class JintAssignmentExpression : JintExpression
                 _initialized = true;
             }
 
-            object? completion = null;
             if (_leftIdentifier != null)
             {
                 // a populated global-binding cache means the target is a global — the slot lane
@@ -994,9 +1041,46 @@ internal sealed class JintAssignmentExpression : JintExpression
                     return slotResult;
                 }
 
-                completion = AssignToIdentifier(context, _leftIdentifier, _right, _evalOrArguments, !_leftIsCoverParenthesized);
+                return AssignToIdentifier(context, _leftIdentifier, _right, _evalOrArguments, !_leftIsCoverParenthesized)
+                       ?? AssignToUnresolvable(context);
             }
-            return completion ?? SetValue(context);
+
+            return SetValue(context);
+        }
+
+        /// <summary>
+        /// The assignment to an identifier no environment binds. An anonymous function definition takes the name here
+        /// as it does for a binding, a class before its static elements run
+        /// (https://tc39.es/ecma262/#sec-assignment-operators-runtime-semantics-evaluation); every other right-hand
+        /// side goes through <see cref="SetValue"/>, which names nothing.
+        /// </summary>
+        /// <remarks>
+        /// Nothing is parked when the class suspends: evaluating the target has no result to keep, and the resume
+        /// comes back here, or to the binding the name has got in the meantime.
+        /// </remarks>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private JsValue AssignToUnresolvable(EvaluationContext context)
+        {
+            if (_leftIsCoverParenthesized || !(_rightIsAnonymousClassExpression || _rightNeedsFunctionName))
+            {
+                return SetValue(context);
+            }
+
+            var engine = context.Engine;
+            var name = _leftIdentifier!.Identifier.Value;
+
+            var rval = _right.EvaluateNamed(context, name.ToString());
+            if (context.IsGeneratorAborted() || context.IsSuspended())
+            {
+                return rval;
+            }
+
+            // Set LastSyntaxElement for proper error location if PutValue throws
+            context.LastSyntaxElement = _left._expression;
+            var lref = engine._referencePool.Rent(Reference.Unresolvable, name, engine.ExecutionContext.Strict, thisValue: null);
+            engine.PutValue(lref, rval);
+            engine._referencePool.Return(lref);
+            return rval;
         }
 
         /// <summary>
@@ -1090,7 +1174,7 @@ internal sealed class JintAssignmentExpression : JintExpression
             return true;
         }
 
-        internal override bool HasDiscardFastPath => _structurallyNumeric;
+        internal override bool HasDiscardFastPath => _hasIdentifierLeft;
 
         internal override void EvaluateAndDiscard(EvaluationContext context)
         {
@@ -1105,7 +1189,88 @@ internal sealed class JintAssignmentExpression : JintExpression
                 return;
             }
 
-            EvaluateInternal(context);
+            if (_leftIdentifier is not null
+                && _leftIdentifier._cachedGlobalEnv is null
+                && !_evalOrArguments
+                && !_leftIsCoverParenthesized
+                && !_rightIsAnonymousClassExpression
+                && !_rightNeedsFunctionName
+                && TryAssignSlotDiscard(context))
+            {
+                return;
+            }
+
+            if (_structurallyNumeric)
+            {
+                // `x = a op b` has always fallen back without the generic entry; its cost stays exactly that.
+                EvaluateInternal(context);
+                return;
+            }
+
+            // Any other assignment run as a statement reached EvaluateInternal through GetValue and so through
+            // Evaluate, which points the error location at this assignment and puts the previous node back. What an
+            // assignment throws (a const, a binding in its temporal dead zone, an unresolvable name in strict code)
+            // is raised from inside it, and a for update, a tight loop body or one half of a comma sequence has
+            // nothing else pointing the location at it.
+            Evaluate(context);
+        }
+
+        private bool TryAssignSlotDiscard(EvaluationContext context)
+        {
+            var engine = context.Engine;
+            ref readonly var executionContext = ref engine.ExecutionContext;
+            if (executionContext.Suspendable is not null)
+            {
+                return false;
+            }
+
+            if (!_lhsSlotCache.TryResolve(engine, executionContext.LexicalEnvironment, _leftIdentifier!.Identifier, out var environment, out var slotIndex))
+            {
+                return false;
+            }
+
+            var slots = environment._slots;
+            if (slots is null || (uint) slotIndex >= (uint) slots.Length)
+            {
+                return false;
+            }
+
+            ref var binding = ref slots[slotIndex];
+            if (!binding.Mutable || !binding.IsInitialized())
+            {
+                return false;
+            }
+
+            var rval = _right.EvaluateNumberOrValue(context, out var rnum);
+            if (context.IsGeneratorAborted())
+            {
+                return true;
+            }
+
+            if (rval is null)
+            {
+                if (binding.Mutable && binding.IsInitialized())
+                {
+                    binding = binding.WithUnboxedNumber(rnum);
+                }
+                else
+                {
+                    environment.SetMutableBinding(_leftIdentifier.Identifier, JsNumber.Create(rnum), engine.ExecutionContext.Strict);
+                }
+            }
+            else
+            {
+                if (binding.Mutable && binding.IsInitialized())
+                {
+                    binding = binding.ChangeValue(rval);
+                }
+                else
+                {
+                    environment.SetMutableBinding(_leftIdentifier.Identifier, rval, engine.ExecutionContext.Strict);
+                }
+            }
+
+            return true;
         }
 
         /// <summary>
@@ -1199,13 +1364,13 @@ internal sealed class JintAssignmentExpression : JintExpression
             // slower version
             Reference? lref;
             if (suspendable is { IsResuming: true }
-                && suspendable.Data.TryGet(this, out AssignmentSuspendData? suspendData))
+                && suspendable.Data.TryTake(this, out AssignmentSuspendData? suspendData))
             {
                 // Resuming: the left-hand side ran to completion before the suspension and may have
                 // observable side effects in its base or its computed key (`o[f()] = await x`), so
                 // the parked Reference is consumed instead of re-evaluating it. Mirrors the compound
                 // path in JintAssignmentExpression.EvaluateMaterialized.
-                lref = suspendData!.Lref;
+                lref = suspendData.Lref;
             }
             else
             {
@@ -1259,13 +1424,8 @@ internal sealed class JintAssignmentExpression : JintExpression
                 if (context.IsGeneratorAborted())
                 {
                     engine._referencePool.Return(lref);
-                    suspendable.Data.Clear(this);
                     return rval;
                 }
-
-                // Cleared before the store rather than after it, so a throwing setter cannot leave a
-                // consumed entry behind for a later replay of this node to pick up.
-                suspendable.Data.Clear(this);
             }
 
             // Fast path for dense array element writes: arr[intIndex] = rval. Overwrite of an
@@ -1303,13 +1463,15 @@ internal sealed class JintAssignmentExpression : JintExpression
             var strict = executionContext.Strict;
             var identifier = left.Identifier;
 
-            // Global-binding fast path: write directly through the cached plain writable
-            // MutableBinding data descriptor. The null pre-check keeps the cost for non-global
-            // identifiers to a single field test; the rest stays out-of-line.
+            // Global-binding fast path: write directly through the cached plain data descriptor.
+            // The null pre-check keeps the cost for non-global identifiers to a single field
+            // test; the rest stays out-of-line.
             if (left._cachedGlobalEnv is not null)
             {
-                // Writable is re-checked through the cached reference: defineProperty flips the
-                // flag in place without bumping the versions the validator checks.
+                // Writable is re-checked through the cached reference: the cache holds read-only
+                // globals too, for reads, and defineProperty flips the flag in place without
+                // bumping the versions the validator checks. A non-writable hit takes the full
+                // path below, which throws in strict code and ignores the write in sloppy code.
                 var cachedGlobalDescriptor = left.TryGetValidatedGlobalDescriptor(engine, env);
                 if (cachedGlobalDescriptor is not null && cachedGlobalDescriptor.Writable)
                 {
@@ -1371,9 +1533,12 @@ internal sealed class JintAssignmentExpression : JintExpression
         }
 
         /// <summary>
-        /// The cached-global-binding arm of <see cref="AssignToIdentifier"/>; semantics are
-        /// identical to its slow path with the final store mirroring
-        /// GlobalObject.SetFromMutableBinding's writable MutableBinding data-property fast path.
+        /// The cached-global-binding arm of <see cref="AssignToIdentifier"/>, taken only for a
+        /// descriptor the caller found writable; semantics are identical to its slow path with the
+        /// final store mirroring GlobalObject.SetFromMutableBinding's writable MutableBinding
+        /// data-property fast path. The right-hand side runs between that check and the store, so
+        /// the store goes through <see cref="CachedGlobalWrite"/>, which takes the slow path's
+        /// SetMutableBinding when that code changed the global.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static JsValue AssignToCachedGlobalBinding(
@@ -1392,6 +1557,8 @@ internal sealed class JintAssignmentExpression : JintExpression
             {
                 Throw.SyntaxError(engine.Realm, "Invalid assignment target");
             }
+
+            var write = new CachedGlobalWrite(left._cachedGlobalEnv!, descriptor);
 
             JsValue completion;
             if (nameAnonymousFunction && right is JintClassExpression classExpression && right._expression.IsAnonymousFunctionDefinition())
@@ -1420,7 +1587,7 @@ internal sealed class JintAssignmentExpression : JintExpression
                 ((Function) rval).SetFunctionName(identifier.Value);
             }
 
-            descriptor._value = rval;
+            write.Complete(identifier, rval, strict);
             return rval;
         }
     }

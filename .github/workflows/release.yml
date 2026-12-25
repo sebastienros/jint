@@ -56,27 +56,26 @@ jobs:
 
     steps:
 
-    - name: Setup NET
-      uses: actions/setup-dotnet@v6
-      with:
-        # 8.0 alongside 10.0 because Jint.Tests and Jint.Tests.PublicInterface run a net8.0 leg:
-        # net8.0 is the asset most consumers resolve, and it used to be compiled but never executed.
-        # global.json still pins the SDK to 10.0.100, so 10.0 is what actually builds.
-        dotnet-version: |
-          8.0
-          10.0
-
     - name: Checkout source code
-      uses: actions/checkout@v7
+      uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Setup NET
+      uses: actions/setup-dotnet@v6.1.0
+      with:
+        global-json-file: global.json
+        # Also install .NET 10 for runtime coverage.
+        dotnet-version: 10.0
 
     - name: Cache Test262 generated suite
-      uses: actions/cache@v6
+      uses: actions/cache@v6.1.0
       with:
         path: Jint.Tests.Test262/Generated
         key: test262-generated-${{ hashFiles('Jint.Tests.Test262/Test262Harness.settings.json', 'Jint.Tests.Test262/.config/dotnet-tools.json') }}
 
     - name: Cache W3C XML conformance corpus
-      uses: actions/cache@v6
+      uses: actions/cache@v6.1.0
       with:
         path: Jint.Tests.HtmlParser/Xml/Conformance/Cache/xmlts20130923.tar.gz
         key: xml-conformance-${{ hashFiles('Jint.Tests.HtmlParser/Xml/Conformance/corpus.lock.json') }}
@@ -131,7 +130,7 @@ jobs:
 
     # Jint.Browser ships from the same tag and carries the same version, for the same reason Jint.DevTools
     # does: it references Jint by project, and its checked-in DOM bindings are only meaningful against the
-    # engine — and the AngleSharp version — they were generated with.
+    # engine they were generated for.
     - name: Pack Jint.Browser with dotnet
       run: >
         dotnet pack Jint.Browser/Jint.Browser.csproj --output artifacts --configuration Release
@@ -163,7 +162,7 @@ jobs:
         -p:ContinuousIntegrationBuild=True
 
     - name: Collect native tool packages
-      uses: actions/download-artifact@v8
+      uses: actions/download-artifact@v8.0.2
       with:
         pattern: browser-tool-packages-*
         path: artifacts
@@ -172,7 +171,7 @@ jobs:
     # Kept next to the push: the minted key is short-lived, so it must not be requested
     # before the (slow) test and pack steps.
     - name: NuGet login
-      uses: NuGet/login@v1
+      uses: NuGet/login@v1.2.0
       id: login
       with:
         user: sebastienros
@@ -196,7 +195,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@v8.0.2
         with:
           pattern: browser-tool-binary-*
           path: release-assets

@@ -21,13 +21,14 @@ internal static class TestBudgets
     /// the outcome: a saturated pool injects a further worker at roughly one per 500 ms, and a
     /// continuation that misses the engine's default ten-second
     /// <c>PromiseTimeout</c> fails the test with "Timeout of 00:00:10 reached" — a symptom with nothing to
-    /// do with what the test is about. Two minutes cannot be reached by a loaded runner, only by a genuine
-    /// hang, and a hang reported after two minutes is still a reported failure.
+    /// do with what the test is about. One wait cannot reach two minutes on a loaded runner, only a genuine
+    /// hang can, and a hang reported after two minutes is still a reported failure. Thousands of waits can: a
+    /// test that meets another thread in a loop bounds the time it loops for, as <c>RopeStringConcurrencyTests</c> does.
     /// </para>
     /// <para>
     /// The counter-example, so the contrast is on the record: a test that asserts a budget <em>is</em>
     /// respected — <c>HostMemoryLimitTests.SynchronousImportDoesNotChargeAsyncLoaderWaitToExecutionTimeout</c>
-    /// with its 200 ms execution timeout, <c>HostModuleImportStateTests</c> with its 300 ms gate,
+    /// with its 200 ms execution timeout,
     /// <c>AsyncModuleLoaderTests.AWarmAnswerServesTheBlockingImportEvenWhereDrainingIsImpossible</c> with
     /// its deliberately short 500 ms — states that budget itself and must never be routed through here.
     /// Ask of every use: would this test still fail if the behaviour it pins regressed? If widening the

@@ -30,17 +30,17 @@ internal sealed class DynamicObjectAccessor : ReflectionAccessor
         dynamicObject.TrySetMember(setter, value);
     }
 
-    protected override object? ConvertValueToSet(Engine engine, object value)
+    protected override object? ConvertValueToSet(Engine engine, object target, string memberName, JsValue value)
     {
         // we expect value to be generally CLR type, convert when possible
-        return value switch
+        return value.ToObject() switch
         {
             JsBoolean jsBoolean => jsBoolean._value ? JsBoolean.BoxedTrue : JsBoolean.BoxedFalse,
             JsString jsString => jsString.ToString(),
             JsNumber jsNumber => jsNumber._value,
             JsNull => null,
             JsUndefined => null,
-            _ => value
+            var converted => converted
         };
     }
 

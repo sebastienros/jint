@@ -1,0 +1,7 @@
+page: async
+kind: change
+title: "Concurrent use of one `Engine` throws"
+v4: "It was unsupported, but often seemed to work."
+v5: "It throws `InvalidOperationException`: until an `*Async` call completes, `Dispose` and other threads are refused, and so are nested `*Async` calls."
+todo: "Await before you reuse or dispose the engine. Use one engine for each concurrent operation."
+refs: [3035]

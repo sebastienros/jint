@@ -21,7 +21,7 @@ namespace Jint.Native.Intl;
 /// Every member has a caller: whatever this class answers is what <c>Intl</c> shows, and whatever a derived
 /// class answers displaces it. Two answers here are derived rather than read, because .NET has nowhere to
 /// read them from. <see cref="DateTimeFormatInfo"/> has no narrow month slot at all, so
-/// <see cref="GetMonthNames"/> answers <c>"narrow"</c> with the first text element of the abbreviated name,
+/// <see cref="GetMonthNames"/> answers <c>"narrow"</c> with the first grapheme cluster of the abbreviated name,
 /// upper-cased; and its narrowest weekday slot, <c>ShortestDayNames</c>, holds CLDR's narrow names on Windows
 /// and its short ones on Linux, so <see cref="GetWeekdayNames"/> narrows that array the same way when the
 /// platform handed it the short one. Both reproduce CLDR for locales whose narrow form is an initial — Latin,
@@ -60,8 +60,7 @@ public class DefaultCldrProvider : ICldrProvider
     private static readonly ConcurrentDictionary<string, string[]?> _monthNameCache = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, string[]?> _weekdayNameCache = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, string[]?> _dayPeriodCache = new(StringComparer.Ordinal);
-    private static readonly Lazy<string[]> _supportedCurrencies = new(BuildSupportedCurrencies);
-    private static readonly Lazy<Dictionary<string, string>> _currencyDisplayNames = new(BuildCurrencyDisplayNames);
+    private static readonly Lazy<string[]> _supportedCurrencies = new(static () => CurrencyNameData.Shared.GetLocale("en").GetNamedCurrencies());
 
     /// <summary>
     /// Initializes a new instance a derived provider builds on; hosts wanting the data itself read <see cref="Instance"/>.
@@ -75,32 +74,8 @@ public class DefaultCldrProvider : ICldrProvider
     /// <inheritdoc />
     public virtual ListPatterns? GetListPatterns(string locale, string type, string style)
     {
-        // Try embedded CLDR data first
-        var localePatterns = ListPatternsData.GetPatternsForLocale(locale);
-        if (localePatterns != null)
-        {
-            var key = $"{type}_{style}";
-            if (localePatterns.TryGetValue(key, out var patterns))
-            {
-                return patterns;
-            }
-        }
-
-        // Fallback to English if not already English
-        if (!IsEnglish(locale))
-        {
-            var enPatterns = ListPatternsData.GetPatternsForLocale("en");
-            if (enPatterns != null)
-            {
-                var key = $"{type}_{style}";
-                if (enPatterns.TryGetValue(key, out var patterns))
-                {
-                    return patterns;
-                }
-            }
-        }
-
-        return null;
+        // CLDR's patterns of the locale that serves the tag, in every locale cldr-json has.
+        return ListPatternData.Shared.GetLocale(locale).GetPatterns(type, style);
     }
 
     // === Relative Time Patterns ===
@@ -108,113 +83,15 @@ public class DefaultCldrProvider : ICldrProvider
     /// <inheritdoc />
     public virtual RelativeTimePatterns? GetRelativeTimePatterns(string locale, string unit, string style)
     {
-        // Try embedded CLDR data first
-        var localeData = RelativeTimePatternsData.GetDataForLocale(locale);
-
-        // Fallback to English if not found
-        if (localeData == null && !IsEnglish(locale))
-        {
-            localeData = RelativeTimePatternsData.GetDataForLocale("en");
-        }
-
-        if (localeData == null)
-        {
-            return null;
-        }
-
-        var key = $"{unit}_{style}";
-        if (!localeData.Patterns.TryGetValue(key, out var unitPatterns))
-        {
-            return null;
-        }
-
-        // Build RelativeTimePatterns with plural form support
-        var futurePatterns = new Dictionary<string, string>(StringComparer.Ordinal);
-        var pastPatterns = new Dictionary<string, string>(StringComparer.Ordinal);
-
-        foreach (var kvp in unitPatterns.Patterns)
-        {
-            var patternKey = kvp.Key;
-            var pattern = kvp.Value;
-
-            if (patternKey.StartsWith("future_", StringComparison.Ordinal))
-            {
-                futurePatterns[patternKey.Substring(7)] = pattern; // "future_one" → "one"
-            }
-            else if (patternKey.StartsWith("past_", StringComparison.Ordinal))
-            {
-                pastPatterns[patternKey.Substring(5)] = pattern; // "past_one" → "one"
-            }
-        }
-
-        // Legacy properties for backwards compatibility
-        var futureOne = futurePatterns.TryGetValue("one", out var f1) ? f1 : "";
-        var futureOther = futurePatterns.TryGetValue("other", out var f2) ? f2 : "";
-        var pastOne = pastPatterns.TryGetValue("one", out var p1) ? p1 : "";
-        var pastOther = pastPatterns.TryGetValue("other", out var p2) ? p2 : "";
-
-        return new RelativeTimePatterns
-        {
-            Future = futureOne,
-            FuturePlural = futureOther,
-            Past = pastOne,
-            PastPlural = pastOther,
-            FuturePatterns = futurePatterns.Count > 0 ? futurePatterns : null,
-            PastPatterns = pastPatterns.Count > 0 ? pastPatterns : null
-        };
+        // CLDR's patterns of the locale that serves the tag, in every locale cldr-json has.
+        return RelativeTimePatternData.Shared.GetLocale(locale).GetPatterns(unit, style);
     }
 
     /// <inheritdoc />
     public virtual string? GetRelativeTimeSpecialPhrase(string locale, string unit, int value, bool past, string style)
     {
-        // Only provide English phrases
-        if (!IsEnglish(locale))
-        {
-            return null;
-        }
-
-        if (value == 0)
-        {
-            return unit switch
-            {
-                "second" => "now",
-                "minute" => "this minute",
-                "hour" => "this hour",
-                "day" => "today",
-                "week" => "this week",
-                "month" => "this month",
-                "quarter" => "this quarter",
-                "year" => "this year",
-                _ => null
-            };
-        }
-
-        if (value == 1)
-        {
-            if (past)
-            {
-                return unit switch
-                {
-                    "day" => "yesterday",
-                    "week" => "last week",
-                    "month" => "last month",
-                    "quarter" => "last quarter",
-                    "year" => "last year",
-                    _ => null
-                };
-            }
-            return unit switch
-            {
-                "day" => "tomorrow",
-                "week" => "next week",
-                "month" => "next month",
-                "quarter" => "next quarter",
-                "year" => "next year",
-                _ => null
-            };
-        }
-
-        return null;
+        // CLDR's relative-type-<n> phrase, which exists for -2 to 2 in some locales ("vorgestern") and for none in others.
+        return RelativeTimePatternData.Shared.GetLocale(locale).GetPhrase(unit, style, past ? -value : value);
     }
 
     // === Number Formatting ===
@@ -228,181 +105,32 @@ public class DefaultCldrProvider : ICldrProvider
     /// <inheritdoc />
     public virtual string? GetDefaultNumberingSystem(string locale)
     {
-        // Default provider has no per-locale CLDR data; caller falls back to "latn".
-        return null;
+        // CLDR's defaultNumberingSystem for the locale that serves the tag; null where it is Latin.
+        return Data.DefaultNumberingSystemData.Of(locale);
     }
 
     /// <inheritdoc />
     public virtual CurrencyData? GetCurrencyData(string locale, string currencyCode)
     {
+        // CLDR's names of the locale that serves the tag; a currency it has none for is written as its code.
+        var names = CurrencyNameData.Shared.GetLocale(locale).GetNames(currencyCode);
         return new CurrencyData
         {
-            Symbol = LocaleAwareCurrencySymbol(locale, currencyCode),
-            NarrowSymbol = NarrowCurrencySymbol(currencyCode),
-            DisplayName = CurrencyAmountName(currencyCode)
-        };
-    }
-
-    /// <summary>
-    /// Some locales prefix a foreign currency with its country, so that "$" stays the local currency.
-    /// </summary>
-    private static string LocaleAwareCurrencySymbol(string locale, string currencyCode)
-    {
-        if (string.Equals(currencyCode, "USD", StringComparison.Ordinal))
-        {
-            var parts = locale.Split('-');
-            var language = parts[0];
-            var region = parts.Length > 1 ? parts[parts.Length - 1] : "";
-
-            // Taiwan, Korea and the Chinese locales other than Hong Kong write USD as "US$"
-            if (string.Equals(region, "TW", StringComparison.Ordinal) ||
-                string.Equals(region, "KR", StringComparison.Ordinal) ||
-                (string.Equals(language, "zh", StringComparison.Ordinal) && !string.Equals(region, "HK", StringComparison.Ordinal)))
-            {
-                return "US$";
-            }
-        }
-
-        return CurrencySymbol(currencyCode);
-    }
-
-    private static string CurrencySymbol(string currencyCode)
-    {
-        return currencyCode switch
-        {
-            "USD" => "$",
-            "EUR" => "\u20AC",
-            "GBP" => "\u00A3",
-            "JPY" => "\u00A5",
-            "CNY" => "\u00A5",
-            "KRW" => "\u20A9",
-            "INR" => "\u20B9",
-            "RUB" => "\u20BD",
-            "BRL" => "R$",
-            "CAD" => "CA$",
-            "AUD" => "A$",
-            "CHF" => "CHF",
-            "HKD" => "HK$",
-            "SGD" => "S$",
-            "SEK" => "kr",
-            "NOK" => "kr",
-            "DKK" => "kr",
-            "MXN" => "MX$",
-            "NZD" => "NZ$",
-            "ZAR" => "R",
-            "TWD" => "NT$",
-            "THB" => "\u0E3F",
-            "PLN" => "z\u0142",
-            "TRY" => "\u20BA",
-            "ILS" => "\u20AA",
-            "AED" => "\u062F.\u0625",
-            "SAR" => "\uFDFC",
-            "PHP" => "\u20B1",
-            "MYR" => "RM",
-            "IDR" => "Rp",
-            "CZK" => "K\u010D",
-            "HUF" => "Ft",
-            _ => currencyCode
-        };
-    }
-
-    private static string NarrowCurrencySymbol(string currencyCode)
-    {
-        // Most currencies narrow to their ordinary symbol; the exceptions are the ones whose
-        // ordinary symbol carries a country prefix to disambiguate it from another dollar.
-        return currencyCode switch
-        {
-            "CAD" or "AUD" or "HKD" or "SGD" or "NZD" or "MXN" or "TWD" => "$",
-            _ => CurrencySymbol(currencyCode)
-        };
-    }
-
-    private static string CurrencyAmountName(string currencyCode)
-    {
-        return currencyCode switch
-        {
-            "USD" => "US dollars",
-            "EUR" => "euros",
-            "GBP" => "British pounds",
-            "JPY" => "Japanese yen",
-            "CNY" => "Chinese yuan",
-            "KRW" => "South Korean won",
-            "INR" => "Indian rupees",
-            "RUB" => "Russian rubles",
-            "BRL" => "Brazilian reals",
-            "CAD" => "Canadian dollars",
-            "AUD" => "Australian dollars",
-            "CHF" => "Swiss francs",
-            _ => currencyCode
+            Symbol = names?.Symbol ?? currencyCode,
+            NarrowSymbol = names?.NarrowSymbol,
+            DisplayName = names?.Other ?? currencyCode,
+            DisplayNameZero = names?.Zero,
+            DisplayNameOne = names?.One,
+            DisplayNameTwo = names?.Two,
+            DisplayNameFew = names?.Few,
+            DisplayNameMany = names?.Many,
         };
     }
 
     /// <inheritdoc />
     public virtual UnitPatterns? GetUnitPatterns(string locale, string unit, string style)
     {
-        // Try embedded CLDR data first
-        var localePatterns = UnitPatternsData.GetPatternsForLocale(locale);
-        if (localePatterns != null)
-        {
-            var key = $"{unit}_{style}";
-            if (localePatterns.TryGetValue(key, out var pattern))
-            {
-                // For now, use the same pattern for both singular and plural
-                // (CLDR unit patterns like "km/h" don't change based on plurality)
-                return new UnitPatterns
-                {
-                    DisplayName = unit,
-                    One = pattern,
-                    Other = pattern
-                };
-            }
-        }
-
-        // Fallback to English if not already English
-        if (!IsEnglish(locale))
-        {
-            var enPatterns = UnitPatternsData.GetPatternsForLocale("en");
-            if (enPatterns != null)
-            {
-                var key = $"{unit}_{style}";
-                if (enPatterns.TryGetValue(key, out var pattern))
-                {
-                    return new UnitPatterns
-                    {
-                        DisplayName = unit,
-                        One = pattern,
-                        Other = pattern
-                    };
-                }
-            }
-        }
-
-        // Legacy fallback for units not in embedded data (English only)
-        if (!IsEnglish(locale))
-        {
-            return null;
-        }
-
-        var displayName = GetUnitDisplayName(unit, style);
-        var unitSingular = GetUnitSingular(unit, style);
-        var unitPlural = GetUnitPlural(unit, style);
-
-        // Special units like percent, celsius, fahrenheit don't have space before unit
-        // Narrow style also doesn't have space between number and unit
-        var needsSpace = !string.Equals(style, "narrow", StringComparison.Ordinal) &&
-                        !string.Equals(unit, "percent", StringComparison.Ordinal) &&
-                        !string.Equals(unit, "celsius", StringComparison.Ordinal) &&
-                        !string.Equals(unit, "fahrenheit", StringComparison.Ordinal);
-
-        var one = needsSpace ? $"{{0}} {unitSingular}" : $"{{0}}{unitSingular}";
-        var other = needsSpace ? $"{{0}} {unitPlural}" : $"{{0}}{unitPlural}";
-
-        return new UnitPatterns
-        {
-            DisplayName = displayName,
-            One = one,
-            Other = other
-        };
+        return UnitPatternData.Shared.GetLocale(locale).GetPatterns(unit, style);
     }
 
     // === Date/Time Formatting ===
@@ -492,7 +220,7 @@ public class DefaultCldrProvider : ICldrProvider
     /// <remarks>
     /// Which of the two <c>ShortestDayNames</c> holds is a platform difference rather than a locale one: for
     /// <c>en</c> it is <c>S,M,T,W,T,F,S</c> on Windows and <c>Su,Mo,Tu,We,Th,Fr,Sa</c> on Linux. An array in
-    /// which no entry is a single text element is one of the latter, and narrowing each entry recovers the
+    /// which no entry is a single grapheme cluster is one of the latter, and narrowing each entry recovers the
     /// CLDR narrow name for every locale whose narrow form is an initial. An array that already has a
     /// single-element entry is left alone, so the locales whose narrow names are genuinely two characters
     /// long — <c>th</c>'s <c>อา</c>, <c>hi</c>'s <c>सो</c> — keep them.
@@ -503,7 +231,7 @@ public class DefaultCldrProvider : ICldrProvider
 
         foreach (var name in shortest)
         {
-            if (name.Length == 0 || StringInfo.GetNextTextElement(name, 0).Length == name.Length)
+            if (name.Length == 0 || GraphemeBreaker.NextBreak(name, 0) == name.Length)
             {
                 return shortest;
             }
@@ -519,15 +247,19 @@ public class DefaultCldrProvider : ICldrProvider
     }
 
     /// <summary>
-    /// One name reduced to its narrow form: the first text element, upper-cased in the locale's own casing
-    /// rules.
+    /// One name reduced to its narrow form: the first extended grapheme cluster, upper-cased in the locale's own
+    /// casing rules.
     /// </summary>
     /// <remarks>
-    /// A text element rather than a <c>char</c>, so a surrogate pair or a base letter carrying a combining
-    /// mark stays whole. The locale's own casing, so Turkish dotted and dotless I are not anglicised.
+    /// A grapheme cluster rather than a <c>char</c>, so a surrogate pair, a base letter carrying a combining mark or
+    /// a conjunct (GB9c, https://www.unicode.org/reports/tr29/#GB9c) stays whole. The cluster is
+    /// <see cref="GraphemeBreaker"/>'s, from the pinned Unicode table, rather than <see cref="StringInfo"/>'s text
+    /// element, which follows the runtime's Unicode data: no runtime applies GB9c, and .NET Framework's data
+    /// predates most of the other rules, so the same name was cut differently by each target framework. The locale's
+    /// own casing, so Turkish dotted and dotless I are not anglicised.
     /// </remarks>
     private static string Narrow(CultureInfo culture, string name)
-        => name.Length == 0 ? name : culture.TextInfo.ToUpper(StringInfo.GetNextTextElement(name, 0));
+        => name.Length == 0 ? name : culture.TextInfo.ToUpper(name.Substring(0, GraphemeBreaker.NextBreak(name, 0)));
 
     /// <inheritdoc />
     /// <remarks>
@@ -598,13 +330,7 @@ public class DefaultCldrProvider : ICldrProvider
     /// <inheritdoc />
     public virtual string? GetCurrencyDisplayName(string locale, string code)
     {
-        if (!IsEnglish(locale))
-        {
-            return null;
-        }
-
-        var upperCode = code.ToUpperInvariant();
-        return _currencyDisplayNames.Value.TryGetValue(upperCode, out var name) ? name : null;
+        return CurrencyNameData.Shared.GetLocale(locale).GetNames(code.ToUpperInvariant())?.DisplayName;
     }
 
     /// <inheritdoc />
@@ -726,6 +452,10 @@ public class DefaultCldrProvider : ICldrProvider
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Every currency CLDR 48.2 has an English name for, those no longer in use included: <c>Intl.DisplayNames</c> names them
+    /// all, and the specification has <c>Intl.supportedValuesOf</c> list what it names.
+    /// </remarks>
     public virtual IReadOnlyCollection<string> GetSupportedCurrencies()
     {
         return _supportedCurrencies.Value;
@@ -740,8 +470,7 @@ public class DefaultCldrProvider : ICldrProvider
     /// <inheritdoc />
     public virtual IReadOnlyCollection<string> GetSupportedTimeZones()
     {
-        // Return only canonical (primary) timezone identifiers for supportedValuesOf
-        return TimeZoneData.GetCanonicalTimeZones();
+        return TimeZoneData.GetPrimaryTimeZones();
     }
 
     /// <inheritdoc />
@@ -764,228 +493,5 @@ public class DefaultCldrProvider : ICldrProvider
     private static bool IsEnglish(string locale)
     {
         return locale.StartsWith("en", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static string RemoveExtensions(string locale) => UnicodeExtension.RemoveSequence(locale);
-
-    private static string GetUnitName(string unit, string style, bool plural)
-    {
-        if (string.Equals(style, "narrow", StringComparison.Ordinal))
-        {
-            return unit switch
-            {
-                "second" or "seconds" => "s",
-                "minute" or "minutes" => "m",
-                "hour" or "hours" => "h",
-                "day" or "days" => "d",
-                "week" or "weeks" => "w",
-                "month" or "months" => "mo",
-                "quarter" or "quarters" => "q",
-                "year" or "years" => "y",
-                "millisecond" or "milliseconds" => "ms",
-                "microsecond" or "microseconds" => "μs",
-                "nanosecond" or "nanoseconds" => "ns",
-                "meter" or "meters" => "m",
-                "kilometer" or "kilometers" => "km",
-                "centimeter" or "centimeters" => "cm",
-                "millimeter" or "millimeters" => "mm",
-                "mile" or "miles" => "mi",
-                "foot" or "feet" => "ft",
-                "inch" or "inches" => "in",
-                "yard" or "yards" => "yd",
-                "gram" or "grams" => "g",
-                "kilogram" or "kilograms" => "kg",
-                "pound" or "pounds" => "lb",
-                "ounce" or "ounces" => "oz",
-                "liter" or "liters" => "l",
-                "milliliter" or "milliliters" => "mL",
-                "gallon" or "gallons" => "gal",
-                "byte" or "bytes" => "B",
-                "kilobyte" or "kilobytes" => "kB",
-                "megabyte" or "megabytes" => "MB",
-                "gigabyte" or "gigabytes" => "GB",
-                "percent" => "%",
-                "celsius" => "°C",
-                "fahrenheit" => "°F",
-                _ => unit
-            };
-        }
-
-        if (string.Equals(style, "short", StringComparison.Ordinal))
-        {
-            return unit switch
-            {
-                "second" or "seconds" => "sec",
-                "minute" or "minutes" => "min",
-                "hour" or "hours" => "hr",
-                // "day" is special in English - short form has pluralization (day/days)
-                "day" or "days" => plural ? "days" : "day",
-                "week" or "weeks" => "wk",
-                "month" or "months" => "mo",
-                "quarter" or "quarters" => "qtr",
-                "year" or "years" => "yr",
-                "millisecond" or "milliseconds" => "ms",
-                "microsecond" or "microseconds" => "μs",
-                "nanosecond" or "nanoseconds" => "ns",
-                "meter" or "meters" => "m",
-                "kilometer" or "kilometers" => "km",
-                "centimeter" or "centimeters" => "cm",
-                "millimeter" or "millimeters" => "mm",
-                "mile" or "miles" => "mi",
-                "foot" or "feet" => "ft",
-                "inch" or "inches" => "in",
-                "yard" or "yards" => "yd",
-                "gram" or "grams" => "g",
-                "kilogram" or "kilograms" => "kg",
-                "pound" or "pounds" => "lb",
-                "ounce" or "ounces" => "oz",
-                "liter" or "liters" => "L",
-                "milliliter" or "milliliters" => "mL",
-                "gallon" or "gallons" => "gal",
-                "byte" or "bytes" => "B",
-                "kilobyte" or "kilobytes" => "kB",
-                "megabyte" or "megabytes" => "MB",
-                "gigabyte" or "gigabytes" => "GB",
-                "percent" => "%",
-                "celsius" => "°C",
-                "fahrenheit" => "°F",
-                _ => unit
-            };
-        }
-
-        // Long style
-        return unit switch
-        {
-            "second" => plural ? "seconds" : "second",
-            "seconds" => "seconds",
-            "minute" => plural ? "minutes" : "minute",
-            "minutes" => "minutes",
-            "hour" => plural ? "hours" : "hour",
-            "hours" => "hours",
-            "day" => plural ? "days" : "day",
-            "days" => "days",
-            "week" => plural ? "weeks" : "week",
-            "weeks" => "weeks",
-            "month" => plural ? "months" : "month",
-            "months" => "months",
-            "quarter" => plural ? "quarters" : "quarter",
-            "quarters" => "quarters",
-            "year" => plural ? "years" : "year",
-            "years" => "years",
-            "millisecond" => plural ? "milliseconds" : "millisecond",
-            "milliseconds" => "milliseconds",
-            "microsecond" => plural ? "microseconds" : "microsecond",
-            "microseconds" => "microseconds",
-            "nanosecond" => plural ? "nanoseconds" : "nanosecond",
-            "nanoseconds" => "nanoseconds",
-            "meter" => plural ? "meters" : "meter",
-            "meters" => "meters",
-            "kilometer" => plural ? "kilometers" : "kilometer",
-            "kilometers" => "kilometers",
-            "centimeter" => plural ? "centimeters" : "centimeter",
-            "centimeters" => "centimeters",
-            "millimeter" => plural ? "millimeters" : "millimeter",
-            "millimeters" => "millimeters",
-            "mile" => plural ? "miles" : "mile",
-            "miles" => "miles",
-            "foot" => plural ? "feet" : "foot",
-            "feet" => "feet",
-            "inch" => plural ? "inches" : "inch",
-            "inches" => "inches",
-            "yard" => plural ? "yards" : "yard",
-            "yards" => "yards",
-            "gram" => plural ? "grams" : "gram",
-            "grams" => "grams",
-            "kilogram" => plural ? "kilograms" : "kilogram",
-            "kilograms" => "kilograms",
-            "pound" => plural ? "pounds" : "pound",
-            "pounds" => "pounds",
-            "ounce" => plural ? "ounces" : "ounce",
-            "ounces" => "ounces",
-            "liter" => plural ? "liters" : "liter",
-            "liters" => "liters",
-            "milliliter" => plural ? "milliliters" : "milliliter",
-            "milliliters" => "milliliters",
-            "gallon" => plural ? "gallons" : "gallon",
-            "gallons" => "gallons",
-            "byte" => plural ? "bytes" : "byte",
-            "bytes" => "bytes",
-            "kilobyte" => plural ? "kilobytes" : "kilobyte",
-            "kilobytes" => "kilobytes",
-            "megabyte" => plural ? "megabytes" : "megabyte",
-            "megabytes" => "megabytes",
-            "gigabyte" => plural ? "gigabytes" : "gigabyte",
-            "gigabytes" => "gigabytes",
-            "percent" => "percent",
-            "celsius" => "degrees Celsius",
-            "fahrenheit" => "degrees Fahrenheit",
-            _ => unit
-        };
-    }
-
-    private static string GetUnitDisplayName(string unit, string style)
-    {
-        return GetUnitName(unit, style, plural: true);
-    }
-
-    private static string GetUnitSingular(string unit, string style)
-    {
-        return GetUnitName(unit, style, plural: false);
-    }
-
-    private static string GetUnitPlural(string unit, string style)
-    {
-        return GetUnitName(unit, style, plural: true);
-    }
-
-    private static string[] BuildSupportedCurrencies()
-    {
-        var currencies = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var culture in IntlUtilities.SpecificCultures.Value)
-        {
-            try
-            {
-                var region = new RegionInfo(culture.Name);
-                var currencyCode = region.ISOCurrencySymbol;
-
-                if (currencyCode.Length == 3 &&
-                    char.IsAsciiLetterUpper(currencyCode[0]) &&
-                    char.IsAsciiLetterUpper(currencyCode[1]) &&
-                    char.IsAsciiLetterUpper(currencyCode[2]) &&
-                    !string.Equals(currencyCode, "XXX", StringComparison.Ordinal))
-                {
-                    currencies.Add(currencyCode);
-                }
-            }
-            catch
-            {
-                // Skip cultures without region info
-            }
-        }
-
-        return currencies.ToArray();
-    }
-
-    private static Dictionary<string, string> BuildCurrencyDisplayNames()
-    {
-        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var culture in IntlUtilities.SpecificCultures.Value)
-        {
-            try
-            {
-                var region = new RegionInfo(culture.Name);
-                var code = region.ISOCurrencySymbol;
-                if (!names.ContainsKey(code))
-                {
-                    names[code] = region.CurrencyEnglishName;
-                }
-            }
-            catch
-            {
-                // Skip cultures without region info
-            }
-        }
-
-        return names;
     }
 }

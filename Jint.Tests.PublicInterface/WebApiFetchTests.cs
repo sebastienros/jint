@@ -39,7 +39,7 @@ public class WebApiFetchTests
     /// How long a test will wait for the transport: a request settling, a body arriving, a cancelled request
     /// seeing its token. The claim is always that it happens at all, never how quickly.
     /// </summary>
-    private static readonly TimeSpan TransportSignalCeiling = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan TransportSignalCeiling = TestBudgets.WedgeCeiling;
 
     /// <summary>
     /// A handler that answers immediately or hangs until its token is cancelled, and remembers which.
@@ -86,6 +86,7 @@ public class WebApiFetchTests
     {
         return new Engine(options =>
         {
+            options.Constraints.PromiseTimeout = TransportSignalCeiling;
             options.UseWebApis(WebApiFeatures.Timers).UseFetch(fetch =>
             {
                 fetch.HttpClient = new HttpClient(handler);

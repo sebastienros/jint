@@ -30,8 +30,11 @@ internal sealed record FetchedSubresource(byte[] Bytes, string? ContentType, str
     {
         var declared = ContentType is null ? null : MimeType.Parse(ContentType)?.GetParameter("charset");
         var encoding = Resolve(declared) ?? Resolve(fallbackCharset) ?? Encoding.UTF8;
-        var text = encoding.GetString(Bytes);
-        return text.Length != 0 && text[0] == '﻿' ? text[1..] : text;
+        return DecodedBodies.GetOrDecode(Bytes, encoding.WebName, encoding, static (bytes, encoding) =>
+        {
+            var text = encoding.GetString(bytes);
+            return (text.Length != 0 && text[0] == '\ufeff' ? text[1..] : text, encoding.WebName);
+        }).Text;
     }
 
     private static Encoding? Resolve(string? label)
@@ -65,6 +68,10 @@ internal sealed record FetchedSubresource(byte[] Bytes, string? ContentType, str
 /// <param name="UserAgent">The user agent the page reports, which every resource it asks for carries.</param>
 /// <param name="Kind">What the resource is for, which is what a protocol client filters requests on.</param>
 /// <param name="Timing">The engine-free recorder for the requesting document's performance timeline.</param>
+/// <param name="EnforceCors">
+/// Whether the load is a CORS-mode fetch held to the CORS check when it leaves <paramref name="Origin"/>, as a
+/// module script's is - https://html.spec.whatwg.org/multipage/webappapis.html#fetch-a-single-module-script.
+/// </param>
 internal sealed record SubresourceRequest(
     UrlRecord Url,
     UrlRecord? Referrer,
@@ -74,7 +81,8 @@ internal sealed record SubresourceRequest(
     RequestInitiator Initiator,
     string UserAgent,
     PageRequestKind Kind = PageRequestKind.Other,
-    FetchResourceTiming? Timing = null);
+    FetchResourceTiming? Timing = null,
+    bool EnforceCors = false);
 
 /// <summary>Raised when a subresource could not be obtained, with the sentence a page error should carry.</summary>
 internal sealed class SubresourceFetchException : Exception
@@ -98,7 +106,7 @@ internal sealed class SubresourceFetchException : Exception
 /// same per-hop policy re-check, same cookie jar, same observation; what differs is that a subresource is
 /// fetched on someone else's behalf, so its credentials mode is <c>same-origin</c> rather than the
 /// <c>include</c> a top-level navigation gets, and a status the server calls an error is a failure rather
-/// than a document to show.
+/// than a document to show, except in a frame.
 /// </para>
 /// <para>
 /// <b>It runs off the page loop, on whichever thread awaits it</b> — which is what lets the parser driver
@@ -160,6 +168,7 @@ internal static class SubresourceFetch
             SameOriginReference = request.Origin,
             CookieJar = network.CookieJar,
             UserAgent = request.UserAgent,
+            EnforceCors = request.EnforceCors,
         };
 
         try
@@ -189,7 +198,9 @@ internal static class SubresourceFetch
             var status = (int) response.StatusCode;
             var final = exchange.Url.Serialize(excludeFragment: true);
 
-            if (!response.IsSuccessStatusCode)
+            // A frame shows the document that came with the error:
+            // https://html.spec.whatwg.org/multipage/browsing-the-web.html#loading-a-document
+            if (!response.IsSuccessStatusCode && request.Kind != PageRequestKind.Frame)
             {
                 // https://html.spec.whatwg.org/multipage/webappapis.html#fetch-a-classic-script step 5: an
                 // "ok" status is what makes the fetch a success; anything else is a network error to the
@@ -226,6 +237,9 @@ internal static class SubresourceFetch
             ? string.Join(", ", values)
             : null;
 
+    // The largest declared body allocated up front, before a byte of it has arrived.
+    private const int MaxEagerBytes = 8 * 1024 * 1024;
+
     /// <summary>Reads the body, refusing one that grows past the cap rather than buffering it first.</summary>
     internal static async Task<byte[]> ReadBoundedAsync(HttpResponseMessage response, long maxBytes, CancellationToken cancellationToken)
     {
@@ -234,17 +248,60 @@ internal static class SubresourceFetch
             throw new SubresourceFetchException("", "the resource is larger than the " + Describe(maxBytes) + " a page may load.");
         }
 
+        // A body the HTTP cache served is its stored array, which every consumer of a subresource only reads.
+        if (response.Content is Jint.WebApi.Fetch.HttpResponseCache.StoredBodyContent stored)
+        {
+            return stored.Body;
+        }
+
 #pragma warning disable CA2007 // The await is on a stream this method owns; there is no context to capture.
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
 #pragma warning restore CA2007
 
         // Content-Length is only a capacity hint. Cap eager allocation and still read through EOF:
-        // a custom transport can declare a smaller body or provide no length at all.
-        var capacity = (int) Math.Min(response.Content.Headers.ContentLength ?? 0, 64 * 1024);
-        using var buffer = new MemoryStream(capacity);
+        // a custom transport can declare a smaller body or provide no length at all. A declared length within
+        // the cap is read straight into an array of that size, the one the body ends up in.
+        var declaredLength = response.Content.Headers.ContentLength;
+        byte[]? exact = null;
+        var filled = 0;
+        if (declaredLength is > 0 and <= MaxEagerBytes && declaredLength <= maxBytes)
+        {
+            exact = new byte[declaredLength.Value];
+            while (filled < exact.Length)
+            {
+                var read = await stream.ReadAsync(exact.AsMemory(filled), cancellationToken).ConfigureAwait(false);
+                if (read == 0)
+                {
+                    return filled == exact.Length ? exact : exact.AsSpan(0, filled).ToArray();
+                }
+
+                filled += read;
+            }
+        }
+
         var chunk = ArrayPool<byte>.Shared.Rent(16 * 1024);
         try
         {
+            var capacity = (int) Math.Min(declaredLength ?? 0, 64 * 1024);
+            using var buffer = new MemoryStream(Math.Max(capacity, filled));
+            if (exact is not null)
+            {
+                // The declared length is in: unless the transport sends more than it said, that is the body.
+                var more = await stream.ReadAsync(chunk.AsMemory(0, 16 * 1024), cancellationToken).ConfigureAwait(false);
+                if (more == 0)
+                {
+                    return exact;
+                }
+
+                if (exact.Length + more > maxBytes)
+                {
+                    throw new SubresourceFetchException("", "the resource exceeded the " + Describe(maxBytes) + " a page may load.");
+                }
+
+                buffer.Write(exact, 0, filled);
+                buffer.Write(chunk, 0, more);
+            }
+
             while (true)
             {
                 var read = await stream.ReadAsync(chunk.AsMemory(0, 16 * 1024), cancellationToken).ConfigureAwait(false);

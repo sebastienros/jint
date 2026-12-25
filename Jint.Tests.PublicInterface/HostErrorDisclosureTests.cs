@@ -131,6 +131,36 @@ public class HostErrorDisclosureTests
         engine.Evaluate("try { fail(); } catch (e) { e.message }").AsString().Should().Be(Secret);
     }
 
+    // TypeConverter has no engine to make an error with, so what it throws is not a JavaScriptException, but script gets the
+    // same kind of error from it. The message is as hidden as that of any other exception: it can quote a value of the host.
+    [TestCase("toNumber(Symbol())", "TypeError", "Cannot convert a Symbol value to a number")]
+    [TestCase("toBigInt('x')", "SyntaxError", "Cannot convert x to a BigInt")]
+    [TestCase("throwTypeError()", "TypeError", "of the host")]
+    public void AJavaScriptErrorFromAHostFunctionKeepsItsKind(string call, string kind, string message)
+    {
+        Engine Create(Action<Options> configure)
+        {
+            var engine = new Engine(configure);
+            engine.SetValue("toNumber", new Func<JsValue, double>(TypeConverter.ToNumber));
+            engine.SetValue("toBigInt", new Action<JsValue>(value => TypeConverter.ToBigInt(value)));
+            engine.SetValue("throwTypeError", new Action(() => throw new JavaScriptException(engine.Intrinsics.TypeError, message)));
+            return engine;
+        }
+
+        string Caught(Engine engine)
+            => engine.Evaluate($"try {{ {call}; }} catch (e) {{ [e.constructor === {kind}, e.name, e.message].join() }}").AsString();
+
+        var catching = Create(options => options.CatchClrExceptions());
+
+        Caught(Create(_ => { })).Should().Be($"true,{kind},{message}");
+        Caught(catching).Should().Be($"true,{kind},A host operation failed.");
+        Caught(Create(options => options.CatchClrExceptions().ExposeDetailedErrors())).Should().Be($"true,{kind},{message}");
+
+        var exception = Invoking(() => catching.Evaluate(call)).Should().Throw<JavaScriptException>().Which;
+        JintException.TryGetClrException(exception, out var original).Should().BeTrue();
+        original!.Message.Should().Be(message);
+    }
+
     [Test]
     public void NullJavaScriptExceptionMessageUsesTheSafeDefault()
     {
@@ -153,6 +183,197 @@ public class HostErrorDisclosureTests
 
         Invoking(() => engine.Evaluate("try { cancel(); } catch (e) { 'caught'; }"))
             .Should().Throw<OperationCanceledException>();
+    }
+
+    // A host Task reaches script as a promise whatever the options say, and so does a promise the host settles itself: their
+    // failure is always a rejection. What script reads from that has to be what it reads from a method that throws:
+    // https://github.com/sebastienros/jint/pull/3051
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task AnAsynchronousFailureIsGenericToScriptButCompleteToHost(bool catchClrExceptions)
+    {
+        var original = new HostFailure(new InvalidOperationException("inner-secret"));
+        var engine = new Engine(options =>
+        {
+            if (catchClrExceptions)
+            {
+                options.CatchClrExceptions();
+            }
+        });
+        engine.SetValue("fail", new Func<Task>(() => Task.FromException(original)));
+        engine.SetValue("failLater", new Func<Task<int>>(async () =>
+        {
+            await Task.Yield();
+            throw original;
+        }));
+#if !NETFRAMEWORK
+        engine.SetValue("failValueTask", new Func<ValueTask<int>>(() => ValueTask.FromException<int>(original)));
+#else
+        engine.Execute("var failValueTask = fail;");
+#endif
+        engine.SetValue("failManually", new Func<JsValue>(() => RejectedWith(engine, original)));
+
+        foreach (var name in new[] { "fail", "failLater", "failValueTask", "failManually" })
+        {
+            var caught = await engine.EvaluateAsync($$"""
+                (async () => {
+                    try { await {{name}}(); } catch (e) {
+                        return [e instanceof Error, e.name, e.message, e.InnerException, e.StackTrace, Object.keys(e), String(e.stack).includes('secret')].join('|');
+                    }
+                })()
+                """);
+            caught.AsString().Should().Be("true|Error|A host operation failed.||||false", name);
+
+            var rejection = (await Awaiting(() => engine.EvaluateAsync($"{name}()")).Should().ThrowAsync<PromiseRejectedException>()).Which;
+            rejection.Message.Should().NotContain(Secret).And.NotContain("inner-secret");
+            JintException.TryGetClrException(rejection, out var clrException).Should().BeTrue();
+            clrException.Should().BeSameAs(original);
+        }
+    }
+
+    [Test]
+    public async Task DetailedDevelopmentOptInRestoresTheMessageOfAnAsynchronousFailure()
+    {
+        var engine = new Engine(options => options.ExposeDetailedErrors());
+        engine.SetValue("fail", new Func<Task>(() => Task.FromException(new HostFailure())));
+        engine.SetValue("failManually", new Func<JsValue>(() => RejectedWith(engine, new HostFailure())));
+
+        foreach (var name in new[] { "fail", "failManually" })
+        {
+            var caught = await engine.EvaluateAsync($"{name}().catch(e => [e instanceof Error, e.message].join())");
+            caught.AsString().Should().Be($"true,{Secret}", name);
+        }
+    }
+
+    // A synchronous method that throws one of these ends the run. A host that passes it to reject has chosen a rejection.
+    [Test]
+    public async Task AHostPromiseRejectedWithATimeoutOrACancellationIsAnErrorThatScriptCanCatch()
+    {
+        foreach (var exception in new Exception[] { new TimeoutException(Secret), new OperationCanceledException(Secret) })
+        {
+            var engine = new Engine();
+            engine.SetValue("fail", new Func<JsValue>(() => RejectedWith(engine, exception)));
+
+            (await engine.EvaluateAsync("fail().catch(e => [e instanceof Error, e.message].join())")).AsString()
+                .Should().Be("true,A host operation failed.");
+        }
+    }
+
+    private static JsValue RejectedWith(Engine engine, Exception reason)
+    {
+        var (promise, _, reject) = engine.Tasks.RegisterPromise();
+        reject(reason);
+        return promise;
+    }
+
+    [Test]
+    public async Task ATaskWithSeveralFailuresKeepsThemAllForTheHost()
+    {
+        var failures = new Exception[] { new HostFailure(), new InvalidOperationException("inner-secret") };
+        var engine = new Engine();
+        engine.SetValue("fail", new Func<Task>(() => Task.WhenAll(failures.Select(Task.FromException))));
+
+        (await engine.EvaluateAsync("fail().catch(e => e.message)")).AsString().Should().Be("A host operation failed.");
+
+        var rejection = (await Awaiting(() => engine.EvaluateAsync("fail()")).Should().ThrowAsync<PromiseRejectedException>()).Which;
+        JintException.TryGetClrException(rejection, out var clrException).Should().BeTrue();
+        clrException.Should().BeOfType<AggregateException>().Which.InnerExceptions.Should().Equal(failures);
+    }
+
+    // Unlike the cancellation a synchronous method throws, that of a Task is the outcome of one operation and does not end the run.
+    [Test]
+    public async Task ACancelledTaskIsAnErrorThatScriptCanCatch()
+    {
+        var engine = new Engine();
+        engine.SetValue("cancel", new Func<Task>(() => Task.FromCanceled(new CancellationToken(canceled: true))));
+
+        (await engine.EvaluateAsync("cancel().catch(e => [e instanceof Error, e.message].join())")).AsString()
+            .Should().Be("true,A host operation failed.");
+
+        var rejection = (await Awaiting(() => engine.EvaluateAsync("cancel()")).Should().ThrowAsync<PromiseRejectedException>()).Which;
+        JintException.TryGetClrException(rejection, out var clrException).Should().BeTrue();
+        clrException.Should().BeOfType<TaskCanceledException>();
+    }
+
+    [TestCase("toNumber(Symbol())", "TypeError", "Cannot convert a Symbol value to a number")]
+    [TestCase("throwTypeError()", "TypeError", "of the host")]
+    [TestCase("rejectWithTypeError()", "TypeError", "of the host")]
+    public async Task AJavaScriptErrorFromAnAsynchronousFailureIsWhatASynchronousMethodGives(string call, string kind, string message)
+    {
+        async Task<string> Caught(Action<Options> configure)
+        {
+            var engine = new Engine(configure);
+            engine.SetValue("toNumber", new Func<JsValue, Task>(value => Run(() => TypeConverter.ToNumber(value))));
+            engine.SetValue("throwTypeError", new Func<Task>(() => Run(() => throw new JavaScriptException(engine.Intrinsics.TypeError, message))));
+            engine.SetValue("rejectWithTypeError", new Func<JsValue>(() => RejectedWith(engine, new JavaScriptException(engine.Intrinsics.TypeError, message))));
+            return (await engine.EvaluateAsync($"{call}.catch(e => [e.constructor === {kind}, e.name, e.message].join())")).AsString();
+        }
+
+#pragma warning disable CS1998 // the exception has to become the Task's
+        static async Task Run(Action action) => action();
+#pragma warning restore CS1998
+
+        (await Caught(_ => { })).Should().Be($"true,{kind},{message}");
+        (await Caught(options => options.CatchClrExceptions())).Should().Be($"true,{kind},A host operation failed.");
+        (await Caught(options => options.CatchClrExceptions().ExposeDetailedErrors())).Should().Be($"true,{kind},{message}");
+    }
+
+    // What the callback of a synchronous method throws comes back to script as the same value, and so does this.
+    [Test]
+    public async Task WhatScriptItselfThrewComesBackThroughAHostTask()
+    {
+        // TaskInterop, because without it a callback is not waited for.
+        var engine = new Engine(options => options.ExperimentalFeatures = ExperimentalFeature.TaskInterop);
+        engine.SetValue("run", new Func<Func<Task>, Task>(async callback => await callback()));
+
+        var result = await engine.EvaluateAsync("""
+            (async () => {
+                const error = new RangeError('of the script');
+                const caught = [];
+                try { await run(() => { throw error; }); } catch (e) { caught.push(e === error); }
+                try { await run(async () => { throw error; }); } catch (e) { caught.push(e === error); }
+                return caught.join();
+            })()
+            """);
+
+        result.AsString().Should().Be("true,true");
+    }
+
+    [Test]
+    public async Task TheErrorDecoratorReceivesAnAsynchronousFailure()
+    {
+        var original = new HostFailure();
+        var decorated = new List<Exception>();
+        var engine = new Engine(options => options.Interop.ClrExceptionErrorDecorator = (_, error, exception) =>
+        {
+            decorated.Add(exception);
+            error.Set("code", "HOST_FAILED");
+        });
+        engine.SetValue("fail", new Func<Task>(() => Task.FromException(original)));
+        engine.SetValue("failManually", new Func<JsValue>(() => RejectedWith(engine, original)));
+
+        (await engine.EvaluateAsync("fail().catch(e => e.code)")).AsString().Should().Be("HOST_FAILED");
+        (await engine.EvaluateAsync("failManually().catch(e => e.code)")).AsString().Should().Be("HOST_FAILED");
+        decorated.Should().Equal(original, original);
+    }
+
+    [Test]
+    public void ATaskSettlesInTheRealmThatCalledIt()
+    {
+        var engine = new Engine();
+        var realm = engine.Intrinsics.ShadowRealm.Construct();
+        realm.SetValue("fail", new Func<Task>(() => Task.FromException(new HostFailure())));
+        realm.SetValue("load", new Func<Task<Uri>>(() => Task.FromResult(new Uri("https://example.org/"))));
+
+        realm.Evaluate("""
+            var seen = [];
+            fail().catch(e => { seen.push(e instanceof Error); });
+            load().then(value => { seen.push(value instanceof Object); });
+            0;
+            """);
+        engine.Tasks.ProcessTasks();
+
+        realm.Evaluate("seen.join()").AsString().Should().Be("true,true");
     }
 
     [Test]

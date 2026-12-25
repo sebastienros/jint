@@ -1,0 +1,2 @@
+{%- comment %}The home page is about both versions, so it is not a copy of the start page of the stable one.{% endcomment -%}
+{% if url == "/index.html" %}<link rel="canonical" href="{{ "/" | absolute_url }}">{% else %}{% include "version-head" %}{% endif %}

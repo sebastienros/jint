@@ -1,0 +1,156 @@
+---
+title: "Async and promises"
+description: "Run scripts that use promises and await, and let them wait for your own tasks."
+---
+Use the async methods when a script may return a promise:
+
+```csharp
+var engine = new Engine();
+
+var value = await engine.EvaluateAsync("""
+    (async () => {
+        await Promise.resolve();
+        return 42;
+    })()
+    """, cancellationToken: cancellationToken);
+
+Console.WriteLine(value.AsNumber());
+```
+
+`ExecuteAsync`, `InvokeAsync` and `Modules.ImportAsync` work the same way. No thread is held while they wait.
+Await the task before you use the engine again, return it to a pool or dispose it.
+
+If you already have a value that may be a promise, unwrap it:
+
+```csharp
+var pending = engine.Invoke("computeAsync");
+var result = await pending.UnwrapIfPromiseAsync(cancellationToken);
+```
+
+A value that is not a promise comes back at once. `Options.Constraints.PromiseTimeout` also bounds the wait.
+
+## Handle failures
+
+Put the `try` around the `await`: script errors, parsing errors, limits and rejected promises all arrive through
+the task. A rejected promise gives a `PromiseRejectedException`. Only wrong use throws at the call itself, such as
+an `InvalidOperationException` because the engine is in use.
+
+## Cancel a call
+
+A cancelled call fails with an `OperationCanceledException`. If the token is cancelled before the call, no script
+runs.
+
+| The token stops | It does not stop |
+| --- | --- |
+| The script, also after an `await` | A host method that does not return |
+| Waits inside the call, such as `UnwrapIfPromise` | A host `Task` that the script awaits: cancel it yourself |
+| Requests that the call started, also after it returned | Script that runs outside the call, such as a later timer: use `ObserveCancellation` |
+| Modules that the call loads | |
+
+Jobs, timers and loads that a cancelled call leaves behind run at the next call or pump. Before you reuse the
+engine, discard them with `engine.Advanced.RestoreGlobalSnapshot(snapshot)`, or use a new engine.
+
+## Let a script wait for your code
+
+```mermaid title="A script waits for your code"
+sequenceDiagram
+  accDescr: Your code calls EvaluateAsync. The script calls a host function, which returns a promise from RegisterPromise. While the script awaits, no thread is held. Your code resolves the promise from any thread. The engine converts the value, continues the script, and the task completes.
+  participant H as Your .NET code
+  participant E as Engine
+  H->>E: EvaluateAsync(script)
+  E->>H: calls loadRow()
+  H-->>E: promise from RegisterPromise()
+  Note over E: await: no thread is held
+  H->>E: resolve(row), from any thread
+  Note over E: converts the row and continues
+  E-->>H: the task completes
+```
+
+`engine.Tasks.RegisterPromise()` returns the promise and two functions, to resolve and to reject it. Both take CLR
+values. An exception that you pass to reject reaches the script as an `Error`
+[without its details](errors.md#clr-exceptions).
+
+Jint can also turn a returned `Task` or `ValueTask` into a promise. This is experimental:
+
+```csharp
+var engine = new Engine(options =>
+    options.ExperimentalFeatures = ExperimentalFeature.TaskInterop);
+```
+
+When the task fails, the script gets an `Error` [without the details](errors.md#clr-exceptions).
+
+To give the engine work from another thread, see
+[Queuing from another thread](thread-safety.md#queuing-from-another-thread).
+
+## Carry host state across await
+
+With `JobCallbackHooks`, a host function knows which of several concurrent flows called it, also after an `await`:
+
+<!-- snippet: guide-job-callback-hooks -->
+```csharp
+public sealed class FlowHooks : JobCallbackHooks
+{
+    public static readonly AsyncLocal<string?> Current = new();
+
+    // HostMakeJobCallback: runs when script registers a callback (then, await, ...).
+    protected override object? Capture(Engine engine) => Current.Value;
+
+    // HostCallJobCallback: runs around the callback, restoring even if it throws.
+    protected override object? Enter(Engine engine, object hostDefined)
+    {
+        var previous = Current.Value;
+        Current.Value = (string) hostDefined;
+        return previous;
+    }
+
+    protected override void Exit(Engine engine, object? token) => Current.Value = (string?) token;
+}
+```
+<!-- endSnippet -->
+
+<!-- snippet: guide-job-callback-usage -->
+```csharp
+var engine = new Engine(options => options.Host.JobCallbacks = new FlowHooks());
+
+// Runs body inside a named flow; an async body returns at its first await.
+engine.SetValue("scope", new Func<string, JsValue, JsValue>((name, body) =>
+{
+    var previous = FlowHooks.Current.Value;
+    FlowHooks.Current.Value = name;
+    try
+    {
+        return body.Call();
+    }
+    finally
+    {
+        FlowHooks.Current.Value = previous;
+    }
+}));
+
+// Any host function can now ask which flow it was called from.
+engine.SetValue("hostOperation", new Action<int>(item =>
+    log.Add($"{item} belongs to {FlowHooks.Current.Value}")));
+
+await engine.EvaluateAsync("""
+    (async () => {
+        await Promise.all([1, 2, 3].map(async (item) => {
+            await scope(`Item ${item}`, async () => {
+                await null;
+                await hostOperation(item); // "2 belongs to Item 2", ...
+            });
+        }));
+    })()
+    """);
+```
+<!-- endSnippet -->
+
+- `Capture` runs when script registers a callback with `then` or `await`. `Enter` and `Exit` run around that
+  callback. All three run on the engine's thread and must not throw.
+- If `Capture` returns `null`, the callback runs without `Enter` and `Exit`, under whatever state is current.
+- A promise that never settles keeps the captured object alive.
+- One instance can serve several engines.
+- The hooks cover promise callbacks and `FinalizationRegistry`, not `setTimeout` or `queueMicrotask`.
+
+Jint does not have the `AsyncContext` proposal. The
+[design note](https://github.com/sebastienros/jint/blob/main/docs/design/async-context.md) says how these hooks relate
+to it.

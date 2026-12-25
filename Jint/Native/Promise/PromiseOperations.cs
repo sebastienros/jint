@@ -39,29 +39,30 @@ internal static class PromiseOperations
         {
             // Engine-internal handler (e.g. an await continuation): invoked directly, no JS
             // function object involved. These reactions never carry a capability, so mirror
-            // the JS-handler path below: a JavaScriptException that escapes has no reject
+            // the JS-handler path below: a throw completion that escapes has no reject
             // target and is dropped.
             try
             {
                 continuation.Invoke(engine, value, reaction.Type);
             }
-            catch (JavaScriptException)
+            catch (Exception e) when (ThrowCompletion.Is(e))
             {
             }
         }
         else if (reaction.Handler is ICallable handler)
         {
+            using var realm = EnterJobRealm(engine, handler);
             try
             {
                 var result = handler.Call(JsValue.Undefined, value);
                 // If promiseCapability is undefined, just return (spec step g)
                 promiseCapability?.Resolve(result);
             }
-            catch (JavaScriptException e)
+            catch (Exception e) when (ThrowCompletion.Is(e))
             {
                 // If promiseCapability is undefined, this is an assertion failure per spec
                 // but we need to handle it gracefully
-                promiseCapability?.Reject(e.Error);
+                promiseCapability?.Reject(ThrowCompletion.ValueOf(e, ((ObjectInstance) handler).CreationRealm));
             }
         }
         else
@@ -107,9 +108,10 @@ internal static class PromiseOperations
         {
             return () =>
             {
+                using var realm = EnterJobRealm(engine, thenMethod);
                 var (resolve, reject) = promise.CreateResolvingFunctions();
 
-                JavaScriptException? thrown = null;
+                JsValue? error = null;
 
                 // b. Let thenCallResult be HostCallJobCallback(then, thenable, « resolve, reject »).
                 var token = hooks.Enter(engine, hostDefined);
@@ -117,9 +119,9 @@ internal static class PromiseOperations
                 {
                     thenMethod.Call(thenable, resolve as JsValue, reject);
                 }
-                catch (JavaScriptException e)
+                catch (Exception e) when (ThrowCompletion.Is(e))
                 {
-                    thrown = e;
+                    error = ThrowCompletion.ValueOf(e, ((ObjectInstance) thenMethod).CreationRealm);
                 }
                 finally
                 {
@@ -127,27 +129,39 @@ internal static class PromiseOperations
                 }
 
                 // c. If thenCallResult is an abrupt completion, reject — outside the job callback, as in the spec.
-                if (thrown is not null)
+                if (error is not null)
                 {
-                    reject.Call(JsValue.Undefined, [thrown.Error]);
+                    reject.Call(JsValue.Undefined, [error]);
                 }
             };
         }
 
         return () =>
         {
+            using var realm = EnterJobRealm(engine, thenMethod);
             var (resolve, reject) = promise.CreateResolvingFunctions();
 
             try
             {
                 thenMethod.Call(thenable, resolve as JsValue, reject);
             }
-            catch (JavaScriptException e)
+            catch (Exception e) when (ThrowCompletion.Is(e))
             {
-                reject.Call(JsValue.Undefined, [e.Error]);
+                reject.Call(JsValue.Undefined, [ThrowCompletion.ValueOf(e, ((ObjectInstance) thenMethod).CreationRealm)]);
             }
         };
     }
+
+    /// <summary>
+    /// Makes the realm of <paramref name="callback"/> the running one for its job, as
+    /// https://tc39.es/ecma262/#sec-hostenqueuepromisejob does with the realm that
+    /// https://tc39.es/ecma262/#sec-newpromisereactionjob and https://tc39.es/ecma262/#sec-newpromiseresolvethenablejob
+    /// return with the job. A job starts with no script on the stack, so a built-in callback, which enters no realm of its
+    /// own when called, would otherwise create its errors and its results in the engine's. An engine with a single realm
+    /// has nothing to enter, and pays the null check only.
+    /// </summary>
+    internal static RealmScope EnterJobRealm(Engine engine, ICallable callback)
+        => engine._secondaryObjectRealms is null ? default : new RealmScope(engine, ((ObjectInstance) callback).CreationRealm);
 
     // https://tc39.es/ecma262/#sec-triggerpromisereactions
     //

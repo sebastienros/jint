@@ -1,0 +1,8 @@
+page: setup
+kind: change
+title: "`Options.Json` cannot be replaced"
+v4: "`options.Json = new Options.JsonOptions { … }` compiles."
+v5: "`Options.Json` is read-only, like every other group."
+todo: "Assign `options.Json.MaxParseDepth`."
+must: true
+refs: [3310]

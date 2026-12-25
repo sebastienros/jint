@@ -14,7 +14,10 @@ public class IntlCalendarMonthNameTests
 {
     private readonly Engine _engine = new();
 
-    /// <summary>2024-01-15 is 5 Shevat 5784, 4 Rajab 1445, 25 Dey 1402, 6 Toba 1740 and 25 Pausa 1945.</summary>
+    /// <summary>
+    /// 2024-01-15 is 5 Shevat 5784, 4 Rajab 1445, 25 Dey 1402, 6 Toba 1740, 25 Pausa 1945 and the fifth of the twelfth
+    /// Chinese month.
+    /// </summary>
     private const string January15 = "Date.UTC(2024, 0, 15)";
 
     /// <summary>2024-09-08 is the third of the thirteenth month in both the Coptic and the Ethiopic year.</summary>
@@ -80,25 +83,13 @@ public class IntlCalendarMonthNameTests
     [TestCase("ethiopic", "Ter", "Ter", "5")]
     [TestCase("ethioaa", "Ter", "Ter", "5")]
     [TestCase("indian", "Pausa", "Pausa", "10")]
+    [TestCase("chinese", "Twelfth Month", "Mo12", "12")]
+    [TestCase("dangi", "Twelfth Month", "Mo12", "12")]
     public void ACalendarWithMonthsOfItsOwnWritesItsCldrNames(string calendar, string wide, string abbreviated, string narrow)
     {
         Month(calendar, "long").Should().Be(wide);
         Month(calendar, "short").Should().Be(abbreviated);
         Month(calendar, "narrow").Should().Be(narrow);
-    }
-
-    /// <summary>
-    /// The Chinese and Dangi calendars keep the lane that writes a related year and a year name, and Jint ships no
-    /// month names for them: the number stands, and a number is never a wrong name.
-    /// </summary>
-    [TestCase("chinese", "12")]
-    [TestCase("dangi", "12")]
-    public void ALunisolarCalendarKeepsTheNumberWithNoDataForIt(string calendar, string expected)
-    {
-        foreach (var style in new[] { "long", "short", "narrow" })
-        {
-            Month(calendar, style).Should().Be(expected, "{0} has no {1} month names to write", calendar, style);
-        }
     }
 
     /// <summary>
@@ -117,9 +108,7 @@ public class IntlCalendarMonthNameTests
     }
 
     /// <summary>
-    /// A thirteenth month is a month, and the calendars that have one carry a name for it. The
-    /// <see cref="System.Globalization.DateTimeFormatInfo"/> arrays a formatter seeds carry twelve names and a
-    /// trailing empty, which is why the calendar's own names are read from the provider rather than out of them.
+    /// A thirteenth month is a month, and a host answering for a calendar that has one names it.
     /// </summary>
     [Test]
     public void AThirteenthMonthHasAName()

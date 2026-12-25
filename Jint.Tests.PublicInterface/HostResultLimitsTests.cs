@@ -262,6 +262,39 @@ public class HostResultLimitsTests
         engine.GetValue("gets").AsNumber().Should().Be(3, "length and both elements are read through the proxy");
     }
 
+    /// <summary>
+    /// A proxied array's length goes up to 2^53 - 1. It was cut to 32 bits before it was counted, so 2^32 passed every
+    /// limit and reached the host as an empty array (sebastienros/jint#4988).
+    /// </summary>
+    [TestCase("4294967296", 4294967296)]
+    [TestCase("4294967297", 4294967297)]
+    [TestCase("Infinity", 9007199254740991)]
+    public void AProxiedArrayTooLongForTheHostIsRejectedByItsWholeLength(string length, long observed)
+    {
+        using var engine = new Engine();
+        var value = engine.Evaluate($$"""
+            new Proxy([], {
+                get(target, key) {
+                    if (key === 'length') return {{length}};
+                    throw 'read ' + String(key);
+                }
+            })
+            """);
+
+        AssertLimit(
+            () => engine.ConvertResult(value, new ResultLimits { MaxPropertyCount = 2 }),
+            ResultLimit.PropertyCount,
+            maximum: 2,
+            observed: observed);
+
+        // No configured limit: the longest CLR array is one.
+        AssertLimit(
+            () => engine.ConvertResult(value),
+            ResultLimit.PropertyCount,
+            maximum: 0x7FFFFFC7,
+            observed: observed);
+    }
+
     [Test]
     public void GetterExecutionUsesEngineConstraints()
     {

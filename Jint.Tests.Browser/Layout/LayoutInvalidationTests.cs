@@ -327,6 +327,7 @@ public sealed class LayoutInvalidationTests
             """);
 
         (await page.SelectAsync("#pick", "c")).Should().BeTrue();
+        (await page.WaitForIdleAsync(Jint.Tests.TestBudgets.WedgeCeiling)).Should().BeTrue();
 
         (await page.EvaluateAsync<string>("before + '|' + seen.join()")).Should().Be("1|2/2");
     }
@@ -531,6 +532,55 @@ public sealed class LayoutInvalidationTests
             })()
             """)).Should().Be("0,true,true,16,true,true");
         page.Errors.Should().BeEmpty();
+    }
+
+    [Test]
+    public async Task NarrowedControlStateInvalidationUpdatesLayoutWhenRulesObserveControlStateAndReusesOtherwise()
+    {
+        await using var browser = new global::Jint.Browser.Browser();
+
+        // When no style rule observes control state, filling an input must retain cached layout
+        // measurements (no "control-state" measurement discard) while keeping geometry accurate.
+        var plain = await browser.NewPageAsync();
+        await plain.SetContentAsync("<input id='name' type='text'><div id='box'>content</div>");
+        var plainDiagnostics = await plain.RunOnLoopAsync(engine =>
+        {
+            var d = new PageLayoutDiagnostics();
+            PageRuntime.Find(engine)!.Layout.Diagnostics = d;
+            return d;
+        });
+        (await plain.EvaluateAsync<double>("document.getElementById('box').getBoundingClientRect().height")).Should().Be(16);
+        (await plain.FillAsync("#name", "Alice")).Should().BeTrue();
+        (await plain.EvaluateAsync<string>("document.getElementById('box').getBoundingClientRect().height + ',' + document.getElementById('name').value"))
+            .Should().Be("16,Alice");
+        var (plainRetained, plainReasons) = await plain.RunOnLoopAsync(_ =>
+            (plainDiagnostics.RetainedQueries, plainDiagnostics.MeasurementDiscardReasons.Keys.ToArray()));
+        plainRetained.Should().BeGreaterThan(0);
+        plainReasons.Should().NotContain("control-state");
+
+        // When a style rule observes :checked, clicking the checkbox MUST discard measurements and update layout immediately.
+        var reactive = await browser.NewPageAsync();
+        await reactive.SetContentAsync("""
+            <style>
+              #panel { display: none; }
+              #toggle:checked ~ #panel { display: block; }
+            </style>
+            <input id="toggle" type="checkbox">
+            <div id="panel">visible when checked</div>
+            """);
+        var reactiveDiagnostics = await reactive.RunOnLoopAsync(engine =>
+        {
+            var d = new PageLayoutDiagnostics();
+            PageRuntime.Find(engine)!.Layout.Diagnostics = d;
+            return d;
+        });
+        (await reactive.EvaluateAsync<double>("document.getElementById('panel').getBoundingClientRect().height")).Should().Be(0);
+        (await reactive.ClickAsync("#toggle")).Should().BeTrue();
+        (await reactive.EvaluateAsync<double>("document.getElementById('panel').getBoundingClientRect().height")).Should().Be(16);
+        (await reactive.ClickAsync("#toggle")).Should().BeTrue();
+        (await reactive.EvaluateAsync<double>("document.getElementById('panel').getBoundingClientRect().height")).Should().Be(0);
+        var reactiveReasons = await reactive.RunOnLoopAsync(_ => reactiveDiagnostics.MeasurementDiscardReasons.Keys.ToArray());
+        reactiveReasons.Should().NotBeEmpty();
     }
 
     // Read-only diagnostic callbacks installed by the test on the page loop. No Browser option or native

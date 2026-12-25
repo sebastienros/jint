@@ -350,9 +350,9 @@ public class HostCallLoopConstraintTests
     [Test]
     public void ConstraintsCheckFromTheHostLoopDoesNotAccumulateEitherForATimeout()
     {
-        // The public escape hatch does not close the gap on its own: TimeConstraint re-arms its deadline
-        // at the end of every run, so a host-loop Constraints.Check() measures the time since the last
-        // call returned, never the time the loop has been running.
+        // The public escape hatch does not close the gap on its own: the clock of TimeConstraint stands
+        // still between two runs, so a host-loop Constraints.Check() never sees the time the loop has been
+        // running.
         WarmUpTheInterpreter();
 
         var engine = CreatePausingEngine(PausePerCall);
@@ -366,8 +366,8 @@ public class HostCallLoopConstraintTests
 
         outcome.EngineTime.Should().BeGreaterThan(HostCallTimeout);
 
-        // The host-loop check measures the time since the last entry returned and re-armed the deadline,
-        // not the age of the loop, so entries keep completing however long the loop has been running.
+        // The host-loop check does not measure the age of the loop, so entries keep completing however long
+        // the loop has been running.
         // Observing none of them is a stalled runner rather than a verdict; see the sibling above.
         if (outcome.CompletionsAfterTheIntervalHadPassed == 0)
         {

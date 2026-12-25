@@ -1,8 +1,11 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using Jint.Native;
 using Jint.Native.AsyncFunction;
+using Jint.Native.AsyncGenerator;
 using Jint.Native.Disposable;
 using Jint.Native.Function;
+using Jint.Native.Generator;
 using Jint.Native.Iterator;
 using Jint.Native.Object;
 using Jint.Native.Promise;
@@ -17,7 +20,7 @@ namespace Jint.Runtime.Interpreter.Statements;
 /// <summary>
 /// https://tc39.es/ecma262/#sec-for-in-and-for-of-statements
 /// </summary>
-internal sealed class JintForInForOfStatement : JintStatement<Statement>
+internal sealed class JintForInForOfStatement : JintIterationStatement<Statement>
 {
     private readonly Node _leftNode;
     private readonly Statement _forBody;
@@ -60,6 +63,12 @@ internal sealed class JintForInForOfStatement : JintStatement<Statement>
     // mirroring _cachedIterationEnv (a cached instance must never pin/serve a foreign engine, #2560).
     private IteratorInstance.ForInIterator? _cachedForInIterator;
 
+    // Fast identifier assignment target for non-lexical, non-destructuring heads (`for (var k in obj)`,
+    // `for (k in obj)`): avoids renting a Reference and calling PutValue on every iteration when the
+    // target resolves to a mutable slot or cached writable global property.
+    private readonly JintIdentifierExpression? _lhsFastIdentifier;
+    private SlotLocationCache _lhsSlotCache;
+
     public JintForInForOfStatement(ForInStatement statement) : base(statement)
     {
         _leftNode = statement.Left;
@@ -80,6 +89,9 @@ internal sealed class JintForInForOfStatement : JintStatement<Statement>
         }
 
         InitializeIterationEnvReuse(out _canReuseIterationEnv, out _iterationSlotNames, out _iterationSlotTemplates);
+        _lhsFastIdentifier = _lhsKind != LhsKind.LexicalBinding && !_destructuring && _expr is JintIdentifierExpression { HasEvalOrArguments: false } fastId
+            ? fastId
+            : null;
     }
 
     public JintForInForOfStatement(ForOfStatement statement) : base(statement)
@@ -99,6 +111,9 @@ internal sealed class JintForInForOfStatement : JintStatement<Statement>
         _right = JintExpression.Build(_rightExpression);
 
         InitializeIterationEnvReuse(out _canReuseIterationEnv, out _iterationSlotNames, out _iterationSlotTemplates);
+        _lhsFastIdentifier = _lhsKind != LhsKind.LexicalBinding && !_destructuring && _expr is JintIdentifierExpression { HasEvalOrArguments: false } fastId
+            ? fastId
+            : null;
     }
 
     private void InitializeIterationEnvReuse(out bool canReuse, out Key[]? slotNames, out Binding[]? slotTemplates)
@@ -266,6 +281,7 @@ internal sealed class JintForInForOfStatement : JintStatement<Statement>
                 if (forAwaitSuspendData.RejectedValue is { } rejectedValue)
                 {
                     suspendable.IsResuming = false;
+                    ForgetStepSuspension(engine);
                     suspendable.Data.Clear(this);
 
                     Throw.JavaScriptException(engine, rejectedValue, _statement!.Location);
@@ -280,6 +296,7 @@ internal sealed class JintForInForOfStatement : JintStatement<Statement>
                 if (forAwaitSuspendData.CurrentValue is null)
                 {
                     suspendable.IsResuming = false;
+                    ForgetStepSuspension(engine);
                 }
             }
         }
@@ -318,8 +335,11 @@ internal sealed class JintForInForOfStatement : JintStatement<Statement>
             engine.UpdateLexicalEnvironment(tdz);
         }
 
-        // AnnexB B.3.6: evaluate for-in initializer before the right-hand expression
-        if (_forInVarInitializer is not null)
+        // AnnexB B.3.6: evaluate for-in initializer before the right-hand expression, but not again when that
+        // expression resumes.
+        var suspendable = engine.ExecutionContext.Suspendable;
+        if (_forInVarInitializer is not null
+            && !(suspendable is { IsResuming: true } && suspendable.Data.TryTake(this, out ForInInitializerSuspendData? _)))
         {
             var lhs = engine.ResolveBinding(_forInVarName!);
 
@@ -342,6 +362,12 @@ internal sealed class JintForInForOfStatement : JintStatement<Statement>
                 }
             }
 
+            if (context.IsSuspended())
+            {
+                result = null;
+                return false;
+            }
+
             engine.PutValue(lhs, value);
         }
 
@@ -354,6 +380,11 @@ internal sealed class JintForInForOfStatement : JintStatement<Statement>
         // Check if execution suspended during the right-hand-side evaluation (e.g., await in array)
         if (context.IsSuspended())
         {
+            if (_forInVarInitializer is not null)
+            {
+                suspendable!.Data.GetOrCreate<ForInInitializerSuspendData>(this);
+            }
+
             // Return false with null - the for-await statement will return normally and the
             // statement list's suspension check will handle saving the index for resume.
             result = null;
@@ -375,7 +406,7 @@ internal sealed class JintForInForOfStatement : JintStatement<Statement>
             // take empties the cache, so a nested/recursive enumeration of the same statement allocates its
             // own instance and never shares live state.
             IteratorInstance.ForInIterator? pooled = null;
-            if (engine.ExecutionContext.Suspendable is null)
+            if (suspendable is null)
             {
                 pooled = System.Threading.Interlocked.Exchange(ref _cachedForInIterator, null);
             }
@@ -494,7 +525,10 @@ internal sealed class JintForInForOfStatement : JintStatement<Statement>
                 // the strength of the first step's success.
                 close = false;
 
-                engine.ExecutionContext.ClearCompletedAwaitsIfNotResuming();
+                if (suspendable is not null)
+                {
+                    engine.ExecutionContext.ClearCompletedAwaitsIfNotResuming();
+                }
 
                 DeclarativeEnvironment? iterationEnv = null;
                 JsValue nextValue;
@@ -651,30 +685,38 @@ internal sealed class JintForInForOfStatement : JintStatement<Statement>
                 // destructuring against `valueForResume` would consume a one-shot iterator twice.
                 if (!skipLhsSetup)
                 {
+                    var fastLhsAssigned = false;
                     object lhsRef = null!;
                     if (lhsKind != LhsKind.LexicalBinding)
                     {
                         if (!destructuring)
                         {
-                            lhsRef = lhs!.Evaluate(context);
-
-                            // `for ((await p).a of it)`: the target expression itself suspended, so this is
-                            // the suspension sentinel rather than a reference the step's value may be
-                            // written through — doing so threw inside a frame that was already suspended
-                            // (sebastienros/jint#4086). Mirrors the destructuring branch below, including
-                            // its `close = false`: the iterator is not closed, the resume replays the loop.
-                            if (context.IsSuspended())
+                            var fastLhsId = _lhsFastIdentifier;
+                            if (fastLhsId is not null
+                                && suspendable is null
+                                && !context.DebugMode
+                                && !engine._hasWithEnvironment
+                                && !engine._resolverWatchesUnresolvable
+                                && TryAssignLhsIdentifierFast(engine, oldEnv, fastLhsId, nextValue))
                             {
-                                close = false;
-                                engine._referencePool.Return(lhsRef as Reference);
-                                if (_iterationKind == IterationKind.AsyncIterate && suspendable is not null)
+                                fastLhsAssigned = true;
+                            }
+                            else
+                            {
+                                lhsRef = lhs!.Evaluate(context);
+
+                                // `for ((await p).a of it)`: the target expression itself suspended, so this is
+                                // the suspension sentinel rather than a reference the step's value may be
+                                // written through — doing so threw inside a frame that was already suspended
+                                // (sebastienros/jint#4086).
+                                if (context.IsSuspended())
                                 {
-                                    var lhsAsyncData = suspendable.Data.GetOrCreate<ForAwaitSuspendData>(this);
-                                    lhsAsyncData.CurrentValue = valueForResume;
-                                    lhsAsyncData.AccumulatedValue = v;
+                                    close = false; // Don't close iterator, we'll resume later
+                                    engine._referencePool.Return(lhsRef as Reference);
+                                    ParkIterationInHead(suspendable, iteratorRecord, valueForResume, v, iterationEnv, oldEnv);
+                                    completionType = CompletionType.Return;
+                                    return new Completion(CompletionType.Return, suspendable?.SuspendedValue ?? nextValue, _statement!);
                                 }
-                                completionType = CompletionType.Return;
-                                return new Completion(CompletionType.Return, suspendable?.SuspendedValue ?? nextValue, _statement!);
                             }
                         }
                     }
@@ -716,7 +758,11 @@ internal sealed class JintForInForOfStatement : JintStatement<Statement>
 
                     if (!destructuring)
                     {
-                        if (reusableEnv is not null)
+                        if (fastLhsAssigned)
+                        {
+                            // Already written directly into slot or validated global descriptor above.
+                        }
+                        else if (reusableEnv is not null)
                         {
                             // single bound name -> slot 0; ChangeValue preserves the const/let flags
                             iterationEnv!.InitializeSlotBinding(0, nextValue);
@@ -728,13 +774,21 @@ internal sealed class JintForInForOfStatement : JintStatement<Statement>
                             {
                                 Throw.ReferenceError(engine.Realm, "Invalid left-hand side in assignment");
                             }
-                            if (lhsKind == LhsKind.LexicalBinding || _leftNode.Type == NodeType.Identifier && !reference.IsUnresolvableReference)
+                            // Only a lexical head initializes its binding. An identifier head that declares nothing
+                            // (`for (x of xs)`) is an assignment and goes through PutValue like any other: initializing
+                            // the binding instead overwrote a const and wrote through a temporal dead zone
+                            // (https://tc39.es/ecma262/#sec-runtime-semantics-forin-div-ofbodyevaluation-lhs-stmt-iterator-lhskind-labelset).
+                            if (lhsKind == LhsKind.LexicalBinding)
                             {
                                 reference.InitializeReferencedBinding(nextValue, _disposeHint);
                             }
                             else
                             {
                                 engine.PutValue(reference, nextValue);
+                                if (_lhsFastIdentifier is not null && reference.Base is GlobalEnvironment globalEnv)
+                                {
+                                    _lhsFastIdentifier.TryRememberGlobalBinding(globalEnv);
+                                }
                             }
 
                             // The lhs reference is rented fresh from the pool each iteration by
@@ -765,33 +819,7 @@ internal sealed class JintForInForOfStatement : JintStatement<Statement>
                         if (context.IsSuspended())
                         {
                             close = false; // Don't close iterator, we'll resume later
-
-                            // Park the iteration the pattern suspended in: the value this step produced and the
-                            // environment the pattern was initializing. The resume re-enters this iteration with
-                            // them rather than stepping the iterator again, and the pattern resumes at the element
-                            // that suspended (sebastienros/jint#4313). Every field is written, since an entry left
-                            // by an earlier iteration's body still holds that iteration's environment.
-                            if (_iterationKind == IterationKind.AsyncIterate && suspendable is not null)
-                            {
-                                var asyncSD = suspendable.Data.GetOrCreate<ForAwaitSuspendData>(this);
-                                asyncSD.Iterator = iteratorRecord;
-                                asyncSD.CurrentValue = valueForResume;
-                                asyncSD.AccumulatedValue = v;
-                                asyncSD.IterationEnv = iterationEnv;
-                                asyncSD.OuterEnv = oldEnv;
-                                asyncSD.LhsBindingComplete = false;
-                            }
-                            else if (suspendable is not null)
-                            {
-                                var syncSD = suspendable.Data.GetOrCreate<ForOfSuspendData>(this, iteratorRecord);
-                                syncSD.Iterator = iteratorRecord;
-                                syncSD.CurrentValue = valueForResume;
-                                syncSD.AccumulatedValue = v;
-                                syncSD.IterationEnv = iterationEnv;
-                                syncSD.OuterEnv = oldEnv;
-                                syncSD.LhsBindingComplete = false;
-                            }
-
+                            ParkIterationInHead(suspendable, iteratorRecord, valueForResume, v, iterationEnv, oldEnv);
                             completionType = CompletionType.Return;
                             return new Completion(CompletionType.Return, suspendable?.SuspendedValue ?? nextValue, _statement!);
                         }
@@ -822,92 +850,100 @@ internal sealed class JintForInForOfStatement : JintStatement<Statement>
                 }
 
                 // Before executing body, save state in case of yield/await suspension.
-                var generator = engine.ExecutionContext.Generator;
-                if (generator is not null)
+                GeneratorInstance? generator = null;
+                AsyncGeneratorInstance? asyncGenBody = null;
+                if (suspendable is not null)
                 {
-                    var data = generator.Data.GetOrCreate<ForOfSuspendData>(this, iteratorRecord);
-                    data.AccumulatedValue = v;
-                    data.CurrentValue = valueForResume;
-                    data.IterationEnv = iterationEnv;
-                    data.OuterEnv = oldEnv;
-                    data.LhsBindingComplete = true;
-                }
+                    generator = engine.ExecutionContext.Generator;
+                    if (generator is not null)
+                    {
+                        var data = generator.Data.GetOrCreate<ForOfSuspendData>(this, iteratorRecord);
+                        data.AccumulatedValue = v;
+                        data.CurrentValue = valueForResume;
+                        data.IterationEnv = iterationEnv;
+                        data.OuterEnv = oldEnv;
+                        data.LhsBindingComplete = true;
+                    }
 
-                // For async functions with sync iterators, save state so that if an await
-                // in the body suspends execution, we can resume at the correct iteration
-                // without restarting the whole loop from scratch.
-                var asyncFnBody = engine.ExecutionContext.AsyncFunction;
-                if (iteratorKind == IteratorKind.Sync && asyncFnBody is not null)
-                {
-                    var asyncData = asyncFnBody.Data.GetOrCreate<ForOfSuspendData>(this, iteratorRecord);
-                    asyncData.AccumulatedValue = v;
-                    asyncData.CurrentValue = valueForResume;
-                    asyncData.IterationEnv = iterationEnv;
-                    asyncData.OuterEnv = oldEnv;
-                    asyncData.LhsBindingComplete = true;
-                }
+                    // For async functions with sync iterators, save state so that if an await
+                    // in the body suspends execution, we can resume at the correct iteration
+                    // without restarting the whole loop from scratch.
+                    var asyncFnBody = engine.ExecutionContext.AsyncFunction;
+                    if (iteratorKind == IteratorKind.Sync && asyncFnBody is not null)
+                    {
+                        var asyncData = asyncFnBody.Data.GetOrCreate<ForOfSuspendData>(this, iteratorRecord);
+                        asyncData.AccumulatedValue = v;
+                        asyncData.CurrentValue = valueForResume;
+                        asyncData.IterationEnv = iterationEnv;
+                        asyncData.OuterEnv = oldEnv;
+                        asyncData.LhsBindingComplete = true;
+                    }
 
-                // Async generators iterating a SYNC iterable (a plain for...of in an async
-                // generator body) need the same treatment: a yield/await in the body suspends
-                // and later re-enters this statement from the top, and without saved state
-                // the resume path restarts the loop with a fresh iterator — replaying the
-                // first step into the consumed resume value and re-yielding the second
-                // element forever. for-await-of (async iterables) is handled separately via
-                // ForAwaitSuspendData in SuspendForAsyncIteration.
-                var asyncGenBody = engine.ExecutionContext.AsyncGenerator;
-                if (iteratorKind == IteratorKind.Sync && asyncGenBody is not null)
-                {
-                    var asyncGenData = asyncGenBody.Data.GetOrCreate<ForOfSuspendData>(this, iteratorRecord);
-                    asyncGenData.AccumulatedValue = v;
-                    asyncGenData.CurrentValue = valueForResume;
-                    asyncGenData.IterationEnv = iterationEnv;
-                    asyncGenData.OuterEnv = oldEnv;
-                    asyncGenData.LhsBindingComplete = true;
-                }
+                    // Async generators iterating a SYNC iterable (a plain for...of in an async
+                    // generator body) need the same treatment: a yield/await in the body suspends
+                    // and later re-enters this statement from the top, and without saved state
+                    // the resume path restarts the loop with a fresh iterator — replaying the
+                    // first step into the consumed resume value and re-yielding the second
+                    // element forever. for-await-of (async iterables) is handled separately via
+                    // ForAwaitSuspendData in SuspendForAsyncIteration.
+                    asyncGenBody = engine.ExecutionContext.AsyncGenerator;
+                    if (iteratorKind == IteratorKind.Sync && asyncGenBody is not null)
+                    {
+                        var asyncGenData = asyncGenBody.Data.GetOrCreate<ForOfSuspendData>(this, iteratorRecord);
+                        asyncGenData.AccumulatedValue = v;
+                        asyncGenData.CurrentValue = valueForResume;
+                        asyncGenData.IterationEnv = iterationEnv;
+                        asyncGenData.OuterEnv = oldEnv;
+                        asyncGenData.LhsBindingComplete = true;
+                    }
 
-                // for-await-of (async iterators) needs the same save: an await/yield in the
-                // body suspends and re-enters this statement from the top, and without the
-                // saved current value the resume path would await the iterator's NEXT result
-                // instead of re-entering the current iteration — dropping the in-flight item
-                // and, once the stream ends, silently completing the loop.
-                if (iteratorKind == IteratorKind.Async && suspendable is not null
-                    && (asyncFnBody is not null || asyncGenBody is not null))
-                {
-                    var forAwaitData = suspendable.Data.GetOrCreate<ForAwaitSuspendData>(this);
-                    forAwaitData.Iterator = iteratorRecord;
-                    forAwaitData.AccumulatedValue = v;
-                    forAwaitData.CurrentValue = valueForResume;
-                    forAwaitData.IterationEnv = iterationEnv;
-                    forAwaitData.OuterEnv = oldEnv;
-                    forAwaitData.LhsBindingComplete = true;
+                    // for-await-of (async iterators) needs the same save: an await/yield in the
+                    // body suspends and re-enters this statement from the top, and without the
+                    // saved current value the resume path would await the iterator's NEXT result
+                    // instead of re-entering the current iteration — dropping the in-flight item
+                    // and, once the stream ends, silently completing the loop.
+                    if (iteratorKind == IteratorKind.Async
+                        && (asyncFnBody is not null || asyncGenBody is not null))
+                    {
+                        var forAwaitData = suspendable.Data.GetOrCreate<ForAwaitSuspendData>(this);
+                        forAwaitData.Iterator = iteratorRecord;
+                        forAwaitData.AccumulatedValue = v;
+                        forAwaitData.CurrentValue = valueForResume;
+                        forAwaitData.IterationEnv = iterationEnv;
+                        forAwaitData.OuterEnv = oldEnv;
+                        forAwaitData.LhsBindingComplete = true;
+                    }
                 }
 
                 var result = stmt.Execute(context);
 
-                // Clear current value after successful body execution (not suspended)
-                if (generator is not null && !context.IsSuspended())
+                if (suspendable is not null)
                 {
-                    if (generator.Data.TryGet<ForOfSuspendData>(this, out var currentData))
+                    // Clear current value after successful body execution (not suspended)
+                    if (generator is not null && !context.IsSuspended())
                     {
-                        currentData!.CurrentValue = null;
+                        if (generator.Data.TryGet<ForOfSuspendData>(this, out var currentData))
+                        {
+                            currentData!.CurrentValue = null;
+                        }
                     }
-                }
-                else if (asyncGenBody is not null && !context.IsSuspended())
-                {
-                    if (asyncGenBody.Data.TryGet<ForOfSuspendData>(this, out var currentData))
+                    else if (asyncGenBody is not null && !context.IsSuspended())
                     {
-                        currentData!.CurrentValue = null;
+                        if (asyncGenBody.Data.TryGet<ForOfSuspendData>(this, out var currentData))
+                        {
+                            currentData!.CurrentValue = null;
+                        }
                     }
-                }
 
-                // The for-await-of current value must clear too once the body has run
-                // without suspending — a stale value would shadow the awaited-next()
-                // resume on a LATER suspension and replay this iteration's item.
-                if (iteratorKind == IteratorKind.Async && !context.IsSuspended()
-                    && suspendable?.Data.TryGet<ForAwaitSuspendData>(this, out var completedAwaitData) == true)
-                {
-                    completedAwaitData!.CurrentValue = null;
-                    completedAwaitData.LhsBindingComplete = false;
+                    // The for-await-of current value must clear too once the body has run
+                    // without suspending — a stale value would shadow the awaited-next()
+                    // resume on a LATER suspension and replay this iteration's item.
+                    if (iteratorKind == IteratorKind.Async && !context.IsSuspended()
+                        && suspendable.Data.TryGet<ForAwaitSuspendData>(this, out var completedAwaitData))
+                    {
+                        completedAwaitData!.CurrentValue = null;
+                        completedAwaitData.LhsBindingComplete = false;
+                    }
                 }
 
                 // Step 8.k: DisposeResources(iterationEnv, result), once the body has completed. A body suspended at
@@ -928,7 +964,10 @@ internal sealed class JintForInForOfStatement : JintStatement<Statement>
                     result = disposed;
                 }
 
-                engine.UpdateLexicalEnvironment(oldEnv);
+                if (iterationEnv is not null)
+                {
+                    engine.UpdateLexicalEnvironment(oldEnv);
+                }
 
                 if (!result.Value.IsEmpty)
                 {
@@ -979,7 +1018,7 @@ internal sealed class JintForInForOfStatement : JintStatement<Statement>
                     return new Completion(CompletionType.Normal, v, _statement!);
                 }
 
-                if (result.Type != CompletionType.Continue || (result.Target != null && !string.Equals(result.Target, _statement?.LabelSet?.Name, StringComparison.Ordinal)))
+                if (result.Type != CompletionType.Continue || (result.Target is { } target && !LabelSetContains(target)))
                 {
                     completionType = result.Type;
                     if (result.IsAbrupt())
@@ -1017,25 +1056,22 @@ internal sealed class JintForInForOfStatement : JintStatement<Statement>
         }
         finally
         {
+            // Step 8.l restores the LexicalEnvironment, after 8.k has disposed the iteration's resources and before 8.m
+            // closes the iterator
+            // (https://tc39.es/ecma262/#sec-runtime-semantics-forin-div-ofbodyevaluation-lhs-stmt-iterator-lhskind-labelset). A
+            // completion the body returned was restored from already; this is the one an exception leaves with, such as a
+            // generator's return() resumption at a `yield` that is the whole body. Restored after the close instead, a
+            // `return` that threw skipped it, and the catch around the loop saw the loop's bindings.
+            engine.UpdateLexicalEnvironment(oldEnv);
+
             if (close)
             {
                 suspendable?.Data.Clear(this);
-                try
-                {
-                    iteratorRecord.Close(completionType);
-                }
-                catch
-                {
-                    // if we already have and exception, use it
-                    if (completionType != CompletionType.Throw)
-                    {
-#pragma warning disable CA2219
-#pragma warning disable MA0072
-                        throw;
-#pragma warning restore MA0072
-#pragma warning restore CA2219
-                    }
-                }
+
+                // IteratorClose discards what `return` raises under a throw completion itself (step 5), and propagates
+                // only what must end the run, a constraint that tripped inside `return` among them; under any other
+                // completion what it raises is the loop's (https://tc39.es/ecma262/#sec-iteratorclose).
+                iteratorRecord.Close(completionType);
             }
 
             // Park the reusable iteration environment for the next loop entry; reset at park
@@ -1059,12 +1095,54 @@ internal sealed class JintForInForOfStatement : JintStatement<Statement>
                 forInIterator.ClearForPark();
                 System.Threading.Interlocked.Exchange(ref _cachedForInIterator, forInIterator);
             }
-
-            engine.UpdateLexicalEnvironment(oldEnv);
         }
 
         // Reached only from the first catch above: every other way out of the loop returns or rethrows.
         return CloseAsyncIteratorOnException(context, iteratorRecord, thrownOutOfAsyncLoop);
+    }
+
+    /// <summary>
+    /// Parks the iteration whose head suspended, in its pattern or in the object or key of its member target: the
+    /// value this step produced and the environment the head was initializing.
+    /// </summary>
+    /// <remarks>
+    /// The resume re-enters this iteration with them rather than stepping the iterator again, and the pattern or the
+    /// member resumes where it suspended (sebastienros/jint#4313). Every field is written, since an entry left by an
+    /// earlier iteration's body still holds that iteration's environment.
+    /// </remarks>
+    private void ParkIterationInHead(
+        ISuspendable? suspendable,
+        IteratorInstance iteratorRecord,
+        JsValue currentValue,
+        JsValue accumulatedValue,
+        DeclarativeEnvironment? iterationEnv,
+        Environment outerEnv)
+    {
+        if (suspendable is null)
+        {
+            return;
+        }
+
+        if (_iterationKind == IterationKind.AsyncIterate)
+        {
+            var data = suspendable.Data.GetOrCreate<ForAwaitSuspendData>(this);
+            data.Iterator = iteratorRecord;
+            data.CurrentValue = currentValue;
+            data.AccumulatedValue = accumulatedValue;
+            data.IterationEnv = iterationEnv;
+            data.OuterEnv = outerEnv;
+            data.LhsBindingComplete = false;
+        }
+        else
+        {
+            var data = suspendable.Data.GetOrCreate<ForOfSuspendData>(this, iteratorRecord);
+            data.Iterator = iteratorRecord;
+            data.CurrentValue = currentValue;
+            data.AccumulatedValue = accumulatedValue;
+            data.IterationEnv = iterationEnv;
+            data.OuterEnv = outerEnv;
+            data.LhsBindingComplete = false;
+        }
     }
 
     /// <summary>
@@ -1078,7 +1156,7 @@ internal sealed class JintForInForOfStatement : JintStatement<Statement>
     /// </summary>
     private static bool LeavingAsyncLoopAbruptly(ISuspendable? suspendable, Exception exception)
         => suspendable is { IsSuspended: false }
-           && (exception is GeneratorReturnException || JintStatementList.BecomesThrowCompletion(exception));
+           && (exception is GeneratorReturnException || ThrowCompletion.Is(exception));
 
     /// <summary>
     /// The abrupt status of a for-await-of loop that arrived as an exception — from a body that is not a block, a
@@ -1228,6 +1306,23 @@ internal sealed class JintForInForOfStatement : JintStatement<Statement>
     }
 
     /// <summary>
+    /// Clears the suspension point that <see cref="SuspendForAsyncIteration"/> set on an async generator, once the step
+    /// it awaited has resumed. Every other await in an async generator clears its own node the same way.
+    /// </summary>
+    /// <remarks>
+    /// A stale node would hide the next suspension point that publishes no node of its own: the generator's
+    /// <c>LastSuspensionNode</c> reads <c>_lastYieldNode</c> before <c>_delegatingYieldNode</c>, so a later
+    /// <c>yield*</c> would be reported as suspended at this loop.
+    /// </remarks>
+    private void ForgetStepSuspension(Engine engine)
+    {
+        if (engine.ExecutionContext.AsyncGenerator is { } asyncGenerator && ReferenceEquals(asyncGenerator._lastYieldNode, this))
+        {
+            asyncGenerator._lastYieldNode = null;
+        }
+    }
+
+    /// <summary>
     /// Suspends the current async function/generator to await the iterator's next() Promise.
     /// </summary>
     private Completion SuspendForAsyncIteration(
@@ -1266,6 +1361,14 @@ internal sealed class JintForInForOfStatement : JintStatement<Statement>
             var suspendData = asyncGenerator.Data.GetOrCreate<ForAwaitSuspendData>(this);
             suspendData.Iterator = iterator;
             suspendData.AccumulatedValue = accumulatedValue;
+
+            // The suspension point is this loop, as it is for the async function above and for the close
+            // (CloseAsyncIterator). The statements around the loop read it through GetSuspensionNode to tell that
+            // the resume lands inside them. Without it, each of them took the resume for a fresh entry. An enclosing
+            // for ran its init again, so it went back to its first round on every step and never ended. A while, an
+            // if or a switch ran its test again, after the body had already changed what that test reads
+            // (sebastienros/jint#4504). ForgetStepSuspension clears the node once the step has resumed.
+            asyncGenerator._lastYieldNode = this;
 
             // Mark that we're waiting for the iterator result
             asyncGenerator._asyncGeneratorState = Native.AsyncGenerator.AsyncGeneratorState.SuspendedYield;
@@ -1472,8 +1575,10 @@ internal sealed class JintForInForOfStatement : JintStatement<Statement>
     /// <summary>
     /// AsyncIteratorClose steps 3 and 4.a-4.c for a throw completion: <see langword="false"/> when there is nothing to
     /// await, because <c>return</c> is undefined (step 4.b) or reading or calling it was abrupt — a throw completion
-    /// that step 5 then discards in favour of the loop's own. Everything is swallowed, as
-    /// <see cref="IteratorInstance.Close"/> swallows it for a throw completion.
+    /// that step 5 then discards in favour of the loop's own. What is discarded is what
+    /// <see cref="IteratorInstance.Close"/> discards for a throw completion: everything but an exception that ends the
+    /// run (<see cref="Throw.MustPropagateHostException"/>), so a constraint that trips inside <c>return</c> still stops
+    /// the engine.
     /// </summary>
     private static bool TryStartAsyncCloseDiscardingAbrupt(IteratorInstance iteratorRecord, out JsValue innerResult)
     {
@@ -1481,7 +1586,7 @@ internal sealed class JintForInForOfStatement : JintStatement<Statement>
         {
             return iteratorRecord.TryStartAsyncClose(out innerResult);
         }
-        catch
+        catch (Exception e) when (!Throw.MustPropagateHostException(e))
         {
             innerResult = JsValue.Undefined;
             return false;
@@ -1517,9 +1622,9 @@ internal sealed class JintForInForOfStatement : JintStatement<Statement>
         {
             promise = PromiseConstructor.ResolveForAwaitToPromise(engine, innerResult);
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
-            return FinishAsyncIteratorClose(context, iteratorRecord, completion, e.Error, rejected: true);
+            return FinishAsyncIteratorClose(context, iteratorRecord, completion, ThrowCompletion.ValueOf(e, engine.Realm), rejected: true);
         }
 
         var data = suspendable.Data.GetOrCreate<ForAwaitSuspendData>(this, iteratorRecord);
@@ -1604,32 +1709,23 @@ internal sealed class JintForInForOfStatement : JintStatement<Statement>
     {
         var engine = context.Engine;
 
-        iteratorRecord?.CloseNativeStateAfterReturn(
-            completion.Type == CompletionType.Throw || rejected || !settled.IsObject() ? CompletionType.Throw : completion.Type);
+        // Steps 5 to 8 decide, in the helper every AsyncIteratorClose shares: what the close raises in place of the
+        // loop's own completion, a rejection (step 6) or the TypeError for an answer that is not an object (step 7), or
+        // nothing, when the completion stands (steps 5 and 8).
+        var error = IteratorInstance.AsyncIteratorCloseError(engine.Realm, completion.Type, settled, rejected);
 
-        // Step 5: If completion is a throw completion, return ? completion. Handed back as the completion
-        // it is rather than raised again: it has been reported to the debugger once already, and a fresh
-        // exception would report it a second time and lose the location it was thrown at.
-        if (completion.Type == CompletionType.Throw)
+        iteratorRecord?.CloseNativeStateAfterReturn(
+            completion.Type == CompletionType.Throw || error is not null ? CompletionType.Throw : completion.Type);
+
+        // A throw completion is handed back as the completion it is rather than raised again: it has been reported to
+        // the debugger once already, and a fresh exception would report it a second time and lose the location it was
+        // thrown at.
+        if (error is null)
         {
             return completion;
         }
 
-        // Step 6: If innerResult is a throw completion, return ? innerResult.
-        if (rejected)
-        {
-            Throw.JavaScriptException(engine, settled, _statement!.Location);
-        }
-
-        // Step 7: If innerResult.[[Value]] is not an Object, throw a TypeError exception. The Await
-        // is what makes this bite for an async iterator: the check is against the *settled* value,
-        // so a return() answering Promise.resolve(42) fails it exactly as a sync one answering 42.
-        if (!settled.IsObject())
-        {
-            Throw.TypeError(engine.Realm, "Iterator returned non-object");
-        }
-
-        // Step 8: Return ? completion.
+        Throw.JavaScriptException(engine, error, _statement!.Location);
         return completion;
     }
 
@@ -1811,8 +1907,10 @@ internal sealed class JintForInForOfStatement : JintStatement<Statement>
             }
 
             // Handed back as the completion it is rather than raised again, as BodyEvaluation hands back a throw
-            // completion: a body's throw has been reported to the debugger once already, where it was thrown.
-            TryCloseIterator(iteratorRecord, CompletionType.Throw);
+            // completion: a body's throw has been reported to the debugger once already, where it was thrown. The close
+            // discards what `return` raises itself, and propagates only what must end the run, a constraint that
+            // tripped inside `return` among them.
+            iteratorRecord.Close(CompletionType.Throw);
             return result;
         }
 
@@ -1846,7 +1944,7 @@ internal sealed class JintForInForOfStatement : JintStatement<Statement>
         // continues an enclosing loop and so leaves this one, exactly as BodyEvaluation treats it.
         if (result.IsAbrupt()
             && (result.Type != CompletionType.Continue
-                || (result.Target is not null && !string.Equals(result.Target, _statement?.LabelSet?.Name, StringComparison.Ordinal))))
+                || (result.Target is { } target && !LabelSetContains(target))))
         {
             suspendable.Data.Clear(this);
             if (iteratorKind == IteratorKind.Async)
@@ -1903,18 +2001,6 @@ internal sealed class JintForInForOfStatement : JintStatement<Statement>
         }
     }
 
-    private static void TryCloseIterator(IteratorInstance iterator, CompletionType completionType)
-    {
-        try
-        {
-            iterator.Close(completionType);
-        }
-        catch
-        {
-            // Best-effort close on abrupt — main path already has its own completion.
-        }
-    }
-
     /// <summary>
     /// The body of a loop whose head declares <c>using</c> or <c>await using</c>, when that body is not a block. Step 8.j
     /// takes the body's completion, abrupt or not, and step 8.k disposes the iteration's resources with it before the
@@ -1949,13 +2035,44 @@ internal sealed class JintForInForOfStatement : JintStatement<Statement>
             {
                 return _body.ExecuteWithoutStatementChecks(context);
             }
-            catch (Exception exception) when (exception is GeneratorReturnException || JintStatementList.BecomesThrowCompletion(exception))
+            catch (Exception exception) when (exception is GeneratorReturnException || ThrowCompletion.Is(exception))
             {
                 // Reported to the debugger here, once, as a statement list reports it; the loop hands the throw on as the
                 // completion it now is.
                 return JintStatementList.HandleException(context, exception, _body);
             }
         }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool TryAssignLhsIdentifierFast(Engine engine, Environment oldEnv, JintIdentifierExpression lhsId, JsValue nextValue)
+    {
+        if (_lhsSlotCache.TryResolve(engine, oldEnv, lhsId.Identifier, out var environment, out var slotIndex))
+        {
+            var slots = environment._slots;
+            if (slots is not null && (uint) slotIndex < (uint) slots.Length)
+            {
+                ref var binding = ref slots[slotIndex];
+                if (binding.Mutable && binding.IsInitialized())
+                {
+                    binding = binding.ChangeValue(nextValue);
+                    return true;
+                }
+            }
+        }
+
+        if (lhsId._cachedGlobalEnv is not null)
+        {
+            var cachedGlobalDescriptor = lhsId.TryGetValidatedGlobalDescriptor(engine, oldEnv);
+            if (cachedGlobalDescriptor is not null
+                && (cachedGlobalDescriptor._flags & (PropertyFlag.NonData | PropertyFlag.CustomJsValue | PropertyFlag.Writable | PropertyDescriptor.WritesThroughDefineOwnProperty)) == PropertyFlag.Writable)
+            {
+                cachedGlobalDescriptor._value = nextValue;
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private enum LhsKind

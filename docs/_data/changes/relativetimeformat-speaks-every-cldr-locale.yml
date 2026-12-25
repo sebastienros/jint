@@ -1,0 +1,7 @@
+page: intl
+kind: change
+title: "`RelativeTimeFormat` speaks every CLDR locale"
+v4: "All locales but de, en, es and pl were written in English; 0.6 days was \"tomorrow\"."
+v5: "CLDR patterns and phrases in every locale; phrases only for integers."
+todo: "Update recorded output."
+refs: [4898]

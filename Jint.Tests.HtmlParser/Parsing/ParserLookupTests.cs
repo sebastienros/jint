@@ -75,13 +75,9 @@ public class ParserLookupTests
     [Test]
     public void TypedLookupsDoNotAllocate()
     {
-        ReadTypedValues();
-        ulong checksum = 0;
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 1000; i++) checksum += ReadTypedValues();
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-        allocated.Should().Be(0);
-        checksum.Should().BeGreaterThan(0);
+        ulong value = 0;
+        AllocatedBytes.Fewest(() => value = ReadTypedValues()).Should().Be(0);
+        value.Should().BeGreaterThan(0);
     }
 
     private static ulong ReadTypedValues() =>

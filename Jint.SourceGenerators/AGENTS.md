@@ -42,6 +42,10 @@ usable on every in-support SDK — and `net472`, where the run-time compiled int
 is both the target with the most to gain and the one most likely to be on that SDK. **Raising it is a
 breaking change for consumers with no signature to show for it.** `Jint.SourceGenerators` is deliberately
 not pinned: it never leaves this repository, so this repository's SDK floor is the only one it has to meet.
+That is why the repository-wide version is never newer than the floor SDK's own Roslyn: a bump past that
+compiler makes every build on the floor SDK fail with the same `CS9057`. Dependabot is told to ignore it, but
+its grouped updates have bumped it anyway, so check any Dependabot pull request that touches it;
+it is moved by hand, with `global.json` in view (the note beside it in `Directory.Packages.props`).
 
 ## The pipeline model must be value-equatable, and every odd type here is why
 
@@ -88,14 +92,15 @@ reflection have served this member?* — and that rule, with its worked examples
 ## Snapshots are the only review the emitted code gets
 
 `Jint.Tests.SourceGenerators` runs each generator over a small source through `CSharpGeneratorDriver` in
-memory and snapshots the driver's whole result with Verify, under `Snapshots/`. Nothing else in this
-repository reads the emitted C#, so **accepting a snapshot is the review**: read the diff as code, not as a
-checksum.
+memory, and `GeneratorSnapshot` writes the driver's whole result under `Snapshots/`: one
+`{Class}.{Method}#{HintName}.verified.cs` per generated source, and a `{Class}.{Method}.verified.txt` with
+the diagnostics — each its compiler line, then the source line it marks, or `(no syntax tree)`. Nothing
+else in this repository reads the emitted C#, so **accepting a snapshot is the review**: read the diff as
+code, not as a checksum.
 
-`.gitattributes` pins `*.verified.cs` and `*.verified.txt` to `eol=lf` on every platform. Verify 31.21 and
-newer reject carriage returns in a verified file, so a Windows checkout that let `autocrlf` rewrite them
-would fail every snapshot in the project for a reason that has nothing to do with the generator. Do not
-"fix" that by re-saving a snapshot with CRLF.
+A failing test prints the changed lines and writes a `*.received.*` file beside the baseline; copying it
+over the `*.verified.*` file accepts it. A baseline the run no longer produces fails until it is deleted,
+so a generator that stops emitting a file cannot leave a stale one behind.
 
 ## The project shape, briefly
 

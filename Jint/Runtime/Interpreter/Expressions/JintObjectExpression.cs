@@ -119,8 +119,12 @@ internal sealed class JintObjectExpression : JintExpression
                 else if (!p.Computed && p.Key is Identifier identifier)
                 {
                     propName = identifier.Name;
-                    _canBuildFast &= !string.Equals(propName, "__proto__", StringComparison.Ordinal);
                 }
+
+                // `__proto__: v` and `"__proto__": v` both set [[Prototype]] rather than define a property
+                // (https://tc39.es/ecma262/#sec-runtime-semantics-propertydefinitionevaluation, the
+                // isProtoSetter step), and only BuildObjectNormal does that.
+                _canBuildFast &= !string.Equals(propName, "__proto__", StringComparison.Ordinal);
 
                 _properties[i] = new ObjectProperty(propName, p);
 
@@ -259,9 +263,9 @@ internal sealed class JintObjectExpression : JintExpression
         PropertyDictionary properties;
         int startIndex;
         if (suspendable is { IsResuming: true }
-            && suspendable.Data.TryGet(this, out ObjectExpressionSuspendData? suspendData))
+            && suspendable.Data.TryTake(this, out ObjectExpressionSuspendData? suspendData))
         {
-            obj = suspendData!.Target!;
+            obj = suspendData.Target!;
             properties = suspendData.FastProperties!;
             startIndex = suspendData.NextIndex;
         }
@@ -293,7 +297,6 @@ internal sealed class JintObjectExpression : JintExpression
         }
 
         obj.SetProperties(properties);
-        suspendable?.Data.Clear(this);
         return obj;
     }
 
@@ -350,9 +353,9 @@ internal sealed class JintObjectExpression : JintExpression
         // any other, since only a computed key is ever parked.
         JsValue? pendingKey = null;
         if (suspendable is { IsResuming: true }
-            && suspendable.Data.TryGet(this, out ObjectExpressionSuspendData? suspendData))
+            && suspendable.Data.TryTake(this, out ObjectExpressionSuspendData? suspendData))
         {
-            obj = suspendData!.Target!;
+            obj = suspendData.Target!;
             startIndex = suspendData.NextIndex;
             pendingKey = suspendData.PendingKey;
         }
@@ -507,7 +510,6 @@ internal sealed class JintObjectExpression : JintExpression
             }
         }
 
-        suspendable?.Data.Clear(this);
         return obj;
     }
 

@@ -1,0 +1,9 @@
+page: intl
+kind: change
+title: "`dateStyle` follows the locale; medium uses short month names"
+v4: "`dateStyle` medium writes August 27, 2026 in en-US; `formatToParts` always uses American field order."
+v5: "medium writes Aug 27, 2026; short writes 27.08.26 in de-DE; `formatToParts` returns the same text as format."
+todo: "Use `dateStyle` long where the full month name is wanted; update expected strings."
+restore: "{ dateStyle: 'long' }"
+must: true
+refs: [3469, 3490]

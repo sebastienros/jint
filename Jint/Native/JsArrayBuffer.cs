@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
 using Jint.Native.ArrayBuffer;
 using Jint.Native.Object;
 using Jint.Native.TypedArray;
@@ -212,13 +213,16 @@ public class JsArrayBuffer : ObjectInstance
         // Integer element types write straight into the buffer via BinaryPrimitives: no per-element
         // byte[] allocation, no manual endian reversal. (short)/(ushort) and (int)/(uint) share the
         // same bit pattern, so the signed overload serves the unsigned type too.
+        //
+        // NumericToRawBytes (https://tc39.es/ecma262/#sec-numerictorawbytes) converts with ToInt8, ToUint8,
+        // ToInt16, ToUint16, ToInt32 or ToUint32, each of them the truncated value modulo 2^N. The low N bits
+        // of ToInt32's result (the value modulo 2^32) are that value modulo 2^N, so one conversion serves every
+        // width up to 32; a CLR (long) cast would saturate at +-2^63 instead of wrapping.
         switch (type)
         {
             case TypedArrayElementType.Int8:
-                block[byteIndex] = (byte) (sbyte) DoubleToInt64(value.DoubleValue);
-                return;
             case TypedArrayElementType.Uint8:
-                block[byteIndex] = (byte) DoubleToInt64(value.DoubleValue);
+                block[byteIndex] = (byte) TypeConverter.ToInt32(value.DoubleValue);
                 return;
             case TypedArrayElementType.Uint8C:
                 block[byteIndex] = TypeConverter.ToUint8Clamp(value.DoubleValue);
@@ -226,7 +230,7 @@ public class JsArrayBuffer : ObjectInstance
             case TypedArrayElementType.Int16:
             case TypedArrayElementType.Uint16:
                 {
-                    var v = (short) DoubleToInt64(value.DoubleValue);
+                    var v = (short) TypeConverter.ToInt32(value.DoubleValue);
                     var dest = block.AsSpan(byteIndex);
                     if (littleEndian)
                     {
@@ -239,20 +243,12 @@ public class JsArrayBuffer : ObjectInstance
                     return;
                 }
             case TypedArrayElementType.Int32:
+                WriteInt32(block, byteIndex, TypeConverter.ToInt32(value.DoubleValue), littleEndian);
+                return;
             case TypedArrayElementType.Uint32:
-                {
-                    var v = (int) DoubleToInt64(value.DoubleValue);
-                    var dest = block.AsSpan(byteIndex);
-                    if (littleEndian)
-                    {
-                        BinaryPrimitives.WriteInt32LittleEndian(dest, v);
-                    }
-                    else
-                    {
-                        BinaryPrimitives.WriteInt32BigEndian(dest, v);
-                    }
-                    return;
-                }
+                // ToUint32's in-range lane spares a value in [2^31, 2^32) the bit-level slow path of ToInt32.
+                WriteInt32(block, byteIndex, (int) TypeConverter.ToUint32(value.DoubleValue), littleEndian);
+                return;
             case TypedArrayElementType.BigInt64:
                 {
                     var v = TypeConverter.ToBigInt64(value.BigInteger);
@@ -293,10 +289,19 @@ public class JsArrayBuffer : ObjectInstance
         System.Array.Copy(rawBytes, 0, block, byteIndex, rawBytes.Length);
     }
 
-    // ℝ(value) truncated toward zero, with NaN, ±0 and ±∞ mapping to 0 — the integer conversion the
-    // spec's SetValueInBuffer applies before encoding an integer element type.
-    private static long DoubleToInt64(double doubleValue)
-        => double.IsNaN(doubleValue) || doubleValue == 0 || double.IsInfinity(doubleValue) ? 0 : (long) doubleValue;
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void WriteInt32(byte[] block, int byteIndex, int value, bool littleEndian)
+    {
+        var dest = block.AsSpan(byteIndex);
+        if (littleEndian)
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(dest, value);
+        }
+        else
+        {
+            BinaryPrimitives.WriteInt32BigEndian(dest, value);
+        }
+    }
 
     private static byte[] FloatToRawBytes(TypedArrayElementType type, TypedArrayValue value)
     {

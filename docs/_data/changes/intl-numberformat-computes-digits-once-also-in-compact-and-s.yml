@@ -1,0 +1,7 @@
+page: intl
+kind: change
+title: "`Intl.NumberFormat` computes digits once, also in compact and scientific"
+v4: "format rounds at 15 significant digits; compact 999999 is 1000K; notations ignore `signDisplay` and significant-digit options."
+v5: "Up to 17 digits; 1M; these options apply; compact `resolvedOptions()` adds `minimumSignificantDigits`, `maximumSignificantDigits` and `roundingPriority` `morePrecision`."
+todo: "Update expected strings and `resolvedOptions()` snapshots of compact and scientific formatters."
+refs: [3517, 3529]

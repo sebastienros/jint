@@ -9,7 +9,7 @@ namespace Jint.Tests.Browser;
 /// <summary>
 /// <a href="https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#reflecting-content-attributes-in-idl-attributes">HTML
 /// §2.6.1's reflection</a>: the algorithms in <c>ReflectedAttribute</c>, and the members
-/// <c>overrides.json</c>'s <c>reflected</c> list wires them onto.
+/// <c>contract.json</c> wires them onto.
 /// </summary>
 /// <remarks>
 /// <para>

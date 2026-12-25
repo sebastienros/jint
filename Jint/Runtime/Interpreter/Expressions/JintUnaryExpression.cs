@@ -185,6 +185,72 @@ internal sealed class JintUnaryExpression : JintExpression
         return base.GetBooleanValue(context);
     }
 
+    internal override JsValue? EvaluateNumberOrValue(EvaluationContext context, out double number)
+    {
+        if (_operator is Operator.UnaryNegation or Operator.BitwiseNot or Operator.UnaryPlus
+            && !context.OperatorOverloadingAllowed
+            && context.Engine is { ExecutionContext.Suspendable: null })
+        {
+            context.LastSyntaxElement = _expression;
+            var argVal = _argument.EvaluateNumberOrValue(context, out var argNum);
+            if (argVal is null)
+            {
+                if (_operator == Operator.UnaryNegation)
+                {
+                    number = -argNum;
+                }
+                else if (_operator == Operator.UnaryPlus)
+                {
+                    number = argNum;
+                }
+                else
+                {
+                    var intVal = (int) argNum;
+                    if (intVal != argNum)
+                    {
+                        intVal = TypeConverter.ToInt32(argNum);
+                    }
+                    number = ~intVal;
+                }
+
+                return null;
+            }
+
+            if (context.IsSuspended())
+            {
+                number = 0;
+                return JsValue.Undefined;
+            }
+
+            switch (_operator)
+            {
+                case Operator.UnaryPlus:
+                    number = TypeConverter.ToNumber(argVal);
+                    return null;
+                case Operator.UnaryNegation:
+                    var minusRes = EvaluateMinus(argVal);
+                    if (minusRes.IsNumber())
+                    {
+                        number = Unsafe.As<JsNumber>(minusRes)._value;
+                        return null;
+                    }
+                    number = 0;
+                    return minusRes;
+                case Operator.BitwiseNot:
+                    var numeric = TypeConverter.ToNumeric(argVal);
+                    if (numeric.IsNumber())
+                    {
+                        number = ~TypeConverter.ToInt32(numeric);
+                        return null;
+                    }
+                    number = 0;
+                    return JsBigInt.Create(~numeric.AsBigInt());
+            }
+        }
+
+        return base.EvaluateNumberOrValue(context, out number);
+    }
+
     private JsValue EvaluateJsValue(EvaluationContext context)
     {
         var engine = context.Engine;
@@ -208,6 +274,20 @@ internal sealed class JintUnaryExpression : JintExpression
                 }
             case Operator.UnaryNegation:
                 {
+                    if (!context.OperatorOverloadingAllowed && engine?.ExecutionContext.Suspendable is null)
+                    {
+                        var argVal = _argument.EvaluateNumberOrValue(context, out var argNum);
+                        if (argVal is null)
+                        {
+                            return JsNumber.Create(-argNum);
+                        }
+                        if (context.IsSuspended())
+                        {
+                            return JsValue.Undefined;
+                        }
+                        return EvaluateMinus(argVal);
+                    }
+
                     var v = _argument.GetValue(context);
                     if (context.IsSuspended())
                     {
@@ -224,6 +304,28 @@ internal sealed class JintUnaryExpression : JintExpression
                 }
             case Operator.BitwiseNot:
                 {
+                    if (!context.OperatorOverloadingAllowed && engine?.ExecutionContext.Suspendable is null)
+                    {
+                        var argVal = _argument.EvaluateNumberOrValue(context, out var argNum);
+                        if (argVal is null)
+                        {
+                            var intVal = (int) argNum;
+                            if (intVal != argNum)
+                            {
+                                intVal = TypeConverter.ToInt32(argNum);
+                            }
+                            return JsNumber.Create(~intVal);
+                        }
+                        if (context.IsSuspended())
+                        {
+                            return JsValue.Undefined;
+                        }
+                        var numeric = TypeConverter.ToNumeric(argVal);
+                        return numeric.IsNumber()
+                            ? JsNumber.Create(~TypeConverter.ToInt32(numeric))
+                            : JsBigInt.Create(~numeric.AsBigInt());
+                    }
+
                     var v = _argument.GetValue(context);
                     if (context.IsSuspended())
                     {
@@ -326,9 +428,10 @@ internal sealed class JintUnaryExpression : JintExpression
                 }
 
                 var bindings = (Environment) r.Base;
+                var bindingName = r.ReferencedName.ToString();
                 engine._referencePool.Return(r);
 
-                return bindings.DeleteBinding(r.ReferencedName.ToString()) ? JsBoolean.True : JsBoolean.False;
+                return bindings.DeleteBinding(bindingName) ? JsBoolean.True : JsBoolean.False;
 
             case Operator.Void:
                 _argument.GetValue(context);
@@ -364,8 +467,21 @@ internal sealed class JintUnaryExpression : JintExpression
         return JsBigInt.Create(BigInteger.Negate(bigInt));
     }
 
-    internal static bool TryOperatorOverloading(EvaluationContext context, JsValue value, string clrName, [NotNullWhen(true)] out JsValue? result) =>
-        HostInterop.Instance.TryUnaryOperator(context, value, clrName, out result);
+    /// <summary>
+    /// Calls the CLR operator a host operand declares under <paramref name="clrName"/>, if there is one. Only a
+    /// <see cref="JintBinaryExpression.IsHostOperand">host operand</see> is offered to the lookup: a BigInt, a
+    /// number or a Date has a CLR form with operators of its own, and its meaning is the specification's.
+    /// </summary>
+    internal static bool TryOperatorOverloading(EvaluationContext context, JsValue value, string clrName, [NotNullWhen(true)] out JsValue? result)
+    {
+        if (!JintBinaryExpression.IsHostOperand(value))
+        {
+            result = null;
+            return false;
+        }
+
+        return HostInterop.Instance.TryUnaryOperator(context, value, clrName, out result);
+    }
 
     internal static bool TryOperatorOverloadingWithReflection(EvaluationContext context, JsValue value, string clrName, [NotNullWhen(true)] out JsValue? result)
     {

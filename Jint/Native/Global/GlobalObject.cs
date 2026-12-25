@@ -185,9 +185,10 @@ public sealed partial class GlobalObject : ObjectInstance
 
             if (c == '.')
             {
-                if (dotFound)
+                // StrDecimalLiteral has one point and it comes before the exponent: "1e5.5" is the prefix
+                // "1e5" followed by something that is not part of it.
+                if (dotFound || exponentFound)
                 {
-                    // does not look right
                     break;
                 }
 
@@ -431,6 +432,9 @@ uriError:
         return Decode(uri, null);
     }
 
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-decode
+    /// </summary>
     [MethodImpl(512)]
     private JsValue Decode(string uri, SearchValues<char>? reservedSet)
     {
@@ -535,12 +539,12 @@ uriError:
                     {
                         case 2:
                             {
-                                // Overlong encoding check for 2-byte sequences
                                 var x = octets[0] & 0x1F;
                                 var y = octets[1] & 0x3F;
                                 var codepoint = (x << 6) | y;
 
-                                if (codepoint < 0x80) // 2-byte should be ≥ 0x80
+                                // Overlong: fits in one byte
+                                if (codepoint < 0x80)
                                 {
                                     goto uriError;
                                 }
@@ -550,13 +554,13 @@ uriError:
                             }
                         case 3:
                             {
-                                // Reserved surrogate pair (U+D800-DFFF)
                                 var x = octets[0] & 0x0F;
                                 var y = octets[1] & 0x3F;
                                 var z = octets[2] & 0x3F;
                                 var codepoint = (x << 12) | (y << 6) | z;
 
-                                if (codepoint is >= 0xD800 and <= 0xDFFF)
+                                // Overlong: fits in two bytes; or a surrogate (U+D800-DFFF)
+                                if (codepoint is < 0x800 or (>= 0xD800 and <= 0xDFFF))
                                 {
                                     goto uriError;
                                 }
@@ -572,7 +576,8 @@ uriError:
                                 var w = octets[3] & 0x3F;
                                 var codepoint = (x << 18) | (y << 12) | (z << 6) | w;
 
-                                if (codepoint > 0x10FFFF)
+                                // Overlong: fits in three bytes; or past the last code point
+                                if (codepoint is < 0x10000 or > 0x10FFFF)
                                 {
                                     goto uriError;
                                 }

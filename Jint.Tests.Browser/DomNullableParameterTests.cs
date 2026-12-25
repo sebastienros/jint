@@ -6,8 +6,7 @@ namespace Jint.Tests.Browser;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Which arguments those are is read from the former DOM integration's own nullable-reference metadata, narrowed by
-/// <c>overrides.json</c>'s <c>nonNullableParameters</c> where the annotation is wider than the standard.
+/// Which arguments those are is stated by the member bodies in <c>contract.json</c>.
 /// Every namespaced member is in the first group and it is the group a page notices: <c>getAttributeNS(null,
 /// name)</c> is how a library reads an attribute in no namespace, and with the argument converted as a plain
 /// <c>DOMString</c> it looked for a namespace literally spelled <c>"null"</c> and answered <c>null</c> for
@@ -83,9 +82,7 @@ public sealed class DomNullableParameterTests
         using var fixture = DomTestFixture.Create(Page);
 
         // https://dom.spec.whatwg.org/#dom-element-setattributens — only the namespace is nullable; the value
-        // is a plain DOMString, so null converts to the four characters. the former DOM integration annotates the parameter
-        // nullable because its own setter reads null as removing the attribute, and overrides.json's
-        // nonNullableParameters is what stops that annotation reaching the binding.
+        // is a plain DOMString, so null converts to the four characters.
         fixture.Execute("document.getElementById('a').setAttributeNS(null, 'data-y', null);");
         fixture.Text("document.getElementById('a').getAttribute('data-y')").Should().Be("null");
         fixture.Bool("document.getElementById('a').hasAttribute('data-y')").Should().BeTrue();

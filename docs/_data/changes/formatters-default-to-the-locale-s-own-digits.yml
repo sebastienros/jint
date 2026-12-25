@@ -1,0 +1,9 @@
+page: intl
+kind: change
+title: "Formatters default to the locale's own digits"
+v4: "Every locale wrote Latin digits unless asked otherwise."
+v5: "Many locales, among them ar-EG, fa, bn, mr, ne and my, write their own digits."
+todo: "Where output is parsed or stored, pass `numberingSystem`: \"latn\" or the tag extension -u-nu-latn."
+restore: "class Latin : DefaultCldrProvider { public override string? GetDefaultNumberingSystem(string locale) => \"latn\"; }"
+must: true
+refs: [4886]

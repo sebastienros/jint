@@ -116,8 +116,8 @@ public abstract class ArrayLikeObject : ObjectInstance, INamedProjection
 
     // The inherited-`length` lane's guard state, and the whole of it. It is the prototype-method inline
     // cache's guard set written per instance rather than per call site, because the sites that read a
-    // collection's length are not all interpreter nodes: the loop-test lane, the member lane, GetLength and
-    // GetLongLength (which is where the Array.prototype generics and the array iterator arrive, once per
+    // collection's length are not all interpreter nodes: the loop-test lane, the member lane, LengthOfArrayLike
+    // and GetLongLength (which is where the Array.prototype generics and the array iterator arrive, once per
     // element) all ask the same question of the same object. Three facts are pinned, and the three tamper
     // shapes the web-platform-tests define map onto them one for one - an own `length` on the instance moves
     // _propertiesVersion, re-pointing the object moves the prototype, and redefining the accessor on the
@@ -662,13 +662,11 @@ public abstract class ArrayLikeObject : ObjectInstance, INamedProjection
         return base.DefineOwnProperty(property, desc);
     }
 
-    internal sealed override bool IsArrayLike => true;
-
-    internal sealed override uint GetLength() => TryReadLength(out var length) ? length : base.GetLength();
+    internal sealed override ulong LengthOfArrayLike() => GetLongLength();
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal ulong GetLongLength()
-        => TryReadLength(out var length) ? length : TypeConverter.ToLength(Get(CommonProperties.Length));
+        => TryReadLength(out var length) ? length : base.LengthOfArrayLike();
 
     /// <summary>
     /// <see cref="Length"/>, when reading it is indistinguishable from <c>[[Get]]("length")</c> - or

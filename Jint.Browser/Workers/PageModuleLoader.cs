@@ -145,12 +145,16 @@ internal sealed class PageModuleLoader : ModuleLoader
             return "";
         }
 
-        return LoadScript(engine, uri, _credentials);
+        return LoadScript(engine, uri, _credentials, cors: true);
     }
 
     /// <summary>Fetches classic worker source through the module loader's bounded network path.</summary>
-    /// <remarks>https://html.spec.whatwg.org/multipage/webappapis.html#fetch-a-classic-worker-script</remarks>
-    internal string LoadScript(Engine engine, Uri uri, string credentials, bool classic = false)
+    /// <remarks>
+    /// https://html.spec.whatwg.org/multipage/webappapis.html#fetch-a-classic-worker-script. <c>cors</c> marks a
+    /// module script's <c>cors</c>-mode fetch; a classic script - the worker's own, or one <c>importScripts</c>
+    /// asks for - is a no-cors load, run but never read.
+    /// </remarks>
+    internal string LoadScript(Engine engine, Uri uri, string credentials, bool classic = false, bool cors = false)
     {
         var isMainScript = !_mainScriptLoaded && _sharedWorkerUrl is not null && uri == _sharedWorkerUrl;
         bool Allowed(Uri target) => _network.UrlFilter(target)
@@ -194,6 +198,12 @@ internal sealed class PageModuleLoader : ModuleLoader
             SameOriginReference = origin,
             CookieJar = _network.CookieJar,
             UserAgent = _userAgent,
+
+            // A module import is a "cors"-mode fetch; without the check a worker could read any other
+            // origin's JSON or text through import(), with that origin's cookies from a SharedWorker created
+            // with credentials: 'include'.
+            // https://html.spec.whatwg.org/multipage/webappapis.html#fetch-a-single-module-script
+            EnforceCors = cors,
         };
 
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(

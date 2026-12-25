@@ -32,13 +32,16 @@ second bus:
 | a form submits or resets | `invalid` at each failing control, `submit` (cancelable, carrying the `submitter`), `reset` (cancelable) | `Events/FormSubmission` |
 | focus moves | `blur`, `focusout`, `focus`, `focusin`, and `change` for a control the user edited | `Events/FocusController` |
 | a key edits a text control | `keydown`, `keypress`, `beforeinput` (cancelable), `input`, `keyup` | `Events/InputDispatcher`, `Events/TextEditing`, `Events/ContentEditing` ([below](#the-keyboard-and-the-editor-under-it)) |
+| a popover shows or hides | `beforetoggle` (cancelable when showing), then a queued, coalesced `toggle`, both carrying the invoker as `source` | `Dom/BrowserPopovers`: `showPopover`/`hidePopover`/`togglePopover`, a `popovertarget` button's activation behaviour, light dismiss from a trusted press and release in `InputDispatcher`, and <kbd>Escape</kbd> as the close request |
 | the selection moves | `selectionchange`, queued and coalesced | `Events/SelectionChange`, from `Events/TextEditing` for a text control and from `Dom/Views/JsSelection` for the document |
+| the mouse drags a draggable element | `dragstart`, `drag`, `dragenter`, `dragover`, `dragleave`, `drop`, `dragend` | `Events/InputDispatcher.Drag` |
+| a dialog opens or closes | `beforetoggle` (cancelable when opening), then a queued, coalesced `toggle`; a queued `close` when it closes | `Dom/BrowserDialogState` |
 | a client drives a touch | `touchstart`, `touchmove`, `touchend`, `touchcancel`, and the four compatibility mouse events a tap leaves | `Events/InputDispatcher.Touch` ([below](#touch-a-gesture-outlives-the-command)) |
 
 Every listener on that table returns to a microtask checkpoint, because the point that fires it is a turn of the loop rather than a script — see [`Jint/WebApi/AGENTS.md`](../../Jint/WebApi/AGENTS.md#web-apis). `AnimationFrameLane` owes the same cleanup by hand, since one frame is one job over many callbacks.
 
-`toggle` and `selectionchange` are the two that are **queued** rather than fired in place, on the engine's
-own task queue, because their specifications say so — a test that clicks a `<summary>` or moves the caret has
+`toggle`, `selectionchange`, a dialog's `close` and a text control's `select` are **queued** rather than fired in place, on the engine's
+own task queue (a dialog's and a popover's `toggle` through one `Events/ToggleTaskTracker`), because their specifications say so — a test that clicks a `<summary>` or moves the caret has
 to pump before it sees the event. `selectionchange` is also **coalesced**: the Selection API gives each
 document and each text control a *has scheduled selectionchange event* flag, so a script that moves the
 caret ten times in one turn is heard once, after its own code returns. **Where it is fired is the target's
@@ -53,11 +56,19 @@ rollback included. A link to follow, a form to submit and a file chooser to open
 `Events/BrowserActivationHost`, whose default *records* rather than acting; the page runtime replaces it
 through `BrowserEventRealm.ActivationHost`. A colour or date picker has nothing to pick
 with and is honestly nothing rather than a guessed value. Focusability is computed from the element's kind and
-its `tabindex` content attribute, not the reflected `tabIndex` default.
+its `tabindex` content attribute, not the reflected `tabIndex` default, and then from the cascade: an element
+that is not *being rendered* — `display: none` on it or a flat-tree ancestor, or its own
+`visibility: hidden|collapse` — is refused to `focus()` and skipped by <kbd>Tab</kbd>, the box test
+`checkVisibility()` asks. Past the last element <kbd>Tab</kbd> leaves focus at the body, as Chromium does,
+and only the next press wraps.
 **DOM queries and stylesheet selectors consume Browser state.** `DomSelectors` and
-`NativeCssStyleSheets.CreateQuery` pass focus, pointer-press and fragment-target identities through the
+`NativeCssStyleSheets.CreateQuery` pass focus, pointer-press, pointer-hover and fragment-target identities through the
 native `SelectorEnvironment`, with `BrowserSelectorControlFacts` supplying control state. Do not introduce
-an independent focus model for selectors.
+an independent focus model for selectors. `:focus-visible` is the one heuristic in it: `FocusController.Focus` takes a
+`FocusOrigin` — `Keyboard` from <kbd>Tab</kbd>, `Pointer` from a trusted press or tap, `Script` for everything
+else — and decides `BrowserEventRealm.FocusIndicated` as Chromium does; a key press indicates the focused
+element in `InputDispatcher.DispatchKey`, and a text-entry control matches whatever the flag says. A new
+caller that stands in for a user passes its origin; one that does not leaves `Script`.
 
 **Handler content attributes need no native mutation subscription.** The attribute's
 text *is* the state: a handler slot records which text it was last reconciled against, and any difference is
@@ -71,14 +82,14 @@ it to the **window** and `load` never touches the body: `EventHandlerContentAttr
 builds that wrapper once when the parse ends.
 
 **An interface a page can construct is not the same thing as an event the runtime fires, and the second is
-not a reason to skip the first.** `BrowserEventInterfaces` builds `DragEvent`, `StorageEvent` and the two
-device events, and the table above raises none of them: there is no drag, no second document sharing a
-storage area and no sensor. What a page does with them is construct one from its
-dictionary and dispatch it itself, which is what every synthetic-drag library, every storage-sync shim and
+not a reason to skip the first.** `BrowserEventInterfaces` builds `StorageEvent` and the two
+device events, and nothing here raises them: a write to a storage area another page of the context shares
+notifies nobody, and there is no sensor. What a page does with them is construct one from its
+dictionary and dispatch it itself, which is what every synthetic-drag library (`DragEvent`), every storage-sync shim and
 `document.createEvent`'s alias table need — so where a member's value would come from state this browser has
 none of, the standard's construction-from-dictionary semantics are implemented in full and the class says
 which state is missing. Two of them own more than an `Event`: `DragEvent` carries the real `DataTransfer`
-`Dom/Files/` already builds, and `TouchEvent` — which *is* fired, by the row the table gained — carries
+`Dom/Files/` already builds, and `TouchEvent` carries
 `Touch` and `TouchList`, which are
 hand-written in `Events/TouchInterfaces`, not generated native DOM wrappers.
 **Detection stays a client's decision**: the four
@@ -129,10 +140,11 @@ with the other. The result lives on the *element* — a weak table on `BrowserEv
 mouse press target — rather than on the event, because `new FormData(form, submitter)` reads it arbitrarily
 long afterwards. `Runtime/FormSubmitter` appends x then y, with a name prefix only when nonempty. Its
 inventory is submittable controls, not `form.elements`, which excludes image inputs: native tree traversal
-and `HtmlFormOwner` supply tree order and external association. **The position is in the flat
-box model's geometry** and so can exceed the image's own `naturalWidth`; [`../Dom/divergences.md`](../Dom/divergences.md)
-records why clamping it to the image would be a second geometry disagreeing with the one every box, hit test
-and `offsetX` already answers from.
+and `HtmlFormOwner` supply tree order and external association. **The position starts at the
+edge of the image, inside the button's border and padding**, so a click on either is negative, as in HTML and
+Firefox; Chromium and WebKit submit `offsetX`, which starts inside the border alone. It is in the flat box model's
+geometry and so can exceed the image's own `naturalWidth`: clamping it to the image would be a second geometry
+disagreeing with the one every box, hit test and `offsetX` already answers from.
 
 ### Touch: a gesture outlives the command
 

@@ -67,11 +67,13 @@ public sealed class PageInputTests
     {
         await using var browser = new Browser();
         var page = await browser.NewPageAsync();
+        // min-width:0 lets the 64px item shrink below its button, which then overflows it over the target, as in a
+        // browser; without it the item's automatic minimum keeps the button's 1280px and nothing covers the target.
         await page.SetContentAsync("""
             <!doctype html>
             <div style="display:flex;direction:rtl">
                 <div id=target style="flex:1"><span>A</span><span>B</span><span>C</span></div>
-                <div style="flex:0 0 64px;display:flex;direction:ltr"><button id=cover style="flex:0 0 1280px"><span>cover</span></button></div>
+                <div style="flex:0 0 64px;min-width:0;display:flex;direction:ltr"><button id=cover style="flex:0 0 1280px"><span>cover</span></button></div>
             </div>
             <script>
             window.inputEvents=[];
@@ -289,6 +291,24 @@ public sealed class PageInputTests
         await page.SetContentAsync($"<!doctype html><input id='field' type='{type}' {attribute}>");
 
         (await page.FillAsync("#field", "2026-10-26")).Should().BeFalse();
+    }
+
+    // https://github.com/sebastienros/jint/issues/4618 — a control that is not being rendered cannot take
+    // focus, so neither a fill nor typing reaches it, and the keys do not land in the control that kept focus.
+    [TestCase("<div style='display:none'><input id=field></div>", "text")]
+    [TestCase("<input id=field style='visibility:hidden'>", "text")]
+    [TestCase("<div style='display:none'><input id=field type=date></div>", "2026-10-26")]
+    public async Task FillAndTypeRefuseAControlThatIsNotRendered(string markup, string value)
+    {
+        await using var browser = new Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<!doctype html><input id=keeper>" + markup);
+        await page.EvaluateAsync("keeper.focus()");
+
+        (await page.FillAsync("#field", value)).Should().BeFalse();
+        (await page.TypeAsync("#field", value)).Should().BeFalse();
+
+        (await page.EvaluateAsync<string>("field.value + '|' + keeper.value + '|' + document.activeElement.id")).Should().Be("||keeper");
     }
 
     [TestCase(KeyModifiers.Control, "true:false")]

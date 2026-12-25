@@ -22,6 +22,21 @@ public class DelegateWrapperTests
         engine.Evaluate("argsConcat == 'string string number'").AsBoolean().Should().BeTrue();
     }
 
+    /// <summary>
+    /// A publication without reflection has no conversions, whatever the script passes: the host is told which switch
+    /// that is, as docs/_content/reference/native-aot.md says, and the script gets no TypeError to catch.
+    /// </summary>
+    [Test]
+    public void AReflectionFreePublicationNamesItsSwitch()
+    {
+        var engine = new Engine(options => options.SetTypeConverter(_ => new ReflectionFreeTypeConverter()));
+        engine.SetValue("f", new Func<int, int>(x => x));
+
+        engine.Evaluate("f(1)").AsNumber().Should().Be(1);
+        Invoking(() => engine.Evaluate("try { f(1.5) } catch { }"))
+            .Should().Throw<NotSupportedException>().WithMessage(NativeHostInterop.ConversionMessage);
+    }
+
     private static void RegisterCallback(CallbackAction callback, params object[] arguments)
     {
         callback.Invoke(arguments);

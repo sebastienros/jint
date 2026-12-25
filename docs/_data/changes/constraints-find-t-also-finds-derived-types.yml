@@ -1,0 +1,4 @@
+page: limits
+kind: fix
+title: "`Constraints.Find<T>()` also finds derived types"
+refs: [3309]

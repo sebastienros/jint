@@ -79,9 +79,19 @@ internal static class FileApi
 
         var writer = new ArrayBufferWriter<byte>();
         var iterator = parts.GetIterator(realm);
-        while (iterator.TryIteratorStepValue(out var element))
+        try
         {
-            AppendBlobPart(writer, element);
+            while (iterator.TryIteratorStepValue(out var element))
+            {
+                AppendBlobPart(writer, element);
+            }
+        }
+        catch
+        {
+            // A part whose conversion threw closes the iterator; a step that threw left the record done
+            // (sebastienros/jint#4431).
+            iterator.CloseIfNotDone(CompletionType.Throw);
+            throw;
         }
 
         return writer.WrittenSpan.ToArray();
@@ -130,7 +140,7 @@ internal static class FileApi
                 return true;
 
             case JsTypedArray typedArray:
-                bytes = ViewBytes(typedArray);
+                bytes = typedArray.GetViewedBytes();
                 return true;
 
             case JsDataView dataView:
@@ -141,21 +151,6 @@ internal static class FileApi
                 bytes = default;
                 return false;
         }
-    }
-
-    private static ReadOnlySpan<byte> ViewBytes(JsTypedArray typedArray)
-    {
-        var data = typedArray._viewedArrayBuffer.ArrayBufferData;
-        if (data is null)
-        {
-            return default;
-        }
-
-        // Length answers 0 for a view that has gone out of bounds over a resizable buffer, but the offset
-        // it was created with can still be past the end of the shrunken block, so clamp both.
-        var offset = System.Math.Min(typedArray._byteOffset, data.Length);
-        var byteLength = System.Math.Min((int) typedArray.Length * typedArray._arrayElementType.GetElementSize(), data.Length - offset);
-        return data.AsSpan(offset, byteLength);
     }
 
     private static ReadOnlySpan<byte> ViewBytes(JsDataView dataView)

@@ -1,0 +1,9 @@
+page: clr
+kind: change
+title: "CLR arrays cross into script as copies"
+v4: "`T[]` is a live, fixed-size view: writes on either side are seen by the other."
+v5: "`T[]` becomes a JavaScript array. Reading the same array again usually returns the first copy, without later host changes."
+todo: "Set `LiveView` for shared arrays; writes also need `AllowWrite`. For a new copy per read: `options.Interop.CacheRecentObjectWrappers = false`."
+restore: "options.Interop.ArrayConversion = ArrayConversionMode.LiveView; options.Interop.AllowWrite = true;"
+must: true
+refs: [3056]

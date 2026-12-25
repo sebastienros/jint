@@ -1,0 +1,7 @@
+page: limits
+kind: change
+title: "`LimitExecutionTime` counts work, not waiting"
+v4: "The clock ran on while the script awaited; the script then failed with `TimeoutException`."
+v5: "The clock stops while the engine waits. `PromiseTimeout`, 10 seconds by default, still limits the wait."
+todo: "To limit the total time, pass a `CancellationToken` to the `*Async` call. `OperationDeadlineConstraint` acts only when script runs."
+refs: [4955]

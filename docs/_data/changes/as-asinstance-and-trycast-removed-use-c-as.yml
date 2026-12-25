@@ -1,0 +1,8 @@
+page: values
+kind: change
+title: "`As`, `AsInstance` and `TryCast` removed: use C# `as`"
+v4: "Four `JsValueExtensions` methods wrap the `as` operator; `AsInstance` returns `null` despite a non-nullable type."
+v5: "Removed."
+todo: "Write `value as T`, `value is T t`, or `(T) value`; handle the failure where the test is false."
+must: true
+refs: [3319]

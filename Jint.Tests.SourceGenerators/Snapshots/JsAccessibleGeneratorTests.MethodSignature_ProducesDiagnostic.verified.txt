@@ -1,144 +1,27 @@
-﻿{
-  Diagnostics: [
-    {
-      Location: /*
+﻿(13,23)-(13,30): info JINT033: Method 'Utility' on 'Model' is reached through reflection: it is static, and the generated read, write and invoke lanes are instance lanes
+        public static int Utility() => 0;
+                          ^^^^^^^
 
-    public static int Utility() => 0;
-                      ^^^^^^^
-    public T Generic<T>(JsValue value) => default;
-*/
- : (12,22)-(12,29),
-      Message: Method 'Utility' on 'Model' is reached through reflection: it is static, and the generated read, write and invoke lanes are instance lanes,
-      Severity: Info,
-      WarningLevel: 1,
-      Descriptor: {
-        Id: JINT033,
-        Title: [JsAccessible] method signature is outside the generated lane,
-        MessageFormat: Method '{0}' on '{1}' is reached through reflection: {2},
-        Category: Jint.SourceGenerators,
-        DefaultSeverity: Info,
-        IsEnabledByDefault: true
-      }
-    },
-    {
-      Location: /*
-    public static int Utility() => 0;
-    public T Generic<T>(JsValue value) => default;
-             ^^^^^^^
-    public ref int Slot() => ref _slot;
-*/
- : (13,13)-(13,20),
-      Message: Method 'Generic' on 'Model' is reached through reflection: it is generic, and its type arguments are chosen per call,
-      Severity: Info,
-      WarningLevel: 1,
-      Descriptor: {
-        Id: JINT033,
-        Title: [JsAccessible] method signature is outside the generated lane,
-        MessageFormat: Method '{0}' on '{1}' is reached through reflection: {2},
-        Category: Jint.SourceGenerators,
-        DefaultSeverity: Info,
-        IsEnabledByDefault: true
-      }
-    },
-    {
-      Location: /*
-    public T Generic<T>(JsValue value) => default;
-    public ref int Slot() => ref _slot;
-                   ^^^^
-    public JsValue Coerced(string text) => text;
-*/
- : (14,19)-(14,23),
-      Message: Method 'Slot' on 'Model' is reached through reflection: it returns by reference,
-      Severity: Info,
-      WarningLevel: 1,
-      Descriptor: {
-        Id: JINT033,
-        Title: [JsAccessible] method signature is outside the generated lane,
-        MessageFormat: Method '{0}' on '{1}' is reached through reflection: {2},
-        Category: Jint.SourceGenerators,
-        DefaultSeverity: Info,
-        IsEnabledByDefault: true
-      }
-    },
-    {
-      Location: /*
-    public ref int Slot() => ref _slot;
-    public JsValue Coerced(string text) => text;
-                                  ^^^^
-    public JsValue Defaulted(JsValue value, JsValue other = null) => value;
-*/
- : (15,34)-(15,38),
-      Message: Method 'Coerced' on 'Model' is reached through reflection: parameter 'text' is typed 'string' rather than JsValue, so its reflected binding is a conversion chain steered by engine options,
-      Severity: Info,
-      WarningLevel: 1,
-      Descriptor: {
-        Id: JINT033,
-        Title: [JsAccessible] method signature is outside the generated lane,
-        MessageFormat: Method '{0}' on '{1}' is reached through reflection: {2},
-        Category: Jint.SourceGenerators,
-        DefaultSeverity: Info,
-        IsEnabledByDefault: true
-      }
-    },
-    {
-      Location: /*
-    public JsValue Coerced(string text) => text;
-    public JsValue Defaulted(JsValue value, JsValue other = null) => value;
-                                                    ^^^^^
-    public JsValue Spread(params JsValue[] values) => values[0];
-*/
- : (16,52)-(16,57),
-      Message: Method 'Defaulted' on 'Model' is reached through reflection: parameter 'other' is optional, and its default is applied by the reflected binder,
-      Severity: Info,
-      WarningLevel: 1,
-      Descriptor: {
-        Id: JINT033,
-        Title: [JsAccessible] method signature is outside the generated lane,
-        MessageFormat: Method '{0}' on '{1}' is reached through reflection: {2},
-        Category: Jint.SourceGenerators,
-        DefaultSeverity: Info,
-        IsEnabledByDefault: true
-      }
-    },
-    {
-      Location: /*
-    public JsValue Defaulted(JsValue value, JsValue other = null) => value;
-    public JsValue Spread(params JsValue[] values) => values[0];
-                                           ^^^^^^
-    public JsValue ByRef(ref JsValue value) => value;
-*/
- : (17,43)-(17,49),
-      Message: Method 'Spread' on 'Model' is reached through reflection: parameter 'values' is a params parameter, whose reflected binding spreads the remaining arguments,
-      Severity: Info,
-      WarningLevel: 1,
-      Descriptor: {
-        Id: JINT033,
-        Title: [JsAccessible] method signature is outside the generated lane,
-        MessageFormat: Method '{0}' on '{1}' is reached through reflection: {2},
-        Category: Jint.SourceGenerators,
-        DefaultSeverity: Info,
-        IsEnabledByDefault: true
-      }
-    },
-    {
-      Location: /*
-    public JsValue Spread(params JsValue[] values) => values[0];
-    public JsValue ByRef(ref JsValue value) => value;
-                                     ^^^^^
-}
-*/
- : (18,37)-(18,42),
-      Message: Method 'ByRef' on 'Model' is reached through reflection: parameter 'value' is passed by reference,
-      Severity: Info,
-      WarningLevel: 1,
-      Descriptor: {
-        Id: JINT033,
-        Title: [JsAccessible] method signature is outside the generated lane,
-        MessageFormat: Method '{0}' on '{1}' is reached through reflection: {2},
-        Category: Jint.SourceGenerators,
-        DefaultSeverity: Info,
-        IsEnabledByDefault: true
-      }
-    }
-  ]
-}
+(14,14)-(14,21): info JINT033: Method 'Generic' on 'Model' is reached through reflection: it is generic, and its type arguments are chosen per call
+        public T Generic<T>(JsValue value) => default;
+                 ^^^^^^^
+
+(15,20)-(15,24): info JINT033: Method 'Slot' on 'Model' is reached through reflection: it returns by reference
+        public ref int Slot() => ref _slot;
+                       ^^^^
+
+(16,35)-(16,39): info JINT033: Method 'Coerced' on 'Model' is reached through reflection: parameter 'text' is typed 'string' rather than JsValue, so its reflected binding is a conversion chain steered by engine options
+        public JsValue Coerced(string text) => text;
+                                      ^^^^
+
+(17,53)-(17,58): info JINT033: Method 'Defaulted' on 'Model' is reached through reflection: parameter 'other' is optional, and its default is applied by the reflected binder
+        public JsValue Defaulted(JsValue value, JsValue other = null) => value;
+                                                        ^^^^^
+
+(18,44)-(18,50): info JINT033: Method 'Spread' on 'Model' is reached through reflection: parameter 'values' is a params parameter, whose reflected binding spreads the remaining arguments
+        public JsValue Spread(params JsValue[] values) => values[0];
+                                               ^^^^^^
+
+(19,38)-(19,43): info JINT033: Method 'ByRef' on 'Model' is reached through reflection: parameter 'value' is passed by reference
+        public JsValue ByRef(ref JsValue value) => value;
+                                         ^^^^^

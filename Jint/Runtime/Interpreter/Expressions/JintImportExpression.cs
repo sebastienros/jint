@@ -133,9 +133,9 @@ internal sealed class JintImportExpression : JintExpression
             var payload = new DynamicImportPayload(context.Engine, moduleRequest, promiseCapability);
             context.Engine._host.LoadImportedModule(referrer, moduleRequest, payload);
         }
-        catch (JavaScriptException e)
+        catch (Exception e) when (ThrowCompletion.Is(e))
         {
-            promiseCapability.Reject(e.Error);
+            promiseCapability.Reject(ThrowCompletion.ValueOf(e, context.Engine.Realm));
         }
 
         return promiseCapability.PromiseInstance;
@@ -198,12 +198,9 @@ internal sealed class JintSuspendableImportExpression : JintExpression
 
         JsValue specifier;
         if (suspendable is { IsResuming: true }
-            && suspendable.Data.TryGet(this, out ImportCallSuspendData? parked))
+            && suspendable.Data.TryTake(this, out ImportCallSuspendData? parked))
         {
-            // Taken back rather than read, so a throw out of the options below leaves nothing behind for the next
-            // evaluation of this site to mistake for its own. A second suspension parks it again.
-            suspendable.Data.Clear(this);
-            specifier = parked!.Specifier;
+            specifier = parked.Specifier;
         }
         else
         {

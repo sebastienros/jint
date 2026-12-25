@@ -260,8 +260,8 @@ internal static partial class InputDispatcher
         }
 
         var dom = runtime.Dom;
-        var layout = runtime.Layout.Current();
-        var hit = layout.ElementFromPoint(released.ClientX, released.ClientY) ?? document.DocumentElement;
+        var point = runtime.Layout.ReadPoint();
+        var hit = point.ElementFromPoint(released.ClientX, released.ClientY) ?? document.DocumentElement;
 
         if (hit is null)
         {
@@ -280,18 +280,24 @@ internal static partial class InputDispatcher
             modifiers);
 
         var events = BrowserEventRealm.Of(dom.Engine);
-        events.PendingImagePoint = ImagePointOf(hit, released.ClientX, released.ClientY, layout.ClientBoxOf);
+        events.PendingImagePoint = ImagePointOf(hit, released.ClientX, released.ClientY, point, runtime.Layout);
 
         try
         {
             Mouse(target, "mousemove", options, cancelable: true);
+
+            // No pointer event is fired for a touch, but a finger is a pointer to popover light dismiss
+            // (https://html.spec.whatwg.org/multipage/popover.html#light-dismiss-open-popovers), and a tap presses
+            // and releases at the one point.
+            Dom.BrowserPopovers.LightDismiss(dom, hit, pointerDown: true);
+            Dom.BrowserPopovers.LightDismiss(dom, hit, pointerDown: false);
 
             if (Mouse(target, "mousedown", options with { Buttons = 1 }, cancelable: true)
                 && NearestFocusable(dom, hit) is { } focusTarget)
             {
                 // https://html.spec.whatwg.org/multipage/interaction.html#focusing-steps — a tap focuses what
                 // it lands on unless the page cancelled the mousedown, which is the rule a press follows too.
-                FocusController.Focus(dom, focusTarget);
+                FocusController.Focus(dom, focusTarget, FocusOrigin.Pointer);
             }
 
             Mouse(target, "mouseup", options, cancelable: true);

@@ -11,11 +11,13 @@ public class PrototypeAccessorReceiverTests
     [Test]
     public void ArrayDestructuringPassesTheReceiverToAnInheritedLengthGetter()
     {
-        // Array destructuring probes 'length' via IsArrayLike before choosing between the
-        // array-like fast path and the iterator protocol. That probe walks the prototype
+        // Array destructuring used to probe 'length' via IsArrayLike before choosing between
+        // the array-like fast path and the iterator protocol. That probe walked the prototype
         // chain; running the class's `get length()` with the prototype as `this` made it
         // read an undefined backing field and throw instead of falling through to the
-        // iterator.
+        // iterator. The probe is gone (sebastienros/jint#4814: GetIterator reads nothing
+        // before @@iterator), so the getter no longer runs at all; the result still pins
+        // that the iterator protocol is what binds.
         var result = _engine.Evaluate("""
             class List {
                 constructor(items) { this._items = items; }

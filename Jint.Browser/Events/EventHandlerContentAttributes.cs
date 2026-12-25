@@ -303,7 +303,7 @@ internal static class EventHandlerContentAttributes
     /// </para>
     /// <para>
     /// It is reached from <c>DomHostHooks.SetAttribute</c> and <c>RemoveAttribute</c>, which is the seam the
-    /// override table already has for a member whose body this package owns. The two are the whole of what a
+    /// binding contract already has for a member whose body this package owns. The two are the whole of what a
     /// page uses; <c>setAttributeNS</c>, <c>toggleAttribute</c>, an <c>Attr</c>'s <c>value</c> and
     /// <c>NamedNodeMap</c> write to the same attribute without passing here, and a handler written that way
     /// is still reconciled at the next dispatch or IDL read — it merely takes its position then.
@@ -519,11 +519,31 @@ internal static class EventHandlerContentAttributes
                     : "event";
 
                 var sourceText = "function on" + _handlerType + "(" + parameters + ") {\n" + _body + "\n}";
+                var sourceName = SourceName();
 
-                // Retained deliberately and per handler, whatever the engine's own setting: `toString()` of a
-                // handler is what HTML specifies, and the text is one attribute long.
-                var parser = engine.GetParserFor(ScriptParsingOptions.RetainingDefault);
-                var script = parser.ParseScriptGuarded(realm, sourceText, source: SourceName(), strict: false);
+                // Reuse shared parsed ASTs across engines when default parsing constraints apply.
+                Script script;
+                if (Jint.DevTools.PreparedScriptCache.Suits(engine.Options))
+                {
+                    try
+                    {
+                        var prepared = Jint.DevTools.PreparedScriptCache.GetOrPrepare(
+                            sourceText, sourceName, line: 1, strict: false, retainSourceText: true);
+                        script = prepared.Program!;
+                    }
+                    catch (ScriptPreparationException)
+                    {
+                        var fallbackParser = engine.GetParserFor(ScriptParsingOptions.RetainingDefault);
+                        script = fallbackParser.ParseScriptGuarded(realm, sourceText, source: sourceName, strict: false);
+                    }
+                }
+                else
+                {
+                    // Retained deliberately and per handler, whatever the engine's own setting: `toString()` of a
+                    // handler is what HTML specifies, and the text is one attribute long.
+                    var parser = engine.GetParserFor(ScriptParsingOptions.RetainingDefault);
+                    script = parser.ParseScriptGuarded(realm, sourceText, source: sourceName, strict: false);
+                }
 
                 if (script.Body.Count != 1 || script.Body[0] is not FunctionDeclaration declaration)
                 {

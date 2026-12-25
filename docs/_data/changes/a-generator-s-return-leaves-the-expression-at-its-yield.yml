@@ -1,0 +1,5 @@
+page: language
+kind: fix
+title: "A generator's `return()` leaves the expression at its yield"
+also: "the next 4.x"
+refs: [4304]

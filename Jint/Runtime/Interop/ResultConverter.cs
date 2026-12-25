@@ -88,8 +88,10 @@ internal static class ResultConverter
                     return null!;
                 case NumberInstance numberInstance:
                     return numberInstance.NumberData._value;
+                // A host-supplied Regex round-trips as itself. A pattern written in script has no .NET
+                // equivalent - .NET Regex is not an ECMAScript engine - so it reaches the host as the JsRegExp.
                 case JsRegExp regexp:
-                    return regexp.Value;
+                    return regexp.HostRegex ?? (object) regexp;
                 case BigIntInstance bigIntInstance:
                     return bigIntInstance.BigIntData._value;
                 case JsPromise promise
@@ -127,11 +129,12 @@ internal static class ResultConverter
             Enter(array);
             try
             {
-                var length = array.GetLength();
-                CountProperties(length);
+                // The array can be a proxy, whose length is whatever its trap answers.
+                var length = array.LengthOfArrayLike();
+                CountProperties((long) length);
                 if (length > ClrLimits.MaxArrayLength)
                 {
-                    ThrowLimit(ResultLimit.PropertyCount, ClrLimits.MaxArrayLength, length);
+                    ThrowLimit(ResultLimit.PropertyCount, ClrLimits.MaxArrayLength, (long) length);
                 }
 
                 var result = new object?[length];
