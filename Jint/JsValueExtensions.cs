@@ -760,8 +760,8 @@ public static class JsValueExtensions
             // sets, so every hop of an asynchronous chain idled out the full poll slice before this
             // thread ran the continuation that could advance it. DrainEventLoopUntilSettled waits on the
             // enqueue signal too - running that work on this thread is the only way the promise can
-            // settle - and already carries the _waitingThreadId save/restore, its nesting, and the
-            // engine's cancellation constraint.
+            // settle - and already records this thread as a waiting one and carries the engine's
+            // cancellation constraint.
             if (!promise.Engine.DrainEventLoopUntilSettled(promise, timeout, cancellationToken))
             {
                 Throw.PromiseRejectedException($"Timeout of {timeout} reached");

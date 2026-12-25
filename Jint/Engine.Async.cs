@@ -225,17 +225,16 @@ public partial class Engine
                 }
 
                 // Woke up — take ownership of the event loop for this processing cycle.
-                // Setting _waitingThreadId prevents any other thread from processing
+                // BeginWait prevents any thread that is not waiting too from processing
                 // JavaScript continuations while we're running.
-                var previousWaitingThreadId = eventLoop._waitingThreadId;
-                eventLoop._waitingThreadId = Environment.CurrentManagedThreadId;
+                eventLoop.BeginWait();
                 try
                 {
                     RunAvailableContinuations();
                 }
                 finally
                 {
-                    eventLoop._waitingThreadId = previousWaitingThreadId;
+                    eventLoop.EndWait();
                 }
             }
         }

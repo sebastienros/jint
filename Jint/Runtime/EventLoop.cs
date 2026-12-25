@@ -73,12 +73,58 @@ internal sealed record EventLoop
     internal bool IsRunningJob => Volatile.Read(ref _isProcessing) == 1;
 
     /// <summary>
-    /// Tracks the thread ID of the thread that is currently waiting on a promise.
-    /// Only this thread (or any thread if -1) is allowed to process continuations.
+    /// The IDs of the threads that are currently waiting on a promise, one entry per wait, so a thread
+    /// that waits again inside a job it runs has two. Guarded by <see cref="_waitersLock"/>.
+    /// While there are any, only these threads are allowed to process continuations.
     /// This prevents background threads (e.g., Task.ContinueWith callbacks) from
     /// executing JavaScript code on the Engine.
     /// </summary>
-    internal volatile int _waitingThreadId = -1;
+    /// <remarks>
+    /// Waits on different threads can overlap and end in any order, so each one takes out its own entry
+    /// rather than putting back what it found.
+    /// </remarks>
+    private List<int>? _waitingThreads;
+
+    /// <summary>
+    /// The number of <see cref="_waitingThreads"/>, readable without the lock: an engine nobody waits on
+    /// drains without taking it.
+    /// </summary>
+    private volatile int _waitingThreadCount;
+
+    /// <summary>
+    /// Records the calling thread as one that waits on a promise. The same thread must call
+    /// <see cref="EndWait"/> when the wait is over.
+    /// </summary>
+    internal void BeginWait()
+    {
+        lock (_waitersLock)
+        {
+            var waitingThreads = _waitingThreads ??= new List<int>();
+            waitingThreads.Add(Environment.CurrentManagedThreadId);
+            _waitingThreadCount = waitingThreads.Count;
+        }
+    }
+
+    /// <summary>
+    /// Ends a wait the calling thread started with <see cref="BeginWait"/>.
+    /// </summary>
+    internal void EndWait()
+    {
+        lock (_waitersLock)
+        {
+            var waitingThreads = _waitingThreads!;
+            waitingThreads.Remove(Environment.CurrentManagedThreadId);
+            _waitingThreadCount = waitingThreads.Count;
+        }
+    }
+
+    private bool IsWaitingThread()
+    {
+        lock (_waitersLock)
+        {
+            return _waitingThreads!.Contains(Environment.CurrentManagedThreadId);
+        }
+    }
 
     /// <summary>
     /// Async wake signals registered by callers of <see cref="WaitForEventAsync(CancellationToken)"/>.
@@ -312,11 +358,10 @@ internal sealed record EventLoop
 
     public void RunAvailableContinuations(Engine engine)
     {
-        // If there's a waiting thread (e.g., in UnwrapIfPromise), only that thread
+        // If there are waiting threads (e.g., in UnwrapIfPromise), only those
         // should execute continuations. This prevents background threads (from Task
         // completions) from executing JavaScript on the Engine.
-        var waitingThreadId = _waitingThreadId;
-        if (waitingThreadId != -1 && Environment.CurrentManagedThreadId != waitingThreadId)
+        if (_waitingThreadCount != 0 && !IsWaitingThread())
         {
             return;
         }

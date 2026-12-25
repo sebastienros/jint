@@ -2672,8 +2672,8 @@ public class AsyncTests
     [Fact]
     public async Task MixedSyncThenAsyncOnSameEngineShouldWork()
     {
-        // Sync Evaluate+UnwrapIfPromise sets _waitingThreadId during the spin-wait.
-        // A subsequent EvaluateAsync must not be blocked by a leftover _waitingThreadId
+        // Sync Evaluate+UnwrapIfPromise records its thread as a waiting one during the spin-wait.
+        // A subsequent EvaluateAsync must not be blocked by a leftover record
         // from the sync path. This tests the handoff between the two execution models.
         var engine = new Engine(options => options.Constraints.PromiseTimeout = GenerousPromiseTimeout);
         engine.SetValue("io", new Func<Task<string>>(async () =>
