@@ -4,8 +4,9 @@
     <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
   <ItemGroup>
-    <PackageVersion Include="Acornima" Version="1.9.1" />
-    <PackageVersion Include="Acornima.Extras" Version="1.9.1" />
+    <!-- Not 1.9.4: it writes \b and \B as lookarounds, which .NET's Regex, where this branch runs most patterns, matches up to 7 times slower. -->
+    <PackageVersion Include="Acornima" Version="1.9.3" />
+    <PackageVersion Include="Acornima.Extras" Version="1.9.3" />
     <PackageVersion Include="BenchmarkDotNet" Version="0.15.8" />
     <PackageVersion Include="BenchmarkDotNet.TestAdapter" Version="0.15.8" />
     <PackageVersion Include="AwesomeAssertions" Version="9.5.0" />
