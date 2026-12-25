@@ -526,6 +526,20 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
         // Per ECMA-402, the calendar is always resolved - defaults to "gregory" for most locales
         calendar ??= GetDefaultCalendarForLocale(culture);
 
+        // https://tc39.es/ecma402/#sec-formatdatetimepattern step 13 takes the field values from
+        // dateTimeFormat.[[Calendar]] — the calendar resolvedOptions() reports — and JsDateTimeFormat is
+        // where that calendar is applied, by ResolveCalendarFieldsForFormatting, working from a proleptic
+        // Gregorian DateTime. A DateTimeFormatInfo whose own Calendar is not Gregorian would apply a second
+        // one underneath, so this formatter's copy is pinned to Gregorian first and the resolved calendar
+        // stays the only one anything converts to.
+        if (TryPinGregorianCalendar(dateTimeFormatInfo, culture))
+        {
+            // The culture IntlUtilities hands out is read-only and shared process-wide, so this formatter
+            // formats through a clone carrying its own DateTimeFormatInfo.
+            culture = (CultureInfo) culture.Clone();
+            culture.DateTimeFormat = dateTimeFormatInfo;
+        }
+
         return new JsDateTimeFormat(
             _engine,
             proto,
@@ -757,10 +771,48 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
     }
 
     /// <summary>
+    /// Points one formatter's <see cref="DateTimeFormatInfo"/> at the culture's Gregorian calendar, so that
+    /// .NET writes proleptic Gregorian fields and the resolved calendar is the only one applied.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="DateTimeFormatInfo.Calendar"/> accepts only a calendar the culture lists, and a culture
+    /// can offer more than one <see cref="GregorianCalendarTypes"/>, so the instance comes from
+    /// <see cref="CultureInfo.OptionalCalendars"/> rather than being constructed. A culture offering none is
+    /// left alone: the wrong date is better than no formatter at all.
+    /// </remarks>
+    private static bool TryPinGregorianCalendar(DateTimeFormatInfo target, CultureInfo culture)
+    {
+        if (target.Calendar is GregorianCalendar)
+        {
+            return false;
+        }
+
+        foreach (var candidate in culture.OptionalCalendars)
+        {
+            if (candidate is not GregorianCalendar)
+            {
+                continue;
+            }
+
+            try
+            {
+                target.Calendar = candidate;
+                return true;
+            }
+            catch (ArgumentException)
+            {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Gets the default calendar for a locale. Per ECMA-402, most locales use "gregory".
     /// Japanese locale uses "japanese", Thai uses "buddhist", etc.
     /// </summary>
-    private static string GetDefaultCalendarForLocale(CultureInfo culture)
+    internal static string GetDefaultCalendarForLocale(CultureInfo culture)
     {
         var calendarName = culture.Calendar.GetType().Name;
         return calendarName switch
@@ -769,7 +821,8 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
             "ThaiBuddhistCalendar" => "buddhist",
             "KoreanCalendar" => "korean",
             "TaiwanCalendar" => "roc",
-            "HijriCalendar" or "UmAlQuraCalendar" => "islamic",
+            "UmAlQuraCalendar" => "islamic-umalqura",
+            "HijriCalendar" => "islamic",
             "HebrewCalendar" => "hebrew",
             "PersianCalendar" => "persian",
             _ => "gregory"
