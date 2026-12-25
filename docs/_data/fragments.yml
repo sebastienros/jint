@@ -1,768 +1,768 @@
 /guide/migrating-to-v5.html:
   "1-target-frameworks": /jint/upgrade/
-  "_1-target-frameworks": /jint/upgrade/
-  "_2-removed-api": /jint/upgrade/names/
-  "2-removed-api": /jint/upgrade/names/
   "2-1-sealed-types": /jint/upgrade/setup/
-  "_2-1-sealed-types": /jint/upgrade/setup/
   "2-2-the-declared-non-contracts-now-say-so-to-the-compiler": /jint/upgrade/errors/
-  "_2-2-the-declared-non-contracts-now-say-so-to-the-compiler": /jint/upgrade/errors/
   "2-3-unwrapifpromise-honours-the-configured-promise-timeout": /jint/upgrade/async/
-  "_2-3-unwrapifpromise-honours-the-configured-promise-timeout": /jint/upgrade/async/
-  "_2-4-the-four-spellings-of-as-are-gone": /jint/upgrade/names/
-  "2-4-the-four-spellings-of-as-are-gone": /jint/upgrade/names/
+  "2-4-the-four-spellings-of-as-are-gone": /jint/upgrade/values/
   "2-5-arguments-skip-no-longer-shadows-linq-s-skip": /jint/upgrade/values/
-  "_2-5-arguments-skip-no-longer-shadows-linq-s-skip": /jint/upgrade/values/
-  "_2-6-a-json-serializer-s-limits-are-its-own-not-an-argument-to-every-call": /jint/upgrade/
   "2-6-a-json-serializer-s-limits-are-its-own-not-an-argument-to-every-call": /jint/upgrade/
   "2-7-getownproperties-is-derived-not-overridden-3461": /jint/upgrade/host-objects/
-  "_2-7-getownproperties-is-derived-not-overridden-3461": /jint/upgrade/host-objects/
   "2-8-jint-browser-playwright-is-gone-drive-the-page-over-cdp-instead": /jint/upgrade/
-  "_2-8-jint-browser-playwright-is-gone-drive-the-page-over-cdp-instead": /jint/upgrade/
-  "3-renamed-and-reshaped-api": /jint/upgrade/
-  "_3-renamed-and-reshaped-api": /jint/upgrade/
+  "2-removed-api": /jint/upgrade/names/
   "3-1-the-string-overloads-of-engine-call-and-engine-construct-are-gone-3309": /jint/upgrade/setup/
-  "_3-1-the-string-overloads-of-engine-call-and-engine-construct-are-gone-3309": /jint/upgrade/setup/
-  "_3-2-evaluate-and-execute-are-one-overload-each-plus-the-prepared-form-3309": /jint/upgrade/names/
-  "3-2-evaluate-and-execute-are-one-overload-each-plus-the-prepared-form-3309": /jint/upgrade/names/
-  "_3-3-options-is-configured-through-its-properties-3310": /jint/upgrade/names/
-  "3-3-options-is-configured-through-its-properties-3310": /jint/upgrade/names/
-  "_3-4-the-surviving-extension-methods-have-one-verb-per-intent-3310": /jint/upgrade/names/
+  "3-10-arraylikeobject-seals-the-three-members-a-named-getter-used-to-override-3338": /jint/upgrade/host-objects/
+  "3-11-the-two-converters-are-abstract-classes-and-a-registration-says-what-it-converts-3346": /jint/upgrade/clr/
+  "3-12-the-five-members-that-took-a-realm-take-an-engine-or-are-gone-3345": /jint/upgrade/values/
+  "3-13-engine-advanced-is-split-by-concern-3351": /jint/upgrade/setup/
+  "3-14-jsvalue-s-vocabulary-is-on-jsvalue-and-jsvalueextensions-moved-to-jint-native-3353": /jint/upgrade/values/
+  "3-15-the-module-record-is-modulerecord-and-module-is-acornima-s-ast-node-alone-3311": /jint/upgrade/async/
+  "3-16-untrustedcodelimits-and-resultlimits-are-named-properties-and-a-preset-is-something-you-adjust-3459": /jint/upgrade/
+  "3-17-the-two-raw-write-helpers-say-what-they-do-3461": /jint/upgrade/host-objects/
+  "3-18-javascriptexception-location-returns-the-location-by-value-3549": /jint/upgrade/errors/
+  "3-2-evaluate-and-execute-are-one-overload-each-plus-the-prepared-form-3309": /jint/upgrade/setup/
+  "3-3-options-is-configured-through-its-properties-3310": /jint/upgrade/setup/
   "3-4-the-surviving-extension-methods-have-one-verb-per-intent-3310": /jint/upgrade/names/
   "3-5-a-reference-resolver-and-its-interests-are-one-registration-3310": /jint/upgrade/clr/
-  "_3-5-a-reference-resolver-and-its-interests-are-one-registration-3310": /jint/upgrade/clr/
   "3-6-options-json-is-read-only-like-every-other-group-3310": /jint/upgrade/setup/
-  "_3-6-options-json-is-read-only-like-every-other-group-3310": /jint/upgrade/setup/
   "3-7-shadowrealm-setvalue-is-engine-setvalue-mirrored-3321": /jint/upgrade/setup/
-  "_3-7-shadowrealm-setvalue-is-engine-setvalue-mirrored-3321": /jint/upgrade/setup/
   "3-8-the-option-registries-are-optionslist-t-3327": /jint/upgrade/setup/
-  "_3-8-the-option-registries-are-optionslist-t-3327": /jint/upgrade/setup/
-  "_3-9-manualpromise-settles-with-a-clr-value-3329": /jint/upgrade/async/
   "3-9-manualpromise-settles-with-a-clr-value-3329": /jint/upgrade/async/
-  "3-10-arraylikeobject-seals-the-three-members-a-named-getter-used-to-override-3338": /jint/upgrade/host-objects/
-  "_3-10-arraylikeobject-seals-the-three-members-a-named-getter-used-to-override-3338": /jint/upgrade/host-objects/
-  "_3-11-the-two-converters-are-abstract-classes-and-a-registration-says-what-it-converts-3346": /jint/upgrade/clr/
-  "3-11-the-two-converters-are-abstract-classes-and-a-registration-says-what-it-converts-3346": /jint/upgrade/clr/
-  "_3-12-the-five-members-that-took-a-realm-take-an-engine-or-are-gone-3345": /jint/upgrade/names/
-  "3-12-the-five-members-that-took-a-realm-take-an-engine-or-are-gone-3345": /jint/upgrade/names/
-  "3-13-engine-advanced-is-split-by-concern-3351": /jint/upgrade/names/
-  "_3-13-engine-advanced-is-split-by-concern-3351": /jint/upgrade/names/
-  "_3-14-jsvalue-s-vocabulary-is-on-jsvalue-and-jsvalueextensions-moved-to-jint-native-3353": /jint/upgrade/names/
-  "3-14-jsvalue-s-vocabulary-is-on-jsvalue-and-jsvalueextensions-moved-to-jint-native-3353": /jint/upgrade/names/
-  "_3-15-the-module-record-is-modulerecord-and-module-is-acornima-s-ast-node-alone-3311": /jint/upgrade/names/
-  "3-15-the-module-record-is-modulerecord-and-module-is-acornima-s-ast-node-alone-3311": /jint/upgrade/names/
-  "3-16-untrustedcodelimits-and-resultlimits-are-named-properties-and-a-preset-is-something-you-adjust-3459": /jint/upgrade/
-  "_3-16-untrustedcodelimits-and-resultlimits-are-named-properties-and-a-preset-is-something-you-adjust-3459": /jint/upgrade/
-  "3-17-the-two-raw-write-helpers-say-what-they-do-3461": /jint/upgrade/names/
-  "_3-17-the-two-raw-write-helpers-say-what-they-do-3461": /jint/upgrade/names/
-  "3-18-javascriptexception-location-returns-the-location-by-value-3549": /jint/upgrade/errors/
-  "_3-18-javascriptexception-location-returns-the-location-by-value-3549": /jint/upgrade/errors/
-  "_4-breaking-without-a-signature-change": /jint/upgrade/
-  "4-breaking-without-a-signature-change": /jint/upgrade/
-  "_4-1-changed-defaults-at-a-glance": /jint/upgrade/clr/
+  "3-renamed-and-reshaped-api": /jint/upgrade/
   "4-1-changed-defaults-at-a-glance": /jint/upgrade/clr/
-  "_4-2-projected-clr-writes-are-disabled-by-default-3054": /jint/upgrade/clr/
-  "4-2-projected-clr-writes-are-disabled-by-default-3054": /jint/upgrade/clr/
-  "_4-3-clr-array-projection-defaults-to-isolated-copies-3056": /jint/upgrade/clr/
-  "4-3-clr-array-projection-defaults-to-isolated-copies-3056": /jint/upgrade/clr/
-  "4-4-clr-type-and-member-resolution-is-contained-3052": /jint/upgrade/clr/
-  "_4-4-clr-type-and-member-resolution-is-contained-3052": /jint/upgrade/clr/
-  "4-5-the-stack-overflow-guard-is-enabled-by-default-3057": /jint/upgrade/limits/
-  "_4-5-the-stack-overflow-guard-is-enabled-by-default-3057": /jint/upgrade/limits/
-  "4-6-atomics-agent-suspension-is-disabled-by-default-3058": /jint/upgrade/limits/
-  "_4-6-atomics-agent-suspension-is-disabled-by-default-3058": /jint/upgrade/limits/
-  "4-7-concurrent-engine-use-is-rejected-3035": /jint/upgrade/async/
-  "_4-7-concurrent-engine-use-is-rejected-3035": /jint/upgrade/async/
-  "4-8-memory-is-accounted-across-async-continuations-3036": /jint/upgrade/limits/
-  "_4-8-memory-is-accounted-across-async-continuations-3036": /jint/upgrade/limits/
-  "4-9-script-visible-error-text-is-redacted-3051": /jint/upgrade/errors/
-  "_4-9-script-visible-error-text-is-redacted-3051": /jint/upgrade/errors/
   "4-10-async-entries-have-one-deterministic-failure-channel-3252": /jint/upgrade/async/
-  "_4-10-async-entries-have-one-deterministic-failure-channel-3252": /jint/upgrade/async/
-  "4-11-array-like-length-above-2-32\u22121-3248": /jint/upgrade/language/
-  "_4-11-array-like-length-above-2-32\u22121-3248": /jint/upgrade/language/
-  "4-12-a-limit-that-cannot-be-reached-is-not-a-limit-3310": /jint/upgrade/limits/
-  "_4-12-a-limit-that-cannot-be-reached-is-not-a-limit-3310": /jint/upgrade/limits/
-  "_4-13-new-limits-all-defaulting-to-unlimited": /jint/guide/constraints/
-  "4-13-new-limits-all-defaulting-to-unlimited": /jint/guide/constraints/
-  "_4-14-engine-constraints-find-t-matches-derived-constraints-3309": /jint/upgrade/limits/
-  "4-14-engine-constraints-find-t-matches-derived-constraints-3309": /jint/upgrade/limits/
-  "_4-15-objectinstance-extensible-is-no-longer-virtual-3322": /jint/upgrade/host-objects/
-  "4-15-objectinstance-extensible-is-no-longer-virtual-3322": /jint/upgrade/host-objects/
-  "_4-16-options-is-configuration-until-an-engine-reads-it-and-frozen-afterwards-3327": /jint/upgrade/setup/
-  "4-16-options-is-configuration-until-an-engine-reads-it-and-frozen-afterwards-3327": /jint/upgrade/setup/
-  "_4-17-jsonparser-parse-takes-the-engine-s-host-call-reservation-3330": /jint/upgrade/async/
-  "4-17-jsonparser-parse-takes-the-engine-s-host-call-reservation-3330": /jint/upgrade/async/
-  "_4-18-a-host-constructor-is-now-a-function-3345": /jint/upgrade/host-objects/
-  "4-18-a-host-constructor-is-now-a-function-3345": /jint/upgrade/host-objects/
-  "4-19-an-array-prototype-generic-over-a-host-collection-with-no-index-answers-instead-of-throwing-3356": /jint/upgrade/clr/
-  "_4-19-an-array-prototype-generic-over-a-host-collection-with-no-index-answers-instead-of-throwing-3356": /jint/upgrade/clr/
-  "4-20-asarray-and-isarray-are-the-same-question-3353": /jint/upgrade/values/
-  "_4-20-asarray-and-isarray-are-the-same-question-3353": /jint/upgrade/values/
-  "_4-21-webapi-enable-s-callback-configures-one-engine-not-every-engine-3359": /jint/upgrade/
-  "4-21-webapi-enable-s-callback-configures-one-engine-not-every-engine-3359": /jint/upgrade/
-  "4-22-intl-reads-the-cldr-provider-for-currency-symbols-and-week-info-3336": /jint/upgrade/intl/
-  "_4-22-intl-reads-the-cldr-provider-for-currency-symbols-and-week-info-3336": /jint/upgrade/intl/
-  "_4-23-a-value-registered-on-a-shadowrealm-belongs-to-that-realm-3325": /jint/upgrade/setup/
-  "4-23-a-value-registered-on-a-shadowrealm-belongs-to-that-realm-3325": /jint/upgrade/setup/
-  "4-24-shadowrealm-importvalue-takes-the-engine-s-host-call-reservation-3324": /jint/upgrade/async/
-  "_4-24-shadowrealm-importvalue-takes-the-engine-s-host-call-reservation-3324": /jint/upgrade/async/
-  "_4-25-a-host-issued-jsonparser-parse-is-one-run-with-its-own-budget-3342": /jint/upgrade/values/
-  "4-25-a-host-issued-jsonparser-parse-is-one-run-with-its-own-budget-3342": /jint/upgrade/values/
-  "_4-26-a-deep-recursion-no-longer-refuses-the-host-that-started-it-3343": /jint/upgrade/
-  "4-26-a-deep-recursion-no-longer-refuses-the-host-that-started-it-3343": /jint/upgrade/
-  "_4-27-a-long-returns-a-deferred-string-3350": /jint/upgrade/values/
-  "4-27-a-long-returns-a-deferred-string-3350": /jint/upgrade/values/
-  "_4-28-a-read-only-host-collection-refuses-script-with-a-javascript-error-3382": /jint/upgrade/clr/
-  "4-28-a-read-only-host-collection-refuses-script-with-a-javascript-error-3382": /jint/upgrade/clr/
-  "4-29-intl-reads-the-cldr-provider-for-date-names-and-numbering-system-digits-3354": /jint/upgrade/intl/
-  "_4-29-intl-reads-the-cldr-provider-for-date-names-and-numbering-system-digits-3354": /jint/upgrade/intl/
-  "4-30-a-calendar-icalendarprovider-claims-is-a-calendar-temporal-accepts-3355": /jint/guide/internationalization/
-  "_4-30-a-calendar-icalendarprovider-claims-is-a-calendar-temporal-accepts-3355": /jint/guide/internationalization/
-  "_4-31-a-module-graph-too-deep-to-link-raises-an-error-instead-of-ending-the-process-3401": /jint/upgrade/async/
-  "4-31-a-module-graph-too-deep-to-link-raises-an-error-instead-of-ending-the-process-3401": /jint/upgrade/async/
-  "4-32-a-host-operator-that-throws-reports-what-it-threw-3408": /jint/upgrade/clr/
-  "_4-32-a-host-operator-that-throws-reports-what-it-threw-3408": /jint/upgrade/clr/
-  "_4-33-an-overload-the-argument-cannot-bind-to-is-no-longer-selected-3407": /jint/upgrade/clr/
-  "4-33-an-overload-the-argument-cannot-bind-to-is-no-longer-selected-3407": /jint/upgrade/clr/
-  "_4-34-a-narrow-date-name-is-narrow-and-a-timestyle-day-period-is-the-locale-s-3398-3399": /jint/upgrade/intl/
-  "4-34-a-narrow-date-name-is-narrow-and-a-timestyle-day-period-is-the-locale-s-3398-3399": /jint/upgrade/intl/
-  "4-35-intl-durationformat-formats-in-the-numbering-system-it-reports-3400": /jint/upgrade/intl/
-  "_4-35-intl-durationformat-formats-in-the-numbering-system-it-reports-3400": /jint/upgrade/intl/
-  "_4-37-a-host-collection-exposed-as-ilist-t-refuses-a-growing-generic-with-a-typeerror-3394": /jint/upgrade/clr/
-  "4-37-a-host-collection-exposed-as-ilist-t-refuses-a-growing-generic-with-a-typeerror-3394": /jint/upgrade/clr/
-  "_4-38-one-list-of-calendars-and-icalendarprovider-owns-it-3404": /jint/upgrade/intl/
-  "4-38-one-list-of-calendars-and-icalendarprovider-owns-it-3404": /jint/upgrade/intl/
-  "_4-39-a-host-object-s-symbol-dispose-symbol-asyncdispose-and-tojson-belong-to-its-own-realm-3365": /jint/upgrade/clr/
-  "4-39-a-host-object-s-symbol-dispose-symbol-asyncdispose-and-tojson-belong-to-its-own-realm-3365": /jint/upgrade/clr/
-  "4-40-an-index-on-a-host-collection-is-one-property-however-it-is-spelled-3384": /jint/upgrade/clr/
-  "_4-40-an-index-on-a-host-collection-is-one-property-however-it-is-spelled-3384": /jint/upgrade/clr/
-  "4-41-two-holes-in-the-freeze-closed-3360": /jint/upgrade/setup/
-  "_4-41-two-holes-in-the-freeze-closed-3360": /jint/upgrade/setup/
-  "4-42-a-regex-built-at-run-time-is-bounded-by-the-configured-regextimeout-3431": /jint/upgrade/limits/
-  "_4-42-a-regex-built-at-run-time-is-bounded-by-the-configured-regextimeout-3431": /jint/upgrade/limits/
-  "4-43-a-locale-s-own-numbering-system-is-what-every-intl-formatter-resolves-to-3418": /jint/upgrade/intl/
-  "_4-43-a-locale-s-own-numbering-system-is-what-every-intl-formatter-resolves-to-3418": /jint/upgrade/intl/
-  "_4-44-calendar-arithmetic-is-answered-by-whoever-answers-for-the-calendar-3403": /jint/upgrade/intl/
-  "4-44-calendar-arithmetic-is-answered-by-whoever-answers-for-the-calendar-3403": /jint/upgrade/intl/
-  "4-45-getownproperties-reports-what-the-key-enumerations-report-3461": /jint/upgrade/host-objects/
-  "_4-45-getownproperties-reports-what-the-key-enumerations-report-3461": /jint/upgrade/host-objects/
-  "4-46-intl-writes-the-numbering-system-s-digits-in-the-parts-lane-and-only-in-the-number-3455-3456": /jint/upgrade/intl/
-  "_4-46-intl-writes-the-numbering-system-s-digits-in-the-parts-lane-and-only-in-the-number-3455-3456": /jint/upgrade/intl/
-  "4-47-intl-datetimeformat-s-calendar-default-comes-from-the-cldr-provider-3457": /jint/upgrade/intl/
-  "_4-47-intl-datetimeformat-s-calendar-default-comes-from-the-cldr-provider-3457": /jint/upgrade/intl/
-  "_4-48-the-blocking-promise-drain-is-bounded-on-the-engine-s-clock-not-on-the-wall-clock-3406": /jint/upgrade/limits/
-  "4-48-the-blocking-promise-drain-is-bounded-on-the-engine-s-clock-not-on-the-wall-clock-3406": /jint/upgrade/limits/
-  "4-49-duration-prototype-round-reckons-in-the-calendar-its-relativeto-carries-3450": /jint/upgrade/intl/
-  "_4-49-duration-prototype-round-reckons-in-the-calendar-its-relativeto-carries-3450": /jint/upgrade/intl/
-  "_4-50-a-date-past-a-lunisolar-calendar-s-table-is-still-reckoned-in-that-calendar-3451": /jint/upgrade/intl/
-  "4-50-a-date-past-a-lunisolar-calendar-s-table-is-still-reckoned-in-that-calendar-3451": /jint/upgrade/intl/
-  "4-54-parsing-a-temporal-or-intl-string-cannot-fail-because-the-machine-was-busy-3485": /jint/upgrade/intl/
-  "_4-54-parsing-a-temporal-or-intl-string-cannot-fail-because-the-machine-was-busy-3485": /jint/upgrade/intl/
-  "_4-55-an-index-a-wrapped-collection-does-not-have-does-not-exist-in-every-lane-3423": /jint/upgrade/clr/
-  "4-55-an-index-a-wrapped-collection-does-not-have-does-not-exist-in-every-lane-3423": /jint/upgrade/clr/
-  "_4-56-an-index-outside-a-wrapped-collection-is-refused-not-handed-to-the-collection-3422": /jint/upgrade/clr/
-  "4-56-an-index-outside-a-wrapped-collection-is-refused-not-handed-to-the-collection-3422": /jint/upgrade/clr/
-  "4-57-a-collection-exposed-as-ilist-t-or-ireadonlylist-t-gets-the-wrapper-that-contract-names-3421": /jint/upgrade/clr/
-  "_4-57-a-collection-exposed-as-ilist-t-or-ireadonlylist-t-gets-the-wrapper-that-contract-names-3421": /jint/upgrade/clr/
-  "_4-58-a-worker-s-time-budgets-are-measured-on-the-worker-s-own-clock-3481": /jint/guide/web-apis/
-  "4-58-a-worker-s-time-budgets-are-measured-on-the-worker-s-own-clock-3481": /jint/guide/web-apis/
-  "_4-59-intl-numberformat-walks-one-pattern-for-both-lanes-non-finite-values-included-3465": /jint/upgrade/intl/
-  "4-59-intl-numberformat-walks-one-pattern-for-both-lanes-non-finite-values-included-3465": /jint/upgrade/intl/
-  "_4-60-intl-datetimeformat-formats-in-the-calendar-it-reports-3467": /jint/upgrade/intl/
-  "4-60-intl-datetimeformat-formats-in-the-calendar-it-reports-3467": /jint/upgrade/intl/
-  "4-61-intl-datetimeformat-writes-the-numbering-system-s-digits-and-leaves-the-pattern-s-punctuation-alone-3468": /jint/upgrade/intl/
-  "_4-61-intl-datetimeformat-writes-the-numbering-system-s-digits-and-leaves-the-pattern-s-punctuation-alone-3468": /jint/upgrade/intl/
-  "_4-62-a-datestyle-writes-the-locale-s-own-date-shape-and-formattoparts-splits-that-same-pattern-3469": /jint/upgrade/intl/
-  "4-62-a-datestyle-writes-the-locale-s-own-date-shape-and-formattoparts-splits-that-same-pattern-3469": /jint/upgrade/intl/
-  "4-63-a-collapsed-number-range-is-collapsed-in-both-lanes-3466": /jint/upgrade/intl/
-  "_4-63-a-collapsed-number-range-is-collapsed-in-both-lanes-3466": /jint/upgrade/intl/
-  "_4-67-a-prepared-script-s-regexes-run-under-the-executing-engine-s-regextimeout-3442": /jint/upgrade/limits/
-  "4-67-a-prepared-script-s-regexes-run-under-the-executing-engine-s-regextimeout-3442": /jint/upgrade/limits/
-  "4-68-a-currency-s-fraction-digits-are-the-two-counts-it-was-given-in-both-lanes-3493": /jint/upgrade/intl/
-  "_4-68-a-currency-s-fraction-digits-are-the-two-counts-it-was-given-in-both-lanes-3493": /jint/upgrade/intl/
-  "4-69-formattoparts-and-formatrangetoparts-read-the-value-format-reads-3494": /jint/upgrade/intl/
-  "_4-69-formattoparts-and-formatrangetoparts-read-the-value-format-reads-3494": /jint/upgrade/intl/
-  "4-70-a-date-a-calendar-reports-fields-for-is-a-date-it-reckons-arithmetic-in-3483": /jint/upgrade/intl/
-  "_4-70-a-date-a-calendar-reports-fields-for-is-a-date-it-reckons-arithmetic-in-3483": /jint/upgrade/intl/
-  "4-71-chinese-and-dangi-read-the-same-on-every-target-framework-3484": /jint/upgrade/intl/
-  "_4-71-chinese-and-dangi-read-the-same-on-every-target-framework-3484": /jint/upgrade/intl/
-  "4-72-a-yield-a-loop-comes-back-to-delegates-again-3505": /jint/upgrade/language/
-  "_4-72-a-yield-a-loop-comes-back-to-delegates-again-3505": /jint/upgrade/language/
-  "4-73-a-species-constructor-is-handed-the-length-tolength-produced-3505": /jint/upgrade/language/
-  "_4-73-a-species-constructor-is-handed-the-length-tolength-produced-3505": /jint/upgrade/language/
-  "4-77-a-value-read-exactly-wears-the-pattern-a-number-of-that-size-wears-and-a-percent-s-digits-are-torawfixed-s-3498-3504": /jint/upgrade/intl/
-  "_4-77-a-value-read-exactly-wears-the-pattern-a-number-of-that-size-wears-and-a-percent-s-digits-are-torawfixed-s-3498-3504": /jint/upgrade/intl/
-  "_4-78-the-significant-digit-options-are-read-in-every-lane-and-every-style-3499": /jint/upgrade/intl/
-  "4-78-the-significant-digit-options-are-read-in-every-lane-and-every-style-3499": /jint/upgrade/intl/
-  "4-79-a-generator-suspended-inside-a-yield-keeps-its-place-in-the-statement-around-it-3509": /jint/upgrade/language/
-  "_4-79-a-generator-suspended-inside-a-yield-keeps-its-place-in-the-statement-around-it-3509": /jint/upgrade/language/
-  "4-80-a-bulk-month-addition-in-a-lunisolar-calendar-can-be-interrupted-3511": /jint/upgrade/limits/
-  "_4-80-a-bulk-month-addition-in-a-lunisolar-calendar-can-be-interrupted-3511": /jint/upgrade/limits/
-  "4-81-adding-months-in-chinese-or-dangi-counts-lunations-3511": /jint/upgrade/intl/
-  "_4-81-adding-months-in-chinese-or-dangi-counts-lunations-3511": /jint/upgrade/intl/
-  "_4-83-adding-months-in-hebrew-counts-the-metonic-cycle-3520": /jint/upgrade/intl/
-  "4-83-adding-months-in-hebrew-counts-the-metonic-cycle-3520": /jint/upgrade/intl/
-  "_4-84-a-javascript-function-converts-to-the-delegate-type-the-host-asked-for-3434": /jint/upgrade/clr/
-  "4-84-a-javascript-function-converts-to-the-delegate-type-the-host-asked-for-3434": /jint/upgrade/clr/
-  "4-85-a-member-of-a-host-type-carrying-an-indexer-reads-the-same-whichever-engine-asked-first-3436": /jint/upgrade/clr/
-  "_4-85-a-member-of-a-host-type-carrying-an-indexer-reads-the-same-whichever-engine-asked-first-3436": /jint/upgrade/clr/
-  "4-86-two-engines-configured-differently-no-longer-decide-each-other-s-operator-overloads-3424": /jint/upgrade/clr/
-  "_4-86-two-engines-configured-differently-no-longer-decide-each-other-s-operator-overloads-3424": /jint/upgrade/clr/
-  "4-87-a-persian-year-the-net-table-stops-inside-is-measured-by-the-calendar-3523": /jint/upgrade/intl/
-  "_4-87-a-persian-year-the-net-table-stops-inside-is-measured-by-the-calendar-3523": /jint/upgrade/intl/
-  "4-88-intl-numberformat-computes-its-digits-in-one-place-notations-included-3517": /jint/upgrade/intl/
-  "_4-88-intl-numberformat-computes-its-digits-in-one-place-notations-included-3517": /jint/upgrade/intl/
-  "_4-89-a-whole-number-literal-holds-the-same-double-on-every-target-framework-3530": /jint/upgrade/language/
-  "4-89-a-whole-number-literal-holds-the-same-double-on-every-target-framework-3530": /jint/upgrade/language/
-  "4-90-parsefloat-number-and-json-parse-read-the-same-double-on-every-target-framework-3532": /jint/upgrade/language/
-  "_4-90-parsefloat-number-and-json-parse-read-the-same-double-on-every-target-framework-3532": /jint/upgrade/language/
-  "4-91-a-literal-carrying-a-fraction-or-an-exponent-holds-the-same-double-on-every-target-framework-3533": /jint/upgrade/language/
-  "_4-91-a-literal-carrying-a-fraction-or-an-exponent-holds-the-same-double-on-every-target-framework-3533": /jint/upgrade/language/
-  "4-92-parseint-returns-the-number-nearest-the-digits-it-read-3534": /jint/upgrade/language/
-  "_4-92-parseint-returns-the-number-nearest-the-digits-it-read-3534": /jint/upgrade/language/
-  "4-93-a-hexadecimal-octal-or-binary-literal-wider-than-64-bits-holds-the-nearest-number-3536": /jint/upgrade/language/
-  "_4-93-a-hexadecimal-octal-or-binary-literal-wider-than-64-bits-holds-the-nearest-number-3536": /jint/upgrade/language/
-  "4-94-one-definition-of-white-space-and-u-0085-is-not-in-it-3539": /jint/upgrade/language/
-  "_4-94-one-definition-of-white-space-and-u-0085-is-not-in-it-3539": /jint/upgrade/language/
-  "_4-95-a-trailing-u-0000-pads-neither-a-number-string-nor-an-array-index-3541": /jint/upgrade/language/
-  "4-95-a-trailing-u-0000-pads-neither-a-number-string-nor-an-array-index-3541": /jint/upgrade/language/
-  "4-96-bigint-reads-the-leading-that-stringintegerliteral-signs-3540": /jint/upgrade/language/
-  "_4-96-bigint-reads-the-leading-that-stringintegerliteral-signs-3540": /jint/upgrade/language/
-  "_4-97-a-member-filter-that-hides-an-indexer-hides-a-wrapped-collection-s-elements-3558": /jint/upgrade/clr/
-  "4-97-a-member-filter-that-hides-an-indexer-hides-a-wrapped-collection-s-elements-3558": /jint/upgrade/clr/
-  "_4-98-a-split-survives-a-constraint-that-runs-script-3565": /jint/upgrade/limits/
-  "4-98-a-split-survives-a-constraint-that-runs-script-3565": /jint/upgrade/limits/
-  "_4-99-an-operator-overload-is-chosen-by-the-arguments-in-hand-3567": /jint/upgrade/clr/
-  "4-99-an-operator-overload-is-chosen-by-the-arguments-in-hand-3567": /jint/upgrade/clr/
   "4-100-addextensionmethods-from-a-configure-callback-reaches-the-engine-3568": /jint/upgrade/setup/
-  "_4-100-addextensionmethods-from-a-configure-callback-reaches-the-engine-3568": /jint/upgrade/setup/
   "4-101-a-number-outside-a-parameter-s-range-no-longer-selects-that-parameter-3577": /jint/upgrade/clr/
-  "_4-101-a-number-outside-a-parameter-s-range-no-longer-selects-that-parameter-3577": /jint/upgrade/clr/
   "4-102-a-calendar-counting-gregorian-months-writes-their-names-3574": /jint/upgrade/intl/
-  "_4-102-a-calendar-counting-gregorian-months-writes-their-names-3574": /jint/upgrade/intl/
-  "_4-103-a-u-extension-carrying-more-than-one-key-is-read-whole-3573": /jint/upgrade/intl/
   "4-103-a-u-extension-carrying-more-than-one-key-is-read-whole-3573": /jint/upgrade/intl/
   "4-104-what-a-configure-callback-writes-to-the-options-is-what-the-engine-gets-3583": /jint/upgrade/setup/
-  "_4-104-what-a-configure-callback-writes-to-the-options-is-what-the-engine-gets-3583": /jint/upgrade/setup/
   "4-105-a-configure-callback-cannot-run-script-and-says-so-3581": /jint/upgrade/setup/
-  "_4-105-a-configure-callback-cannot-run-script-and-says-so-3581": /jint/upgrade/setup/
   "4-106-foruntrustedcode-from-a-configure-callback-is-refused-not-half-applied-3582": /jint/upgrade/
-  "_4-106-foruntrustedcode-from-a-configure-callback-is-refused-not-half-applied-3582": /jint/upgrade/
-  "_4-107-a-datestyle-writes-only-the-fields-a-year-month-or-a-month-day-has-3590": /jint/upgrade/intl/
   "4-107-a-datestyle-writes-only-the-fields-a-year-month-or-a-month-day-has-3590": /jint/upgrade/intl/
   "4-108-a-frame-the-engine-was-entered-at-is-named-and-a-timer-callback-has-one-3635": /jint/upgrade/errors/
-  "_4-108-a-frame-the-engine-was-entered-at-is-named-and-a-timer-callback-has-one-3635": /jint/upgrade/errors/
-  "_4-109-a-request-built-from-another-request-consumes-it-3618": /jint/upgrade/
   "4-109-a-request-built-from-another-request-consumes-it-3618": /jint/upgrade/
-  "_4-110-a-module-a-host-loader-supplied-honours-retainfunctionsourcetext-3588": /jint/upgrade/async/
+  "4-11-array-like-length-above-2-32\u22121-3248": /jint/upgrade/language/
   "4-110-a-module-a-host-loader-supplied-honours-retainfunctionsourcetext-3588": /jint/upgrade/async/
-  "_4-111-a-coverage-source-is-one-parse-not-one-name-3632": /jint/upgrade/
   "4-111-a-coverage-source-is-one-parse-not-one-name-3632": /jint/upgrade/
   "4-112-exceptionthrown-fires-once-per-throw-not-once-per-frame-it-unwinds-through-3624": /jint/upgrade/errors/
-  "_4-112-exceptionthrown-fires-once-per-throw-not-once-per-frame-it-unwinds-through-3624": /jint/upgrade/errors/
   "4-113-an-event-listener-has-a-call-stack-frame-of-its-own-3644": /jint/upgrade/errors/
-  "_4-113-an-event-listener-has-a-call-stack-frame-of-its-own-3644": /jint/upgrade/errors/
   "4-114-bindfunction-is-a-function-3645": /jint/upgrade/values/
-  "_4-114-bindfunction-is-a-function-3645": /jint/upgrade/values/
-  "4-115-performance-is-an-eventtarget-and-asking-for-it-brings-the-events-3660": /jint/guide/web-apis/
-  "_4-115-performance-is-an-eventtarget-and-asking-for-it-brings-the-events-3660": /jint/guide/web-apis/
-  "_4-116-the-file-api-brings-the-event-interfaces-with-it-3660": /jint/guide/web-apis/
-  "4-116-the-file-api-brings-the-event-interfaces-with-it-3660": /jint/guide/web-apis/
-  "_4-117-foruntrustedcode-keeps-the-cancellation-token-the-host-registered-3575": /jint/upgrade/
+  "4-115-performance-is-an-eventtarget-and-asking-for-it-brings-the-events-3660": "/jint/guide/web-apis/crypto-and-performance/#performance-timeline"
+  "4-116-the-file-api-brings-the-event-interfaces-with-it-3660": "/jint/guide/web-apis/encoding-files-and-streams/#encoding-and-file-objects"
   "4-117-foruntrustedcode-keeps-the-cancellation-token-the-host-registered-3575": /jint/upgrade/
   "4-118-initevent-and-initcustomevent-require-a-type-3686": /jint/upgrade/
-  "_4-118-initevent-and-initcustomevent-require-a-type-3686": /jint/upgrade/
-  "_4-119-a-fetchobserver-is-told-which-requests-are-xmlhttprequests-and-sees-their-bodies-3575": /jint/guide/web-apis/
-  "4-119-a-fetchobserver-is-told-which-requests-are-xmlhttprequests-and-sees-their-bodies-3575": /jint/guide/web-apis/
-  "_4-120-an-event-dispatch-a-host-starts-runs-the-microtask-checkpoint-between-listeners-3668": /jint/guide/web-apis/
-  "4-120-an-event-dispatch-a-host-starts-runs-the-microtask-checkpoint-between-listeners-3668": /jint/guide/web-apis/
-  "_4-121-stepping-crosses-an-implicit-derived-constructor-instead-of-stopping-inside-it-3616": /jint/upgrade/errors/
+  "4-119-a-fetchobserver-is-told-which-requests-are-xmlhttprequests-and-sees-their-bodies-3575": "/jint/guide/web-apis/fetch-and-networking/#watch-and-change-requests"
+  "4-12-a-limit-that-cannot-be-reached-is-not-a-limit-3310": /jint/upgrade/limits/
+  "4-120-an-event-dispatch-a-host-starts-runs-the-microtask-checkpoint-between-listeners-3668": "/jint/guide/web-apis/events-and-messaging/#events"
   "4-121-stepping-crosses-an-implicit-derived-constructor-instead-of-stopping-inside-it-3616": /jint/upgrade/errors/
-  "_4-122-an-unhandled-rejection-is-reported-at-the-microtask-checkpoint-not-where-it-was-rejected-3711": /jint/upgrade/async/
   "4-122-an-unhandled-rejection-is-reported-at-the-microtask-checkpoint-not-where-it-was-rejected-3711": /jint/upgrade/async/
-  "_4-123-an-error-is-rendered-without-running-its-name-or-message-accessor-3598": /jint/upgrade/
   "4-123-an-error-is-rendered-without-running-its-name-or-message-accessor-3598": /jint/upgrade/
   "4-124-an-array-parameter-is-chosen-by-the-elements-it-holds-and-a-failing-element-declines-3754": /jint/upgrade/clr/
-  "_4-124-an-array-parameter-is-chosen-by-the-elements-it-holds-and-a-failing-element-declines-3754": /jint/upgrade/clr/
-  "_4-125-every-request-the-engine-makes-carries-a-user-agent-3720": /jint/guide/web-apis/
-  "4-125-every-request-the-engine-makes-carries-a-user-agent-3720": /jint/guide/web-apis/
-  "_4-126-a-fetchobserver-sees-an-eventsource-stream-3621": /jint/guide/web-apis/
-  "4-126-a-fetchobserver-sees-an-eventsource-stream-3621": /jint/guide/web-apis/
-  "_4-127-navigator-useragent-is-the-host-s-to-name-3655": /jint/guide/web-apis/
-  "4-127-navigator-useragent-is-the-host-s-to-name-3655": /jint/guide/web-apis/
-  "_4-128-a-fetchobserver-can-answer-a-response-not-only-watch-one-3701": /jint/guide/web-apis/
-  "4-128-a-fetchobserver-can-answer-a-response-not-only-watch-one-3701": /jint/guide/web-apis/
-  "4-129-a-host-can-watch-a-websocket-s-handshakes-3701": /jint/guide/web-apis/
-  "_4-129-a-host-can-watch-a-websocket-s-handshakes-3701": /jint/guide/web-apis/
+  "4-125-every-request-the-engine-makes-carries-a-user-agent-3720": "/jint/guide/web-apis/fetch-and-networking/#set-the-headers-and-cookies-of-requests"
+  "4-126-a-fetchobserver-sees-an-eventsource-stream-3621": "/jint/guide/web-apis/fetch-and-networking/#watch-and-change-requests"
+  "4-127-navigator-useragent-is-the-host-s-to-name-3655": "/jint/guide/web-apis/fetch-and-networking/#set-the-headers-and-cookies-of-requests"
+  "4-128-a-fetchobserver-can-answer-a-response-not-only-watch-one-3701": "/jint/guide/web-apis/fetch-and-networking/#watch-and-change-requests"
+  "4-129-a-host-can-watch-a-websocket-s-handshakes-3701": "/jint/guide/web-apis/fetch-and-networking/#watch-and-change-requests"
+  "4-13-new-limits-all-defaulting-to-unlimited": "/jint/guide/modules/#limit-a-module-graph"
   "4-130-eventsource-resolves-a-relative-url-against-baseurl-3701": /jint/upgrade/
-  "_4-130-eventsource-resolves-a-relative-url-against-baseurl-3701": /jint/upgrade/
-  "_4-131-browser-task-budgets-no-longer-cover-an-entire-queue-drain": /jint/packages/jint-browser/
-  "4-131-browser-task-budgets-no-longer-cover-an-entire-queue-drain": /jint/packages/jint-browser/
-  "4-132-a-fetchobserver-can-answer-an-authentication-challenge-3828": /jint/guide/web-apis/
-  "_4-132-a-fetchobserver-can-answer-an-authentication-challenge-3828": /jint/guide/web-apis/
-  "_4-133-a-host-array-like-can-put-length-on-its-prototype-3813": /jint/guide/advanced-hosting/
-  "4-133-a-host-array-like-can-put-length-on-its-prototype-3813": /jint/guide/advanced-hosting/
-  "_4-134-lazy-web-api-globals-keep-their-owning-realm-3916": /jint/upgrade/
+  "4-131-browser-task-budgets-no-longer-cover-an-entire-queue-drain": /jint/packages/jint-browser/budgets/
+  "4-132-a-fetchobserver-can-answer-an-authentication-challenge-3828": "/jint/guide/web-apis/fetch-and-networking/#watch-and-change-requests"
+  "4-133-a-host-array-like-can-put-length-on-its-prototype-3813": "/jint/guide/advanced-hosting/#imitate-objects-of-a-browser"
   "4-134-lazy-web-api-globals-keep-their-owning-realm-3916": /jint/upgrade/
   "4-135-realm-construction-restores-the-caller-after-failure-or-nesting-3917": /jint/upgrade/host-objects/
-  "_4-135-realm-construction-restores-the-caller-after-failure-or-nesting-3917": /jint/upgrade/host-objects/
-  "4-136-host-array-likes-can-use-webidl-assignment-semantics-3929": /jint/guide/advanced-hosting/
-  "_4-136-host-array-likes-can-use-webidl-assignment-semantics-3929": /jint/guide/advanced-hosting/
-  "_4-137-an-await-or-yield-inside-an-optional-chain-or-a-computed-member-access-no-longer-replays-the-body-4086": /jint/upgrade/async/
+  "4-136-host-array-likes-can-use-webidl-assignment-semantics-3929": "/jint/guide/advanced-hosting/#imitate-objects-of-a-browser"
   "4-137-an-await-or-yield-inside-an-optional-chain-or-a-computed-member-access-no-longer-replays-the-body-4086": /jint/upgrade/async/
-  "_4-138-intl-locale-prototype-getweekinfo-reads-the-region-the-specification-picks-4159": /jint/upgrade/intl/
   "4-138-intl-locale-prototype-getweekinfo-reads-the-region-the-specification-picks-4159": /jint/upgrade/intl/
   "4-139-intl-locale-s-hour-cycles-and-calendars-read-cldr-48-2-for-the-region-the-specification-picks-4159": /jint/upgrade/intl/
-  "_4-139-intl-locale-s-hour-cycles-and-calendars-read-cldr-48-2-for-the-region-the-specification-picks-4159": /jint/upgrade/intl/
+  "4-14-engine-constraints-find-t-matches-derived-constraints-3309": /jint/upgrade/limits/
   "4-140-a-throw-no-longer-reads-message-and-javascriptexception-message-runs-no-script-4186": /jint/upgrade/errors/
-  "_4-140-a-throw-no-longer-reads-message-and-javascriptexception-message-runs-no-script-4186": /jint/upgrade/errors/
-  "_4-141-intl-datetimeformat-defaults-to-the-hour-cycle-cldr-prefers-for-the-locale-s-region-4179": /jint/upgrade/intl/
   "4-141-intl-datetimeformat-defaults-to-the-hour-cycle-cldr-prefers-for-the-locale-s-region-4179": /jint/upgrade/intl/
   "4-142-intl-datetimeformat-writes-a-component-bag-with-the-locale-s-cldr-pattern-and-names-4158": /jint/upgrade/intl/
-  "_4-142-intl-datetimeformat-writes-a-component-bag-with-the-locale-s-cldr-pattern-and-names-4158": /jint/upgrade/intl/
   "4-143-intl-datetimeformat-s-formatrange-writes-a-component-bag-with-the-locale-s-cldr-interval-patterns-4158": /jint/upgrade/intl/
-  "_4-143-intl-datetimeformat-s-formatrange-writes-a-component-bag-with-the-locale-s-cldr-interval-patterns-4158": /jint/upgrade/intl/
   "4-144-intl-datetimeformat-writes-datestyle-and-timestyle-with-the-locale-s-cldr-patterns-4158": /jint/upgrade/intl/
-  "_4-144-intl-datetimeformat-writes-datestyle-and-timestyle-with-the-locale-s-cldr-patterns-4158": /jint/upgrade/intl/
-  "_4-145-icldrprovider-answers-the-hour-cycles-and-calendars-intl-locale-lists-4178": /jint/upgrade/intl/
   "4-145-icldrprovider-answers-the-hour-cycles-and-calendars-intl-locale-lists-4178": /jint/upgrade/intl/
   "4-146-enabling-indexeddb-selects-task-and-microtask-lanes-immediately": /jint/upgrade/
-  "_4-146-enabling-indexeddb-selects-task-and-microtask-lanes-immediately": /jint/upgrade/
-  "4-147-indexeddb-listener-failures-preserve-unrelated-connections": /jint/guide/web-apis/
-  "_4-147-indexeddb-listener-failures-preserve-unrelated-connections": /jint/guide/web-apis/
-  "4-148-fetch-and-xhr-add-resource-timing-when-performance-is-enabled-4207": /jint/guide/web-apis/
-  "_4-148-fetch-and-xhr-add-resource-timing-when-performance-is-enabled-4207": /jint/guide/web-apis/
-  "_4-149-browser-xml-parsing-observes-the-page-turn-s-time-and-allocation-budgets": /jint/packages/jint-browser/
-  "4-149-browser-xml-parsing-observes-the-page-turn-s-time-and-allocation-budgets": /jint/packages/jint-browser/
-  "4-150-browser-contexts-have-an-aggregate-storage-quota-4207": /jint/packages/jint-browser/
-  "_4-150-browser-contexts-have-an-aggregate-storage-quota-4207": /jint/packages/jint-browser/
-  "_4-151-an-async-entry-s-cancellationtoken-stops-the-script-not-only-the-wait": /jint/upgrade/async/
+  "4-147-indexeddb-listener-failures-preserve-unrelated-connections": "/jint/guide/web-apis/indexeddb/#requests-transactions-and-values"
+  "4-148-fetch-and-xhr-add-resource-timing-when-performance-is-enabled-4207": "/jint/guide/web-apis/crypto-and-performance/#performance-timeline"
+  "4-149-browser-xml-parsing-observes-the-page-turn-s-time-and-allocation-budgets": /jint/packages/jint-browser/budgets/
+  "4-15-objectinstance-extensible-is-no-longer-virtual-3322": /jint/upgrade/host-objects/
+  "4-150-browser-contexts-have-an-aggregate-storage-quota-4207": "/jint/packages/jint-browser/network-and-storage/#storage-limits"
   "4-151-an-async-entry-s-cancellationtoken-stops-the-script-not-only-the-wait": /jint/upgrade/async/
-  "_4-152-intl-datetimeformat-writes-the-flexible-day-period-from-cldr-in-every-locale-4205": /jint/upgrade/intl/
   "4-152-intl-datetimeformat-writes-the-flexible-day-period-from-cldr-in-every-locale-4205": /jint/upgrade/intl/
-  "_4-153-intl-datetimeformat-writes-a-datestyle-timestyle-range-with-cldr-s-interval-patterns-and-keeps-the-thin-spaces-around-a-range-s-dash-4247": /jint/upgrade/intl/
   "4-153-intl-datetimeformat-writes-a-datestyle-timestyle-range-with-cldr-s-interval-patterns-and-keeps-the-thin-spaces-around-a-range-s-dash-4247": /jint/upgrade/intl/
   "4-154-intl-datetimeformat-writes-the-other-calendars-with-their-own-cldr-patterns-months-and-eras-4204": /jint/upgrade/intl/
-  "_4-154-intl-datetimeformat-writes-the-other-calendars-with-their-own-cldr-patterns-months-and-eras-4204": /jint/upgrade/intl/
   "4-155-an-await-or-yield-on-the-right-hand-side-of-a-destructuring-assignment-no-longer-replays-the-body-4273": /jint/upgrade/async/
-  "_4-155-an-await-or-yield-on-the-right-hand-side-of-a-destructuring-assignment-no-longer-replays-the-body-4273": /jint/upgrade/async/
-  "_4-156-fetch-and-xmlhttprequest-answer-a-data-url-4270": /jint/guide/web-apis/
-  "4-156-fetch-and-xmlhttprequest-answer-a-data-url-4270": /jint/guide/web-apis/
+  "4-156-fetch-and-xmlhttprequest-answer-a-data-url-4270": /jint/guide/web-apis/fetch-and-networking/
   "4-157-a-string-stays-the-string-it-was-when-script-appends-to-where-it-came-from-4259": /jint/upgrade/values/
-  "_4-157-a-string-stays-the-string-it-was-when-script-appends-to-where-it-came-from-4259": /jint/upgrade/values/
-  "4-158-eventsource-answers-a-data-url-4283": /jint/guide/web-apis/
-  "_4-158-eventsource-answers-a-data-url-4283": /jint/guide/web-apis/
+  "4-158-eventsource-answers-a-data-url-4283": "/jint/guide/web-apis/fetch-and-networking/#other-transports"
   "4-159-xmlhttprequest-s-text-response-honours-a-byte-order-mark-4282": /jint/upgrade/
-  "_4-159-xmlhttprequest-s-text-response-honours-a-byte-order-mark-4282": /jint/upgrade/
-  "_4-160-xmlhttprequest-s-final-encoding-html-documents-and-documentparser-follow-the-standard-4295": /jint/guide/web-apis/
-  "4-160-xmlhttprequest-s-final-encoding-html-documents-and-documentparser-follow-the-standard-4295": /jint/guide/web-apis/
-  "_4-161-every-regular-expression-runs-on-one-ecmascript-engine": /jint/upgrade/language/
+  "4-16-options-is-configuration-until-an-engine-reads-it-and-frozen-afterwards-3327": /jint/upgrade/setup/
+  "4-160-xmlhttprequest-s-final-encoding-html-documents-and-documentparser-follow-the-standard-4295": "/jint/guide/web-apis/fetch-and-networking/#other-transports"
   "4-161-every-regular-expression-runs-on-one-ecmascript-engine": /jint/upgrade/language/
-  "4-162-eventsource-answers-a-blob-url-4299": /jint/guide/web-apis/
-  "_4-162-eventsource-answers-a-blob-url-4299": /jint/guide/web-apis/
-  "_4-163-a-compound-assignment-to-a-variable-keeps-the-value-it-read-when-its-right-hand-side-suspends-4268": /jint/upgrade/async/
+  "4-162-eventsource-answers-a-blob-url-4299": "/jint/guide/web-apis/fetch-and-networking/#other-transports"
   "4-163-a-compound-assignment-to-a-variable-keeps-the-value-it-read-when-its-right-hand-side-suspends-4268": /jint/upgrade/async/
-  "_4-164-devtools-honours-url-scoped-network-conditions-so-puppeteersharp-s-blocklist-and-allowlist-reach-a-page-s-own-requests-4297": /jint/packages/jint-devtools/
-  "4-164-devtools-honours-url-scoped-network-conditions-so-puppeteersharp-s-blocklist-and-allowlist-reach-a-page-s-own-requests-4297": /jint/packages/jint-devtools/
-  "_4-165-devtools-reads-network-setblockedurls-as-chrome-reads-it-urlpattern-entries-first-then-unanchored-globs-4307": /jint/packages/jint-devtools/
-  "4-165-devtools-reads-network-setblockedurls-as-chrome-reads-it-urlpattern-entries-first-then-unanchored-globs-4307": /jint/packages/jint-devtools/
+  "4-164-devtools-honours-url-scoped-network-conditions-so-puppeteersharp-s-blocklist-and-allowlist-reach-a-page-s-own-requests-4297": "/jint/packages/jint-browser/devtools/#block-and-intercept-requests"
+  "4-165-devtools-reads-network-setblockedurls-as-chrome-reads-it-urlpattern-entries-first-then-unanchored-globs-4307": "/jint/packages/jint-browser/devtools/#block-and-intercept-requests"
   "4-166-a-generator-s-return-no-longer-finishes-the-expression-its-yield-is-in-4304": /jint/upgrade/language/
-  "_4-166-a-generator-s-return-no-longer-finishes-the-expression-its-yield-is-in-4304": /jint/upgrade/language/
-  "_4-167-devtools-matches-fetch-enable-s-urlpattern-as-chrome-does-backslash-escapes-and-no-fragment-4311": /jint/packages/jint-devtools/
-  "4-167-devtools-matches-fetch-enable-s-urlpattern-as-chrome-does-backslash-escapes-and-no-fragment-4311": /jint/packages/jint-devtools/
-  "_4-168-a-declaration-list-resumes-at-the-declarator-that-suspended-so-the-ones-before-it-run-once-4324": /jint/upgrade/async/
+  "4-167-devtools-matches-fetch-enable-s-urlpattern-as-chrome-does-backslash-escapes-and-no-fragment-4311": "/jint/packages/jint-browser/devtools/#block-and-intercept-requests"
   "4-168-a-declaration-list-resumes-at-the-declarator-that-suspended-so-the-ones-before-it-run-once-4324": /jint/upgrade/async/
-  "_4-169-a-destructuring-pattern-resumes-at-the-element-that-suspended-so-its-iterator-steps-once-4313": /jint/upgrade/async/
   "4-169-a-destructuring-pattern-resumes-at-the-element-that-suspended-so-its-iterator-steps-once-4313": /jint/upgrade/async/
+  "4-17-jsonparser-parse-takes-the-engine-s-host-call-reservation-3330": /jint/upgrade/async/
   "4-170-a-call-whose-argument-suspends-resumes-with-the-function-it-resolved-so-its-callee-runs-once-4314": /jint/upgrade/async/
-  "_4-170-a-call-whose-argument-suspends-resumes-with-the-function-it-resolved-so-its-callee-runs-once-4314": /jint/upgrade/async/
   "4-171-an-async-generator-s-return-value-awaits-value-at-the-yield-before-the-finally-blocks-run-4315": /jint/upgrade/language/
-  "_4-171-an-async-generator-s-return-value-awaits-value-at-the-yield-before-the-finally-blocks-run-4315": /jint/upgrade/language/
-  "_4-172-devtools-fetch-enable-with-patterns-intercepts-nothing-and-a-request-s-url-is-reported-without-its-fragment-4319": /jint/packages/jint-devtools/
-  "4-172-devtools-fetch-enable-with-patterns-intercepts-nothing-and-a-request-s-url-is-reported-without-its-fragment-4319": /jint/packages/jint-devtools/
+  "4-172-devtools-fetch-enable-with-patterns-intercepts-nothing-and-a-request-s-url-is-reported-without-its-fragment-4319": "/jint/packages/jint-browser/devtools/#block-and-intercept-requests"
   "4-173-an-async-generator-s-return-expr-awaits-expr-in-the-statement-before-the-finally-blocks-run-4332": /jint/upgrade/language/
-  "_4-173-an-async-generator-s-return-expr-awaits-expr-in-the-statement-before-the-finally-blocks-run-4332": /jint/upgrade/language/
-  "_4-174-a-block-s-await-using-in-an-async-generator-suspends-the-generator-while-it-disposes-4355": /jint/upgrade/language/
   "4-174-a-block-s-await-using-in-an-async-generator-suspends-the-generator-while-it-disposes-4355": /jint/upgrade/language/
-  "_4-175-operator-chains-and-else-if-chains-no-longer-count-against-the-256-level-nesting-limit-4356": /jint/upgrade/limits/
   "4-175-operator-chains-and-else-if-chains-no-longer-count-against-the-256-level-nesting-limit-4356": /jint/upgrade/limits/
   "4-176-a-for-using-loop-disposes-its-header-s-resources-once-it-ends-and-throws-what-the-dispose-throws-4359": /jint/upgrade/language/
-  "_4-176-a-for-using-loop-disposes-its-header-s-resources-once-it-ends-and-throws-what-the-dispose-throws-4359": /jint/upgrade/language/
   "4-177-await-reads-a-promise-s-constructor-so-a-subclass-s-promise-settles-two-microtasks-later-4361": /jint/upgrade/async/
-  "_4-177-await-reads-a-promise-s-constructor-so-a-subclass-s-promise-settles-two-microtasks-later-4361": /jint/upgrade/async/
-  "_4-178-an-arrow-whose-whole-body-is-a-direct-eval-keeps-its-parameters-for-what-the-eval-creates-4366": /jint/upgrade/language/
   "4-178-an-arrow-whose-whole-body-is-a-direct-eval-keeps-its-parameters-for-what-the-eval-creates-4366": /jint/upgrade/language/
-  "_4-179-an-async-generator-s-yield-of-a-rejected-promise-throws-at-the-yield-4369": /jint/upgrade/language/
   "4-179-an-async-generator-s-yield-of-a-rejected-promise-throws-at-the-yield-4369": /jint/upgrade/language/
-  "_4-180-an-import-whose-options-suspend-evaluates-its-specifier-once-and-a-suspended-operand-starts-no-load-4335": /jint/upgrade/async/
+  "4-18-a-host-constructor-is-now-a-function-3345": /jint/upgrade/host-objects/
   "4-180-an-import-whose-options-suspend-evaluates-its-specifier-once-and-a-suspended-operand-starts-no-load-4335": /jint/upgrade/async/
-  "_4-181-a-for-await-loop-left-by-a-throw-awaits-its-iterator-s-return-before-the-throw-moves-on-4354": /jint/upgrade/language/
   "4-181-a-for-await-loop-left-by-a-throw-awaits-its-iterator-s-return-before-the-throw-moves-on-4354": /jint/upgrade/language/
   "4-182-a-module-whose-only-await-is-an-await-using-is-evaluated-asynchronously-4367": /jint/upgrade/async/
-  "_4-182-a-module-whose-only-await-is-an-await-using-is-evaluated-asynchronously-4367": /jint/upgrade/async/
   "4-183-a-for-await-using-of-loop-in-an-async-generator-suspends-while-it-disposes-and-a-suspended-body-keeps-its-resource-4358": /jint/upgrade/language/
-  "_4-183-a-for-await-using-of-loop-in-an-async-generator-suspends-while-it-disposes-and-a-suspended-body-keeps-its-resource-4358": /jint/upgrade/language/
-  "_4-184-a-class-whose-extends-clause-or-computed-key-suspends-resumes-where-it-suspended-4395": /jint/upgrade/async/
   "4-184-a-class-whose-extends-clause-or-computed-key-suspends-resumes-where-it-suspended-4395": /jint/upgrade/async/
-  "_4-185-a-brace-less-for-using-of-body-that-throws-disposes-its-resource-4393": /jint/upgrade/language/
   "4-185-a-brace-less-for-using-of-body-that-throws-disposes-its-resource-4393": /jint/upgrade/language/
-  "_4-186-a-for-await-loop-left-by-an-async-generator-s-return-awaits-its-iterator-s-return-4391": /jint/upgrade/language/
   "4-186-a-for-await-loop-left-by-an-async-generator-s-return-awaits-its-iterator-s-return-4391": /jint/upgrade/language/
   "4-187-a-suspended-decorator-resumes-at-itself-and-an-await-in-a-class-s-own-decorator-is-top-level-4399": /jint/upgrade/async/
-  "_4-187-a-suspended-decorator-resumes-at-itself-and-an-await-in-a-class-s-own-decorator-is-top-level-4399": /jint/upgrade/async/
-  "_4-188-a-for-await-loop-over-a-built-in-iterator-awaits-each-value-and-a-replaced-next-is-called-on-every-built-in-iterator-4392": /jint/upgrade/language/
   "4-188-a-for-await-loop-over-a-built-in-iterator-awaits-each-value-and-a-replaced-next-is-called-on-every-built-in-iterator-4392": /jint/upgrade/language/
-  "_4-189-a-replaced-next-is-read-once-and-a-for-await-loop-left-early-disposes-a-clr-enumerator-4408": /jint/upgrade/language/
   "4-189-a-replaced-next-is-read-once-and-a-for-await-loop-left-early-disposes-a-clr-enumerator-4408": /jint/upgrade/language/
+  "4-19-an-array-prototype-generic-over-a-host-collection-with-no-index-answers-instead-of-throwing-3356": /jint/upgrade/clr/
   "4-190-a-decorator-is-evaluated-where-the-decorators-spec-text-puts-it-and-called-with-its-receiver-4403": /jint/upgrade/async/
-  "_4-190-a-decorator-is-evaluated-where-the-decorators-spec-text-puts-it-and-called-with-its-receiver-4403": /jint/upgrade/async/
-  "_4-191-dataview-prototype-bytelength-and-byteoffset-answer-0-for-an-out-of-bounds-view-instead-of-throwing-4411": /jint/upgrade/language/
   "4-191-dataview-prototype-bytelength-and-byteoffset-answer-0-for-an-out-of-bounds-view-instead-of-throwing-4411": /jint/upgrade/language/
   "4-192-intl-locale-prototype-gettextinfo-direction-is-the-script-s-direction-and-can-be-undefined-4411": /jint/upgrade/intl/
-  "_4-192-intl-locale-prototype-gettextinfo-direction-is-the-script-s-direction-and-can-be-undefined-4411": /jint/upgrade/intl/
   "4-193-a-finally-block-runs-when-the-catch-parameter-s-binding-throws-4336": /jint/upgrade/language/
-  "_4-193-a-finally-block-runs-when-the-catch-parameter-s-binding-throws-4336": /jint/upgrade/language/
-  "_4-194-decorators-are-applied-when-the-decorators-spec-text-applies-them-and-a-decorator-s-context-has-access-4413": /jint/upgrade/language/
   "4-194-decorators-are-applied-when-the-decorators-spec-text-applies-them-and-a-decorator-s-context-has-access-4413": /jint/upgrade/language/
-  "_4-195-a-for-of-over-an-iterator-object-calls-its-symbol-iterator-and-next-and-iterating-a-string-calls-a-replaced-next-4405": /jint/upgrade/language/
   "4-195-a-for-of-over-an-iterator-object-calls-its-symbol-iterator-and-next-and-iterating-a-string-calls-a-replaced-next-4405": /jint/upgrade/language/
-  "_4-196-a-for-await-loop-and-array-fromasync-call-the-next-they-read-once-and-a-clr-enumerator-that-runs-out-is-disposed-4410": /jint/upgrade/clr/
   "4-196-a-for-await-loop-and-array-fromasync-call-the-next-they-read-once-and-a-clr-enumerator-that-runs-out-is-disposed-4410": /jint/upgrade/clr/
-  "_4-197-a-decorator-s-instance-addinitializer-callbacks-run-where-the-decorators-spec-text-puts-them-and-leave-no-undefined-property-4421": /jint/upgrade/async/
   "4-197-a-decorator-s-instance-addinitializer-callbacks-run-where-the-decorators-spec-text-puts-them-and-leave-no-undefined-property-4421": /jint/upgrade/async/
   "4-198-closing-a-built-in-iterator-calls-a-return-the-script-added-4406": /jint/upgrade/language/
-  "_4-198-closing-a-built-in-iterator-calls-a-return-the-script-added-4406": /jint/upgrade/language/
-  "_4-199-spread-and-array-destructuring-call-a-replaced-next-on-the-array-iterator-prototype-4418": /jint/upgrade/language/
   "4-199-spread-and-array-destructuring-call-a-replaced-next-on-the-array-iterator-prototype-4418": /jint/upgrade/language/
+  "4-2-projected-clr-writes-are-disabled-by-default-3054": /jint/upgrade/clr/
+  "4-20-asarray-and-isarray-are-the-same-question-3353": /jint/upgrade/values/
   "4-200-yield-calls-the-next-it-read-once-4424": /jint/upgrade/language/
-  "_4-200-yield-calls-the-next-it-read-once-4424": /jint/upgrade/language/
-  "_4-201-returning-from-a-generator-suspended-in-yield-disposes-a-clr-collection-s-enumerator-4429": /jint/upgrade/clr/
   "4-201-returning-from-a-generator-suspended-in-yield-disposes-a-clr-collection-s-enumerator-4429": /jint/upgrade/clr/
   "4-202-the-async-iterator-helpers-call-the-next-they-read-once-4419": /jint/upgrade/language/
-  "_4-202-the-async-iterator-helpers-call-the-next-they-read-once-4419": /jint/upgrade/language/
-  "_4-203-intl-durationformat-shows-a-unit-by-default-where-the-spec-says-always-4434": /jint/upgrade/intl/
   "4-203-intl-durationformat-shows-a-unit-by-default-where-the-spec-says-always-4434": /jint/upgrade/intl/
   "4-204-iterator-prototype-has-no-next-and-a-segments-iterator-has-a-prototype-of-its-own-4407": /jint/upgrade/language/
-  "_4-204-iterator-prototype-has-no-next-and-a-segments-iterator-has-a-prototype-of-its-own-4407": /jint/upgrade/language/
   "4-205-spread-and-array-destructuring-read-an-array-s-symbol-iterator-once-4426": /jint/upgrade/language/
-  "_4-205-spread-and-array-destructuring-read-an-array-s-symbol-iterator-once-4426": /jint/upgrade/language/
   "4-206-intl-listformat-iterates-its-argument-as-the-spec-says-and-calls-the-next-it-read-once-4438": /jint/upgrade/intl/
-  "_4-206-intl-listformat-iterates-its-argument-as-the-spec-says-and-calls-the-next-it-read-once-4438": /jint/upgrade/intl/
-  "_4-209-array-destructuring-calls-a-symbol-iterator-the-script-gave-a-wrapped-clr-collection-4427": /jint/upgrade/clr/
   "4-209-array-destructuring-calls-a-symbol-iterator-the-script-gave-a-wrapped-clr-collection-4427": /jint/upgrade/clr/
-  "_4-210-the-web-apis-read-symbol-iterator-once-to-tell-a-sequence-from-the-alternative-and-headers-refuses-a-non-callable-one-4449": /jint/upgrade/
+  "4-21-webapi-enable-s-callback-configures-one-engine-not-every-engine-3359": /jint/upgrade/
   "4-210-the-web-apis-read-symbol-iterator-once-to-tell-a-sequence-from-the-alternative-and-headers-refuses-a-non-callable-one-4449": /jint/upgrade/
-  "_4-211-a-thrown-primitive-s-stack-trace-has-every-frame-it-was-thrown-through-4461": /jint/upgrade/errors/
   "4-211-a-thrown-primitive-s-stack-trace-has-every-frame-it-was-thrown-through-4461": /jint/upgrade/errors/
   "4-212-iana-link-names-resolve-without-system-aliases-and-use-their-target-s-metazone-4479": /jint/upgrade/intl/
-  "_4-212-iana-link-names-resolve-without-system-aliases-and-use-their-target-s-metazone-4479": /jint/upgrade/intl/
   "4-213-a-template-literal-with-a-long-substitution-returns-a-deferred-string-4460": /jint/upgrade/values/
-  "_4-213-a-template-literal-with-a-long-substitution-returns-a-deferred-string-4460": /jint/upgrade/values/
   "4-214-a-yield-whose-delegation-ended-by-a-throw-starts-again-and-throw-disposes-a-clr-collection-s-enumerator-4440": /jint/upgrade/language/
-  "_4-214-a-yield-whose-delegation-ended-by-a-throw-starts-again-and-throw-disposes-a-clr-collection-s-enumerator-4440": /jint/upgrade/language/
   "4-215-asynciterator-prototype-flatmap-awaits-a-sync-iterable-s-values-asynciterator-from-takes-a-string-and-a-failed-step-leaves-the-source-open-4439": /jint/upgrade/language/
-  "_4-215-asynciterator-prototype-flatmap-awaits-a-sync-iterable-s-values-asynciterator-from-takes-a-string-and-a-failed-step-leaves-the-source-open-4439": /jint/upgrade/language/
-  "_4-216-a-wrapped-clr-collection-deletes-a-configurable-property-the-script-defined-on-it-4457": /jint/upgrade/clr/
   "4-216-a-wrapped-clr-collection-deletes-a-configurable-property-the-script-defined-on-it-4457": /jint/upgrade/clr/
   "4-217-promise-all-promise-allsettled-and-other-built-ins-refuse-an-array-past-maxarraysize-4493": /jint/upgrade/limits/
-  "_4-217-promise-all-promise-allsettled-and-other-built-ins-refuse-an-array-past-maxarraysize-4493": /jint/upgrade/limits/
-  "_4-218-for-await-throws-when-a-step-settles-to-something-other-than-an-object-4489": /jint/upgrade/language/
   "4-218-for-await-throws-when-a-step-settles-to-something-other-than-an-object-4489": /jint/upgrade/language/
   "4-219-an-async-generator-keeps-its-place-in-the-statements-around-a-for-await-4504": /jint/upgrade/language/
-  "_4-219-an-async-generator-keeps-its-place-in-the-statements-around-a-for-await-4504": /jint/upgrade/language/
-  "_4-220-a-web-api-that-fails-to-convert-an-element-of-a-sequence-closes-the-iterator-4431": /jint/upgrade/
+  "4-22-intl-reads-the-cldr-provider-for-currency-symbols-and-week-info-3336": /jint/upgrade/intl/
   "4-220-a-web-api-that-fails-to-convert-an-element-of-a-sequence-closes-the-iterator-4431": /jint/upgrade/
   "4-221-argument-lists-built-from-a-spread-or-an-array-like-refuse-more-elements-than-maxarraysize-4505": /jint/upgrade/limits/
-  "_4-221-argument-lists-built-from-a-spread-or-an-array-like-refuse-more-elements-than-maxarraysize-4505": /jint/upgrade/limits/
   "4-222-an-index-on-a-wrapped-jobject-is-one-more-of-its-keys-4501": /jint/upgrade/clr/
-  "_4-222-an-index-on-a-wrapped-jobject-is-one-more-of-its-keys-4501": /jint/upgrade/clr/
-  "_4-223-a-wrapped-clr-object-lists-the-properties-the-script-defined-on-it-4503": /jint/upgrade/clr/
   "4-223-a-wrapped-clr-object-lists-the-properties-the-script-defined-on-it-4503": /jint/upgrade/clr/
-  "_4-224-yield-in-an-async-generator-awaits-the-delegate-s-return-before-throw-fails-4498": /jint/upgrade/language/
   "4-224-yield-in-an-async-generator-awaits-the-delegate-s-return-before-throw-fails-4498": /jint/upgrade/language/
   "4-225-jint-browser-iterates-attributefilter-and-threshold-and-refuses-a-string-where-it-wants-a-sequence-4492": /jint/upgrade/
-  "_4-225-jint-browser-iterates-attributefilter-and-threshold-and-refuses-a-string-where-it-wants-a-sequence-4492": /jint/upgrade/
   "4-226-the-async-iterator-helpers-await-what-the-source-s-return-answers-when-they-close-it-4500": /jint/upgrade/language/
-  "_4-226-the-async-iterator-helpers-await-what-the-source-s-return-answers-when-they-close-it-4500": /jint/upgrade/language/
   "4-227-the-suppressederror-that-disposal-builds-has-no-own-message-and-belongs-to-the-realm-of-the-code-disposing-4494": /jint/upgrade/errors/
-  "_4-227-the-suppressederror-that-disposal-builds-has-no-own-message-and-belongs-to-the-realm-of-the-code-disposing-4494": /jint/upgrade/errors/
   "4-228-a-built-in-iterator-s-next-steps-only-an-iterator-of-its-own-kind-4451": /jint/upgrade/language/
-  "_4-228-a-built-in-iterator-s-next-steps-only-an-iterator-of-its-own-kind-4451": /jint/upgrade/language/
-  "_4-229-new-notification-converts-each-entry-of-actions-as-a-notificationaction-4516": /jint/upgrade/
   "4-229-new-notification-converts-each-entry-of-actions-as-a-notificationaction-4516": /jint/upgrade/
-  "_4-230-a-wrapped-dictionary-keeps-a-name-it-cannot-hold-as-a-key-on-the-wrapper-and-a-read-only-one-refuses-a-write-4518": /jint/upgrade/clr/
+  "4-23-a-value-registered-on-a-shadowrealm-belongs-to-that-realm-3325": /jint/upgrade/setup/
   "4-230-a-wrapped-dictionary-keeps-a-name-it-cannot-hold-as-a-key-on-the-wrapper-and-a-read-only-one-refuses-a-write-4518": /jint/upgrade/clr/
-  "_4-232-an-execution-constraint-that-trips-inside-an-iterator-s-return-ends-the-run-while-a-throw-is-closing-the-iterator-4547": /jint/upgrade/limits/
   "4-232-an-execution-constraint-that-trips-inside-an-iterator-s-return-ends-the-run-while-a-throw-is-closing-the-iterator-4547": /jint/upgrade/limits/
   "4-233-an-elision-in-an-array-pattern-steps-the-iterator-without-reading-value-4556": /jint/upgrade/language/
-  "_4-233-an-elision-in-an-array-pattern-steps-the-iterator-without-reading-value-4556": /jint/upgrade/language/
-  "_4-234-iterator-prototype-drop-skips-its-first-limit-elements-without-reading-value-4558": /jint/upgrade/language/
   "4-234-iterator-prototype-drop-skips-its-first-limit-elements-without-reading-value-4558": /jint/upgrade/language/
   "4-235-a-parameter-s-array-pattern-over-an-array-reads-only-the-elements-it-steps-to-4559": /jint/upgrade/language/
-  "_4-235-a-parameter-s-array-pattern-over-an-array-reads-only-the-elements-it-steps-to-4559": /jint/upgrade/language/
   "4-236-a-declaration-s-or-an-assignment-s-array-pattern-over-an-array-reads-only-the-elements-it-steps-to-4564": /jint/upgrade/language/
-  "_4-236-a-declaration-s-or-an-assignment-s-array-pattern-over-an-array-reads-only-the-elements-it-steps-to-4564": /jint/upgrade/language/
-  "_4-237-a-hole-in-an-array-is-read-through-an-exotic-prototype-s-own-get-4566": /jint/upgrade/language/
   "4-237-a-hole-in-an-array-is-read-through-an-exotic-prototype-s-own-get-4566": /jint/upgrade/language/
-  "4-238-a-cdp-evaluation-stopped-by-an-execution-limit-is-a-thrown-error-naming-it-and-jint-browser-serve-allows-two-minutes-per-task-4619": /jint/packages/jint-devtools/
-  "_4-238-a-cdp-evaluation-stopped-by-an-execution-limit-is-a-thrown-error-naming-it-and-jint-browser-serve-allows-two-minutes-per-task-4619": /jint/packages/jint-devtools/
-  "_4-239-a-wrapped-clr-object-lists-its-reflected-members-in-declaration-order-on-net-framework-too-4638": /jint/upgrade/clr/
+  "4-238-a-cdp-evaluation-stopped-by-an-execution-limit-is-a-thrown-error-naming-it-and-jint-browser-serve-allows-two-minutes-per-task-4619": "/jint/packages/jint-devtools/debugging/#when-a-limit-stops-a-script"
   "4-239-a-wrapped-clr-object-lists-its-reflected-members-in-declaration-order-on-net-framework-too-4638": /jint/upgrade/clr/
+  "4-24-shadowrealm-importvalue-takes-the-engine-s-host-call-reservation-3324": /jint/upgrade/async/
   "4-240-tosorted-toreversed-with-sort-array-from-and-the-toarray-helpers-refuse-a-list-past-maxarraysize-4520": /jint/upgrade/limits/
-  "_4-240-tosorted-toreversed-with-sort-array-from-and-the-toarray-helpers-refuse-a-list-past-maxarraysize-4520": /jint/upgrade/limits/
   "4-241-a-jobject-or-jarray-that-crosses-as-jtoken-is-the-object-it-is-as-itself-4524": /jint/upgrade/clr/
-  "_4-241-a-jobject-or-jarray-that-crosses-as-jtoken-is-the-object-it-is-as-itself-4524": /jint/upgrade/clr/
-  "_4-242-an-ordereddictionary-int-tvalue-is-the-keyed-object-a-dictionary-int-tvalue-is-4527": /jint/upgrade/clr/
   "4-242-an-ordereddictionary-int-tvalue-is-the-keyed-object-a-dictionary-int-tvalue-is-4527": /jint/upgrade/clr/
-  "_4-243-a-wrapped-clr-object-lists-a-projection-once-the-script-redefines-it-or-the-object-stops-being-extensible-4528": /jint/upgrade/clr/
   "4-243-a-wrapped-clr-object-lists-a-projection-once-the-script-redefines-it-or-the-object-stops-being-extensible-4528": /jint/upgrade/clr/
   "4-244-a-wrapped-clr-object-keeps-a-projection-the-script-redefined-or-deleted-instead-of-making-it-again-from-the-clr-side-4678": /jint/upgrade/clr/
-  "_4-244-a-wrapped-clr-object-keeps-a-projection-the-script-redefined-or-deleted-instead-of-making-it-again-from-the-clr-side-4678": /jint/upgrade/clr/
   "4-245-a-wrapped-dictionary-s-entry-is-a-data-property-writable-and-configurable-where-the-host-allows-it-to-change-4679": /jint/upgrade/clr/
-  "_4-245-a-wrapped-dictionary-s-entry-is-a-data-property-writable-and-configurable-where-the-host-allows-it-to-change-4679": /jint/upgrade/clr/
-  "_4-246-array-fromasync-hands-its-mapper-the-iterator-s-value-as-it-is-and-awaits-the-source-s-return-when-it-closes-it-4526": /jint/upgrade/language/
   "4-246-array-fromasync-hands-its-mapper-the-iterator-s-value-as-it-is-and-awaits-the-source-s-return-when-it-closes-it-4526": /jint/upgrade/language/
-  "_4-247-a-list-typed-object-is-the-list-it-is-as-itself-and-a-jsonnode-member-is-one-wrapper": /jint/upgrade/clr/
   "4-247-a-list-typed-object-is-the-list-it-is-as-itself-and-a-jsonnode-member-is-one-wrapper": /jint/upgrade/clr/
   "4-248-on-net-framework-and-netstandard-a-system-text-json-jsonvalue-crosses-as-the-primitive-it-holds-4681": /jint/upgrade/clr/
-  "_4-248-on-net-framework-and-netstandard-a-system-text-json-jsonvalue-crosses-as-the-primitive-it-holds-4681": /jint/upgrade/clr/
   "4-249-a-wrapped-clr-object-s-member-deleted-once-it-is-non-extensible-stays-deleted-and-a-non-extensible-view-or-dictionary-lists-its-members-4682": /jint/upgrade/clr/
-  "_4-249-a-wrapped-clr-object-s-member-deleted-once-it-is-non-extensible-stays-deleted-and-a-non-extensible-view-or-dictionary-lists-its-members-4682": /jint/upgrade/clr/
+  "4-25-a-host-issued-jsonparser-parse-is-one-run-with-its-own-budget-3342": /jint/upgrade/values/
   "4-250-intl-segmenter-finds-words-by-the-unicode-word-boundary-rules-4683": /jint/upgrade/intl/
-  "_4-250-intl-segmenter-finds-words-by-the-unicode-word-boundary-rules-4683": /jint/upgrade/intl/
-  "_4-251-a-string-iterates-by-code-point-not-by-grapheme-cluster-4228": /jint/upgrade/language/
   "4-251-a-string-iterates-by-code-point-not-by-grapheme-cluster-4228": /jint/upgrade/language/
-  "_4-252-intl-segmenter-finds-grapheme-clusters-by-the-unicode-rules-the-same-on-every-target-framework": /jint/upgrade/intl/
   "4-252-intl-segmenter-finds-grapheme-clusters-by-the-unicode-rules-the-same-on-every-target-framework": /jint/upgrade/intl/
-  "_4-253-a-chinese-or-dangi-narrow-weekday-is-cldr-s-and-defaultcldrprovider-narrows-a-name-to-its-first-grapheme-cluster": /jint/upgrade/intl/
   "4-253-a-chinese-or-dangi-narrow-weekday-is-cldr-s-and-defaultcldrprovider-narrows-a-name-to-its-first-grapheme-cluster": /jint/upgrade/intl/
-  "_4-254-with-operator-overloading-on-a-bigint-a-string-or-a-date-keeps-its-own-operators-4737": /jint/upgrade/clr/
   "4-254-with-operator-overloading-on-a-bigint-a-string-or-a-date-keeps-its-own-operators-4737": /jint/upgrade/clr/
-  "_4-255-a-projected-system-type-no-longer-exposes-its-reflection-invocation-members-unless-system-reflection-is-enabled": /jint/upgrade/clr/
   "4-255-a-projected-system-type-no-longer-exposes-its-reflection-invocation-members-unless-system-reflection-is-enabled": /jint/upgrade/clr/
-  "_4-256-a-projected-object-no-longer-resolves-the-nested-types-of-its-class-and-a-type-reference-inside-an-array-or-object-crosses-as-a-function": /jint/upgrade/clr/
   "4-256-a-projected-object-no-longer-resolves-the-nested-types-of-its-class-and-a-type-reference-inside-an-array-or-object-crosses-as-a-function": /jint/upgrade/clr/
   "4-257-normalize-localecompare-and-intl-collator-accept-a-lone-surrogate-and-a-lithuanian-upper-casing-keeps-a-leading-dot-above": /jint/upgrade/language/
-  "_4-257-normalize-localecompare-and-intl-collator-accept-a-lone-surrogate-and-a-lithuanian-upper-casing-keeps-a-leading-dot-above": /jint/upgrade/language/
-  "4-258-a-jint-browser-page-can-no-longer-set-a-forbidden-request-header-or-read-a-set-cookie-4751": /jint/packages/jint-browser/
-  "_4-258-a-jint-browser-page-can-no-longer-set-a-forbidden-request-header-or-read-a-set-cookie-4751": /jint/packages/jint-browser/
-  "4-259-a-jint-browser-page-s-cross-origin-fetch-xmlhttprequest-and-eventsource-follow-cors-4753": /jint/packages/jint-browser/
-  "_4-259-a-jint-browser-page-s-cross-origin-fetch-xmlhttprequest-and-eventsource-follow-cors-4753": /jint/packages/jint-browser/
-  "_4-260-the-devtools-endpoint-refuses-a-request-a-web-page-sent-a-foreign-host-an-unlisted-origin-or-json-new-without-put-4752": /jint/packages/jint-devtools/
-  "4-260-the-devtools-endpoint-refuses-a-request-a-web-page-sent-a-foreign-host-an-unlisted-origin-or-json-new-without-put-4752": /jint/packages/jint-devtools/
-  "_4-261-a-reflection-value-is-refused-with-a-catchable-typeerror-and-the-runtime-handles-count-as-reflection-4754": /jint/upgrade/clr/
+  "4-258-a-jint-browser-page-can-no-longer-set-a-forbidden-request-header-or-read-a-set-cookie-4751": "/jint/packages/jint-browser/network-and-storage/#requests-to-other-origins"
+  "4-259-a-jint-browser-page-s-cross-origin-fetch-xmlhttprequest-and-eventsource-follow-cors-4753": "/jint/packages/jint-browser/network-and-storage/#requests-to-other-origins"
+  "4-26-a-deep-recursion-no-longer-refuses-the-host-that-started-it-3343": /jint/upgrade/
+  "4-260-the-devtools-endpoint-refuses-a-request-a-web-page-sent-a-foreign-host-an-unlisted-origin-or-json-new-without-put-4752": "/jint/packages/jint-devtools/security/#which-requests-are-refused"
   "4-261-a-reflection-value-is-refused-with-a-catchable-typeerror-and-the-runtime-handles-count-as-reflection-4754": /jint/upgrade/clr/
-  "_4-263-find-findindex-findlast-findlastindex-tolocalestring-and-tosorted-read-every-index-with-get-alone-and-tosorted-reads-length-once-4779": /jint/upgrade/language/
   "4-263-find-findindex-findlast-findlastindex-tolocalestring-and-tosorted-read-every-index-with-get-alone-and-tosorted-reads-length-once-4779": /jint/upgrade/language/
-  "_4-264-an-intl-constructor-reads-locales-before-options-and-date-prototype-tolocalestring-leaves-options-to-createdatetimeformat-4778": /jint/upgrade/intl/
   "4-264-an-intl-constructor-reads-locales-before-options-and-date-prototype-tolocalestring-leaves-options-to-createdatetimeformat-4778": /jint/upgrade/intl/
-  "_4-265-arraybuffer-options-through-a-proxy-object-getownpropertynames-getownpropertysymbols-on-a-proxy-and-a-typed-array-the-order-of-a-regexp-s-and-an-iterator-result-s-keys-proxy-revocable-s-keys-and-bigint-object-4793-4796-4799-4800-4801": /jint/upgrade/language/
   "4-265-arraybuffer-options-through-a-proxy-object-getownpropertynames-getownpropertysymbols-on-a-proxy-and-a-typed-array-the-order-of-a-regexp-s-and-an-iterator-result-s-keys-proxy-revocable-s-keys-and-bigint-object-4793-4796-4799-4800-4801": /jint/upgrade/language/
   "4-268-key-in-array-a-descriptor-s-get-and-set-array-fromasync-reflect-set-sharedarraybuffer-prototype-grow-and-unshift-run-their-steps-in-the-specified-order-4815-4816-4817-4818-4819-4820": /jint/upgrade/language/
-  "_4-268-key-in-array-a-descriptor-s-get-and-set-array-fromasync-reflect-set-sharedarraybuffer-prototype-grow-and-unshift-run-their-steps-in-the-specified-order-4815-4816-4817-4818-4819-4820": /jint/upgrade/language/
   "4-269-a-throw-no-longer-reads-stack-so-no-proxy-trap-or-stack-getter-runs-4813": /jint/upgrade/errors/
-  "_4-269-a-throw-no-longer-reads-stack-so-no-proxy-trap-or-stack-getter-runs-4813": /jint/upgrade/errors/
-  "_4-270-an-array-pattern-asks-the-value-it-destructures-for-symbol-iterator-first-and-never-for-length-before-it-4814": /jint/upgrade/language/
+  "4-27-a-long-returns-a-deferred-string-3350": /jint/upgrade/values/
   "4-270-an-array-pattern-asks-the-value-it-destructures-for-symbol-iterator-first-and-never-for-length-before-it-4814": /jint/upgrade/language/
-  "_4-271-temporal-now-answers-in-the-zone-the-engine-was-given-not-the-machine-s-4857": /jint/upgrade/intl/
   "4-271-temporal-now-answers-in-the-zone-the-engine-was-given-not-the-machine-s-4857": /jint/upgrade/intl/
-  "_4-272-two-time-zones-are-equal-when-they-share-a-primary-identifier-and-a-link-resolves-only-within-its-country": /jint/upgrade/intl/
   "4-272-two-time-zones-are-equal-when-they-share-a-primary-identifier-and-a-link-resolves-only-within-its-country": /jint/upgrade/intl/
-  "_4-273-on-windows-a-windows-zone-is-named-by-its-city-fle-standard-time-is-europe-helsinki-not-eet": /jint/upgrade/intl/
   "4-273-on-windows-a-windows-zone-is-named-by-its-city-fle-standard-time-is-europe-helsinki-not-eet": /jint/upgrade/intl/
   "4-274-an-intl-datetimeformat-given-no-timezone-formats-in-and-reports-the-engine-s-zone": /jint/upgrade/intl/
-  "_4-274-an-intl-datetimeformat-given-no-timezone-formats-in-and-reports-the-engine-s-zone": /jint/upgrade/intl/
-  "_4-275-intl-datetimeformat-converts-a-named-timezone-through-the-engine-s-time-zone-provider": /jint/upgrade/intl/
   "4-275-intl-datetimeformat-converts-a-named-timezone-through-the-engine-s-time-zone-provider": /jint/upgrade/intl/
-  "_4-276-intl-supportedvaluesof-timezone-lists-every-available-primary-identifier": /jint/upgrade/intl/
   "4-276-intl-supportedvaluesof-timezone-lists-every-available-primary-identifier": /jint/upgrade/intl/
   "4-277-intl-datetimeformat-names-a-zone-s-standard-or-summer-time-by-the-instant-it-formats": /jint/upgrade/intl/
-  "_4-277-intl-datetimeformat-names-a-zone-s-standard-or-summer-time-by-the-instant-it-formats": /jint/upgrade/intl/
-  "_4-278-the-default-time-zone-provider-finds-a-zone-s-transitions-from-its-offsets": /jint/upgrade/intl/
   "4-278-the-default-time-zone-provider-finds-a-zone-s-transitions-from-its-offsets": /jint/upgrade/intl/
   "4-279-a-zone-s-own-cldr-names-come-before-its-metazone-s-and-a-name-cldr-lacks-is-written-as-an-offset": /jint/upgrade/intl/
-  "_4-279-a-zone-s-own-cldr-names-come-before-its-metazone-s-and-a-name-cldr-lacks-is-written-as-an-offset": /jint/upgrade/intl/
+  "4-28-a-read-only-host-collection-refuses-script-with-a-javascript-error-3382": /jint/upgrade/clr/
   "4-280-timezonename-longoffset-and-shortoffset-write-the-zone-s-offset": /jint/upgrade/intl/
-  "_4-280-timezonename-longoffset-and-shortoffset-write-the-zone-s-offset": /jint/upgrade/intl/
-  "_4-281-time-zone-names-are-cldr-48-s-in-the-formatter-s-locale-looked-up-as-icu-looks-them-up": /jint/upgrade/intl/
   "4-281-time-zone-names-are-cldr-48-s-in-the-formatter-s-locale-looked-up-as-icu-looks-them-up": /jint/upgrade/intl/
-  "_4-282-a-locale-s-own-numbering-system-is-its-formatters-default": /jint/upgrade/intl/
   "4-282-a-locale-s-own-numbering-system-is-its-formatters-default": /jint/upgrade/intl/
-  "4-283-eventsource-sends-the-configured-referer-as-fetch-and-xmlhttprequest-do-4893": /jint/guide/web-apis/
-  "_4-283-eventsource-sends-the-configured-referer-as-fetch-and-xmlhttprequest-do-4893": /jint/guide/web-apis/
-  "_4-284-intl-pluralrules-selects-by-cldr-s-plural-rules-for-every-locale": /jint/upgrade/intl/
+  "4-283-eventsource-sends-the-configured-referer-as-fetch-and-xmlhttprequest-do-4893": "/jint/guide/web-apis/fetch-and-networking/#set-the-headers-and-cookies-of-requests"
   "4-284-intl-pluralrules-selects-by-cldr-s-plural-rules-for-every-locale": /jint/upgrade/intl/
-  "_4-285-a-number-s-separators-and-signs-are-cldr-s-for-its-numbering-system": /jint/upgrade/intl/
   "4-285-a-number-s-separators-and-signs-are-cldr-s-for-its-numbering-system": /jint/upgrade/intl/
-  "_4-286-intl-relativetimeformat-writes-cldr-s-patterns-in-every-locale": /jint/upgrade/intl/
   "4-286-intl-relativetimeformat-writes-cldr-s-patterns-in-every-locale": /jint/upgrade/intl/
   "4-287-intl-negotiates-a-locale-against-the-cldr-locales-its-data-serves-not-net-s-cultures": /jint/upgrade/intl/
-  "_4-287-intl-negotiates-a-locale-against-the-cldr-locales-its-data-serves-not-net-s-cultures": /jint/upgrade/intl/
   "4-288-intl-listformat-writes-cldr-s-list-patterns-in-every-locale": /jint/upgrade/intl/
-  "_4-288-intl-listformat-writes-cldr-s-list-patterns-in-every-locale": /jint/upgrade/intl/
-  "_4-289-a-tag-s-aliases-are-cldr-48-s-applied-as-uts-35-applies-them": /jint/upgrade/intl/
   "4-289-a-tag-s-aliases-are-cldr-48-s-applied-as-uts-35-applies-them": /jint/upgrade/intl/
-  "_4-290-number-prototype-tostring-radix-writes-the-fraction-digits-that-identify-the-number-not-up-to-50": /jint/upgrade/language/
+  "4-29-intl-reads-the-cldr-provider-for-date-names-and-numbering-system-digits-3354": /jint/upgrade/intl/
   "4-290-number-prototype-tostring-radix-writes-the-fraction-digits-that-identify-the-number-not-up-to-50": /jint/upgrade/language/
-  "_4-291-date-parse-answers-nan-for-a-date-whose-month-does-not-exist-instead-of-swapping-month-and-day": /jint/upgrade/language/
   "4-291-date-parse-answers-nan-for-a-date-whose-month-does-not-exist-instead-of-swapping-month-and-day": /jint/upgrade/language/
   "4-292-intl-durationformat-groups-its-digits-decodeuri-refuses-overlong-utf-8-and-math-log10e-is-the-nearest-double": /jint/upgrade/language/
-  "_4-292-intl-durationformat-groups-its-digits-decodeuri-refuses-overlong-utf-8-and-math-log10e-is-the-nearest-double": /jint/upgrade/language/
   "4-293-intl-reads-numeric-strings-exactly-and-rounds-them-as-the-options-say": /jint/upgrade/intl/
-  "_4-293-intl-reads-numeric-strings-exactly-and-rounds-them-as-the-options-say": /jint/upgrade/intl/
-  "_4-294-temporal-checks-its-strings-whole-and-islamic-is-not-one-of-its-calendars": /jint/upgrade/intl/
   "4-294-temporal-checks-its-strings-whole-and-islamic-is-not-one-of-its-calendars": /jint/upgrade/intl/
   "4-295-an-array-that-is-not-extensible-gains-no-elements-from-push-unshift-splice-or-shift": /jint/upgrade/language/
-  "_4-295-an-array-that-is-not-extensible-gains-no-elements-from-push-unshift-splice-or-shift": /jint/upgrade/language/
-  "_4-296-intl-locale-prototype-getnumberingsystems-answers-for-the-locale-not-always-latn": /jint/upgrade/intl/
   "4-296-intl-locale-prototype-getnumberingsystems-answers-for-the-locale-not-always-latn": /jint/upgrade/intl/
-  "_4-297-smaller-corrections-from-test262": /jint/upgrade/language/
   "4-297-smaller-corrections-from-test262": /jint/upgrade/language/
-  "_4-298-a-four-digit-number-has-no-group-separator-in-the-locales-where-cldr-asks-for-more-digits": /jint/upgrade/intl/
   "4-298-a-four-digit-number-has-no-group-separator-in-the-locales-where-cldr-asks-for-more-digits": /jint/upgrade/intl/
-  "_4-299-intl-durationformat-writes-one-text-from-format-and-formattoparts": /jint/upgrade/intl/
   "4-299-intl-durationformat-writes-one-text-from-format-and-formattoparts": /jint/upgrade/intl/
+  "4-3-clr-array-projection-defaults-to-isolated-copies-3056": /jint/upgrade/clr/
+  "4-30-a-calendar-icalendarprovider-claims-is-a-calendar-temporal-accepts-3355": "/jint/guide/internationalization/#add-a-calendar"
   "4-300-on-windows-temporal-no-longer-accepts-asia-mumbai-which-is-not-a-time-zone-name": /jint/upgrade/intl/
-  "_4-300-on-windows-temporal-no-longer-accepts-asia-mumbai-which-is-not-a-time-zone-name": /jint/upgrade/intl/
-  "_4-301-a-number-s-groups-are-as-wide-as-cldr-s-pattern-says": /jint/upgrade/intl/
   "4-301-a-number-s-groups-are-as-wide-as-cldr-s-pattern-says": /jint/upgrade/intl/
   "4-302-a-unit-is-written-in-the-locale-s-language": /jint/upgrade/intl/
-  "_4-302-a-unit-is-written-in-the-locale-s-language": /jint/upgrade/intl/
-  "_4-303-a-currency-a-percentage-and-a-unit-are-written-in-compact-scientific-and-engineering-notation-too": /jint/upgrade/intl/
   "4-303-a-currency-a-percentage-and-a-unit-are-written-in-compact-scientific-and-engineering-notation-too": /jint/upgrade/intl/
-  "_4-304-temporal-plainmonthday-prototype-with-finds-the-same-reference-date-as-from": /jint/upgrade/intl/
   "4-304-temporal-plainmonthday-prototype-with-finds-the-same-reference-date-as-from": /jint/upgrade/intl/
   "4-305-a-time-cancellation-or-memory-limit-stops-a-loop-of-slow-matches-or-native-callbacks-4894": /jint/upgrade/limits/
-  "_4-305-a-time-cancellation-or-memory-limit-stops-a-loop-of-slow-matches-or-native-callbacks-4894": /jint/upgrade/limits/
-  "_4-306-limitstatements-bounds-every-built-in-that-walks-an-iterator-or-a-set": /jint/upgrade/limits/
   "4-306-limitstatements-bounds-every-built-in-that-walks-an-iterator-or-a-set": /jint/upgrade/limits/
-  "_4-307-unwrapifpromise-and-the-pump-wait-for-a-callback-that-has-the-engine": /jint/guide/async/
-  "4-307-unwrapifpromise-and-the-pump-wait-for-a-callback-that-has-the-engine": /jint/guide/async/
-  "_4-308-limitexecutiontime-no-longer-counts-the-time-the-engine-waits": /jint/upgrade/limits/
+  "4-307-unwrapifpromise-and-the-pump-wait-for-a-callback-that-has-the-engine": "/jint/guide/thread-safety/#waiting-while-a-callback-runs"
   "4-308-limitexecutiontime-no-longer-counts-the-time-the-engine-waits": /jint/upgrade/limits/
-  "_4-309-compact-and-scientific-notation-are-the-locale-s-in-every-language": /jint/upgrade/intl/
   "4-309-compact-and-scientific-notation-are-the-locale-s-in-every-language": /jint/upgrade/intl/
+  "4-31-a-module-graph-too-deep-to-link-raises-an-error-instead-of-ending-the-process-3401": /jint/upgrade/async/
   "4-310-a-currency-amount-is-written-with-the-locale-s-pattern-symbol-and-name": /jint/upgrade/intl/
-  "_4-310-a-currency-amount-is-written-with-the-locale-s-pattern-symbol-and-name": /jint/upgrade/intl/
-  "_4-311-console-is-not-enumerable-on-the-global-object": /jint/guide/web-apis/
-  "4-311-console-is-not-enumerable-on-the-global-object": /jint/guide/web-apis/
-  "_4-312-temporal-reads-calendar-fields-the-same-way-everywhere-and-refuses-the-dates-outside-its-limits": /jint/upgrade/intl/
+  "4-311-console-is-not-enumerable-on-the-global-object": "/jint/guide/web-apis/console-and-timers/#console"
   "4-312-temporal-reads-calendar-fields-the-same-way-everywhere-and-refuses-the-dates-outside-its-limits": /jint/upgrade/intl/
-  "_4-313-intl-pluralrules-rounds-as-intl-numberformat-does-and-trailingzerodisplay-works": /jint/upgrade/intl/
   "4-313-intl-pluralrules-rounds-as-intl-numberformat-does-and-trailingzerodisplay-works": /jint/upgrade/intl/
   "4-314-intl-numberformat-rounds-a-number-by-its-decimal-digits": /jint/upgrade/intl/
-  "_4-314-intl-numberformat-rounds-a-number-by-its-decimal-digits": /jint/upgrade/intl/
   "4-315-intl-displaynames-answers-in-the-locale-s-language": /jint/upgrade/intl/
-  "_4-315-intl-displaynames-answers-in-the-locale-s-language": /jint/upgrade/intl/
   "4-316-names-conversions-and-errors-of-more-built-ins-are-the-specification-s": /jint/upgrade/language/
-  "_4-316-names-conversions-and-errors-of-more-built-ins-are-the-specification-s": /jint/upgrade/language/
   "4-317-a-range-of-numbers-is-written-as-in-browsers": /jint/upgrade/intl/
-  "_4-317-a-range-of-numbers-is-written-as-in-browsers": /jint/upgrade/intl/
-  "_4-318-a-parameter-list-with-an-initializer-or-a-computed-key-does-not-see-the-body-s-declarations": /jint/upgrade/language/
   "4-318-a-parameter-list-with-an-initializer-or-a-computed-key-does-not-see-the-body-s-declarations": /jint/upgrade/language/
-  "_5-new-in-v5": /jint/guide/creating-an-engine/
-  "5-new-in-v5": /jint/guide/creating-an-engine/
-  "5-1-source-generated-clr-interop": /jint/guide/clr-interop/
-  "_5-1-source-generated-clr-interop": /jint/guide/clr-interop/
-  "_5-2-changing-one-locale-datum-is-one-override-3335": /jint/guide/internationalization/
-  "5-2-changing-one-locale-datum-is-one-override-3335": /jint/guide/internationalization/
-  "_5-3-host-objects-one-hook-set-for-named-properties-3338": /jint/guide/advanced-hosting/
-  "5-3-host-objects-one-hook-set-for-named-properties-3338": /jint/guide/advanced-hosting/
-  "_5-4-every-error-constructor-is-reachable-from-host-code-3337": /jint/guide/errors/
-  "5-4-every-error-constructor-is-reachable-from-host-code-3337": /jint/guide/errors/
-  "5-5-a-host-function-is-a-class-you-can-derive-3345": /jint/guide/advanced-hosting/
-  "_5-5-a-host-function-is-a-class-you-can-derive-3345": /jint/guide/advanced-hosting/
-  "5-6-host-contract-verification-also-checks-thread-affinity-3332": /jint/guide/errors/
-  "_5-6-host-contract-verification-also-checks-thread-affinity-3332": /jint/guide/errors/
-  "_5-7-a-host-can-read-back-the-configuration-of-an-engine-it-was-handed-3360": /jint/guide/creating-an-engine/
-  "5-7-a-host-can-read-back-the-configuration-of-an-engine-it-was-handed-3360": /jint/guide/creating-an-engine/
-  "_5-8-a-host-thread-can-hand-the-engine-work-and-read-back-the-source-a-program-was-parsed-from-3587": /jint/guide/async/
-  "5-8-a-host-thread-can-hand-the-engine-work-and-read-back-the-source-a-program-was-parsed-from-3587": /jint/guide/async/
-  "5-9-a-debugger-can-ask-where-the-engine-will-stop-3614": /jint/guide/errors/
-  "_5-9-a-debugger-can-ask-where-the-engine-will-stop-3614": /jint/guide/errors/
-  "_5-10-fetch-can-behave-as-a-document-s-fetch-3617": /jint/guide/web-apis/
-  "5-10-fetch-can-behave-as-a-document-s-fetch-3617": /jint/guide/web-apis/
-  "_5-11-a-debugger-can-evaluate-in-any-call-frame-3622": /jint/guide/errors/
-  "5-11-a-debugger-can-evaluate-in-any-call-frame-3622": /jint/guide/errors/
-  "5-12-a-debugger-can-stop-where-an-exception-is-thrown-3623": /jint/guide/errors/
-  "_5-12-a-debugger-can-stop-where-an-exception-is-thrown-3623": /jint/guide/errors/
-  "_5-13-xmlhttprequest-opt-in-and-without-a-network-grant-of-its-own-3626": /jint/guide/web-apis/
-  "5-13-xmlhttprequest-opt-in-and-without-a-network-grant-of-its-own-3626": /jint/guide/web-apis/
-  "5-14-a-console-sink-can-ask-where-each-message-was-logged-from-3635": /jint/guide/web-apis/
-  "_5-14-a-console-sink-can-ask-where-each-message-was-logged-from-3635": /jint/guide/web-apis/
-  "5-15-a-described-function-can-carry-its-source-instead-of-a-label-3635": /jint/guide/errors/
-  "_5-15-a-described-function-can-carry-its-source-instead-of-a-label-3635": /jint/guide/errors/
+  "4-32-a-host-operator-that-throws-reports-what-it-threw-3408": /jint/upgrade/clr/
+  "4-33-an-overload-the-argument-cannot-bind-to-is-no-longer-selected-3407": /jint/upgrade/clr/
+  "4-34-a-narrow-date-name-is-narrow-and-a-timestyle-day-period-is-the-locale-s-3398-3399": /jint/upgrade/intl/
+  "4-35-intl-durationformat-formats-in-the-numbering-system-it-reports-3400": /jint/upgrade/intl/
+  "4-37-a-host-collection-exposed-as-ilist-t-refuses-a-growing-generic-with-a-typeerror-3394": /jint/upgrade/clr/
+  "4-38-one-list-of-calendars-and-icalendarprovider-owns-it-3404": /jint/upgrade/intl/
+  "4-39-a-host-object-s-symbol-dispose-symbol-asyncdispose-and-tojson-belong-to-its-own-realm-3365": /jint/upgrade/clr/
+  "4-4-clr-type-and-member-resolution-is-contained-3052": /jint/upgrade/clr/
+  "4-40-an-index-on-a-host-collection-is-one-property-however-it-is-spelled-3384": /jint/upgrade/clr/
+  "4-41-two-holes-in-the-freeze-closed-3360": /jint/upgrade/setup/
+  "4-42-a-regex-built-at-run-time-is-bounded-by-the-configured-regextimeout-3431": /jint/upgrade/limits/
+  "4-43-a-locale-s-own-numbering-system-is-what-every-intl-formatter-resolves-to-3418": /jint/upgrade/intl/
+  "4-44-calendar-arithmetic-is-answered-by-whoever-answers-for-the-calendar-3403": /jint/upgrade/intl/
+  "4-45-getownproperties-reports-what-the-key-enumerations-report-3461": /jint/upgrade/host-objects/
+  "4-46-intl-writes-the-numbering-system-s-digits-in-the-parts-lane-and-only-in-the-number-3455-3456": /jint/upgrade/intl/
+  "4-47-intl-datetimeformat-s-calendar-default-comes-from-the-cldr-provider-3457": /jint/upgrade/intl/
+  "4-48-the-blocking-promise-drain-is-bounded-on-the-engine-s-clock-not-on-the-wall-clock-3406": /jint/upgrade/limits/
+  "4-49-duration-prototype-round-reckons-in-the-calendar-its-relativeto-carries-3450": /jint/upgrade/intl/
+  "4-5-the-stack-overflow-guard-is-enabled-by-default-3057": /jint/upgrade/limits/
+  "4-50-a-date-past-a-lunisolar-calendar-s-table-is-still-reckoned-in-that-calendar-3451": /jint/upgrade/intl/
+  "4-54-parsing-a-temporal-or-intl-string-cannot-fail-because-the-machine-was-busy-3485": /jint/upgrade/intl/
+  "4-55-an-index-a-wrapped-collection-does-not-have-does-not-exist-in-every-lane-3423": /jint/upgrade/clr/
+  "4-56-an-index-outside-a-wrapped-collection-is-refused-not-handed-to-the-collection-3422": /jint/upgrade/clr/
+  "4-57-a-collection-exposed-as-ilist-t-or-ireadonlylist-t-gets-the-wrapper-that-contract-names-3421": /jint/upgrade/clr/
+  "4-58-a-worker-s-time-budgets-are-measured-on-the-worker-s-own-clock-3481": "/jint/guide/web-apis/workers/#write-a-provider"
+  "4-59-intl-numberformat-walks-one-pattern-for-both-lanes-non-finite-values-included-3465": /jint/upgrade/intl/
+  "4-6-atomics-agent-suspension-is-disabled-by-default-3058": /jint/upgrade/limits/
+  "4-60-intl-datetimeformat-formats-in-the-calendar-it-reports-3467": /jint/upgrade/intl/
+  "4-61-intl-datetimeformat-writes-the-numbering-system-s-digits-and-leaves-the-pattern-s-punctuation-alone-3468": /jint/upgrade/intl/
+  "4-62-a-datestyle-writes-the-locale-s-own-date-shape-and-formattoparts-splits-that-same-pattern-3469": /jint/upgrade/intl/
+  "4-63-a-collapsed-number-range-is-collapsed-in-both-lanes-3466": /jint/upgrade/intl/
+  "4-67-a-prepared-script-s-regexes-run-under-the-executing-engine-s-regextimeout-3442": /jint/upgrade/limits/
+  "4-68-a-currency-s-fraction-digits-are-the-two-counts-it-was-given-in-both-lanes-3493": /jint/upgrade/intl/
+  "4-69-formattoparts-and-formatrangetoparts-read-the-value-format-reads-3494": /jint/upgrade/intl/
+  "4-7-concurrent-engine-use-is-rejected-3035": /jint/upgrade/async/
+  "4-70-a-date-a-calendar-reports-fields-for-is-a-date-it-reckons-arithmetic-in-3483": /jint/upgrade/intl/
+  "4-71-chinese-and-dangi-read-the-same-on-every-target-framework-3484": /jint/upgrade/intl/
+  "4-72-a-yield-a-loop-comes-back-to-delegates-again-3505": /jint/upgrade/language/
+  "4-73-a-species-constructor-is-handed-the-length-tolength-produced-3505": /jint/upgrade/language/
+  "4-77-a-value-read-exactly-wears-the-pattern-a-number-of-that-size-wears-and-a-percent-s-digits-are-torawfixed-s-3498-3504": /jint/upgrade/intl/
+  "4-78-the-significant-digit-options-are-read-in-every-lane-and-every-style-3499": /jint/upgrade/intl/
+  "4-79-a-generator-suspended-inside-a-yield-keeps-its-place-in-the-statement-around-it-3509": /jint/upgrade/language/
+  "4-8-memory-is-accounted-across-async-continuations-3036": /jint/upgrade/limits/
+  "4-80-a-bulk-month-addition-in-a-lunisolar-calendar-can-be-interrupted-3511": /jint/upgrade/limits/
+  "4-81-adding-months-in-chinese-or-dangi-counts-lunations-3511": /jint/upgrade/intl/
+  "4-83-adding-months-in-hebrew-counts-the-metonic-cycle-3520": /jint/upgrade/intl/
+  "4-84-a-javascript-function-converts-to-the-delegate-type-the-host-asked-for-3434": /jint/upgrade/clr/
+  "4-85-a-member-of-a-host-type-carrying-an-indexer-reads-the-same-whichever-engine-asked-first-3436": /jint/upgrade/clr/
+  "4-86-two-engines-configured-differently-no-longer-decide-each-other-s-operator-overloads-3424": /jint/upgrade/clr/
+  "4-87-a-persian-year-the-net-table-stops-inside-is-measured-by-the-calendar-3523": /jint/upgrade/intl/
+  "4-88-intl-numberformat-computes-its-digits-in-one-place-notations-included-3517": /jint/upgrade/intl/
+  "4-89-a-whole-number-literal-holds-the-same-double-on-every-target-framework-3530": /jint/upgrade/language/
+  "4-9-script-visible-error-text-is-redacted-3051": /jint/upgrade/errors/
+  "4-90-parsefloat-number-and-json-parse-read-the-same-double-on-every-target-framework-3532": /jint/upgrade/language/
+  "4-91-a-literal-carrying-a-fraction-or-an-exponent-holds-the-same-double-on-every-target-framework-3533": /jint/upgrade/language/
+  "4-92-parseint-returns-the-number-nearest-the-digits-it-read-3534": /jint/upgrade/language/
+  "4-93-a-hexadecimal-octal-or-binary-literal-wider-than-64-bits-holds-the-nearest-number-3536": /jint/upgrade/language/
+  "4-94-one-definition-of-white-space-and-u-0085-is-not-in-it-3539": /jint/upgrade/language/
+  "4-95-a-trailing-u-0000-pads-neither-a-number-string-nor-an-array-index-3541": /jint/upgrade/language/
+  "4-96-bigint-reads-the-leading-that-stringintegerliteral-signs-3540": /jint/upgrade/language/
+  "4-97-a-member-filter-that-hides-an-indexer-hides-a-wrapped-collection-s-elements-3558": /jint/upgrade/clr/
+  "4-98-a-split-survives-a-constraint-that-runs-script-3565": /jint/upgrade/limits/
+  "4-99-an-operator-overload-is-chosen-by-the-arguments-in-hand-3567": /jint/upgrade/clr/
+  "4-breaking-without-a-signature-change": /jint/upgrade/
+  "5-1-source-generated-clr-interop": "/jint/guide/clr-interop/#replace-reflection-with-generated-code"
+  "5-10-fetch-can-behave-as-a-document-s-fetch-3617": "/jint/guide/web-apis/fetch-and-networking/#set-the-headers-and-cookies-of-requests"
+  "5-11-a-debugger-can-evaluate-in-any-call-frame-3622": /jint/guide/debugging/
+  "5-12-a-debugger-can-stop-where-an-exception-is-thrown-3623": /jint/guide/debugging/
+  "5-13-xmlhttprequest-opt-in-and-without-a-network-grant-of-its-own-3626": "/jint/guide/web-apis/fetch-and-networking/#other-transports"
+  "5-14-a-console-sink-can-ask-where-each-message-was-logged-from-3635": "/jint/guide/web-apis/console-and-timers/#console"
+  "5-15-a-described-function-can-carry-its-source-instead-of-a-label-3635": "/jint/guide/debugging/#describe-a-value"
   "5-16-enginetargetoptions-url-accepts-a-path-and-publishes-a-url-3640": /jint/upgrade/
-  "_5-16-enginetargetoptions-url-accepts-a-path-and-publishes-a-url-3640": /jint/upgrade/
-  "5-17-a-frame-a-profile-frame-and-a-coverage-source-name-the-program-they-belong-to-3632": /jint/guide/errors/
-  "_5-17-a-frame-a-profile-frame-and-a-coverage-source-name-the-program-they-belong-to-3632": /jint/guide/errors/
-  "_5-18-a-sampled-profile-is-readable-not-only-writable-3630": /jint/guide/errors/
-  "5-18-a-sampled-profile-is-readable-not-only-writable-3630": /jint/guide/errors/
-  "_5-19-a-debugger-can-stop-on-caught-exceptions-and-decline-a-pause-without-cancelling-a-step-3631": /jint/guide/errors/
-  "5-19-a-debugger-can-stop-on-caught-exceptions-and-decline-a-pause-without-cancelling-a-step-3631": /jint/guide/errors/
-  "5-20-a-script-can-watch-the-performance-timeline-as-it-fills-3660": /jint/guide/web-apis/
-  "_5-20-a-script-can-watch-the-performance-timeline-as-it-fills-3660": /jint/guide/web-apis/
-  "_5-21-a-blob-can-be-read-through-the-file-api-s-reader-3660": /jint/guide/web-apis/
-  "5-21-a-blob-can-be-read-through-the-file-api-s-reader-3660": /jint/guide/web-apis/
-  "_5-22-a-blob-has-a-url-and-fetching-one-reaches-no-network-3660": /jint/guide/web-apis/
-  "5-22-a-blob-has-a-url-and-fetching-one-reaches-no-network-3660": /jint/guide/web-apis/
+  "5-17-a-frame-a-profile-frame-and-a-coverage-source-name-the-program-they-belong-to-3632": "/jint/guide/debugging/#find-the-script-of-a-function"
+  "5-18-a-sampled-profile-is-readable-not-only-writable-3630": "/jint/guide/profiling/#sampling-profiler"
+  "5-19-a-debugger-can-stop-on-caught-exceptions-and-decline-a-pause-without-cancelling-a-step-3631": /jint/guide/debugging/
+  "5-2-changing-one-locale-datum-is-one-override-3335": "/jint/guide/internationalization/#replace-locale-data"
+  "5-20-a-script-can-watch-the-performance-timeline-as-it-fills-3660": "/jint/guide/web-apis/crypto-and-performance/#performance-timeline"
+  "5-21-a-blob-can-be-read-through-the-file-api-s-reader-3660": "/jint/guide/web-apis/encoding-files-and-streams/#encoding-and-file-objects"
+  "5-22-a-blob-has-a-url-and-fetching-one-reaches-no-network-3660": "/jint/guide/web-apis/encoding-files-and-streams/#encoding-and-file-objects"
   "5-23-addeventlistener-implements-dom-s-default-passive-value-3692": /jint/upgrade/
-  "_5-23-addeventlistener-implements-dom-s-default-passive-value-3692": /jint/upgrade/
-  "_5-24-a-dispatch-maintains-dom-s-current-event-for-a-window-global-3687": /jint/upgrade/
   "5-24-a-dispatch-maintains-dom-s-current-event-for-a-window-global-3687": /jint/upgrade/
-  "_5-25-an-event-s-initialized-flag-is-real-3686": /jint/upgrade/
   "5-25-an-event-s-initialized-flag-is-real-3686": /jint/upgrade/
   "5-26-four-packages-of-their-own-outside-the-engine-s-contract-3575": /jint/packages/jint-browser/
-  "_5-26-four-packages-of-their-own-outside-the-engine-s-contract-3575": /jint/packages/jint-browser/
-  "5-27-a-host-can-list-the-global-lexical-bindings-3610": /jint/guide/creating-an-engine/
-  "_5-27-a-host-can-list-the-global-lexical-bindings-3610": /jint/guide/creating-an-engine/
-  "5-28-a-function-value-names-the-program-it-was-parsed-in-3666": /jint/guide/errors/
-  "_5-28-a-function-value-names-the-program-it-was-parsed-in-3666": /jint/guide/errors/
-  "5-29-an-observed-response-says-when-its-hop-went-out-and-when-its-headers-came-back-3701": /jint/guide/web-apis/
-  "_5-29-an-observed-response-says-when-its-hop-went-out-and-when-its-headers-came-back-3701": /jint/guide/web-apis/
-  "5-30-a-host-can-ask-whether-an-engine-is-disposed-and-be-told-when-it-is-going-3684": /jint/guide/creating-an-engine/
-  "_5-30-a-host-can-ask-whether-an-engine-is-disposed-and-be-told-when-it-is-going-3684": /jint/guide/creating-an-engine/
-  "5-31-a-shaped-prototype-can-carry-symbol-keyed-members-3636": /jint/guide/advanced-hosting/
-  "_5-31-a-shaped-prototype-can-carry-symbol-keyed-members-3636": /jint/guide/advanced-hosting/
-  "5-32-a-host-can-prepare-an-existing-acornima-syntax-tree-2124": /jint/guide/creating-an-engine/
-  "_5-32-a-host-can-prepare-an-existing-acornima-syntax-tree-2124": /jint/guide/creating-an-engine/
-  "5-33-a-host-can-run-a-bounded-callback-in-one-of-its-realms-3917": /jint/guide/advanced-hosting/
-  "_5-33-a-host-can-run-a-bounded-callback-in-one-of-its-realms-3917": /jint/guide/advanced-hosting/
-  "5-34-a-fetch-observer-can-read-the-body-of-the-response-it-is-answering-3828": /jint/guide/web-apis/
-  "_5-34-a-fetch-observer-can-read-the-body-of-the-response-it-is-answering-3828": /jint/guide/web-apis/
-  "_5-35-a-collection-can-read-its-inherited-length-without-invoking-the-accessor-3947": /jint/guide/advanced-hosting/
-  "5-35-a-collection-can-read-its-inherited-length-without-invoking-the-accessor-3947": /jint/guide/advanced-hosting/
-  "5-36-a-page-can-be-a-touch-device-and-be-tapped-4003": /jint/packages/jint-browser/
-  "_5-36-a-page-can-be-a-touch-device-and-be-tapped-4003": /jint/packages/jint-browser/
-  "5-37-several-engines-can-share-one-lock-space-navigator-locks": /jint/guide/web-apis/
-  "_5-37-several-engines-can-share-one-lock-space-navigator-locks": /jint/guide/web-apis/
+  "5-27-a-host-can-list-the-global-lexical-bindings-3610": "/jint/guide/execution/#invoke-functions"
+  "5-28-a-function-value-names-the-program-it-was-parsed-in-3666": "/jint/guide/debugging/#find-the-script-of-a-function"
+  "5-29-an-observed-response-says-when-its-hop-went-out-and-when-its-headers-came-back-3701": "/jint/guide/web-apis/fetch-and-networking/#watch-and-change-requests"
+  "5-3-host-objects-one-hook-set-for-named-properties-3338": "/jint/guide/advanced-hosting/#let-scripts-write-to-your-object"
+  "5-30-a-host-can-ask-whether-an-engine-is-disposed-and-be-told-when-it-is-going-3684": "/jint/guide/creating-an-engine/#engine-lifetime"
+  "5-31-a-shaped-prototype-can-carry-symbol-keyed-members-3636": "/jint/guide/advanced-hosting/#imitate-objects-of-a-browser"
+  "5-32-a-host-can-prepare-an-existing-acornima-syntax-tree-2124": "/jint/guide/execution/#prepare-repeated-code"
+  "5-33-a-host-can-run-a-bounded-callback-in-one-of-its-realms-3917": "/jint/guide/advanced-hosting/#imitate-objects-of-a-browser"
+  "5-34-a-fetch-observer-can-read-the-body-of-the-response-it-is-answering-3828": "/jint/guide/web-apis/fetch-and-networking/#watch-and-change-requests"
+  "5-35-a-collection-can-read-its-inherited-length-without-invoking-the-accessor-3947": "/jint/guide/advanced-hosting/#imitate-objects-of-a-browser"
+  "5-36-a-page-can-be-a-touch-device-and-be-tapped-4003": "/jint/packages/jint-browser/input-and-forms/#tap-and-emulate-a-phone"
+  "5-37-several-engines-can-share-one-lock-space-navigator-locks": /jint/guide/web-apis/locks/
   "5-38-reading-a-buffer-view-s-length-tracking-mode": /jint/guide/values/
-  "_5-38-reading-a-buffer-view-s-length-tracking-mode": /jint/guide/values/
-  "5-39-retiring-an-engine": /jint/guide/creating-an-engine/
-  "_5-39-retiring-an-engine": /jint/guide/creating-an-engine/
-  "5-40-plain-engine-indexeddb-storage-has-a-configurable-quota": /jint/guide/web-apis/
-  "_5-40-plain-engine-indexeddb-storage-has-a-configurable-quota": /jint/guide/web-apis/
-  "5-41-browser-http-response-caching": /jint/packages/jint-browser/
-  "_5-41-browser-http-response-caching": /jint/packages/jint-browser/
-  "5-42-a-host-regex-can-be-read-as-ecmascript": /jint/guide/clr-interop/
-  "_5-42-a-host-regex-can-be-read-as-ecmascript": /jint/guide/clr-interop/
-  "6-aot-and-trimming": /jint/reference/native-aot/
-  "_6-aot-and-trimming": /jint/reference/native-aot/
-  "6-1-what-works-natively": /jint/reference/native-aot/
-  "_6-1-what-works-natively": /jint/reference/native-aot/
-  "_6-2-the-one-thing-that-does-not-a-generic-instantiation-over-a-value-type": /jint/reference/native-aot/
-  "6-2-the-one-thing-that-does-not-a-generic-instantiation-over-a-value-type": /jint/reference/native-aot/
-  "_6-3-apis-that-now-warn": /jint/upgrade/setup/
+  "5-39-retiring-an-engine": "/jint/guide/creating-an-engine/#engine-lifetime"
+  "5-4-every-error-constructor-is-reachable-from-host-code-3337": "/jint/guide/errors/#throw-a-javascript-error-from-host-code"
+  "5-40-plain-engine-indexeddb-storage-has-a-configurable-quota": /jint/guide/web-apis/indexeddb/
+  "5-41-browser-http-response-caching": "/jint/packages/jint-browser/network-and-storage/#http-caching"
+  "5-42-a-host-regex-can-be-read-as-ecmascript": "/jint/guide/clr-interop/#regular-expressions"
+  "5-5-a-host-function-is-a-class-you-can-derive-3345": "/jint/guide/advanced-hosting/#write-a-function-as-a-class"
+  "5-6-host-contract-verification-also-checks-thread-affinity-3332": "/jint/guide/thread-safety/#values-and-construction"
+  "5-7-a-host-can-read-back-the-configuration-of-an-engine-it-was-handed-3360": "/jint/guide/creating-an-engine/#read-the-options-of-an-engine"
+  "5-8-a-host-thread-can-hand-the-engine-work-and-read-back-the-source-a-program-was-parsed-from-3587": "/jint/guide/thread-safety/#queuing-from-another-thread"
+  "5-9-a-debugger-can-ask-where-the-engine-will-stop-3614": "/jint/guide/debugging/#set-a-breakpoint-on-a-line"
+  "5-new-in-v5": /jint/guide/
+  "6-1-what-works-natively": "/jint/reference/native-aot/#jint"
+  "6-2-the-one-thing-that-does-not-a-generic-instantiation-over-a-value-type": "/jint/reference/native-aot/#jint"
   "6-3-apis-that-now-warn": /jint/upgrade/setup/
-  "6-4-what-you-owe-your-own-project": /jint/reference/native-aot/
-  "_6-4-what-you-owe-your-own-project": /jint/reference/native-aot/
-  "6-5-the-aot-safe-subset": /jint/reference/native-aot/
-  "_6-5-the-aot-safe-subset": /jint/reference/native-aot/
-  "6-6-what-handing-jint-a-type-preserves-3396": /jint/reference/native-aot/
-  "_6-6-what-handing-jint-a-type-preserves-3396": /jint/reference/native-aot/
-  "6-7-the-annotation-contract-is-measured-3479": /jint/reference/native-aot/
-  "_6-7-the-annotation-contract-is-measured-3479": /jint/reference/native-aot/
-  "_6-8-reflection-free-managed-trimming-4371": /jint/reference/native-aot/
-  "6-8-reflection-free-managed-trimming-4371": /jint/reference/native-aot/
+  "6-4-what-you-owe-your-own-project": "/jint/reference/native-aot/#keep-your-types"
+  "6-5-the-aot-safe-subset": "/jint/reference/native-aot/#jint"
+  "6-6-what-handing-jint-a-type-preserves-3396": "/jint/reference/native-aot/#keep-your-types"
+  "6-7-the-annotation-contract-is-measured-3479": "/jint/reference/native-aot/#keep-your-types"
+  "6-8-reflection-free-managed-trimming-4371": "/jint/reference/native-aot/#remove-reflection"
+  "6-aot-and-trimming": /jint/reference/native-aot/
+  "_1-target-frameworks": /jint/upgrade/
+  "_2-1-sealed-types": /jint/upgrade/setup/
+  "_2-2-the-declared-non-contracts-now-say-so-to-the-compiler": /jint/upgrade/errors/
+  "_2-3-unwrapifpromise-honours-the-configured-promise-timeout": /jint/upgrade/async/
+  "_2-4-the-four-spellings-of-as-are-gone": /jint/upgrade/values/
+  "_2-5-arguments-skip-no-longer-shadows-linq-s-skip": /jint/upgrade/values/
+  "_2-6-a-json-serializer-s-limits-are-its-own-not-an-argument-to-every-call": /jint/upgrade/
+  "_2-7-getownproperties-is-derived-not-overridden-3461": /jint/upgrade/host-objects/
+  "_2-8-jint-browser-playwright-is-gone-drive-the-page-over-cdp-instead": /jint/upgrade/
+  "_2-removed-api": /jint/upgrade/names/
+  "_3-1-the-string-overloads-of-engine-call-and-engine-construct-are-gone-3309": /jint/upgrade/setup/
+  "_3-10-arraylikeobject-seals-the-three-members-a-named-getter-used-to-override-3338": /jint/upgrade/host-objects/
+  "_3-11-the-two-converters-are-abstract-classes-and-a-registration-says-what-it-converts-3346": /jint/upgrade/clr/
+  "_3-12-the-five-members-that-took-a-realm-take-an-engine-or-are-gone-3345": /jint/upgrade/values/
+  "_3-13-engine-advanced-is-split-by-concern-3351": /jint/upgrade/setup/
+  "_3-14-jsvalue-s-vocabulary-is-on-jsvalue-and-jsvalueextensions-moved-to-jint-native-3353": /jint/upgrade/values/
+  "_3-15-the-module-record-is-modulerecord-and-module-is-acornima-s-ast-node-alone-3311": /jint/upgrade/async/
+  "_3-16-untrustedcodelimits-and-resultlimits-are-named-properties-and-a-preset-is-something-you-adjust-3459": /jint/upgrade/
+  "_3-17-the-two-raw-write-helpers-say-what-they-do-3461": /jint/upgrade/host-objects/
+  "_3-18-javascriptexception-location-returns-the-location-by-value-3549": /jint/upgrade/errors/
+  "_3-2-evaluate-and-execute-are-one-overload-each-plus-the-prepared-form-3309": /jint/upgrade/setup/
+  "_3-3-options-is-configured-through-its-properties-3310": /jint/upgrade/setup/
+  "_3-4-the-surviving-extension-methods-have-one-verb-per-intent-3310": /jint/upgrade/names/
+  "_3-5-a-reference-resolver-and-its-interests-are-one-registration-3310": /jint/upgrade/clr/
+  "_3-6-options-json-is-read-only-like-every-other-group-3310": /jint/upgrade/setup/
+  "_3-7-shadowrealm-setvalue-is-engine-setvalue-mirrored-3321": /jint/upgrade/setup/
+  "_3-8-the-option-registries-are-optionslist-t-3327": /jint/upgrade/setup/
+  "_3-9-manualpromise-settles-with-a-clr-value-3329": /jint/upgrade/async/
+  "_3-renamed-and-reshaped-api": /jint/upgrade/
+  "_4-1-changed-defaults-at-a-glance": /jint/upgrade/clr/
+  "_4-10-async-entries-have-one-deterministic-failure-channel-3252": /jint/upgrade/async/
+  "_4-100-addextensionmethods-from-a-configure-callback-reaches-the-engine-3568": /jint/upgrade/setup/
+  "_4-101-a-number-outside-a-parameter-s-range-no-longer-selects-that-parameter-3577": /jint/upgrade/clr/
+  "_4-102-a-calendar-counting-gregorian-months-writes-their-names-3574": /jint/upgrade/intl/
+  "_4-103-a-u-extension-carrying-more-than-one-key-is-read-whole-3573": /jint/upgrade/intl/
+  "_4-104-what-a-configure-callback-writes-to-the-options-is-what-the-engine-gets-3583": /jint/upgrade/setup/
+  "_4-105-a-configure-callback-cannot-run-script-and-says-so-3581": /jint/upgrade/setup/
+  "_4-106-foruntrustedcode-from-a-configure-callback-is-refused-not-half-applied-3582": /jint/upgrade/
+  "_4-107-a-datestyle-writes-only-the-fields-a-year-month-or-a-month-day-has-3590": /jint/upgrade/intl/
+  "_4-108-a-frame-the-engine-was-entered-at-is-named-and-a-timer-callback-has-one-3635": /jint/upgrade/errors/
+  "_4-109-a-request-built-from-another-request-consumes-it-3618": /jint/upgrade/
+  "_4-11-array-like-length-above-2-32\u22121-3248": /jint/upgrade/language/
+  "_4-110-a-module-a-host-loader-supplied-honours-retainfunctionsourcetext-3588": /jint/upgrade/async/
+  "_4-111-a-coverage-source-is-one-parse-not-one-name-3632": /jint/upgrade/
+  "_4-112-exceptionthrown-fires-once-per-throw-not-once-per-frame-it-unwinds-through-3624": /jint/upgrade/errors/
+  "_4-113-an-event-listener-has-a-call-stack-frame-of-its-own-3644": /jint/upgrade/errors/
+  "_4-114-bindfunction-is-a-function-3645": /jint/upgrade/values/
+  "_4-115-performance-is-an-eventtarget-and-asking-for-it-brings-the-events-3660": "/jint/guide/web-apis/crypto-and-performance/#performance-timeline"
+  "_4-116-the-file-api-brings-the-event-interfaces-with-it-3660": "/jint/guide/web-apis/encoding-files-and-streams/#encoding-and-file-objects"
+  "_4-117-foruntrustedcode-keeps-the-cancellation-token-the-host-registered-3575": /jint/upgrade/
+  "_4-118-initevent-and-initcustomevent-require-a-type-3686": /jint/upgrade/
+  "_4-119-a-fetchobserver-is-told-which-requests-are-xmlhttprequests-and-sees-their-bodies-3575": "/jint/guide/web-apis/fetch-and-networking/#watch-and-change-requests"
+  "_4-12-a-limit-that-cannot-be-reached-is-not-a-limit-3310": /jint/upgrade/limits/
+  "_4-120-an-event-dispatch-a-host-starts-runs-the-microtask-checkpoint-between-listeners-3668": "/jint/guide/web-apis/events-and-messaging/#events"
+  "_4-121-stepping-crosses-an-implicit-derived-constructor-instead-of-stopping-inside-it-3616": /jint/upgrade/errors/
+  "_4-122-an-unhandled-rejection-is-reported-at-the-microtask-checkpoint-not-where-it-was-rejected-3711": /jint/upgrade/async/
+  "_4-123-an-error-is-rendered-without-running-its-name-or-message-accessor-3598": /jint/upgrade/
+  "_4-124-an-array-parameter-is-chosen-by-the-elements-it-holds-and-a-failing-element-declines-3754": /jint/upgrade/clr/
+  "_4-125-every-request-the-engine-makes-carries-a-user-agent-3720": "/jint/guide/web-apis/fetch-and-networking/#set-the-headers-and-cookies-of-requests"
+  "_4-126-a-fetchobserver-sees-an-eventsource-stream-3621": "/jint/guide/web-apis/fetch-and-networking/#watch-and-change-requests"
+  "_4-127-navigator-useragent-is-the-host-s-to-name-3655": "/jint/guide/web-apis/fetch-and-networking/#set-the-headers-and-cookies-of-requests"
+  "_4-128-a-fetchobserver-can-answer-a-response-not-only-watch-one-3701": "/jint/guide/web-apis/fetch-and-networking/#watch-and-change-requests"
+  "_4-129-a-host-can-watch-a-websocket-s-handshakes-3701": "/jint/guide/web-apis/fetch-and-networking/#watch-and-change-requests"
+  "_4-13-new-limits-all-defaulting-to-unlimited": "/jint/guide/modules/#limit-a-module-graph"
+  "_4-130-eventsource-resolves-a-relative-url-against-baseurl-3701": /jint/upgrade/
+  "_4-131-browser-task-budgets-no-longer-cover-an-entire-queue-drain": /jint/packages/jint-browser/budgets/
+  "_4-132-a-fetchobserver-can-answer-an-authentication-challenge-3828": "/jint/guide/web-apis/fetch-and-networking/#watch-and-change-requests"
+  "_4-133-a-host-array-like-can-put-length-on-its-prototype-3813": "/jint/guide/advanced-hosting/#imitate-objects-of-a-browser"
+  "_4-134-lazy-web-api-globals-keep-their-owning-realm-3916": /jint/upgrade/
+  "_4-135-realm-construction-restores-the-caller-after-failure-or-nesting-3917": /jint/upgrade/host-objects/
+  "_4-136-host-array-likes-can-use-webidl-assignment-semantics-3929": "/jint/guide/advanced-hosting/#imitate-objects-of-a-browser"
+  "_4-137-an-await-or-yield-inside-an-optional-chain-or-a-computed-member-access-no-longer-replays-the-body-4086": /jint/upgrade/async/
+  "_4-138-intl-locale-prototype-getweekinfo-reads-the-region-the-specification-picks-4159": /jint/upgrade/intl/
+  "_4-139-intl-locale-s-hour-cycles-and-calendars-read-cldr-48-2-for-the-region-the-specification-picks-4159": /jint/upgrade/intl/
+  "_4-14-engine-constraints-find-t-matches-derived-constraints-3309": /jint/upgrade/limits/
+  "_4-140-a-throw-no-longer-reads-message-and-javascriptexception-message-runs-no-script-4186": /jint/upgrade/errors/
+  "_4-141-intl-datetimeformat-defaults-to-the-hour-cycle-cldr-prefers-for-the-locale-s-region-4179": /jint/upgrade/intl/
+  "_4-142-intl-datetimeformat-writes-a-component-bag-with-the-locale-s-cldr-pattern-and-names-4158": /jint/upgrade/intl/
+  "_4-143-intl-datetimeformat-s-formatrange-writes-a-component-bag-with-the-locale-s-cldr-interval-patterns-4158": /jint/upgrade/intl/
+  "_4-144-intl-datetimeformat-writes-datestyle-and-timestyle-with-the-locale-s-cldr-patterns-4158": /jint/upgrade/intl/
+  "_4-145-icldrprovider-answers-the-hour-cycles-and-calendars-intl-locale-lists-4178": /jint/upgrade/intl/
+  "_4-146-enabling-indexeddb-selects-task-and-microtask-lanes-immediately": /jint/upgrade/
+  "_4-147-indexeddb-listener-failures-preserve-unrelated-connections": "/jint/guide/web-apis/indexeddb/#requests-transactions-and-values"
+  "_4-148-fetch-and-xhr-add-resource-timing-when-performance-is-enabled-4207": "/jint/guide/web-apis/crypto-and-performance/#performance-timeline"
+  "_4-149-browser-xml-parsing-observes-the-page-turn-s-time-and-allocation-budgets": /jint/packages/jint-browser/budgets/
+  "_4-15-objectinstance-extensible-is-no-longer-virtual-3322": /jint/upgrade/host-objects/
+  "_4-150-browser-contexts-have-an-aggregate-storage-quota-4207": "/jint/packages/jint-browser/network-and-storage/#storage-limits"
+  "_4-151-an-async-entry-s-cancellationtoken-stops-the-script-not-only-the-wait": /jint/upgrade/async/
+  "_4-152-intl-datetimeformat-writes-the-flexible-day-period-from-cldr-in-every-locale-4205": /jint/upgrade/intl/
+  "_4-153-intl-datetimeformat-writes-a-datestyle-timestyle-range-with-cldr-s-interval-patterns-and-keeps-the-thin-spaces-around-a-range-s-dash-4247": /jint/upgrade/intl/
+  "_4-154-intl-datetimeformat-writes-the-other-calendars-with-their-own-cldr-patterns-months-and-eras-4204": /jint/upgrade/intl/
+  "_4-155-an-await-or-yield-on-the-right-hand-side-of-a-destructuring-assignment-no-longer-replays-the-body-4273": /jint/upgrade/async/
+  "_4-156-fetch-and-xmlhttprequest-answer-a-data-url-4270": /jint/guide/web-apis/fetch-and-networking/
+  "_4-157-a-string-stays-the-string-it-was-when-script-appends-to-where-it-came-from-4259": /jint/upgrade/values/
+  "_4-158-eventsource-answers-a-data-url-4283": "/jint/guide/web-apis/fetch-and-networking/#other-transports"
+  "_4-159-xmlhttprequest-s-text-response-honours-a-byte-order-mark-4282": /jint/upgrade/
+  "_4-16-options-is-configuration-until-an-engine-reads-it-and-frozen-afterwards-3327": /jint/upgrade/setup/
+  "_4-160-xmlhttprequest-s-final-encoding-html-documents-and-documentparser-follow-the-standard-4295": "/jint/guide/web-apis/fetch-and-networking/#other-transports"
+  "_4-161-every-regular-expression-runs-on-one-ecmascript-engine": /jint/upgrade/language/
+  "_4-162-eventsource-answers-a-blob-url-4299": "/jint/guide/web-apis/fetch-and-networking/#other-transports"
+  "_4-163-a-compound-assignment-to-a-variable-keeps-the-value-it-read-when-its-right-hand-side-suspends-4268": /jint/upgrade/async/
+  "_4-164-devtools-honours-url-scoped-network-conditions-so-puppeteersharp-s-blocklist-and-allowlist-reach-a-page-s-own-requests-4297": "/jint/packages/jint-browser/devtools/#block-and-intercept-requests"
+  "_4-165-devtools-reads-network-setblockedurls-as-chrome-reads-it-urlpattern-entries-first-then-unanchored-globs-4307": "/jint/packages/jint-browser/devtools/#block-and-intercept-requests"
+  "_4-166-a-generator-s-return-no-longer-finishes-the-expression-its-yield-is-in-4304": /jint/upgrade/language/
+  "_4-167-devtools-matches-fetch-enable-s-urlpattern-as-chrome-does-backslash-escapes-and-no-fragment-4311": "/jint/packages/jint-browser/devtools/#block-and-intercept-requests"
+  "_4-168-a-declaration-list-resumes-at-the-declarator-that-suspended-so-the-ones-before-it-run-once-4324": /jint/upgrade/async/
+  "_4-169-a-destructuring-pattern-resumes-at-the-element-that-suspended-so-its-iterator-steps-once-4313": /jint/upgrade/async/
+  "_4-17-jsonparser-parse-takes-the-engine-s-host-call-reservation-3330": /jint/upgrade/async/
+  "_4-170-a-call-whose-argument-suspends-resumes-with-the-function-it-resolved-so-its-callee-runs-once-4314": /jint/upgrade/async/
+  "_4-171-an-async-generator-s-return-value-awaits-value-at-the-yield-before-the-finally-blocks-run-4315": /jint/upgrade/language/
+  "_4-172-devtools-fetch-enable-with-patterns-intercepts-nothing-and-a-request-s-url-is-reported-without-its-fragment-4319": "/jint/packages/jint-browser/devtools/#block-and-intercept-requests"
+  "_4-173-an-async-generator-s-return-expr-awaits-expr-in-the-statement-before-the-finally-blocks-run-4332": /jint/upgrade/language/
+  "_4-174-a-block-s-await-using-in-an-async-generator-suspends-the-generator-while-it-disposes-4355": /jint/upgrade/language/
+  "_4-175-operator-chains-and-else-if-chains-no-longer-count-against-the-256-level-nesting-limit-4356": /jint/upgrade/limits/
+  "_4-176-a-for-using-loop-disposes-its-header-s-resources-once-it-ends-and-throws-what-the-dispose-throws-4359": /jint/upgrade/language/
+  "_4-177-await-reads-a-promise-s-constructor-so-a-subclass-s-promise-settles-two-microtasks-later-4361": /jint/upgrade/async/
+  "_4-178-an-arrow-whose-whole-body-is-a-direct-eval-keeps-its-parameters-for-what-the-eval-creates-4366": /jint/upgrade/language/
+  "_4-179-an-async-generator-s-yield-of-a-rejected-promise-throws-at-the-yield-4369": /jint/upgrade/language/
+  "_4-18-a-host-constructor-is-now-a-function-3345": /jint/upgrade/host-objects/
+  "_4-180-an-import-whose-options-suspend-evaluates-its-specifier-once-and-a-suspended-operand-starts-no-load-4335": /jint/upgrade/async/
+  "_4-181-a-for-await-loop-left-by-a-throw-awaits-its-iterator-s-return-before-the-throw-moves-on-4354": /jint/upgrade/language/
+  "_4-182-a-module-whose-only-await-is-an-await-using-is-evaluated-asynchronously-4367": /jint/upgrade/async/
+  "_4-183-a-for-await-using-of-loop-in-an-async-generator-suspends-while-it-disposes-and-a-suspended-body-keeps-its-resource-4358": /jint/upgrade/language/
+  "_4-184-a-class-whose-extends-clause-or-computed-key-suspends-resumes-where-it-suspended-4395": /jint/upgrade/async/
+  "_4-185-a-brace-less-for-using-of-body-that-throws-disposes-its-resource-4393": /jint/upgrade/language/
+  "_4-186-a-for-await-loop-left-by-an-async-generator-s-return-awaits-its-iterator-s-return-4391": /jint/upgrade/language/
+  "_4-187-a-suspended-decorator-resumes-at-itself-and-an-await-in-a-class-s-own-decorator-is-top-level-4399": /jint/upgrade/async/
+  "_4-188-a-for-await-loop-over-a-built-in-iterator-awaits-each-value-and-a-replaced-next-is-called-on-every-built-in-iterator-4392": /jint/upgrade/language/
+  "_4-189-a-replaced-next-is-read-once-and-a-for-await-loop-left-early-disposes-a-clr-enumerator-4408": /jint/upgrade/language/
+  "_4-19-an-array-prototype-generic-over-a-host-collection-with-no-index-answers-instead-of-throwing-3356": /jint/upgrade/clr/
+  "_4-190-a-decorator-is-evaluated-where-the-decorators-spec-text-puts-it-and-called-with-its-receiver-4403": /jint/upgrade/async/
+  "_4-191-dataview-prototype-bytelength-and-byteoffset-answer-0-for-an-out-of-bounds-view-instead-of-throwing-4411": /jint/upgrade/language/
+  "_4-192-intl-locale-prototype-gettextinfo-direction-is-the-script-s-direction-and-can-be-undefined-4411": /jint/upgrade/intl/
+  "_4-193-a-finally-block-runs-when-the-catch-parameter-s-binding-throws-4336": /jint/upgrade/language/
+  "_4-194-decorators-are-applied-when-the-decorators-spec-text-applies-them-and-a-decorator-s-context-has-access-4413": /jint/upgrade/language/
+  "_4-195-a-for-of-over-an-iterator-object-calls-its-symbol-iterator-and-next-and-iterating-a-string-calls-a-replaced-next-4405": /jint/upgrade/language/
+  "_4-196-a-for-await-loop-and-array-fromasync-call-the-next-they-read-once-and-a-clr-enumerator-that-runs-out-is-disposed-4410": /jint/upgrade/clr/
+  "_4-197-a-decorator-s-instance-addinitializer-callbacks-run-where-the-decorators-spec-text-puts-them-and-leave-no-undefined-property-4421": /jint/upgrade/async/
+  "_4-198-closing-a-built-in-iterator-calls-a-return-the-script-added-4406": /jint/upgrade/language/
+  "_4-199-spread-and-array-destructuring-call-a-replaced-next-on-the-array-iterator-prototype-4418": /jint/upgrade/language/
+  "_4-2-projected-clr-writes-are-disabled-by-default-3054": /jint/upgrade/clr/
+  "_4-20-asarray-and-isarray-are-the-same-question-3353": /jint/upgrade/values/
+  "_4-200-yield-calls-the-next-it-read-once-4424": /jint/upgrade/language/
+  "_4-201-returning-from-a-generator-suspended-in-yield-disposes-a-clr-collection-s-enumerator-4429": /jint/upgrade/clr/
+  "_4-202-the-async-iterator-helpers-call-the-next-they-read-once-4419": /jint/upgrade/language/
+  "_4-203-intl-durationformat-shows-a-unit-by-default-where-the-spec-says-always-4434": /jint/upgrade/intl/
+  "_4-204-iterator-prototype-has-no-next-and-a-segments-iterator-has-a-prototype-of-its-own-4407": /jint/upgrade/language/
+  "_4-205-spread-and-array-destructuring-read-an-array-s-symbol-iterator-once-4426": /jint/upgrade/language/
+  "_4-206-intl-listformat-iterates-its-argument-as-the-spec-says-and-calls-the-next-it-read-once-4438": /jint/upgrade/intl/
+  "_4-209-array-destructuring-calls-a-symbol-iterator-the-script-gave-a-wrapped-clr-collection-4427": /jint/upgrade/clr/
+  "_4-21-webapi-enable-s-callback-configures-one-engine-not-every-engine-3359": /jint/upgrade/
+  "_4-210-the-web-apis-read-symbol-iterator-once-to-tell-a-sequence-from-the-alternative-and-headers-refuses-a-non-callable-one-4449": /jint/upgrade/
+  "_4-211-a-thrown-primitive-s-stack-trace-has-every-frame-it-was-thrown-through-4461": /jint/upgrade/errors/
+  "_4-212-iana-link-names-resolve-without-system-aliases-and-use-their-target-s-metazone-4479": /jint/upgrade/intl/
+  "_4-213-a-template-literal-with-a-long-substitution-returns-a-deferred-string-4460": /jint/upgrade/values/
+  "_4-214-a-yield-whose-delegation-ended-by-a-throw-starts-again-and-throw-disposes-a-clr-collection-s-enumerator-4440": /jint/upgrade/language/
+  "_4-215-asynciterator-prototype-flatmap-awaits-a-sync-iterable-s-values-asynciterator-from-takes-a-string-and-a-failed-step-leaves-the-source-open-4439": /jint/upgrade/language/
+  "_4-216-a-wrapped-clr-collection-deletes-a-configurable-property-the-script-defined-on-it-4457": /jint/upgrade/clr/
+  "_4-217-promise-all-promise-allsettled-and-other-built-ins-refuse-an-array-past-maxarraysize-4493": /jint/upgrade/limits/
+  "_4-218-for-await-throws-when-a-step-settles-to-something-other-than-an-object-4489": /jint/upgrade/language/
+  "_4-219-an-async-generator-keeps-its-place-in-the-statements-around-a-for-await-4504": /jint/upgrade/language/
+  "_4-22-intl-reads-the-cldr-provider-for-currency-symbols-and-week-info-3336": /jint/upgrade/intl/
+  "_4-220-a-web-api-that-fails-to-convert-an-element-of-a-sequence-closes-the-iterator-4431": /jint/upgrade/
+  "_4-221-argument-lists-built-from-a-spread-or-an-array-like-refuse-more-elements-than-maxarraysize-4505": /jint/upgrade/limits/
+  "_4-222-an-index-on-a-wrapped-jobject-is-one-more-of-its-keys-4501": /jint/upgrade/clr/
+  "_4-223-a-wrapped-clr-object-lists-the-properties-the-script-defined-on-it-4503": /jint/upgrade/clr/
+  "_4-224-yield-in-an-async-generator-awaits-the-delegate-s-return-before-throw-fails-4498": /jint/upgrade/language/
+  "_4-225-jint-browser-iterates-attributefilter-and-threshold-and-refuses-a-string-where-it-wants-a-sequence-4492": /jint/upgrade/
+  "_4-226-the-async-iterator-helpers-await-what-the-source-s-return-answers-when-they-close-it-4500": /jint/upgrade/language/
+  "_4-227-the-suppressederror-that-disposal-builds-has-no-own-message-and-belongs-to-the-realm-of-the-code-disposing-4494": /jint/upgrade/errors/
+  "_4-228-a-built-in-iterator-s-next-steps-only-an-iterator-of-its-own-kind-4451": /jint/upgrade/language/
+  "_4-229-new-notification-converts-each-entry-of-actions-as-a-notificationaction-4516": /jint/upgrade/
+  "_4-23-a-value-registered-on-a-shadowrealm-belongs-to-that-realm-3325": /jint/upgrade/setup/
+  "_4-230-a-wrapped-dictionary-keeps-a-name-it-cannot-hold-as-a-key-on-the-wrapper-and-a-read-only-one-refuses-a-write-4518": /jint/upgrade/clr/
+  "_4-232-an-execution-constraint-that-trips-inside-an-iterator-s-return-ends-the-run-while-a-throw-is-closing-the-iterator-4547": /jint/upgrade/limits/
+  "_4-233-an-elision-in-an-array-pattern-steps-the-iterator-without-reading-value-4556": /jint/upgrade/language/
+  "_4-234-iterator-prototype-drop-skips-its-first-limit-elements-without-reading-value-4558": /jint/upgrade/language/
+  "_4-235-a-parameter-s-array-pattern-over-an-array-reads-only-the-elements-it-steps-to-4559": /jint/upgrade/language/
+  "_4-236-a-declaration-s-or-an-assignment-s-array-pattern-over-an-array-reads-only-the-elements-it-steps-to-4564": /jint/upgrade/language/
+  "_4-237-a-hole-in-an-array-is-read-through-an-exotic-prototype-s-own-get-4566": /jint/upgrade/language/
+  "_4-238-a-cdp-evaluation-stopped-by-an-execution-limit-is-a-thrown-error-naming-it-and-jint-browser-serve-allows-two-minutes-per-task-4619": "/jint/packages/jint-devtools/debugging/#when-a-limit-stops-a-script"
+  "_4-239-a-wrapped-clr-object-lists-its-reflected-members-in-declaration-order-on-net-framework-too-4638": /jint/upgrade/clr/
+  "_4-24-shadowrealm-importvalue-takes-the-engine-s-host-call-reservation-3324": /jint/upgrade/async/
+  "_4-240-tosorted-toreversed-with-sort-array-from-and-the-toarray-helpers-refuse-a-list-past-maxarraysize-4520": /jint/upgrade/limits/
+  "_4-241-a-jobject-or-jarray-that-crosses-as-jtoken-is-the-object-it-is-as-itself-4524": /jint/upgrade/clr/
+  "_4-242-an-ordereddictionary-int-tvalue-is-the-keyed-object-a-dictionary-int-tvalue-is-4527": /jint/upgrade/clr/
+  "_4-243-a-wrapped-clr-object-lists-a-projection-once-the-script-redefines-it-or-the-object-stops-being-extensible-4528": /jint/upgrade/clr/
+  "_4-244-a-wrapped-clr-object-keeps-a-projection-the-script-redefined-or-deleted-instead-of-making-it-again-from-the-clr-side-4678": /jint/upgrade/clr/
+  "_4-245-a-wrapped-dictionary-s-entry-is-a-data-property-writable-and-configurable-where-the-host-allows-it-to-change-4679": /jint/upgrade/clr/
+  "_4-246-array-fromasync-hands-its-mapper-the-iterator-s-value-as-it-is-and-awaits-the-source-s-return-when-it-closes-it-4526": /jint/upgrade/language/
+  "_4-247-a-list-typed-object-is-the-list-it-is-as-itself-and-a-jsonnode-member-is-one-wrapper": /jint/upgrade/clr/
+  "_4-248-on-net-framework-and-netstandard-a-system-text-json-jsonvalue-crosses-as-the-primitive-it-holds-4681": /jint/upgrade/clr/
+  "_4-249-a-wrapped-clr-object-s-member-deleted-once-it-is-non-extensible-stays-deleted-and-a-non-extensible-view-or-dictionary-lists-its-members-4682": /jint/upgrade/clr/
+  "_4-25-a-host-issued-jsonparser-parse-is-one-run-with-its-own-budget-3342": /jint/upgrade/values/
+  "_4-250-intl-segmenter-finds-words-by-the-unicode-word-boundary-rules-4683": /jint/upgrade/intl/
+  "_4-251-a-string-iterates-by-code-point-not-by-grapheme-cluster-4228": /jint/upgrade/language/
+  "_4-252-intl-segmenter-finds-grapheme-clusters-by-the-unicode-rules-the-same-on-every-target-framework": /jint/upgrade/intl/
+  "_4-253-a-chinese-or-dangi-narrow-weekday-is-cldr-s-and-defaultcldrprovider-narrows-a-name-to-its-first-grapheme-cluster": /jint/upgrade/intl/
+  "_4-254-with-operator-overloading-on-a-bigint-a-string-or-a-date-keeps-its-own-operators-4737": /jint/upgrade/clr/
+  "_4-255-a-projected-system-type-no-longer-exposes-its-reflection-invocation-members-unless-system-reflection-is-enabled": /jint/upgrade/clr/
+  "_4-256-a-projected-object-no-longer-resolves-the-nested-types-of-its-class-and-a-type-reference-inside-an-array-or-object-crosses-as-a-function": /jint/upgrade/clr/
+  "_4-257-normalize-localecompare-and-intl-collator-accept-a-lone-surrogate-and-a-lithuanian-upper-casing-keeps-a-leading-dot-above": /jint/upgrade/language/
+  "_4-258-a-jint-browser-page-can-no-longer-set-a-forbidden-request-header-or-read-a-set-cookie-4751": "/jint/packages/jint-browser/network-and-storage/#requests-to-other-origins"
+  "_4-259-a-jint-browser-page-s-cross-origin-fetch-xmlhttprequest-and-eventsource-follow-cors-4753": "/jint/packages/jint-browser/network-and-storage/#requests-to-other-origins"
+  "_4-26-a-deep-recursion-no-longer-refuses-the-host-that-started-it-3343": /jint/upgrade/
+  "_4-260-the-devtools-endpoint-refuses-a-request-a-web-page-sent-a-foreign-host-an-unlisted-origin-or-json-new-without-put-4752": "/jint/packages/jint-devtools/security/#which-requests-are-refused"
+  "_4-261-a-reflection-value-is-refused-with-a-catchable-typeerror-and-the-runtime-handles-count-as-reflection-4754": /jint/upgrade/clr/
+  "_4-263-find-findindex-findlast-findlastindex-tolocalestring-and-tosorted-read-every-index-with-get-alone-and-tosorted-reads-length-once-4779": /jint/upgrade/language/
+  "_4-264-an-intl-constructor-reads-locales-before-options-and-date-prototype-tolocalestring-leaves-options-to-createdatetimeformat-4778": /jint/upgrade/intl/
+  "_4-265-arraybuffer-options-through-a-proxy-object-getownpropertynames-getownpropertysymbols-on-a-proxy-and-a-typed-array-the-order-of-a-regexp-s-and-an-iterator-result-s-keys-proxy-revocable-s-keys-and-bigint-object-4793-4796-4799-4800-4801": /jint/upgrade/language/
+  "_4-268-key-in-array-a-descriptor-s-get-and-set-array-fromasync-reflect-set-sharedarraybuffer-prototype-grow-and-unshift-run-their-steps-in-the-specified-order-4815-4816-4817-4818-4819-4820": /jint/upgrade/language/
+  "_4-269-a-throw-no-longer-reads-stack-so-no-proxy-trap-or-stack-getter-runs-4813": /jint/upgrade/errors/
+  "_4-27-a-long-returns-a-deferred-string-3350": /jint/upgrade/values/
+  "_4-270-an-array-pattern-asks-the-value-it-destructures-for-symbol-iterator-first-and-never-for-length-before-it-4814": /jint/upgrade/language/
+  "_4-271-temporal-now-answers-in-the-zone-the-engine-was-given-not-the-machine-s-4857": /jint/upgrade/intl/
+  "_4-272-two-time-zones-are-equal-when-they-share-a-primary-identifier-and-a-link-resolves-only-within-its-country": /jint/upgrade/intl/
+  "_4-273-on-windows-a-windows-zone-is-named-by-its-city-fle-standard-time-is-europe-helsinki-not-eet": /jint/upgrade/intl/
+  "_4-274-an-intl-datetimeformat-given-no-timezone-formats-in-and-reports-the-engine-s-zone": /jint/upgrade/intl/
+  "_4-275-intl-datetimeformat-converts-a-named-timezone-through-the-engine-s-time-zone-provider": /jint/upgrade/intl/
+  "_4-276-intl-supportedvaluesof-timezone-lists-every-available-primary-identifier": /jint/upgrade/intl/
+  "_4-277-intl-datetimeformat-names-a-zone-s-standard-or-summer-time-by-the-instant-it-formats": /jint/upgrade/intl/
+  "_4-278-the-default-time-zone-provider-finds-a-zone-s-transitions-from-its-offsets": /jint/upgrade/intl/
+  "_4-279-a-zone-s-own-cldr-names-come-before-its-metazone-s-and-a-name-cldr-lacks-is-written-as-an-offset": /jint/upgrade/intl/
+  "_4-28-a-read-only-host-collection-refuses-script-with-a-javascript-error-3382": /jint/upgrade/clr/
+  "_4-280-timezonename-longoffset-and-shortoffset-write-the-zone-s-offset": /jint/upgrade/intl/
+  "_4-281-time-zone-names-are-cldr-48-s-in-the-formatter-s-locale-looked-up-as-icu-looks-them-up": /jint/upgrade/intl/
+  "_4-282-a-locale-s-own-numbering-system-is-its-formatters-default": /jint/upgrade/intl/
+  "_4-283-eventsource-sends-the-configured-referer-as-fetch-and-xmlhttprequest-do-4893": "/jint/guide/web-apis/fetch-and-networking/#set-the-headers-and-cookies-of-requests"
+  "_4-284-intl-pluralrules-selects-by-cldr-s-plural-rules-for-every-locale": /jint/upgrade/intl/
+  "_4-285-a-number-s-separators-and-signs-are-cldr-s-for-its-numbering-system": /jint/upgrade/intl/
+  "_4-286-intl-relativetimeformat-writes-cldr-s-patterns-in-every-locale": /jint/upgrade/intl/
+  "_4-287-intl-negotiates-a-locale-against-the-cldr-locales-its-data-serves-not-net-s-cultures": /jint/upgrade/intl/
+  "_4-288-intl-listformat-writes-cldr-s-list-patterns-in-every-locale": /jint/upgrade/intl/
+  "_4-289-a-tag-s-aliases-are-cldr-48-s-applied-as-uts-35-applies-them": /jint/upgrade/intl/
+  "_4-29-intl-reads-the-cldr-provider-for-date-names-and-numbering-system-digits-3354": /jint/upgrade/intl/
+  "_4-290-number-prototype-tostring-radix-writes-the-fraction-digits-that-identify-the-number-not-up-to-50": /jint/upgrade/language/
+  "_4-291-date-parse-answers-nan-for-a-date-whose-month-does-not-exist-instead-of-swapping-month-and-day": /jint/upgrade/language/
+  "_4-292-intl-durationformat-groups-its-digits-decodeuri-refuses-overlong-utf-8-and-math-log10e-is-the-nearest-double": /jint/upgrade/language/
+  "_4-293-intl-reads-numeric-strings-exactly-and-rounds-them-as-the-options-say": /jint/upgrade/intl/
+  "_4-294-temporal-checks-its-strings-whole-and-islamic-is-not-one-of-its-calendars": /jint/upgrade/intl/
+  "_4-295-an-array-that-is-not-extensible-gains-no-elements-from-push-unshift-splice-or-shift": /jint/upgrade/language/
+  "_4-296-intl-locale-prototype-getnumberingsystems-answers-for-the-locale-not-always-latn": /jint/upgrade/intl/
+  "_4-297-smaller-corrections-from-test262": /jint/upgrade/language/
+  "_4-298-a-four-digit-number-has-no-group-separator-in-the-locales-where-cldr-asks-for-more-digits": /jint/upgrade/intl/
+  "_4-299-intl-durationformat-writes-one-text-from-format-and-formattoparts": /jint/upgrade/intl/
+  "_4-3-clr-array-projection-defaults-to-isolated-copies-3056": /jint/upgrade/clr/
+  "_4-30-a-calendar-icalendarprovider-claims-is-a-calendar-temporal-accepts-3355": "/jint/guide/internationalization/#add-a-calendar"
+  "_4-300-on-windows-temporal-no-longer-accepts-asia-mumbai-which-is-not-a-time-zone-name": /jint/upgrade/intl/
+  "_4-301-a-number-s-groups-are-as-wide-as-cldr-s-pattern-says": /jint/upgrade/intl/
+  "_4-302-a-unit-is-written-in-the-locale-s-language": /jint/upgrade/intl/
+  "_4-303-a-currency-a-percentage-and-a-unit-are-written-in-compact-scientific-and-engineering-notation-too": /jint/upgrade/intl/
+  "_4-304-temporal-plainmonthday-prototype-with-finds-the-same-reference-date-as-from": /jint/upgrade/intl/
+  "_4-305-a-time-cancellation-or-memory-limit-stops-a-loop-of-slow-matches-or-native-callbacks-4894": /jint/upgrade/limits/
+  "_4-306-limitstatements-bounds-every-built-in-that-walks-an-iterator-or-a-set": /jint/upgrade/limits/
+  "_4-307-unwrapifpromise-and-the-pump-wait-for-a-callback-that-has-the-engine": "/jint/guide/thread-safety/#waiting-while-a-callback-runs"
+  "_4-308-limitexecutiontime-no-longer-counts-the-time-the-engine-waits": /jint/upgrade/limits/
+  "_4-309-compact-and-scientific-notation-are-the-locale-s-in-every-language": /jint/upgrade/intl/
+  "_4-31-a-module-graph-too-deep-to-link-raises-an-error-instead-of-ending-the-process-3401": /jint/upgrade/async/
+  "_4-310-a-currency-amount-is-written-with-the-locale-s-pattern-symbol-and-name": /jint/upgrade/intl/
+  "_4-311-console-is-not-enumerable-on-the-global-object": "/jint/guide/web-apis/console-and-timers/#console"
+  "_4-312-temporal-reads-calendar-fields-the-same-way-everywhere-and-refuses-the-dates-outside-its-limits": /jint/upgrade/intl/
+  "_4-313-intl-pluralrules-rounds-as-intl-numberformat-does-and-trailingzerodisplay-works": /jint/upgrade/intl/
+  "_4-314-intl-numberformat-rounds-a-number-by-its-decimal-digits": /jint/upgrade/intl/
+  "_4-315-intl-displaynames-answers-in-the-locale-s-language": /jint/upgrade/intl/
+  "_4-316-names-conversions-and-errors-of-more-built-ins-are-the-specification-s": /jint/upgrade/language/
+  "_4-317-a-range-of-numbers-is-written-as-in-browsers": /jint/upgrade/intl/
+  "_4-318-a-parameter-list-with-an-initializer-or-a-computed-key-does-not-see-the-body-s-declarations": /jint/upgrade/language/
+  "_4-32-a-host-operator-that-throws-reports-what-it-threw-3408": /jint/upgrade/clr/
+  "_4-33-an-overload-the-argument-cannot-bind-to-is-no-longer-selected-3407": /jint/upgrade/clr/
+  "_4-34-a-narrow-date-name-is-narrow-and-a-timestyle-day-period-is-the-locale-s-3398-3399": /jint/upgrade/intl/
+  "_4-35-intl-durationformat-formats-in-the-numbering-system-it-reports-3400": /jint/upgrade/intl/
+  "_4-37-a-host-collection-exposed-as-ilist-t-refuses-a-growing-generic-with-a-typeerror-3394": /jint/upgrade/clr/
+  "_4-38-one-list-of-calendars-and-icalendarprovider-owns-it-3404": /jint/upgrade/intl/
+  "_4-39-a-host-object-s-symbol-dispose-symbol-asyncdispose-and-tojson-belong-to-its-own-realm-3365": /jint/upgrade/clr/
+  "_4-4-clr-type-and-member-resolution-is-contained-3052": /jint/upgrade/clr/
+  "_4-40-an-index-on-a-host-collection-is-one-property-however-it-is-spelled-3384": /jint/upgrade/clr/
+  "_4-41-two-holes-in-the-freeze-closed-3360": /jint/upgrade/setup/
+  "_4-42-a-regex-built-at-run-time-is-bounded-by-the-configured-regextimeout-3431": /jint/upgrade/limits/
+  "_4-43-a-locale-s-own-numbering-system-is-what-every-intl-formatter-resolves-to-3418": /jint/upgrade/intl/
+  "_4-44-calendar-arithmetic-is-answered-by-whoever-answers-for-the-calendar-3403": /jint/upgrade/intl/
+  "_4-45-getownproperties-reports-what-the-key-enumerations-report-3461": /jint/upgrade/host-objects/
+  "_4-46-intl-writes-the-numbering-system-s-digits-in-the-parts-lane-and-only-in-the-number-3455-3456": /jint/upgrade/intl/
+  "_4-47-intl-datetimeformat-s-calendar-default-comes-from-the-cldr-provider-3457": /jint/upgrade/intl/
+  "_4-48-the-blocking-promise-drain-is-bounded-on-the-engine-s-clock-not-on-the-wall-clock-3406": /jint/upgrade/limits/
+  "_4-49-duration-prototype-round-reckons-in-the-calendar-its-relativeto-carries-3450": /jint/upgrade/intl/
+  "_4-5-the-stack-overflow-guard-is-enabled-by-default-3057": /jint/upgrade/limits/
+  "_4-50-a-date-past-a-lunisolar-calendar-s-table-is-still-reckoned-in-that-calendar-3451": /jint/upgrade/intl/
+  "_4-54-parsing-a-temporal-or-intl-string-cannot-fail-because-the-machine-was-busy-3485": /jint/upgrade/intl/
+  "_4-55-an-index-a-wrapped-collection-does-not-have-does-not-exist-in-every-lane-3423": /jint/upgrade/clr/
+  "_4-56-an-index-outside-a-wrapped-collection-is-refused-not-handed-to-the-collection-3422": /jint/upgrade/clr/
+  "_4-57-a-collection-exposed-as-ilist-t-or-ireadonlylist-t-gets-the-wrapper-that-contract-names-3421": /jint/upgrade/clr/
+  "_4-58-a-worker-s-time-budgets-are-measured-on-the-worker-s-own-clock-3481": "/jint/guide/web-apis/workers/#write-a-provider"
+  "_4-59-intl-numberformat-walks-one-pattern-for-both-lanes-non-finite-values-included-3465": /jint/upgrade/intl/
+  "_4-6-atomics-agent-suspension-is-disabled-by-default-3058": /jint/upgrade/limits/
+  "_4-60-intl-datetimeformat-formats-in-the-calendar-it-reports-3467": /jint/upgrade/intl/
+  "_4-61-intl-datetimeformat-writes-the-numbering-system-s-digits-and-leaves-the-pattern-s-punctuation-alone-3468": /jint/upgrade/intl/
+  "_4-62-a-datestyle-writes-the-locale-s-own-date-shape-and-formattoparts-splits-that-same-pattern-3469": /jint/upgrade/intl/
+  "_4-63-a-collapsed-number-range-is-collapsed-in-both-lanes-3466": /jint/upgrade/intl/
+  "_4-67-a-prepared-script-s-regexes-run-under-the-executing-engine-s-regextimeout-3442": /jint/upgrade/limits/
+  "_4-68-a-currency-s-fraction-digits-are-the-two-counts-it-was-given-in-both-lanes-3493": /jint/upgrade/intl/
+  "_4-69-formattoparts-and-formatrangetoparts-read-the-value-format-reads-3494": /jint/upgrade/intl/
+  "_4-7-concurrent-engine-use-is-rejected-3035": /jint/upgrade/async/
+  "_4-70-a-date-a-calendar-reports-fields-for-is-a-date-it-reckons-arithmetic-in-3483": /jint/upgrade/intl/
+  "_4-71-chinese-and-dangi-read-the-same-on-every-target-framework-3484": /jint/upgrade/intl/
+  "_4-72-a-yield-a-loop-comes-back-to-delegates-again-3505": /jint/upgrade/language/
+  "_4-73-a-species-constructor-is-handed-the-length-tolength-produced-3505": /jint/upgrade/language/
+  "_4-77-a-value-read-exactly-wears-the-pattern-a-number-of-that-size-wears-and-a-percent-s-digits-are-torawfixed-s-3498-3504": /jint/upgrade/intl/
+  "_4-78-the-significant-digit-options-are-read-in-every-lane-and-every-style-3499": /jint/upgrade/intl/
+  "_4-79-a-generator-suspended-inside-a-yield-keeps-its-place-in-the-statement-around-it-3509": /jint/upgrade/language/
+  "_4-8-memory-is-accounted-across-async-continuations-3036": /jint/upgrade/limits/
+  "_4-80-a-bulk-month-addition-in-a-lunisolar-calendar-can-be-interrupted-3511": /jint/upgrade/limits/
+  "_4-81-adding-months-in-chinese-or-dangi-counts-lunations-3511": /jint/upgrade/intl/
+  "_4-83-adding-months-in-hebrew-counts-the-metonic-cycle-3520": /jint/upgrade/intl/
+  "_4-84-a-javascript-function-converts-to-the-delegate-type-the-host-asked-for-3434": /jint/upgrade/clr/
+  "_4-85-a-member-of-a-host-type-carrying-an-indexer-reads-the-same-whichever-engine-asked-first-3436": /jint/upgrade/clr/
+  "_4-86-two-engines-configured-differently-no-longer-decide-each-other-s-operator-overloads-3424": /jint/upgrade/clr/
+  "_4-87-a-persian-year-the-net-table-stops-inside-is-measured-by-the-calendar-3523": /jint/upgrade/intl/
+  "_4-88-intl-numberformat-computes-its-digits-in-one-place-notations-included-3517": /jint/upgrade/intl/
+  "_4-89-a-whole-number-literal-holds-the-same-double-on-every-target-framework-3530": /jint/upgrade/language/
+  "_4-9-script-visible-error-text-is-redacted-3051": /jint/upgrade/errors/
+  "_4-90-parsefloat-number-and-json-parse-read-the-same-double-on-every-target-framework-3532": /jint/upgrade/language/
+  "_4-91-a-literal-carrying-a-fraction-or-an-exponent-holds-the-same-double-on-every-target-framework-3533": /jint/upgrade/language/
+  "_4-92-parseint-returns-the-number-nearest-the-digits-it-read-3534": /jint/upgrade/language/
+  "_4-93-a-hexadecimal-octal-or-binary-literal-wider-than-64-bits-holds-the-nearest-number-3536": /jint/upgrade/language/
+  "_4-94-one-definition-of-white-space-and-u-0085-is-not-in-it-3539": /jint/upgrade/language/
+  "_4-95-a-trailing-u-0000-pads-neither-a-number-string-nor-an-array-index-3541": /jint/upgrade/language/
+  "_4-96-bigint-reads-the-leading-that-stringintegerliteral-signs-3540": /jint/upgrade/language/
+  "_4-97-a-member-filter-that-hides-an-indexer-hides-a-wrapped-collection-s-elements-3558": /jint/upgrade/clr/
+  "_4-98-a-split-survives-a-constraint-that-runs-script-3565": /jint/upgrade/limits/
+  "_4-99-an-operator-overload-is-chosen-by-the-arguments-in-hand-3567": /jint/upgrade/clr/
+  "_4-breaking-without-a-signature-change": /jint/upgrade/
+  "_5-1-source-generated-clr-interop": "/jint/guide/clr-interop/#replace-reflection-with-generated-code"
+  "_5-10-fetch-can-behave-as-a-document-s-fetch-3617": "/jint/guide/web-apis/fetch-and-networking/#set-the-headers-and-cookies-of-requests"
+  "_5-11-a-debugger-can-evaluate-in-any-call-frame-3622": /jint/guide/debugging/
+  "_5-12-a-debugger-can-stop-where-an-exception-is-thrown-3623": /jint/guide/debugging/
+  "_5-13-xmlhttprequest-opt-in-and-without-a-network-grant-of-its-own-3626": "/jint/guide/web-apis/fetch-and-networking/#other-transports"
+  "_5-14-a-console-sink-can-ask-where-each-message-was-logged-from-3635": "/jint/guide/web-apis/console-and-timers/#console"
+  "_5-15-a-described-function-can-carry-its-source-instead-of-a-label-3635": "/jint/guide/debugging/#describe-a-value"
+  "_5-16-enginetargetoptions-url-accepts-a-path-and-publishes-a-url-3640": /jint/upgrade/
+  "_5-17-a-frame-a-profile-frame-and-a-coverage-source-name-the-program-they-belong-to-3632": "/jint/guide/debugging/#find-the-script-of-a-function"
+  "_5-18-a-sampled-profile-is-readable-not-only-writable-3630": "/jint/guide/profiling/#sampling-profiler"
+  "_5-19-a-debugger-can-stop-on-caught-exceptions-and-decline-a-pause-without-cancelling-a-step-3631": /jint/guide/debugging/
+  "_5-2-changing-one-locale-datum-is-one-override-3335": "/jint/guide/internationalization/#replace-locale-data"
+  "_5-20-a-script-can-watch-the-performance-timeline-as-it-fills-3660": "/jint/guide/web-apis/crypto-and-performance/#performance-timeline"
+  "_5-21-a-blob-can-be-read-through-the-file-api-s-reader-3660": "/jint/guide/web-apis/encoding-files-and-streams/#encoding-and-file-objects"
+  "_5-22-a-blob-has-a-url-and-fetching-one-reaches-no-network-3660": "/jint/guide/web-apis/encoding-files-and-streams/#encoding-and-file-objects"
+  "_5-23-addeventlistener-implements-dom-s-default-passive-value-3692": /jint/upgrade/
+  "_5-24-a-dispatch-maintains-dom-s-current-event-for-a-window-global-3687": /jint/upgrade/
+  "_5-25-an-event-s-initialized-flag-is-real-3686": /jint/upgrade/
+  "_5-26-four-packages-of-their-own-outside-the-engine-s-contract-3575": /jint/packages/jint-browser/
+  "_5-27-a-host-can-list-the-global-lexical-bindings-3610": "/jint/guide/execution/#invoke-functions"
+  "_5-28-a-function-value-names-the-program-it-was-parsed-in-3666": "/jint/guide/debugging/#find-the-script-of-a-function"
+  "_5-29-an-observed-response-says-when-its-hop-went-out-and-when-its-headers-came-back-3701": "/jint/guide/web-apis/fetch-and-networking/#watch-and-change-requests"
+  "_5-3-host-objects-one-hook-set-for-named-properties-3338": "/jint/guide/advanced-hosting/#let-scripts-write-to-your-object"
+  "_5-30-a-host-can-ask-whether-an-engine-is-disposed-and-be-told-when-it-is-going-3684": "/jint/guide/creating-an-engine/#engine-lifetime"
+  "_5-31-a-shaped-prototype-can-carry-symbol-keyed-members-3636": "/jint/guide/advanced-hosting/#imitate-objects-of-a-browser"
+  "_5-32-a-host-can-prepare-an-existing-acornima-syntax-tree-2124": "/jint/guide/execution/#prepare-repeated-code"
+  "_5-33-a-host-can-run-a-bounded-callback-in-one-of-its-realms-3917": "/jint/guide/advanced-hosting/#imitate-objects-of-a-browser"
+  "_5-34-a-fetch-observer-can-read-the-body-of-the-response-it-is-answering-3828": "/jint/guide/web-apis/fetch-and-networking/#watch-and-change-requests"
+  "_5-35-a-collection-can-read-its-inherited-length-without-invoking-the-accessor-3947": "/jint/guide/advanced-hosting/#imitate-objects-of-a-browser"
+  "_5-36-a-page-can-be-a-touch-device-and-be-tapped-4003": "/jint/packages/jint-browser/input-and-forms/#tap-and-emulate-a-phone"
+  "_5-37-several-engines-can-share-one-lock-space-navigator-locks": /jint/guide/web-apis/locks/
+  "_5-38-reading-a-buffer-view-s-length-tracking-mode": /jint/guide/values/
+  "_5-39-retiring-an-engine": "/jint/guide/creating-an-engine/#engine-lifetime"
+  "_5-4-every-error-constructor-is-reachable-from-host-code-3337": "/jint/guide/errors/#throw-a-javascript-error-from-host-code"
+  "_5-40-plain-engine-indexeddb-storage-has-a-configurable-quota": /jint/guide/web-apis/indexeddb/
+  "_5-41-browser-http-response-caching": "/jint/packages/jint-browser/network-and-storage/#http-caching"
+  "_5-42-a-host-regex-can-be-read-as-ecmascript": "/jint/guide/clr-interop/#regular-expressions"
+  "_5-5-a-host-function-is-a-class-you-can-derive-3345": "/jint/guide/advanced-hosting/#write-a-function-as-a-class"
+  "_5-6-host-contract-verification-also-checks-thread-affinity-3332": "/jint/guide/thread-safety/#values-and-construction"
+  "_5-7-a-host-can-read-back-the-configuration-of-an-engine-it-was-handed-3360": "/jint/guide/creating-an-engine/#read-the-options-of-an-engine"
+  "_5-8-a-host-thread-can-hand-the-engine-work-and-read-back-the-source-a-program-was-parsed-from-3587": "/jint/guide/thread-safety/#queuing-from-another-thread"
+  "_5-9-a-debugger-can-ask-where-the-engine-will-stop-3614": "/jint/guide/debugging/#set-a-breakpoint-on-a-line"
+  "_5-new-in-v5": /jint/guide/
+  "_6-1-what-works-natively": "/jint/reference/native-aot/#jint"
+  "_6-2-the-one-thing-that-does-not-a-generic-instantiation-over-a-value-type": "/jint/reference/native-aot/#jint"
+  "_6-3-apis-that-now-warn": /jint/upgrade/setup/
+  "_6-4-what-you-owe-your-own-project": "/jint/reference/native-aot/#keep-your-types"
+  "_6-5-the-aot-safe-subset": "/jint/reference/native-aot/#jint"
+  "_6-6-what-handing-jint-a-type-preserves-3396": "/jint/reference/native-aot/#keep-your-types"
+  "_6-7-the-annotation-contract-is-measured-3479": "/jint/reference/native-aot/#keep-your-types"
+  "_6-8-reflection-free-managed-trimming-4371": "/jint/reference/native-aot/#remove-reflection"
+  "_6-aot-and-trimming": /jint/reference/native-aot/
   "keeping-this-document-current": /jint/upgrade/

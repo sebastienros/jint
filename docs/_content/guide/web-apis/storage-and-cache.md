@@ -1,5 +1,5 @@
 ---
-title: "Storage and Cache API"
+title: "Storage and cache"
 description: "Give scripts localStorage, sessionStorage and the Cache API."
 ---
 For transactional structured values and indexes, see [IndexedDB](indexeddb.md).

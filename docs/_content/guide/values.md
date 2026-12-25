@@ -1,6 +1,6 @@
 ---
-title: "Working with values"
-description: "Jint represents JavaScript values with JsValue."
+title: "Values"
+description: "Read a result of a script, and convert values between JavaScript and .NET."
 ---
 Inspect the type before using a typed accessor:
 
@@ -18,6 +18,9 @@ if (value.IsObject())
 Common predicates include `IsUndefined`, `IsNull`, `IsString`, `IsNumber`, `IsBoolean`, `IsBigInt`,
 `IsSymbol`, `IsObject`, `IsArray`, `IsDate`, `IsPromise`, and `IsCallable`. Typed accessors such as
 `AsString`, `AsNumber`, `AsBoolean`, `AsObject`, and `AsArray` throw when the value has the wrong type.
+
+For a typed array or `DataView`, `IsLengthTrackingArrayBufferView()` says whether its length follows a resizable
+buffer.
 
 ## CLR conversion
 

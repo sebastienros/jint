@@ -1,18 +1,8 @@
 ---
-title: "Running untrusted code"
-description: "Jint is an in-process interpreter, not an operating-system security boundary."
+title: "Untrusted code"
+description: "Run scripts that you do not control, with limits in the engine and isolation around the process."
 ---
-Safe hosting needs a hardened
-engine configuration, a minimal capability surface, bounded inputs and outputs, fresh engines across trust
-domains, and disposable process-level isolation.
-
-## Hardened profile
-
-`ForUntrustedCode` disables broad CLR and reflection access, module loading, debugger handling, string
-compilation, projected CLR writes, live CLR-array views, registered extension methods, and blocking
-`Atomics.wait`. It enables the native stack guard and applies finite resource limits.
-
-Start with the conservative profile and tune it for the workload:
+Start with the hardened profile, and adjust its limits to your scripts:
 
 ```csharp
 var limits = UntrustedCodeLimits.Default with
@@ -34,14 +24,35 @@ using (limits.BeginOperation(engine, requestAborted))
 }
 ```
 
-`BeginOperation` requires a cancellable token and adds one cumulative deadline and allocation budget across
-evaluation, callbacks, result conversion, Jint JSON serialization, and bounded error rendering. Per-entry
-statement and timeout limits still reset for each engine call. Do not end the scope while an async operation
-still owns the engine.
+Jint runs inside your process and is not a security boundary of the operating system. Protection comes in layers:
+
+```mermaid title="Layers around a script"
+flowchart TD
+  accDescr: A process or container with few rights limits CPU, memory, files and network. Inside it, the engine limits time, statements, memory and recursion. The script runs in the engine. It has no access to .NET, only to the functions and objects that you expose.
+  P["Process or container<br>CPU, memory, files, network"] --> E["Engine with ForUntrustedCode<br>time, statements, memory, recursion"]
+  E --> S[Script]
+  S -->|only what you expose| H["Your functions<br>and objects"]
+  S -.-x|no access by default| N[".NET types,<br>files, network"]
+```
+
+## Hardened profile
+
+`ForUntrustedCode` sets finite limits, keeps the guard against stack overflow, and turns these off:
+
+- access to CLR namespaces and reflection, writes to CLR objects, live views of CLR arrays, and extension methods;
+- loading modules from files, the debugger, `eval` and the `Function` constructor;
+- `Atomics.wait` that blocks the thread.
+
+`BeginOperation` adds one deadline and one memory budget for everything until it is disposed: several calls,
+callbacks, the conversion of results and JSON. It needs a token that can be cancelled. Keep it open until an async
+operation has finished. The limits on statements and time of a single call still start again with each call.
+
+The profile wins over other options: it replaces your own limits, and turning a feature on again has no effect. To
+allow one of the features above, set the options yourself.
 
 ## Validate a custom policy
 
-If you build options manually, validate the final configuration:
+If you set the options yourself, let Jint check them:
 
 ```csharp
 options.EnsureSecurityConfiguration(
@@ -52,25 +63,17 @@ var report = engine.Diagnostics.ValidateSecurityConfiguration(
     SecurityConfigurationPolicy.UntrustedScripts);
 ```
 
-Validation reports stable diagnostics but changes nothing. A clean report is not proof of isolation; callbacks,
-custom loaders, serializers, network clients, output sinks, and process limits remain host responsibilities.
+Each finding has a fixed `JINTSEC…` code. The check changes nothing, and it cannot see what your callbacks, loaders
+and network clients do.
 
 ## Host responsibilities
 
-- Do not enable CLR namespace access, reflection, projected mutators, or network APIs unless they are required
-  capabilities.
-- Bound source length and AST nodes before execution, module graphs and redirects at their loaders, and result,
-  serialized, logged, and response sizes at their sinks.
-- Read a result through `ConvertResult`, not `ToString()` or `ToObject()`. The memory limit does not bound what
-  those two copy out of a result; see
+- Expose as little as possible. Leave CLR access, writes and network APIs off unless the script needs them.
+- Limit the [source](constraints.md#bound-parsing), the [module graph](modules.md#limit-a-module-graph), and the size of
+  what you log or send.
+- Read results with `ConvertResult`, not with `ToString()` or `ToObject()`: see
   [Bound what the host copies out of a result](constraints.md#bound-what-the-host-copies-out-of-a-result).
-- Keep an external hard deadline. Cooperative constraints cannot interrupt arbitrary host callbacks.
-- Use separate engines for mutually distrusting scripts. Global snapshots do not undo intrinsic, module,
-  reachable-object, or CLR-state mutations.
-- Leave `AgentCanSuspend` false on request, UI, and event-loop threads. Otherwise `Atomics.wait` without a
-  timeout can block that thread indefinitely.
-- Run hostile parsing and execution in a least-privileged disposable worker with OS CPU, memory, filesystem,
-  network, and lifetime controls.
-
-See [Execution constraints](constraints.md), [CLR interop](clr-interop.md), and
-[Web APIs](web-apis.md).
+- Use one engine per trust domain. A global snapshot does not undo changes to prototypes, modules or CLR objects.
+- Leave `AgentCanSuspend` off on threads that serve requests or a UI.
+- Keep a deadline outside the engine: its limits cannot interrupt a host method.
+- Run hostile code in a process with few rights that you can throw away.

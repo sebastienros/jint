@@ -1,10 +1,7 @@
 ---
 title: "Node compatibility"
-description: "Jint implements ECMAScript, not the complete Node.js runtime."
+description: "Use process.env, node_modules and a few modules of Node.js. The rest of Node.js is not there."
 ---
-Its Node compatibility features are narrow,
-explicit opt-ins.
-
 ## `process`
 
 ```csharp

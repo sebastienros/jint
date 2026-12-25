@@ -1,5 +1,5 @@
 ---
-title: "Package Matrix"
+title: "Package matrix"
 description: "Which package runs on which .NET version, and what it depends on."
 ---
 | Package | Frameworks | Depends on |
@@ -14,7 +14,7 @@ description: "Which package runs on which .NET version, and what it depends on."
 `Jint.Browser.Tool` is installed as a .NET tool. The others are libraries consumed by an application.
 
 `Jint` is available on NuGet.org today. The optional package pages will become available there with the Jint 5
-release; until then, follow [Using Jint 5 Preview Packages](../guide/preview-packages.md) to install their
+release; until then, follow [Preview packages](../guide/preview-packages.md) to install their
 development builds from Feedz.
 
 `Jint.HtmlParser` remains experimental and prerelease even for a Jint GA release. Its public API acceptance

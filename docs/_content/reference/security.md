@@ -1,6 +1,6 @@
 ---
 title: "Security"
-description: "Jint is an in-process interpreter, not an operating-system security boundary."
+description: "A checklist for scripts that you do not trust."
 ---
 For scripts you do not trust:
 
@@ -14,6 +14,6 @@ For scripts you do not trust:
 Network-capable Web APIs and browser automation also need URL filtering that is checked on redirects. Block
 loopback, private, link-local, and cloud metadata addresses unless access is intentional.
 
-Read [Running Untrusted Code](../guide/untrusted-code.md) and the repository
+Read [Untrusted code](../guide/untrusted-code.md) and the repository
 [threat model](https://github.com/sebastienros/jint/blob/main/.github/THREAT_MODEL.md) before deploying a script
 service.

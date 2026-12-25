@@ -1,9 +1,9 @@
 ---
 title: "Performance"
-description: "Measure with your scripts and host objects; embedding shape often matters more than script size."
+description: "Make scripts run faster: prepare them once, and choose how long an engine lives."
 ---
-For measured results across Jint, other managed engines, and V8, see the
-[JavaScript engine comparison](engine-comparison.md).
+Measure with your own scripts and host objects. The [engine comparison](engine-comparison.md) has results for Jint and
+other engines.
 
 ## Prepare repeated programs
 
@@ -22,17 +22,20 @@ foreach (var items in batches)
 }
 ```
 
-`Prepared<Script>` and `Prepared<Module>` are reusable, thread-safe, and shareable across engines. Engine-owned
-call-site caches warm on repeated execution in the same engine. Prefer strict mode where compatible.
+Prepare a module with `Engine.PrepareModule`. Prefer strict mode: it can be faster.
 
-See [Advanced hosting](advanced-hosting.md) for shared layouts, specialized host projections, lazy globals,
-request state, and the boundary between shareable prepared code and engine-affine values.
+```mermaid title="Parse once, run on many engines"
+flowchart TD
+  accDescr: PrepareScript parses the source once. The prepared script can run on many engines at the same time. A new engine starts with empty caches. An engine from a pool has warm caches, but also keeps its old state.
+  S[Source] -->|PrepareScript, once| P["Prepared script<br>thread-safe"]
+  P --> N["New engine per request<br>isolated, cold caches"]
+  P --> W["Engine from a pool<br>warm caches, old state"]
+```
 
 ## Choose the right lifetime
 
-A fresh engine provides the clearest isolation but does not reuse warmed engine caches. Pooling can improve
-reuse, but a warmed call site may retain its last receiver and pooled state includes globals, modules, intrinsic
-mutations, and host references.
+Use a new engine for each request when scripts must not affect each other. An engine from a pool runs a script faster
+the second time, but it keeps globals, modules, changes to prototypes and references to host objects.
 
 Global snapshots can cheaply reset global bindings between trusted evaluations:
 

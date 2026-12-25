@@ -1,10 +1,7 @@
 ---
-title: "Architecture"
-description: "Jint parses JavaScript with Acornima and interprets the resulting abstract syntax tree directly."
+title: "Architecture overview"
+description: "The parts of Jint. It interprets the syntax tree, without bytecode or a native runtime."
 ---
-It does not use
-the DLR, generate bytecode, or require a native JavaScript runtime.
-
 ```mermaid title="From source text to your objects"
 flowchart TD
   accDescr: JavaScript source goes through the Acornima parser and becomes a syntax tree, which the Jint interpreter runs. The interpreter uses values, promises and modules, your .NET objects, and web APIs if you enable them.

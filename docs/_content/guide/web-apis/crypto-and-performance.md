@@ -1,6 +1,6 @@
 ---
 title: "Crypto and performance"
-description: "WebApiFeatures.Crypto provides crypto.getRandomValues, crypto.randomUUID, and crypto.subtle."
+description: "Give scripts Web Crypto, a clock, measurements and the timing of their requests."
 ---
 ## Web Crypto
 
@@ -17,6 +17,17 @@ var digest = await engine.EvaluateAsync("""
     """);
 ```
 
+<div data-playground>
+
+```js
+const bytes = new TextEncoder().encode("hello");
+const hash = crypto.subtle.digest("SHA-256", bytes);
+
+hash.then(value => console.log(new Uint8Array(value).toHex()));
+```
+
+</div>
+
 Cryptographic work is synchronous and the returned promises are already settled. Script failures are promise
 rejections.
 
@@ -29,15 +40,19 @@ decisions.
 ## Performance timeline
 
 `WebApiFeatures.Performance` provides `performance.now()`, `timeOrigin`, marks, measures, entry queries, and
-`PerformanceObserver`, and the `PerformanceResourceTiming` global. Performance is included in
+`PerformanceObserver`, and `PerformanceResourceTiming`. `performance` is an `EventTarget`. Performance is included in
 `WebApiFeatures.Default`; a bare `new Engine()` installs none of these APIs.
 
-```javascript
+<div data-playground>
+
+```js
 performance.mark('start');
 for (let i = 0; i < 1000; i++) Math.sqrt(i);
 const measure = performance.measure('work', 'start');
 console.log(measure.duration);
 ```
+
+</div>
 
 The user-timing buffer retains at most 10,000 marks and measures; clear them when no longer needed.
 `PerformanceObserver` callbacks are tasks, delivered after pending microtasks, and run only while the engine is pumped.

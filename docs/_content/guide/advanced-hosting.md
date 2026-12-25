@@ -1,6 +1,6 @@
 ---
 title: "Advanced hosting"
-description: "Use these APIs when a host creates many engines, projects high-volume data, or needs request-specific state without rebuilding its configuration."
+description: "Choose fast ways to show your data to scripts, and give each request its own state."
 ---
 ## Keep engine-affine values inside their engine
 
@@ -54,35 +54,81 @@ avoid descriptor allocation and keep property-access caches effective:
 | Fixed records with a shared shape | `JsObject.Create` with a shared `JsObjectLayout` |
 | Live indexed collection | Derive from `ArrayLikeObject` |
 | Live named record | Derive from `NamedPropertyObject` |
-| Stateful host callable | Derive from `HostFunction` |
+| Function with state | Derive from `HostFunction` |
+| Text that is slow to produce | Derive from `LazyJsString` |
 | Ordinary CLR object | Pass it through `SetValue` |
 
 Copy a snapshot into `JsArray` when the collection does not need to stay
 connected to its CLR source. CLR arrays use `ArrayConversionMode.Copy` by
 default; opt into `LiveView` only when shared mutation is required.
 
-## Reuse trusted engine configuration
+## Let scripts write to your object
 
-A global snapshot can restore the global binding table around a trusted
-evaluation:
+A `NamedPropertyObject` is read-only until you say which names can be written:
 
 ```csharp
-var snapshot = engine.Advanced.CaptureGlobalSnapshot();
-
-engine.Advanced.WithRestoredGlobals(snapshot, () =>
+internal sealed class Document : NamedPropertyObject
 {
-    engine.Evaluate(in prepared);
-});
+    private readonly Dictionary<string, JsValue> _values = new();
+
+    public Document(Engine engine, string id) : base(engine) => _values["id"] = new JsString(id);
+
+    public override int NameCount => _values.Count;
+    public override string NameAt(int index) => _values.Keys.ElementAt(index);
+    public override bool TryGetNamedValue(string name, out JsValue value) => _values.TryGetValue(name, out value!);
+
+    protected override bool IsNameWritable(string name) => name != "id";
+    protected override bool TrySetNamedValue(string name, JsValue value)
+    {
+        _values[name] = value;
+        return true;
+    }
+
+    protected override bool TryDeleteName(string name) => _values.Remove(name);
+}
 ```
 
-Restoration is guaranteed on both success and failure. It does not reset
-intrinsic or prototype mutations, reachable object graphs, modules, symbols,
-or CLR state. `HostDefined` also survives and must be replaced by the host.
+- Return `false` to refuse. Strict code then gets a `TypeError`, other code continues.
+- For a name that does not exist yet, `IsNameWritable` decides whether your object gets the value. If not, it becomes
+  an ordinary property of the JavaScript object.
+- `Object.defineProperty` on these names is always refused.
 
-Restoring ends the previous event-loop cycle. Work registered before the
-restore cannot later resume against the restored globals. Wait for every owned
-async operation before restoring or pooling the engine.
+`ArrayLikeObject` has the same members for names beside its indexes.
 
-For mutually distrusting scripts, use separate engines rather than snapshots.
-For hostile code, use a separate process or container as described in
-[Running untrusted code](untrusted-code.md).
+## Write a function as a class
+
+```csharp
+public sealed class Translate : HostFunction
+{
+    private readonly ILocalizer _localizer;
+
+    public Translate(Engine engine, ILocalizer localizer) : base(engine, "t", length: 1)
+        => _localizer = localizer;
+
+    protected override JsValue Invoke(JsValue thisObject, JsValue[] arguments)
+        => new JsString(_localizer[arguments[0].ToString()]);
+}
+
+engine.SetValue("t", new Translate(engine, localizer));
+```
+
+Copy `arguments` if you need them after the call: the engine uses the array again. For a function that works with `new`,
+derive from `Constructor`.
+
+## Imitate objects of a browser
+
+| You need | Use |
+| --- | --- |
+| `length` on the prototype of an `ArrayLikeObject` | Override `OwnsLength` with `false`, and define the accessor |
+| The same without a function call for each read | Also return that accessor from `PristineLengthGetter` |
+| Assignment that ignores the read-only names of a collection | Override `IgnoreNamedPropertiesInSet` with `true` |
+| A prototype with symbols, such as `Symbol.iterator` | `Method`, `Accessor` or `PerRealmSlot` of `JsObjectShape.Builder` |
+| Code that runs in another realm of the engine | `engine.Advanced.WithRealm(realm, e => e.Evaluate("…"))`, for synchronous work |
+
+## Reuse trusted engine configuration
+
+A global snapshot resets the globals of an engine between trusted scripts. `HostDefined` survives, so replace it for
+each request. See [Performance](performance.md#choose-the-right-lifetime) for the code and for what a snapshot does not
+reset.
+
+For scripts that you do not trust, see [Untrusted code](untrusted-code.md).

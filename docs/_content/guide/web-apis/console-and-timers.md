@@ -1,5 +1,5 @@
 ---
-title: "Console, diagnostics, timers, and scheduling"
+title: "Console and timers"
 description: "Give scripts console and timers, and run the work they schedule."
 ---
 ## Console
@@ -15,6 +15,10 @@ engine.Execute("console.log('hello %s', 'world')");
 Derive from `ConsoleSink` to route `ConsoleRecord` values to structured logging. A record identifies the
 `ConsoleMethod`, raw arguments, log level, group depth, and trace frames. Read engine-owned `JsValue` arguments
 during the callback rather than retaining them. Console formatting does not invoke script-visible getters.
+
+To get the position of each call, override `WantsStackTrace` of the sink with `true` and read `record.StackTrace`.
+
+`console` is not enumerable: `Object.keys(globalThis)` does not list it.
 
 Uncaught promise rejections and errors escaping deferred callbacks use a separate `DiagnosticsSink`:
 
@@ -48,6 +52,16 @@ var value = await engine.EvaluateAsync("""
     new Promise(resolve => setTimeout(() => resolve(42), 20))
     """);
 ```
+
+<div data-playground>
+
+```js
+setTimeout(() => console.log("timer"), 0);
+queueMicrotask(() => console.log("microtask"));
+console.log("script"); // script, microtask, timer
+```
+
+</div>
 
 Promise reactions run before due timers, and each timer gets its own microtask checkpoint. Timers, delayed
 scheduler tasks, idle-callback timeouts, and `AbortSignal.timeout` share the timer capacity;

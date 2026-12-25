@@ -1,9 +1,8 @@
 ---
-title: "Web API Features"
-description: "Web APIs are part of the core Jint package on .NET 10 and later."
+title: "Web API features"
+description: "Which Web APIs exist in the core package, and which are on by default."
 ---
-They are opt-in and install no globals unless
-requested.
+An engine has no Web APIs until you enable them:
 
 ```csharp
 var engine = new Engine(options => options.UseWebApis());

@@ -1,6 +1,6 @@
 ---
 title: "Web APIs"
-description: "Jint provides an opt-in, WHATWG-oriented web platform surface for scripts that need APIs such as console, timers, events, encoding, streams, fetch, storage, or workers."
+description: "Give scripts console, timers, fetch, streams and other APIs that browsers have."
 ---
 Web APIs require .NET 10 or later.
 
@@ -21,12 +21,12 @@ network position: restrict destinations and sizes, partition state per tenant, a
 
 ## Topics
 
-- [Enabling features](web-apis/enabling.md)
-- [Console, diagnostics, timers, and scheduling](web-apis/console-and-timers.md)
+- [Enable Web APIs](web-apis/enabling.md)
+- [Console and timers](web-apis/console-and-timers.md)
 - [Events and messaging](web-apis/events-and-messaging.md)
-- [Encoding, files, and streams](web-apis/encoding-files-and-streams.md)
+- [Encoding, files and streams](web-apis/encoding-files-and-streams.md)
 - [Fetch and networking](web-apis/fetch-and-networking.md)
-- [Storage and Cache API](web-apis/storage-and-cache.md)
+- [Storage and cache](web-apis/storage-and-cache.md)
 - [IndexedDB](web-apis/indexeddb.md)
 - [Crypto and performance](web-apis/crypto-and-performance.md)
 - [Web Locks](web-apis/locks.md)

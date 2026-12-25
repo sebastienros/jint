@@ -1,6 +1,6 @@
 ---
-title: "Encoding, files, and streams"
-description: "WebApiFeatures.Encoding provides UTF-8 TextEncoder and the Encoding Standard's TextDecoder labels."
+title: "Encoding, files and streams"
+description: "Give scripts text encoders, blobs, compression and streams, and connect streams to .NET."
 ---
 ## Encoding and file objects
 
@@ -8,9 +8,18 @@ description: "WebApiFeatures.Encoding provides UTF-8 TextEncoder and the Encodin
 legacy multibyte encodings—Big5, EUC-JP, EUC-KR, GBK, gb18030, ISO-2022-JP, and Shift_JIS—are recognized but
 reported as unsupported. `WebApiFeatures.Base64` adds `atob` and `btoa`.
 
-`WebApiFeatures.Files` adds `Blob`, `File`, `FormData`, `FileReader`, and progress events. `FileReader` events
-are queued tasks even though blob bytes are already in memory, so the engine must be pumped before reading its
-result.
+`WebApiFeatures.Files` adds `Blob`, `File`, `FormData`, `FileReader`, and the event interfaces. `FileReader` needs a pump
+before its result is there. `FileReaderSync` does not exist.
+
+<div data-playground>
+
+```js
+const reader = new FileReader();
+reader.onload = () => console.log(reader.result); // data:text/plain;base64,aGVsbG8=
+reader.readAsDataURL(new Blob(["hello"], { type: "text/plain" }));
+```
+
+</div>
 
 Blob URLs are available when both files and URLs are enabled:
 

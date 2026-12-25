@@ -1,9 +1,9 @@
 ---
 title: "Thread safety"
-description: "An Engine serves one operation at a time and is not thread-safe."
+description: "Use an engine from one thread at a time, and give it work from other threads."
 ---
-Concurrent public entries fail fast with
-`InvalidOperationException`; Jint does not silently serialize them.
+An engine serves one operation at a time. A call from another thread fails with `InvalidOperationException` while the
+engine is in use.
 
 ```csharp
 var value = await engine.EvaluateAsync(script);
@@ -84,6 +84,13 @@ any outstanding `*Async` task complete.
 
 JavaScript objects are engine-affine. Build `JsObject`, `JsArray`, and other engine-owned values on the thread
 that owns the engine, or while it is idle. Passing an object-valued `JsValue` to another engine is unsupported.
+
+Jint does not check this by default. In your tests, let it throw when an object is built on the wrong thread:
+
+```csharp
+// Before the first use of a type of Jint
+AppContext.SetSwitch("Jint.EnableHostContractVerification", true);
+```
 
 A primitive `JsValue` (a string, number, boolean or BigInt) never changes once an engine has produced it. Script
 that appends to the variable or property a string came from produces a new string and leaves the one the host

@@ -2,7 +2,7 @@
 title: "Modules"
 description: "Import ES modules from files or from your own code."
 ---
-Enable file modules with a base path, then import an ES module:
+Set a base path, then import a file:
 
 ```csharp
 var engine = new Engine(options => options.UseModules("/app/scripts"));
@@ -10,12 +10,27 @@ var module = engine.Modules.Import("./main.js");
 var value = module.Get("value").AsString();
 ```
 
-The default loader restricts resolution to the configured base path by default. It does not implement npm
-package resolution; use `NodeStyleModuleLoader` when that behavior is required.
+By default, files outside the base path are refused. To find packages in `node_modules`, use
+[`NodeStyleModuleLoader`](node-compatibility.md#package-resolution-and-built-ins).
+
+```mermaid title="From import to a running module"
+flowchart TD
+  accDescr: The loader resolves the specifier. If the engine already has that module, it is used again. Otherwise it comes from Modules.Add or from the loader, and is parsed. The same happens for each module it imports. When all are there, the engine links them and evaluates each one once.
+  S["import './main.js'"] --> R["Loader resolves<br>the specifier"]
+  R --> K{Already loaded?}
+  K -->|yes| M[Module record]
+  K -->|no| L["Source from Modules.Add<br>or from the loader"]
+  L --> M
+  M -->|its own imports| R
+  M -->|all loaded| E["Link, then evaluate<br>each module once"]
+```
+
+Each engine loads and evaluates its own modules. Only [prepared code](performance.md#prepare-repeated-programs) is
+shared.
 
 ## Programmatic modules
 
-Modules registered in memory do not require `UseModules`:
+Modules that you add yourself do not need `UseModules`:
 
 ```csharp
 var engine = new Engine();
@@ -23,27 +38,24 @@ var engine = new Engine();
 engine.Modules.Add("settings", builder => builder
     .ExportValue("mode", "production")
     .ExportType<MyPublicApi>());
+engine.Modules.Add("math", "export const twice = x => x * 2;");
 
 var module = engine.Modules.Import("settings");
 ```
 
-You can also add JavaScript source:
-
-```csharp
-engine.Modules.Add("math", "export const twice = x => x * 2;");
-```
-
 ## Asynchronous loaders
 
-Use an `IAsyncModuleLoader` or derive from `AsyncModuleLoader` when loading source requires I/O:
+Derive from `AsyncModuleLoader`, or implement `IAsyncModuleLoader`, when the source comes from a network or a database:
 
 ```csharp
 var engine = new Engine(options => options.UseModules(myAsyncLoader));
 var module = await engine.Modules.ImportAsync("./main.js");
 ```
 
-Static dependencies are loaded transitively before linking. `ImportAsync` does not hold the calling thread.
-For a UI or game loop that must control exactly where engine turns run, start the operation and pump it:
+`ImportAsync` does not hold the thread. Do not call `Import` on a thread that the loader needs to finish: it can
+deadlock.
+
+A UI or game loop can start the import and give the engine its turns:
 
 ```csharp
 var import = engine.Modules.StartImport("./main.js");
@@ -55,18 +67,22 @@ if (import.IsCompleted)
 }
 ```
 
-Do not use synchronous `Import` when loader completions need the blocked thread; it can deadlock. See
-[Asynchronous execution](async.md) for engine ownership and failure behavior.
+See [Async and promises](async.md) for failures and cancellation.
 
-## Locations and policy
+## Limit a module graph
 
-Every loaded module has a non-null `ModuleRecord.Location`. Relative imports, stack traces, debugger locations,
-and a host-provided `import.meta.url` may expose it. Keep credentials and other secrets out of module keys and
-URLs.
+Nothing is limited by default. For code you do not trust, set these options of `Options.Modules`:
 
-For untrusted graphs, configure finite module count, source-byte, depth, and resolution-hop limits plus a
-`ModuleAllowlistPolicy`. The built-in file-root policy performs lexical containment; it does not resolve symbolic
-links or reparse points. Custom network loaders must enforce redirect and destination policy on every hop.
+| Option | Limits |
+| --- | --- |
+| `MaxModuleCount` | Modules in the life of an engine |
+| `MaxTotalModuleSourceBytes` | Size of all sources together |
+| `MaxModuleGraphDepth` | Depth of the imports |
+| `MaxModuleResolutionHops` | Specifiers that one import may resolve |
+| `LoadPolicy` | Which modules may load, with a `ModuleAllowlistPolicy` |
 
-Prepared module ASTs can be shared across engines, but each engine still owns its module registry, linking, and
-evaluation. See [Performance](performance.md).
+A limit throws `ModuleGraphLimitException`, which a script cannot catch.
+
+- The check of file paths does not follow symbolic links. Keep links to other places out of the base path.
+- A loader that uses the network must check every redirect itself.
+- Scripts can see `ModuleRecord.Location`, for example in stack traces. Keep secrets out of it.

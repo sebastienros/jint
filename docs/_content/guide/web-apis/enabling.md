@@ -1,6 +1,6 @@
 ---
-title: "Enabling Web APIs"
-description: "Web APIs require .NET 10 or later and are absent from a default engine."
+title: "Enable Web APIs"
+description: "Choose which Web APIs an engine has. They need .NET 10 or later."
 ---
 Enable the standard non-network, non-persistent set:
 

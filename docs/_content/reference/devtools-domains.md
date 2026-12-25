@@ -1,6 +1,6 @@
 ---
-title: "DevTools Domains"
-description: "Jint.DevTools provides engine-level Chrome DevTools Protocol domains"
+title: "DevTools domains"
+description: "Which parts of the Chrome DevTools Protocol Jint supports."
 ---
 | Domain | Purpose |
 | --- | --- |

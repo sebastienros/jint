@@ -1,18 +1,18 @@
 ---
-title: "Branches and Releases"
+title: "Branches and releases"
 description: "Which branch makes which release."
 ---
 | Branch | Purpose |
 | --- | --- |
 | `main` | Development of Jint 5, including breaking changes |
-| `4.x` | Compatible correctness and conformance fixes for Jint 4.16 |
+| `4.x` | Fixes for Jint 4, without breaking changes |
 | `3.x` | Security and severe-correctness maintenance for the Esprima-based line |
 
 Pull requests target `main` unless they are explicit backports.
 
 Development packages are published to Feedz. See
-[Using Jint 5 Preview Packages](../guide/preview-packages.md) for the feed
+[Preview packages](../guide/preview-packages.md) for the feed
 configuration and installation commands. NuGet releases are created from
 version tags on the branch being released.
 
-See [Migrating to Jint 5](../upgrade/index.md) when moving from the `4.x` line.
+See [Upgrade from 4.x](../upgrade/index.md) when you move to Jint 5.

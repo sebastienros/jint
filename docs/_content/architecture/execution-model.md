@@ -1,5 +1,5 @@
 ---
-title: "Execution Model"
+title: "Execution model"
 description: "How a script runs, from the syntax tree to the result."
 ---
 Jint is a tree-walking interpreter. It does not emit bytecode or use the Dynamic Language Runtime.
@@ -27,14 +27,18 @@ var engine = new Engine();
 engine.Execute(in script);
 ```
 
-`Prepared<Script>` and `Prepared<Module>` can be cached and shared across engines. They contain no engine-owned
-objects. Runtime caches and values remain attached to the engine executing them.
+```mermaid title="What engines share, and what each one owns"
+flowchart TD
+  accDescr: One prepared script holds the syntax tree and its analysis and never changes. Several engines run it, also at the same time. Each engine has its own global object, objects, caches and queue of jobs.
+  P["Prepared script<br>syntax tree, analysis"]
+  P --> A["Engine A<br>globals, objects,<br>caches, job queue"]
+  P --> B["Engine B<br>globals, objects,<br>caches, job queue"]
+```
 
 ## One engine, one active operation
 
 An engine is not thread-safe and admits one operation at a time. Host callbacks can re-enter synchronously on the
-owning thread. Work arriving from another thread must be queued through the engine task API and executed by the
-thread pumping that engine.
+owning thread. Another thread hands over its work with `engine.Tasks.Post`.
 
 Promises, timers, module continuations, and browser work all use the same queued-work model. Jint schedules jobs
 but never starts a thread merely to run script.

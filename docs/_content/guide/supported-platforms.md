@@ -1,5 +1,5 @@
 ---
-title: "Supported Platforms"
+title: "Supported platforms"
 description: "The .NET versions each package runs on."
 ---
 ## Jint
@@ -7,14 +7,10 @@ description: "The .NET versions each package runs on."
 The core package targets:
 
 - .NET Framework 4.7.2
-- .NET Standard 2.0
-- .NET Standard 2.1
-- .NET 10
-- .NET 11
+- .NET Standard 2.0 and 2.1
+- .NET 10 and .NET 11
 
-This lets the interpreter run on legacy .NET Framework applications as well as current .NET.
-
-Some APIs are available only on modern targets. The opt-in web API surface is compiled for .NET 10 and later.
+[Web APIs](web-apis.md) need .NET 10 or later.
 
 ## Optional packages
 

@@ -30,8 +30,7 @@ or a `JsValue`.
 `UrlFilter`, the concurrency cap and an observer never see them, and they work however the scheme list is
 narrowed. `MaxResponseBytes` still bounds a decoded `data:` body, and a redirect to either scheme is refused.
 
-Set `BaseUrl` for relative URLs. Cookies are disabled unless a `CookieJar` is supplied; partition every jar by
-tenant or browsing session. Fetch bodies are streams, and network progress reaches script only while the engine
+Fetch bodies are streams, and network progress reaches script only while the engine
 is pumped. `MaxResponseBytes` applies after decompression and may error the body stream after headers have
 already resolved the fetch promise.
 
@@ -39,16 +38,64 @@ Network response bodies permit bounded read-ahead: up to a 64 KiB queue plus at 
 A small body can therefore finish before script reads it; a larger unread body backpressures the transport.
 Read-ahead neither locks the stream nor marks `bodyUsed`, and the consumer still receives every byte.
 
+## Set the headers and cookies of requests
+
+These options of `Options.WebApi` apply to `fetch`, `XMLHttpRequest` and event streams:
+
+| Option | Effect |
+| --- | --- |
+| `Fetch.BaseUrl` | Relative URLs work. Without it they are a `TypeError` |
+| `Fetch.UserAgent` | The `User-Agent` header, `Jint/<version>` by default. `null` sends none |
+| `Navigator.UserAgent` | What `navigator.userAgent` returns. `engine.WebApi.UserAgent` changes it later |
+| `Fetch.Referrer`, `Fetch.ReferrerPolicy` | The `Referer` header |
+| `Fetch.Origin` | The `Origin` header, except for `GET` and `HEAD` |
+| `Fetch.CookieJar` | Sends and stores cookies, for example with `new CookieContainerCookieJar()`. Off by default |
+
+Use one cookie jar for each tenant or session.
+
+## Watch and change requests
+
+Set `Options.WebApi.Fetch.Observer` to a `FetchObserver` of your own. It sees `fetch`, `XMLHttpRequest` and `EventSource`:
+
+```csharp
+sealed class Observer : FetchObserver
+{
+    public override void OnResponse(ObservedFetchResponse response)
+        => Console.WriteLine($"{response.Url} {response.Status} {response.Timing?.TimeToHeaders}");
+}
+```
+
+| Override | To |
+| --- | --- |
+| `OnRequestAsync` | Answer, change or refuse a request before it is sent |
+| `OnResponse` | See each response, also redirects. `Timing` is `null` if you answered the request yourself |
+| `OnResponseAsync` | Replace the final response, or change its status and headers |
+| `OnInterceptedResponseAsync` | The same, and read the body with `TryReadBodyAsync` within a memory budget of yours. The script still gets the whole body |
+| `OnAuthRequiredAsync` | Give a user name and password, for `Basic` only and once for each request |
+| `OnData`, `OnCompleted`, `OnFailed` | Follow the body and the end |
+
+`request.Initiator` says which API made the request. Each reconnection of an `EventSource` is a new request.
+
+For sockets, set `Options.WebApi.Fetch.WebSocketObserver`. It sees the creation, the handshake and the end, and cannot change them. Both
+observers are a preview: add `JINT0002` to `NoWarn`.
+
 ## Other transports
 
-Each transport is a separate grant, though all use the shared fetch policy:
+Event streams and sockets are separate grants. All use the options of fetch:
 
 ```csharp
 var engine = new Engine(options => options
-    .UseXmlHttpRequest(network => network.UrlFilter = IsAllowed)
-    .UseEventSource(network => network.UrlFilter = IsAllowed)
-    .UseWebSocket(network => network.UrlFilter = IsAllowed));
+    .UseFetch(network => network.UrlFilter = IsAllowed)
+    .UseXmlHttpRequest()
+    .UseEventSource()
+    .UseWebSocket());
 ```
+
+`UseXmlHttpRequest` does not grant the network. Its requests fail with a `NetworkError` until you also add `UseFetch` or
+set an `HttpClient` or `HttpClientFactory`. A synchronous request blocks the thread, at most for `Fetch.Timeout`.
+
+`responseXML` is `null` unless you set `Options.WebApi.Xhr.DocumentParser`. It is called for XML, and for HTML when
+`responseType` is `"document"`.
 
 Enable only what the script needs. Event streams reconnect through scheduled work; XHR progress and WebSocket
 events also require pumping. Apply the same destination and tenant isolation rules to every transport.

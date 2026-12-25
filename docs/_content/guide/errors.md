@@ -1,5 +1,5 @@
 ---
-title: "Error handling"
+title: "Errors and diagnostics"
 description: "Which exception each kind of failure gives, and how to read the position in the script."
 ---
 JavaScript throws surface as `JavaScriptException`:
@@ -83,7 +83,7 @@ engine.SetValue("itemAt", new Func<int, string>(index =>
 }));
 ```
 
-Available public error constructors include `Error`, `RangeError`, `TypeError`, `ReferenceError`,
+The error constructors are `Error`, `RangeError`, `TypeError`, `ReferenceError`,
 `SyntaxError`, `EvalError`, and `UriError`. An overload accepting a CLR exception preserves it for
 `TryGetClrException`.
 

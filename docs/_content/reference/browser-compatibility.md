@@ -1,6 +1,6 @@
 ---
-title: "Browser Compatibility"
-description: "What Jint.Browser supports, and its result in the web platform tests."
+title: "Browser compatibility"
+description: "What Jint.Browser has and lacks, next to a real browser."
 ---
 ## Measured conformance
 

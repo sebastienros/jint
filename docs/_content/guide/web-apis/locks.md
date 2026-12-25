@@ -1,10 +1,9 @@
 ---
 title: "Web Locks"
-description: "WebApiFeatures.WebLocks installs navigator.locks with the LockManager and Lock interfaces."
+description: "Let only one script at a time use something, in one engine or in several."
 ---
-Script asks
-for a named resource, holds it while a callback runs, and the promise `request()` returned settles when the lock
-is released:
+A script asks for a name, and holds the lock while its callback runs. The promise of `request()` settles when the lock is
+released:
 
 ```javascript
 const result = await navigator.locks.request('inventory', async lock => {
@@ -42,6 +41,15 @@ gets one too — the manager is never inherited, exactly as `Options.WebApi.Mess
 
 `mode` is `"exclusive"` (the default) or `"shared"`. Shared holders coexist; an exclusive holder excludes
 everything else with that name.
+
+<div data-playground>
+
+```js
+navigator.locks.request("inventory", async lock => console.log(lock.name, lock.mode)); // inventory exclusive
+navigator.locks.request("inventory", { ifAvailable: true }, lock => console.log(lock)); // null
+```
+
+</div>
 
 - `ifAvailable: true` hands the callback `null` instead of waiting when the lock cannot be granted at once.
 - `steal: true` releases every held lock for the name, rejecting their `request()` promises with an

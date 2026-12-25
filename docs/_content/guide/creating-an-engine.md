@@ -1,6 +1,6 @@
 ---
-title: "Creating an engine"
-description: "Engine owns a JavaScript realm, globals, modules, constraints, and queued work."
+title: "Create an engine"
+description: "Configure an engine, use its options again, and end its life."
 ---
 ```csharp
 using Jint;
@@ -47,18 +47,34 @@ engine.Execute("log(String(answer))");
 `SetValue` adds a global. Exposing a CLR object grants scripts access to its public members under the
 [interop policy](clr-interop.md).
 
+## Read the options of an engine
+
+A component that only receives an `Engine` can check what it allows. `engine.Options` is read-only:
+
+```csharp
+if (engine.Options.Interop.AllowWrite)
+{
+    throw new InvalidOperationException("This engine may write to host objects.");
+}
+```
+
+With `ForUntrustedCode` you read the hardened values, not the ones you set. Read the property again after
+`engine.WebApi.Enable`, which replaces the options of that engine.
+
 ## Engine lifetime
 
-An engine serves one operation at a time and is not thread-safe. Keep it assigned to one request or operation,
-and await any async API before reuse or disposal. A pooled engine retains globals, modules, intrinsic mutations,
-and caches unless the host explicitly manages them.
+An engine serves one operation at a time and is not [thread-safe](thread-safety.md). Await an async call before you use
+the engine again or dispose it.
 
-When the host permanently ends an engine's execution context, call `engine.Advanced.Retire()`. It stops later
-script and queued work, wakes pending waits, and releases transient web resources. The current operation can
-finish; call `Dispose` after it returns. `IsRetired` reports this terminal state. An engine cannot resume after
-retirement.
+| To | Use |
+| --- | --- |
+| Release the engine | `Dispose()`. Calling it twice is safe |
+| Know that it is gone | `IsDisposed`, or the event `Disposed`, raised once at the start on the thread that calls `Dispose` |
+| End its work for good, from any thread | `engine.Advanced.Retire()`, then `Dispose()` when the current call has returned |
+| Know that it is retired | `IsRetired` |
+| Reset the globals of a trusted engine | `CaptureGlobalSnapshot` and `RestoreGlobalSnapshot`: see [Performance](performance.md#choose-the-right-lifetime) |
 
-`CaptureGlobalSnapshot` and `RestoreGlobalSnapshot` can reset the global binding table for trusted reuse, but
-they are not an isolation boundary: prototype changes, reachable object graphs, CLR state, symbols, and modules
-survive. Use separate engines for separate trust domains. See [Performance](performance.md) and
-[Thread safety](thread-safety.md).
+`Retire` lets the current script finish, wakes waits, and releases timers, requests and locks. Later calls throw
+`InvalidOperationException`. After `Dispose`, `Tasks.Post` throws `ObjectDisposedException`.
+
+A snapshot does not isolate scripts from each other. Use separate engines for that.

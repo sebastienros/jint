@@ -1,19 +1,20 @@
 ---
-title: "JavaScript Engine Comparison"
-description: "There is no universally fastest JavaScript engine."
+title: "Engine comparison"
+description: "How fast Jint is next to other JavaScript engines for .NET."
 ---
-The right choice depends on
-whether an application runs short embedded rules, long compute-heavy programs,
-or scripts that frequently call into .NET.
-
-The results below compare JavaScript engines available to .NET applications.
-They are a starting point, not a substitute for measuring your own scripts and
-host objects.
-
 :::note[Benchmark snapshot]
-The current published comparison measures Jint 4.16.0. It does not yet measure
-the Jint 5 preview.
+These results are for Jint 4.16.0, not for the Jint 5 preview.
 :::
+
+- **Short scripts:** Jint is the fastest of all on five workloads: small scripts, evaluation and regular expressions.
+- **Managed engines:** Jint is the fastest on 10 of 12 script workloads. YantraJS wins the other two, which compute
+  long enough to repay its compilation.
+- **Long loops:** V8 is the fastest on most of them.
+- **Memory:** Jint allocates the least managed memory on 10 of 12 script workloads.
+- **Calls into .NET:** Jint is 3.4 to 11.2 times as fast as ClearScript.
+
+Measure your own scripts and host objects before you choose. Standards support, limits, deployment and the host API
+can matter more than speed.
 
 ## Compared engines
 
@@ -25,42 +26,12 @@ the Jint 5 preview.
 | [YantraJS](https://github.com/yantrajs/yantra) | A managed compiler that emits .NET IL, which the CLR then compiles to native code. |
 | [ClearScript with V8](https://github.com/ClearFoundry/ClearScript) | A .NET binding to V8, Google's native multi-tier optimizing JavaScript JIT. |
 
-Interpreters generally start quickly because they execute parsed program
-structures directly. Bytecode virtual machines add a compact intermediate
-instruction set and can amortize compilation over repeated execution. IL and
-native JIT compilers spend more time preparing code so hot loops can eventually
-run as optimized machine code.
-
-Those categories describe tendencies, not guarantees. Standards support,
-diagnostics, security controls, deployment constraints, memory behavior, and
-the host API can be more important than a benchmark result.
-
-## Current results at a glance
-
-Using each engine's recommended cached execution path:
-
-- Jint is the fastest managed engine on 10 of 12 script workloads and the
-  fastest interpreter on all 12.
-- Jint is fastest overall on five startup-, evaluation-, or
-  regular-expression-shaped workloads.
-- V8 leads most long, compute-heavy loops.
-- YantraJS leads the managed engines on the two compute workloads where its
-  compiled IL repays the startup cost.
-- Jint has the lowest managed allocation on 10 of 12 script workloads.
-- In the host-interop suite, Jint is 3.4x to 11.2x faster than the measured
-  ClearScript lanes, depending on the workload and interop mode.
+Interpreters start quickly. Compilers need more time to prepare the code, and then run hot loops faster.
 
 ## Script execution results
 
-The table uses the cached lane where one exists: `Prepared<Script>` for Jint, a
-reused parsed program for Okojo, and a precompiled `V8Script` on a shared V8
-runtime for ClearScript. Each operation still receives a fresh engine or
-context, so script state does not leak between runs.
-
-Mean time is shown in microseconds. Lower is better. Each row uses the same
-five-shade rank scale; the fastest lane has the strongest background and bold
-text. Close measurements may be statistically tied, in which case they share a
-shade.
+Mean time in microseconds; lower is better. The colors rank the engines in each row. Results that are statistically
+tied share a color.
 
 <div class="benchmark-rank-legend" aria-label="Benchmark rank color scale">
   <span><span class="benchmark-rank-swatch benchmark-rank-1"></span>Fastest</span>
@@ -85,25 +56,13 @@ shade.
 | Dromaeo Base64 strings | <span class="benchmark-result benchmark-rank-2">16,717.857</span> | <span class="benchmark-result benchmark-rank-4">32,092.329</span> | <span class="benchmark-result benchmark-rank-3">30,042.911</span> | <span class="benchmark-result benchmark-rank-5">35,415.762</span> | <span class="benchmark-result benchmark-rank-1">1,697.677</span> |
 | Stopwatch | <span class="benchmark-result benchmark-rank-3">85,204.309</span> | <span class="benchmark-result benchmark-rank-5">209,122.986</span> | <span class="benchmark-result benchmark-rank-4">155,504.922</span> | <span class="benchmark-result benchmark-rank-2">56,498.545</span> | <span class="benchmark-result benchmark-rank-1">14,161.990</span> |
 
-The gap between the two ends is intentional. A prepared interpreter avoids the
-compilation and context setup that dominate very small programs. An optimizing
-JIT pays those costs to accelerate sufficiently hot loops.
+Each engine uses its cached form where it has one: `Prepared<Script>` for Jint, a parsed program for Okojo, and a
+compiled `V8Script` on a shared runtime for ClearScript. Every run gets a new engine or context.
 
 ## Script-to-host interop results
 
-Embedded scripts often spend more time exchanging data with the host than
-performing pure JavaScript computation. The interop suite runs identical
-scripts that call methods, access properties, pass strings, and traverse a host
-`int[]`.
-
-ClearScript appears twice: its ordinary reflection-based host object and its
-lower-overhead FastProxy API, where every exposed member is explicitly
-registered. Okojo is absent because the benchmarked version has no public way
-to enable CLR access.
-
-Mean time is shown in microseconds. Lower is better. The same rank scale is
-used here; Jint and NiL.JS share the fastest shade for collection traversal
-because BenchmarkDotNet reports them as statistically tied.
+The same scripts call methods, read properties, pass strings and walk through an `int[]` of the host. Mean time in
+microseconds; lower is better.
 
 | Workload | Jint | NiL.JS | YantraJS | V8 FastProxy | V8 reflection |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -112,32 +71,23 @@ because BenchmarkDotNet reports them as statistically tied.
 | Property access | <span class="benchmark-result benchmark-rank-2">1,489.8</span> | <span class="benchmark-result benchmark-rank-3">1,702.0</span> | <span class="benchmark-result benchmark-rank-1">1,451.9</span> | <span class="benchmark-result benchmark-rank-4">5,111.8</span> | <span class="benchmark-result benchmark-rank-5">12,875.7</span> |
 | String passing | <span class="benchmark-result benchmark-rank-1">522.4</span> | <span class="benchmark-result benchmark-rank-3">769.8</span> | <span class="benchmark-result benchmark-rank-2">577.5</span> | <span class="benchmark-result benchmark-rank-4">2,961.1</span> | <span class="benchmark-result benchmark-rank-5">5,263.2</span> |
 
-Jint and NiL.JS run host calls inside the managed process. ClearScript must
-marshal each interaction across the managed/native boundary. FastProxy reduces
-that cost substantially, but requires an explicit host-object projection.
+ClearScript has two columns: its ordinary host objects, which use reflection, and FastProxy, where you register each
+member. It has to cross from managed to native code for every call. Okojo is missing because the measured version has
+no public way to enable CLR access.
 
-## Methodology and limits
+## How it was measured
 
-These results use Jint 4.16.0, NiL.JS 2.6.1722, Okojo
-0.1.2-preview.1, YantraJS.Core 1.2.422, and Microsoft.ClearScript.V8
-7.5.1. They were collected in one BenchmarkDotNet session on .NET 10.0.11 and
-an AMD Ryzen 9 5950X. The report was last updated on August 13, 2026.
+| | |
+| --- | --- |
+| Versions | Jint 4.16.0, NiL.JS 2.6.1722, Okojo 0.1.2-preview.1, YantraJS.Core 1.2.422, Microsoft.ClearScript.V8 7.5.1 |
+| Machine | AMD Ryzen 9 5950X, .NET 10.0.11, otherwise idle |
+| Tool | BenchmarkDotNet, all engines in one session |
+| Scripts | The same source for every engine, in strict mode |
+| Date | August 13, 2026 |
 
-All script lanes:
+Compare times only within a table. The memory of V8 itself is not in the allocation figures, and V8 also compiles and
+collects garbage on other threads.
 
-- Run in global strict mode.
-- Create a fresh engine or context for every operation.
-- Use the same script source for a workload.
-- Run together on the same otherwise-idle machine.
-
-Managed allocation figures cannot include V8's native heap, and V8 performs
-background compilation and garbage collection. Compare times within a table;
-absolute numbers from different sessions or machines are not directly
-comparable.
-
-The repository report contains standard deviations, ranks, managed allocation,
-engine setup details, historical results, and reproduction commands. Read the
-[complete benchmark report](https://github.com/sebastienros/jint/blob/main/Jint.Benchmark/README.md)
-before making an engine decision, then benchmark the production workload.
-
-For optimizing Jint itself, continue with [Performance](performance.md).
+The [complete report](https://github.com/sebastienros/jint/blob/main/Jint.Benchmark/README.md) has the deviations,
+allocations, setup of each engine, older results and the commands to repeat it. To make your own scripts faster, see
+[Performance](performance.md).

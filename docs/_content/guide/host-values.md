@@ -1,6 +1,6 @@
 ---
-title: "Exposing .NET Values and Functions"
-description: "SetValue adds a value to the JavaScript global object."
+title: "Expose .NET values"
+description: "Give scripts your values, functions and objects with SetValue."
 ---
 ```csharp
 var engine = new Engine()

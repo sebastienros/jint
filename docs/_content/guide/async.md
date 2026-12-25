@@ -1,8 +1,8 @@
 ---
-title: "Asynchronous execution"
+title: "Async and promises"
 description: "Run scripts that use promises and await, and let them wait for your own tasks."
 ---
-Use the async entry points when the evaluated JavaScript may return a promise:
+Use the async methods when a script may return a promise:
 
 ```csharp
 var engine = new Engine();
@@ -12,72 +12,45 @@ var value = await engine.EvaluateAsync("""
         await Promise.resolve();
         return 42;
     })()
-    """);
+    """, cancellationToken: cancellationToken);
 
 Console.WriteLine(value.AsNumber());
 ```
 
-`ExecuteAsync` and `InvokeAsync` follow the same pattern. They await promise settlement without holding a
-thread and accept cancellation tokens:
+`ExecuteAsync`, `InvokeAsync` and `Modules.ImportAsync` work the same way. No thread is held while they wait.
+Await the task before you use the engine again, return it to a pool or dispose it.
 
-```csharp
-using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-var value = await engine.EvaluateAsync(
-    "(async () => compute())()",
-    cancellationToken: cts.Token);
-```
-
-The token covers the whole call, not only the wait. One already cancelled cancels the task before any script
-runs. One cancelled later fails the call with an `OperationCanceledException` carrying that token, and reaches:
-
-- the interpreter, on the same amortized cadence as `ObserveCancellation`: the synchronous run, every
-  continuation, a synchronous re-entry from a host callback, and an authorized host callback still running
-  under the call;
-- a blocking wait inside the call — `UnwrapIfPromise`, a blocking `Modules.Import`, `Tasks.WaitForScheduledWork`
-  reached from host code — which wakes instead of waiting out its own bound;
-- a `fetch`, `XMLHttpRequest`, `WebSocket` or `EventSource` the call starts, for as long as it runs, including
-  after the call has returned: the request is abandoned and settles nothing;
-- a module load the call starts: `AsyncModuleLoader` hands `LoadModuleContentsAsync` a token the call's token
-  cancels, and a loader that fails with `OperationCanceledException` once it is cancelled fails the import with
-  that exception rather than with a rejection script could catch.
-
-`Modules.ImportAsync`, `JsValue.UnwrapIfPromiseAsync` on a promise, and `Engine.WebApi.InvokeFetchHandlerAsync`
-behave the same.
-
-The token does not reach a host callback that never returns, a host `Task` the script awaits — cancel that one
-yourself — or script the engine runs outside the call, such as a timer callback run by a later
-`Tasks.ProcessTasks()`. A token passed to every `*Async` call is therefore enough for those calls; register
-`ObserveCancellation` as well when the engine also runs script outside them.
-
-A cancelled call stops where it is: its queued jobs, timers and pending loads stay on the engine, and its next
-pump — the next `Evaluate`, `*Async` call or `Tasks.ProcessTasks()` — runs them. Before reusing a pooled engine
-after a cancelled call, call `engine.Advanced.RestoreGlobalSnapshot(snapshot)`, which discards them and fences
-the completions still on their way, or discard the engine.
-
-The engine's `Options.Constraints.PromiseTimeout` also bounds waits.
-
-## Existing promise values
-
-When a synchronous call returns a `JsValue` that may be a promise, unwrap it asynchronously:
+If you already have a value that may be a promise, unwrap it:
 
 ```csharp
 var pending = engine.Invoke("computeAsync");
-var result = await pending.UnwrapIfPromiseAsync(cts.Token);
+var result = await pending.UnwrapIfPromiseAsync(cancellationToken);
 ```
 
-A non-promise is returned immediately. A rejected promise produces `PromiseRejectedException`.
+A value that is not a promise comes back at once. `Options.Constraints.PromiseTimeout` also bounds the wait.
 
-## Failure channel
+## Handle failures
 
-Parsing errors, script errors, rejected promises, and execution-limit failures arrive through the returned
-`Task`; put the `try`/`catch` around `await`. Only usage errors throw before a task represents the operation:
-null or invalid prepared arguments, or an `InvalidOperationException` because the engine is already in use.
-`UnwrapIfPromiseAsync` may first have to [wait for a callback](thread-safety.md#waiting-while-a-callback-runs);
-if it finds the engine in use after that, the `InvalidOperationException` arrives through the task.
+Put the `try` around the `await`: script errors, parsing errors, limits and rejected promises all arrive through
+the task. A rejected promise gives a `PromiseRejectedException`. Only wrong use throws at the call itself, such as
+an `InvalidOperationException` because the engine is in use.
 
-Always await an async entry before returning an engine to a pool or disposing it.
+## Cancel a call
 
-## Host-created asynchronous work
+A cancelled call fails with an `OperationCanceledException`. If the token is cancelled before the call, no script
+runs.
+
+| The token stops | It does not stop |
+| --- | --- |
+| The script, also after an `await` | A host method that does not return |
+| Waits inside the call, such as `UnwrapIfPromise` | A host `Task` that the script awaits: cancel it yourself |
+| Requests that the call started, also after it returned | Script that runs outside the call, such as a later timer: use `ObserveCancellation` |
+| Modules that the call loads | |
+
+Jobs, timers and loads that a cancelled call leaves behind run at the next call or pump. Before you reuse the
+engine, discard them with `engine.Advanced.RestoreGlobalSnapshot(snapshot)`, or use a new engine.
+
+## Let a script wait for your code
 
 ```mermaid title="A script waits for your code"
 sequenceDiagram
@@ -93,29 +66,22 @@ sequenceDiagram
   E-->>H: the task completes
 ```
 
-`engine.Tasks.RegisterPromise()` returns a promise plus resolver and rejecter functions. They accept CLR values
-and may be called from any thread; settlement is queued and conversion occurs on the engine's thread. Bound a
-promise that might never settle with a cancellation token, promise timeout, or operation deadline.
+`engine.Tasks.RegisterPromise()` returns the promise and two functions, to resolve and to reject it. Both take CLR
+values.
 
-Automatic conversion of CLR `Task` and `ValueTask` return values into JavaScript promises is experimental:
+Jint can also turn a returned `Task` or `ValueTask` into a promise. This is experimental:
 
 ```csharp
 var engine = new Engine(options =>
     options.ExperimentalFeatures = ExperimentalFeature.TaskInterop);
 ```
 
-For timers, network operations, and host-controlled pumping, see [Web APIs](web-apis.md).
+To give the engine work from another thread, see
+[Queuing from another thread](thread-safety.md#queuing-from-another-thread).
 
 ## Carry host state across await
 
-A host that runs several asynchronous flows in one engine often needs to know which flow a host call belongs
-to. Host state set around a call is gone once the script reaches its first `await`, and several
-continuations can resume in the same microtask drain, so restoring it when a host `Task` completes cannot work
-either.
-
-ECMAScript defines the seam for this: `HostMakeJobCallback` runs when script registers a callback and
-`HostCallJobCallback` runs around it later. Implement `JobCallbackHooks` and install it with
-`Options.Host.JobCallbacks`:
+With `JobCallbackHooks`, a host function knows which of several concurrent flows called it, also after an `await`:
 
 <!-- snippet: guide-job-callback-hooks -->
 ```csharp
@@ -138,10 +104,6 @@ public sealed class FlowHooks : JobCallbackHooks
 }
 ```
 <!-- endSnippet -->
-
-`Capture` runs once per `then`, `await`, thenable adoption or `FinalizationRegistry` construction, and the
-engine runs that callback between `Enter` and `Exit`. With a host function that names a flow, every branch of
-a concurrent fan-out keeps its own flow across each `await`:
 
 <!-- snippet: guide-job-callback-usage -->
 ```csharp
@@ -179,21 +141,13 @@ await engine.EvaluateAsync("""
 ```
 <!-- endSnippet -->
 
-- Return `null` from `Capture` when there is nothing to carry. That callback then runs under whatever state is
-  current when its job runs, without `Enter` or `Exit`. Return a sentinel instead to run it under an explicitly
-  empty state.
-- All three members run on the engine's thread and may call back into the engine. `Exit` runs even when the
-  callback throws; none of the three should throw themselves.
-- The captured object lives as long as the reaction holding it, so a promise that never settles keeps it alive.
-- One instance may serve every engine built from the same `Options`; each member receives its `Engine`.
-- With no hooks installed, promise reactions cost nothing extra.
+- `Capture` runs when script registers a callback with `then` or `await`. `Enter` and `Exit` run around that
+  callback. All three run on the engine's thread and must not throw.
+- If `Capture` returns `null`, the callback runs without `Enter` and `Exit`, under whatever state is current.
+- A promise that never settles keeps the captured object alive.
+- One instance can serve several engines.
+- The hooks cover promise callbacks and `FinalizationRegistry`, not `setTimeout` or `queueMicrotask`.
 
-Only callbacks the ECMAScript specification schedules are covered: promise reactions (including `await`,
-`for await`, async generators and the `Promise` combinators), thenable adoption and `FinalizationRegistry`
-cleanup. Web API callbacks such as `setTimeout` and `queueMicrotask` run under whatever state is current when
-they fire.
-
-These hooks are also where a future implementation of the TC39
-[AsyncContext proposal](https://tc39.es/proposal-async-context/) would capture its mapping, as the
-[design note](https://github.com/sebastienros/jint/blob/main/docs/design/async-context.md) describes. Jint does not expose `AsyncContext` to script; this is the
-host-side seam only.
+Jint does not have the `AsyncContext` proposal. The
+[design note](https://github.com/sebastienros/jint/blob/main/docs/design/async-context.md) says how these hooks relate
+to it.

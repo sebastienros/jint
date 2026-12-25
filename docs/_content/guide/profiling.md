@@ -25,6 +25,8 @@ Jint built-in, or host interop. Samples are taken at interpreter check points, n
 host callback or indivisible built-in appears as time at its calling frame. The default one-millisecond interval
 is a floor, not a scheduling guarantee.
 
+To show a profile in your own tool, read `Samples`, `Stacks`, `Frames` and `Functions` of the `SampledProfile`.
+
 `SamplingOptions.MaxSamples` bounds storage; dropped samples are reported by
 `SampledProfile.DroppedSampleCount`. Sampling APIs are preview and produce the `JINT0002` diagnostic unless
 acknowledged.

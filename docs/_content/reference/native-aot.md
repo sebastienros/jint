@@ -1,43 +1,79 @@
 ---
-title: "Native AOT and Trimming"
-description: "The core package is marked AOT-compatible on modern target frameworks and is exercised through a published native application in CI."
+title: "Native AOT and trimming"
+description: "What works in a trimmed or Native AOT application, and what you must configure."
 ---
 ## Jint
 
-The core package is marked AOT-compatible on modern target frameworks and is exercised through a published native
-application in CI.
+The language, JSON, regular expressions, promises and modules work without any setup. .NET interop uses reflection:
 
-Reflection-based CLR interop still depends on the host preserving the types and members that scripts reach.
-Generic instantiations over value types discovered only at runtime are a known limitation. Prefer explicit host
-types and generated accessors for a predictable native build.
+| Works | Needs help |
+| --- | --- |
+| Properties, fields, indexers and methods of host objects | A `Func<double, Task<double>>` parameter, or another `Task<T>` over a value type |
+| Arrays, lists and dictionaries, also as live views | A generic host method that a script calls with a number |
+| Delegates, extension methods, `new` on an exposed type | An `IEnumerable<long>` or similar parameter that gets a JavaScript array |
+| Generic host methods with a reference type | A generic type that a script closes over a value type |
 
-## Jint.DevTools
+The right column throws `NotSupportedException`. Avoid these shapes, or make the compiler see the exact type once:
 
-`Jint.DevTools` is Native AOT compatible. Protocol JSON uses source-generated serialization.
+```csharp
+// Never called: it only has to be compiled
+internal static void RootAotInstantiations()
+{
+    _ = new MyHost().Identity(0d);
+    _ = new List<long>();
+    _ = typeof(Task).GetMethod(nameof(Task.FromResult))!.MakeGenericMethod(typeof(double));
+}
+```
 
-## Jint.HtmlParser
+### Keep your types
 
-The experimental [parser library](../packages/jint-htmlparser/index.md) is marked AOT-compatible. CI publishes
-and runs an unsigned consumer against freshly packed parser assets as net10.0 Native AOT, covering
-markup, tree operations, ranges, CSS syntax, XPath and serialization. Its package API remains provisional.
+A member that only scripts use is trimmed away. Script then reads `undefined`, and nothing warns you. Keep the assembly
+of your host types:
 
-## Browser packages
+```xml
+<ItemGroup>
+  <TrimmerRootAssembly Include="YourAssembly" />
+</ItemGroup>
+```
 
-`Jint.Browser` and the browser libraries do not declare general trimming or AOT compatibility.
-Another host's reflection and interop requirements still need evaluation. The standalone parser's
-AOT compatibility does not establish a general Browser compatibility claim.
+Without that, `SetValue<T>` keeps the public members of `T`. It does not keep members that exist only as an explicit
+interface implementation, and an object passed as `object` keeps nothing.
 
-**The `jint-browser` executable is distributed as Native AOT**, with its complete closed dependency graph
-published and exercised on Linux, macOS and Windows, for x64 and arm64. This includes DOM parsing and scripts,
-CSS, XML, XPath, globalization, CDP and MCP. No browser assembly is rooted wholesale to make the probes pass.
-The core engine's standing AOT diagnostics remain visible; diagnostics outside that inventory fail the
-distribution build.
+### Handle the warnings
 
-Build it with `dotnet publish Jint.Browser.Tool/Jint.Browser.Tool.csproj -c Release -f net10.0 -r <rid>
--p:BrowserToolNative=true`. Do not pass `PublishAot=true` globally: it also affects project references
-targeting frameworks that cannot be compiled with Native AOT.
+- Cast a delegate, to avoid warnings in your code:
+  `engine.SetValue("f", (Delegate) new Func<int, int>(x => x * 2));`
+- Warnings that point at files of Jint are expected. Set `IlcTreatWarningsAsErrors` to `false`. Fix those that point at
+  your own files.
 
-The NuGet tool requires the .NET 10 SDK to install its platform-specific package; the standalone release
-downloads require neither the SDK nor a .NET runtime. See [tool installation](../packages/jint-browser-tool/installation.md).
+### Remove reflection
 
-The [upgrade guide](../upgrade/index.md) lists what changed since 4.x.
+If scripts get only `JsValue`, `ClrFunction` and your own `ObjectConverter`s, a trimmed application can leave out the
+reflection code of Jint:
+
+```xml
+<ItemGroup>
+  <RuntimeHostConfigurationOption Include="Jint.Runtime.Interop.ReflectionEnabled" Value="false" Trim="true" />
+</ItemGroup>
+```
+
+Anything that needs reflection then throws `NotSupportedException`: `AllowClr`, extension methods and operator overloading
+when you create the engine, and an unknown CLR object when you convert it. A delegate still works if no argument needs a
+conversion and the result is a simple value.
+
+## The other packages
+
+| Package | Native AOT |
+| --- | --- |
+| `Jint.DevTools` | Supported |
+| [`Jint.HtmlParser`](../packages/jint-htmlparser/index.md) | Supported. Each change is tested as a published application |
+| `Jint.Browser`, `Jint.Browser.Mcp` | Not declared as compatible |
+| [`jint-browser`](../packages/jint-browser-tool/installation.md) | Is itself a native executable for Linux, macOS and Windows, on x64 and arm64 |
+
+To build the `jint-browser` executable from source:
+
+```sh
+dotnet publish Jint.Browser.Tool/Jint.Browser.Tool.csproj -c Release -f net10.0 -r <rid> -p:BrowserToolNative=true
+```
+
+Do not pass `PublishAot=true` instead. It also applies to projects for frameworks without Native AOT.

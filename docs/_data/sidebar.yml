@@ -1,86 +1,88 @@
 - label: Start
   items:
-  - label: Overview
+  - label: Guide overview
     link: /guide/
-  - label: Getting Started
+  - label: Getting started
     link: /guide/getting-started/
-  - label: Supported Platforms
+  - label: Supported platforms
     link: /guide/supported-platforms/
   - label: Upgrade from 4.x
     link: /upgrade/
-- label: Core APIs
+- label: Use Jint
   items:
-  - label: Creating an Engine
+  - label: Create an engine
     link: /guide/creating-an-engine/
-  - label: Execute, Evaluate, and Invoke
+  - label: Run scripts
     link: /guide/execution/
-  - label: JavaScript and .NET Values
+  - label: Values
     link: /guide/values/
-  - label: Expose Host Values
+  - label: Expose .NET values
     link: /guide/host-values/
-  - label: Advanced Hosting
+  - label: Advanced hosting
     link: /guide/advanced-hosting/
-  - label: CLR Interop
+  - label: CLR interop
     link: /guide/clr-interop/
   - label: Modules
     link: /guide/modules/
-  - label: Async and Promises
+  - label: Async and promises
     link: /guide/async/
-- label: Runtime Features
+- label: Runtime features
   items:
   - label: Web APIs
     link: /guide/web-apis/
     collapsed: true
     items:
-    - label: Enabling Web APIs
+    - label: Enable Web APIs
       link: /guide/web-apis/enabling/
-    - label: Console and Timers
+    - label: Console and timers
       link: /guide/web-apis/console-and-timers/
-    - label: Events and Messaging
+    - label: Events and messaging
       link: /guide/web-apis/events-and-messaging/
-    - label: Encoding, Files, and Streams
+    - label: Encoding, files and streams
       link: /guide/web-apis/encoding-files-and-streams/
-    - label: Fetch and Networking
+    - label: Fetch and networking
       link: /guide/web-apis/fetch-and-networking/
-    - label: Storage and Cache
+    - label: Storage and cache
       link: /guide/web-apis/storage-and-cache/
     - label: IndexedDB
       link: /guide/web-apis/indexeddb/
-    - label: Crypto and Performance
+    - label: Crypto and performance
       link: /guide/web-apis/crypto-and-performance/
     - label: Web Locks
       link: /guide/web-apis/locks/
     - label: Workers
       link: /guide/web-apis/workers/
-  - label: Node Compatibility
+  - label: Node compatibility
     link: /guide/node-compatibility/
   - label: Internationalization
     link: /guide/internationalization/
-- label: Hosting Safely
+- label: Safe hosting
   items:
-  - label: Execution Constraints
+  - label: Execution constraints
     link: /guide/constraints/
-  - label: Untrusted Code
+  - label: Untrusted code
     link: /guide/untrusted-code/
-  - label: Errors and Diagnostics
+  - label: Errors and diagnostics
     link: /guide/errors/
-  - label: Thread Safety
+  - label: Thread safety
     link: /guide/thread-safety/
-- label: Observability and Performance
+- label: Performance and debugging
   items:
   - label: Performance
     link: /guide/performance/
-  - label: Engine Comparison
+  - label: Engine comparison
     link: /guide/engine-comparison/
   - label: Profiling
     link: /guide/profiling/
-  - label: Code Coverage
+  - label: Debugging
+    link: /guide/debugging/
+  - label: Code coverage
     link: /guide/code-coverage/
 - label: Packages
   items:
-  - label: Choose a Package
+  - label: Choose a package
     link: /guide/choosing-a-package/
-  - label: Using Preview Packages
+  - label: Preview packages
     link: /guide/preview-packages/
   - label: Jint.HtmlParser
     link: /packages/jint-htmlparser/

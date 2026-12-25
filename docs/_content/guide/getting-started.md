@@ -1,5 +1,5 @@
 ---
-title: "Getting Started"
+title: "Getting started"
 description: "Install Jint, run a script and exchange values with it."
 ---
 ## Install
@@ -46,5 +46,5 @@ var result = new Engine()
 ```
 <!-- endSnippet -->
 
-Continue with [Creating an Engine](creating-an-engine.md) and
-[Execute, Evaluate, and Invoke](execution.md).
+Continue with [Create an engine](creating-an-engine.md) and
+[Run scripts](execution.md).

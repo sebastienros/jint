@@ -115,7 +115,7 @@ Jint 5 is under development on `main` and has not been released. This branch
 includes breaking changes; development packages are available from the
 [preview feed](https://sebastienros.github.io/jint/guide/preview-packages/).
 
-The `4.x` branch is the maintenance lane for Jint 4.16. Changes there preserve
+The `4.x` branch is the maintenance lane for Jint 4. Changes there preserve
 compatibility and focus on non-breaking correctness and conformance fixes. The
 `3.x` branch receives only security and severe-correctness maintenance.
 

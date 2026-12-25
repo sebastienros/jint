@@ -1,11 +1,7 @@
 ---
-title: "Additional Packages"
+title: "Choose a package"
 description: "Jint alone runs JavaScript. Add a package for HTML, debugging, a browser or AI agents."
 ---
-The `Jint` package is the core runtime used throughout this documentation. Add
-one of these packages when an application needs an optional markup, debugging, browser,
-automation, command-line, or agent surface.
-
 | Package | Use it when you need |
 | --- | --- |
 | [`Jint.HtmlParser`](../packages/jint-htmlparser/index.md) | Inert HTML/XML/SVG parsing, a native tree, CSS syntax, XPath and serialization without JavaScript |

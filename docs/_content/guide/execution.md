@@ -1,6 +1,6 @@
 ---
-title: "Executing scripts"
-description: "Use Execute for statements and declarations, and Evaluate when the resulting JavaScript value matters."
+title: "Run scripts"
+description: "Run a script, call its functions, and prepare code that runs often."
 ---
 ```csharp
 var engine = new Engine();
@@ -36,6 +36,7 @@ var result = engine.Invoke(add, 1, 2);
 
 Top-level `var` and function declarations create global-object properties. `let`, `const`, and `class` create
 global lexical bindings, so retrieve those with `Evaluate("name")`, not `GetValue("name")`.
+`engine.Advanced.GetGlobalLexicalNames()` lists them.
 
 ## Prepare repeated code
 
@@ -53,7 +54,10 @@ var result = engine.SetValue("input", new[] { 1, 2, 3 })
 
 A `Prepared<Script>` is reusable and thread-safe and may be shared across engines. The `JsValue` result is not:
 objects belong to the engine and realm that created them. Convert output before crossing that boundary; see
-[Working with values](values.md).
+[Values](values.md).
+
+`PrepareScript` and `PrepareModule` also accept an Acornima syntax tree, for example from a TypeScript front end. Jint
+then owns the tree: do not change it. `RetainFunctionSourceText` is refused, as there is no source text.
 
 Each top-level `Execute`, `Evaluate`, `Invoke`, or `Call` is a separate run and resets ordinary execution
 budgets. See [Execution constraints](constraints.md) when one host operation makes several calls.

@@ -1,6 +1,6 @@
 ---
 title: "CLR interop"
-description: "SetValue projects CLR primitives, delegates, objects, collections, and types into JavaScript."
+description: "Let scripts use .NET objects, types and arrays, and decide what they may do."
 ---
 ```csharp
 var person = new Person { Name = "Ada" };
@@ -64,5 +64,54 @@ var engine = new Engine(options =>
 `LiveView` makes CLR-side changes visible and, with `AllowWrite`, lets script change elements. It is not a native
 JavaScript array and cannot be resized.
 
-See [Error handling](errors.md) for exceptions crossing the interop boundary and
-[Performance](performance.md) for repeated projections.
+## Regular expressions
+
+A `Regex` that you pass in matches with .NET, in .NET syntax. To make it an ordinary JavaScript `RegExp`, convert its
+pattern:
+
+```csharp
+var engine = new Engine(options =>
+    options.Interop.RegexConversion = RegexConversionMode.EcmaScript);
+
+engine.SetValue("r", new Regex("^a.c$", RegexOptions.IgnoreCase | RegexOptions.Singleline));
+engine.Evaluate("r.flags"); // "is"
+```
+
+A pattern without a JavaScript form, such as `(?i)a`, throws a `SyntaxError`. Others change their meaning: `\d`, `\w`
+and `\b` match only ASCII, and `$` does not match before a final newline.
+
+## Replace reflection with generated code
+
+Mark a type with `[JsAccessible]`, and the generator in the `Jint` package writes its accessors at compile time:
+
+```csharp
+[JsAccessible]
+public sealed class Player
+{
+    public int Score { get; set; }
+
+    public JsValue Describe(JsValue prefix) => prefix + Score.ToString();
+}
+
+// Once, before the first engine uses the type
+MyApp.JsAccessibleRegistration.RegisterAll();
+```
+
+`RegisterAll` is in the root namespace of your assembly. Scripts see no difference, and all interop options still
+apply. The generator needs the .NET 8 SDK or later.
+
+Some members still use reflection. The compiler reports them as information; raise the severity in `.editorconfig` if
+that must not happen:
+
+| Diagnostic | Not generated |
+| --- | --- |
+| `JINT030` | Abstract, static, generic, record or private nested types, and structs |
+| `JINT031` | A type in which nothing is left to generate |
+| `JINT032` | Overloaded methods |
+| `JINT033` | Methods that are static or generic, or with a parameter that is optional or not a `JsValue` |
+| `JINT034` | Properties with a non-public or `init` accessor |
+| `JINT035` | Members typed as a pointer or ref struct |
+| `JINT036` | Indexers. The other members of the type then use reflection too |
+
+See [Errors and diagnostics](errors.md) for exceptions of .NET code, and [Native AOT](../reference/native-aot.md) for
+trimmed applications.

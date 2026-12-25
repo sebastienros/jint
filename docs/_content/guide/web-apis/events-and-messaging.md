@@ -1,12 +1,15 @@
 ---
 title: "Events and messaging"
-description: "WebApiFeatures.Events installs Event, CustomEvent, EventTarget, AbortController, and AbortSignal."
+description: "Give scripts events, abort signals and message channels, also between engines."
 ---
 ## Events
 
 `WebApiFeatures.Events` installs `Event`, `CustomEvent`, `EventTarget`, `AbortController`, and `AbortSignal`.
 Jint has no DOM tree, so an `EventTarget` dispatches to itself without capture or bubble ancestors while retaining
 listener ordering, `once`, removal, and propagation rules.
+
+When the host calls `dispatchEvent`, promise reactions run between the listeners. When script calls it, they run after the
+script.
 
 An event listener that throws erupts unless a `DiagnosticsSink` is configured; with a sink, Jint reports it and
 continues to later listeners. `WebApiFeatures.GlobalEvents` adds global `error`, `unhandledrejection`, and
@@ -26,6 +29,18 @@ Cancellation enqueues the abort for the next pump. An already-cancelled token cr
 
 `MessageChannel`, `MessagePort`, and `BroadcastChannel` use structured clone. Messages are copied when posted;
 `ArrayBuffer`, `MessagePort`, and streams can be transferred. Transferred values become unusable on the sender.
+
+<div data-playground>
+
+```js
+const { port1, port2 } = new MessageChannel();
+const message = { items: [1, 2] };
+
+port2.onmessage = event => console.log(event.data.items, event.data === message); // [ 1, 2 ] false
+port1.postMessage(message);
+```
+
+</div>
 
 A port queue does not deliver until `start()` or an `onmessage` assignment; `addEventListener` alone does not
 start it. Delivery is an event-loop task and requires the receiving engine to be pumped.
@@ -49,4 +64,4 @@ the previous cycle, so pooled engines need fresh channels.
 retains its subscribers until close, engine restore, or disposal.
 
 See [Workers](workers.md) for worker messaging and
-[Encoding, files, and streams](encoding-files-and-streams.md) for transferable streams.
+[Encoding, files and streams](encoding-files-and-streams.md) for transferable streams.

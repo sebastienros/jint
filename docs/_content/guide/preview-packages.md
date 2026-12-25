@@ -1,5 +1,5 @@
 ---
-title: "Using Jint 5 Preview Packages"
+title: "Preview packages"
 description: "Where to get Jint 5 before its release, and how to keep versions together."
 ---
 Jint 5 is under active development. Its packages are published to the Jint
@@ -40,4 +40,4 @@ Browse all available builds on the
 ## Move from Jint 4
 
 Applications upgrading from the stable `4.x` line should also review
-[Migrating to Jint 5](../upgrade/index.md).
+[Upgrade from 4.x](../upgrade/index.md).

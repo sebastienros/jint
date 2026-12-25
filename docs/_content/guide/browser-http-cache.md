@@ -1,95 +1,30 @@
 ---
-title: "Browser HTTP caching"
-description: "BrowserContextOptions.HttpCache enables a private HTTP response cache shared by all pages and workers in that context."
+title: "Browser HTTP cache"
+description: "Let the pages and workers of a browser context reuse HTTP responses."
 ---
-The default is `BrowserHttpCacheStorage.Disabled`, preserving host-visible request
-behavior. This cache is separate from JavaScript's `CacheStorage` and from its storage quotas.
+The cache is off by default. Turn it on for a context of [Jint.Browser](../packages/jint-browser/network-and-storage.md):
 
 ```csharp
 var options = new BrowserContextOptions();
 options.HttpCache.Storage = BrowserHttpCacheStorage.Memory;
-options.HttpCache.MaxBytes = 64 * 1024 * 1024;
-options.HttpCache.MaxEntries = 1024;
-options.HttpCache.MaxEntryBytes = 4 * 1024 * 1024;
+
 await using var context = await browser.NewContextAsync(options);
 ```
 
-All limits must be finite and positive. They are copied when the context is constructed; later changes
-to the options do not change the context. The byte budget includes retained bodies, an estimate of
-metadata and reservations for in-flight capture buffers. LRU eviction bounds the stored representations;
-a response that exceeds the entry limit still streams to its consumer without being cached. Pending
-captures can evict older entries or decline admission when the budget is full. `TimeProvider` supplies
-HTTP freshness time and can be replaced with a thread-safe test clock.
+| Option of `HttpCache` | Default | Meaning |
+| --- | --- | --- |
+| `Storage` | `Disabled` | `Disabled`, `Memory` or `Disk` |
+| `MaxBytes` | 64 MiB | All responses, with their metadata and those still loading |
+| `MaxEntries` | 1024 | Number of responses |
+| `MaxEntryBytes` | 4 MiB | One body. A larger one reaches the page but is not stored |
+| `TimeProvider` | `TimeProvider.System` | The clock for freshness, for tests |
 
-`context.ClearHttpCache()` drops stored responses and retires pending captures. Closing the context
-closes its pages and retires the cache; an abandoned response, cancelled read, incomplete transfer or
-capture from before a clear never becomes a cache entry. Readers already holding a cached body can
-finish independently. The cache adds no background tasks and does not coalesce concurrent misses: every
-request still passes through interception and has its own cancellation and body lifetime.
+Limits must be positive. A full cache drops the responses used least recently. The options are copied when the
+context is created.
 
-## HTTP policy
+`context.ClearHttpCache()` empties the cache. It is separate from `CacheStorage`, which scripts use.
 
-The policy follows [RFC 9111](https://www.rfc-editor.org/rfc/rfc9111.html) and the Fetch Standard's
-[HTTP-network-or-cache fetch](https://fetch.spec.whatwg.org/#concept-http-network-or-cache-fetch).
-It stores only complete `200` responses to bodiless `GET` requests. `HEAD`, other status codes,
-redirect responses, ranges, caller-supplied conditional requests and `text/event-stream` pass through.
-A followed redirect's final `200` can be cached under its final URL; the redirect itself still contacts
-the server. Unsafe successful requests invalidate all variants at their effective URL and same-origin
-`Location` and `Content-Location` targets. Invalidation also retires older in-flight captures.
-
-Freshness uses `max-age`, or `Expires` relative to `Date`, and accounts for apparent age, `Age`, response
-delay and time in the cache. There is no heuristic freshness. `no-store` prevents storage; `no-cache`
-requires validation; stale `must-revalidate` responses cannot be reused without validation. This is a
-private cache, so `private` responses may be stored and `s-maxage` and `proxy-revalidate` do not impose
-shared-cache rules. Stale entries use `ETag` and `Last-Modified`; without a validator they require a full
-request. A `304` refreshes end-to-end metadata and returns the retained body with its original status.
-Caller conditions are preserved and their responses are never combined with an unrelated cached body.
-There is no stale-while-revalidate or stale-if-error support.
-
-Matching uses the normalized URL without its fragment, the context, the requesting origin and credentials
-mode, `Vary` request-header values, and cookie, authorization and origin headers even without `Vary`.
-Navigations use the destination origin as their origin partition. Requests from opaque or missing
-origins and URLs containing embedded credentials bypass caching. Header comparison is conservative:
-values must match exactly, so semantically equivalent spellings can miss. `Vary: *` prevents storage.
-New network responses update the cookie jar, including a validating `304`; stored `Set-Cookie` is discarded
-and never applied again. Authentication challenges, redirects, URL filters, interception, cancellation
-and the consuming page's resource-size limits retain their existing ordering.
-
-Use a context-owned `HttpClient` when caching. Its default headers participate in matching. A cache
-cannot observe credentials or representations a custom handler changes after lookup: such a handler
-must use stable context credentials or caching must remain disabled. Combining caching with a
-per-engine `HttpClientFactory` is rejected because its authentication boundary can change between pages.
-An engine callback that replaces the context client bypasses cache reads and writes for that client,
-while unsafe requests still invalidate context entries.
-No custom storage provider is published without an embedding consumer requiring one.
-
-## Fetch and protocol controls
-
-`Request.cache` and `RequestInit.cache` accept `default`, `no-store`, `reload`, `no-cache`, `force-cache`
-and `only-if-cached`. `reload` bypasses lookup and updates storage; `no-store` bypasses both; `no-cache`
-validates even fresh responses. `force-cache` permits stale reuse except when response directives forbid
-it. `only-if-cached` never contacts the network and rejects on a miss or a required validation. It requires
-`mode: 'same-origin'`; same-origin requests are refused on an origin change, including redirects.
-Script's cross-origin requests are CORS-checked and `no-cors` responses are opaque; see the browser's
-[divergences](https://github.com/sebastienros/jint/blob/main/Jint.Browser/Dom/divergences.md#the-same-origin-policy-for-scripts-own-requests).
-Request `Cache-Control` directives and legacy `Pragma: no-cache` can also request validation or bypass.
-A disabled cache still honors the network-only behavior of the modes and rejects `only-if-cached`.
-
-`Page.Requests` exposes `FromCache`, `Revalidated` and `TransferredBodyLength`, alongside delivered
-`BodyLength`. Local hits and validated retained bodies transfer zero body bytes; a revalidation still has
-a network timing. Resource timing reports zero transfer size for local hits and the existing estimated
-header cost for revalidation. DevTools sends `Network.requestServedFromCache`, reports zero encoded body
-bytes for reused bodies, honors page-wide `Network.setCacheDisabled`, and clears the context cache with
-`Network.clearBrowserCache`. Disk persistence restores entries into memory, so these are memory hits and
-`fromDiskCache` remains false. No socket phase or network body bytes are invented for a local hit.
-`Page.reload(ignoreCache)` remains accepted and ignored; use `Network.setCacheDisabled` when a reload
-must bypass the cache.
-
-## Disk persistence
-
-Disk mode persists the bounded memory cache; it is not an additional unbounded store. Reopening reads
-valid entries into the same bounded memory budget, preserving freshness metadata. The parent directory
-and a stable visitor identity must both be supplied for persistence:
+## Keep the cache on disk
 
 ```csharp
 options.HttpCache.Storage = BrowserHttpCacheStorage.Disk;
@@ -97,29 +32,58 @@ options.HttpCache.Directory = "/var/cache/my-app";
 options.HttpCache.PartitionKey = "visitor-42";
 ```
 
-The identity selects a hashed subdirectory. Different identities isolate sessions even under the same
-parent. Reusing an identity explicitly opts into that visitor's persisted representations and credentials:
-do not reuse it across tenants. One context/process owns a partition at a time through an exclusive file
-lock; concurrent use is refused rather than merged. The host owns directory access permissions and must
-protect cached authenticated content. Entries are written to a temporary file and atomically renamed;
-truncated or malformed entries and abandoned temporary files are discarded on reopen.
-Writes do not force a durable filesystem flush for every response: a crash can lose recent cache entries.
-Checksums reject incomplete stored data on reopening.
+- `PartitionKey` names one visitor. The stored responses can contain that visitor's private data, so never use a key
+  for two visitors, and protect the directory.
+- One context at a time can use a partition. A second one fails.
+- Entries are read back into memory, within the same limits. A crash can lose the latest ones.
+- For a cache that is deleted with the context, set `Temporary = true` without a key. `Directory` is then optional.
+- If the directory cannot be used, creating the context throws. If a later write fails, the cache goes on in memory.
+  If a deletion fails, the exception reaches you.
 
-Alternatively set `Temporary = true`. A unique subdirectory is then created under `Directory`, or the
-system temporary directory when none is supplied, and removed on context disposal. Disk storage is never
-created implicitly in memory or disabled mode. Construction errors, including an unavailable directory
-or lock, propagate to the host. Later write failures decline persistence while memory caching continues;
-temporary-directory cleanup is best effort when the filesystem refuses deletion. Entry deletion failures
-propagate, including during clear or eviction, so an invalidation is never silently reported successful
-while leaving a persisted representation. Persistent storage requires a writable, reliable directory.
+## Know what is stored
 
-Cache hits still incur the browser consumers' body copies; this feature does
-not resolve the image allocation work in [#4013](https://github.com/sebastienros/jint/issues/4013).
+The cache follows [RFC 9111](https://www.rfc-editor.org/rfc/rfc9111.html) for a private cache.
 
-## Command-line use
+| Rule | Details |
+| --- | --- |
+| Stored | Complete `200` responses to `GET` without a body |
+| Not stored | Other statuses and methods, redirects, ranges, event streams, `no-store`, `Vary: *` |
+| Fresh | By `max-age`, or `Expires`. Nothing is guessed when both are missing |
+| Checked again | Stale responses and `no-cache`, with `ETag` or `Last-Modified` |
+| Kept apart | By URL, origin, credentials mode, `Vary` headers, cookies and authorization |
+| Removed | All variants of a URL after a successful unsafe request, such as `POST` |
+| Never used | For an opaque origin, or a URL with a user name or password |
 
-`jint-browser serve`, `fetch`, `eval` and `mcp` expose this configuration:
+A stored `Set-Cookie` is not applied again. Two requests for the same missing response both go to the server.
+
+## Use your own HttpClient
+
+- Set the client on the context. A context with both a cache and an `HttpClientFactory` per engine is refused.
+- The cache does not see credentials that a custom handler adds or changes. Keep them the same for the whole
+  context, or leave the cache off.
+
+## Control it from a script
+
+`fetch` accepts the `cache` option:
+
+| Mode | Reads the cache | Goes to the server |
+| --- | --- | --- |
+| `default` | If fresh | Otherwise |
+| `no-store` | No, and stores nothing | Always |
+| `reload` | No, but stores the response | Always |
+| `no-cache` | After a check | Always |
+| `force-cache` | Also if stale | If nothing is stored |
+| `only-if-cached` | Also if stale | Never: it fails instead, and needs `mode: 'same-origin'` |
+
+A response can forbid reuse of a stale copy, for example with `must-revalidate`.
+
+## See what came from the cache
+
+Entries of `Page.Requests` have `FromCache`, `Revalidated` and `TransferredBodyLength`, which is zero for a reused
+body. DevTools clients get `Network.requestServedFromCache`, and can use `Network.setCacheDisabled` and
+`Network.clearBrowserCache`. `Page.reload` ignores its `ignoreCache` argument.
+
+## Use it without writing code
 
 ```sh
 jint-browser fetch https://example.com --http-cache memory
@@ -127,12 +91,8 @@ jint-browser serve --http-cache-dir ./http-cache --http-cache-partition visitor-
 jint-browser mcp --http-cache-temporary --http-cache-max-bytes 32mb
 ```
 
-Disk mode requires an explicit persistent directory and visitor identity, or explicitly temporary storage.
-The CLI also exposes `--http-cache-max-entries` and `--http-cache-max-entry-bytes`. For `serve`, the default
-context owns the persistent identity; additional CDP contexts use isolated temporary disk partitions.
-See the [CLI reference](https://github.com/sebastienros/jint/blob/main/Jint.Browser.Tool/README.md#http-response-caching) for defaults and validation.
+With `serve`, the default context uses the partition, and other contexts use temporary ones. The
+[page of the tool](../packages/jint-browser-tool/requests-and-state.md#cache-responses) lists all options.
 
-Hosts that need to configure protocol-created contexts can register `BrowserOptions.ConfigureContext`.
-It runs before each context is created, including the default context, after explicitly provided options.
-Callbacks run on the creating caller's thread and must support concurrent creation and separate visitor
-identities. MCP hosts configure `BrowserAgentOptions.HttpCache` for their session context.
+For contexts that a DevTools client creates, set the options in `BrowserOptions.ConfigureContext`. For an MCP server,
+use `BrowserAgentOptions.HttpCache`.

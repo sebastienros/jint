@@ -1,12 +1,23 @@
 ---
-title: "ECMAScript Support"
-description: "Jint implements modern ECMAScript directly from the specification and validates behavior against test262."
+title: "ECMAScript support"
+description: "Which JavaScript features Jint has, and how it is tested."
 ---
 ## Editions
 
 The engine supports language features through ECMAScript 2025, including modules, async functions, generators,
-typed arrays, `BigInt`, private fields, top-level `await`, iterator helpers, explicit resource management, and
-`Temporal`.
+typed arrays, `BigInt`, private fields, top-level `await`, and iterator helpers.
+
+<div data-playground>
+
+```js
+const groups = Object.groupBy([1, 2, 3], x => x % 2 ? "odd" : "even");
+const squares = [1, 2, 3, 4].values().filter(x => x % 2).map(x => x * x).toArray();
+const due = Temporal.PlainDate.from("2026-02-01").add({ months: 1 });
+
+console.log(groups.odd, squares, due.toString()); // [ 1, 3 ] [ 1, 9 ] 2026-03-01
+```
+
+</div>
 
 Selected proposals are also available before they receive an edition number. Proposal APIs can change as their
 specifications evolve.
