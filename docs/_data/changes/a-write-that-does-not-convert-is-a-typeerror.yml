@@ -4,4 +4,4 @@ title: "A write that does not convert is a `TypeError`"
 v4: "`person.age = 'x'` ended `Evaluate` with `FormatException`, `InvalidCastException` or `OverflowException`. `list[5] = 'x'` also made the list longer."
 v5: "The script gets a `TypeError` it can catch, for members, elements and dictionary entries. Nothing is written."
 todo: "Catch `JavaScriptException` instead. `JintException.TryGetClrException` gives the .NET exception."
-refs: [5069]
+refs: [5081]

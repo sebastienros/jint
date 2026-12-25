@@ -1,4 +1,4 @@
 page: clr
 kind: fix
 title: "A member typed as `JsString` or another `JsValue` kind takes that kind"
-refs: [5069]
+refs: [5081]
