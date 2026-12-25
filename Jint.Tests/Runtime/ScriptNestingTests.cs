@@ -456,8 +456,9 @@ public class ScriptNestingTests
             edge += Stride;
         }
 
-        edge.Should().BeGreaterThan(0);
-        for (var position = edge - Stride; position <= edge; position += 16)
+        // From two strides above: the edge is within the last one, and the frames of the assertion below use up to one more.
+        edge.Should().BeGreaterThan(2 * Stride);
+        for (var position = edge - 2 * Stride; position <= edge; position += 16)
         {
             Caught.Exception(() => MustMoveBelow(position, context)).Should().BeNull($"{position} bytes down");
         }
