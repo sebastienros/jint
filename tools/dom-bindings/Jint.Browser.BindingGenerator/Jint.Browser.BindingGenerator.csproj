@@ -25,17 +25,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="System.Reflection.MetadataLoadContext" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <!-- So that a plain `dotnet run` with no overrides argument finds the table beside the binary. pin.json
-         is deliberately NOT copied: nothing at run time reads it, and the test that checks it reads it from
-         the repository, which is the only place it means anything. -->
-    <None Update="overrides.json" CopyToOutputDirectory="PreserveNewest" />
-  </ItemGroup>
-
-  <ItemGroup>
     <Using Remove="Acornima" />
     <Using Remove="Acornima.Ast" />
   </ItemGroup>

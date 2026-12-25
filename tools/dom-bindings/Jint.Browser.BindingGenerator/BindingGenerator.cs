@@ -11,17 +11,11 @@ public sealed class BindingGeneratorOptions
 
 /// <summary>What one run of the generator produced.</summary>
 /// <param name="Files">The generated files, keyed by file name.</param>
-/// <param name="Report">The inventory, the counts, the skipped members and the diagnostics, as text.</param>
-/// <param name="Diagnostics">
-/// Everything a human has to read: a member name declared twice in one interface closure, an override entry
-/// naming something the pinned assemblies no longer have. A non-empty list is not automatically a failure —
-/// two of the entries are known and permanent — but a <em>new</em> one is.
-/// </param>
+/// <param name="Report">The counts, the reflected attributes and the skipped members, as text.</param>
 /// <param name="Skipped">Every member left out, with the reason, as "Interface.member — reason".</param>
 public sealed record BindingGeneratorResult(
     IReadOnlyDictionary<string, string> Files,
     string Report,
-    IReadOnlyList<string> Diagnostics,
     IReadOnlyList<string> Skipped);
 
 /// <summary>
@@ -30,11 +24,7 @@ public sealed record BindingGeneratorResult(
 /// </summary>
 public static class BindingGenerator
 {
-    /// <summary>Generates every file, keyed by file name.</summary>
-    public static IReadOnlyDictionary<string, string> Generate(BindingGeneratorOptions options)
-        => Run(options).Files;
-
-    /// <summary>Generates every file, plus the report, the diagnostics and the skip list.</summary>
+    /// <summary>Generates every file, plus the report and the skip list.</summary>
     public static BindingGeneratorResult Run(BindingGeneratorOptions options)
     {
         var model = BindingContract.Load(options.ContractPath).ToModel();
@@ -42,7 +32,6 @@ public static class BindingGenerator
         return new BindingGeneratorResult(
             files,
             Report(model),
-            [.. model.Diagnostics.Order(StringComparer.Ordinal)],
             [.. model.Skipped.Select(s => s.Interface + "." + s.Member + " — " + s.Reason).Order(StringComparer.Ordinal)]);
     }
 
@@ -61,22 +50,10 @@ public static class BindingGenerator
         builder.Append("  collections        ").Append(model.Interfaces.Count(i => i.Kind is WrapperKind.Collection or WrapperKind.NamedMap)).Append('\n');
         builder.Append("  string enums       ").Append(model.StringEnums.Count).Append('\n');
 
-        // Which reflected attributes corrected a projection and which added a member is the one thing the
-        // `reflected` list cannot say about itself, since the answer is the pinned assemblies' and not the
-        // table's — an AngleSharp release that grows `HTMLElement.autofocus` moves a row from one column to
-        // the other, and this is where a reader sees it.
-        builder.Append("\nReflected attributes (").Append(model.Reflected.Count)
-            .Append(", of which ").Append(model.Reflected.Count(r => r.Replaced)).Append(" replace a projection)\n");
+        builder.Append("\nReflected attributes (").Append(model.Reflected.Count).Append(")\n");
         foreach (var reflected in model.Reflected.OrderBy(r => r.Qualified, StringComparer.Ordinal))
         {
-            var disposition = reflected switch
-            {
-                { SetterOnly: true } => "sets      ",
-                { Replaced: true } => "replaces  ",
-                _ => "adds      ",
-            };
-
-            builder.Append("  ").Append(reflected.Qualified.PadRight(44)).Append(disposition)
+            builder.Append("  ").Append(reflected.Qualified.PadRight(44))
                 .Append(reflected.Attribute.PadRight(20)).Append(reflected.Type).Append('\n');
         }
 
@@ -84,12 +61,6 @@ public static class BindingGenerator
         foreach (var skip in model.Skipped.OrderBy(s => s.Interface, StringComparer.Ordinal).ThenBy(s => s.Member, StringComparer.Ordinal))
         {
             builder.Append("  ").Append(skip.Interface).Append('.').Append(skip.Member).Append(" — ").Append(skip.Reason).Append('\n');
-        }
-
-        builder.Append("\nDiagnostics (").Append(model.Diagnostics.Count).Append(")\n");
-        foreach (var diagnostic in model.Diagnostics.Order(StringComparer.Ordinal))
-        {
-            builder.Append("  ").Append(diagnostic).Append('\n');
         }
 
         return builder.ToString();

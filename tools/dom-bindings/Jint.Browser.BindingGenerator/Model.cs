@@ -1,5 +1,3 @@
-using System.Reflection;
-
 namespace Jint.Browser.BindingGenerator;
 
 /// <summary>How an interface's instances are wrapped. Mirrors <c>Jint.Browser.Dom.DomWrapperKind</c>.</summary>
@@ -21,20 +19,6 @@ internal enum MemberKind
     Attribute,
 }
 
-/// <summary>
-/// Which position a converted parameter sits in, which is the whole of what decides whether AngleSharp's
-/// nullable-reference annotation is read as Web IDL nullability. <c>Nullability</c> says why the two answer
-/// differently.
-/// </summary>
-internal enum ParameterRole
-{
-    /// <summary>An operation's argument: the annotation is read.</summary>
-    Operation,
-
-    /// <summary>The value assigned to an IDL attribute: the annotation is ignored.</summary>
-    AttributeValue,
-}
-
 /// <summary>One JavaScript-visible member of one interface.</summary>
 internal sealed class MemberModel
 {
@@ -50,9 +34,6 @@ internal sealed class MemberModel
 
     /// <summary>An operation's declared parameter count — its <c>length</c>.</summary>
     internal int Length { get; init; }
-
-    /// <summary>Where the member came from, for the emitted comment and for collision reporting.</summary>
-    internal required string Origin { get; init; }
 }
 
 /// <summary>A WebIDL constant — <c>Node.ELEMENT_NODE</c>.</summary>
@@ -62,8 +43,6 @@ internal sealed record ConstantModel(string Name, long Value, string Origin);
 internal sealed class InterfaceModel
 {
     internal required string DomName { get; init; }
-
-    internal Type ClrType { get; init; } = null!;
 
     /// <summary>The contract's source type name, retained for review and generated documentation.</summary>
     internal required string ClrTypeName { get; init; }
@@ -113,10 +92,9 @@ internal sealed class InterfaceModel
 
     /// <summary>
     /// The hand-written method the emitter hands the half-built builder to, for an interface that carries
-    /// members no AngleSharp member could ever project — an event handler IDL attribute, an activation
-    /// behaviour, a member the runtime rather than the DOM answers. Unlike <see cref="ManualShape"/> this
-    /// adds to the generated members instead of replacing them, so the interface keeps everything the
-    /// attributes did say and the shape stays one shape.
+    /// members the contract does not describe — an event handler IDL attribute, an activation behaviour, a
+    /// member the runtime rather than the DOM answers. Unlike <see cref="ManualShape"/> this adds to the
+    /// generated members instead of replacing them, so the shape stays one shape.
     /// </summary>
     internal string? ShapeAdditions { get; set; }
 
@@ -140,14 +118,6 @@ internal sealed class BindingModel
     /// <summary>The least-specific element receiver, emitted after specialized cases.</summary>
     internal string HtmlCollectionDefaultElement { get; set; } = "global::Jint.HtmlParser.Element";
 
-    /// <summary>
-    /// The namespaces holding the extension classes a generated member calls. They are emitted as <c>using</c>
-    /// directives and the calls are written in extension form, because AngleSharp and AngleSharp.Css both
-    /// declare an <c>AngleSharp.Dom.ElementExtensions</c> — naming either by its full name is CS0433, and
-    /// extension-method lookup resolves it by which one declares the method.
-    /// </summary>
-    internal SortedSet<string> ExtensionNamespaces { get; } = new(StringComparer.Ordinal);
-
     /// <summary>Members left out, and why. Every entry is reported.</summary>
     internal List<SkipRecord> Skipped { get; } = [];
 
@@ -156,12 +126,6 @@ internal sealed class BindingModel
     /// <c>DomReflected.g.cs</c>, which the shape members name.
     /// </summary>
     internal List<ReflectedModel> Reflected { get; } = [];
-
-    /// <summary>Anything the generator wants a human to read: collisions, unmatched overrides.</summary>
-    internal List<string> Diagnostics { get; } = [];
-
-    /// <summary>Attribute usage counts per assembly, for the inventory.</summary>
-    internal Dictionary<string, Dictionary<string, int>> AttributeCounts { get; } = new(StringComparer.Ordinal);
 }
 
 /// <summary>A skipped member and the reason.</summary>
@@ -175,16 +139,12 @@ internal sealed record SkipRecord(string Interface, string Member, string Reason
 /// <param name="Attribute">The content attribute reflected.</param>
 /// <param name="Type">The reflection type, in HTML's vocabulary.</param>
 /// <param name="Factory">The C# expression that builds the descriptor.</param>
-/// <param name="Replaced">Whether the entry replaced a member the pinned assemblies project.</param>
-/// <param name="SetterOnly">Whether it replaced only that member's setter, keeping its projected getter.</param>
 internal sealed record ReflectedModel(
     string Field,
     string Qualified,
     string Attribute,
     string Type,
-    string Factory,
-    bool Replaced,
-    bool SetterOnly = false);
+    string Factory);
 
 /// <summary>A WebIDL string enumeration projected from a CLR enum.</summary>
 internal sealed class EnumModel

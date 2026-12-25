@@ -3,8 +3,8 @@ using Jint.Tests.Wpt;
 namespace Jint.Tests.Browser.Wpt;
 
 /// <summary>
-/// The browser lane's four tables: what is deliberately not vendored, what is vendored and served but is
-/// never a case, how many tests each case must at least produce, and which tests do not pass and why.
+/// The browser lane's five tables: what is deliberately not vendored, what is vendored and served but is
+/// never a case, which documents run as a touch device, how many tests each case must at least produce, and which tests do not pass and why.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -292,8 +292,8 @@ internal static class WptBrowserExclusions
 
         // ------------------------------------------------------------ HTML's reflection suite
         // **All ten generated documents are cases**, 56,660 assertions, because HTML §2.6.1's reflection
-        // algorithms are implemented (Jint.Browser/Dom/ReflectedAttribute.cs) and 191 `reflected` rows in
-        // overrides.json state, per member, which of them it takes. Nine of the ten pass whole; the 16 rows
+        // algorithms are implemented (Jint.Browser/Dom/ReflectedAttribute.cs) and the bodies in
+        // contract.json state, per member, which of them it takes. Nine of the ten pass whole; the 16 rows
         // the tenth still needs are not reflection at all but the dependency — <style>'s `media`, which
         // The former CSS integration refuses from inside setAttribute.
         //
