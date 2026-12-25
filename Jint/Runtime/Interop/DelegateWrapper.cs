@@ -315,7 +315,8 @@ internal sealed class DelegateWrapper : Function
     /// <summary>
     /// Asks <see cref="ITypeConverter.Convert"/>, the member a delegate has always asked and the only one a host's
     /// converter may answer in. It refuses with an exception of any type, which script could not catch, so
-    /// <see cref="ITypeConverter.TryConvert"/> then answers, as it does for a method's argument.
+    /// <see cref="ITypeConverter.TryConvert"/> then answers, as it does for a method's argument. An exception that ends
+    /// the run is no refusal.
     /// </summary>
     private static bool TryConvert(object? value, Type type, ITypeConverter converter, out object? converted)
     {
@@ -324,7 +325,7 @@ internal sealed class DelegateWrapper : Function
             converted = converter.Convert(value, type, CultureInfo.InvariantCulture);
             return true;
         }
-        catch (Exception e) when (e is not JintException)
+        catch (Exception e) when (e is not JintException && !Throw.MustPropagateHostException(e))
         {
             return converter.TryConvert(value, type, CultureInfo.InvariantCulture, out converted);
         }

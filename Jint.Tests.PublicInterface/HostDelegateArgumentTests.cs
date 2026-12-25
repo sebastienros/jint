@@ -1,6 +1,7 @@
 #nullable enable
 
 using System.Diagnostics.CodeAnalysis;
+using Jint.Constraints;
 using Jint.Native;
 using Jint.Runtime;
 using Jint.Runtime.Interop;
@@ -182,5 +183,48 @@ public class HostDelegateArgumentTests
 
         engine.Evaluate("Day('Someday')").AsString().Should().Be("called");
         engine.Evaluate("try { Day('Never') } catch (e) { e.name }").AsString().Should().Be("TypeError");
+    }
+
+    private sealed class InterruptedConverter(Engine engine, Action interrupt) : DefaultTypeConverter(engine)
+    {
+        public bool TryConvertAsked { get; private set; }
+
+        public override object? Convert(object? value, Type type, IFormatProvider formatProvider)
+        {
+            interrupt();
+            return base.Convert(value, type, formatProvider);
+        }
+
+        public override bool TryConvert(object? value, Type type, IFormatProvider formatProvider, [NotNullWhen(true)] out object? converted)
+        {
+            TryConvertAsked = true;
+            return base.TryConvert(value, type, formatProvider, out converted);
+        }
+    }
+
+    [Fact]
+    public void ALimitThatElapsesWhileAnArgumentConvertsEndsTheRun()
+    {
+        var deadline = new OperationDeadlineConstraint();
+        InterruptedConverter? converter = null;
+        var engine = new Typed().Register(new Engine(options => options
+            .Constraint(deadline)
+            .SetTypeConverter(e => converter = new InterruptedConverter(e, () =>
+            {
+                deadline.Begin(TimeSpan.FromTicks(1));
+                Thread.Sleep(1);
+                try
+                {
+                    e.Constraints.Check();
+                }
+                finally
+                {
+                    // no later check may end the run in place of this exception
+                    deadline.End();
+                }
+            }))));
+
+        Invoking(() => engine.Evaluate("try { Day('Someday') } catch (e) { 'caught' }")).Should().ThrowExactly<TimeoutException>();
+        converter!.TryConvertAsked.Should().BeFalse();
     }
 }
