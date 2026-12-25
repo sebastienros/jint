@@ -21,6 +21,8 @@
     .prose table:has(th:nth-child(4)) { table-layout: fixed; overflow-wrap: break-word; th:first-child { width: 21%; } th:last-child { width: 31%; } }
   }
 }
+/* Where a table scrolls by itself, a long name stays in one piece. */
+@media (max-width: 59.99rem) { .prose :is(th, td) code { overflow-wrap: break-word; } }
 /* On a phone each of their rows becomes a card. */
 @media (max-width: 40rem) {
   :root:has(link[rel=canonical][href*="/upgrade/"]) table:has(th:nth-child(4)) {
