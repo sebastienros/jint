@@ -24,7 +24,7 @@ string text = result.AsString(); // "USER 7"
 ```
 <!-- endSnippet -->
 
-`EvaluateAsync`, `ExecuteAsync`, `InvokeAsync` and `Modules.ImportAsync` wait for the promise that the script returns. No thread is held while they wait.
+`EvaluateAsync`, `ExecuteAsync`, `InvokeAsync` (since 4.6) and `Modules.ImportAsync` (since 4.16) wait for the promise that the script returns. No thread is held while they wait.
 
 Wait for the task before you use the engine again. Jint does not stop a second call that comes too early.
 
@@ -74,7 +74,7 @@ You need both tokens. The token of `EvaluateAsync` is only checked while the cal
 |---|---|
 | `options.CancellationToken(token)` | Running JavaScript code |
 | Token of the `…Async` method | Waiting for the promise |
-| `Constraints.PromiseTimeout`, 10 seconds | Waiting for the promise. Raise it for long tasks |
+| `Constraints.PromiseTimeout` (since 4.4.1), 10 seconds | Waiting for the promise. Raise it for long tasks |
 | `TimeoutInterval` | The call from its start, **including the time it waits** |
 
 None of them stops your own task. Pass the token to it as well.
@@ -101,21 +101,21 @@ A value that is not a promise comes back unchanged. `UnwrapIfPromise()` does the
 
 `EvaluateAsync` and `InvokeAsync` throw a `JavaScriptException` directly, not through the task. Put the call and the `await` into the same `try` block.
 
-A rejected promise that nobody waits for gives no error. Listen to `engine.Advanced.PromiseRejectionTracker` to find them.
+A rejected promise that nobody waits for gives no error. Listen to `engine.Advanced.PromiseRejectionTracker` (since 4.6) to find them.
 
 ## Create a promise yourself
 
 `engine.Advanced.RegisterPromise()` returns a promise with a `Resolve` and a `Reject` function. Call them on the thread that uses the engine.
 
 :::caution[Do not resolve from another thread]
-In 4.18.2, `EvaluateAsync` can miss a promise that another thread resolves, and then it ends with a timeout. Return a `Task` from a delegate instead: that is safe.
+Up to 4.18.2, `EvaluateAsync` can miss a promise that another thread resolves, and then it ends with a timeout. Return a `Task` from a delegate instead: that is safe.
 :::
 
 Promise callbacks run at the end of each call into the engine. When you wait outside such a call, for example in a game loop, run them with `engine.Advanced.ProcessTasks()`.
 
 ## Carry your own state across await
 
-Several flows can run in one engine, and a .NET function may need to know which one called it. State that you set around a call is gone after the first `await`. `JobCallbackHooks` carries it:
+Several flows can run in one engine, and a .NET function may need to know which one called it. State that you set around a call is gone after the first `await`. `JobCallbackHooks` (since 4.17) carries it:
 
 <!-- snippet: v4-job-hooks -->
 ```csharp

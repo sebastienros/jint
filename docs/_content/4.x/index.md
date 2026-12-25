@@ -1,5 +1,5 @@
 ---
-title: Jint 4.18
+title: Jint 4.x
 nav_title: Overview
 description: The stable version of Jint, a JavaScript interpreter for .NET. Install it and run a first script.
 ---
@@ -18,9 +18,11 @@ engine.Execute("log('Hello from JavaScript')");
 
 The samples need `using Jint;`. Some also need `Jint.Constraints`, `Jint.Native`, `Jint.Runtime`, `Jint.Runtime.Interop` or `Jint.Runtime.Modules`.
 
+These pages describe the newest 4.x. "(since 4.16)" marks what older releases do not have.
+
 ## Which version to use
 
-| | Jint 4.18 | Jint 5 |
+| | Jint 4.x | Jint 5 |
 |---|---|---|
 | State | Stable. Use it in production | Preview, from a feed of its own |
 | `dotnet add package Jint` | Installs it | Does not install it |

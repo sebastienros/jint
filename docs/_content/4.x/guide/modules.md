@@ -49,7 +49,7 @@ This works without `EnableModules`. The builder also has `ExportObject`, `Export
 
 ## Load modules over the network
 
-Derive from `AsyncModuleLoader`. No thread waits while the source is loaded.
+Derive from `AsyncModuleLoader` (since 4.16). No thread waits while the source is loaded.
 
 <!-- snippet: v4-async-loader -->
 ```csharp
@@ -99,7 +99,7 @@ If the source does not come from a `Task`, implement `IAsyncModuleLoader`. Call 
 
 ## Import from a game loop or a UI thread
 
-`StartImport` returns at once. The engine continues the import only when you call `ProcessTasks`.
+`StartImport` (since 4.16) returns at once. The engine continues the import only when you call `ProcessTasks`.
 
 <!-- snippet: v4-start-import -->
 ```csharp
@@ -161,7 +161,7 @@ public sealed class CachingModuleLoader(IModuleLoader inner, Func<string, string
 ```
 <!-- endSnippet -->
 
-`ModuleFactory.LocationOf` gives the name that relative imports need. Do not build this name yourself. The cache never sees a changed file, so create a new loader after a change.
+`ModuleFactory.LocationOf` (since 4.16) gives the name that relative imports need. Do not build this name yourself. The cache never sees a changed file, so create a new loader after a change.
 
 ## Use require
 

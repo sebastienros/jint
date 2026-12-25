@@ -30,7 +30,7 @@ var engine = new Engine(options =>
 
 - A write then does nothing. In strict mode it throws a `TypeError`.
 - **Methods still work.** `order.Tags.Add('x')` changes the list. Pass a simple object without such methods when that matters.
-- `ArrayConversionMode.Copy` gives the script its own copy of each .NET array.
+- `ArrayConversionMode.Copy` gives the script its own copy of each .NET array. Before 4.14, scripts always got a copy.
 
 ## Give scripts one type
 
@@ -103,9 +103,9 @@ var large = engine.Evaluate("orders.Where(x => x.Total > 100).Count()").AsNumber
 |---|---|---|
 | `AllowOperatorOverloading()` | Off | `a + b` uses the operators of the .NET type |
 | `Interop.ThrowOnUnresolvedMember` | `false` | An unknown member throws a `MissingMemberException` instead of giving `undefined` |
-| `Interop.ExposeDetailedResolutionErrors` | `false` | A call without a matching overload names the type and its signatures. Scripts can read this text |
+| `Interop.ExposeDetailedResolutionErrors` (since 4.10) | `false` | A call without a matching overload names the type and its signatures. Scripts can read this text |
 | `Interop.TrackObjectWrapperIdentity` | `false` | One .NET object always gets the same wrapper. This keeps the objects alive |
-| `PreferJsPrototypeMethods()` | Off | `list.reverse()` is the JavaScript method, not `List<T>.Reverse` |
+| `PreferJsPrototypeMethods()` (since 4.9) | Off | `list.reverse()` is the JavaScript method, not `List<T>.Reverse` |
 | `AddObjectConverter(…)` | None | Your `IObjectConverter` decides how a .NET type looks in scripts |
 | `SetTypeConverter(…)` | Built-in | Your `ITypeConverter` decides how arguments become .NET types |
 
@@ -113,7 +113,7 @@ An argument that a script leaves out in a call of a delegate becomes the default
 
 ## Watch or replace each access
 
-Derive from `ProxyHandler` to write the traps of a JavaScript `Proxy` in .NET. A trap that returns `null` passes the operation to the target.
+Derive from `ProxyHandler` (since 4.13) to write the traps of a JavaScript `Proxy` in .NET. A trap that returns `null` passes the operation to the target.
 
 <!-- snippet: v4-proxy-handler -->
 ```csharp

@@ -8,7 +8,7 @@ The script runs inside your process, with its rights and its memory. For hostile
 
 ## Start with these settings
 
-The defaults of 4.18 are made for scripts that you trust. Change all of these, then adjust the numbers to your scripts:
+The defaults of 4.x are made for scripts that you trust. Change all of these, then adjust the numbers to your scripts. The sample needs 4.16 or later:
 
 <!-- snippet: v4-untrusted -->
 ```csharp
@@ -63,10 +63,10 @@ Do not add `AllowClr`, modules, `AllowGetType`, `AllowSystemReflection` or the d
 
 ## What the defaults allow
 
-| Default of 4.18 | What a script can do | Change it with |
+| Default of 4.x | What a script can do | Change it with |
 |---|---|---|
 | .NET objects are writable | Change your data | `AllowClrWrite(false)` |
-| .NET arrays are live views | Change your arrays | `Interop.ArrayConversion = ArrayConversionMode.Copy` |
+| .NET arrays are live views (since 4.14) | Change your arrays | `Interop.ArrayConversion = ArrayConversionMode.Copy` |
 | No limit for time, statements and memory | Use all of your server | [Limits](constraints.md) |
 | No stack guard | End the process with a recursion | `Constraints.StackOverflowGuard = true` |
 | `eval` and `new Function` work | Create code that you did not check | `DisableStringCompilation()` |

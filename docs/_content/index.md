@@ -11,7 +11,7 @@ hero:
     - { label: Get started, link: /guide/getting-started/ }
     - { label: Try it in the browser, link: /playground/ }
   runtimes:
-    - { version: "4.18", link: /4.x/, text: "Stable. .NET Framework 4.6.2 and later, .NET Standard 2.0, .NET 8 and later" }
+    - { version: "4.x", link: /4.x/, text: "Stable. .NET Framework 4.6.2 and later, .NET Standard 2.0, .NET 8 and later" }
     - { version: "5 preview", link: /guide/, text: "In development. .NET Framework 4.7.2 and later, .NET Standard 2.0, .NET 10 and later" }
   works_with: [RavenDB, KurrentDB, Orchard Core, Elsa Workflows, Docfx]
 features_title: What you get
@@ -98,7 +98,7 @@ bool match = new Engine()
 ## Packages
 
 <div class="package-grid">
-<a href="/guide/"><strong>Jint</strong><span>Run JavaScript in your application.</span><small>4.18 and 5 preview</small></a>
+<a href="/guide/"><strong>Jint</strong><span>Run JavaScript in your application.</span><small>4.x and 5 preview</small></a>
 <a href="/packages/jint-devtools/"><strong>Jint.DevTools</strong><span>Debug and profile an engine with Chrome DevTools.</span><small>5 preview</small></a>
 <a href="/packages/jint-htmlparser/"><strong>Jint.HtmlParser</strong><span>Parse HTML, XML and CSS without running scripts.</span><small>5 preview</small></a>
 <a href="/packages/jint-browser/"><strong>Jint.Browser</strong><span>Load and automate web pages without rendering them.</span><small>5 preview</small></a>
