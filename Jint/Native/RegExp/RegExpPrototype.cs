@@ -302,7 +302,6 @@ internal sealed partial class RegExpPrototype : Prototype
             // than what it replaces, when it grows by doubling; starting from 256 chars meant a grow-and-copy at every
             // doubling up to the subject's length. Making it before the first search would rent that array for a long
             // subject with nothing to replace, which is the usual outcome of a global replace used as a filter.
-            const int StackBuilderLength = 256;
             var sb = s.Length <= StackBuilderLength
                 ? new ValueStringBuilder(stackalloc char[StackBuilderLength])
                 : new ValueStringBuilder(s.Length);
@@ -360,7 +359,7 @@ internal sealed partial class RegExpPrototype : Prototype
         if (canFuseExecLoop
             && rx is JsRegExp { HasDefaultRegExpExec: true, UsesDotNetEngine: false } fusedRei)
         {
-            return FusedReplace(fusedRei, s, global, fullUnicode, functionalReplace, replaceValue);
+            return FusedReplace(fusedRei, stringArg, s, global, fullUnicode, functionalReplace, replaceValue);
         }
 
         // check if we can access fast path (only for .NET Regex engine)
@@ -587,6 +586,9 @@ internal sealed partial class RegExpPrototype : Prototype
     private const int InitialSpans = 64;
     private const int MaxRetainedSpans = 4096;
 
+    // The longest subject whose replace result starts on the stack; a longer one starts in a pooled array of its length.
+    private const int StackBuilderLength = 256;
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static int[] GrowSpans(int[] spans, int used, int extra)
     {
@@ -596,7 +598,7 @@ internal sealed partial class RegExpPrototype : Prototype
         return grown;
     }
 
-    private string FusedReplace(JsRegExp rei, string s, bool global, bool fullUnicode, bool functionalReplace, JsValue replaceValue)
+    private string FusedReplace(JsRegExp rei, JsValue stringArg, string s, bool global, bool fullUnicode, bool functionalReplace, JsValue replaceValue)
     {
         var matcher = rei.Matcher!;
         var groupCount = matcher.CaptureCount;
@@ -658,7 +660,28 @@ internal sealed partial class RegExpPrototype : Prototype
         }
 
         var template = functionalReplace ? null : TypeConverter.ToString(replaceValue);
-        var sb = new ValueStringBuilder(stackalloc char[256]);
+
+        // A replacer is handed one subject string for the whole call: the caller's own where it is a JsString and nothing
+        // derived from one, which script cannot tell from any other holding the same text.
+        var input = Undefined;
+        if (functionalReplace)
+        {
+            input = stringArg.GetType() == typeof(JsString) ? stringArg : JsString.Create(s);
+        }
+
+        // Without a groups object and with at most one capture the arguments fit in registers, so a callback the register
+        // lane serves is called without an array. Every other gets a new array per match, which it or a host may keep.
+        var invoker = default(CallbackInvoker);
+        var fromRegisters = functionalReplace
+                            && groupCount <= 2
+                            && !matcher.HasGroupNames
+                            && CallbackInvoker.TryCreateForRegisters(_engine, (ICallable) replaceValue, groupCount + 2, input, out invoker);
+
+        // Sized from the subject, as the plain-string lane's builder is (see Replace). A replacer that throws leaves a
+        // rented array to the garbage collector, as it does the spans buffer; the next call rents again.
+        var sb = s.Length <= StackBuilderLength
+            ? new ValueStringBuilder(stackalloc char[StackBuilderLength])
+            : new ValueStringBuilder(s.Length);
         var nextSourcePosition = 0;
         var captureValues = new JsValue[groupCount - 1];
         var captureStrings = functionalReplace ? null : new string[groupCount - 1];
@@ -672,43 +695,51 @@ internal sealed partial class RegExpPrototype : Prototype
             var offset = m * stride;
             var position = spans[offset];
             var matchLength = spans[offset + 1];
-            var matched = s.Substring(position, matchLength);
-            for (var g = 1; g < groupCount; g++)
-            {
-                var index = spans[offset + 2 * g];
-                var value = index < 0 ? null : s.Substring(index, spans[offset + 2 * g + 1]);
-                captureValues[g - 1] = value is null ? Undefined : value;
-                if (captureStrings is not null)
-                {
-                    captureStrings[g - 1] = value ?? "";
-                }
-            }
-
-            var namedCaptures = matcher.HasGroupNames ? CreateGroupsObject(_engine, matcher, captureValues) : null;
 
             string replacement;
-            if (functionalReplace)
+            if (fromRegisters)
             {
-                var replacerArgs = new JsValue[groupCount + 2 + (namedCaptures is not null ? 1 : 0)];
-                var argIndex = 0;
-                Arguments.WriteNoTypeCheck(replacerArgs, argIndex++, matched);
-                foreach (var capture in captureValues)
-                {
-                    Arguments.WriteNoTypeCheck(replacerArgs, argIndex++, capture);
-                }
-
-                Arguments.WriteNoTypeCheck(replacerArgs, argIndex++, position);
-                Arguments.WriteNoTypeCheck(replacerArgs, argIndex++, s);
-                if (namedCaptures is not null)
-                {
-                    Arguments.WriteNoTypeCheck(replacerArgs, argIndex, namedCaptures);
-                }
-
-                replacement = CallFunctionalReplace(replaceValue, replacerArgs);
+                replacement = ReplaceFromRegisters(in invoker, s, spans, offset, groupCount);
             }
             else
             {
-                replacement = GetSubstitution(_realm, matched, s, position, captureStrings!, (JsValue?) namedCaptures ?? Undefined, template!);
+                var matched = s.Substring(position, matchLength);
+                for (var g = 1; g < groupCount; g++)
+                {
+                    var index = spans[offset + 2 * g];
+                    var value = index < 0 ? null : s.Substring(index, spans[offset + 2 * g + 1]);
+                    captureValues[g - 1] = value is null ? Undefined : value;
+                    if (captureStrings is not null)
+                    {
+                        captureStrings[g - 1] = value ?? "";
+                    }
+                }
+
+                var namedCaptures = matcher.HasGroupNames ? CreateGroupsObject(_engine, matcher, captureValues) : null;
+
+                if (functionalReplace)
+                {
+                    var replacerArgs = new JsValue[groupCount + 2 + (namedCaptures is not null ? 1 : 0)];
+                    var argIndex = 0;
+                    Arguments.WriteNoTypeCheck(replacerArgs, argIndex++, matched);
+                    foreach (var capture in captureValues)
+                    {
+                        Arguments.WriteNoTypeCheck(replacerArgs, argIndex++, capture);
+                    }
+
+                    Arguments.WriteNoTypeCheck(replacerArgs, argIndex++, position);
+                    Arguments.WriteNoTypeCheck(replacerArgs, argIndex++, input);
+                    if (namedCaptures is not null)
+                    {
+                        Arguments.WriteNoTypeCheck(replacerArgs, argIndex, namedCaptures);
+                    }
+
+                    replacement = CallFunctionalReplace(replaceValue, replacerArgs);
+                }
+                else
+                {
+                    replacement = GetSubstitution(_realm, matched, s, position, captureStrings!, (JsValue?) namedCaptures ?? Undefined, template!);
+                }
             }
 
             // Checked before appending, as the generic path does, so an over-long result is refused rather than built.
@@ -723,6 +754,41 @@ internal sealed partial class RegExpPrototype : Prototype
         JsString.ThrowIfLengthExceeded(_realm, (long) sb.Length + (s.Length - nextSourcePosition));
         sb.Append(s.AsSpan(nextSourcePosition));
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// One replacer call for a match with no groups object and at most one capture, whose arguments — the matched text,
+    /// the capture, the position and the subject — are handed over in registers
+    /// (https://tc39.es/ecma262/#sec-regexp.prototype-@@replace). An argument past the callee's parameters is not built:
+    /// the register lane takes no callee with an arguments object, a rest or default parameter or an eval that can reach
+    /// them, so nothing could read it.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static string ReplaceFromRegisters(in CallbackInvoker invoker, string s, int[] spans, int offset, int groupCount)
+    {
+        var parameterCount = invoker.ParameterSlotCount;
+        var position = spans[offset];
+        var matched = parameterCount > 0 ? (JsValue) s.Substring(position, spans[offset + 1]) : Undefined;
+
+        JsValue result;
+        if (groupCount == 1)
+        {
+            var index = parameterCount > 1 ? JsNumber.Create(position) : Undefined;
+            result = invoker.Call(Undefined, matched, index);
+        }
+        else
+        {
+            var capture = Undefined;
+            if (parameterCount > 1 && spans[offset + 2] >= 0)
+            {
+                capture = s.Substring(spans[offset + 2], spans[offset + 3]);
+            }
+
+            var index = parameterCount > 2 ? JsNumber.Create(position) : Undefined;
+            result = invoker.Call(Undefined, matched, capture, index);
+        }
+
+        return TypeConverter.ToString(result);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
