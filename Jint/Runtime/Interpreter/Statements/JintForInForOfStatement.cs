@@ -319,8 +319,11 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
             engine.UpdateLexicalEnvironment(tdz);
         }
 
-        // AnnexB B.3.6: evaluate for-in initializer before the right-hand expression
-        if (_forInVarInitializer is not null)
+        // AnnexB B.3.6: evaluate for-in initializer before the right-hand expression, but not again when that
+        // expression resumes.
+        var suspendable = engine.ExecutionContext.Suspendable;
+        if (_forInVarInitializer is not null
+            && !(suspendable is { IsResuming: true } && suspendable.Data.TryTake(this, out ForInInitializerSuspendData? _)))
         {
             var lhs = engine.ResolveBinding(_forInVarName!);
 
@@ -343,6 +346,12 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                 }
             }
 
+            if (context.IsSuspended())
+            {
+                result = null;
+                return false;
+            }
+
             engine.PutValue(lhs, value);
         }
 
@@ -355,6 +364,11 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         // Check if execution suspended during the right-hand-side evaluation (e.g., await in array)
         if (context.IsSuspended())
         {
+            if (_forInVarInitializer is not null)
+            {
+                suspendable!.Data.GetOrCreate<ForInInitializerSuspendData>(this);
+            }
+
             // Return false with null - the for-await statement will return normally and the
             // statement list's suspension check will handle saving the index for resume.
             result = null;
@@ -376,7 +390,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
             // take empties the cache, so a nested/recursive enumeration of the same statement allocates its
             // own instance and never shares live state.
             IteratorInstance.ForInIterator? pooled = null;
-            if (engine.ExecutionContext.Suspendable is null)
+            if (suspendable is null)
             {
                 pooled = System.Threading.Interlocked.Exchange(ref _cachedForInIterator, null);
             }
@@ -683,18 +697,12 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                             // `for ((await p).a of it)`: the target expression itself suspended, so this is
                             // the suspension sentinel rather than a reference the step's value may be
                             // written through — doing so threw inside a frame that was already suspended
-                            // (sebastienros/jint#4086). Mirrors the destructuring branch below, including
-                            // its `close = false`: the iterator is not closed, the resume replays the loop.
+                            // (sebastienros/jint#4086).
                             if (context.IsSuspended())
                             {
-                                close = false;
+                                close = false; // Don't close iterator, we'll resume later
                                 engine._referencePool.Return(lhsRef as Reference);
-                                if (_iterationKind == IterationKind.AsyncIterate && suspendable is not null)
-                                {
-                                    var lhsAsyncData = suspendable.Data.GetOrCreate<ForAwaitSuspendData>(this);
-                                    lhsAsyncData.CurrentValue = valueForResume;
-                                    lhsAsyncData.AccumulatedValue = v;
-                                }
+                                ParkIterationInHead(suspendable, iteratorRecord, valueForResume, v, iterationEnv, oldEnv);
                                 completionType = CompletionType.Return;
                                 return new Completion(CompletionType.Return, suspendable?.SuspendedValue ?? nextValue, _statement!);
                             }
@@ -791,33 +799,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                         if (context.IsSuspended())
                         {
                             close = false; // Don't close iterator, we'll resume later
-
-                            // Park the iteration the pattern suspended in: the value this step produced and the
-                            // environment the pattern was initializing. The resume re-enters this iteration with
-                            // them rather than stepping the iterator again, and the pattern resumes at the element
-                            // that suspended (sebastienros/jint#4313). Every field is written, since an entry left
-                            // by an earlier iteration's body still holds that iteration's environment.
-                            if (_iterationKind == IterationKind.AsyncIterate && suspendable is not null)
-                            {
-                                var asyncSD = suspendable.Data.GetOrCreate<ForAwaitSuspendData>(this);
-                                asyncSD.Iterator = iteratorRecord;
-                                asyncSD.CurrentValue = valueForResume;
-                                asyncSD.AccumulatedValue = v;
-                                asyncSD.IterationEnv = iterationEnv;
-                                asyncSD.OuterEnv = oldEnv;
-                                asyncSD.LhsBindingComplete = false;
-                            }
-                            else if (suspendable is not null)
-                            {
-                                var syncSD = suspendable.Data.GetOrCreate<ForOfSuspendData>(this, iteratorRecord);
-                                syncSD.Iterator = iteratorRecord;
-                                syncSD.CurrentValue = valueForResume;
-                                syncSD.AccumulatedValue = v;
-                                syncSD.IterationEnv = iterationEnv;
-                                syncSD.OuterEnv = oldEnv;
-                                syncSD.LhsBindingComplete = false;
-                            }
-
+                            ParkIterationInHead(suspendable, iteratorRecord, valueForResume, v, iterationEnv, oldEnv);
                             completionType = CompletionType.Return;
                             return new Completion(CompletionType.Return, suspendable?.SuspendedValue ?? nextValue, _statement!);
                         }
@@ -1080,6 +1062,50 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
 
         // Reached only from the first catch above: every other way out of the loop returns or rethrows.
         return CloseAsyncIteratorOnException(context, iteratorRecord, thrownOutOfAsyncLoop);
+    }
+
+    /// <summary>
+    /// Parks the iteration whose head suspended, in its pattern or in the object or key of its member target: the
+    /// value this step produced and the environment the head was initializing.
+    /// </summary>
+    /// <remarks>
+    /// The resume re-enters this iteration with them rather than stepping the iterator again, and the pattern or the
+    /// member resumes where it suspended (sebastienros/jint#4313). Every field is written, since an entry left by an
+    /// earlier iteration's body still holds that iteration's environment.
+    /// </remarks>
+    private void ParkIterationInHead(
+        ISuspendable? suspendable,
+        IteratorInstance iteratorRecord,
+        JsValue currentValue,
+        JsValue accumulatedValue,
+        DeclarativeEnvironment? iterationEnv,
+        Environment outerEnv)
+    {
+        if (suspendable is null)
+        {
+            return;
+        }
+
+        if (_iterationKind == IterationKind.AsyncIterate)
+        {
+            var data = suspendable.Data.GetOrCreate<ForAwaitSuspendData>(this);
+            data.Iterator = iteratorRecord;
+            data.CurrentValue = currentValue;
+            data.AccumulatedValue = accumulatedValue;
+            data.IterationEnv = iterationEnv;
+            data.OuterEnv = outerEnv;
+            data.LhsBindingComplete = false;
+        }
+        else
+        {
+            var data = suspendable.Data.GetOrCreate<ForOfSuspendData>(this, iteratorRecord);
+            data.Iterator = iteratorRecord;
+            data.CurrentValue = currentValue;
+            data.AccumulatedValue = accumulatedValue;
+            data.IterationEnv = iterationEnv;
+            data.OuterEnv = outerEnv;
+            data.LhsBindingComplete = false;
+        }
     }
 
     /// <summary>

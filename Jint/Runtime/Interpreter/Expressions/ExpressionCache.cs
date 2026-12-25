@@ -80,11 +80,11 @@ internal sealed class ExpressionCache
         JsValue[] arguments;
         int startIndex;
         if (suspendable is { IsResuming: true }
-            && suspendable.Data.TryGet(key, out ExpressionBufferSuspendData? suspendData))
+            && suspendable.Data.TryTake(key, out ExpressionBufferSuspendData? suspendData))
         {
             // Resume: reuse the partially-filled buffer so already-evaluated
             // arguments (which may have observable side effects) are not re-evaluated.
-            arguments = suspendData!.Buffer;
+            arguments = suspendData.Buffer;
             startIndex = suspendData.NextIndex;
         }
         else
@@ -109,7 +109,6 @@ internal sealed class ExpressionCache
         }
 
         // Completed normally — caller now owns the array and should return it to the pool.
-        suspendable?.Data.Clear(key);
         rented = true;
         return arguments;
     }
@@ -318,9 +317,9 @@ internal sealed class ExpressionCache
         List<JsValue> target;
         int startIndex;
         if (suspendable is { IsResuming: true }
-            && suspendable.Data.TryGet(key, out SpreadArgumentsSuspendData? suspendData))
+            && suspendable.Data.TryTake(key, out SpreadArgumentsSuspendData? suspendData))
         {
-            target = suspendData!.Target;
+            target = suspendData.Target;
             startIndex = suspendData.NextExpressionIndex;
         }
         else
@@ -339,10 +338,6 @@ internal sealed class ExpressionCache
                 data.Target = target;
                 data.NextExpressionIndex = nextIndex;
             }
-        }
-        else
-        {
-            suspendable?.Data.Clear(key);
         }
 
         return target;

@@ -53,9 +53,9 @@ internal sealed class JintSequenceExpression : JintExpression
         // before the yield point to avoid duplicate side effects
         var suspendable = context.Engine.ExecutionContext.Suspendable;
         if (suspendable is { IsResuming: true }
-            && suspendable.Data.TryGet(this, out SequenceSuspendData? suspendData))
+            && suspendable.Data.TryTake(this, out SequenceSuspendData? suspendData))
         {
-            startIndex = suspendData!.ExpressionIndex;
+            startIndex = suspendData.ExpressionIndex;
         }
 
         var result = JsValue.Undefined;
@@ -76,9 +76,6 @@ internal sealed class JintSequenceExpression : JintExpression
                 return result;
             }
         }
-
-        // Clear suspend data when sequence completes normally
-        suspendable?.Data.Clear(this);
 
         return result;
     }

@@ -26,6 +26,12 @@ public static class AstExtensions
     public static JsValue GetKey(this Expression expression, Engine engine, bool resolveComputed = false)
     {
         var key = TryGetKey(expression, engine, resolveComputed);
+        if (resolveComputed && engine.ExecutionContext.IsSuspended)
+        {
+            // What a yield has just handed out is not the key. Converting it could run its toString.
+            return JsValue.Undefined;
+        }
+
         if (key is not null)
         {
             return TypeConverter.ToPropertyKey(key);

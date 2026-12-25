@@ -42,9 +42,9 @@ internal sealed class NullishCoalescingExpression : JintExpression
         JsValue left;
         var suspendable = context.Engine?.ExecutionContext.Suspendable;
         if (suspendable is { IsResuming: true }
-            && suspendable.Data.TryGet(this, out LeftOperandSuspendData? suspendData))
+            && suspendable.Data.TryTake(this, out LeftOperandSuspendData? suspendData))
         {
-            left = suspendData!.LeftValue;
+            left = suspendData.LeftValue;
         }
         else
         {
@@ -59,13 +59,11 @@ internal sealed class NullishCoalescingExpression : JintExpression
 
         if (!left.IsNullOrUndefined())
         {
-            suspendable?.Data.Clear(this);
             return left;
         }
 
         if (_constant is not null)
         {
-            suspendable?.Data.Clear(this);
             return _constant;
         }
 
@@ -80,7 +78,6 @@ internal sealed class NullishCoalescingExpression : JintExpression
             return right;
         }
 
-        suspendable?.Data.Clear(this);
         return right;
     }
 }

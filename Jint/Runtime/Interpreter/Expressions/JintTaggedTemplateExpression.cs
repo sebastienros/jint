@@ -37,9 +37,9 @@ internal sealed class JintTaggedTemplateExpression : JintExpression
         int startIndex;
 
         if (suspendable is { IsResuming: true }
-            && suspendable.Data.TryGet(this, out TaggedTemplateSuspendData? suspendData))
+            && suspendable.Data.TryTake(this, out TaggedTemplateSuspendData? suspendData))
         {
-            tagger = suspendData!.Tagger;
+            tagger = suspendData.Tagger;
             thisObject = suspendData.ThisObject;
             args = suspendData.Args;
             startIndex = suspendData.NextExpressionIndex;
@@ -102,8 +102,6 @@ internal sealed class JintTaggedTemplateExpression : JintExpression
                 return JsValue.Undefined;
             }
         }
-
-        suspendable?.Data.Clear(this);
 
         // https://tc39.es/ecma262/#sec-evaluatecall steps 3-5: the arguments are evaluated before the check.
         if (tagger is null)

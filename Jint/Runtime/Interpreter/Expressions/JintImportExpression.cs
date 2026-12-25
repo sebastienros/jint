@@ -193,12 +193,9 @@ internal sealed class JintSuspendableImportExpression : JintExpression
 
         JsValue specifier;
         if (suspendable is { IsResuming: true }
-            && suspendable.Data.TryGet(this, out ImportCallSuspendData? parked))
+            && suspendable.Data.TryTake(this, out ImportCallSuspendData? parked))
         {
-            // Taken back rather than read, so a throw out of the options below leaves nothing behind for the next
-            // evaluation of this site to mistake for its own. A second suspension parks it again.
-            suspendable.Data.Clear(this);
-            specifier = parked!.Specifier;
+            specifier = parked.Specifier;
         }
         else
         {

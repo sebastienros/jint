@@ -30,11 +30,11 @@ internal sealed class JintTemplateLiteralExpression : JintExpression
         int startIndex = 0;
         bool resumeMidIteration = false;
         if (suspendable is { IsResuming: true }
-            && suspendable.Data.TryGet(this, out TemplateLiteralSuspendData? suspendData))
+            && suspendable.Data.TryTake(this, out TemplateLiteralSuspendData? suspendData))
         {
             // The saved accumulator already includes the quasi at startIndex (we
             // appended it before evaluating the interpolation that suspended).
-            sb.Append(suspendData!.Accumulator.ToString());
+            sb.Append(suspendData.Accumulator.ToString());
             startIndex = suspendData.NextExpressionIndex;
             resumeMidIteration = true;
         }
@@ -72,7 +72,6 @@ internal sealed class JintTemplateLiteralExpression : JintExpression
             }
         }
 
-        suspendable?.Data.Clear(this);
         return JsString.Create(sb.ToString());
     }
 
