@@ -19,8 +19,8 @@ maintainer with the file open.
 | `<example>` | Only when the signature does not show the call, such as a loop or two calls that belong together. At most 8 lines. |
 | `<inheritdoc/>` | Counts as documented. Better than the same text twice. |
 
-- **No history, benchmark results or reasons.** They help nobody who calls the member. Put them into a `//` comment
-  beside the code, or into the `AGENTS.md` of the area.
+- **No history, benchmark results or reasons.** They help nobody who calls the member. Put a reason that the next reader
+  of the code needs into a `//` comment beside it.
 - **Never nest a `<para>` in a `<para>`.** The build does not notice, but the test does.
 - **On a `partial` type, put the comment on a part that every target framework compiles.** Inside
   `#if NET8_0_OR_GREATER` it is missing for `netstandard` and `net472`.

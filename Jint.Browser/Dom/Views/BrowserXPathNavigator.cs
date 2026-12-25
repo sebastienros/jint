@@ -8,6 +8,10 @@ namespace Jint.Browser.Dom.Views;
 /// Browser's namespace-ignoring XPath view over the guarded native navigator.
 /// The adaptation is confined to this cursor; it never changes the native namespace model.
 /// </summary>
+/// <remarks>
+/// Pages write <c>//div</c> with no prefix, and an HTML element is in the XHTML namespace, so a cursor that
+/// reported it would match nothing.
+/// </remarks>
 internal sealed class BrowserXPathNavigator : XPathNavigator, IXPathAncestorContext
 {
     private readonly NativeXPathNavigator _native;

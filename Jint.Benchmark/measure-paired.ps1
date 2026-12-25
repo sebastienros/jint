@@ -6,11 +6,10 @@
     The problem this solves is not noise inside a run - BenchmarkDotNet already averages that away.
     It is the offset BETWEEN processes, which with LaunchCount=1 never reaches the reported error at
     all. Measured on the gating machine, that offset is ~3% at the median and ~10% at p90 even with
-    the process pinned and the clock fixed, and it is dominated by a bistable ~1.9x slow mode that
-    tiered compilation produces per process (TieredCompilation=0 collapses it from StdDev 1.95 to
-    0.37 - at the cost of measuring code that never ships).
+    the process pinned. No setting of the machine or the runtime made it smaller (see the remarks in
+    JintBenchmarkConfig.cs), and other work on the machine makes it much larger.
 
-    Rather than disabling the runtime features that cause it, this measures around them. Each round
+    So this script measures around the offset. Each round
     runs BOTH builds once, and the order alternates every round so that whatever penalises the
     second run in a pair - thermal state, machine drift, run order - lands on each build equally
     often. The statistic is then the per-round DIFFERENCE, not two independently estimated means.
@@ -23,6 +22,28 @@
 
     Every runtime feature stays production-default: tiered compilation on, dynamic PGO on. The
     per-process lottery is sampled rather than suppressed.
+
+    HOW TO MEASURE A CHANGE.
+
+      1. Have two worktrees: the baseline at the commit the change starts from, and the candidate.
+      2. Make sure nothing else runs on the machine. This script uses the 'stable' environment, which
+         only WARNS about a busy machine and names the processes; read the log. ('gate' refuses.)
+      3. Run it with -Suite for the standard rows, or with a class -Filter for the rows of the change.
+         -PreflightOnly shows what would run. The pull request gate is -Suite SunSpider,Dromaeo
+         -Rounds 6; add AsyncAwait for promise work.
+      4. After an interrupted run, call setup-benchmark-machine.ps1 -Restore.
+
+    HOW TO READ THE TABLE.
+
+      * A row has changed when its 95% interval excludes zero. On quiet rows six rounds resolve an
+        effect of about 1-2.5%. When the interval is too wide to decide, add rounds; do not read the
+        median alone.
+      * Three rounds are enough only to confirm an effect that is already large. With three pairs the
+        interval is little more than their range, and rows that a change cannot reach pass the test.
+      * In a wide table some rows exclude zero by chance. Take a row as a candidate when all rounds
+        agree in sign and the effect is larger than the 3-5% that two runs of one binary differ by.
+        Then measure only those rows again, with six rounds or more. Decide this before you look.
+      * Look at a control row that the change cannot reach. If it moved, so did the machine.
 
     READING BENCHMARKDOTNET'S CSV. Two details of that format have silently destroyed whole runs,
     so both are now pinned by -SelfTest:
@@ -75,13 +96,14 @@
     The glob also matches [Params] values - see the preflight above.
 
 .PARAMETER Framework
-    The target framework both worktrees are built and run for ('dotnet run -f'). Default net10.0, the
-    framework every command in Jint.Benchmark/AGENTS.md uses. Jint.Benchmark also targets net11.0, and
+    The target framework both worktrees are built and run for ('dotnet run -f'). Default net10.0.
+    Jint.Benchmark also targets net11.0, and
     'dotnet run' refuses a multi-targeted project without one. A baseline older than the net11.0 target
     has net10.0 alone, which the default still runs.
 
 .PARAMETER Rounds
-    Number of A/B pairs. 8 is a reasonable floor; the paired CI narrows roughly as 1/sqrt(Rounds).
+    Number of A/B pairs. Default 8. Six is the least for a small effect, and what the pull request
+    gate uses. The paired CI narrows roughly as 1/sqrt(Rounds).
 
 .PARAMETER MaxHours
     Abort after round 1 when round 1's duration times -Rounds exceeds this many hours. Default 3.
@@ -835,7 +857,7 @@ $Filters = @(Get-EffectiveFilters $Suite $Filter)
 
 New-Item -ItemType Directory -Force -Path $OutputRoot | Out-Null
 
-$env:JINT_BENCH_MODE      = 'stable'   # pinned + fixed clock; LaunchCount stays 1 per round
+$env:JINT_BENCH_MODE      = 'stable'   # pinned, clock not fixed; LaunchCount stays 1 per round
 $env:JINT_BENCH_POWERPLAN = [Environment]::GetEnvironmentVariable('JINT_BENCH_POWERPLAN', 'User')
 
 function Write-Banner([string[]] $lines) {

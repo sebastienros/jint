@@ -3,11 +3,7 @@
 > **Read this when:** You are touching `Jint.Browser/Layout/` — the row rule, the hit test, the flex rows,
 > the cascade traversal, the virtual scroll, or the DOM members that expose any of them.
 >
-> This is the recipe half of a trap stated in
-> [`../Runtime/AGENTS.md`](../Runtime/AGENTS.md#the-flat-box-model-and-the-one-number-it-is-built-from)
-> beside the page runtime, which carries the thread rule every one of these queries runs under. Read that
-> first — nothing here is repeated there, and the repository-root [`AGENTS.md`](../../AGENTS.md) carries
-> the build and test commands and the branch to target.
+> The rules for the page runtime are in [`../Runtime/AGENTS.md`](../Runtime/AGENTS.md#geometry). Read them first.
 
 ### The row rule, and everything derived from it
 
@@ -239,7 +235,7 @@ document-space measurements without rebuilding their cascade. Parsing, native re
 host customization and unclassified internal callbacks retain query-local behavior. No layout mutation
 observer is installed. See [the invalidation contract](../../docs/design/layout-invalidation.md) for the
 coverage and fallbacks. `CssCascade.Traversal` shares the style collection and raw parent cascades: calling
-`ComputeCurrentStyle` separately for every element rematches every ancestor, which made a nested admin form
+`CssCascade.Of` separately for every element rematches every ancestor, which made a nested admin form
 expensive at every step of Playwright's actionability checks. Visibility and flex measurements filter the active rule collection to the properties they consume,
 including shorthand values and their custom-property dependencies. Native queries own selector matching,
 specificity, inheritance and text-value computation. Cached work must retain document, DOM, CSSOM,
@@ -323,7 +319,6 @@ descendant outside the viewport. `nearest` leaves a box spanning both viewport e
 `offset*` family, `document.elementFromPoint`/`elementsFromPoint`/`scrollingElement`. **Never hand-edit a
 `.g.cs`**; regenerate with `JINT_DOM_BINDINGS=update`. A rectangle is a real `DOMRect` from
 `Geometry/GeometryRealm` (an observer entry's is a `DOMRectReadOnly`, as their IDL declares), and
-`IntersectionObserver` and `ResizeObserver` entries carry real numbers through the same factory — which is what
-[`../AGENTS.md`](../AGENTS.md)'s observer section promised when they were zeros. `Range.getBoundingClientRect`
+`IntersectionObserver` and `ResizeObserver` entries carry real numbers through the same factory. `Range.getBoundingClientRect`
 stays zeros: this model gives an *element* a row, and a range is a pair of positions inside text nothing here
 measures.

@@ -243,7 +243,7 @@ internal sealed class ScriptRegistry
     /// </remarks>
     private static string Hash(string? sourceText, string url, string scriptId)
     {
-        var text = sourceText ?? (url + " " + scriptId);
+        var text = sourceText ?? (url + "\0" + scriptId);
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
     }
 }

@@ -419,6 +419,49 @@ public sealed class BrowserToolsTests
         }
     }
 
+    [Test]
+    public async Task UploadIsRefusedForALinkThatLeavesTheUploadDirectory()
+    {
+        var directory = Directory.CreateTempSubdirectory("jint-mcp-upload-");
+        var elsewhere = Directory.CreateTempSubdirectory("jint-mcp-elsewhere-");
+
+        try
+        {
+            var secret = Path.Combine(elsewhere.FullName, "secret.txt");
+            await File.WriteAllTextAsync(secret, "the secret");
+
+            var link = Path.Combine(directory.FullName, "receipt.txt");
+            try
+            {
+                File.CreateSymbolicLink(link, secret);
+            }
+            catch (Exception failure) when (OperatingSystem.IsWindows() && failure is (IOException or UnauthorizedAccessException))
+            {
+                Assert.Ignore("Windows lets only an administrator or a machine in developer mode create a symbolic link: " + failure.Message);
+            }
+
+            await using var fixture = await McpFixture.CreateAsync(
+                UploadRoutes,
+                agent => agent.UploadDirectory = directory.FullName);
+
+            await fixture.CallAsync("navigate", ("url", fixture.Url("/upload")));
+
+            // The path is inside the directory and the file exists, so only the check of the link's target refuses it.
+            var refused = await fixture.CallAsync("upload", ("target", "#f"), ("paths", new[] { link }));
+
+            refused.IsError.Should().BeTrue();
+            McpFixture.TextOf(refused).Should().Contain("outside");
+
+            var files = await fixture.CallAsync("evaluate", ("expression", "document.getElementById('f').files.length"));
+            McpFixture.TextOf(files).Should().Be("0");
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+            elsewhere.Delete(recursive: true);
+        }
+    }
+
     private static void Routes(LoopbackServer server)
     {
         server.MapHtml("/", Home);

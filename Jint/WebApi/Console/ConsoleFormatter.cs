@@ -46,7 +46,8 @@ namespace Jint.WebApi.Console;
 /// that a script author recognizes it. Two divergences are deliberate and follow from the bound above: an
 /// <c>ArrayBuffer</c> carries no <c>[Uint8Contents]</c> hex dump, whose length would be the buffer's length,
 /// and own extra properties on an exotic are not appended, so a <c>Map</c> renders its entries and nothing
-/// else.
+/// else. A third is a choice: no object is labelled with its constructor or <c>Symbol.toStringTag</c>, because
+/// every step of that lookup would have to refuse an accessor.
 /// </para>
 /// <para>
 /// User code <i>is</i> reached where the specification requires it: <c>%s</c>, <c>%d</c>, <c>%i</c> and

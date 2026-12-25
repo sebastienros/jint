@@ -29,9 +29,9 @@ namespace Jint.Benchmark;
 /// costs at all, independent of anything this change touches.
 /// </para>
 /// <para>
-/// <b>Pass count, and why the DOM rows and the floor row use different ones.</b> Per
-/// <c>Jint.Benchmark/AGENTS.md</c>'s "A row through <c>Page.EvaluateAsync</c> must amortise the mailbox
-/// round trip" (~60-70 µs and additive), every row loops its read rather than taking it once.
+/// <b>Pass count, and why the DOM rows and the floor row use different ones.</b> A
+/// <c>Page.EvaluateAsync</c> round trip costs ~60-70 µs and is additive, so every row loops its read rather
+/// than taking it once (<c>Jint.Benchmark/AGENTS.md</c> has the rule).
 /// <see cref="DomPropertyPasses"/> (50,000) puts every DOM row — including <c>TagName</c>/<c>NodeName</c>
 /// before this change, at a few hundred nanoseconds each because of the allocation — into the hundreds of
 /// microseconds to low milliseconds, comfortably above the round trip. A plain object property read is far

@@ -117,6 +117,8 @@
     <Compile Include="..\Jint.Tests\TestCases.cs" Link="TestCases.cs" />
     <!-- Shared so that "run this and hand me what it threw" is spelled the same way in both suites. -->
     <Compile Include="..\Jint.Tests\Caught.cs" Link="Caught.cs" />
+    <!-- Shared with Jint.Tests.Browser, which asserts the same of the command line and the MCP server. -->
+    <Compile Include="..\Jint.Tests\InternalAccess.cs" Link="InternalAccess.cs" />
     <!--
       Shared so that both suites turn Jint's host-contract verifiers on the same way, and early enough: the
       module initializer inside runs before any Jint type is touched, which is the only point at which the

@@ -1151,8 +1151,8 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
     /// turn into a throw completion — or a <see cref="GeneratorReturnException"/>, the return completion a <c>yield</c>
     /// in the loop's binding pattern or brace-less body was resumed with, leaving a loop whose iterator is due a close.
     /// Everything else declines into <see cref="LeavingOnException"/> as before, and so does an exception out of a frame
-    /// that has already suspended, which must not suspend a second time (the sentinel-leak gotcha in the interpreter's
-    /// AGENTS.md).
+    /// that has already suspended, which must not suspend a second time: what it threw came from the placeholder of the
+    /// first suspension.
     /// </summary>
     private static bool LeavingAsyncLoopAbruptly(ISuspendable? suspendable, Exception exception)
         => suspendable is { IsSuspended: false }

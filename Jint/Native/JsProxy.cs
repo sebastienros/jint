@@ -1172,8 +1172,8 @@ internal class JsProxy : ObjectInstance
     /// forwarding leaves carry theirs, and a callable proxy carries <c>[[Call]]</c>'s. So a trapped chain
     /// already raised a catchable <c>RangeError</c> before any of this, and an entry probe would only add a
     /// redundant third probe to the shape real code actually ships — a reactivity library puts a <c>get</c>
-    /// trap on every object it proxies. That is the redundancy <c>Jint/Constraints/AGENTS.md</c> records as a
-    /// measured NO-GO for the dispatcher probes, and <c>ProbeStackHeadroom</c> is not free. <c>[[Call]]</c>
+    /// trap on every object it proxies. Removing such a second probe was measured in sebastienros/jint#4013
+    /// and gained nothing, so the ones that exist stay, but <c>ProbeStackHeadroom</c> is not free. <c>[[Call]]</c>
     /// and <c>[[Construct]]</c> keep their own entry probes, unchanged, because they are the dispatcher for
     /// everything reached through them.
     /// </para>

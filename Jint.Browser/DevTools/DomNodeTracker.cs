@@ -23,8 +23,7 @@ namespace Jint.Browser.DevTools;
 /// and a client that walked a whole tree with <c>getDocument(-1)</c> is holding that tree on purpose.
 /// </para>
 /// <para>
-/// <b>One table per page, shared by every attachment</b>, which is the decision
-/// <c>Jint.DevTools/Domains/AGENTS.md</c> already made for <c>RemoteObjectTable</c>: two clients addressing
+/// <b>One table per page, shared by every attachment</b>, as <c>RemoteObjectTable</c> is: two clients addressing
 /// one document address it by the same identifiers. What is <i>not</i> shared is which nodes a client has
 /// been <i>sent</i> — that is each <see cref="DomDomain"/>'s own set, and it is what decides which mutation
 /// events reach it.

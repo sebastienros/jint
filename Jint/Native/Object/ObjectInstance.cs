@@ -1073,8 +1073,8 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
     /// the second exists to avoid. That hand-over is a native frame again, so it is the one place here that
     /// probes the stack — off the ordinary path, and paid only by a chain that really does forward. The loop
     /// itself deliberately does not probe: this is the hottest generic read lane in the engine, and a second
-    /// native-stack probe on a read has already been measured as unresolvable but not free (the double-probe
-    /// NO-GO in <c>Jint/Constraints/AGENTS.md</c>).
+    /// native-stack probe on a read costs something, even if a benchmark could not resolve how much
+    /// (sebastienros/jint#4013).
     /// </para>
     /// </summary>
     private JsValue GetFromPrototypeChain(ObjectInstance? link, JsValue property, JsValue receiver)

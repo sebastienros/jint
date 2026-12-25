@@ -54,7 +54,7 @@
          seam a domain turns out to need is a seam the engine should expose. Jint does grant this package
          InternalsVisibleTo, for one engine-internal optimisation and nothing else: PreparedScriptCache derives
          a script that differs from a cached one inside one literal through Engine.TryPrepareScriptVariant,
-         whose correctness rests on the engine's private AST UserData conventions (see AGENTS.md). -->
+         whose correctness rests on the engine's private AST UserData conventions (see Jint/AssemblyInfoExtras.cs). -->
     <ProjectReference Include="..\Jint\Jint.csproj" />
   </ItemGroup>
 

@@ -9,7 +9,7 @@ namespace Jint.Browser.Runtime;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Why a bracket at all.</b> The repository-root <c>AGENTS.md</c> gotcha applies to a page twice over. A
+/// <b>Why a bracket at all.</b> A constraint bounds one entry into the engine, not a series of them. A
 /// page is a host-driven sequence of entries, and each entry starts <c>LimitStatements</c>,
 /// <c>LimitExecutionTime</c> and every other resettable constraint again, so they bound no turn that makes
 /// several. And a page's event loop is <i>pumped</i>: a task running under <c>Tasks.ProcessTask</c> never

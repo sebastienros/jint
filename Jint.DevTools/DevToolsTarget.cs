@@ -201,7 +201,7 @@ public abstract class DevToolsTarget : ICommandGateway
     /// <b>What it buys is a command that is answerable while the loop is not.</b> A pause a client is asked
     /// to answer holds a transport thread, and the answer has to reach that thread — so a command queued
     /// behind a loop the pause itself is blocking could not be delivered until the block ended.
-    /// <c>PageTarget</c> names the three <c>Fetch</c> commands that release such a pause and nothing else.
+    /// <c>PageTarget</c> names the <c>Fetch</c> commands that release such a pause or read its body, and nothing else.
     /// </para>
     /// <para>
     /// <b>It needs no clone of its parameters, unlike a queued command.</b> It runs inside

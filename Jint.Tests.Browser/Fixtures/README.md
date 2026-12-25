@@ -85,7 +85,7 @@ that added the feature — which is what a triage row is for:
 does and it is not a defect: with no layout there is nothing that can stop intersecting, so an observed target
 is reported once, fully intersecting, and never again. The alternative — "never intersecting" — leaves every
 lazy list and every reveal-on-scroll panel permanently empty, which is worse for the reader this browser is
-for. `Jint.Browser/AGENTS.md` states the choice; this fixture is where it is asserted.
+for. `Jint.Browser/Observers/AGENTS.md` states the choice; this fixture is where it is asserted.
 
 ## The vendored libraries
 

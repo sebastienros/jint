@@ -85,10 +85,8 @@ namespace Jint.Benchmark;
 /// <para>
 /// <b>The pass counts differ per row, deliberately, and must not be tidied into one constant.</b> That
 /// round trip is an <i>additive</i> per-invocation cost with its own scheduling jitter, so it does not
-/// cancel against the baseline the way a multiplicative one does — see <b>"A row through
-/// <c>Page.EvaluateAsync</c> must amortise the mailbox round trip"</b> in
-/// <a href="AGENTS.md"><c>Jint.Benchmark/AGENTS.md</c></a>, which carries the rule and the paired run that
-/// established it. The original target rows walked the document and were sized at ten passes.
+/// cancel against the baseline the way a multiplicative one does (<c>Jint.Benchmark/AGENTS.md</c> has the rule).
+/// The original target rows walked the document and were sized at ten passes.
 /// The two <i>control</i> rows were the ones the rule first exposed: <c>childNodes</c> and the plain array
 /// were much cheaper, so at ten passes each was a few microseconds of work behind a
 /// round trip an order of magnitude larger — a row that could not have detected a regression in what it
