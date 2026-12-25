@@ -25,15 +25,20 @@ var engine = new Engine(options =>
 | `LimitMemory` | Managed bytes allocated while the engine works, not the memory in use | `MemoryLimitExceededException` |
 | `LimitExecutionTime` | Time the engine works, not time it waits | `TimeoutException` |
 | `ObserveCancellation` | Until the token is cancelled | `ExecutionCanceledException` |
-| `MaxRecursionDepth` | Nested calls | `RecursionDepthOverflowException` |
+| `MaxRecursionDepth` | Nested calls of the same function; each function is counted separately | `RecursionDepthOverflowException` |
 | `MaxArraySize` | Length of an array or argument list | `MemoryLimitExceededException` |
 | `RegexTimeout`, 10 seconds by default | One match of a regular expression | `RegexMatchTimeoutException` |
-| `PromiseTimeout`, 10 seconds by default | One wait for a promise | `PromiseRejectedException` |
+| `PromiseTimeout`, 10 seconds by default | One wait for a promise | `PromiseRejectedException`; `TimeoutException` when `Modules.Import` waits for a loader |
 
-Only the last two have a limit by default. A script cannot catch these exceptions. In the three `Limit…` methods,
-zero, a negative value or the largest value of the type means no limit.
+Only the last two have a limit by default. In the three `Limit…` methods, zero, a negative value or the largest value
+of the type means no limit.
+
+A script cannot catch these exceptions. One case is different: with `CatchClrExceptions`, it can catch the timeout of a
+promise that a host function waits for.
 
 The guard against stack overflow is on by default. It gives the script a `RangeError`, which it can catch.
+Keep it on when you set `MaxRecursionDepth`: that limit does not see a recursion through `eval` or through functions
+that are created again at each level.
 
 ## Know what the limits cannot stop
 
@@ -41,6 +46,7 @@ The engine checks its limits between steps. It cannot interrupt a host method or
 For a hard bound, also limit the time, CPU and memory of the process.
 
 - One match of a regular expression ends only through `RegexTimeout`.
+- One large step can allocate far more than `LimitMemory` allows before it fails: `'x'.repeat(2**28)` takes 536 MB.
 - In a long loop inside a built-in, such as `split`, time, memory and cancellation are checked about every 16 ms.
   `LimitStatements` is checked there once in 10,000 steps.
 - `LimitExecutionTime` does not count an `await` that waits for the host. It does count a host method that waits.

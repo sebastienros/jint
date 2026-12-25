@@ -114,5 +114,7 @@ var engine = new Engine(options =>
 | `JsRegExp.Value`, `JsRegExp.ParseResult` | Patterns no longer run on .NET `Regex`. Read `Source` and `Flags` |
 | `CompileRegex` of the parsing options | It controlled the use of .NET `Regex`, which script patterns no longer run on. Remove it |
 | `JsValue` as `IConvertible` | Use `AsNumber()`, `AsBoolean()` or `ToObject()`. `Convert.ToInt32(value)` still compiles, but throws an `InvalidCastException` |
-| `ICldrProvider`: plural, subtag, compact and date pattern members | Jint has this data itself |
+| `ICldrProvider`: plural, subtag, compact and date pattern members, with the types `CompactPatterns` and `DateTimePatterns` | Jint has this data itself |
 | `WeekInfo.MinimalDays` | Scripts could not read it |
+| Public constructors of `Realm`, `GlobalSymbolRegistry`, `ManualPromise`, `BindFunction` and `Engine.ModuleOperations` | The engine creates these objects. For a promise call `engine.Tasks.RegisterPromise()` |
+| `AstExtensions.GetKey`, `DeclarationBindingType` | Internal helpers |

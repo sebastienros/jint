@@ -61,6 +61,7 @@ refs: [4955]
 | Field | Value |
 |---|---|
 | `page` | The page of `_content/upgrade/` that shows it |
+| `title` | Names the change, in at most 12 words |
 | `kind` | `change` if a reader may have to act. `fix` if the old result was wrong and nobody has to do anything: then `v4`, `v5` and `todo` are left out |
 | `v4`, `v5`, `todo` | At most 20 words each. A test checks it. Longer explanations belong on the page of the feature |
 | `restore` | Optional: the code that brings the old behavior back |

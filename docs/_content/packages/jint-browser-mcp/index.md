@@ -6,12 +6,10 @@ An agent can navigate, read DOM-derived snapshots, act on controls, inspect requ
 
 It runs in one .NET process with no native browser or browser download. It **does not render** and offers no screenshots or PDFs. Agents read accessibility, markdown, or text snapshots instead.
 
-[View Jint.Browser.Mcp on NuGet.org](https://www.nuget.org/packages/Jint.Browser.Mcp)
-
 The quickest entry is the command-line tool:
 
 ```bash
-dotnet tool install -g Jint.Browser.Tool
+dotnet tool install -g Jint.Browser.Tool --prerelease
 jint-browser mcp
 ```
 

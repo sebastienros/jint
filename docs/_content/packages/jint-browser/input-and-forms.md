@@ -34,8 +34,9 @@ Modifiers are `KeyModifiers.Alt`, `Control`, `Meta` and `Shift`. An input withou
 
 A method that names an element returns `false` when the target:
 
-- does not exist, or is not rendered (`display: none`, `hidden`, `visibility: hidden`);
-- is inside an `inert` subtree (all but `ClickAsync`, `TapAsync` and `HoverAsync`);
+- does not exist;
+- is not rendered (`display: none`, `hidden`, `visibility: hidden`). `SetInputFilesAsync` also works on a hidden file input;
+- is inside an `inert` subtree (all but `ClickAsync`, `TapAsync`, `HoverAsync` and `SetInputFilesAsync`);
 - is covered at its centre by another element (`ClickAsync`);
 - is disabled, read-only or a control without a text or date value (`FillAsync`).
 

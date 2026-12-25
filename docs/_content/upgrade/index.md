@@ -29,6 +29,10 @@ Most errors are renamed options. [Names](names.md) lists every old name with its
 | `CS1061` `Options` has no `MaxStatements`, `TimeoutInterval`, `EnableModules`, … | Use the [new name](names.md#options) |
 | `CS1061` `JsValue` has no `AsDate`, `IsPrimitive`, … | Add `using Jint.Native;` |
 | `CS1061` `AdvancedOperations` has no `ProcessTasks`, … | Use [`engine.Tasks`](names.md#engine) |
+| `CS1501` `CatchClrExceptions(handler)` | Set the [property](names.md#options) |
+| `CS1503` `Evaluate(code, parsingOptions)` or `Execute(…)` | [Name the argument](names.md#engine): `parsingOptions: options` |
+| `CS0103` `JsValueExtensions` does not exist | Call the method on the value: `value.IsString()` |
+| `CS0246`, `CS0738` `Module` in an `IModuleLoader` | Use [`ModuleRecord`](names.md#types-and-members) |
 | `CS0246` `IObjectConverter` or `ITypeConverter` not found | Derive from [`ObjectConverter` or `ClrTypeConverter`](clr.md) |
 | `JINT0001`, `JINT0002` | The API may change in any release. [Accept it](errors.md) or avoid it |
 
@@ -62,6 +66,7 @@ These change what your scripts can do, without an error in your C# code.
 | [.NET arrays are copied](clr.md) | A script changes its copy, not your array | `options.Interop.ArrayConversion = ArrayConversionMode.LiveView;` and `AllowWrite` as above |
 | [Only assemblies you name are searched](clr.md) | After `AllowClr(typeof(MyModel).Assembly)`, scripts no longer find `System` types | `options.AllowClr(typeof(MyModel).Assembly, typeof(object).Assembly);` |
 | [Error details stay with the host](errors.md) | Scripts see a general message | `options.ExposeDetailedErrors();` |
+| [Scripts cannot block your thread](limits.md) | `Atomics.wait` throws a `TypeError` | `options.AgentCanSuspend = true;` |
 | [Time limits count work, not waiting](limits.md) | A script that waits for your code can take longer than its time limit | Pass a `CancellationToken` to the `*Async` call, which limits the total time |
 
 > [!WARNING]

@@ -5,7 +5,7 @@ description: "Add the browser tools to a server of your own."
 Install the package:
 
 ```bash
-dotnet add package Jint.Browser.Mcp
+dotnet add package Jint.Browser.Mcp --prerelease
 ```
 
 Compose it with the MCP SDK:

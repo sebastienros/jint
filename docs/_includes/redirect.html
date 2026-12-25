@@ -14,7 +14,7 @@
 {%- if headings %}
 <script>var moved={{ headings | json }}</script>
 {%- endif %}
-<script data-to="{{ url }}">var l=location,h=l.hash,m=window.moved&&moved[decodeURIComponent(h.slice(1))],u=new URL(m||document.currentScript.dataset.to,l.href);if(l.search)u.search+=(u.search?"&":"?")+l.search.slice(1);if(h&&!m)u.hash=h;l.replace(u)</script>
+<script data-to="{{ url }}">var l=location,h=l.hash,k="";try{k=decodeURIComponent(h.slice(1))}catch{}var m=window.moved&&Object.hasOwn(moved,k)&&moved[k],u=new URL(m||document.currentScript.dataset.to,l.href);if(l.search)u.search+=(u.search?"&":"?")+l.search.slice(1);if(h&&!m)u.hash=h;l.replace(u)</script>
 <noscript><meta http-equiv="refresh" content="0; url={{ url }}"></noscript>
 </head>
 <body>

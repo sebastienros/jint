@@ -9,7 +9,7 @@ const CLOSERS = new Set(Object.values(PAIRS));
 
 /**
  * Creates the editor in parent. onChange receives the code after each edit, onRun is called on Ctrl+Enter or
- * Cmd+Enter. Returns { getCode, setCode, markError, goToLine, destroy }.
+ * Cmd+Enter. Returns { getCode, setCode, markError, goToLine }.
  */
 export function createEditor(parent, { code, onChange, onRun }) {
   const gutter = element("div", "pge-gutter");
@@ -27,8 +27,6 @@ export function createEditor(parent, { code, onChange, onRun }) {
   parent.classList.add("pge");
   parent.append(gutter, body, help);
 
-  const events = new AbortController();
-  const on = (target, type, listener) => target.addEventListener(type, listener, { signal: events.signal });
   let tokens = [];
   let shown = []; // the HTML of each line of the layer
   let errorLine = null;
@@ -124,7 +122,7 @@ export function createEditor(parent, { code, onChange, onRun }) {
     return lines.map(line => !line.trim() ? line : commented ? line.replace(/\/\/ ?/, "") : line.slice(0, indent) + "// " + line.slice(indent));
   }
 
-  on(input, "keydown", event => {
+  input.addEventListener("keydown", event => {
     const mod = event.ctrlKey || event.metaKey;
     if (event.key === "Enter" && mod) {
       event.preventDefault();
@@ -149,7 +147,7 @@ export function createEditor(parent, { code, onChange, onRun }) {
   });
 
   // beforeinput and not keydown: it also comes from touch keyboards, which do not say which key was pressed.
-  on(input, "beforeinput", event => {
+  input.addEventListener("beforeinput", event => {
     if (applying || event.isComposing) {
       return;
     }
@@ -193,11 +191,11 @@ export function createEditor(parent, { code, onChange, onRun }) {
       && (offset < token.end || (offset === token.end && input.value.startsWith("//", token.start))));
   }
 
-  on(input, "input", changed);
-  on(input, "blur", () => { tabLeaves = false; showCaret(); });
-  on(document, "selectionchange", showCaret);
+  input.addEventListener("input", changed);
+  input.addEventListener("blur", () => { tabLeaves = false; showCaret(); });
+  document.addEventListener("selectionchange", showCaret);
   // A click next to the text, under the last line for instance, goes to the editor.
-  on(parent, "pointerdown", event => {
+  parent.addEventListener("pointerdown", event => {
     if (event.target === gutter || event.target === parent) {
       event.preventDefault();
       input.focus();
@@ -238,10 +236,6 @@ export function createEditor(parent, { code, onChange, onRun }) {
       input.focus({ preventScroll: true });
       input.setSelectionRange(offset, offset);
       layer.children[number - 1].scrollIntoView({ block: "nearest" });
-    },
-    destroy() {
-      events.abort();
-      parent.replaceChildren();
     }
   };
 }

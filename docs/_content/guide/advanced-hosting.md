@@ -69,12 +69,13 @@ A `NamedPropertyObject` is read-only until you say which names can be written:
 ```csharp
 internal sealed class Document : NamedPropertyObject
 {
-    private readonly Dictionary<string, JsValue> _values = new();
+    // Keeps the order of the names. .NET 9 and later
+    private readonly OrderedDictionary<string, JsValue> _values = new();
 
     public Document(Engine engine, string id) : base(engine) => _values["id"] = new JsString(id);
 
     public override int NameCount => _values.Count;
-    public override string NameAt(int index) => _values.Keys.ElementAt(index);
+    public override string NameAt(int index) => _values.GetAt(index).Key;
     public override bool TryGetNamedValue(string name, out JsValue value) => _values.TryGetValue(name, out value!);
 
     protected override bool IsNameWritable(string name) => name != "id";
@@ -92,6 +93,7 @@ internal sealed class Document : NamedPropertyObject
 - For a name that does not exist yet, `IsNameWritable` decides whether your object gets the value. If not, it becomes
   an ordinary property of the JavaScript object.
 - `Object.defineProperty` on these names is always refused.
+- `NameAt` sets the order of `Object.keys`. The order of a `Dictionary` is not stable after a name was removed.
 
 `ArrayLikeObject` has the same members for names beside its indexes.
 
@@ -106,13 +108,14 @@ public sealed class Translate : HostFunction
         => _localizer = localizer;
 
     protected override JsValue Invoke(JsValue thisObject, JsValue[] arguments)
-        => new JsString(_localizer[arguments[0].ToString()]);
+        => new JsString(_localizer[arguments.At(0).ToString()]);
 }
 
 engine.SetValue("t", new Translate(engine, localizer));
 ```
 
-Copy `arguments` if you need them after the call: the engine uses the array again. For a function that works with `new`,
+`At`, from `Jint.Runtime`, gives `undefined` for an argument that the script left out. Copy `arguments` if you need
+them after the call: the engine uses the array again. For a function that works with `new`,
 derive from `Constructor`.
 
 ## Imitate objects of a browser

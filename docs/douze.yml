@@ -5,7 +5,7 @@ site:
   url: https://sebastienros.github.io/jint
 
 vars:
-  build: dev # part of the addresses of the playground's scripts: tools/docs/docs.cs sets it to the time of the build
+  build: dev # part of the addresses of worker.js and open-link.js: tools/docs/docs.cs sets it to the time of the build
 
 markdown:
   mermaid: true

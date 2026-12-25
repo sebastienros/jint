@@ -81,7 +81,8 @@ Nothing is limited by default. For code you do not trust, set these options of `
 | `MaxModuleResolutionHops` | Specifiers that one import may resolve |
 | `LoadPolicy` | Which modules may load, with a `ModuleAllowlistPolicy` |
 
-A limit throws `ModuleGraphLimitException`, which a script cannot catch.
+The first four throw `ModuleGraphLimitException`, which a script cannot catch. A module that `LoadPolicy` refuses fails
+its import with `ModuleResolutionException`; a script can catch the failure of a dynamic `import()`.
 
 - The check of file paths does not follow symbolic links. Keep links to other places out of the base path.
 - A loader that uses the network must check every redirect itself.

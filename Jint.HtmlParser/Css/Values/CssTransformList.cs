@@ -67,7 +67,7 @@ internal readonly struct CssTransformFunction
 /// </para>
 /// <para>
 /// Nothing in parsing calls it: a style sheet's <c>transform</c> declaration stays text, per the
-/// <a href="../../README.md#renderless-css-boundary">renderless boundary</a>.
+/// <a href="../../CONTRIBUTING.md#renderless-css-boundary">renderless boundary</a>.
 /// </para>
 /// </remarks>
 internal static class CssTransformList

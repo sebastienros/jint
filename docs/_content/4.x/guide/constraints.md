@@ -41,6 +41,7 @@ Zero, negative numbers, `int.MaxValue`, `long.MaxValue` and `TimeSpan.MaxValue` 
 ## Know what a limit does not cover
 
 - **Your own code.** Jint checks the limits between steps of the script. It cannot interrupt a .NET method that does not return.
+- **One large step.** `'x'.repeat(2**28)` allocates 536 MB under a limit of 16 MB, because memory is checked between steps. As the last step of a script it does not even throw.
 - **Parsing.** The code is parsed before the limits start. Check the length of the text yourself.
 - **Reading the result.** `ToObject()` and `ToString()` run [without limits](values.md#from-javascript-to-net).
 - **Memory of the process.** `LimitMemory` counts what the current thread allocates during a call, also what is already free again. After an `await` continues on another thread, it counts nothing.

@@ -21,9 +21,9 @@ Console.WriteLine(await page.MarkdownAsync());
 <!-- endSnippet -->
 
 Puppeteer, PuppeteerSharp and Playwright can connect to it through
-[Jint.DevTools](https://www.nuget.org/packages/Jint.DevTools). There is also a
-[command line](https://www.nuget.org/packages/Jint.Browser.Tool) and a
-[server for AI agents](https://www.nuget.org/packages/Jint.Browser.Mcp).
+[Jint.DevTools](https://sebastienros.github.io/jint/packages/jint-devtools/). There is also a
+[command line](https://sebastienros.github.io/jint/packages/jint-browser-tool/) and a
+[server for AI agents](https://sebastienros.github.io/jint/packages/jint-browser-mcp/).
 
 > **A page runs with the network access of your process.** Read
 > [Untrusted content](https://sebastienros.github.io/jint/packages/jint-browser/untrusted-content/) before you load pages that you do not trust.

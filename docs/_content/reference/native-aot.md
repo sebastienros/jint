@@ -59,7 +59,8 @@ reflection code of Jint:
 
 Anything that needs reflection then throws `NotSupportedException`: `AllowClr`, extension methods and operator overloading
 when you create the engine, and an unknown CLR object when you convert it. A delegate still works if no argument needs a
-conversion and the result is a simple value.
+conversion and the result is a simple value. `SetValue(string, Type)` and `TypeReference.CreateTypeReference<T>` give
+scripts the static members, but `new T()` throws.
 
 ## The other packages
 

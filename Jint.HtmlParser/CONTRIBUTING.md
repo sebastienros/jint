@@ -79,7 +79,7 @@ Browser AOT compatibility. Preserve `IsAotCompatible` only with warning-free tri
 Private nuget.org trusted-publishing authorization remains an owner check before release.
 
 When changing these Markdown files, run the build of the site from [the documentation instructions](../docs/README.md#check).
-Keep historical README heading links working through pointers when moving a contract.
+When you move a contract, update the links to it.
 
 ## Parser layers and demand
 

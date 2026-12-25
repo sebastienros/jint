@@ -5,7 +5,7 @@ description: "Install the jint-browser command."
 Starting with Jint 5.0, install the global tool with the **.NET 10 SDK or later**:
 
 ```bash
-dotnet tool install -g Jint.Browser.Tool
+dotnet tool install -g Jint.Browser.Tool --prerelease
 ```
 
 The SDK selects a Native AOT executable for Linux, macOS or Windows on x64 or arm64. No .NET runtime is

@@ -101,10 +101,10 @@ only when the application needs an optional debugging or browser surface.
 
 | Package | Purpose |
 | --- | --- |
-| [`Jint.DevTools`](https://www.nuget.org/packages/Jint.DevTools) | Chrome DevTools Protocol server for debugging and profiling an engine |
-| [`Jint.Browser`](https://www.nuget.org/packages/Jint.Browser) | Headless HTML, DOM, navigation, networking, storage, and content extraction |
-| [`Jint.Browser.Tool`](https://www.nuget.org/packages/Jint.Browser.Tool) | `jint-browser` command-line tool |
-| [`Jint.Browser.Mcp`](https://www.nuget.org/packages/Jint.Browser.Mcp) | Model Context Protocol server for browser automation |
+| [`Jint.DevTools`](https://sebastienros.github.io/jint/packages/jint-devtools/) | Chrome DevTools Protocol server for debugging and profiling an engine |
+| [`Jint.Browser`](https://sebastienros.github.io/jint/packages/jint-browser/) | Headless HTML, DOM, navigation, networking, storage, and content extraction |
+| [`Jint.Browser.Tool`](https://sebastienros.github.io/jint/packages/jint-browser-tool/) | `jint-browser` command-line tool |
+| [`Jint.Browser.Mcp`](https://sebastienros.github.io/jint/packages/jint-browser-mcp/) | Model Context Protocol server for browser automation |
 
 See [Additional packages](https://sebastienros.github.io/jint/guide/choosing-a-package/)
 for dependencies, target frameworks, and common combinations.
@@ -226,4 +226,4 @@ before deploying a script service.
 - [Issues](https://github.com/sebastienros/jint/issues)
 - [Sponsors](https://sebastienros.github.io/jint/sponsors/)
 
-Jint is licensed under the [BSD 2-Clause License](LICENSE.txt).
+Jint is licensed under the [BSD 2-Clause License](https://github.com/sebastienros/jint/blob/main/LICENSE.txt).

@@ -47,8 +47,11 @@ flowchart TD
 callbacks, the conversion of results and JSON. It needs a token that can be cancelled. Keep it open until an async
 operation has finished. The limits on statements and time of a single call still start again with each call.
 
-The profile wins over other options: it replaces your own limits, and turning a feature on again has no effect. To
-allow one of the features above, set the options yourself.
+The profile wins over other options: it replaces your own limits, and turning one of these features on again has no
+effect. To allow one of them, set the options yourself instead of using the profile.
+
+It does **not** turn off Web APIs. `fetch`, sockets, storage and workers that you enabled stay enabled, with the policy
+that you gave them.
 
 ## Validate a custom policy
 

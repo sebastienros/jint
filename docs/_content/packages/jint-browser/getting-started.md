@@ -5,7 +5,7 @@ description: "Install the package, open a page and read it."
 Install the package:
 
 ```bash
-dotnet add package Jint.Browser
+dotnet add package Jint.Browser --prerelease
 ```
 
 Create and dispose a browser asynchronously:

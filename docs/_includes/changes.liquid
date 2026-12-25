@@ -6,9 +6,9 @@
 {%- capture fixes -%}{%- for entry in changes -%}{%- assign c = entry[1] -%}{%- assign in_stable = false -%}{%- if c.also and c.also != "the next 4.x" -%}{%- assign in_stable = true -%}{%- endif -%}{%- if c.page == area and c.kind == "fix" and in_stable == false %}
 - {{ c.title | raw }} {% for r in c.refs limit: 1 %}([#{{ r }}](https://github.com/sebastienros/jint/issues/{{ r }})){% endfor %}
 {%- endif -%}{%- endfor -%}{%- endcapture -%}
-{%- capture had -%}{%- for entry in changes -%}{%- assign c = entry[1] -%}{%- assign in_stable = false -%}{%- if c.also and c.also != "the next 4.x" -%}{%- assign in_stable = true -%}{%- endif -%}{%- if c.page == area and in_stable %}
-- {{ c.title | raw }} {% for r in c.refs limit: 1 %}([#{{ r }}](https://github.com/sebastienros/jint/issues/{{ r }})){% endfor %}
-{%- endif -%}{%- endfor -%}{%- endcapture -%}
+{%- capture had -%}{%- assign kinds = "change,fix" | split: "," -%}{%- for kind in kinds -%}{%- for entry in changes -%}{%- assign c = entry[1] -%}{%- assign in_stable = false -%}{%- if c.also and c.also != "the next 4.x" -%}{%- assign in_stable = true -%}{%- endif -%}{%- if c.page == area and c.kind == kind and in_stable %}
+- {{ c.title | raw }} {% for r in c.refs limit: 1 %}([#{{ r }}](https://github.com/sebastienros/jint/issues/{{ r }})){% endfor %}{% if kind == "change" %}: {{ c.v5 | raw }} {{ c.todo | raw }}{% endif %}
+{%- endif -%}{%- endfor -%}{%- endfor -%}{%- endcapture -%}
 {%- if table != blank %}
 ## Check these
 

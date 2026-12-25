@@ -5,10 +5,8 @@ description: "A headless browser on the command line: jint-browser."
 `jint-browser` loads scripted pages, extracts text-first representations, evaluates JavaScript, or serves the browser over CDP or MCP.
 
 ```bash
-dotnet tool install -g Jint.Browser.Tool
+dotnet tool install -g Jint.Browser.Tool --prerelease
 ```
-
-[View Jint.Browser.Tool on NuGet.org](https://www.nuget.org/packages/Jint.Browser.Tool)
 
 ```bash
 jint-browser fetch https://example.org/ --dump markdown

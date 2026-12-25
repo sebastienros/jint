@@ -85,7 +85,8 @@ any outstanding `*Async` task complete.
 JavaScript objects are engine-affine. Build `JsObject`, `JsArray`, and other engine-owned values on the thread
 that owns the engine, or while it is idle. Passing an object-valued `JsValue` to another engine is unsupported.
 
-Jint does not check this by default. In your tests, let it throw when an object is built on the wrong thread:
+Jint does not check this by default. In your tests, let it throw when one thread builds an object while another thread
+uses the engine. An object built while the engine is idle is not reported:
 
 ```csharp
 // Before the first use of a type of Jint

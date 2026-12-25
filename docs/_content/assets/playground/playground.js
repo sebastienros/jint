@@ -95,7 +95,7 @@ function showOptions() {
   $("reset").disabled = count === 0;
   $("csharp").textContent = toCSharp(options);
   $("file").textContent = options.module ? "main.mjs" : "script.js";
-  $("hint").textContent = `${options.module ? "Module" : "Script"}${options.strict ? ", strict" : ""} · Ctrl+Enter to run`;
+  $("hint").textContent = `${options.module ? "Module" : "Script"}${options.strict ? ", strict" : ""} · Ctrl+Enter to run · Esc, then Tab to leave`;
 }
 
 function setOptions(changes) {
@@ -287,8 +287,8 @@ async function run() {
     return;
   }
   const start = {
-    jint: onConsole => jintHost.run({ code, module, formatter, options: { ...rest, webApis } }, onConsole),
-    browser: onConsole => browserHost.run({ code, module, strict, timeoutMs, formatter }, onConsole)
+    jint: onConsole => jintHost.run({ code, module, formatter, options: { ...rest, webApis } }, timeoutMs, onConsole),
+    browser: onConsole => browserHost.run({ code, module, strict, timeoutMs, formatter }, timeoutMs, onConsole)
   };
   const names = ENGINES.filter(name => targets[name]);
   const results = await Promise.all(names.map(name => runIn(name, token, start[name])));

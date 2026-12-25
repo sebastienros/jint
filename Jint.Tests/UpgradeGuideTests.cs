@@ -21,6 +21,9 @@ public class UpgradeGuideTests
     public static IEnumerable<string> Changes
         => Directory.EnumerateFiles(Path.Combine(Docs, "_data", "changes"), "*.yml").Select(static path => Path.GetFileNameWithoutExtension(path)!);
 
+    private static Version Stable
+        => Version.Parse(Regex.Match(File.ReadAllText(Path.Combine(Docs, "_data", "versions.yml")), @"package: ""([\d.]+)""").Groups[1].Value);
+
     private static string Docs => Path.Combine(AgentInstructionFiles.RepositoryRoot, "docs");
 
     [TestCaseSource(nameof(Changes))]
@@ -42,6 +45,11 @@ public class UpgradeGuideTests
 
         Regex.IsMatch(fields["refs"], @"^\[\d+(, \d+)*\]$").Should().BeTrue("`refs` lists the issues or pull requests, where the reasons are");
         Words(fields["title"]).Should().BeLessThanOrEqualTo(MaxTitleWords, "`title` names the change");
+
+        if (fields.TryGetValue("also", out var also) && also != "the next 4.x")
+        {
+            Version.Parse(also).Should().BeLessThanOrEqualTo(Stable, "`also` is a release that _data/versions.yml knows, or `the next 4.x`");
+        }
 
         string[] cells = ["v4", "v5", "todo"];
         if (fields["kind"] == "fix")

@@ -112,7 +112,6 @@ body:has(.home)::before { content: ""; position: absolute; inset: 0 0 auto; heig
 
 /* The note on the pages of an older version. */
 .version-banner { margin-block-end: 1.25rem; padding: .6rem 1rem; border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border)); border-radius: 10px; background: color-mix(in srgb, var(--accent) 7%, transparent); font-size: .925rem; }
-.version-banner--unmaintained { border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); background: color-mix(in srgb, var(--danger) 8%, transparent); }
 .version-banner a { white-space: nowrap; }
 /* Ranks of the engine comparison. */
 :root { --benchmark-rank-1-bg: light-dark(#5f35ad, #7c3aed); --benchmark-rank-1-text: #fff; --benchmark-rank-2-bg: light-dark(#9b82ca, #634b87); --benchmark-rank-2-text: light-dark(#211333, #fff); --benchmark-rank-3-bg: light-dark(#bca9dc, #493b5c); --benchmark-rank-3-text: light-dark(#211333, #fff); --benchmark-rank-4-bg: light-dark(#d9d0eb, #352f3e); --benchmark-rank-4-text: light-dark(#211333, #f5f2f8); --benchmark-rank-5-bg: light-dark(#f0ecf7, #29262e); --benchmark-rank-5-text: light-dark(#211333, #f5f2f8); }

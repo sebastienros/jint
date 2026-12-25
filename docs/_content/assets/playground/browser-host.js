@@ -5,7 +5,7 @@
 // code must not reach the site's storage, cookies or DOM. The worker also keeps the page responsive, and a run that
 // does not end is stopped by removing the iframe, which terminates its worker.
 
-const BACKSTOP_MS = 300;
+import { Host } from "./host.js";
 
 // The iframe's script: it creates one worker per run from the worker source, and relays messages both ways.
 function frameDocument(workerSource) {
@@ -38,15 +38,26 @@ parent.postMessage({ type: "frame-ready", origin: self.origin }, "*");
 </script>`;
 }
 
-export class BrowserHost {
+export class BrowserHost extends Host {
+  backstopMs = 300;
+  frame = null;
+  ready = null;
+
   /** @param {string} workerSource The source of runtime/browser-worker.js. */
   constructor(workerSource) {
+    super();
     this.workerSource = workerSource;
-    this.frame = null;
-    this.ready = null;
-    this.nextId = 1;
-    this.current = null;
-    this.listener = event => this.receive(event);
+    window.addEventListener("message", event => {
+      if (!this.frame || event.source !== this.frame.contentWindow) {
+        return;
+      }
+      if (event.data?.type === "frame-ready") {
+        this.origin = event.data.origin;
+        this.onFrameReady();
+      } else {
+        this.receive(event.data);
+      }
+    });
   }
 
   start() {
@@ -54,7 +65,6 @@ export class BrowserHost {
       return this.ready;
     }
 
-    window.addEventListener("message", this.listener);
     const frame = document.createElement("iframe");
     frame.setAttribute("sandbox", "allow-scripts");
     frame.setAttribute("aria-hidden", "true");
@@ -70,69 +80,14 @@ export class BrowserHost {
     return this.ready;
   }
 
-  /** Same contract as JintHost.run; request is { code, module, strict, timeoutMs, formatter }. */
-  async run(request, onConsole) {
-    this.stop();
-    await this.start();
-    const id = this.nextId++;
-    return new Promise(resolve => {
-      const backstop = setTimeout(() => {
-        this.kill();
-        this.finish({ status: "timeout", error: `The run did not stop within its time limit (${request.timeoutMs} ms) and its worker was terminated.` });
-      }, request.timeoutMs + BACKSTOP_MS);
-      this.current = { id, onConsole, resolve, backstop };
-      this.frame.contentWindow.postMessage({ type: "run", id, request }, "*");
-    });
-  }
-
-  stop() {
-    if (this.current) {
-      this.kill();
-      this.finish({ status: "stopped", error: "The run was stopped." });
-    }
+  post(message) {
+    this.frame.contentWindow.postMessage(message, "*");
   }
 
   kill() {
-    this.frame?.remove();
+    this.frame.remove();
     this.frame = null;
     this.ready = null;
-  }
-
-  receive(event) {
-    if (!this.frame || event.source !== this.frame.contentWindow) {
-      return;
-    }
-    const data = event.data;
-    if (data?.type === "frame-ready") {
-      this.origin = data.origin;
-      this.onFrameReady?.();
-      return;
-    }
-    const current = this.current;
-    if (!current || data?.id !== current.id) {
-      return;
-    }
-    if (data.type === "console") {
-      current.onConsole({ level: String(data.level), depth: Number(data.depth) || 0, text: String(data.text) });
-    } else if (data.type === "done") {
-      this.finish(data.result ?? { status: "error", error: "No result." });
-    }
-  }
-
-  finish(result) {
-    const current = this.current;
-    if (!current) {
-      return;
-    }
-    this.current = null;
-    clearTimeout(current.backstop);
-    current.resolve(result);
-  }
-
-  dispose() {
-    this.stop();
-    this.kill();
-    window.removeEventListener("message", this.listener);
   }
 }
 

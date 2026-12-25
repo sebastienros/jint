@@ -57,15 +57,17 @@ int Samples(bool check)
     foreach (string page in pages)
     {
         string text = Read(page);
+        var here = new HashSet<string>(StringComparer.Ordinal);
         string next = Regex.Replace(text, @"(?<=^<!-- snippet: (?<name>\S+) -->\n)((?<fence>```[^\n]*\n).*?\n```\n)?(?=<!-- endSnippet -->$)", match =>
         {
             string name = match.Groups["name"].Value;
+            here.Add(name);
             used.Add(name);
             return samples.TryGetValue(name, out string? sample) ? $"{(match.Groups["fence"] is { Success: true, Value: var fence } ? fence : "```csharp\n")}{sample}\n```\n" : match.Value;
         }, RegexOptions.Multiline | RegexOptions.Singleline);
 
         errors.AddRange(Regex.Matches(text, @"^<!-- snippet: (\S+) -->$", RegexOptions.Multiline).Select(match => match.Groups[1].Value)
-            .Where(name => !used.Contains(name) || !samples.ContainsKey(name)).Select(name => $"{Name(page)}: no sample {name}, or no endSnippet after it"));
+            .Where(name => !here.Contains(name) || !samples.ContainsKey(name)).Select(name => $"{Name(page)}: no sample {name}, or no endSnippet after it"));
         if (text != next)
         {
             old++;
@@ -157,7 +159,7 @@ async Task<int> Inputs()
     }
 }
 
-// The number after ?v= in the addresses of the playground's scripts, so that nobody runs an old one against a new page.
+// `build` is the number after ?v= in the addresses of worker.js, whose runtime has to match it, and of open-link.js.
 int Site() => Run("dotnet", "douze", "build", "-s", "docs", "--plain", "--var", "build=" + DateTimeOffset.UtcNow.ToUnixTimeSeconds());
 
 int Run(string command, params string[] arguments)

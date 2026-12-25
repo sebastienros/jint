@@ -5,10 +5,8 @@ description: "A headless browser inside your .NET process, for automation, tests
 It loads pages, runs their JavaScript, follows links and forms, and keeps cookies and storage. There is no browser to install. It **does not draw**: there are no screenshots, PDFs or windows.
 
 ```bash
-dotnet add package Jint.Browser
+dotnet add package Jint.Browser --prerelease
 ```
-
-[View Jint.Browser on NuGet.org](https://www.nuget.org/packages/Jint.Browser)
 
 With `using Jint.Browser;` in scope:
 

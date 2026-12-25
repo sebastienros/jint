@@ -38,7 +38,7 @@ Open `chrome://inspect` in Chrome and add `127.0.0.1:9222`.
 - [Debugging](https://sebastienros.github.io/jint/packages/jint-devtools/debugging/) and [profiling](https://sebastienros.github.io/jint/packages/jint-devtools/profiling/)
 - [Supported domains](https://sebastienros.github.io/jint/packages/jint-devtools/domains/)
 
-[Jint.Browser](https://www.nuget.org/packages/Jint.Browser) adds pages and their domains, such as `Page` and `DOM`.
+[Jint.Browser](https://sebastienros.github.io/jint/packages/jint-browser/) adds pages and their domains, such as `Page` and `DOM`.
 
 ## Requirements
 

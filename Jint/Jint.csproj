@@ -44,7 +44,7 @@
                         time - Task.FromResult<T>, MethodInfo.MakeGenericMethod, List<T>/Collection<T>
                         for a generic-collection parameter, the closed type a script names through
                         importNamespace, and the two Array.CreateInstance calls that bind a params array.
-                        These are REAL: docs/v5-migration.md section 6.2 documents them as the one shape
+                        These are REAL: docs/_content/reference/native-aot.md documents them as the one shape
                         that does not work natively, and Jint.AotExample pins five of them as
                         KnownAotGaps. They are not suppressed because they are not safe, and they do not
                         get [RequiresDynamicCode] because no signature in Jint predicts the type

@@ -6,6 +6,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 import { changedOptions, decodeState, defaultOptions, encodeState, normalizeOptions, toCSharp } from "../_content/assets/playground/state.js";
 import { compareOutputs, outputLines } from "../_content/assets/playground/compare.js";
+import { Host } from "../_content/assets/playground/host.js";
 
 const formatter = vm.runInNewContext(readFileSync(new URL("../_content/assets/playground/runtime/format.js", import.meta.url), "utf8"));
 const inContext = code => vm.runInNewContext(code);
@@ -114,4 +115,50 @@ test("the formatter formats console arguments", () => {
     "│ 1       │ 2 │ 'x' │",
     "└─────────┴───┴─────┘"
   ].join("\n"));
+});
+
+/** An engine that starts when the test says so, and records what the host does with it. */
+class FakeHost extends Host {
+  backstopMs = 20;
+  log = [];
+  started = new Promise(resolve => { this.finishStart = resolve; });
+  start() { return this.started; }
+  post({ id, request }) { this.log.push(`post ${id} ${request}`); }
+  kill() { this.log.push("kill"); }
+}
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+test("a run that starts while the engine loads takes the place of the earlier one", async () => {
+  const host = new FakeHost();
+  const first = host.run("first", 10, () => {});
+  const second = host.run("second", 1000, () => {});
+  assert.equal((await first).status, "stopped");
+  host.finishStart();
+  // Longer than the first run's limit: it must not end the second one.
+  await wait(60);
+  assert.deepEqual(host.log, ["post 2 second"]);
+  host.receive({ id: 1, type: "done", result: { status: "ok", value: "late" } });
+  host.receive({ id: 2, type: "done", result: { status: "ok", value: "2" } });
+  assert.deepEqual(await second, { status: "ok", value: "2" });
+});
+
+test("a run that is stopped while the engine loads never runs", async () => {
+  const host = new FakeHost();
+  const run = host.run("code", 10, () => {});
+  host.stop();
+  host.finishStart();
+  assert.equal((await run).status, "stopped");
+  await wait(60);
+  assert.deepEqual(host.log, []);
+});
+
+test("a run that does not end is ended after its limit, and stop ends one at once", async () => {
+  const host = new FakeHost();
+  host.finishStart();
+  assert.equal((await host.run("endless", 10, () => {})).status, "timeout");
+  const stopped = host.run("endless", 1000, () => {});
+  await wait(0);
+  host.stop();
+  assert.equal((await stopped).status, "stopped");
+  assert.deepEqual(host.log, ["post 1 endless", "kill", "post 2 endless", "kill"]);
 });

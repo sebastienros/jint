@@ -80,6 +80,7 @@ These are already off: .NET namespaces, `GetType()`, reflection, modules, `requi
 - **Check the length of the script** before you pass it to Jint. Parsing has no limit.
 - **Give away little.** Every object and function that you pass in is a permission. Pass small functions and plain data, not services or database objects. `AllowClrWrite(false)` does not stop methods that change something.
 - **Check every argument** in your functions, and who asks. Limit how often they run and how much they return.
+- **Limit the memory of the process.** `LimitMemory` [does not stop one large step](constraints.md#know-what-a-limit-does-not-cover).
 - **Limit the whole request** with `OperationDeadlineConstraint`. The other limits [start again at each call](constraints.md#limit-several-calls-together).
 - **Read results carefully.** Accept the types that you expect. `ToObject()` of a large result is not limited.
 - **Use a new engine for each user.** A [global snapshot](performance.md#reuse-an-engine) does not remove changes to `Object.prototype`, modules or your objects.
