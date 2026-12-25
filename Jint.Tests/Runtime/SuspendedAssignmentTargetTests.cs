@@ -3,8 +3,8 @@
 namespace Jint.Tests.Runtime;
 
 /// <summary>
-/// The name that <c>x = await y</c> stores to is looked up once, before <c>y</c>. What happens to the bindings during
-/// the wait must not change where the value goes.
+/// The name that <c>x = await y</c> stores to is looked up once, before <c>y</c>. What happens to the bindings until
+/// the value is there must not change where it goes. The same holds for the names in a pattern.
 /// </summary>
 /// <remarks>
 /// These cases change the global object or run a direct <c>eval</c>, so each has an engine of its own. The cases for
@@ -59,6 +59,30 @@ public class SuspendedAssignmentTargetTests
         return [x.name, x.n];
         """;
 
+    private const string NamesOfPatterns = """
+        const hide = () => { scope.x = 5; return 1; };
+        const lazy = () => Object.defineProperty([], 0, { get: hide });
+        const steps = { *[Symbol.iterator]() { yield; yield hide(); } };
+        const show = (x, scope) => JSON.stringify([x, scope]);
+        let scope = {}, d;
+        """;
+
+    private const string UnresolvableNameInAPattern = """
+        'use strict';
+        [x = «globalThis.x = 1, 2»] = [];
+        return x;
+        """;
+
+    [TestCase(NamesOfPatterns + "let x = 0; with (scope) { [x = «hide()»] = []; } return show(x, scope);", """[1,{"x":5}]""")]
+    [TestCase(NamesOfPatterns + "let x = 0; with (scope) { [x, d = «2»] = lazy(); } return show(x, scope);", """[1,{"x":5}]""")]
+    [TestCase(NamesOfPatterns + "let x = 0; with (scope) { [d = «2», x] = steps; } return show(x, scope);", """[1,{"x":5}]""")]
+    [TestCase(NamesOfPatterns + "let x = 0; with (scope) { [[d = «2»] = [], ...x] = steps; } return show(x, scope);", """[[1],{"x":5}]""")]
+    [TestCase(NamesOfPatterns + "let x = 0; with (scope) { [...x] = lazy(); } return show(x, «scope»);", """[[1],{"x":5}]""")]
+    [TestCase(NamesOfPatterns + "let x = 0; with (scope) { ({ d = «2», ...x } = { get a() { return hide(); } }); } return show(x, scope);", """[{"a":1},{"x":5}]""")]
+    [TestCase(NamesOfPatterns + "let x = 0; with (scope) { ({ a: x = «hide()» } = {}); } return show(x, scope);", """[1,{"x":5}]""")]
+    [TestCase(NamesOfPatterns + "with (scope) { var [x = «hide()»] = []; } return show(x, scope);", """[1,{"x":5}]""")]
+    [TestCase(NamesOfPatterns + "with (scope) { for (var [x = «hide()»] of [[]]); } return show(x, scope);", """[1,{"x":5}]""")]
+    [TestCase(UnresolvableNameInAPattern, "ReferenceError")]
     [TestCase(UnresolvableNameThatAppears, "ReferenceError")]
     [TestCase(UnresolvableNameThatAppearsInSloppyCode, "2")]
     [TestCase(GlobalThatDisappears, "ReferenceError")]

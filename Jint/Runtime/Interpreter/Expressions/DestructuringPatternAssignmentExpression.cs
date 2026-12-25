@@ -388,23 +388,15 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
                     continue;
                 }
 
-                if (left is Identifier identifier)
+                if (left is Identifier or MemberExpression)
                 {
-                    var value = iterator is null
-                        ? StepIndexed(array, arrayOperations, i, ref done)
-                        : StepValue(iterator, ref done);
-
-                    AssignToIdentifier(engine, identifier.Name, value, environment, checkReference);
-                }
-                else if (left is MemberExpression me)
-                {
-                    var reference = GetReferenceFromMember(context, me);
+                    var reference = ResolveTarget(context, left, environment)!;
 
                     var value = iterator is null
                         ? StepIndexed(array, arrayOperations, i, ref done)
                         : StepValue(iterator, ref done);
 
-                    AssignToReference(engine, reference, value, environment);
+                    AssignToReference(engine, reference, value, environment, checkReference);
                 }
                 else if (left is DestructuringPattern dp)
                 {
@@ -417,11 +409,7 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
                 }
                 else if (left is RestElement restElement)
                 {
-                    Reference? reference = null;
-                    if (restElement.Argument is MemberExpression memberExpression)
-                    {
-                        reference = GetReferenceFromMember(context, memberExpression);
-                    }
+                    var reference = ResolveTarget(context, restElement.Argument, environment);
 
                     JsArray rest;
                     if (iterator is null)
@@ -473,17 +461,13 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
                         rest.SetLength(index);
                     }
 
-                    if (restElement.Argument is Identifier leftIdentifier)
+                    if (reference is not null)
                     {
-                        AssignToIdentifier(engine, leftIdentifier.Name, rest, environment, checkReference);
-                    }
-                    else if (restElement.Argument is DestructuringPattern bp)
-                    {
-                        ProcessPatterns(context, bp, rest, environment);
+                        AssignToReference(engine, reference, rest, environment, checkReference);
                     }
                     else
                     {
-                        AssignToReference(engine, reference!, rest, environment);
+                        ProcessPatterns(context, (DestructuringPattern) restElement.Argument, rest, environment);
                     }
                 }
                 else if (left is AssignmentPattern assignmentPattern)
@@ -494,11 +478,7 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
                     // 3. Then apply initializer if value is undefined
                     // 4. Then PutValue(lref, v)
 
-                    Reference? memberReference = null;
-                    if (assignmentPattern.Left is MemberExpression memberExpr)
-                    {
-                        memberReference = GetReferenceFromMember(context, memberExpr);
-                    }
+                    var reference = ResolveTarget(context, assignmentPattern.Left, environment);
 
                     var value = iterator is null
                         ? StepIndexed(array, arrayOperations, i, ref done)
@@ -511,17 +491,13 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
                         value = EvaluateInitializer(context, assignmentPattern, property: null, Build(assignmentPattern.Right));
                     }
 
-                    if (memberReference is not null)
+                    if (reference is not null)
                     {
-                        AssignToReference(engine, memberReference, value, environment);
+                        AssignToReference(engine, reference, value, environment, checkReference);
                     }
-                    else if (assignmentPattern.Left is Identifier leftIdentifier)
+                    else
                     {
-                        AssignToIdentifier(engine, leftIdentifier.Name, value, environment, checkReference);
-                    }
-                    else if (assignmentPattern.Left is DestructuringPattern bp)
-                    {
-                        ProcessPatterns(context, bp, value, environment);
+                        ProcessPatterns(context, (DestructuringPattern) assignmentPattern.Left, value, environment);
                     }
                 }
                 else
@@ -582,21 +558,9 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
                 processedProperties?.Add(sourceKey);
                 if (p.Value is AssignmentPattern assignmentPattern)
                 {
-                    // Per ECMAScript spec (KeyedDestructuringAssignmentEvaluation / KeyedBindingInitialization):
-                    // If target is MemberExpression, evaluate lref first, then get value
-                    // For binding patterns (environment != null), ResolveBinding before GetV (spec 14.3.3.3 step 2-3)
-                    Reference? memberReference = null;
-                    Reference? bindingRef = null;
-                    if (assignmentPattern.Left is MemberExpression memberExpr)
-                    {
-                        memberReference = GetReferenceFromMember(context, memberExpr);
-                    }
-                    else if (assignmentPattern.Left is Identifier leftId)
-                    {
-                        var target = leftId ?? identifier;
-                        bindingRef = context.Engine.ResolveBinding(target!.Name, environment);
-                    }
-
+                    // KeyedDestructuringAssignmentEvaluation / KeyedBindingInitialization: the target is resolved
+                    // before the property is read, and the initializer runs after the read.
+                    var reference = ResolveTarget(context, assignmentPattern.Left, environment);
                     var value = source.Get(sourceKey);
 
                     // Only an initializer the engine actually ran is a NamedEvaluation; a supplied value is bound
@@ -606,37 +570,13 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
                         value = EvaluateInitializer(context, assignmentPattern, p, Build(assignmentPattern.Right));
                     }
 
-                    if (memberReference is not null)
+                    if (reference is not null)
                     {
-                        AssignToReference(context.Engine, memberReference, value, environment);
-                    }
-                    else if (assignmentPattern.Left is DestructuringPattern bp)
-                    {
-                        ProcessPatterns(context, bp, value, environment);
+                        AssignToReference(context.Engine, reference, value, environment, checkReference);
                     }
                     else
                     {
-                        var target = assignmentPattern.Left as Identifier ?? identifier;
-
-                        if (bindingRef is not null)
-                        {
-                            if (environment is not null)
-                            {
-                                bindingRef.InitializeReferencedBinding(value, DisposeHint.Normal);
-                            }
-                            else
-                            {
-                                if (checkReference && bindingRef.IsUnresolvableReference && context.Engine.ExecutionContext.Strict)
-                                {
-                                    Throw.ReferenceError(context.Engine.Realm, bindingRef);
-                                }
-                                context.Engine.PutValue(bindingRef, value);
-                            }
-                        }
-                        else
-                        {
-                            AssignToIdentifier(context.Engine, target!.Name, value, environment, checkReference);
-                        }
+                        ProcessPatterns(context, (DestructuringPattern) assignmentPattern.Left, value, environment);
                     }
                 }
                 else if (p.Value is DestructuringPattern dp)
@@ -644,56 +584,31 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
                     var value = source.Get(sourceKey);
                     ProcessPatterns(context, dp, value, environment);
                 }
-                else if (p.Value is MemberExpression memberExpression)
-                {
-                    var reference = GetReferenceFromMember(context, memberExpression);
-                    var value = source.Get(sourceKey);
-                    AssignToReference(context.Engine, reference, value, environment);
-                }
                 else
                 {
-                    var identifierReference = p.Value as Identifier;
-                    var target = identifierReference ?? identifier;
-
-                    // Per spec 14.3.3.3 step 2-3: ResolveBinding before GetV
-                    var lhs = context.Engine.ResolveBinding(target!.Name, environment);
+                    var reference = ResolveTarget(context, p.Value, environment)!;
                     var value = source.Get(sourceKey);
-
-                    if (environment is not null)
-                    {
-                        lhs.InitializeReferencedBinding(value, DisposeHint.Normal);
-                    }
-                    else
-                    {
-                        if (checkReference && lhs.IsUnresolvableReference && context.Engine.ExecutionContext.Strict)
-                        {
-                            Throw.ReferenceError(context.Engine.Realm, lhs);
-                        }
-                        context.Engine.PutValue(lhs, value);
-                    }
+                    AssignToReference(context.Engine, reference, value, environment, checkReference);
                 }
             }
             else
             {
                 var restElement = (RestElement) pattern.Properties[i];
-                if (restElement.Argument is Identifier leftIdentifier)
+                if (restElement.Argument is Identifier or MemberExpression)
                 {
+                    // RestDestructuringAssignmentEvaluation and RestBindingInitialization resolve the target first
+                    // (https://tc39.es/ecma262/#sec-runtime-semantics-restdestructuringassignmentevaluation).
+                    var reference = ResolveTarget(context, restElement.Argument, environment)!;
+
                     // Shape-building target: CopyDataProperties adds flow through CreateDataProperty,
                     // interning the rest object's layout (or deopting on integer-like keys).
                     var rest = context.Engine.Realm.Intrinsics.Object.ConstructShapeBuilding();
                     source.CopyDataProperties(rest, processedProperties);
-                    AssignToIdentifier(context.Engine, leftIdentifier.Name, rest, environment, checkReference);
+                    AssignToReference(context.Engine, reference, rest, environment, checkReference);
                 }
                 else if (restElement.Argument is DestructuringPattern bp)
                 {
                     ProcessPatterns(context, bp, argument, environment);
-                }
-                else if (restElement.Argument is MemberExpression memberExpression)
-                {
-                    var left = GetReferenceFromMember(context, memberExpression);
-                    var rest = context.Engine.Realm.Intrinsics.Object.ConstructShapeBuilding();
-                    source.CopyDataProperties(rest, processedProperties);
-                    AssignToReference(context.Engine, left, rest, environment);
                 }
                 else
                 {
@@ -705,22 +620,49 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
         return JsValue.Undefined;
     }
 
+    /// <summary>
+    /// Writes a resolved target: initializes it for a binding pattern, puts through it for an assignment.
+    /// </summary>
     private static void AssignToReference(
         Engine engine,
         Reference lhs,
-        JsValue v,
-        Environment? environment)
+        JsValue value,
+        Environment? environment,
+        bool checkReference)
     {
-        if (environment is null)
+        if (environment is not null)
         {
-            engine.PutValue(lhs, v);
+            lhs.InitializeReferencedBinding(value, DisposeHint.Normal);
+            return;
         }
-        else
+
+        if (checkReference && lhs.IsUnresolvableReference && engine.ExecutionContext.Strict)
         {
-            lhs.InitializeReferencedBinding(v, DisposeHint.Normal);
+            Throw.ReferenceError(engine.Realm, lhs);
         }
-        engine._referencePool.Return(lhs);
+
+        engine.PutValue(lhs, value);
+
+        // Only a member's reference was rented; ResolveBinding makes a new one.
+        if (lhs.IsPropertyReference)
+        {
+            engine._referencePool.Return(lhs);
+        }
     }
+
+    /// <summary>
+    /// Resolves the target of an element, a property or a rest element. The caller does it before it steps the
+    /// iterator, reads the property or collects the rest, since each of these, and a default after them, can run script
+    /// that adds or deletes a binding (https://tc39.es/ecma262/#sec-runtime-semantics-iteratordestructuringassignmentevaluation).
+    /// Null for a nested pattern, which resolves its own targets.
+    /// </summary>
+    private static Reference? ResolveTarget(EvaluationContext context, Node target, Environment? environment)
+        => target switch
+        {
+            Identifier identifier => context.Engine.ResolveBinding(identifier.Name, environment),
+            MemberExpression member => GetReferenceFromMember(context, member),
+            _ => null,
+        };
 
     private static Reference GetReferenceFromMember(EvaluationContext context, MemberExpression memberExpression)
     {
@@ -752,27 +694,5 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
         }
 
         return initializer.GetValue(context);
-    }
-
-    private static void AssignToIdentifier(
-        Engine engine,
-        string name,
-        JsValue rval,
-        Environment? environment,
-        bool checkReference = true)
-    {
-        var lhs = engine.ResolveBinding(name, environment);
-        if (environment is not null)
-        {
-            lhs.InitializeReferencedBinding(rval, DisposeHint.Normal);
-        }
-        else
-        {
-            if (checkReference && lhs.IsUnresolvableReference && engine.ExecutionContext.Strict)
-            {
-                Throw.ReferenceError(engine.Realm, lhs);
-            }
-            engine.PutValue(lhs, rval);
-        }
     }
 }

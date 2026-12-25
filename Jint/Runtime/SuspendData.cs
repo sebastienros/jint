@@ -85,9 +85,8 @@ internal sealed class DestructuringSuspendData : SuspendData
     public bool PendingValueIsFinal { get; set; }
 
     /// <summary>
-    /// The suspended element's target, when it was resolved before the suspension: a member expression evaluated
-    /// before the step or the read, or an object pattern's binding resolved before the read. The resume writes
-    /// through it, and it goes back to the reference pool only then.
+    /// The suspended element's target, resolved before the step or the read, when it is no nested pattern. The resume
+    /// writes through it.
     /// </summary>
     public Reference? PendingTarget { get; set; }
 }
