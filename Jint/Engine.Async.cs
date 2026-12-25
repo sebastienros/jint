@@ -199,22 +199,30 @@ public partial class Engine
                 // One Task.Delay per idle wait, and only while such work pends; an engine with none takes
                 // the first branch and is byte-for-byte what it was.
                 var untilNextWork = TimeUntilNextPumpScheduledWork();
+                var wake = Task.CompletedTask;
                 if (untilNextWork is not { } untilDue)
                 {
-                    await eventLoop.WaitForEventAsync(effectiveCt).ConfigureAwait(false);
+                    wake = eventLoop.WaitForEventAsync(effectiveCt);
                 }
                 else if (untilDue > TimeSpan.Zero)
                 {
-                    await eventLoop.WaitForEventAsync(untilDue, effectiveCt).ConfigureAwait(false);
+                    wake = eventLoop.WaitForEventAsync(untilDue, effectiveCt);
                 }
                 else if (eventLoop.IsRunningJob)
                 {
                     // Due now, but nested inside a job this thread cannot run the queue at all, so waiting is
                     // what keeps the loop from spinning hot on work nobody present can promote.
-                    await eventLoop.WaitForEventAsync(effectiveCt).ConfigureAwait(false);
+                    wake = eventLoop.WaitForEventAsync(effectiveCt);
                 }
 
                 // Otherwise something is due and can be promoted: fall straight through to the pump.
+
+                // Read again now that the wait is registered. A promise can be settled by a drain on another
+                // thread, and the wake at the end of that drain reaches only the waits registered before it.
+                if (promise.State == PromiseState.Pending)
+                {
+                    await wake.ConfigureAwait(false);
+                }
 
                 // Woke up — take ownership of the event loop for this processing cycle.
                 // Setting _waitingThreadId prevents any other thread from processing

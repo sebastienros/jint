@@ -82,7 +82,7 @@ internal sealed record EventLoop
 
     /// <summary>
     /// Async wake signals registered by callers of <see cref="WaitForEventAsync(CancellationToken)"/>.
-    /// Each call appends its own TCS so that <see cref="Enqueue(in EventLoopJob)"/> can wake every
+    /// Each call appends its own TCS so that <see cref="Wake"/> can wake every
     /// outstanding waiter — supporting concurrent awaiters on a single engine
     /// (e.g. a caller that <c>await</c>s two engine-internal promises in parallel
     /// via <c>Task.WhenAll</c>). Replaces an earlier single-field design that
@@ -93,7 +93,7 @@ internal sealed record EventLoop
     private List<TaskCompletionSource<bool>>? _waiters;
 
     /// <summary>
-    /// The synchronous counterpart of the async waiters above: set on every <see cref="Enqueue(in EventLoopJob)"/>
+    /// The synchronous counterpart of the async waiters above: set on every <see cref="Wake"/>
     /// so a thread blocked in <see cref="WaitForWork"/> — the drain behind a synchronous
     /// <c>Engine.Modules.Import</c> waiting out an asynchronous load — wakes when the settle arrives instead
     /// of running out its poll interval. Lazily allocated exactly like <see cref="JsPromise.CompletedEvent"/>,
@@ -150,9 +150,16 @@ internal sealed record EventLoop
     public void Enqueue(in EventLoopJob job)
     {
         _events.Enqueue(job);
+        Wake();
+    }
 
-        // Null means no thread has ever block-drained this engine, so there is nobody to wake. The enqueue
-        // above and WaitForWork's event-creation are both full fences, so whichever of the two raced ahead,
+    /// <summary>
+    /// Wakes everyone waiting on this loop, because a job was queued or because a drain that ran one has ended.
+    /// </summary>
+    private void Wake()
+    {
+        // Null means no thread has ever block-drained this engine, so there is nobody to wake. An enqueue
+        // and WaitForWork's event-creation are both full fences, so whichever of the two raced ahead,
         // either this read sees the event or the waiter's queue check sees the job.
         Volatile.Read(ref _workArrived)?.Set();
 
@@ -215,10 +222,15 @@ internal sealed record EventLoop
     /// Used by the async API path (EvaluateAsync/ExecuteAsync/InvokeAsync) to avoid
     /// blocking a thread during IO-bound operations. During the wait, zero threads
     /// are consumed. Multiple concurrent waiters are supported — each registers its
-    /// own TCS and is signaled on every <see cref="Enqueue(in EventLoopJob)"/>.
+    /// own TCS and is signaled on every <see cref="Enqueue(in EventLoopJob)"/>, and when a drain
+    /// that ran a job ends.
     /// </summary>
+    /// <remarks>
+    /// What the caller waits for may have come about, with its wake, before this call registered. So the
+    /// caller reads its own condition once more between this call and the await.
+    /// </remarks>
     /// <param name="cancellationToken">Token to observe for cancellation.</param>
-    /// <returns>A task that completes when events are available or cancellation is requested.</returns>
+    /// <returns>A task that completes when the caller should look again or cancellation is requested.</returns>
     public Task WaitForEventAsync(CancellationToken cancellationToken)
     {
         // Fast path: already have events queued
@@ -236,9 +248,9 @@ internal sealed record EventLoop
 
         // Double-check after registration to close the race window where an event
         // was enqueued between our IsEmpty check and the list insertion. Self-signal
-        // rather than removing from the list — Enqueue's broadcast TrySetResult on
+        // rather than removing from the list — the broadcast TrySetResult of Wake on
         // an already-completed TCS is a no-op, so leaving the entry costs nothing
-        // beyond a single GC root until the next Enqueue clears the list.
+        // beyond a single GC root until the next Wake clears the list.
         if (!_events.IsEmpty)
         {
             tcs.TrySetResult(true);
@@ -263,7 +275,7 @@ internal sealed record EventLoop
     /// One <see cref="Task.Delay(TimeSpan, CancellationToken)"/> per idle wait, and only while such work is
     /// actually pending; an engine with none keeps taking the unbounded overload and allocates nothing extra.
     /// If the delay wins the race, the wake registration the wait made stays in the waiter list until the next
-    /// <see cref="Enqueue(in EventLoopJob)"/> clears it. That is deliberately harmless: the broadcast
+    /// <see cref="Wake"/> clears it. That is deliberately harmless: the broadcast
     /// completes an already-completed or abandoned <see cref="TaskCompletionSource{TResult}"/> as a no-op, so
     /// a stale entry costs one GC root and nothing else — the same trade the double-check in the unbounded
     /// overload already makes.
@@ -317,6 +329,7 @@ internal sealed record EventLoop
             return;
         }
 
+        var ranJob = false;
         try
         {
             while (true)
@@ -349,12 +362,22 @@ internal sealed record EventLoop
                 }
 
                 // note that a job can enqueue new events
+                ranJob = true;
                 job.Run(engine);
             }
         }
         finally
         {
             Interlocked.Exchange(ref _isProcessing, 0);
+
+            // A waiter the enqueue woke while this drain was running could run nothing itself, so it is
+            // waiting again, and settling its promise enqueues nothing that would wake it. Only a drain that
+            // ran a job can have settled one: waking after an empty drain would have two waiters wake each
+            // other for ever.
+            if (ranJob)
+            {
+                Wake();
+            }
         }
     }
 }

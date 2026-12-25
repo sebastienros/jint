@@ -9,7 +9,10 @@ namespace Jint.Native;
 
 internal sealed class JsPromise : ObjectInstance
 {
-    internal PromiseState State { get; private set; }
+    // volatile, and written after the value: an asynchronous wait may read both on another thread.
+    private volatile PromiseState _state;
+
+    internal PromiseState State => _state;
 
     // valid only in settled state (Fulfilled or Rejected)
     internal JsValue Value { get; private set; } = null!;
@@ -204,7 +207,7 @@ internal sealed class JsPromise : ObjectInstance
 
     private void Settle(PromiseState state, JsValue result)
     {
-        State = state;
         Value = result;
+        _state = state;
     }
 }
