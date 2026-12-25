@@ -10,7 +10,7 @@ namespace Jint.Tests.PublicInterface;
 /// What a wait for a promise or for scheduled work does when the engine's own invited guest has the engine: a
 /// host callback, or the settling of a host promise, that took its turn on another thread between
 /// <c>Evaluate</c> returning and the host coming back to unwrap or to pump. The wait lets it finish, within its
-/// own bound; an ordinary entry of another thread still refuses the wait at once. docs/guide/thread-safety.md
+/// own bound; an ordinary entry of another thread still refuses the wait at once. docs/_content/guide/thread-safety.md
 /// states the contract.
 /// </summary>
 /// <remarks>

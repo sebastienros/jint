@@ -352,8 +352,8 @@ public class AsyncEntryCancellationTests
     public async Task AHostThatAlsoRegisteredObserveCancellationGetsTheEntrysExceptionForAPreCancelledToken()
     {
         // Nothing runs for a token already cancelled, so the registered constraint is never checked: the
-        // call fails the way every *Async call does, which is the migration guide's "what could break" for
-        // a host that caught only ExecutionCanceledException.
+        // call fails the way every *Async call does, which a host that caught only
+        // ExecutionCanceledException has to know (docs/_content/upgrade/async.md).
         using var cts = new CancellationTokenSource();
         cts.Cancel();
         var engine = new Engine(options => options.ObserveCancellation(cts.Token));

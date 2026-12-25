@@ -40,4 +40,4 @@ targeting frameworks that cannot be compiled with Native AOT.
 The NuGet tool requires the .NET 10 SDK to install its platform-specific package; the standalone release
 downloads require neither the SDK nor a .NET runtime. See [tool installation](../packages/jint-browser-tool/installation.md).
 
-See the [Jint 5 migration guide](../upgrade/index.md) for the complete compatibility contract.
+The [upgrade guide](../upgrade/index.md) lists what changed since 4.x.

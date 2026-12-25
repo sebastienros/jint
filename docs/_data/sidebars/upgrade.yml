@@ -1,6 +1,7 @@
 - label: Upgrade from 4.x
   items:
-  - /upgrade/
+  - label: Start here
+    link: /upgrade/
   - /upgrade/names/
   - /upgrade/clr/
   - /upgrade/values/

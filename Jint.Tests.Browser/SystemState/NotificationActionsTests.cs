@@ -30,8 +30,8 @@ using Browser = global::Jint.Browser.Browser;
 /// </para>
 /// <para>
 /// Every expected answer, message included, is Microsoft Edge 156's (Chromium), driven headless with <c>--dump-dom</c>,
-/// except the close: Chromium leaves the iterator open, where Jint follows the convention of §4.220 of the migration
-/// guide. The rows Edge was not asked (an enumeration value other than <c>bogus</c>, a <c>null</c> <c>placeholder</c>)
+/// except the close: Chromium leaves the iterator open, where Jint closes it, as it does for every
+/// other sequence. The rows Edge was not asked (an enumeration value other than <c>bogus</c>, a <c>null</c> <c>placeholder</c>)
 /// follow WebIDL's enumeration and nullable conversions (https://webidl.spec.whatwg.org/#es-enumeration), and say so.
 /// </para>
 /// </summary>

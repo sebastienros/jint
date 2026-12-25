@@ -4,7 +4,7 @@
 //   dotnet run tools/docs/docs.cs -- samples            copy the compiled samples into the pages
 //   dotnet run tools/docs/docs.cs -- samples --check    fail when a page has an old copy
 //   dotnet run tools/docs/docs.cs -- inputs             what the site takes from the code: API reference and playground
-//   dotnet run tools/docs/docs.cs -- build              check the samples, make the inputs, build and check the site
+//   dotnet run tools/docs/docs.cs -- build              check and compile the samples, make the inputs, build and check the site
 //
 // `dotnet douze serve -s docs` shows the site while you write. It works without the inputs, then without their pages.
 using System.Diagnostics;
@@ -20,7 +20,7 @@ return args switch
     ["samples"] => Samples(check: false),
     ["samples", "--check"] => Samples(check: true),
     ["inputs"] => await Inputs(),
-    ["build"] => Samples(check: true) is not 0 and var stale ? stale : await Inputs() is not 0 and var failed ? failed : Site(),
+    ["build"] => Samples(check: true) is 0 && Compile() is 0 && await Inputs() is 0 ? Site() : 1,
     _ => Fail("Usage: dotnet run tools/docs/docs.cs -- samples [--check] | inputs | build"),
 };
 
@@ -87,6 +87,9 @@ int Samples(bool check)
     return check && old > 0 ? Fail("Run `dotnet run tools/docs/docs.cs -- samples` and commit the pages.") : 0;
 }
 
+// The samples of 5 use the libraries of this commit, those of 4.x the released package.
+int Compile() => Files(Path.Combine(docs, "snippets"), "*.csproj").Sum(project => Run("dotnet", "build", Name(project), "-c", "Release", "-v", "quiet", "-nologo"));
+
 async Task<int> Inputs()
 {
     // The API reference of 5 is that of this commit. Jint.Browser.Mcp references the four other libraries.
@@ -96,9 +99,10 @@ async Task<int> Inputs()
         return build;
     }
 
-    foreach (string file in Files(Path.Combine(root, "artifacts/bin/Jint.Browser.Mcp/release_net10.0"), "Jint*", nested: false).Where(file => file.EndsWith(".dll") || file.EndsWith(".xml")))
+    foreach (string library in new[] { "Jint", "Jint.HtmlParser", "Jint.DevTools", "Jint.Browser", "Jint.Browser.Mcp" })
     {
-        File.Copy(file, Path.Combine(current, Path.GetFileName(file)));
+        File.Copy(Path.Combine(root, "artifacts/bin/Jint.Browser.Mcp/release_net10.0", library + ".dll"), Path.Combine(current, library + ".dll"));
+        File.Copy(Path.Combine(root, "artifacts/bin/Jint.Browser.Mcp/release_net10.0", library + ".xml"), Path.Combine(current, library + ".xml"));
     }
 
     // The API reference of 4.x is that of the released package which docs/_data/versions.yml names.
@@ -166,7 +170,7 @@ int Run(string command, params string[] arguments)
 
 static IEnumerable<string> Files(string folder, string pattern, bool nested = true) => Directory
     .EnumerateFiles(folder, pattern, nested ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly)
-    .Where(file => !Regex.IsMatch(file, @"[\\/](bin|obj)[\\/]")).Order(StringComparer.Ordinal);
+    .Where(file => !Regex.IsMatch(Path.GetRelativePath(folder, file), @"(^|[\\/])(bin|obj)[\\/]")).Order(StringComparer.Ordinal);
 
 string Name(string file) => Path.GetRelativePath(root, file).Replace('\\', '/');
 

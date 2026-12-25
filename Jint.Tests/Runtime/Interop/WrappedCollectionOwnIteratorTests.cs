@@ -207,10 +207,10 @@ public class WrappedCollectionOwnIteratorTests
     }
 
     /// <summary>
-    /// The migration guide's example, under the default options, where only Object.defineProperty can install one.
+    /// The example a host would write, under the default options, where only Object.defineProperty can install one.
     /// </summary>
     [Test]
-    public void TheMigrationGuideExampleHolds()
+    public void AnIteratorDefinedByScriptIsUsed()
     {
         var engine = new Engine();
         engine.SetValue("list", new List<int> { 1, 2 });

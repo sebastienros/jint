@@ -1,92 +1,79 @@
 # Jint documentation
 
-The documentation site is built with VitePress.
+The pages of <https://sebastienros.github.io/jint/>, built with [Douze](https://github.com/sebastienros/douze). You need the .NET SDK and nothing else.
 
-## Run locally
+| Folder | What is in it |
+|---|---|
+| `_content/` | The pages. `guide/`, `packages/`, `reference/` and `architecture/` describe Jint 5, `4.x/` the stable version, `upgrade/` the way from one to the other |
+| `_data/` | Menus (`sidebar.yml`, `sidebars/`), versions, redirects, and `changes/`, one file per change from 4.x to 5 |
+| `_includes/` | What differs from the theme of Douze |
+| `snippets/` | The samples that the pages show. They compile |
+| `tests/` | Tests of the playground's scripts |
+| `design/`, `integration/`, `releases/`, `benchmarks/` | Notes for contributors. They are not on the site |
 
-From the repository root:
+## Write
 
-```bash
-cd docs
-npm ci
-npm run dev
+From the root of the repository:
+
+```shell
+dotnet tool restore
+dotnet douze serve -s docs
 ```
 
-VitePress prints the local URL, normally `http://localhost:5173/`.
+The site opens at <http://localhost:8080/jint/> and reloads when you save. The API reference and the playground are missing until you run `dotnet run tools/docs/docs.cs -- inputs` once, which builds them from the code.
 
-## Build the production site
+- Say first what the reader came for, then the rules, then the rare cases. Prefer a sample or a table to a paragraph.
+- Each page has a `title` and a one-sentence `description` in the front matter. The site shows both, so the text does not repeat them.
+- Link to other pages with relative paths to their files, such as `constraints.md#limit-one-call`.
+- A diagram is a `mermaid` block with a title and an `accDescr`. It replaces text, and is at most three boxes wide, to fit a phone.
 
-```bash
-cd docs
-npm ci
-npm run build
-npm run check-links
-npm run preview
+## Show a sample
+
+Write it as a region in `snippets/Jint.Documentation.Samples`, or in `snippets/Jint.Documentation.Samples.V4` for a page of 4.x:
+
+```csharp
+#region docs:guide-evaluate
+var answer = new Engine().Evaluate("6 * 7").AsNumber();
+#endregion
 ```
 
-GitHub Actions runs the same production build for pull requests. A push to
-`main` that changes the site or its workflow publishes the result to GitHub
-Pages.
-
-The link checker reads the generated site under its configured base path. It
-validates internal pages, assets, and heading anchors without requesting
-external URLs, so links to packages or services that are not published yet do
-not block the build.
-
-## Validate documentation changes
-
-From `docs/`:
-
-```bash
-npm run test:tools
-npm run samples:check
-dotnet build snippets/Jint.Documentation.Samples/Jint.Documentation.Samples.csproj -c Release
-npm run playground:publish
-DOCS_BASE=/jint/ npm run build
-DOCS_BASE=/jint/ npm run check-links
-npm run lint
-```
-
-## Playground
-
-The playground page (`playground.md`) runs JavaScript in Jint, compiled to
-WebAssembly, and in the browser's own engine. Its Jint side is the
-`Jint.Playground` project, which is published into `public/playground-runtime/`
-(git-ignored). Publish it once before `npm run dev` or `npm run build`, and again
-after changing the engine:
-
-```bash
-cd docs
-npm run playground:publish
-npm run dev
-```
-
-Without it, the page loads and runs code in the browser's engine only. The page
-logic is under `.vitepress/theme/playground/`, and `npm run test:tools` tests its
-link state, its option clamping, its output comparison, and the value formatter
-both engines share. See [`Jint.Playground/README.md`](../Jint.Playground/README.md)
-for how the two engines are isolated.
-
-## Compiled C# samples
-
-High-traffic examples are maintained as `#region docs:name` blocks in
-`snippets/Jint.Documentation.Samples`. The sample project compiles in Release,
-and the Markdown references each region with stable markers:
+Name it on the page, and run `dotnet run tools/docs/docs.cs -- samples`, which copies the code between the two comments. Commit the page too: GitHub and nuget.org show it as well.
 
 ```markdown
-<!-- snippet: name -->
+<!-- snippet: guide-evaluate -->
 <!-- endSnippet -->
 ```
 
-Run `npm run samples:sync` after changing a sample. Commit the resulting
-Markdown so GitHub, NuGet.org, and the documentation site all show the reviewed
-code. CI runs `npm run samples:check` and fails if a block is stale or missing.
+## Record a change for the upgrade guide
 
-## Native parser documentation
+A pull request that changes what an application on 4.x relies on adds one file to `_data/changes/`, also when everything still compiles. The upgrade guide builds its tables from them.
 
-The [docs-site API guide](packages/jint-htmlparser/index.md) covers standalone API usage with compiled
-examples. The [package README](https://github.com/sebastienros/jint/blob/main/Jint.HtmlParser/README.md)
-covers standalone embedding. The [contributor guide](https://github.com/sebastienros/jint/blob/main/Jint.HtmlParser/CONTRIBUTING.md)
-covers parser contracts, regeneration, corpora and package verification, and the
-[acceptance tracker](design/html-parser-completeness.md) records open gates. Markdown lint covers both
-package and contributor documents; the instruction guardian tests check parser routing and local anchors.
+```yaml
+page: limits
+kind: change
+title: "`LimitExecutionTime` counts work, not waiting"
+v4: "The clock ran on while the script awaited; the script then failed with `TimeoutException`."
+v5: "The clock stops while the engine waits. `PromiseTimeout`, 10 seconds by default, still limits the wait."
+todo: "To limit the total time, pass a `CancellationToken` to the `*Async` call. `OperationDeadlineConstraint` acts only when script runs."
+refs: [4955]
+```
+
+| Field | Value |
+|---|---|
+| `page` | The page of `_content/upgrade/` that shows it |
+| `kind` | `change` if a reader may have to act. `fix` if the old result was wrong and nobody has to do anything: then `v4`, `v5` and `todo` are left out |
+| `v4`, `v5`, `todo` | At most 20 words each. A test checks it. Longer explanations belong on the page of the feature |
+| `restore` | Optional: the code that brings the old behavior back |
+| `must` | `true` if code no longer compiles or common code breaks. These rows come first |
+| `also` | Optional: the version of 4.x that already behaves like 5, `"4.18.2"` or `"the next 4.x"` |
+| `refs` | The issue or pull request, which has the reasons |
+
+A renamed or removed name goes into the tables of `_content/upgrade/names.md`. A new feature goes on its page and needs no file.
+
+## Check
+
+```shell
+dotnet run tools/docs/docs.cs -- build
+```
+
+compiles the samples, builds the API reference and the playground, builds the site into `_site/`, and fails on a dead link, a missing heading or an old copy of a sample. It is what the pull request runs. After a change to the playground's scripts also run `node --test docs/tests/*.test.mjs`.

@@ -11,6 +11,29 @@
 .prose table { border-collapse: collapse; border: 0; }
 /* A table fills the text column where there is room. On a phone the theme lets it scroll by itself. */
 @media (min-width: 60rem) { .prose table { display: table; width: 100%; } }
+/* The upgrade guide has tables with four columns of text. They get the room of the list of headings, which folds up. */
+@media (min-width: 60rem) {
+  :root:has(link[rel=canonical][href*="/upgrade/"]) {
+    --content-width: 72rem;
+    .shell { grid-template-columns: var(--sidebar-width) minmax(0, 1fr); }
+    .outline { display: none; }
+    .outline-menu { display: block; }
+    .prose table:has(th:nth-child(4)) { table-layout: fixed; overflow-wrap: break-word; th:first-child { width: 21%; } th:last-child { width: 31%; } }
+  }
+}
+/* On a phone each of their rows becomes a card. */
+@media (max-width: 40rem) {
+  :root:has(link[rel=canonical][href*="/upgrade/"]) table:has(th:nth-child(4)) {
+    :is(tbody, tr, td) { display: block; }
+    thead { display: none; }
+    tr { padding-block: .9rem; border-block-end: 1px solid var(--border); }
+    td { padding: .15rem 0; border: 0; }
+    td:nth-child(n + 2)::before { color: var(--muted); font-weight: 600; }
+    td:nth-child(2)::before { content: "4.x: "; }
+    td:nth-child(3)::before { content: "5: "; }
+    td:nth-child(4)::before { content: "To do: "; }
+  }
+}
 .prose :is(th, td) { border: 0; border-block-end: 1px solid var(--border); background: none; }
 .prose th { color: var(--muted); font-size: .85rem; font-weight: 600; }
 .sidebar a[aria-current] { box-shadow: inset 2px 0 0 var(--accent); }
@@ -58,23 +81,6 @@ body:has(.home)::before { content: ""; position: absolute; inset: 0 0 auto; heig
 .code, .code pre { border-radius: 12px; }
 :root .code pre { background: light-dark(#faf9fd, #151022); }
 .hero__code .code { border: 0; }
-/* Type information on hover. Douze's popup is cut off by the code block: ours is placed against the window. */
-.twoslash-hover { border-bottom-color: transparent; transition: border-color .15s; }
-.code:hover .twoslash-hover, .twoslash-hover:focus { border-bottom-color: color-mix(in srgb, currentColor 45%, transparent); }
-.twoslash-popup { min-width: 0; max-width: min(40rem, 90vw); width: max-content; padding: .75rem .9rem; border: 1px solid var(--border); border-radius: 12px; background: var(--background); color: var(--muted); box-shadow: 0 18px 50px -12px rgb(0 0 0 / 45%); font: .9rem/1.5 var(--font); }
-:root .twoslash-popup .code { margin-block-end: .4rem; border: 0; border-radius: 0; }
-:root .twoslash-popup .code pre { padding: 0; border: 0; background: none; white-space: pre-wrap; }
-@supports (position-anchor: --a) {
-  .twoslash-hover:is(:hover, :focus) { anchor-name: --jint-hover; }
-  .twoslash-popup { position: fixed; position-anchor: --jint-hover; inset: auto; top: calc(anchor(bottom) + 6px); left: anchor(left); position-try-fallbacks: flip-block, flip-inline; }
-}
-:root .twoslash-error { margin: .4rem 0; padding: .5rem .8rem; border-inline-start: 3px solid var(--danger); border-radius: 0 8px 8px 0; background: color-mix(in srgb, var(--danger) 12%, transparent); font: .9rem/1.5 var(--font); }
-/* The start page of an API reference. */
-.api-start { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 1rem; margin-block: 1.5rem 2.5rem; }
-.api-start section { padding: 1.1rem 1.25rem; border: 1px solid var(--border); border-radius: 14px; }
-.api-start h2 { margin: 0 0 .75rem; padding: 0; border: 0; font-size: 1.05rem; }
-.api-start dl { margin: 0; }
-.api-start dd { margin: .15rem 0 .8rem; color: var(--muted); font-size: .92rem; }
 /* A little more room for code and tables than the theme gives. */
 :root { --content-width: 50rem; scrollbar-color: var(--border) transparent; }
 .shell { max-width: 96rem; }
@@ -87,9 +93,6 @@ body:has(.home)::before { content: ""; position: absolute; inset: 0 0 auto; heig
 .diagram svg text { fill: var(--text); font-family: var(--font); }
 .diagram .edge-label rect { fill: var(--background); }
 .diagram .node path { stroke-linejoin: round; }
-/* A screenshot in the colours of the theme: {% screenshot "history", alt: "…" %}. */
-.shot { margin: 1.5rem 0 2rem; }
-.shot img { display: block; width: 100%; height: auto; border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 14px 40px -18px rgb(0 0 0 / 35%); }
 /* The API reference: Douze's own styles, in our colours. */
 .api { --api-text: var(--text); --api-muted: var(--muted); --api-link: var(--accent); --api-background: var(--background); --api-surface: var(--surface); --api-border: var(--border); --api-code-font: var(--font-code); --api-keyword: light-dark(#cf222e, #ff938a); --api-name: light-dark(#6639ba, #d2a8ff); }
 .shell--api .prose { margin-top: 0; }
@@ -231,7 +234,6 @@ body:has(.home)::before { content: ""; position: absolute; inset: 0 0 auto; heig
     align-items: flex-start;
   }
 }
-
 
 /* The mark of GitHub instead of a branch. */
 .repo-button svg { display: none; }

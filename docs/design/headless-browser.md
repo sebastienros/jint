@@ -2,8 +2,8 @@
 
 > Historical campaign design, written before the native parser cutover. Dependency descriptions and
 > retired integration details below record that campaign; current architecture and ownership are in
-> [the Browser guide](../packages/jint-browser/index.md) and
-> [the native parser guide](../packages/jint-htmlparser/index.md).
+> [the Browser guide](../_content/packages/jint-browser/index.md) and
+> [the native parser guide](../_content/packages/jint-htmlparser/index.md).
 
 **Status: finalized design; implementation under way.** The authoritative statement of this design is the body
 of [sebastienros/jint#3575](https://github.com/sebastienros/jint/issues/3575); where this
@@ -12,7 +12,7 @@ the longer form: the mechanisms each decision rests on, named so that a reader c
 is [`devtools-protocol.md`](devtools-protocol.md), and
 [§12](#12-what-shipped-and-where-it-differs) is the index of what was built against this design and the one
 line in which each item differs from it. For what the package does rather than why, read
-[the Jint.Browser package guide](../packages/jint-browser/index.md) instead of this file.
+[the Jint.Browser package guide](../_content/packages/jint-browser/index.md) instead of this file.
 
 Everything normative here was read from the [DOM](https://dom.spec.whatwg.org/), [HTML](https://html.spec.whatwg.org/multipage/),
 [Fetch](https://fetch.spec.whatwg.org/), [XMLHttpRequest](https://xhr.spec.whatwg.org/) and

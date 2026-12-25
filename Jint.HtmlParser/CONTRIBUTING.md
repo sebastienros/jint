@@ -76,8 +76,7 @@ and, in release builds only, a parser-only Linux net10.0 Native AOT publish/run.
 Browser AOT compatibility. Preserve `IsAotCompatible` only with warning-free trimming/AOT evidence.
 Private nuget.org trusted-publishing authorization remains an owner check before release.
 
-When changing these Markdown files, run the documentation lint, tooling tests, snippet currency check,
-production site build and generated link/anchor check from [the documentation instructions](../docs/README.md).
+When changing these Markdown files, run the build of the site from [the documentation instructions](../docs/README.md#check).
 Keep historical README heading links working through pointers when moving a contract.
 
 ## Parser layers and demand

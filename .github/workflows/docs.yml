@@ -6,32 +6,31 @@ on:
     branches: [ main ]
     paths:
       - 'docs/**'
-      # The playground runs the engine of main, compiled to WebAssembly: an engine change redeploys it.
+      - 'tools/docs/**'
+      # The API reference and the playground are built from the libraries of main: a change in them redeploys the site.
       - 'Jint/**'
+      - 'Jint.HtmlParser/**'
+      - 'Jint.DevTools/**'
+      - 'Jint.Browser/**'
+      - 'Jint.Browser.Mcp/**'
       - 'Jint.Playground/**'
       - 'Directory.Build.props'
       - 'Directory.Packages.props'
       - 'global.json'
+      - '.config/dotnet-tools.json'
       - 'README.md'
-      - 'Jint.DevTools/README.md'
-      - 'Jint.Browser/README.md'
       - 'Jint.Browser.Tool/README.md'
-      - 'Jint.Browser.Mcp/README.md'
-      - 'Jint.HtmlParser/*.md'
-      - '.claude/rules/html-parser.md'
       - '.github/workflows/docs.yml'
   pull_request:
     branches: [ main ]
     paths:
       - 'docs/**'
+      - 'tools/docs/**'
       - 'Jint.Playground/**'
+      - '.config/dotnet-tools.json'
+      # The README files show compiled samples too.
       - 'README.md'
-      - 'Jint.DevTools/README.md'
-      - 'Jint.Browser/README.md'
-      - 'Jint.Browser.Tool/README.md'
-      - 'Jint.Browser.Mcp/README.md'
-      - 'Jint.HtmlParser/*.md'
-      - '.claude/rules/html-parser.md'
+      - 'Jint*/README.md'
       - '.github/workflows/docs.yml'
 
 concurrency:
@@ -41,8 +40,6 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    env:
-      DOCS_BASE: /jint/
     permissions:
       contents: read
 
@@ -52,60 +49,26 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v7.2.0
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: docs/package-lock.json
-
       - name: Setup .NET
         uses: actions/setup-dotnet@v6.1.0
         with:
           global-json-file: global.json
 
-      - name: Install dependencies
-        run: npm ci
-        working-directory: docs
+      # The runner has Node.js. It runs the tests of the playground's scripts and is not needed for the site.
+      - name: Test the playground's scripts
+        run: node --test docs/tests/*.test.mjs
 
-      - name: Test documentation tools
-        run: npm run test:tools
-        working-directory: docs
+      - name: Restore Douze
+        run: dotnet tool restore
 
-      - name: Verify compiled snippets
-        run: npm run samples:check
-        working-directory: docs
-
-      - name: Build documentation samples
-        run: dotnet build snippets/Jint.Documentation.Samples/Jint.Documentation.Samples.csproj -c Release
-        working-directory: docs
-
-      # Jint.Playground, compiled to WebAssembly, into docs/public/playground-runtime/, which the build copies as is.
-      - name: Publish the playground runtime
-        shell: bash
-        run: |
-          set -euo pipefail
-          npm run playground:publish
-          echo "### Playground runtime" >> "$GITHUB_STEP_SUMMARY"
-          echo "_framework: $(du -cb public/playground-runtime/_framework/* | tail -1 | cut -f1) bytes (uncompressed)" >> "$GITHUB_STEP_SUMMARY"
-        working-directory: docs
-
-      - name: Build documentation
-        run: npm run build
-        working-directory: docs
-
-      - name: Check links and anchors
-        run: npm run check-links
-        working-directory: docs
-
-      - name: Lint Markdown
-        run: npm run lint
-        working-directory: docs
+      # Compiles the samples, makes the API reference and the playground, builds the site, and fails on a dead link.
+      - name: Build the site
+        run: dotnet run tools/docs/docs.cs -- build
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5.0.1
         with:
-          path: docs/.vitepress/dist
+          path: docs/_site
 
   deploy:
     if: github.event_name != 'pull_request'

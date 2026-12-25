@@ -329,7 +329,7 @@ public class RegExpConstructionPathTests
         regExp.Flags.Should().Be("");
     }
 
-    // The public constructor is documented (migrating-to-v5) as the empty pattern; it must go on being usable as one.
+    // The public constructor is documented as the empty pattern; it must go on being usable as one.
     [Test]
     public void ThePublicConstructorIsTheEmptyPattern()
     {

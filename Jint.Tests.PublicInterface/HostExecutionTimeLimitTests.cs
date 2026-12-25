@@ -12,7 +12,7 @@ namespace Jint.Tests.PublicInterface;
 /// <summary>
 /// What <c>LimitExecutionTime</c> measures: the time the engine works, never the time it waits. An entry has the
 /// whole interval, and everything that runs after it without an entry of its own shares one more, until the next
-/// entry. docs/guide/constraints.md states the contract.
+/// entry. docs/_content/guide/constraints.md states the contract.
 /// </summary>
 /// <remarks>
 /// The clock is the test's own and moves only when a test or its script says so, and no test lets time pass for

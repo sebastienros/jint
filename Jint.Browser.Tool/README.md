@@ -220,7 +220,7 @@ Memory caching lasts for one context; disk persistence can reuse responses acros
 
 For `fetch` and `eval`, `--header 'Cache-Control: no-cache'` requests validation and `no-store` bypasses
 cache reads and writes. CDP clients can use `Network.setCacheDisabled` and `Network.clearBrowserCache`.
-See [HTTP cache policy and lifecycle](../docs/guide/browser-http-cache.md) for freshness, credentials,
+See [HTTP cache policy and lifecycle](../docs/_content/guide/browser-http-cache.md) for freshness, credentials,
 size limits and disk failure behavior. Cache hits still incur consumer body copies.
 
 ## Exit codes
