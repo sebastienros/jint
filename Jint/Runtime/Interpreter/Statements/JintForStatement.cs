@@ -714,12 +714,12 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
     /// </summary>
     private static bool HeaderReferencesAnyBodyName(ForStatement statement, Key[] bodyNames)
     {
-        return (statement.Init is not null && ReferencesAnyName(statement.Init, bodyNames))
-            || (statement.Test is not null && ReferencesAnyName(statement.Test, bodyNames))
-            || (statement.Update is not null && ReferencesAnyName(statement.Update, bodyNames));
+        return (statement.Init is not null && ReferencesAnyName(statement.Init, bodyNames, SyntaxNesting.StartWalk()))
+            || (statement.Test is not null && ReferencesAnyName(statement.Test, bodyNames, SyntaxNesting.StartWalk()))
+            || (statement.Update is not null && ReferencesAnyName(statement.Update, bodyNames, SyntaxNesting.StartWalk()));
     }
 
-    private static bool ReferencesAnyName(Node node, Key[] names)
+    private static bool ReferencesAnyName(Node node, Key[] names, int depth)
     {
         if (node.Type == NodeType.Identifier)
         {
@@ -735,11 +735,11 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
             return false;
         }
 
-        using var nesting = SyntaxNesting.Enter(node);
+        SyntaxNesting.CheckLevel(node, depth);
 
         foreach (var childNode in node.ChildNodes)
         {
-            if (ReferencesAnyName(childNode, names))
+            if (ReferencesAnyName(childNode, names, depth + 1))
             {
                 return true;
             }

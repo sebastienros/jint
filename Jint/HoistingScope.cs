@@ -630,11 +630,14 @@ internal sealed class HoistingScope
         // Visits a part of a class and answers whether the walk has found its await.
         private readonly Func<Node, bool> _visitClassPart;
 
+        // How deep the class whose parts are being visited is, which the delegate cannot be told.
+        private int _classDepth;
+
         private HasTopLevelAwaitVisitor()
         {
             _visitClassPart = node =>
             {
-                Visit(node);
+                Visit(node, _classDepth + 1);
                 return _hasTopLevelAwait;
             };
         }
@@ -642,11 +645,11 @@ internal sealed class HoistingScope
         public static bool Check(AstModule module)
         {
             var visitor = new HasTopLevelAwaitVisitor();
-            visitor.Visit(module);
+            visitor.Visit(module, SyntaxNesting.StartWalk());
             return visitor._hasTopLevelAwait;
         }
 
-        private void Visit(Node node)
+        private void Visit(Node node, int depth)
         {
             if (_hasTopLevelAwait)
             {
@@ -654,7 +657,7 @@ internal sealed class HoistingScope
             }
 
             // An await can sit anywhere in an expression, so this walk has to descend into them all.
-            using var nesting = SyntaxNesting.Enter(node);
+            SyntaxNesting.CheckLevel(node, depth);
 
             // Found a top-level await expression
             if (node.Type == NodeType.AwaitExpression)
@@ -691,13 +694,16 @@ internal sealed class HoistingScope
             // being evaluated synchronously. ClassDefinition shares the walk and does count them.
             if (node.Type is NodeType.ClassDeclaration or NodeType.ClassExpression)
             {
+                var enclosingClassDepth = _classDepth;
+                _classDepth = depth;
                 ((IClass) node).AnyPartEvaluatedInEnclosingFrame(decorators: false, _visitClassPart);
+                _classDepth = enclosingClassDepth;
                 return;
             }
 
             foreach (var childNode in node.ChildNodes)
             {
-                Visit(childNode);
+                Visit(childNode, depth + 1);
                 if (_hasTopLevelAwait)
                 {
                     return;

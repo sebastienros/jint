@@ -50,7 +50,11 @@ namespace Jint;
 /// tree too deep to walk: no inner exception, and the stack trace of the walk that ran out.
 /// </para>
 /// <para>
-/// Only cold paths enter it: once per interpreter node built or per node an analysis visits, never per evaluation.
+/// Only cold paths come here: once per interpreter node built or per node an analysis visits, never per evaluation. A
+/// builder enters a level and leaves it again (<see cref="Enter"/>). An analysis carries its depth as a parameter
+/// instead, which leaves a comparison per node: it takes the first level from <see cref="StartWalk"/> and hands each to
+/// <see cref="CheckLevel"/>, so it counts and probes as a builder does. It must not call anything that enters a level
+/// itself, and passes its depth on to an analysis it goes on in.
 /// </para>
 /// </remarks>
 internal static class SyntaxNesting
@@ -86,7 +90,7 @@ internal static class SyntaxNesting
     internal const string RangeErrorMessage = "Maximum call stack size exceeded";
 
     // Thread-static rather than threaded through: the node builders are static and reached from dozens of
-    // constructors, and a build never yields its thread midway.
+    // constructors, and a build never yields its thread midway. An analysis counts on from here in a parameter.
     [ThreadStatic]
     private static int _depth;
 
@@ -183,18 +187,47 @@ internal static class SyntaxNesting
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static Level Enter(Node node)
     {
-        var depth = ++_depth;
+        var depth = StartWalk();
+        CheckLevel(node, depth);
+        _depth = depth;
+        return default;
+    }
+
+    /// <summary>
+    /// The depth of the next level: where a walk that carries its depth as a parameter starts, one level below the build
+    /// it runs in, if any. A walk that is the first level itself has all of its stack budget.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static int StartWalk()
+    {
+        var depth = _depth + 1;
         if (depth == 1)
         {
             _budget = default;
         }
-        else if (depth > UncheckedDepth && IsBeyondFixedLimit(node, depth) && !_budget.HasHeadroom())
+
+        return depth;
+    }
+
+    /// <summary>
+    /// Fails the walk that has come to <paramref name="node"/>, <paramref name="depth"/> levels deep, if it is out of stack.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void CheckLevel(Node node, int depth)
+    {
+        if (depth > UncheckedDepth)
         {
-            _depth--;
+            CheckStack(node, depth);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void CheckStack(Node node, int depth)
+    {
+        if (IsBeyondFixedLimit(node, depth) && !_budget.HasHeadroom())
+        {
             ThrowTooDeep();
         }
-
-        return default;
     }
 
     /// <summary>

@@ -333,6 +333,23 @@ public class ScriptNestingTests
     }, maxStackSize: SmallStackSize);
 
     [Fact]
+    public void TheSearchForATopLevelAwaitFailsCleanlyOnClassesNestedDeeperThanItsStack()
+    {
+        // The search visits a class's heritage through a delegate, and has to go on counting there: starting over at
+        // every class, it would never come to its first probe.
+        const int Classes = 10_000;
+        var source = string.Concat(Enumerable.Repeat("(class extends ", Classes)) + "Object" + string.Concat(Enumerable.Repeat(" {})", Classes)) + ";";
+        AstModule? module = null;
+        DedicatedThread.Run(() => module = new Acornima.Parser().ParseModule(source), maxStackSize: 256 * 1024 * 1024);
+
+        DedicatedThread.Run(() =>
+        {
+            var exception = Record.Exception(() => HoistingScope.HasTopLevelAwait(module!));
+            exception.Should().BeOfType<ScriptPreparationException>().Which.Message.Should().Contain("too deep");
+        }, maxStackSize: SmallStackSize);
+    }
+
+    [Fact]
     public void TheHoistingWalkFailsCleanlyOnAChainDeeperThanItsStack()
     {
         // Parsed on a stack large enough for the parser, and analysed nowhere: with StaticAnalysis off the
