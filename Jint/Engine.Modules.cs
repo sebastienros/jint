@@ -898,7 +898,7 @@ public partial class Engine
         {
             // Brackets the host entry the same way ExecuteWithConstraints does: Import reaches this
             // outside that method for a non-cyclic module, so it is an entry in its own right.
-            _engine._hostEntryDepth++;
+            _engine.EnterHostCall();
             JsValue evaluationResult;
             try
             {
@@ -906,7 +906,7 @@ public partial class Engine
             }
             finally
             {
-                _engine._hostEntryDepth--;
+                _engine.LeaveHostCall();
             }
 
             // This should instead be returned and resolved in ImportModule(specifier) only so Host.ImportModuleDynamically can use this promise

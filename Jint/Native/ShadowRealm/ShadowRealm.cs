@@ -33,7 +33,7 @@ public sealed class ShadowRealm : ObjectInstance
         var callerRealm = _engine.Realm;
         var parserOptions = parsingOptions?.GetParserOptions() ?? _engine.GetActiveParserOptions();
         var parser = _engine.GetParserFor(parserOptions);
-        return PerformShadowRealmEval(sourceText, parserOptions, parser, callerRealm);
+        return _engine.ExecuteAsHostCall(() => PerformShadowRealmEval(sourceText, parserOptions, parser, callerRealm));
     }
 
     public JsValue Evaluate(in Prepared<Script> preparedScript)
@@ -44,7 +44,8 @@ public sealed class ShadowRealm : ObjectInstance
         }
 
         var callerRealm = _engine.Realm;
-        return PerformShadowRealmEval(in preparedScript, callerRealm);
+        var script = preparedScript;
+        return _engine.ExecuteAsHostCall(() => PerformShadowRealmEval(in script, callerRealm));
     }
 
     public JsValue ImportValue(string specifier, string exportName)

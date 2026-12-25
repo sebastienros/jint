@@ -91,6 +91,33 @@ public sealed partial class Engine : IDisposable
     private int _hostEntryDepth;
 
     /// <summary>
+    /// What host calls and threads that settle a registered promise take turns by, or <see langword="null"/>
+    /// while the engine has registered none.
+    /// </summary>
+    private EngineTurn? _turn;
+
+    /// <summary>
+    /// Begins a host entry. The caller ends it with <see cref="LeaveHostCall"/> in a <see langword="finally"/>.
+    /// </summary>
+    private void EnterHostCall()
+    {
+        if (_hostEntryDepth == 0)
+        {
+            _turn?.EnterHostCall();
+        }
+
+        _hostEntryDepth++;
+    }
+
+    private void LeaveHostCall()
+    {
+        if (--_hostEntryDepth == 0)
+        {
+            _turn?.LeaveHostCall();
+        }
+    }
+
+    /// <summary>
     /// Whether the engine is running something for someone: a host entry is on the stack
     /// (<see cref="_hostEntryDepth"/>) or an interpreter frame is. The base global execution context
     /// is pushed once at realm initialization and never popped, so a depth above it means script.
@@ -1215,16 +1242,7 @@ public sealed partial class Engine : IDisposable
         }
     }
 
-    /// <summary>
-    /// EXPERIMENTAL! Subject to change.
-    ///
-    /// Registers a promise within the currently running EventLoop (has to be called within "ExecuteWithEventLoop" call).
-    /// Note that ExecuteWithEventLoop will not trigger "onFinished" callback until ALL manual promises are settled.
-    ///
-    /// NOTE: that resolve and reject need to be called withing the same thread as "ExecuteWithEventLoop".
-    /// The API assumes that the Engine is called from a single thread.
-    /// </summary>
-    /// <returns>a Promise instance and functions to either resolve or reject it</returns>
+    /// <inheritdoc cref="AdvancedOperations.RegisterPromise"/>
     internal ManualPromise RegisterPromise()
     {
         var promise = new JsPromise(this)
@@ -1233,6 +1251,7 @@ public sealed partial class Engine : IDisposable
         };
 
         var (resolve, reject) = promise.CreateResolvingFunctions();
+        var turn = _turn ??= new EngineTurn(this, insideHostCall: _hostEntryDepth > 0);
 
         // The cycle this promise belongs to, read here on the engine thread. The settle below may run
         // arbitrarily later on a background thread, and stamping the job with the generation captured now
@@ -1253,11 +1272,9 @@ public sealed partial class Engine : IDisposable
             // Signal the CompletedEvent so that UnwrapIfPromise knows there's work to process.
             promise.CompletedEvent.Set();
 
-            // Try to run continuations. If we're on a background thread and there's a
-            // waiting thread (in UnwrapIfPromise), this will be a no-op and the waiting
-            // thread will process instead. If we're on the main thread (direct Resolve call),
-            // this will process the continuations immediately.
-            RunAvailableContinuations();
+            // On the engine's own thread, or on an idle engine, this runs the continuations immediately. If
+            // another thread is running script or blocks in UnwrapIfPromise, that thread runs them instead.
+            turn.RunSettledJobs();
         };
 
         return new ManualPromise(promise, SettleWith(resolve), SettleWith(reject));
@@ -1426,6 +1443,10 @@ public sealed partial class Engine : IDisposable
         TimeSpan timeout,
         System.Threading.CancellationToken cancellationToken = default)
     {
+        // Whether this wait took the engine's turn, rather than a host call around it. With it, a thread that
+        // settles a registered promise leaves the jobs to this one.
+        var hasTurn = false;
+
         // Observe a registered CancellationConstraint during the otherwise-idle waits. No statements
         // run while we block on the completion event, so the per-statement constraint checks never
         // fire; without this, cancelling the engine while a top-level await hangs on a never-settling
@@ -1448,6 +1469,8 @@ public sealed partial class Engine : IDisposable
             }
         }
 
+        bool settled;
+
         // Claim this thread as one draining the loop so background threads (Task completions)
         // don't race to execute JavaScript continuations on the engine. Waits may nest (e.g. a
         // re-entrant UnwrapIfPromise already waiting) or overlap with those of other threads.
@@ -1464,6 +1487,10 @@ public sealed partial class Engine : IDisposable
                 // fails the wait rather than being masked by a drain that happens to settle the
                 // condition on its first turn.
                 cancellationToken.ThrowIfCancellationRequested();
+
+                // Tried again on every pass: a settling thread may have it now, or a job of this wait may
+                // register the engine's first promise.
+                hasTurn = hasTurn || _turn?.TryEnterWait() == true;
 
                 RunAvailableContinuations();
 
@@ -1537,13 +1564,20 @@ public sealed partial class Engine : IDisposable
                 }
             }
 
-            return isSettled(state);
+            settled = isSettled(state);
         }
         finally
         {
             linkedTokenSource?.Dispose();
             _eventLoop.EndWait();
+            if (hasTurn)
+            {
+                _turn!.Leave();
+            }
         }
+
+        _turn?.RunJobsLeft();
+        return settled;
     }
 
     /// <summary>
@@ -2167,6 +2201,61 @@ public sealed partial class Engine : IDisposable
         TState state,
         HostEntryCallback<TState, TResult> callback)
     {
+        // Before anything is read or armed: a settling thread may be running jobs until this returns.
+        EnterHostCall();
+        TResult result;
+        try
+        {
+            result = ExecuteWithinHostCall(strict, source, state, callback);
+        }
+        finally
+        {
+            LeaveHostCall();
+        }
+
+        RunJobsLeftAfterHostCall();
+        return result;
+    }
+
+    /// <summary>
+    /// Runs a host entry that has no constraints of its own: it neither arms nor resets them.
+    /// </summary>
+    internal TResult ExecuteAsHostCall<TResult>(Func<TResult> callback)
+    {
+        EnterHostCall();
+        TResult result;
+        try
+        {
+            result = callback();
+        }
+        finally
+        {
+            LeaveHostCall();
+        }
+
+        RunJobsLeftAfterHostCall();
+        return result;
+    }
+
+    /// <summary>
+    /// Runs what settling threads left during a host call that has succeeded. Not for one that failed: the host
+    /// hears of the failure first, which may be a constraint that ended the call, and the jobs wait for the next
+    /// call.
+    /// </summary>
+    private void RunJobsLeftAfterHostCall()
+    {
+        if (_hostEntryDepth == 0)
+        {
+            _turn?.RunJobsLeft();
+        }
+    }
+
+    private TResult ExecuteWithinHostCall<TState, TResult>(
+        bool strict,
+        ReadOnlySpan<char> source,
+        TState state,
+        HostEntryCallback<TState, TResult> callback)
+    {
         // A nested call — a host callback inside a running script calling back into the engine —
         // must not re-arm the outer run's constraints: the outer budget (time/statements) keeps
         // applying to everything the outer script triggers, otherwise `while (true) hostCallback()`
@@ -2180,8 +2269,6 @@ public sealed partial class Engine : IDisposable
             ResetConstraints();
             _hasEntryBudget = true;
         }
-
-        _hostEntryDepth++;
 
         // Establish the requested strictness on the active (entry) execution context for the
         // callback, mirroring the former non-force StrictModeScope(strict): it can only raise
@@ -2208,7 +2295,6 @@ public sealed partial class Engine : IDisposable
             {
                 ReplaceTopStrict(previousStrict);
             }
-            _hostEntryDepth--;
             if (!isNested)
             {
                 _hasEntryBudget = hadEntryBudget;
@@ -2225,7 +2311,7 @@ public sealed partial class Engine : IDisposable
     /// </summary>
     internal JsValue Invoke(JsValue v, JsValue p, JsCallArguments arguments)
     {
-        _hostEntryDepth++;
+        EnterHostCall();
         try
         {
             var func = GetV(v, p);
@@ -2239,7 +2325,7 @@ public sealed partial class Engine : IDisposable
         }
         finally
         {
-            _hostEntryDepth--;
+            LeaveHostCall();
         }
     }
 

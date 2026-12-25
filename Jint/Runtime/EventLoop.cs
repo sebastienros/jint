@@ -127,6 +127,11 @@ internal sealed record EventLoop
     }
 
     /// <summary>
+    /// Whether others wait and the calling thread does not, so that running jobs is left to them.
+    /// </summary>
+    internal bool IsLeftToWaitingThreads => _waitingThreadCount != 0 && !IsWaitingThread();
+
+    /// <summary>
     /// Async wake signals registered by callers of <see cref="WaitForEventAsync(CancellationToken)"/>.
     /// Each call appends its own TCS so that <see cref="Wake"/> can wake every
     /// outstanding waiter — supporting concurrent awaiters on a single engine
@@ -356,24 +361,40 @@ internal sealed record EventLoop
         }
     }
 
-    public void RunAvailableContinuations(Engine engine)
+    /// <returns>
+    /// <see langword="false"/> when running jobs is left to a thread that waits.
+    /// </returns>
+    public bool RunAvailableContinuations(Engine engine)
     {
         // If there are waiting threads (e.g., in UnwrapIfPromise), only those
         // should execute continuations. This prevents background threads (from Task
         // completions) from executing JavaScript on the Engine.
-        if (_waitingThreadCount != 0 && !IsWaitingThread())
+        if (IsLeftToWaitingThreads)
         {
-            return;
+            return false;
         }
 
         // Atomically check and set _isProcessing to prevent re-entrant calls
         // which can cause stack overflow. If we're already processing, the outer
         // loop will handle any new events.
-        if (Interlocked.CompareExchange(ref _isProcessing, 1, 0) != 0)
+        //
+        // That loop may be on another thread and just have found the queue empty, so whoever ran one looks at
+        // the queue again once it has let go: a job queued in between may have nobody else to run it.
+        while (Interlocked.CompareExchange(ref _isProcessing, 1, 0) == 0)
         {
-            return;
+            Drain(engine);
+
+            if (_events.IsEmpty)
+            {
+                break;
+            }
         }
 
+        return true;
+    }
+
+    private void Drain(Engine engine)
+    {
         var ranJob = false;
         try
         {

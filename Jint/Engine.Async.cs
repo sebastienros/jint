@@ -224,18 +224,9 @@ public partial class Engine
                     await wake.ConfigureAwait(false);
                 }
 
-                // Woke up — take ownership of the event loop for this processing cycle.
-                // BeginWait prevents any thread that is not waiting too from processing
-                // JavaScript continuations while we're running.
-                eventLoop.BeginWait();
-                try
-                {
-                    RunAvailableContinuations();
-                }
-                finally
-                {
-                    eventLoop.EndWait();
-                }
+                // Not between BeginWait and EndWait: the loop lets only one thread run jobs as it is, and a job
+                // another thread queues as this ends would be refused in between and then left.
+                RunAvailableContinuations();
             }
         }
         catch (OperationCanceledException) when (hasTimeout && ownedCts!.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
