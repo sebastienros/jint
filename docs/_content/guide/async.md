@@ -76,6 +76,8 @@ var engine = new Engine(options =>
     options.ExperimentalFeatures = ExperimentalFeature.TaskInterop);
 ```
 
+When the task fails, the script gets an `Error` [without the details](errors.md#clr-exceptions).
+
 To give the engine work from another thread, see
 [Queuing from another thread](thread-safety.md#queuing-from-another-thread).
 
