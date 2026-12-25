@@ -38,7 +38,9 @@ namespace Jint;
 /// leaving the rest for the exception that ends it. A walk that starts high has spent the allowance before it reaches
 /// the reserve, and stops at its edge, as everything else the runtime probes does; only one that starts within the
 /// allowance of the edge, a lazy build at the bottom of a recursion, spends any of the reserve. A walk whose first
-/// probe is inside the reserve gets no allowance, and fails there.
+/// probe is inside the reserve gets no allowance, and fails there. The rule holds for each path down by itself, so a
+/// walk that comes back up to <see cref="UncheckedDepth"/> measures anew when it goes down again. The hoisting walk,
+/// which has a budget of its own, measures once.
 /// </para>
 /// <para>
 /// A walk that runs out fails with a <see cref="ScriptPreparationException"/> carrying a mark in its
@@ -50,11 +52,13 @@ namespace Jint;
 /// tree too deep to walk: no inner exception, and the stack trace of the walk that ran out.
 /// </para>
 /// <para>
-/// Only cold paths come here: once per interpreter node built or per node an analysis visits, never per evaluation. A
-/// builder enters a level and leaves it again (<see cref="Enter"/>). An analysis carries its depth as a parameter
-/// instead, which leaves a comparison per node: it takes the first level from <see cref="StartWalk"/> and hands each to
-/// <see cref="CheckLevel"/>, so it counts and probes as a builder does. It must not call anything that enters a level
-/// itself, and passes its depth on to an analysis it goes on in.
+/// This runs once per interpreter node built and per node an analysis visits. Most nodes are built once, but the default
+/// of a parameter or of a destructuring pattern, and a decorator, are built each time they are evaluated, so a level
+/// costs a count and a comparison until it is deep enough to probe. A builder enters a level and leaves it again
+/// (<see cref="Enter"/>). An analysis carries its depth as a parameter instead, which leaves only the comparison: it
+/// takes the first level from <see cref="StartWalk"/> and hands each to <see cref="CheckLevel"/>, so it counts and probes
+/// as a builder does. It must not call anything that enters a level itself, and passes its depth on to an analysis it
+/// goes on in.
 /// </para>
 /// </remarks>
 internal static class SyntaxNesting
@@ -187,27 +191,29 @@ internal static class SyntaxNesting
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static Level Enter(Node node)
     {
-        var depth = StartWalk();
-        CheckLevel(node, depth);
-        _depth = depth;
+        if (++_depth > UncheckedDepth)
+        {
+            CheckEntered(node);
+        }
+
         return default;
     }
 
-    /// <summary>
-    /// The depth of the next level: where a walk that carries its depth as a parameter starts, one level below the build
-    /// it runs in, if any. A walk that is the first level itself has all of its stack budget.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static int StartWalk()
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void CheckEntered(Node node)
     {
-        var depth = _depth + 1;
-        if (depth == 1)
+        if (IsOutOfStack(node, _depth))
         {
-            _budget = default;
+            // The caller gets no level to dispose.
+            _depth--;
+            ThrowTooDeep();
         }
-
-        return depth;
     }
+
+    /// <summary>
+    /// Where a walk that carries its depth as a parameter starts: one level below the build it runs in, if any.
+    /// </summary>
+    internal static int StartWalk() => _depth + 1;
 
     /// <summary>
     /// Fails the walk that has come to <paramref name="node"/>, <paramref name="depth"/> levels deep, if it is out of stack.
@@ -224,10 +230,26 @@ internal static class SyntaxNesting
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void CheckStack(Node node, int depth)
     {
-        if (IsBeyondFixedLimit(node, depth) && !_budget.HasHeadroom())
+        if (IsOutOfStack(node, depth))
         {
             ThrowTooDeep();
         }
+    }
+
+    /// <summary>
+    /// Whether a walk that has come to <paramref name="node"/>, more than <see cref="UncheckedDepth"/> levels deep, may not
+    /// go on.
+    /// </summary>
+    private static bool IsOutOfStack(Node node, int depth)
+    {
+        if (depth == UncheckedDepth + 1)
+        {
+            // Every path to a probe passes this level, so the budget it finds is of its own way down. A walk started by a
+            // build that is deeper already goes on with the budget of that build.
+            _budget = default;
+        }
+
+        return IsBeyondFixedLimit(node, depth) && !_budget.HasHeadroom();
     }
 
     /// <summary>

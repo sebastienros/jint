@@ -104,7 +104,7 @@ internal abstract class JintStatement
             return preparedStatement;
         }
 
-        // A handler builds the statements nested in it as it is built. Once per handler built, never per execution.
+        // A handler builds the statements nested in it as it is built.
         using var nesting = SyntaxNesting.Enter(statement);
 
         JintStatement? result = statement.Type switch
