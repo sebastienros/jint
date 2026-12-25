@@ -10980,6 +10980,29 @@ written once is what ICU, which browsers use, writes once:
 **What could break:** recorded, compared or parsed ranges, and code that takes the currency of a range from the parts whose
 `source` is `"startRange"`.
 
+### 4.318 A parameter list with an initializer or a computed key does not see the body's declarations
+
+Jint gave the parameters and the body one scope unless an initializer held a call, a function or an assignment. Any
+other expression there could read, and some could write, what the body declares, and the `arguments` object was missing
+where the body declared that name:
+
+```js
+var x = 1;
+function f(a = x) { var x = 2; return a; }
+f(); // 4.x / earlier 5.0: undefined    5.x: 1
+
+function g(a = arguments.length) { let arguments; return a; }
+g(); // 4.x / earlier 5.0: ReferenceError    5.x: 0
+```
+
+The same holds for a computed key in a destructuring parameter, and for a class expression in a default, whose field
+initializers now read the outer binding. In sloppy code, a direct `eval` in the body of such a function declares its
+`var`s in the body's scope, as [FunctionDeclarationInstantiation](https://tc39.es/ecma262/#sec-functiondeclarationinstantiation)
+says, so `eval('var a')` beside a parameter `a = 1` makes a new, `undefined` binding. A constructor whose body has a
+scope of its own also disposes its `using` declarations, which it skipped.
+
+**What could break:** code that relied on a default reading the body's still `undefined` `var`. There is no switch back.
+
 ## 5. New in v5
 
 Everything in the table below is opt-in: nothing in it is installed unless the host asks for it, so

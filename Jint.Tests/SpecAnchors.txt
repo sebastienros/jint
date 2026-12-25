@@ -15,7 +15,7 @@
 # resolving here until somebody re-runs that.
 #
 verified: 2026-12-23
-anchors: 1457
+anchors: 1458
 absent: 2
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
@@ -804,6 +804,7 @@ ecma262 sec-speciesconstructor
 ecma262 sec-static-semantics-allprivateidentifiersvalid
 ecma262 sec-static-semantics-classelementevaluation
 ecma262 sec-static-semantics-contains
+ecma262 sec-static-semantics-containsexpression
 ecma262 sec-static-semantics-isconstantdeclaration
 ecma262 sec-static-semantics-lexicallyscopeddeclarations
 ecma262 sec-static-semantics-privateboundidentifiers
