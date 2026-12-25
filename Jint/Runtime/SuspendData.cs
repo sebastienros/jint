@@ -3,7 +3,6 @@ using Jint.Native;
 using Jint.Native.Iterator;
 using Jint.Native.Object;
 using Jint.Runtime.Environments;
-using Jint.Runtime.Interpreter.Expressions;
 
 namespace Jint.Runtime;
 
@@ -639,6 +638,21 @@ internal sealed class VariableDeclarationSuspendData : SuspendData
 internal sealed class ForInInitializerSuspendData : SuspendData;
 
 /// <summary>
+/// Stores where an assignment, a <c>var</c> declarator or the initializer of a <c>for</c>-<c>in</c> puts its value when
+/// that value suspends (<c>x = await y</c>) and a second lookup of the name could give another answer.
+/// </summary>
+/// <remarks>
+/// The key is the handler of the name.
+/// </remarks>
+internal sealed class AssignmentTargetSuspendData : SuspendData
+{
+    /// <summary>
+    /// The environment that binds the name, or <see langword="null"/> when none does.
+    /// </summary>
+    public Environments.Environment? Target { get; set; }
+}
+
+/// <summary>
 /// Stores what a call (<c>f(…)</c>, <c>o.m(…)</c>, <c>super(…)</c>) or a <c>new</c> had resolved when its
 /// argument list suspended, so the resume goes back into the arguments instead of evaluating the callee, and
 /// every call and member read inside it, a second time.
@@ -695,12 +709,11 @@ internal sealed class SuspendDataDictionary
     /// <summary>
     /// Suspend data of every construct that has some parked (for-of loops, destructuring patterns, etc.).
     /// Most suspendables only ever park one at a time, so a single inline slot fronts the dictionary;
-    /// a key never moves between slot and dictionary. An entry is a <see cref="SuspendData"/>, or what
-    /// <see cref="ParkTarget"/> stores.
+    /// a key never moves between slot and dictionary.
     /// </summary>
     private object? _dataKey;
-    private object? _data;
-    private Dictionary<object, object?>? _moreData;
+    private SuspendData? _data;
+    private Dictionary<object, SuspendData>? _moreData;
 
     /// <summary>
     /// Saved resume positions of statement lists, keyed by the JintStatementList instance.
@@ -784,7 +797,7 @@ internal sealed class SuspendDataDictionary
         return created;
     }
 
-    private void Store(object key, object? data)
+    private void Store(object key, SuspendData data)
     {
         if (ReferenceEquals(_dataKey, key) || (_dataKey is null && _moreData?.ContainsKey(key) != true))
         {
@@ -802,7 +815,7 @@ internal sealed class SuspendDataDictionary
     /// </summary>
     public bool TryGet<T>(object key, [NotNullWhen(true)] out T? data) where T : SuspendData
     {
-        object? entry = null;
+        SuspendData? entry = null;
         if (ReferenceEquals(_dataKey, key))
         {
             entry = _data;
@@ -832,38 +845,6 @@ internal sealed class SuspendDataDictionary
         }
 
         Clear(key);
-        return true;
-    }
-
-    /// <summary>
-    /// Parks where an assignment, a <c>var</c> declarator or the initializer of a <c>for</c>-<c>in</c> stores its value
-    /// when that value suspends (<c>x = await y</c>), so that the resume does not look the name up again.
-    /// </summary>
-    /// <param name="name">The handler of the name, which is the key.</param>
-    /// <param name="target">The environment that binds the name, or <see langword="null"/> when none does.</param>
-    /// <remarks>
-    /// The environment is the entry, without a <see cref="SuspendData"/> around it: every <c>x = await y</c> comes here.
-    /// </remarks>
-    public void ParkTarget(JintIdentifierExpression name, Environments.Environment? target) => Store(name, target);
-
-    /// <summary>
-    /// Takes back what <see cref="ParkTarget"/> stored. False when the name has nothing parked.
-    /// </summary>
-    public bool TryTakeTarget(JintIdentifierExpression name, out Environments.Environment? target)
-    {
-        object? entry = null;
-        if (ReferenceEquals(_dataKey, name))
-        {
-            entry = _data;
-        }
-        else if (_moreData?.TryGetValue(name, out entry) != true)
-        {
-            target = null;
-            return false;
-        }
-
-        Clear(name);
-        target = (Environments.Environment?) entry;
         return true;
     }
 

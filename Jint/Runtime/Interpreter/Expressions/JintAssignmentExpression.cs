@@ -1424,9 +1424,9 @@ internal sealed class JintAssignmentExpression : JintExpression
         /// <c>for (var x = … in …)</c>.
         /// </summary>
         /// <remarks>
-        /// The name is looked up once, before the right-hand side runs. When that side suspends, the environment found
-        /// is parked and the resume stores into it. A second lookup would find another binding when one was added or
-        /// deleted during the wait, and a proxy in a <c>with</c> statement would see it.
+        /// The name is looked up once, before the right-hand side runs. When that side suspends and a second lookup could
+        /// be told from the first (<see cref="CanLookupDiffer"/>), the environment found is parked and the resume stores
+        /// into it. Otherwise the resume looks the name up again, which costs less than parking.
         /// </remarks>
         internal static JsValue AssignToIdentifier(
             EvaluationContext context,
@@ -1442,14 +1442,17 @@ internal sealed class JintAssignmentExpression : JintExpression
             var suspendable = executionContext.Suspendable;
             var identifier = left.Identifier;
 
-            Environment? parked = null;
-            var isParked = suspendable is { IsResuming: true } && suspendable.Data.TryTakeTarget(left, out parked);
+            AssignmentTargetSuspendData? parked = null;
+            if (suspendable is { IsResuming: true })
+            {
+                suspendable.Data.TryTake(left, out parked);
+            }
 
             // Global-binding fast path: write directly through the cached plain data descriptor.
             // The null pre-check keeps the cost for non-global identifiers to a single field
             // test; the rest stays out-of-line. A resume may take it when the global environment
             // is where the name was found before the wait.
-            if (left._cachedGlobalEnv is not null && (!isParked || ReferenceEquals(parked, left._cachedGlobalEnv)))
+            if (left._cachedGlobalEnv is not null && (parked is null || ReferenceEquals(parked.Target, left._cachedGlobalEnv)))
             {
                 // Writable is re-checked through the cached reference: the cache holds read-only
                 // globals too, for reads, and defineProperty flips the flag in place without
@@ -1464,9 +1467,9 @@ internal sealed class JintAssignmentExpression : JintExpression
 
             // null when no environment binds the name
             Environment? target;
-            if (isParked)
+            if (parked is not null)
             {
-                target = parked;
+                target = parked.Target;
             }
             else if (!JintEnvironment.TryGetIdentifierEnvironmentWithBinding(env, identifier, out target))
             {
@@ -1487,7 +1490,7 @@ internal sealed class JintAssignmentExpression : JintExpression
                 rval = right.GetValue(context);
             }
 
-            if (IsUnfinished(context, left, target))
+            if (IsUnfinished(context, left, env, target))
             {
                 return rval;
             }
@@ -1520,10 +1523,10 @@ internal sealed class JintAssignmentExpression : JintExpression
         /// <summary>
         /// Whether the right-hand side has no value to store yet, or will not get one because the generator returns.
         /// Storing the placeholder of a suspended one would clobber the target, for good when the awaited promise
-        /// rejects. For a suspension, parks <paramref name="target"/> for the resume.
+        /// rejects. For a suspension, parks <paramref name="target"/> for the resume when that is needed.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static bool IsUnfinished(EvaluationContext context, JintIdentifierExpression left, Environment? target)
+        private static bool IsUnfinished(EvaluationContext context, JintIdentifierExpression left, Environment env, Environment? target)
         {
             var suspendable = context.Engine.ExecutionContext.Suspendable;
             if (suspendable is null)
@@ -1536,8 +1539,62 @@ internal sealed class JintAssignmentExpression : JintExpression
                 return context.IsGeneratorAborted();
             }
 
-            suspendable.Data.ParkTarget(left, target);
+            if (CanLookupDiffer(left, env, target))
+            {
+                suspendable.Data.GetOrCreate<AssignmentTargetSuspendData>(left).Target = target;
+            }
+
             return true;
+        }
+
+        /// <summary>
+        /// Whether a second lookup of the name, from <paramref name="env"/> and after a wait, could end elsewhere than at
+        /// <paramref name="target"/> or be seen by the script.
+        /// </summary>
+        /// <remarks>
+        /// The names of a scope are fixed, with these exceptions: an object environment (<c>with</c>), the variables that
+        /// a sloppy direct <c>eval</c> adds to the function that calls it and that <c>delete</c> removes again, and the
+        /// global object. A lookup that ends at the global object finds it again, but a proxy among its prototypes
+        /// sees the lookup, unless the name is an own data property, which the cache of the name tells. A name that nothing
+        /// binds may be bound after the wait.
+        /// </remarks>
+        private static bool CanLookupDiffer(JintIdentifierExpression left, Environment env, Environment? target)
+        {
+            if (target is null)
+            {
+                return true;
+            }
+
+            while (true)
+            {
+                if (env is FunctionEnvironment function)
+                {
+                    if (function._functionObject._functionDefinition?.Initialize().NeedsEvalContext != false)
+                    {
+                        return true;
+                    }
+                }
+                else if (env is DeclarativeEnvironment declarative)
+                {
+                    // the variables of a function with parameter expressions have an environment of their own
+                    if (declarative._hasInjectedBindings)
+                    {
+                        return true;
+                    }
+                }
+                else
+                {
+                    // an object environment, or the global one
+                    return !ReferenceEquals(env, left._cachedGlobalEnv);
+                }
+
+                if (ReferenceEquals(env, target))
+                {
+                    return false;
+                }
+
+                env = env._outerEnv!;
+            }
         }
 
         /// <summary>
@@ -1596,7 +1653,7 @@ internal sealed class JintAssignmentExpression : JintExpression
                 rval = right.GetValue(context);
             }
 
-            if (IsUnfinished(context, left, globalEnv))
+            if (IsUnfinished(context, left, engine.ExecutionContext.LexicalEnvironment, globalEnv))
             {
                 return rval;
             }

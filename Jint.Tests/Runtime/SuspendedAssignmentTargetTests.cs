@@ -54,6 +54,13 @@ public class SuspendedAssignmentTargetTests
         return [(CALL inner()), x];
         """;
 
+    // The default gives the variables of the function an environment of their own.
+    private const string VariableOfEvalThatDisappears = """
+        let x = 0;
+        const inner = FUNCTION(a = 1) { eval('var x = 1'); x = «delete x, 2»; return x; };
+        return [(CALL inner()), x];
+        """;
+
     private const string ClassForAnUnresolvableName = """
         x = class { static n = this.name; [«'m'»]() {} };
         return [x.name, x.n];
@@ -90,6 +97,7 @@ public class SuspendedAssignmentTargetTests
     [TestCase(CachedGlobalThatDisappears, "ReferenceError")]
     [TestCase(GlobalHiddenByEval, "9,3")]
     [TestCase(OuterVariableHiddenByEval, "9,1")]
+    [TestCase(VariableOfEvalThatDisappears, "2,0")]
     [TestCase(ClassForAnUnresolvableName, "x,x")]
     public void AnAssignmentStoresWhereItsNameWasBoundBeforeTheValue(string body, string expected)
     {
