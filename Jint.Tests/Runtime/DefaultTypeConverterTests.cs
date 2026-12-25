@@ -98,9 +98,9 @@ public class DefaultTypeConverterTests
     {
         var engine = CreateEngine();
 
-        engine.SetValue("callInt", new Action<int>(_ => { }));
+        engine.SetValue("a", new Person());
 
-        Invoking(() => engine.Execute("callInt('not a number')")).Should().ThrowExactly<FormatException>();
+        Invoking(() => engine.Execute("a.age = 'not a number'")).Should().ThrowExactly<FormatException>();
     }
 
     /// <summary>

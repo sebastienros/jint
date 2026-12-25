@@ -170,7 +170,11 @@ internal sealed class DelegateWrapper : Function
         // take a bounds-check-free reference to it (MA0212) and reach element 1 through Unsafe.Add.
         ref var parameter0 = ref MemoryMarshal.GetReference(parameterMetadata.AsSpan());
 
-        var converted0 = Convert(in parameter0, arg0, converter, valueCoercionType);
+        if (!TryConvert(in parameter0, arg0, converter, valueCoercionType, out var converted0))
+        {
+            ThrowArgumentNotConvertible(arg0, arg1);
+        }
+
         if (count == 1)
         {
 #if NET8_0_OR_GREATER
@@ -184,7 +188,11 @@ internal sealed class DelegateWrapper : Function
         }
 
         ref var parameter1 = ref Unsafe.Add(ref parameter0, 1);
-        var converted1 = Convert(in parameter1, arg1, converter, valueCoercionType);
+        if (!TryConvert(in parameter1, arg1, converter, valueCoercionType, out var converted1))
+        {
+            ThrowArgumentNotConvertible(arg0, arg1);
+        }
+
 #if NET8_0_OR_GREATER
         var invoker2 = _invoker2;
         if (invoker2 is not null
@@ -220,7 +228,10 @@ internal sealed class DelegateWrapper : Function
         // convert non params parameter to expected types
         for (var i = 0; i < jsArgumentsWithoutParamsCount; i++)
         {
-            parameters[i] = Convert(in parameterMetadata[i], arguments[i], converter, valueCoercionType);
+            if (!TryConvert(in parameterMetadata[i], arguments[i], converter, valueCoercionType, out parameters[i]))
+            {
+                ThrowArgumentNotConvertible(arguments);
+            }
         }
 
         // assign null to parameters not provided
@@ -262,18 +273,12 @@ internal sealed class DelegateWrapper : Function
 
             for (var i = paramsArgumentIndex; i < jsArgumentsCount; i++)
             {
-                var paramsIndex = i - paramsArgumentIndex;
-                var value = arguments[i];
-
-                if (!ReflectionExtensions.TryConvertViaTypeCoercion(paramsParameterType, valueCoercionType, value, out var converted))
+                if (!TryConvert(paramsParameterType, arguments[i], converter, valueCoercionType, out var converted))
                 {
-                    converted = converter.Convert(
-                        value.ToObject(),
-                        paramsParameterType,
-                        CultureInfo.InvariantCulture);
+                    ThrowArgumentNotConvertible(arguments);
                 }
 
-                paramsParameter.SetValue(converted, paramsIndex);
+                paramsParameter.SetValue(converted, i - paramsArgumentIndex);
             }
 
             parameters[paramsArgumentIndex] = paramsParameter;
@@ -282,24 +287,69 @@ internal sealed class DelegateWrapper : Function
         return parameters;
     }
 
-    private static object? Convert(
+    private static bool TryConvert(
         in ParameterMetadata parameter,
         JsValue value,
         ITypeConverter converter,
-        ValueCoercionType valueCoercionType)
+        ValueCoercionType valueCoercionType,
+        out object? converted)
     {
         if (parameter.IsJsValue)
         {
-            return value;
+            converted = value;
+            return true;
         }
 
-        var parameterType = parameter.ParameterType;
-        if (ReflectionExtensions.TryConvertViaTypeCoercion(parameterType, valueCoercionType, value, out var converted))
+        return TryConvert(parameter.ParameterType, value, converter, valueCoercionType, out converted);
+    }
+
+    private static bool TryConvert(
+        Type type,
+        JsValue value,
+        ITypeConverter converter,
+        ValueCoercionType valueCoercionType,
+        out object? converted)
+        => ReflectionExtensions.TryConvertViaTypeCoercion(type, valueCoercionType, value, out converted)
+           || TryConvert(value.ToObject(), type, converter, out converted);
+
+    /// <summary>
+    /// Asks <see cref="ITypeConverter.Convert"/>, the member a delegate has always asked and the only one a host's
+    /// converter may answer in. It refuses with an exception of any type, which script could not catch, so
+    /// <see cref="ITypeConverter.TryConvert"/> then answers, as it does for a method's argument.
+    /// </summary>
+    private static bool TryConvert(object? value, Type type, ITypeConverter converter, out object? converted)
+    {
+        try
         {
-            return converted;
+            converted = converter.Convert(value, type, CultureInfo.InvariantCulture);
+            return true;
         }
+        catch (Exception e) when (e is not JintException)
+        {
+            return converter.TryConvert(value, type, CultureInfo.InvariantCulture, out converted);
+        }
+    }
 
-        return converter.Convert(value.ToObject(), parameterType, CultureInfo.InvariantCulture);
+    /// <remarks>
+    /// The arity-specialized lane is not told how many arguments the call had, so the error describes the ones the
+    /// delegate has parameters for.
+    /// </remarks>
+    [DoesNotReturn]
+    private void ThrowArgumentNotConvertible(JsValue arg0, JsValue arg1)
+        => ThrowArgumentNotConvertible(_metadata.Parameters.Length == 1 ? [arg0] : [arg0, arg1]);
+
+    /// <summary>
+    /// A delegate is a single candidate, so an argument that does not convert is the TypeError of a method none of
+    /// whose overloads bind.
+    /// </summary>
+    [DoesNotReturn]
+    private void ThrowArgumentNotConvertible(JsCallArguments arguments)
+    {
+        Engine.CheckAmortizedConstraintsAtHostBoundary();
+
+        var method = _d.Method;
+        // a method compiled at run time has no declaring type
+        Throw.NoMatchingMethod(Engine, method.DeclaringType ?? _d.GetType(), method.Name, arguments, [new MethodDescriptor(method)]);
     }
 
     private JsValue Invoke(object?[] parameters)
