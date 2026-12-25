@@ -224,7 +224,9 @@ public class HostReadOnlyDictionaryWriteTests
     {
         var (host, render, existingKey, newKey) = CreateShape(shape);
         var before = render();
-        const string Keys = "JSON.stringify([Reflect.ownKeys(d).map(String), Object.getOwnPropertyNames(d)])";
+        // sorted: on .NET Framework, reflection lists a member that was looked up by name before the others, but only
+        // from the second listing on, so the order of the .NET members depends on what else has read the type
+        const string Keys = "JSON.stringify([Reflect.ownKeys(d).map(String).sort(), Object.getOwnPropertyNames(d).sort()])";
 
         string[] refusals =
         [
