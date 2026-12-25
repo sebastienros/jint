@@ -509,7 +509,12 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
             => _target.CreateDataPropertyOrThrow(index, value);
 
         public override void Set(ulong index, JsValue value, bool updateLength = false, bool throwOnError = true)
-            => _target[ToElementIndex(index)] = value;
+        {
+            // https://tc39.es/proposal-immutable-arraybuffer/#sec-typedarray-set
+            // Refused before the value is converted, and even out of bounds, as JsTypedArray.Set does.
+            _target._viewedArrayBuffer.AssertNotImmutable();
+            _target[ToElementIndex(index)] = value;
+        }
 
         public override void DeletePropertyOrThrow(ulong index)
             => _target.DeletePropertyOrThrow(index);
