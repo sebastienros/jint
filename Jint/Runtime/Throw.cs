@@ -291,6 +291,23 @@ internal static class Throw
         throw exception;
     }
 
+    /// <summary>
+    /// Reports a violated host contract to the host. It ends the run as an exceeded limit does.
+    /// </summary>
+    /// <remarks>
+    /// The mark is what every catch that asks <see cref="MustPropagateHostException"/> looks for, so the report also
+    /// passes a conversion that refuses its value, and <see cref="Options.InteropOptions.ExceptionHandler"/>, which
+    /// <see cref="OptionsExtensions.CatchClrExceptions(Options)"/> sets. A report that became an error of the script
+    /// would be one the host never sees.
+    /// </remarks>
+    [DoesNotReturn]
+    public static void HostContractViolation(string message)
+    {
+        var exception = new InvalidOperationException(message);
+        MarkEngineAbort(exception);
+        throw exception;
+    }
+
     [DoesNotReturn]
     public static void TimeoutException(string message)
     {

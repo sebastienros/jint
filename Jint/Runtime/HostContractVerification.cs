@@ -58,9 +58,9 @@ internal static class HostContractVerification
     /// Reports a violated host contract. It throws rather than writing a diagnostic, because the verifiers now
     /// run in Release too, where <see cref="System.Diagnostics.Debug"/> is compiled out and a violation would
     /// otherwise be reported into nothing — and because the audience is a host's own test suite, which needs a
-    /// failure it can see.
+    /// failure it can see. For the same reason script cannot catch it, see <see cref="Throw.HostContractViolation"/>.
     /// </summary>
     [DoesNotReturn]
     [MethodImpl(MethodImplOptions.NoInlining)]
-    internal static void Fail(string message) => throw new InvalidOperationException(message);
+    internal static void Fail(string message) => Throw.HostContractViolation(message);
 }
