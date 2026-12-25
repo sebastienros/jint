@@ -40,6 +40,12 @@ The guard against stack overflow is on by default. It gives the script a `RangeE
 Keep it on when you set `MaxRecursionDepth`: that limit does not see a recursion through `eval` or through functions
 that are created again at each level.
 
+For trusted scripts with a deep recursion, set `Constraints.MaxExecutionStackCount` to the number of nested calls to
+allow. When the stack runs low, a call then continues on a new thread. A recursion through `new`, a getter or a
+conversion such as `valueOf` stays on its thread, and the guard stops it there. That can be after fewer than ten levels
+if calls have used most of the stack before it. Do not set the option for untrusted code: no limit counts the stacks of
+these threads.
+
 ## Know what the limits cannot stop
 
 The engine checks its limits between steps. It cannot interrupt a host method or a .NET call that does not return.

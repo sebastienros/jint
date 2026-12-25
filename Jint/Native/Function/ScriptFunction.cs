@@ -171,13 +171,13 @@ public sealed class ScriptFunction : Function, IConstructor
         // only probe in the engine is the call expression's. Being first also keeps it outside the
         // try/finally in CallOnce: a throw from inside it must not reach a finally that pops an
         // execution context this frame never pushed. On unless the host explicitly disables
-        // Options.Constraints.StackOverflowGuard or selects MaxExecutionStackCount; what is left here
-        // is one branch on a cached bool — see StackGuard.EnsureStackHeadroom.
+        // Options.Constraints.StackOverflowGuard; what is left here is one branch on a cached bool —
+        // see StackGuard.EnsureNativeStackHeadroom.
         //
         // The probe belongs on the entry points that add a native frame, which is why it is here and in
         // CallWithStackFrame rather than inside CallOnce: ContinueTailCalls re-enters CallOnce and
         // CallCore from a loop, and a trampolined tail call consumes no stack to probe for.
-        _engine._stackGuard.EnsureStackHeadroom();
+        _engine._stackGuard.EnsureNativeStackHeadroom();
 
         var result = CallOnce(thisObject, arguments);
         return result is TailCallRequest ? ContinueTailCalls(result, ownsFrame: false) : result;
@@ -186,7 +186,7 @@ public sealed class ScriptFunction : Function, IConstructor
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal JsValue CallWithStackFrame(JsValue thisObject, JsCallArguments arguments)
     {
-        _engine._stackGuard.EnsureStackHeadroom();
+        _engine._stackGuard.EnsureNativeStackHeadroom();
 
         var result = CallOnce(thisObject, arguments);
         return result is TailCallRequest ? ContinueTailCalls(result, ownsFrame: true) : result;
@@ -526,7 +526,7 @@ public sealed class ScriptFunction : Function, IConstructor
         // The register lane is dispatched straight from JintCallExpression, so it never passes through
         // Call above and needs a probe of its own. As there, the probe sits on the entry that adds the
         // native frame, not on the CallCore the trampoline re-enters.
-        _engine._stackGuard.EnsureStackHeadroom();
+        _engine._stackGuard.EnsureNativeStackHeadroom();
 
         _functionDefinition!.EnsureTailCallMarkers(state, _strict);
         var result = CallCore(thisObject, new RegisterArguments(arg0, arg1, arg2, arg3, argCount), state);
@@ -749,7 +749,7 @@ public sealed class ScriptFunction : Function, IConstructor
     {
         // `function F() { new F(); } new F();` reaches a function body without ever evaluating a
         // CallExpression, so [[Construct]] carries the probe as [[Call]] does.
-        _engine._stackGuard.EnsureStackHeadroom();
+        _engine._stackGuard.EnsureNativeStackHeadroom();
 
         var state = _functionDefinition!.BuiltState ?? _functionDefinition.InitializeOrThrowRangeError(_realm);
         _functionDefinition.EnsureTailCallMarkers(state, _strict);

@@ -34,35 +34,48 @@ public class StackOverflowGuardTests
 
     private static Engine Guarded(Action<Options>? configure = null) => new(options => configure?.Invoke(options));
 
+    private static Engine GuardedOnLane(bool maxExecutionStackCount) => maxExecutionStackCount
+        ? Guarded(options => options.Constraints.MaxExecutionStackCount = 2500)
+        : Guarded();
+
     /// <summary>
-    /// One entry per route into a function body that does not go through a call expression. Every one of
-    /// them kills the process unguarded, and four of them do so even with
-    /// <see cref="Options.ConstraintOptions.MaxExecutionStackCount"/> configured, because the only probe
-    /// that option arms sits in <c>JintCallExpression</c>. All of them are sloppy-mode deliberately:
+    /// One entry per route into a function body, each with and without
+    /// <see cref="Options.ConstraintOptions.MaxExecutionStackCount"/>. Every one of them kills the process
+    /// unguarded, and with that option set the guard still has to stop every route without a call expression:
+    /// the only probe the option arms sits in <c>JintCallExpression</c>. All of them are sloppy-mode deliberately:
     /// proper tail calls apply to strict functions only, so none of these is trampolined and every one
     /// really does grow the native stack.
     /// </summary>
-    public static TestCases<string, string> UnboundedRecursions => new()
+    public static TestCases<string, string, bool> UnboundedRecursions
     {
-        { "call", "function f() { return f(); } f();" },
-        { "new", "function F() { new F(); } new F();" },
-        { "accessor", "var o = { get x() { return o.x; } }; o.x;" },
-        { "coercion", "var o = { valueOf: function () { return o + 1; } }; o + 1;" },
-        { "proxy trap", "var p = new Proxy({}, { get: function (t, k) { return p[k]; } }); p.a;" },
-        { "method", "var o = { m: function () { return this.m(); } }; o.m();" },
-        { "apply", "function f() { return f.apply(null, []); } f();" },
-        { "class field", "class C { x = new C(); } new C();" },
-    };
+        get
+        {
+            var cases = new TestCases<string, string, bool>();
+            foreach (var maxExecutionStackCount in new[] { false, true })
+            {
+                cases.Add("call", "function f() { return f(); } f();", maxExecutionStackCount);
+                cases.Add("new", "function F() { new F(); } new F();", maxExecutionStackCount);
+                cases.Add("accessor", "var o = { get x() { return o.x; } }; o.x;", maxExecutionStackCount);
+                cases.Add("coercion", "var o = { valueOf: function () { return o + 1; } }; o + 1;", maxExecutionStackCount);
+                cases.Add("proxy trap", "var p = new Proxy({}, { get: function (t, k) { return p[k]; } }); p.a;", maxExecutionStackCount);
+                cases.Add("method", "var o = { m: function () { return this.m(); } }; o.m();", maxExecutionStackCount);
+                cases.Add("apply", "function f() { return f.apply(null, []); } f();", maxExecutionStackCount);
+                cases.Add("class field", "class C { x = new C(); } new C();", maxExecutionStackCount);
+            }
+
+            return cases;
+        }
+    }
 
     [TestCaseSource(nameof(UnboundedRecursions))]
-    public void UnboundedRecursionThrowsARangeErrorInsteadOfKillingTheProcess(string route, string script)
+    public void UnboundedRecursionThrowsARangeErrorInsteadOfKillingTheProcess(string route, string script, bool maxExecutionStackCount)
     {
         _ = route;
 
         DedicatedThread.Run(
             () =>
             {
-                var engine = Guarded();
+                var engine = GuardedOnLane(maxExecutionStackCount);
 
                 var exception = Assert.Throws<JavaScriptException>(() => engine.Execute(script))!;
                 exception.Message.Should().Be("Maximum call stack size exceeded");
@@ -72,14 +85,14 @@ public class StackOverflowGuardTests
     }
 
     [TestCaseSource(nameof(UnboundedRecursions))]
-    public void ScriptCanCatchTheRangeErrorItself(string route, string script)
+    public void ScriptCanCatchTheRangeErrorItself(string route, string script, bool maxExecutionStackCount)
     {
         _ = route;
 
         DedicatedThread.Run(
             () =>
             {
-                var engine = Guarded();
+                var engine = GuardedOnLane(maxExecutionStackCount);
                 var caught = engine.Evaluate($"(function () {{ try {{ {script} }} catch (e) {{ return e instanceof RangeError; }} }})()");
                 caught.AsBoolean().Should().BeTrue();
             },
@@ -285,20 +298,18 @@ public class StackOverflowGuardTests
 
     /// <summary>
     /// <see cref="Options.ConstraintOptions.MaxExecutionStackCount"/> selects the older lane, which
-    /// continues the call chain on a fresh thread rather than throwing, and it takes precedence over the
-    /// guard even when a host asks for both — the two answer the same question differently, and the guard,
-    /// sitting a few frames deeper, would always reach the condition first and leave the older lane
-    /// nothing to hop with. This pins that the older lane still behaves as it did.
+    /// continues the call chain on a fresh thread rather than throwing. The guard stays on beside it, a few frames
+    /// deeper at the entry of the called function, and would throw first if the lane did not ask for more stack.
     /// </summary>
     [Test]
-    public void MaxExecutionStackCountTakesPrecedenceOverTheGuard()
+    public void WithMaxExecutionStackCountACallMovesBeforeTheGuardThrows()
     {
         DedicatedThread.Run(
             () =>
             {
                 var engine = Guarded(options => options.Constraints.MaxExecutionStackCount = 2500);
 
-                // deeper than a 1 MB stack holds: the older lane hops threads instead of throwing
+                // deeper than a 1 MB stack holds: the call hops threads instead of throwing
                 engine.Execute("var depth = 0; function f(n) { depth++; return n === 0 ? depth : f(n - 1); }");
                 engine.Evaluate("f(2000)").AsNumber().Should().Be(2001);
 
@@ -404,7 +415,7 @@ public class StackOverflowGuardTests
 
 #if !NETFRAMEWORK
     /// <summary>
-    /// A recursion through <c>new</c> or an accessor meets no call expression, so it can arrive at one with less stack
+    /// With the guard off, a recursion through <c>new</c> or an accessor can arrive at a call expression with less stack
     /// left than the lane's margin. Asking for the margin there without asking for the reserve first would itself
     /// overflow the stack and end the test host. Not on .NET Framework, where a refused probe is an exception the
     /// runtime has to dispatch in what is left.
@@ -443,13 +454,13 @@ public class StackOverflowGuardTests
     /// instead of failing an assertion: removing <c>ClrFunction</c>'s aborts the run inside
     /// <c>Jint.Tests.PublicInterface.HostNativeRecursionGuardTests</c> with a native stack overflow.
     /// <para>
-    /// So the four probes are pinned by name here, read out of the IL rather than from a list somebody
-    /// maintains, and a fifth <see cref="Function"/> that starts probing has to be added deliberately. A test
-    /// that <em>names</em> the missing probe is worth having beside one that dies of it.
+    /// So those four probes, and the one of a script function, are pinned by name here, read out of the IL rather
+    /// than from a list somebody maintains, and a further <see cref="Function"/> that starts probing has to be added
+    /// deliberately. A test that <em>names</em> the missing probe is worth having beside one that dies of it.
     /// </para>
     /// </summary>
     [Test]
-    public void ExactlyTheInteropAndForwardingFunctionsProbeTheNativeStack()
+    public void ExactlyTheseFunctionsProbeTheNativeStackWhenCalled()
     {
         var probing = new List<string>();
 
@@ -478,7 +489,7 @@ public class StackOverflowGuardTests
         // Not implied by the equality below: an IL scan that stopped finding anything would produce an empty
         // set, and the only thing that catches that is asking for the set to be non-empty first.
         probing.Should().NotBeEmpty();
-        probing.Should().Equal("BindFunction", "ClrFunction", "DelegateWrapper", "HostFunction");
+        probing.Should().Equal("BindFunction", "ClrFunction", "DelegateWrapper", "HostFunction", "ScriptFunction");
     }
 
     /// <summary>

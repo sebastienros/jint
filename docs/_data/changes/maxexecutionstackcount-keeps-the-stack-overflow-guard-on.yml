@@ -1,0 +1,8 @@
+page: limits
+kind: change
+title: "`MaxExecutionStackCount` keeps the stack overflow guard on"
+v4: "With this option, a recursion through `new` or a getter used the whole stack and then ended the process."
+v5: "It throws a `RangeError` when only a reserve of 64 or 128 KB of the stack is left."
+todo: "Nothing for most. Turn the guard off only for trusted scripts with limited recursion."
+restore: "options.Constraints.StackOverflowGuard = false;"
+refs: [3057]

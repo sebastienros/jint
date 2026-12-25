@@ -88,9 +88,9 @@ public class BoundFunctionChainWalkTests
     private const string InstanceofChain = "var base = function () {}; var f = base; for (var i = 0; i < 200000; i++) f = f.bind(null);";
 
     // Every other link has a method of its own that asks instanceof of the link below it: a recursion script controls,
-    // one call of a user method per two links, reached from BindFunction's loop. Its probe on that call is what keeps it
-    // a catchable RangeError on the MaxExecutionStackCount lane, where script functions do not probe and nothing else on
-    // this route does; on the default lane the called function's own probe would too.
+    // one call of a user method per two links, reached from BindFunction's loop. Its probe on that call, or the called
+    // function's own, keeps it a catchable RangeError with MaxExecutionStackCount set too, which moves only a call
+    // expression and finds none here.
     private const string HasInstanceChain = """
         var base = function () {};
         var f = base;

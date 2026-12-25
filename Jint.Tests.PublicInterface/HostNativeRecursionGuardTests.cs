@@ -138,8 +138,7 @@ public class HostNativeRecursionGuardTests
     /// <summary>
     /// The same traversals on the <see cref="Options.ConstraintOptions.MaxExecutionStackCount"/> lane. The one call
     /// expression in them has the whole stack before it and stays, and nothing below it can move to another thread, so
-    /// the traversal's own probe is all that stands between it and the end of the process: it must not stand down for
-    /// the lane as the one at a script function's entry does.
+    /// the traversal's own probe is all that stands between it and the end of the process.
     /// </summary>
     [TestCaseSource(nameof(NativeTraversals))]
     public void OnTheExecutionStackCountLaneANativeTraversalRaisesACatchableErrorAndTheEngineRecovers(string route, string script)
@@ -552,14 +551,11 @@ public class HostNativeRecursionGuardTests
     /// answers by calling the method again (https://tc39.es/ecma262/#sec-instanceofoperator step 3): a recursion script
     /// controls, one native frame per level, and no call expression anywhere in it.
     /// <para>
-    /// Every route is a row on both stack lanes. With the default <c>StackOverflowGuard</c> a script function probes on
-    /// entry, so the first two routes were already a <c>RangeError</c> there; with <c>MaxExecutionStackCount</c> it does
-    /// not, and the only probe that lane arms sits in the call expression this recursion never evaluates, so both ended
-    /// the host with a native stack overflow (<c>InstanceOfBinaryExpression</c> → <c>ScriptFunction.CallOnce</c> repeated
-    /// to the bottom). The second route's method is a built-in rather than a script function —
-    /// <c>Function.prototype.call</c>, which calls the target with <c>V</c> as <c>this</c> — which is why the probe is
-    /// on every method but the intrinsic, not on script functions only. The <c>eval</c> route ended the host on both
-    /// lanes: the source it evaluates comes back to the operator without entering any function, so nothing probed at all.
+    /// Every route is a row on both stack lanes, because the probe that <c>MaxExecutionStackCount</c> adds sits in the
+    /// call expression this recursion never evaluates. The second route's method is a built-in rather than a script
+    /// function — <c>Function.prototype.call</c>, which calls the target with <c>V</c> as <c>this</c> — which is why the
+    /// probe is on every method but the intrinsic, not on script functions only. The source that the <c>eval</c> route
+    /// evaluates comes back to the operator without entering any function.
     /// </para>
     /// </summary>
     public static TestCases<string, string, bool> HasInstanceRecursions => new()
@@ -696,10 +692,9 @@ public class HostNativeRecursionGuardTests
     /// <summary>
     /// What the lane is <em>for</em>, through eval: a recursion deeper than the thread holds, but finite and
     /// inside the configured count, continues on a fresh thread and returns its answer. The call expression has to
-    /// find the stack low before anything below it does. When it asked for no more stack than the probe of
-    /// <see cref="Options.ConstraintOptions.StackOverflowGuard"/>, that probe, placed in eval on this lane too, made
-    /// this recursion throw on .NET 10. Every level counts twice here (the function and the eval), which the count
-    /// leaves ample room for.
+    /// find the stack low before the probe of <see cref="Options.ConstraintOptions.StackOverflowGuard"/> in eval
+    /// below it does, or this recursion throws. Every level counts twice here (the function and the eval), which the
+    /// count leaves ample room for.
     /// </summary>
     public static TestCases<string, string> FiniteRecursionsThroughEval => new()
     {
