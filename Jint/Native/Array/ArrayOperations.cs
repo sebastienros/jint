@@ -419,7 +419,16 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
         }
 
         public override void DeletePropertyOrThrow(ulong index)
-            => _target.DeletePropertyOrThrow((uint) index);
+        {
+            // From 2^32 - 1 on it is no index of an array but an ordinary property.
+            if (index >= MaxArrayLength)
+            {
+                _target.DeletePropertyOrThrow(JsString.Create(index));
+                return;
+            }
+
+            _target.DeletePropertyOrThrow((uint) index);
+        }
 
         public override void CreateDataPropertyOrThrow(ulong index, JsValue value)
         {
