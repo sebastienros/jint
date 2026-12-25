@@ -382,6 +382,12 @@ internal sealed class InteropHelper
         {
             var jsValue = arguments[i];
 
+            if (jsValue is null)
+            {
+                // an optional parameter that was left out, see TypeReference.Construct
+                continue;
+            }
+
             var parameterScore = CalculateMethodParameterScore(engine, method.Parameters[i], jsValue);
             if (parameterScore < 0)
             {

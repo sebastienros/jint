@@ -175,7 +175,10 @@ public sealed class TypeReference : Constructor, IObjectWrapper
 
                                 if (arguments.Length - 1 < i || arguments[i].IsUndefined())
                                 {
-                                    newArguments[i] = FromObject(engine, currentParameter.DefaultValue);
+                                    // A parameter typed as one kind of JsValue is left null, as for a method: its
+                                    // default is no value of that kind but the JavaScript null.
+                                    var defaultValue = FromObject(engine, currentParameter.DefaultValue);
+                                    newArguments[i] = method.AcceptsDefault(i, defaultValue) ? defaultValue : null!;
                                 }
                             }
                         }
