@@ -51,6 +51,24 @@ public class ExposureResolutionTests
         AssertDefers(typeof(Collection<int>), JArray.Parse("[]"), false);
     }
 
+    /// <summary>
+    /// A declared <see cref="object"/> names nothing about its target, so the target is wrapped as its runtime type,
+    /// view and all, as <see cref="ObjectWrapper.ClrType"/> already reported.
+    /// </summary>
+    [Fact]
+    public void ADeclaredObjectIsWrappedAsTheRuntimeType()
+    {
+        var engine = new Engine();
+        foreach (var target in new object[] { new List<int> { 1 }, JArray.Parse("[1]"), JObject.Parse("{}"), new HashSet<int>() })
+        {
+            var asObject = ObjectWrapper.Create(engine, target, typeof(object));
+            var asItself = ObjectWrapper.Create(engine, target, target.GetType());
+
+            asObject.GetType().Should().Be(asItself.GetType(), "{0} typed object", target.GetType());
+            ((ObjectWrapper) asObject).ClrType.Should().Be(target.GetType());
+        }
+    }
+
     private static void AssertDefers(Type declared, object target, bool expected)
         => ObjectWrapper.ResolveExposure(declared).DefersToRuntimeTypeOf(target).Should().Be(expected, "{0} typed {1}", target.GetType(), declared);
 }

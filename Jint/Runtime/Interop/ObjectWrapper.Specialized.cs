@@ -40,7 +40,6 @@ internal sealed class ExposureResolution
         Factory = factory;
         RuntimeTypeMayDecide = !declaredType.IsInterface
                                && !declaredType.IsSealed
-                               && declaredType != typeof(object)
                                && !addressedByKeyOnly;
     }
 

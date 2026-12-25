@@ -161,14 +161,14 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
             Throw.ArgumentNullException(nameof(target));
         }
 
-        // STJ integration
-        if (SystemTextJsonNodes.IsJsonNode(type))
+        // A declared object names nothing about the target, and System.Text.Json's JsonNode nothing a JsonObject or a
+        // JsonArray is to script, so either is exposed as the runtime type - which GetClrType, and so the wrapper's
+        // ClrType, already says. Wrapping a List<int> typed object as object took the non-generic list view, whose
+        // writes handed the list a script value it refused.
+        if (type is null || type == typeof(object) || SystemTextJsonNodes.IsJsonNode(type))
         {
-            // we need to always expose the actual type instead of the type nodes provide
             type = target.GetType();
         }
-
-        type ??= target.GetType();
 
         // a JObject typed JToken or JContainer is wrapped as the JObject it is, and a JArray as the JArray (#4524)
         var resolution = ResolveExposure(type);
@@ -273,7 +273,9 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static bool IsDeferredExposureOf(ObjectWrapper wrapper, Type exposedType)
         => ReferenceEquals(wrapper.ClrType, wrapper.Target.GetType())
-           && ResolveExposure(exposedType).DefersToRuntimeTypeOf(wrapper.Target);
+           && (ResolveExposure(exposedType).DefersToRuntimeTypeOf(wrapper.Target)
+               // Create exposes every node typed JsonNode as its runtime type
+               || SystemTextJsonNodes.IsJsonNode(exposedType));
 
     private static bool TryBuildArrayLikeWrapper(
         Engine engine,
