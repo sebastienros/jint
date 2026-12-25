@@ -1406,9 +1406,26 @@ internal sealed class JintMemberExpression : JintExpression
     /// are preserved).
     /// </para>
     /// </summary>
-    internal bool TryAssignFast(EvaluationContext context, JintExpression right, out JsValue result)
+    internal bool TryAssignFast(
+        EvaluationContext context,
+        JintExpression right,
+        JintBinaryExpression.SumOfProductsLane? rightSumOfProducts,
+        out JsValue result)
     {
         var engine = context.Engine;
+
+        // Computed writes (`arr[i] = rhs`, `arr[0] = rhs`, `o[key] = rhs`). A literal string key names a property
+        // just as `obj.prop` does, so `o["x"] = rhs` stays on the cached lane below.
+        if (_computedReadEligible && (_propertyExpression is not null || _determinedProperty is JsNumber))
+        {
+            if (!_objectReadKeepsRawEnvironmentWalk && engine.ExecutionContext.Suspendable is null)
+            {
+                return TryAssignComputedFast(context, engine, right, rightSumOfProducts, out result);
+            }
+
+            result = JsValue.Undefined;
+            return false;
+        }
 
         // Same eligibility as GetValue's primary fast path, minus its custom-resolver gate, plus the
         // computed-read path's Suspendable==null gate: a static string-named, non-optional,
@@ -1435,7 +1452,9 @@ internal sealed class JintMemberExpression : JintExpression
         // Evaluate base, then RHS — each exactly once, preserving base→key→rhs spec order. A null/undefined base
         // is simply not a PlainObject and flows to the fallback, where PutValue→ToObject throws after the RHS.
         var baseValue = _objectExpression.GetValue(context);
-        var rval = right.GetValue(context);
+        var rval = rightSumOfProducts is not null && rightSumOfProducts.TryEvaluate(context, out var unboxedProductSum)
+            ? JsNumber.Create(unboxedProductSum)
+            : right.GetValue(context);
 
         context.LastSyntaxElement = _expression;
 
@@ -1581,6 +1600,64 @@ internal sealed class JintMemberExpression : JintExpression
 
         // Fallback: complete via the normal pipeline from the already-resolved base + key (no re-evaluation).
         var reference = engine._referencePool.Rent(baseValue, determinedProperty, engine.ExecutionContext.Strict, thisValue: null);
+        engine.PutValue(reference, rval);
+        engine._referencePool.Return(reference);
+        result = rval;
+        return true;
+    }
+
+    /// <summary>
+    /// <c>base[key] = rhs</c> without renting a <see cref="Reference"/> for a dense array store, and without boxing
+    /// the numeric key that store consumes. Base, key and right-hand side are evaluated once each, in that order;
+    /// whatever the dense store does not take completes through <see cref="Engine.PutValue"/>, which is where a
+    /// nullish base throws and the key is converted.
+    /// https://tc39.es/ecma262/#sec-assignment-operators-runtime-semantics-evaluation
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool TryAssignComputedFast(
+        EvaluationContext context,
+        Engine engine,
+        JintExpression right,
+        JintBinaryExpression.SumOfProductsLane? rightSumOfProducts,
+        out JsValue result)
+    {
+        var baseValue = _objectExpression.GetValue(context);
+
+        // A null key stands for a Number, held unboxed in `number`. Only an array store can consume it unboxed;
+        // any other base needs the key object, so it is read as one and an existing JsNumber is reused.
+        JsValue? key = null;
+        double number = 0;
+        if (_determinedProperty is JsNumber constantKey)
+        {
+            number = constantKey._value;
+        }
+        else if (baseValue is JsArray)
+        {
+            key = _propertyExpression!.EvaluateNumberOrValue(context, out number);
+        }
+        else
+        {
+            key = _propertyExpression!.GetValue(context);
+        }
+
+        var rval = rightSumOfProducts is not null && rightSumOfProducts.TryEvaluate(context, out var sum)
+            ? JsNumber.Create(sum)
+            : right.GetValue(context);
+
+        context.LastSyntaxElement = _expression;
+
+        // CanUseFastAccess is read only now: the right-hand side may have changed the array or its prototypes.
+        if (key is null
+            && baseValue is JsArray array
+            && array.CanUseFastAccess
+            && ArrayInstance.TryGetArrayIndex(number, out var index)
+            && (array.TryWriteExistingDense(index, rval) || array.TryAppendDense(index, rval)))
+        {
+            result = rval;
+            return true;
+        }
+
+        var reference = engine._referencePool.Rent(baseValue, key ?? _determinedProperty ?? JsNumber.Create(number), engine.ExecutionContext.Strict, thisValue: null);
         engine.PutValue(reference, rval);
         engine._referencePool.Return(reference);
         result = rval;
