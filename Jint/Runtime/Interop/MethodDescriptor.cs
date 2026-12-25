@@ -157,6 +157,14 @@ internal sealed class MethodDescriptor
     /// </summary>
     public InteropParameterFlags[] ParameterFlags { get; }
 
+    /// <summary>
+    /// Whether the parameter at <paramref name="index"/> can hold <paramref name="defaultValue"/>, its default as a
+    /// <see cref="JsValue"/>. Only one typed as a kind of <see cref="JsValue"/> cannot, because nothing converts for it.
+    /// </summary>
+    internal bool AcceptsDefault(int index, JsValue defaultValue)
+        => (ParameterFlags[index] & InteropParameterFlags.JsValueAssignable) == InteropParameterFlags.None
+           || Parameters[index].ParameterType.IsInstanceOfType(defaultValue);
+
     public static InteropParameterFlags ComputeParameterFlags(Type parameterType)
     {
         var flags = InteropParameterFlags.None;
