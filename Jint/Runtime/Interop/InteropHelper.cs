@@ -515,8 +515,13 @@ internal sealed class InteropHelper
         {
             var jsValue = arguments[i];
 
-            if ((method.ParameterFlags[i] & InteropParameterFlags.JsValueAssignable) != InteropParameterFlags.None
-                && !AcceptsJsValue(method.Parameters[i].ParameterType, jsValue))
+            if (jsValue is null)
+            {
+                // an optional parameter that was left out, see TypeReference.Construct
+                continue;
+            }
+
+            if (!method.AcceptsJsValue(i, jsValue))
             {
                 // nothing converts for such a parameter, null included, so the rules below do not apply
                 return -1;

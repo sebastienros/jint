@@ -209,6 +209,32 @@ public class HostJsValueParameterTests
             .Should().Be("true TypeError: Could not resolve a constructor for the specified arguments.");
     }
 
+    public sealed class WithOptional
+    {
+        public WithOptional(int first, JsString? second = null, ObjectInstance? third = null, JsValue? fourth = null, int fifth = 5)
+            => Made = $"{first} {second?.ToString() ?? "missing"} {(third is null ? "missing" : "object")} {fourth?.ToString() ?? "missing"} {fifth}";
+
+        public string Made { get; }
+    }
+
+    [Test]
+    public void AConstructorMayBeCalledWithoutItsOptionalParameters()
+    {
+        var engine = new Engine();
+        engine.SetValue("WithOptional", TypeReference.CreateTypeReference<WithOptional>(engine));
+
+        // a parameter typed JsValue gets the JavaScript null, which it can hold
+        Outcome(engine, "new WithOptional(1).Made").Should().Be("1 missing missing null 5");
+        Outcome(engine, "new WithOptional(1, 'a').Made").Should().Be("1 a missing null 5");
+        Outcome(engine, "new WithOptional(1, 'a', {}).Made").Should().Be("1 a object null 5");
+        Outcome(engine, "new WithOptional(1, 'a', {}, 'b', 6).Made").Should().Be("1 a object b 6");
+        Outcome(engine, "new (class extends WithOptional { constructor() { super(2); } })().Made").Should().Be("2 missing missing null 5");
+
+        const string RefusedConstructor = "true TypeError: Could not resolve a constructor for the specified arguments.";
+        Outcome(engine, "new WithOptional(1, 2).Made").Should().Be(RefusedConstructor);
+        Outcome(engine, "new WithOptional(1, null, {}).Made").Should().Be(RefusedConstructor);
+    }
+
     [Test]
     public void AnOperatorThatCannotTakeTheValueLeavesItToTheLanguage()
     {

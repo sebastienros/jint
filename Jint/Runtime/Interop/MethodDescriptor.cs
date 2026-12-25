@@ -155,6 +155,14 @@ internal sealed class MethodDescriptor
     /// </summary>
     public InteropParameterFlags[] ParameterFlags { get; }
 
+    /// <summary>
+    /// Whether the parameter at <paramref name="index"/> takes <paramref name="value"/> as far as its kind goes: only
+    /// one typed as a kind of <see cref="JsValue"/> refuses any, because nothing converts for it.
+    /// </summary>
+    internal bool AcceptsJsValue(int index, JsValue value)
+        => (ParameterFlags[index] & InteropParameterFlags.JsValueAssignable) == InteropParameterFlags.None
+           || InteropHelper.AcceptsJsValue(Parameters[index].ParameterType, value);
+
     public static InteropParameterFlags ComputeParameterFlags(Type parameterType)
     {
         var flags = InteropParameterFlags.None;
