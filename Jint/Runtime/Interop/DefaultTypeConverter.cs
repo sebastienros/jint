@@ -6,6 +6,7 @@ using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using Jint.Extensions;
 using Jint.Native;
@@ -74,6 +75,15 @@ public class DefaultTypeConverter : ClrTypeConverter
         object? value,
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicFields)] Type type,
         IFormatProvider formatProvider)
+        => ConvertOrThrow(value, type, formatProvider);
+
+    /// <summary>
+    /// The body of <see cref="Convert"/>, which the parts of a composite share, see <see cref="TryConvertPart"/>.
+    /// </summary>
+    private object? ConvertOrThrow(
+        object? value,
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicFields)] Type type,
+        IFormatProvider formatProvider)
     {
         if (TryConvert(value, type, formatProvider, out var converted))
         {
@@ -82,10 +92,29 @@ public class DefaultTypeConverter : ClrTypeConverter
 
         if (!TryConvertInternal(value, type, formatProvider, propagateException: true, out converted, out var problemMessage))
         {
-            Throw.Error(_engine, problemMessage ?? $"Unable to convert {value} to type {type}");
+            ThrowRefusal(new InvalidCastException(problemMessage ?? $"Unable to convert {value} to type {type}"));
         }
+
         return converted;
     }
+
+    /// <summary>
+    /// Refuses a value for a caller that asked for the exception. A refusal is always a CLR exception, so that the caller
+    /// can tell it from an error the script raised, and <see cref="Options.InteropOptions.ExceptionHandler"/> decides
+    /// whether script gets its message instead.
+    /// </summary>
+    [DoesNotReturn]
+    private void ThrowRefusal(Exception refusal)
+    {
+        if (_engine.Options.Interop.ExceptionHandler(refusal))
+        {
+            Throw.Error(_engine, refusal.Message);
+        }
+
+        ExceptionDispatchInfo.Capture(refusal).Throw();
+#pragma warning disable CS8763
+    }
+#pragma warning restore CS8763
 
     /// <summary>
     /// Converts value to the given type, returning false if the conversion cannot be done.
@@ -113,11 +142,8 @@ public class DefaultTypeConverter : ClrTypeConverter
     /// exception rather than as the <see langword="false"/> that method documents - and an exception is not
     /// something <c>MethodInfoFunction.Call</c> can move on from: it tries candidates in score order and
     /// declines its way to the next one, so a throwing conversion ends the call rather than the candidate
-    /// (<see href="https://github.com/sebastienros/jint/issues/3754">#3754</see>). The body mirrors
-    /// <see cref="Convert"/> so that behaviour under <paramref name="propagateException"/> is unchanged: the
-    /// virtual <see cref="TryConvert"/> first, so a subclass override still answers for the parts, and only
-    /// then the internal pipeline that produces the detailed message and honours
-    /// <see cref="Options.InteropOptions.ExceptionHandler"/>.
+    /// (<see href="https://github.com/sebastienros/jint/issues/3754">#3754</see>). Either way the virtual
+    /// <see cref="TryConvert"/> is asked first, so a subclass override still answers for the parts.
     /// </remarks>
     private bool TryConvertPart(
         object? value,
@@ -129,24 +155,20 @@ public class DefaultTypeConverter : ClrTypeConverter
     {
         problemMessage = null;
 
+        if (propagateException)
+        {
+            converted = ConvertOrThrow(value, type, formatProvider);
+            return true;
+        }
+
         if (TryConvert(value, type, formatProvider, out converted))
         {
             return true;
         }
 
-        if (!propagateException)
-        {
-            converted = null;
-            problemMessage = $"Unable to convert a value of type '{value?.GetType()}' to '{type}'";
-            return false;
-        }
-
-        if (!TryConvertInternal(value, type, formatProvider, propagateException: true, out converted, out problemMessage))
-        {
-            Throw.Error(_engine, problemMessage ?? $"Unable to convert {value} to type {type}");
-        }
-
-        return true;
+        converted = null;
+        problemMessage = $"Unable to convert a value of type '{value?.GetType()}' to '{type}'";
+        return false;
     }
 
     private static readonly ConditionalWeakTable<IFunction, TypeKeyedCache<Func<object, Delegate>>> _targetBinderDelegateCache = new();
@@ -585,9 +607,9 @@ public class DefaultTypeConverter : ClrTypeConverter
                 return true;
             }
 
-            if (propagateException && !_engine.Options.Interop.ExceptionHandler(e))
+            if (propagateException)
             {
-                throw;
+                ThrowRefusal(e);
             }
 
             problemMessage = e.Message;

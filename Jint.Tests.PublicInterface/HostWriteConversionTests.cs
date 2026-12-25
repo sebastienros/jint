@@ -108,9 +108,13 @@ public class HostWriteConversionTests
     [TestCase("target.Field = 'x'", "Field")]
     [TestCase("target.Small = 300", "Small")]
     [TestCase("target.Time = 'x'", "Time")]
+    [TestCase("target.Time = {}", "Time")]
     [TestCase("target.Day = 'Someday'", "Day")]
     [TestCase("target.Pattern = /a/", "Pattern")]
+    [TestCase("target.Pattern = {}", "Pattern")]
     [TestCase("target.Numbers = ['x']", "Numbers")]
+    [TestCase("target.Numbers = [null]", "Numbers")]
+    [TestCase("target.Numbers = 5", "Numbers")]
     [TestCase("target.Word = 1", "Word")]
     [TestCase("target.Bag = 'x'", "Bag")]
     [TestCase("list[0] = 'x'", "0")]
@@ -168,7 +172,27 @@ public class HostWriteConversionTests
             Outcome(engine, write).Should().StartWith("false Error: ").And.ContainEquivalentOf("input string");
         }
 
+        // no exception of .NET stands behind this one, only the converter's own words
+        Outcome(engine, "target.Numbers = 5").Should().StartWith("false Error: ").And.Contain("object[]");
+
         host.AssertUnchanged();
+    }
+
+    [Test]
+    public void AHostThatHandlesOneKindOfExceptionIsAskedOnceForEachRefusal()
+    {
+        var asked = new List<string>();
+        var engine = new Host().CreateEngine(options => options.Interop.ExceptionHandler = exception =>
+        {
+            asked.Add(exception.GetType().Name);
+            return exception is FormatException;
+        });
+
+        Outcome(engine, "target.Number = 'x'").Should().StartWith("false Error: ");
+        Outcome(engine, "target.Numbers = ['x']").Should().StartWith("false Error: ");
+        Outcome(engine, "target.Numbers = 5").Should().Be(Refused("Numbers"));
+
+        asked.Should().Equal(nameof(FormatException), nameof(FormatException), nameof(InvalidCastException));
     }
 
     [Test]
@@ -242,8 +266,12 @@ public class HostWriteConversionTests
         JintException.TryGetClrException(exception, out var reason).Should().BeTrue();
         reason.Should().BeOfType<FormatException>();
 
+        exception = Invoking(() => engine.Execute("target.Time = {}")).Should().ThrowExactly<JavaScriptException>().Which;
+        JintException.TryGetClrException(exception, out reason).Should().BeTrue();
+        reason.Should().BeOfType<InvalidCastException>().Which.Message.Should().Contain(nameof(DateTime));
+
         // the script is not told the .NET type, unless the host asks for it
-        exception.Message.Should().NotContain("Int32");
+        exception.Message.Should().NotContain(nameof(DateTime));
         engine = new Host().CreateEngine(options => options.Interop.ExposeDetailedResolutionErrors = true);
         Invoking(() => engine.Execute("target.Number = 'x'")).Should().ThrowExactly<JavaScriptException>()
             .Which.Message.Should().Contain("Int32").And.Contain(typeof(Target).ToString());
