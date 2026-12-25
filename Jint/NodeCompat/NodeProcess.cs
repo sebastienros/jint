@@ -136,7 +136,7 @@ internal static class NodeProcess
     /// parameters and is configurable but neither writable nor enumerable, as an ordinary function's is.
     /// </summary>
     private static ClrFunction Operation(Engine engine, Realm realm, string name, int length, JsCallDelegate body)
-        => new(engine, realm, name, body, length, PropertyFlag.Configurable);
+        => ClrFunction.CreateBuiltIn(engine, realm, name, body, length, PropertyFlag.Configurable);
 
     /// <summary>
     /// <c>process.env</c>: https://nodejs.org/api/process.html#processenv.

@@ -70,7 +70,7 @@ internal sealed class IdleCallbackFunctions
     /// writable nor enumerable — https://webidl.spec.whatwg.org/#dfn-create-operation-function.
     /// </summary>
     private ClrFunction Operation(string name, int length, JsCallDelegate body)
-        => new(_engine, _realm, name, body, length, PropertyFlag.Configurable);
+        => ClrFunction.CreateBuiltIn(_engine, _realm, name, body, length, PropertyFlag.Configurable);
 
     private JsValue Request(JsCallArguments arguments)
     {

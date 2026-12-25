@@ -59,7 +59,7 @@ internal sealed class CountQueuingStrategyConstructor : Constructor
     /// <c>const { size } = strategy</c> keeps working.
     /// </summary>
     internal ClrFunction SizeFunction =>
-        _sizeFunction ??= new ClrFunction(_engine, _realm, "size", static (_, _) => JsNumber.PositiveOne, 0, PropertyFlag.Configurable);
+        _sizeFunction ??= ClrFunction.CreateBuiltIn(_engine, _realm, "size", static (_, _) => JsNumber.PositiveOne, 0, PropertyFlag.Configurable);
 
     /// <summary>
     /// https://streams.spec.whatwg.org/#cqs-constructor. The high water mark is deliberately not validated

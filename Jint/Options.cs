@@ -691,15 +691,13 @@ public sealed partial class Options
 
         if (Modules.RegisterRequire)
         {
-            // Node js like loading of modules
-            engine.Realm.GlobalObject.SetProperty("require", new PropertyDescriptor(new ClrFunction(
+            // Node js like loading of modules. The import runs the host's module loader, whose exceptions are redacted as
+            // those of any function of the host; only the conversion of the specifier is the built-in's own step.
+            var import = new ClrFunction(engine, "require", (_, arguments) => engine.Modules.Import(arguments[0].ToString()));
+            engine.Realm.GlobalObject.SetProperty("require", new PropertyDescriptor(ClrFunction.CreateBuiltIn(
                     engine,
                     "require",
-                    (thisObj, arguments) =>
-                    {
-                        var specifier = TypeConverter.ToString(arguments.At(0));
-                        return engine.Modules.Import(specifier);
-                    }),
+                    (_, arguments) => import.Call(JsValue.Undefined, [TypeConverter.ToJsString(arguments.At(0))])),
                 PropertyFlag.AllForbidden));
         }
     }
@@ -728,7 +726,7 @@ public sealed partial class Options
 
         engine.Realm.GlobalObject.SetProperty("System", new PropertyDescriptor(new NamespaceReference(engine, "System", typeResolutionPolicy), PropertyFlag.AllForbidden));
 
-        engine.Realm.GlobalObject.SetProperty("importNamespace", new PropertyDescriptor(new ClrFunction(
+        engine.Realm.GlobalObject.SetProperty("importNamespace", new PropertyDescriptor(ClrFunction.CreateBuiltIn(
                 engine,
                 "importNamespace",
                 (_, arguments) => new NamespaceReference(

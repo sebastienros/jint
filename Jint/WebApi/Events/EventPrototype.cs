@@ -166,7 +166,7 @@ internal sealed partial class EventPrototype : Prototype
     /// </para>
     /// </remarks>
     internal Function IsTrustedGetter =>
-        _isTrustedGetter ??= new ClrFunction(
+        _isTrustedGetter ??= ClrFunction.CreateBuiltIn(
             _engine,
             _realm,
             "get isTrusted",
