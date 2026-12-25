@@ -120,6 +120,7 @@ public class SuspensionAtEveryOperandTests
     [InlineData("switch («t(2)») { case «t(1)»: r = 'one'; break; case «t(2)»: r = «t('two')»; case «t(3)»: r += «t('x')»; break; default: r = 'none'; }")]
     [InlineData("switch («t(9)») { case «t(1)»: r = 'one'; default: r = «t('d')»; case «t(3)»: r += «t('x')»; }")]
     [InlineData("switch (1) { case 1: let x = «t(1)»; case 2: x += «t(2)»; const y = () => x; r = y() + «t(3)»; }")]
+    [InlineData("switch («t(2)») { case «t(1)»: r = 'one'; break; case «t(2)»: let x = «t('two')»; r = (() => [x, round])(); }")]
     [InlineData("a: { b: { «t(1)»; if («t(1)») break a; r = 1; } r = 2; } r = [r, «t(3)»];")]
     // It assigns to no name: `x = await y` inside `with` looks x up again when it resumes.
     [InlineData("with («o('a', { p: 1 })») { say(p + «t(2)»); say(p + «t(3)»); }")]
