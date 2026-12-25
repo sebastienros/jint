@@ -170,7 +170,15 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
 
         type ??= target.GetType();
 
-        if (TryBuildArrayLikeWrapper(engine, target, type, out var wrapper))
+        // a JObject typed JToken or JContainer is wrapped as the JObject it is, and a JArray as the JArray (#4524)
+        var resolution = ResolveExposure(type);
+        if (resolution.DefersToRuntimeTypeOf(target))
+        {
+            type = target.GetType();
+            resolution = ResolveExposure(type);
+        }
+
+        if (TryBuildArrayLikeWrapper(engine, target, type, resolution.Factory, out var wrapper))
         {
             return wrapper;
         }
@@ -178,20 +186,18 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
         return new ObjectWrapper(engine, target, type);
     }
 
-    private static readonly ConcurrentDictionary<Type, ArrayLikeWrapperFactory?> _arrayLikeWrapperResolution = new();
+    private static readonly ConcurrentDictionary<Type, ExposureResolution> _exposureResolution = new();
 
-    private static bool TryBuildArrayLikeWrapper(
-        Engine engine,
-        object target,
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)] Type type,
-        [NotNullWhen(true)] out ArrayLikeWrapper? result)
+    /// <summary>
+    /// What wrapping a target under <paramref name="type"/> needs resolved once: the array-like view factory, and
+    /// whether the target's runtime type may decide the exposure instead.
+    /// </summary>
+    internal static ExposureResolution ResolveExposure(Type type)
     {
-        result = null;
-
         // resolved once per exposed type: reflection (interface scan + generic instantiation +
         // Activator) runs only on the first sighting, every later wrapper creation is a single
         // virtual call into the cached factory
-        var factory = _arrayLikeWrapperResolution.GetOrAdd(type, static t =>
+        return _exposureResolution.GetOrAdd(type, static t =>
         {
 #pragma warning disable IL2055
 #pragma warning disable IL2070
@@ -237,22 +243,46 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
 #pragma warning restore IL2070
 #pragma warning restore IL2055
 
-            if (factoryType is null)
+            ArrayLikeWrapperFactory? factory = null;
+            if (factoryType is not null)
             {
-                return null;
+                // Activator.CreateInstance may fail in trimmed/AOT scenarios where the constructor
+                // was removed by the linker - fall back to the non-generic ListWrapper in that case
+                try
+                {
+                    factory = (ArrayLikeWrapperFactory) Activator.CreateInstance(factoryType)!;
+                }
+                catch (MissingMethodException)
+                {
+                }
             }
 
-            // Activator.CreateInstance may fail in trimmed/AOT scenarios where the constructor
-            // was removed by the linker - fall back to the non-generic ListWrapper in that case
-            try
-            {
-                return (ArrayLikeWrapperFactory) Activator.CreateInstance(factoryType)!;
-            }
-            catch (MissingMethodException)
-            {
-                return null;
-            }
+            return new ExposureResolution(t, TypeDescriptor.Get(t).IsAddressedByKeyOnly, factory);
         });
+    }
+
+    /// <summary>
+    /// Whether <paramref name="wrapper"/> is what wrapping its target under <paramref name="exposedType"/> builds,
+    /// although its <see cref="ClrType"/> is another type: the runtime type that exposure defers to (#4524).
+    /// </summary>
+    /// <remarks>
+    /// The identity caches match a wrapper to the type its target is crossing as, and for a deferring exposure that
+    /// is not the wrapper's own type. Asked only once a cached wrapper's type has already differed, so an ordinary
+    /// lookup never reaches it.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static bool IsDeferredExposureOf(ObjectWrapper wrapper, Type exposedType)
+        => ReferenceEquals(wrapper.ClrType, wrapper.Target.GetType())
+           && ResolveExposure(exposedType).DefersToRuntimeTypeOf(wrapper.Target);
+
+    private static bool TryBuildArrayLikeWrapper(
+        Engine engine,
+        object target,
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)] Type type,
+        ArrayLikeWrapperFactory? factory,
+        [NotNullWhen(true)] out ArrayLikeWrapper? result)
+    {
+        result = null;
 
         // IsInstanceOfType is what keeps the factory's cast honest. Every factory casts the target to the
         // contract the exposed type named - (T[]), (IList<T>), (IReadOnlyList<T>) - and until the exposed

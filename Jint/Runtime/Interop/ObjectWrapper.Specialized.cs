@@ -20,6 +20,48 @@ internal abstract class ArrayLikeWrapperFactory
     public abstract ArrayLikeWrapper Create(Engine engine, object target, Type type);
 }
 
+/// <summary>
+/// What wrapping a target under one exposed type resolves once: the array-like view factory, and whether a list may
+/// be exposed as its runtime type instead of the declared one (#4524).
+/// </summary>
+/// <remarks>
+/// A declared interface names the view the host asked for. A declared class does not: Newtonsoft's <c>JToken</c> and
+/// <c>JContainer</c> are what a <c>JObject</c> or a <c>JArray</c> crosses as through a member, and the view they named
+/// was a list of a <c>JObject</c>'s <c>JProperty</c> nodes, or a <c>JArray</c> whose every other name reached
+/// <c>JToken</c>'s object indexer and threw. So a list crossing as a class it derives from is wrapped as its own type.
+/// </remarks>
+internal sealed class ExposureResolution
+{
+    private readonly Type _declaredType;
+
+    internal ExposureResolution(Type declaredType, bool addressedByKeyOnly, ArrayLikeWrapperFactory? factory)
+    {
+        _declaredType = declaredType;
+        Factory = factory;
+        RuntimeTypeMayDecide = !declaredType.IsInterface
+                               && !declaredType.IsSealed
+                               && declaredType != typeof(object)
+                               && !addressedByKeyOnly;
+    }
+
+    /// <summary>The array-like view factory for the exposed type, <see langword="null"/> for none.</summary>
+    internal ArrayLikeWrapperFactory? Factory { get; }
+
+    /// <summary>Whether a list of another runtime type is exposed as that type.</summary>
+    internal bool RuntimeTypeMayDecide { get; }
+
+    /// <summary>
+    /// Whether <paramref name="target"/>, crossing as the declared type, is exposed as its runtime type. A target
+    /// crossing as its own type pays a flag test and a reference comparison.
+    /// </summary>
+    internal bool DefersToRuntimeTypeOf(object target)
+        => RuntimeTypeMayDecide
+           && !ReferenceEquals(target.GetType(), _declaredType)
+           && target is IList
+           // a host may name a type its target does not implement, and keeps the answer it had
+           && _declaredType.IsInstanceOfType(target);
+}
+
 internal sealed class ArrayWrapperFactory<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicFields)] T> : ArrayLikeWrapperFactory
 {
     public override ArrayLikeWrapper Create(Engine engine, object target, Type type)
@@ -94,7 +136,8 @@ internal abstract class ArrayLikeWrapper : ObjectWrapper
 
     /// <summary>
     /// Whether script addresses the target by its string keys alone
-    /// (<see cref="TypeDescriptor.IsAddressedByKeyOnly"/>, such as Newtonsoft's <c>JObject</c>). An index-shaped key and
+    /// (<see cref="TypeDescriptor.IsAddressedByKeyOnly"/>, such as Newtonsoft's <c>JObject</c>, also when it crosses as
+    /// the dictionary contract it implements). An index-shaped key and
     /// <c>length</c> are then keys of the dictionary (#4501), and only the array methods, which read the view through
     /// <c>ArrayOperations</c>, see its elements.
     /// </summary>
@@ -116,7 +159,9 @@ internal abstract class ArrayLikeWrapper : ObjectWrapper
         ItemType = itemType;
         _elementAccessMayRunHostCode = elementAccessMayRunHostCode;
         _elementsExposed = IndexedElementsExposed;
-        _addressedByKey = _typeDescriptor.IsAddressedByKeyOnly;
+        _addressedByKey = _typeDescriptor.IsAddressedByKeyOnly
+                          || (_typeDescriptor.IsStringKeyedGenericDictionary
+                              && TypeDescriptor.Get(obj.GetType()).IsAddressedByKeyOnly);
         _indexNamesElement = _elementsExposed && !_addressedByKey;
         if (engine.Options.Interop.AttachArrayPrototype)
         {
@@ -265,7 +310,11 @@ internal abstract class ArrayLikeWrapper : ObjectWrapper
         {
             // a number is the key it spells
             property = TypeConverter.ToPropertyKey(property);
-            return CanWrite ? base.Delete(property) : DeleteWithoutChangingTheCollection(property);
+
+            // a declared dictionary contract names no indexer, which makes only the list view read-only
+            return CanWrite || !_typeDescriptor.IsAddressedByKeyOnly
+                ? base.Delete(property)
+                : DeleteWithoutChangingTheCollection(property);
         }
 
         if (!_elementsExposed && NamesAbsentPosition(property))
