@@ -92,6 +92,20 @@ internal abstract class ArrayLikeWrapper : ObjectWrapper
     /// </summary>
     private readonly bool _elementsExposed;
 
+    /// <summary>
+    /// Whether script addresses the target by its string keys alone
+    /// (<see cref="TypeDescriptor.IsAddressedByKeyOnly"/>, such as Newtonsoft's <c>JObject</c>). An index-shaped key and
+    /// <c>length</c> are then keys of the dictionary (#4501), and only the array methods, which read the view through
+    /// <c>ArrayOperations</c>, see its elements.
+    /// </summary>
+    private readonly bool _addressedByKey;
+
+    /// <summary>
+    /// Whether an index-shaped key names an element of this view: it has elements to expose, and is not
+    /// <see cref="_addressedByKey"/>. One field, so that a list pays one test per access for both.
+    /// </summary>
+    private readonly bool _indexNamesElement;
+
     protected ArrayLikeWrapper(
         Engine engine,
         object obj,
@@ -102,6 +116,8 @@ internal abstract class ArrayLikeWrapper : ObjectWrapper
         ItemType = itemType;
         _elementAccessMayRunHostCode = elementAccessMayRunHostCode;
         _elementsExposed = IndexedElementsExposed;
+        _addressedByKey = _typeDescriptor.IsAddressedByKeyOnly;
+        _indexNamesElement = _elementsExposed && !_addressedByKey;
         if (engine.Options.Interop.AttachArrayPrototype)
         {
             Prototype = engine.Intrinsics.Array.PrototypeObject;
@@ -191,7 +207,7 @@ internal abstract class ArrayLikeWrapper : ObjectWrapper
     public sealed override JsValue Get(JsValue property, JsValue receiver)
     {
         var key = ClassifyElementKey(property, out var index);
-        if (key == ElementKey.Position && _elementsExposed && (uint) index < (uint) Length)
+        if (key == ElementKey.Position && _indexNamesElement && (uint) index < (uint) Length)
         {
             var result = GetJsValueAt(index);
             if (_elementAccessMayRunHostCode)
@@ -203,6 +219,11 @@ internal abstract class ArrayLikeWrapper : ObjectWrapper
 
         if (key != ElementKey.None)
         {
+            if (_addressedByKey)
+            {
+                return base.Get(TypeConverter.ToPropertyKey(property), receiver);
+            }
+
             // out-of-range, negative and non-canonical indices read like JS array holes — and so does every
             // index of a view whose indexer the host's member filter hides, which is the answer the
             // reflected lane gives for a filtered-out member (#3558)
@@ -240,6 +261,13 @@ internal abstract class ArrayLikeWrapper : ObjectWrapper
 
     public sealed override bool Delete(JsValue property)
     {
+        if (_addressedByKey)
+        {
+            // a number is the key it spells
+            property = TypeConverter.ToPropertyKey(property);
+            return CanWrite ? base.Delete(property) : DeleteWithoutChangingTheCollection(property);
+        }
+
         if (!_elementsExposed && NamesAbsentPosition(property))
         {
             // The host's member filter hides this view's indexer, so there is no element property here to
@@ -257,38 +285,50 @@ internal abstract class ArrayLikeWrapper : ObjectWrapper
         var key = ClassifyElementKey(property, out var index);
         if (key != ElementKey.None)
         {
-            if (key == ElementKey.OutOfBand || (uint) index >= (uint) Length)
-            {
-                // there is no such position, so there is nothing to delete: OrdinaryDelete returns true
-                // for a property that is not there. Reaching the collection with the index instead is
-                // what raised the CLR's own ArgumentOutOfRangeException out of Evaluate (#3384).
-                return true;
-            }
-
-            if (IsFixedSize)
-            {
-                // elements of a fixed-size CLR array view cannot be removed (and resetting them to a
-                // default value on delete would let Array.prototype.pop/shift/splice silently zero
-                // slots before their length write throws). Mirror integer-indexed exotic object
-                // semantics instead: false for an in-range index, true for anything out of range.
-                return false;
-            }
-
-            var defaultValue = default(object);
-            if (typeof(JsValue).IsAssignableFrom(ItemType))
-            {
-                defaultValue = JsValue.Undefined;
-            }
-            else if (ItemType.IsValueType)
-            {
-                defaultValue = Activator.CreateInstance(ItemType);
-            }
-
-            DoSetAt(index, defaultValue);
-            return true;
+            return key == ElementKey.OutOfBand || ResetElementAt(index);
         }
 
         return base.Delete(property);
+    }
+
+    /// <summary>
+    /// <c>[[Delete]]</c> for a position, whatever its key means on this view. <c>ArrayOperations</c> calls it directly,
+    /// so that an array method never takes a position for a key of an <see cref="_addressedByKey"/> target.
+    /// </summary>
+    internal bool DeleteElementAt(int index) => CanWrite ? ResetElementAt(index) : (uint) index >= (uint) Length;
+
+    /// <summary>Deletes an element of a view that <see cref="CanWrite"/>, which leaves the item type's default behind.</summary>
+    private bool ResetElementAt(int index)
+    {
+        if ((uint) index >= (uint) Length)
+        {
+            // there is no such position, so there is nothing to delete: OrdinaryDelete returns true
+            // for a property that is not there. Reaching the collection with the index instead is
+            // what raised the CLR's own ArgumentOutOfRangeException out of Evaluate (#3384).
+            return true;
+        }
+
+        if (IsFixedSize)
+        {
+            // elements of a fixed-size CLR array view cannot be removed (and resetting them to a
+            // default value on delete would let Array.prototype.pop/shift/splice silently zero
+            // slots before their length write throws). Mirror integer-indexed exotic object
+            // semantics instead: false for an in-range index, true for anything out of range.
+            return false;
+        }
+
+        var defaultValue = default(object);
+        if (typeof(JsValue).IsAssignableFrom(ItemType))
+        {
+            defaultValue = JsValue.Undefined;
+        }
+        else if (ItemType.IsValueType)
+        {
+            defaultValue = Activator.CreateInstance(ItemType);
+        }
+
+        DoSetAt(index, defaultValue);
+        return true;
     }
 
     /// <summary>
@@ -335,7 +375,7 @@ internal abstract class ArrayLikeWrapper : ObjectWrapper
                     return false;
                 }
 
-                if (ArrayInstance.ParseArrayIndex(name) != uint.MaxValue)
+                if (!_addressedByKey && ArrayInstance.ParseArrayIndex(name) != uint.MaxValue)
                 {
                     // the reflected indexer reports a descriptor for any index-shaped key, entry or not
                     return true;
@@ -450,7 +490,7 @@ internal abstract class ArrayLikeWrapper : ObjectWrapper
     {
         // The length and fixed-size index lanes below never reach base.Set, which is where a crossing memo
         // is otherwise evicted per key. Dropping it here keeps that guarantee for the one target shape that
-        // can carry both a memo and these lanes — a dictionary-shaped array-like such as JObject, where a
+        // can carry both a memo and these lanes — a dictionary that is also a list of its values, where a
         // length write can invalidate arbitrary keys. Everywhere else the memo is already null.
         DropCrossingMemo();
 
@@ -461,7 +501,13 @@ internal abstract class ArrayLikeWrapper : ObjectWrapper
             // truncate, and `list.length = 0` must not clear a collection whose elements script cannot see.
             // The "length" forwarder itself keeps answering: it is produced from Count, a member the filter
             // decides about separately (#3558).
-            if (!_elementsExposed || !CanWrite)
+            // On a target addressed by key it is a write of the key "length", and never resizes (#4501).
+            if (!_indexNamesElement)
+            {
+                return _addressedByKey && base.Set(property, value, receiver);
+            }
+
+            if (!CanWrite)
             {
                 return false;
             }
@@ -516,7 +562,12 @@ internal abstract class ArrayLikeWrapper : ObjectWrapper
                 // host's member filter rejects has no element property here, so the fixed-size TypeError
                 // below must not fire for it — that message answers "you may not write *there*", which is
                 // a question about a lane script was never granted (#3558).
-                if (!_elementsExposed || !CanWrite || !Extensible)
+                if (!_indexNamesElement)
+                {
+                    return _addressedByKey && base.Set(TypeConverter.ToPropertyKey(property), value, receiver);
+                }
+
+                if (!CanWrite || !Extensible)
                 {
                     return false;
                 }
@@ -689,7 +740,7 @@ internal sealed class ListWrapper : ArrayLikeWrapper
         // that exposure and it degrades to here. Until #3384 the element lane read the target's writability
         // and wrote straight through a contract that had promised script it could only read; the refusal
         // came from the reflected indexer instead, and therefore only for a string-spelled index.
-        _readOnly = target.IsReadOnly || !_typeDescriptor.IsIntegerIndexed;
+        _readOnly = target.IsReadOnly || _typeDescriptor.IntegerIndexerProperty is null;
     }
 
     /// <summary>

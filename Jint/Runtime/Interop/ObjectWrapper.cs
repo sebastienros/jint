@@ -1430,8 +1430,8 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
     /// <para>
     /// Also the escape hatch for a subclass whose write path does not reach <see cref="Set"/>'s per-key
     /// eviction — <see cref="ArrayLikeWrapper"/> serves length and fixed-size index writes itself. Such a
-    /// target only ever carries a memo when it is dictionary-shaped as well (Newtonsoft's <c>JObject</c> is
-    /// both), which is exactly when a length write can invalidate arbitrary keys.
+    /// target only ever carries a memo when it is dictionary-shaped as well, which is exactly when a length write
+    /// can invalidate arbitrary keys.
     /// </para>
     /// </summary>
     private protected void DropCrossingMemo() => _crossingMemo = null;

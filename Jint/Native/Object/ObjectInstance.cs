@@ -1799,11 +1799,15 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
     {
         if (!Set(p, v) && throwOnError)
         {
-            Throw.TypeError(_engine.Realm, $"Cannot assign to read only property '{p}' of object '#<Object>'");
+            ThrowSetRefused(p);
         }
 
         return true;
     }
+
+    [DoesNotReturn]
+    internal void ThrowSetRefused(JsValue property)
+        => Throw.TypeError(_engine.Realm, $"Cannot assign to read only property '{property}' of object '#<Object>'");
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool Set(JsValue property, JsValue value)
@@ -2118,10 +2122,14 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
     {
         if (!Delete(property))
         {
-            Throw.TypeError(_engine.Realm, $"Cannot delete property '{property}' of #<Object>");
+            ThrowDeleteRefused(property);
         }
         return true;
     }
+
+    [DoesNotReturn]
+    internal void ThrowDeleteRefused(JsValue property)
+        => Throw.TypeError(_engine.Realm, $"Cannot delete property '{property}' of #<Object>");
 
     /// <summary>
     /// Removes the specified named own property
