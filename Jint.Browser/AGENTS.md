@@ -31,7 +31,7 @@ a reflection trampoline.
   realm just before the native owner changes. A previously unseen parser node otherwise takes its
   document's realm. Do not replace this with an eager pass over every parsed node or a scan on a known
   wrapper read. These hooks are internal; `Jint.HtmlParser/Parsing/AssemblyInfo.cs` grants Browser access, and
-  `HtmlParserInternalSurfaceTest` pins what Browser reaches ([the contract](../Jint.HtmlParser/README.md#browser-integration-contract)).
+  `HtmlParserInternalSurfaceTest` pins what Browser reaches ([the contract](../Jint.HtmlParser/CONTRIBUTING.md#browser-integration-contract)).
 - **The feature-parity target is [LightPanda](https://github.com/lightpanda-io/browser), not a rendering
   engine.** Work beyond that headless-automation scope may remain unsupported: real layout, full CSS
   computation beyond automation's needs, exotic at-rules, DTD entities and exact `document.write`
@@ -71,7 +71,7 @@ difference; `JINT_DOM_BINDINGS=update` writes the difference back.
 `Dom/Views/CssCascade` is the shared on-demand query entrance over `Styling/NativeCssStyleSheets` and
 `NativeCssQuery`. Native CSS models own parsed rules and declarations; Browser supplies author/UA sheets,
 media and selector state, and adapts width/height to synthetic geometry. CSS intentionally follows
-[the LightPanda-style text boundary](../Jint.HtmlParser/README.md#renderless-css-boundary), not full computed-value semantics.
+[the LightPanda-style text boundary](../Jint.HtmlParser/CONTRIBUTING.md#renderless-css-boundary), not full computed-value semantics.
 Do not restore typed grammar engines or eagerly parse CSS during HTML construction.
 
 | Surface | Current implementation and boundary |

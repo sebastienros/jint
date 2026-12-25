@@ -83,6 +83,6 @@ truncation.
 The root index and `.claude/rules/html-parser.md` route parser changes to
 [Jint.HtmlParser/AGENTS.md](../Jint.HtmlParser/AGENTS.md), with the one-line `CLAUDE.md` beside it.
 Its [contributor guide](../Jint.HtmlParser/CONTRIBUTING.md) holds regeneration, corpus and package-check
-recipes outside the instruction budget. The [NuGet README](../Jint.HtmlParser/README.md) holds embedding
-usage, defaults, provisional API/version policy and supported threading. `AgentInstructionFileTests`
+recipes outside the instruction budget. The [package pages](_content/packages/jint-htmlparser/index.md) hold embedding
+usage, defaults and supported threading. `AgentInstructionFileTests`
 discovers the new instruction file and checks its budget, routing, links and anchors automatically.

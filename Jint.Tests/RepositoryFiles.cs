@@ -18,7 +18,7 @@ internal static class RepositoryFiles
     /// </summary>
     private static readonly string[] _notSourceDirectories =
     [
-        ".git", ".vs", ".idea", "artifacts", "bin", "obj", "node_modules", "packages", "TestResults"
+        ".git", ".vs", ".idea", "artifacts", "bin", "obj", "node_modules", "packages", "TestResults", "_api", "_site"
     ];
 
     /// <summary>

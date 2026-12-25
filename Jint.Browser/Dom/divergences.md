@@ -170,7 +170,7 @@ the binding, copies and ranges; historical external-browser counts are not a cur
 ### Renderless CSS and shadow hosts
 
 Typed colors/math/transforms/typography, container queries, registrations and keyframe models
-are removed by design for [LightPanda parity](../../Jint.HtmlParser/README.md#renderless-css-boundary).
+are removed by design for [LightPanda parity](../../Jint.HtmlParser/CONTRIBUTING.md#renderless-css-boundary).
 Their at-rules, and page/namespace/counter-style rules, expose only CSSRule and round-trip cssText.
 They never affect the cascade. No removed rule interface is installed.
 

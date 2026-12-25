@@ -36,6 +36,7 @@ public class RepositoryFilesTests
             "Clone/Area/Source.cs",
             "Area/obj/Generated.cs",
             "artifacts/bin/Area/AGENTS.md",
+            "docs/_site/index.html",
         ];
 
         try

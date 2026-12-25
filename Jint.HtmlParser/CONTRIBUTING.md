@@ -1,7 +1,8 @@
 # Contributing to Jint.HtmlParser
 
 Read [AGENTS.md](AGENTS.md) and the repository [instructions](../AGENTS.md) before editing.
-The [package README](README.md) owns supported embedding usage, parse defaults and threading limits.
+The [package pages](../docs/_content/packages/jint-htmlparser/index.md) own supported embedding usage, parse defaults
+and [threading limits](../docs/_content/packages/jint-htmlparser/limits-and-threading.md#share-immutable-inspection-safely).
 This guide owns implementation and verification recipes. The [architecture](../docs/design/html-parser.md)
 and [acceptance tracker](../docs/design/html-parser-completeness.md) retain design history and open gates;
 current contracts here take precedence over historical typed CSS proposals.
@@ -23,8 +24,9 @@ Review public API snapshots in `Jint.Tests.HtmlParser/Parsing/Verify/` when sign
 Browser integration changes also need the Browser suite and its internal-surface snapshot; do not
 accept snapshots as a substitute for verifying observable behavior.
 
-ACC-06 remains open. The package stays experimental even for repository GA version inputs;
-[the package version policy](README.md) describes the calculated version. Promotion needs a reviewed
+ACC-06 remains open. The package stays experimental even for repository GA version inputs: a prerelease
+version such as `5.0.0-preview.123` is kept, a stable one becomes `5.0.0-experimental-<BuildNumber>`
+(`-0` without a build number), also for an explicit `Version` or `PackageVersion`. Promotion needs a reviewed
 policy change and external acceptance evidence, not only friend tests. Browser's packed dependency must
 be an exact range around the calculated parser version because it binds parser internals. Treat NuGet
 NU1608 as an error in integrations that directly override that dependency.
@@ -189,7 +191,7 @@ object; tokenizer slices keep their existing layout.
 Source slices are not a new public API or raw-markup provenance contract.
 
 For supported immutable inspection and synchronization requirements, see
-[Threading](README.md#threading).
+[Threading](../docs/_content/packages/jint-htmlparser/limits-and-threading.md#share-immutable-inspection-safely).
 
 `HtmlParserValueAccessBenchmark` measures complete parsing plus string or span
 consumption separately, so parse-only measurements cannot hide deferred work.

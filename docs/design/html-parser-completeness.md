@@ -1,6 +1,6 @@
 # Native parser public API and integration work
 
-The current CSS target is [LightPanda-style renderless text](https://github.com/sebastienros/jint/blob/main/Jint.HtmlParser/README.md#renderless-css-boundary).
+The current CSS target is [LightPanda-style renderless text](https://github.com/sebastienros/jint/blob/main/Jint.HtmlParser/CONTRIBUTING.md#renderless-css-boundary).
 This supersedes the former full-computed-CSS plan and its V0-V9/R3-R7/C6 grammar obligations.
 Removing these features is an intentional behavior change, not deferred implementation debt.
 Historical implementation measurements in git history do not describe the current engine.

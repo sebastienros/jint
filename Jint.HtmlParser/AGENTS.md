@@ -52,7 +52,7 @@ may run concurrently. DOM string materialization uses a separate atomically publ
 never rewrite a multi-field source slice from a getter. Mutation, parsing sessions, live ranges/iterators,
 subscriptions and mutable state/index initialization require synchronization with all readers. Selector/id
 queries are among those stateful operations. Browser trees retain page-loop affinity. The precise
-[threading contract](README.md#threading) limits which apparent reads may overlap.
+[threading contract](../docs/_content/packages/jint-htmlparser/limits-and-threading.md#share-immutable-inspection-safely) limits which apparent reads may overlap.
 
 ## Verification and generated data
 
