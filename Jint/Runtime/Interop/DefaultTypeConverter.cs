@@ -482,7 +482,16 @@ public class DefaultTypeConverter : ClrTypeConverter
                 }
             }
 
-            var obj = Activator.CreateInstance(type, constructorParameters)!;
+            object obj;
+            try
+            {
+                obj = Activator.CreateInstance(type, constructorParameters)!;
+            }
+            catch (TargetInvocationException exception)
+            {
+                Throw.MeaningfulException(_engine, exception);
+                return false;
+            }
 
             // Check if the target type is also a string-keyed dictionary (e.g. Dictionary<string, object>).
             // In that case, populate the dictionary entries from the source rather than mapping to target members.
@@ -520,8 +529,11 @@ public class DefaultTypeConverter : ClrTypeConverter
                 // GetMembers() reports methods, constructors, events and nested types as well, so a trimmer
                 // read it as needing PublicNestedTypes of `type` - a requirement that propagated out to every
                 // annotated caller for members this loop skips - and every call materialized a MemberInfo for
-                // each of them only to discard it. Same public instance-and-static set.
-                foreach (var member in type.GetProperties())
+                // each of them only to discard it. Static members are left out: they are not part of the object
+                // that is built, and setting one would reach every engine of the process.
+                const BindingFlags Members = BindingFlags.Public | BindingFlags.Instance;
+
+                foreach (var member in type.GetProperties(Members))
                 {
                     if (!CopyDictionaryEntryToMember(this, typeDescriptor, value, obj, member, formatProvider, propagateException, out problemMessage))
                     {
@@ -529,7 +541,7 @@ public class DefaultTypeConverter : ClrTypeConverter
                     }
                 }
 
-                foreach (var member in type.GetFields())
+                foreach (var member in type.GetFields(Members))
                 {
                     if (!CopyDictionaryEntryToMember(this, typeDescriptor, value, obj, member, formatProvider, propagateException, out problemMessage))
                     {
@@ -556,12 +568,40 @@ public class DefaultTypeConverter : ClrTypeConverter
                     if (typeDescriptor.TryGetDictionaryValue(value, member.Name, out var val)
                         || typeDescriptor.TryGetDictionaryValue(value, member.Name.UpperToLowerCamelCase(), out val))
                     {
+                        if (member is PropertyInfo property)
+                        {
+                            if (property.GetIndexParameters().Length > 0)
+                            {
+                                // an indexer has a name, but it is no member that an entry could stand for
+                                return true;
+                            }
+
+                            if (!property.CanWrite && val is not null)
+                            {
+                                // Refused rather than ignored, as strict code may not assign to a read-only property
+                                // either: the host would get an object without a value that script gave it. A null is
+                                // never written, see SetValue, so it asks for nothing.
+                                problemMessage = $"The property '{member.Name}' of {member.DeclaringType} has no setter";
+                                return false;
+                            }
+                        }
+
                         if (!converter.TryConvertPart(val, member.GetDefinedType(), formatProvider, propagateException, out var output, out problemMessage))
                         {
                             return false;
                         }
 
-                        member.SetValue(target, output);
+                        try
+                        {
+                            member.SetValue(target, output);
+                        }
+                        catch (TargetInvocationException exception)
+                        {
+                            // The setter threw, which is an exception of the host like one of a method it exposes. It
+                            // ends the call although scoring may be what asks: another overload would take the object
+                            // too, as names it does not know are ignored, and hide the exception from the host.
+                            Throw.MeaningfulException(converter._engine, exception);
+                        }
                     }
 
                     return true;

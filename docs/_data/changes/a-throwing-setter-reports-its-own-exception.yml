@@ -1,0 +1,4 @@
+page: clr
+kind: fix
+title: "A throwing setter reports its own exception while an object converts"
+refs: [5081]
