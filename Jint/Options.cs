@@ -695,6 +695,9 @@ public class Options
         /// another route — <c>new</c>, an accessor, a coercion, a Proxy trap — still overflows the native
         /// stack; <see cref="StackOverflowGuard"/> is the one that covers those, and setting this property
         /// takes precedence over it. A direct <c>eval</c> counts as a call, as an indirect one always has.
+        /// Native code that a call reaches cannot move to another thread, so a built-in that itself recurses, such as
+        /// <c>JSON.stringify</c> of a deeply nested value, still ends in the <c>RangeError</c> of
+        /// <see cref="StackOverflowGuard"/> when the stack runs low.
         /// </remarks>
         public int MaxExecutionStackCount { get; set; } = StackGuard.Disabled;
 
@@ -756,9 +759,8 @@ public class Options
         /// occurrences of one function <em>definition</em>, so a recursion whose every level is a function
         /// created for that level (<c>eval</c>, <c>new Function</c>, a host re-running a script) repeats
         /// no definition and never reaches it. <see cref="MaxExecutionStackCount"/> selects the older
-        /// continue-on-a-fresh-thread lane instead, and takes precedence over this flag when both are set,
-        /// because the probe sits a few frames deeper and would reach the condition first — leaving that
-        /// lane nothing to hop with.
+        /// continue-on-a-fresh-thread lane instead, and takes precedence over this flag for function entry
+        /// when both are set: the probes of native code stay, and a call moves before it reaches one of them.
         /// </para>
         /// <para>
         /// Read once, while the engine is being constructed; changing it afterwards has no effect on an

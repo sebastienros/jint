@@ -441,9 +441,8 @@ public class ScriptNestingTests
         engine.Evaluate("r(60)").AsNumber().Should().Be(60);
     }, maxStackSize: SmallStackSize);
 
-    // The lane's probe and the backstop's ask for the same reserve from frames of different depth, so at its very edge
-    // one passes and the other does not. A chain's probe that asked both threw there, in a few bytes of the stack that
-    // a recursion met once in some hundred runs. This walks the edge in steps of the stack's alignment: at every
+    // A chain's probe that asked the backstop as well threw at the very edge of the lane, in a few bytes of the stack
+    // that a recursion met once in some hundred runs. This walks the edge in steps of the stack's alignment: at every
     // position the probe has to let the chain stay or move it to a fresh stack.
     [Fact]
     public void AChainsProbeStaysOrMovesAtEveryPositionOfTheStacksEdge() => DedicatedThread.Run(() =>
@@ -463,21 +462,10 @@ public class ScriptNestingTests
         {
             Record.Exception(() => MustMoveBelow(position, context)).Should().BeNull($"{position} bytes down");
         }
+
+        static bool MustMoveBelow(int bytes, Jint.Runtime.Interpreter.EvaluationContext context)
+            => DedicatedThread.WithStackInUse(bytes, () => Jint.Runtime.Interpreter.Expressions.JintStackProbeExpression.MustMoveToFreshStack(context));
     }, maxStackSize: SmallStackSize);
-
-    /// <summary>
-    /// What a chain's probe answers with <paramref name="bytes"/> more of the stack in use.
-    /// </summary>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    private static bool MustMoveBelow(int bytes, Jint.Runtime.Interpreter.EvaluationContext context)
-    {
-        Span<byte> used = stackalloc byte[bytes + 1];
-        used[bytes] = 1;
-        var mustMove = Jint.Runtime.Interpreter.Expressions.JintStackProbeExpression.MustMoveToFreshStack(context);
-
-        // Read after the probe, so that the bytes are still in use while it runs.
-        return mustMove && used[bytes] == 1;
-    }
 
     // StackOverflowGuard is off by default, and an engine without it never asked how much stack is left. So a script
     // within the 256-level limit still runs on a stack that is nearly used up: here a function first called, and so
