@@ -17,7 +17,7 @@ internal static class WorkerLocationInstaller
             ?? throw new InvalidOperationException("The worker's final URL is not a valid URL.");
         var prototype = new ObjectInstance(engine);
         var location = new WorkerLocationObject(engine, prototype, url);
-        var constructor = new ClrFunction(engine, "WorkerLocation",
+        var constructor = ClrFunction.CreateBuiltIn(engine, "WorkerLocation",
             (_, _) =>
             {
                 Throw.TypeError(engine.Realm, "Illegal constructor");
@@ -31,16 +31,16 @@ internal static class WorkerLocationInstaller
         foreach (var name in new[] { "href", "origin", "protocol", "host", "hostname", "port", "pathname", "search", "hash" })
         {
             prototype.DefineOwnProperty(name, new GetSetPropertyDescriptor(
-                new ClrFunction(engine, "get " + name, (receiver, _) => Read(receiver, name)), null,
+                ClrFunction.CreateBuiltIn(engine, "get " + name, (receiver, _) => Read(receiver, name)), null,
                 PropertyFlag.Configurable | PropertyFlag.Enumerable));
         }
         prototype.DefineOwnProperty("toString", new PropertyDescriptor(
-            new ClrFunction(engine, "toString", (receiver, _) => Read(receiver, "href")),
+            ClrFunction.CreateBuiltIn(engine, "toString", (receiver, _) => Read(receiver, "href")),
             PropertyFlag.ConfigurableEnumerableWritable));
         var global = engine._mainRealm.GlobalObject;
         global.DefineOwnProperty("WorkerLocation", new PropertyDescriptor(constructor, PropertyFlag.NonEnumerable));
         global.DefineOwnProperty("location", new GetSetPropertyDescriptor(
-            new ClrFunction(engine, "get location", (receiver, _) =>
+            ClrFunction.CreateBuiltIn(engine, "get location", (receiver, _) =>
             {
                 if (!ReferenceEquals(receiver, global)) Throw.TypeError(engine.Realm, "Illegal invocation");
                 return location;

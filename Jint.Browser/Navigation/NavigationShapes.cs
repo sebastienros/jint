@@ -82,7 +82,7 @@ internal static class NavigationShapes
         _ => throw new ArgumentOutOfRangeException(nameof(name)),
     };
 
-    private static JsObjectShape.Builder Base(string name) => new JsObjectShape.Builder().PerRealmSlot("constructor").ToStringTag(name);
+    private static JsObjectShape.Builder Base(string name) => JsObjectShape.CreateBuiltInBuilder().PerRealmSlot("constructor").ToStringTag(name);
     private static JsNavigation Nav(JsValue t, string member) => SystemBrand.Of<JsNavigation>(t, "Navigation", member);
     private static JsNavigationHistoryEntry Entry(JsValue t, string member) => SystemBrand.Of<JsNavigationHistoryEntry>(t, "NavigationHistoryEntry", member);
     private static JsNavigationDestination Destination(JsValue t, string member) => SystemBrand.Of<JsNavigationDestination>(t, "NavigationDestination", member);

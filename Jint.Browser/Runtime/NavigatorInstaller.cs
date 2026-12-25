@@ -108,7 +108,7 @@ internal static class NavigatorInstaller
         Add("languages", languages);
 
         void Add(string name, JsValue value) => navigator.Prototype!.DefineOwnProperty(name, new GetSetPropertyDescriptor(
-            new ClrFunction(engine, "get " + name, (receiver, _) =>
+            ClrFunction.CreateBuiltIn(engine, "get " + name, (receiver, _) =>
             {
                 if (!ReferenceEquals(receiver, navigator))
                     Jint.Runtime.Throw.TypeError(engine.Realm, "Illegal invocation of WorkerNavigator." + name);
@@ -212,7 +212,7 @@ internal static class NavigatorInstaller
         navigatorPrototype.DefineOwnProperty(
             name,
             new PropertyDescriptor(
-                new ClrFunction(engine, name, (thisObject, arguments) => call(Runtime(thisObject, member), arguments), length, PropertyFlag.Configurable),
+                ClrFunction.CreateBuiltIn(engine, name, (thisObject, arguments) => call(Runtime(thisObject, member), arguments), length, PropertyFlag.Configurable),
                 PropertyFlag.ConfigurableEnumerableWritable));
     }
 
@@ -223,7 +223,7 @@ internal static class NavigatorInstaller
         navigatorPrototype.DefineOwnProperty(
             name,
             new GetSetPropertyDescriptor(
-                new ClrFunction(engine, "get " + name, (thisObject, _) => read(Runtime(thisObject, member))),
+                ClrFunction.CreateBuiltIn(engine, "get " + name, (thisObject, _) => read(Runtime(thisObject, member))),
                 set: null,
                 PropertyFlag.Configurable | PropertyFlag.Enumerable));
     }

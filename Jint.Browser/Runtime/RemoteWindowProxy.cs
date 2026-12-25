@@ -109,8 +109,8 @@ internal abstract class CrossPageObject : ObjectInstance
 
     protected void Accessor(string name, Func<JsValue>? getter, Action<JsValue>? setter = null)
         => _members.Add(JsString.Create(name), new GetSetPropertyDescriptor(
-            getter is null ? null : new ClrFunction(Engine, "get " + name, (_, _) => getter()),
-            setter is null ? null : new ClrFunction(Engine, "set " + name, (_, args) =>
+            getter is null ? null : ClrFunction.CreateBuiltIn(Engine, "get " + name, (_, _) => getter()),
+            setter is null ? null : ClrFunction.CreateBuiltIn(Engine, "set " + name, (_, args) =>
             {
                 setter(args.At(0));
                 return Undefined;
@@ -118,7 +118,7 @@ internal abstract class CrossPageObject : ObjectInstance
 
     protected void Operation(string name, int length, Func<JsValue[], JsValue> body)
         => _members.Add(JsString.Create(name), new PropertyDescriptor(
-            new ClrFunction(Engine, name, (_, args) => body(args), length), writable: false, enumerable: false, configurable: true));
+            ClrFunction.CreateBuiltIn(Engine, name, (_, args) => body(args), length), writable: false, enumerable: false, configurable: true));
 
     public override PropertyDescriptor GetOwnProperty(JsValue property)
     {

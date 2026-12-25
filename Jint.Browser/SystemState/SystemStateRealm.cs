@@ -152,20 +152,20 @@ internal sealed class SystemStateRealm
         notification.DefineOwnPropertyUnchecked(
             "permission",
             new GetSetPropertyDescriptor(
-                new ClrFunction(engine, "get permission", (_, _) => JsString.Create(JsNotification.NotificationPermission(runtime))),
+                ClrFunction.CreateBuiltIn(engine, "get permission", (_, _) => JsString.Create(JsNotification.NotificationPermission(runtime))),
                 set: null,
                 PropertyFlag.Configurable | PropertyFlag.Enumerable));
 
         notification.DefineOwnPropertyUnchecked(
             "requestPermission",
             new PropertyDescriptor(
-                new ClrFunction(engine, "requestPermission", (_, args) => RequestPermission(runtime, args.At(0)), 0, PropertyFlag.Configurable),
+                ClrFunction.CreateBuiltIn(engine, "requestPermission", (_, args) => RequestPermission(runtime, args.At(0)), 0, PropertyFlag.Configurable),
                 PropertyFlag.ConfigurableEnumerableWritable));
 
         notification.DefineOwnPropertyUnchecked(
             "maxActions",
             new GetSetPropertyDescriptor(
-                new ClrFunction(engine, "get maxActions", (_, _) => JsNumber.Create(SystemStateShapes.MaxNotificationActions)),
+                ClrFunction.CreateBuiltIn(engine, "get maxActions", (_, _) => JsNumber.Create(SystemStateShapes.MaxNotificationActions)),
                 set: null,
                 PropertyFlag.Configurable | PropertyFlag.Enumerable));
     }
