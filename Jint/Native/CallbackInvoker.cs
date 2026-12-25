@@ -154,7 +154,7 @@ internal readonly struct CallbackInvoker
 
         var arguments = _arguments;
         Arguments.WriteNoTypeCheck(arguments, 0, argument0);
-        return CallWithArray(thisArgument, arguments);
+        return CallWithArray(_callable, _observer, thisArgument, arguments);
     }
 
     /// <summary>
@@ -182,7 +182,7 @@ internal readonly struct CallbackInvoker
         var arguments = _arguments;
         Arguments.WriteNoTypeCheck(arguments, 0, argument0);
         Arguments.WriteNoTypeCheck(arguments, 1, argument1);
-        return CallWithArray(thisArgument, arguments);
+        return CallWithArray(_callable, _observer, thisArgument, arguments);
     }
 
     /// <summary>
@@ -211,17 +211,21 @@ internal readonly struct CallbackInvoker
         Arguments.WriteNoTypeCheck(arguments, 0, argument0);
         Arguments.WriteNoTypeCheck(arguments, 1, argument1);
         Arguments.WriteNoTypeCheck(arguments, 2, argument2);
-        return CallWithArray(thisArgument, arguments);
+        return CallWithArray(_callable, _observer, thisArgument, arguments);
     }
 
     /// <summary>
     /// The array lane's call. Its callee may be native, and then no statement runs on the way to drive the
     /// constraints, so the check a script function's body makes is made here instead.
     /// </summary>
-    private JsValue CallWithArray(JsValue thisArgument, JsValue[] arguments)
+    /// <remarks>
+    /// Static, and handed what it needs: an instance method takes the invoker's address, and then the JIT reloads
+    /// every field of it on each turn of the loop that holds it, in the register lane too.
+    /// </remarks>
+    private static JsValue CallWithArray(ICallable callable, Engine? observer, JsValue thisArgument, JsValue[] arguments)
     {
-        var result = _callable.Call(thisArgument, arguments);
-        _observer?.CheckAmortizedConstraintsOnClockTick();
+        var result = callable.Call(thisArgument, arguments);
+        observer?.CheckAmortizedConstraintsOnClockTick();
         return result;
     }
 
