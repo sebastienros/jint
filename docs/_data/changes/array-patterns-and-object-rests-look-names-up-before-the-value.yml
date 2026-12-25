@@ -1,4 +1,4 @@
 page: language
 kind: fix
 title: "Array patterns and object rests look names up before the value"
-refs: [5080]
+refs: [5087]
