@@ -1430,6 +1430,9 @@ public sealed partial class Options
         /// another route — <c>new</c>, an accessor, a coercion, a Proxy trap — still overflows the native
         /// stack; <see cref="StackOverflowGuard"/> is the one that covers those, and setting this property
         /// takes precedence over it. A direct <c>eval</c> counts as a call, as an indirect one always has.
+        /// Native code that a call reaches cannot move to another thread, so a built-in that itself recurses, such as
+        /// <c>JSON.stringify</c> of a deeply nested value, still ends in the <c>RangeError</c> of
+        /// <see cref="StackOverflowGuard"/> when the stack runs low.
         /// </remarks>
         public int MaxExecutionStackCount { get; set { ThrowIfReadOnly(); field = value; } } = StackGuard.Disabled;
 
