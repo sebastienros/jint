@@ -168,15 +168,10 @@ internal sealed partial class DestructuringPatternAssignmentExpression
                     // An elision consumes a step and discards it, without reading its value.
                     StepElision(iterator, ref done);
                 }
-                else if (left is Identifier identifier)
-                {
-                    var value = StepValue(iterator, ref done);
-                    AssignToIdentifier(engine, identifier.Name, value, environment, checkReference);
-                }
-                else if (left is MemberExpression memberTarget)
+                else if (left is Identifier or MemberExpression)
                 {
                     // The target is evaluated before the step, so a suspension inside it has consumed nothing.
-                    var reference = EvaluateTarget(context, memberTarget);
+                    var reference = EvaluateTarget(context, left, environment);
                     if (reference is null)
                     {
                         close = false;
@@ -184,7 +179,7 @@ internal sealed partial class DestructuringPatternAssignmentExpression
                     }
 
                     var value = StepValue(iterator, ref done);
-                    AssignToReference(engine, reference, value, environment);
+                    AssignToReference(engine, reference, value, environment, checkReference);
                 }
                 else if (left is DestructuringPattern nestedPattern)
                 {
@@ -200,51 +195,39 @@ internal sealed partial class DestructuringPatternAssignmentExpression
                 }
                 else if (left is RestElement restElement)
                 {
-                    Reference? reference = null;
-                    if (restElement.Argument is MemberExpression restTarget)
+                    var reference = EvaluateTarget(context, restElement.Argument, environment);
+                    if (reference is null && context.IsSuspended())
                     {
-                        reference = EvaluateTarget(context, restTarget);
-                        if (reference is null)
-                        {
-                            close = false;
-                            return Suspended(suspendable!, pattern, argument, iterator, done, source: null, processedProperties: null, i, key: null, value: null, valueIsFinal: false, target: null);
-                        }
+                        close = false;
+                        return Suspended(suspendable!, pattern, argument, iterator, done, source: null, processedProperties: null, i, key: null, value: null, valueIsFinal: false, target: null);
                     }
 
                     // A resume inside a nested rest pattern has already drained the iterator into this array.
                     var array = pendingValue ?? CollectRest(engine, iterator, ref done);
 
-                    if (restElement.Argument is Identifier restIdentifier)
+                    if (reference is not null)
                     {
-                        AssignToIdentifier(engine, restIdentifier.Name, array, environment, checkReference);
+                        AssignToReference(engine, reference, array, environment, checkReference);
                     }
-                    else if (restElement.Argument is DestructuringPattern restPattern)
+                    else
                     {
-                        ProcessResumablePattern(context, restPattern, array, environment);
+                        ProcessResumablePattern(context, (DestructuringPattern) restElement.Argument, array, environment);
                         if (context.IsSuspended())
                         {
                             close = false;
                             return Suspended(suspendable!, pattern, argument, iterator, done, source: null, processedProperties: null, i, key: null, array, valueIsFinal: true, target: null);
                         }
                     }
-                    else
-                    {
-                        AssignToReference(engine, reference!, array, environment);
-                    }
                 }
                 else if (left is AssignmentPattern assignmentPattern)
                 {
                     // IteratorDestructuringAssignmentEvaluation: a target that is not a pattern is evaluated first,
                     // then the iterator is stepped, then the initializer runs if the step produced undefined.
-                    var memberReference = pendingTarget;
-                    if (memberReference is null && assignmentPattern.Left is MemberExpression defaultTarget)
+                    var reference = pendingTarget ?? EvaluateTarget(context, assignmentPattern.Left, environment);
+                    if (reference is null && context.IsSuspended())
                     {
-                        memberReference = EvaluateTarget(context, defaultTarget);
-                        if (memberReference is null)
-                        {
-                            close = false;
-                            return Suspended(suspendable!, pattern, argument, iterator, done, source: null, processedProperties: null, i, key: null, value: null, valueIsFinal: false, target: null);
-                        }
+                        close = false;
+                        return Suspended(suspendable!, pattern, argument, iterator, done, source: null, processedProperties: null, i, key: null, value: null, valueIsFinal: false, target: null);
                     }
 
                     JsValue value;
@@ -262,22 +245,18 @@ internal sealed partial class DestructuringPatternAssignmentExpression
                             if (context.IsSuspended())
                             {
                                 close = false;
-                                return Suspended(suspendable!, pattern, argument, iterator, done, source: null, processedProperties: null, i, key: null, JsValue.Undefined, valueIsFinal: false, memberReference);
+                                return Suspended(suspendable!, pattern, argument, iterator, done, source: null, processedProperties: null, i, key: null, JsValue.Undefined, valueIsFinal: false, reference);
                             }
                         }
                     }
 
-                    if (memberReference is not null)
+                    if (reference is not null)
                     {
-                        AssignToReference(engine, memberReference, value, environment);
+                        AssignToReference(engine, reference, value, environment, checkReference);
                     }
-                    else if (assignmentPattern.Left is Identifier leftIdentifier)
+                    else
                     {
-                        AssignToIdentifier(engine, leftIdentifier.Name, value, environment, checkReference);
-                    }
-                    else if (assignmentPattern.Left is DestructuringPattern defaultPattern)
-                    {
-                        ProcessResumablePattern(context, defaultPattern, value, environment);
+                        ProcessResumablePattern(context, (DestructuringPattern) assignmentPattern.Left, value, environment);
                         if (context.IsSuspended())
                         {
                             close = false;
@@ -390,19 +369,10 @@ internal sealed partial class DestructuringPatternAssignmentExpression
                     {
                         // KeyedDestructuringAssignmentEvaluation / KeyedBindingInitialization: the target is
                         // resolved before the property is read, and the initializer runs after the read.
-                        Reference? memberReference = null;
-                        Reference? bindingRef = null;
-                        if (assignmentPattern.Left is MemberExpression memberTarget)
+                        var reference = pendingTarget ?? EvaluateTarget(context, assignmentPattern.Left, environment);
+                        if (reference is null && context.IsSuspended())
                         {
-                            memberReference = pendingTarget ?? EvaluateTarget(context, memberTarget);
-                            if (memberReference is null)
-                            {
-                                return Suspended(suspendable!, pattern, argument, iterator: null, done: false, source, processedProperties, i, sourceKey, value: null, valueIsFinal: false, target: null);
-                            }
-                        }
-                        else if (assignmentPattern.Left is Identifier leftId)
-                        {
-                            bindingRef = pendingTarget ?? engine.ResolveBinding(leftId.Name, environment);
+                            return Suspended(suspendable!, pattern, argument, iterator: null, done: false, source, processedProperties, i, sourceKey, value: null, valueIsFinal: false, target: null);
                         }
 
                         JsValue value;
@@ -419,33 +389,21 @@ internal sealed partial class DestructuringPatternAssignmentExpression
                                 value = EvaluateInitializer(context, assignmentPattern, p, engine.GetOrBuildPropertyKeyExpression(assignmentPattern.Right));
                                 if (context.IsSuspended())
                                 {
-                                    return Suspended(suspendable!, pattern, argument, iterator: null, done: false, source, processedProperties, i, sourceKey, JsValue.Undefined, valueIsFinal: false, memberReference ?? bindingRef);
+                                    return Suspended(suspendable!, pattern, argument, iterator: null, done: false, source, processedProperties, i, sourceKey, JsValue.Undefined, valueIsFinal: false, reference);
                                 }
                             }
                         }
 
-                        if (memberReference is not null)
+                        if (reference is not null)
                         {
-                            AssignToReference(engine, memberReference, value, environment);
-                        }
-                        else if (assignmentPattern.Left is DestructuringPattern defaultPattern)
-                        {
-                            ProcessResumablePattern(context, defaultPattern, value, environment);
-                            if (context.IsSuspended())
-                            {
-                                return Suspended(suspendable!, pattern, argument, iterator: null, done: false, source, processedProperties, i, sourceKey, value, valueIsFinal: true, target: null);
-                            }
+                            AssignToReference(engine, reference, value, environment, checkReference);
                         }
                         else
                         {
-                            var target = assignmentPattern.Left as Identifier ?? identifier;
-                            if (bindingRef is not null)
+                            ProcessResumablePattern(context, (DestructuringPattern) assignmentPattern.Left, value, environment);
+                            if (context.IsSuspended())
                             {
-                                InitializeOrPut(engine, bindingRef, value, environment, checkReference);
-                            }
-                            else
-                            {
-                                AssignToIdentifier(engine, target!.Name, value, environment, checkReference);
+                                return Suspended(suspendable!, pattern, argument, iterator: null, done: false, source, processedProperties, i, sourceKey, value, valueIsFinal: true, target: null);
                             }
                         }
                     }
@@ -458,35 +416,22 @@ internal sealed partial class DestructuringPatternAssignmentExpression
                             return Suspended(suspendable!, pattern, argument, iterator: null, done: false, source, processedProperties, i, sourceKey, value, valueIsFinal: true, target: null);
                         }
                     }
-                    else if (p.Value is MemberExpression memberExpression)
+                    else
                     {
-                        var reference = EvaluateTarget(context, memberExpression);
+                        var reference = EvaluateTarget(context, p.Value, environment);
                         if (reference is null)
                         {
                             return Suspended(suspendable!, pattern, argument, iterator: null, done: false, source, processedProperties, i, sourceKey, value: null, valueIsFinal: false, target: null);
                         }
 
                         var value = source.Get(sourceKey);
-                        AssignToReference(engine, reference, value, environment);
-                    }
-                    else
-                    {
-                        var target = p.Value as Identifier ?? identifier;
-                        var lhs = engine.ResolveBinding(target!.Name, environment);
-                        var value = source.Get(sourceKey);
-                        InitializeOrPut(engine, lhs, value, environment, checkReference);
+                        AssignToReference(engine, reference, value, environment, checkReference);
                     }
                 }
                 else
                 {
                     var restElement = (RestElement) properties[i];
-                    if (restElement.Argument is Identifier leftIdentifier)
-                    {
-                        var rest = engine.Realm.Intrinsics.Object.ConstructShapeBuilding();
-                        source.CopyDataProperties(rest, processedProperties);
-                        AssignToIdentifier(engine, leftIdentifier.Name, rest, environment, checkReference);
-                    }
-                    else if (restElement.Argument is DestructuringPattern restPattern)
+                    if (restElement.Argument is DestructuringPattern restPattern)
                     {
                         ProcessResumablePattern(context, restPattern, argument, environment);
                         if (context.IsSuspended())
@@ -494,9 +439,9 @@ internal sealed partial class DestructuringPatternAssignmentExpression
                             return Suspended(suspendable!, pattern, argument, iterator: null, done: false, source, processedProperties, i, key: null, value: null, valueIsFinal: false, target: null);
                         }
                     }
-                    else if (restElement.Argument is MemberExpression memberExpression)
+                    else if (restElement.Argument is Identifier or MemberExpression)
                     {
-                        var reference = EvaluateTarget(context, memberExpression);
+                        var reference = EvaluateTarget(context, restElement.Argument, environment);
                         if (reference is null)
                         {
                             return Suspended(suspendable!, pattern, argument, iterator: null, done: false, source, processedProperties, i, key: null, value: null, valueIsFinal: false, target: null);
@@ -504,7 +449,7 @@ internal sealed partial class DestructuringPatternAssignmentExpression
 
                         var rest = engine.Realm.Intrinsics.Object.ConstructShapeBuilding();
                         source.CopyDataProperties(rest, processedProperties);
-                        AssignToReference(engine, reference, rest, environment);
+                        AssignToReference(engine, reference, rest, environment, checkReference);
                     }
                     else
                     {
@@ -534,14 +479,20 @@ internal sealed partial class DestructuringPatternAssignmentExpression
     }
 
     /// <summary>
-    /// Evaluates a member-expression target through the engine's per-node handler, so that a suspension inside it
-    /// (<c>[o[await k]] = it</c>) finds its own replay state again. Null when the target suspended: what came back
-    /// is the suspension's sentinel, never a reference to write through or to park.
+    /// <see cref="ResolveTarget"/> of this lane: a member expression goes through the engine's per-node handler, so
+    /// that a suspension inside it (<c>[o[await k]] = it</c>) finds its own replay state again. Null for a nested
+    /// pattern, and when the target suspended: what came back is the suspension's sentinel, never a reference to write
+    /// through or to park.
     /// </summary>
-    private static Reference? EvaluateTarget(EvaluationContext context, MemberExpression target)
+    private static Reference? EvaluateTarget(EvaluationContext context, Node target, Environment? environment)
     {
+        if (target is not MemberExpression member)
+        {
+            return ResolveTarget(context, target, environment);
+        }
+
         var engine = context.Engine;
-        var result = engine.GetOrBuildPropertyKeyExpression(target).Evaluate(context);
+        var result = engine.GetOrBuildPropertyKeyExpression(member).Evaluate(context);
         if (context.IsSuspended())
         {
             engine._referencePool.Return(result as Reference);
@@ -597,25 +548,6 @@ internal sealed partial class DestructuringPatternAssignmentExpression
 
         array.SetLength(index);
         return array;
-    }
-
-    /// <summary>
-    /// Writes a resolved binding target: initializes it for a binding pattern, puts through it for an assignment.
-    /// </summary>
-    private static void InitializeOrPut(Engine engine, Reference lhs, JsValue value, Environment? environment, bool checkReference)
-    {
-        if (environment is not null)
-        {
-            lhs.InitializeReferencedBinding(value, DisposeHint.Normal);
-            return;
-        }
-
-        if (checkReference && lhs.IsUnresolvableReference && engine.ExecutionContext.Strict)
-        {
-            Throw.ReferenceError(engine.Realm, lhs);
-        }
-
-        engine.PutValue(lhs, value);
     }
 
     /// <summary>

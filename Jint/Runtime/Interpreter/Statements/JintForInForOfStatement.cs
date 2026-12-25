@@ -42,7 +42,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
 
     // AnnexB B.3.6: for-in initializer expression (e.g., `for (var a = expr in obj)`)
     private readonly JintExpression? _forInVarInitializer;
-    private readonly string? _forInVarName;
+    private readonly JintIdentifierExpression? _forInVar;
 
     // Per-iteration environment reuse: for-of/for-in create a fresh binding per iteration with
     // no copy step, so when nothing in the body (or a destructuring default) captures the
@@ -85,7 +85,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
             && varDecl.Declarations[0] is { Init: not null, Id: Identifier id })
         {
             _forInVarInitializer = JintExpression.Build(varDecl.Declarations[0].Init!);
-            _forInVarName = id.Name;
+            _forInVar = new JintIdentifierExpression(id);
         }
 
         InitializeIterationEnvReuse(out _canReuseIterationEnv, out _iterationSlotNames, out _iterationSlotTemplates);
@@ -334,34 +334,18 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         // expression resumes.
         if (_forInVarInitializer is not null && resumed is null)
         {
-            var lhs = engine.ResolveBinding(_forInVarName!);
-
-            // The head is one of NamedEvaluation's positions: "If IsAnonymousFunctionDefinition(Initializer)
-            // is true, let value be ? NamedEvaluation of Initializer with argument bindingId."
-            // https://tc39.es/ecma262/#sec-runtime-semantics-forinofloopevaluation
-            JsValue value;
-            if (_forInVarInitializer is JintClassExpression classExpression
-                && _forInVarInitializer._expression.IsAnonymousFunctionDefinition())
-            {
-                value = classExpression.EvaluateWithName(context, _forInVarName!);
-            }
-            else
-            {
-                value = _forInVarInitializer.GetValue(context);
-                if (_forInVarInitializer._expression.IsFunctionDefinition())
-                {
-                    // A no-op when the definition already carries its own name.
-                    ((Function) value).SetFunctionName(_forInVarName!);
-                }
-            }
+            // Only sloppy code has this form, so no name is refused.
+            JintAssignmentExpression.SimpleAssignmentExpression.AssignToIdentifier(
+                context,
+                _forInVar!,
+                _forInVarInitializer,
+                hasEvalOrArguments: false);
 
             if (context.IsSuspended())
             {
                 result = null;
                 return false;
             }
-
-            engine.PutValue(lhs, value);
         }
 
         // Spec only requires the TDZ environment when there are TDZ names to protect (lexical

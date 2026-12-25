@@ -15,7 +15,7 @@
 # resolving here until somebody re-runs that.
 #
 verified: 2026-12-25
-anchors: 1461
+anchors: 1462
 absent: 2
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
@@ -763,6 +763,7 @@ ecma262 sec-runtime-semantics-labelledevaluation
 ecma262 sec-runtime-semantics-methoddefinitionevaluation
 ecma262 sec-runtime-semantics-propertydefinitionevaluation
 ecma262 sec-runtime-semantics-repeatmatcher-abstract-operation
+ecma262 sec-runtime-semantics-restdestructuringassignmentevaluation
 ecma262 sec-runtime-semantics-scriptevaluation
 ecma262 sec-samevalue
 ecma262 sec-serializejsonarray
