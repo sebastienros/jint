@@ -24,6 +24,7 @@ public class RepositoryFilesTests
             ".alta/worktrees/notes.md",
             ".claude/rules/rule.md",
             "Area/Source.cs",
+            "docs/_content/packages/page.md",
         ];
         string[] notRead =
         [
