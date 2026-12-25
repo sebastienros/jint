@@ -21,7 +21,9 @@ namespace Jint.Runtime.Interpreter;
 /// </remarks>
 internal static class MaySuspendVisitor
 {
-    internal static bool MaySuspend(Node node)
+    internal static bool MaySuspend(Node node) => MaySuspend(node, SyntaxNesting.StartWalk());
+
+    private static bool MaySuspend(Node node, int depth)
     {
         if (node.Type is NodeType.YieldExpression or NodeType.AwaitExpression)
         {
@@ -33,9 +35,11 @@ internal static class MaySuspendVisitor
             return false;
         }
 
+        SyntaxNesting.CheckLevel(node, depth);
+
         foreach (var childNode in node.ChildNodes)
         {
-            if (MaySuspend(childNode))
+            if (MaySuspend(childNode, depth + 1))
             {
                 return true;
             }

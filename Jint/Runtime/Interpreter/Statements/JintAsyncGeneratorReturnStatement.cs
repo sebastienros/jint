@@ -20,7 +20,7 @@ namespace Jint.Runtime.Interpreter.Statements;
 /// </para>
 /// <para>
 /// Which handler a return statement gets is decided when it is built, never when it runs: the State of an async
-/// generator marks the generator's own return statements (<see cref="MarkReturnStatements"/>), and
+/// generator marks the generator's own return statements (<see cref="MarkReturnStatements(Node)"/>), and
 /// <see cref="JintStatement.Build"/> reads the mark. A return statement anywhere else, including one in a function
 /// nested inside an async generator, stays a <see cref="JintReturnStatement"/> and runs exactly what it ran before; the
 /// mark also keeps a literal operand off the two lanes that resolve <c>return &lt;literal&gt;;</c> ahead of time
@@ -38,7 +38,7 @@ internal sealed class JintAsyncGeneratorReturnStatement : JintStatement<ReturnSt
 
     /// <summary>
     /// Whether <paramref name="statement"/> is the <c>return Expression;</c> of an async generator, marked by
-    /// <see cref="MarkReturnStatements"/>.
+    /// <see cref="MarkReturnStatements(Node)"/>.
     /// </summary>
     internal static bool IsMarked(ReturnStatement statement) => ReferenceEquals(statement.UserData, Marker.Instance);
 
@@ -55,8 +55,12 @@ internal sealed class JintAsyncGeneratorReturnStatement : JintStatement<ReturnSt
     /// <see cref="ConstantStatement"/> the static analysis left on a literal return, which is built before the State of
     /// the function around it.
     /// </remarks>
-    internal static void MarkReturnStatements(Node body)
+    internal static void MarkReturnStatements(Node body) => MarkReturnStatements(body, SyntaxNesting.StartWalk());
+
+    private static void MarkReturnStatements(Node body, int depth)
     {
+        SyntaxNesting.CheckLevel(body, depth);
+
         foreach (var child in body.ChildNodes)
         {
             switch (child)
@@ -67,7 +71,7 @@ internal sealed class JintAsyncGeneratorReturnStatement : JintStatement<ReturnSt
                 case IFunction or ClassDeclaration:
                     break;
                 case Statement or SwitchCase or CatchClause:
-                    MarkReturnStatements(child);
+                    MarkReturnStatements(child, depth + 1);
                     break;
             }
         }
@@ -130,7 +134,7 @@ internal sealed class JintAsyncGeneratorReturnStatement : JintStatement<ReturnSt
     }
 
     /// <summary>
-    /// The mark <see cref="MarkReturnStatements"/> leaves on a return statement's <see cref="Node.UserData"/>.
+    /// The mark <see cref="MarkReturnStatements(Node)"/> leaves on a return statement's <see cref="Node.UserData"/>.
     /// </summary>
     private sealed class Marker
     {

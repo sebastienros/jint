@@ -215,6 +215,17 @@ internal abstract class JintExpression
             return preparedExpression;
         }
 
+        if (expression.Type == NodeType.Identifier)
+        {
+            // It has nothing below it to build, so it takes no level.
+            return new JintIdentifierExpression((Identifier) expression);
+        }
+
+        // A node's constructor builds its operands through here, so building is as deep as the expression,
+        // and the parser hands over a left-deep `a || b || …` chain however many operands it has. This can be on
+        // the path of a call: FunctionEnvironment builds a parameter's default each time it evaluates it.
+        using var nesting = SyntaxNesting.Enter(expression);
+
         var result = expression.Type switch
         {
             NodeType.AssignmentExpression => JintAssignmentExpression.Build((AssignmentExpression) expression),
@@ -224,7 +235,6 @@ internal abstract class JintExpression
             NodeType.CallExpression => new JintCallExpression((CallExpression) expression),
             NodeType.ConditionalExpression => new JintConditionalExpression((ConditionalExpression) expression),
             NodeType.FunctionExpression => new JintFunctionExpression((FunctionExpression) expression),
-            NodeType.Identifier => new JintIdentifierExpression((Identifier) expression),
             NodeType.PrivateIdentifier => new JintPrivateIdentifierExpression((PrivateIdentifier) expression),
             NodeType.Literal => JintLiteralExpression.Build((Literal) expression),
             NodeType.LogicalExpression => ((LogicalExpression) expression).Operator switch

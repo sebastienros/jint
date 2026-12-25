@@ -91,10 +91,11 @@ internal sealed class JintFunctionDefinition
     /// The source text matched by the production this function was defined by, or <see langword="null"/>
     /// when the parse did not retain it. https://tc39.es/ecma262/#sec-function.prototype.tostring
     /// </summary>
-    internal string? GetSourceText()
+    internal string? GetSourceText(Realm realm)
     {
         var sourceTextNode = (Node) SourceTextNode;
-        return Initialize().SourceText.GetValue(sourceTextNode) ?? _ownSourceText.GetValue(sourceTextNode);
+        var state = BuiltState ?? InitializeOrThrowRangeError(realm);
+        return state.SourceText.GetValue(sourceTextNode) ?? _ownSourceText.GetValue(sourceTextNode);
     }
 
     public bool Strict => Function.IsStrict();
@@ -111,9 +112,6 @@ internal sealed class JintFunctionDefinition
         JsArguments? argumentsInstance = null;
         if (Function.Body is not FunctionBody)
         {
-            // https://tc39.es/ecma262/#sec-runtime-semantics-evaluateconcisebody
-            _bodyExpression ??= JintExpression.Build((Expression) Function.Body);
-
             // The async path captures locals into a closure; keeping it in a separate non-inlined
             // method ensures the C# compiler does not allocate that display class on the hot sync
             // call path (every function call goes through EvaluateBody).
@@ -122,9 +120,12 @@ internal sealed class JintFunctionDefinition
                 return EvaluateConciseBodyAsync(context, functionObject, argumentsList);
             }
 
+            // https://tc39.es/ecma262/#sec-runtime-semantics-evaluateconcisebody
+            var bodyExpression = _bodyExpression ?? BuildBodyExpression(context);
+
             argumentsInstance = context.Engine.FunctionDeclarationInstantiation(context, functionObject, argumentsList, state);
             context.RunBeforeExecuteStatementChecks(Function.Body);
-            var jsValue = _bodyExpression.GetValue(context);
+            var jsValue = bodyExpression.GetValue(context);
             result = new Completion(CompletionType.Return, jsValue, Function.Body);
         }
         else if (Function.Generator)
@@ -143,8 +144,7 @@ internal sealed class JintFunctionDefinition
 
             // https://tc39.es/ecma262/#sec-runtime-semantics-evaluatefunctionbody
             argumentsInstance = context.Engine.FunctionDeclarationInstantiation(context, functionObject, argumentsList, state);
-            _bodyStatementList ??= new JintStatementList(Function);
-            result = _bodyStatementList.Execute(context);
+            result = (_bodyStatementList ?? BuildBodyStatementList(context)).Execute(context);
         }
 
         // The argument is evaluated only when there is an arguments object to tell.
@@ -168,18 +168,17 @@ internal sealed class JintFunctionDefinition
         if (Function.Body is not FunctionBody)
         {
             // https://tc39.es/ecma262/#sec-runtime-semantics-evaluateconcisebody
-            _bodyExpression ??= JintExpression.Build((Expression) Function.Body);
+            var bodyExpression = _bodyExpression ?? BuildBodyExpression(context);
 
             context.Engine.FunctionDeclarationInstantiationFast(state, in argumentsList);
             context.RunBeforeExecuteStatementChecks(Function.Body);
-            var jsValue = _bodyExpression.GetValue(context);
+            var jsValue = bodyExpression.GetValue(context);
             return new Completion(CompletionType.Return, jsValue, Function.Body);
         }
 
         // https://tc39.es/ecma262/#sec-runtime-semantics-evaluatefunctionbody
         context.Engine.FunctionDeclarationInstantiationFast(state, in argumentsList);
-        _bodyStatementList ??= new JintStatementList(Function);
-        return _bodyStatementList.Execute(context);
+        return (_bodyStatementList ?? BuildBodyStatementList(context)).Execute(context);
     }
 
     /// <summary>
@@ -190,7 +189,7 @@ internal sealed class JintFunctionDefinition
     internal Completion EvaluateLeafBody(EvaluationContext context)
     {
         System.Diagnostics.Debug.Assert(Function.Body is FunctionBody && !Function.Generator && !Function.Async);
-        var list = _bodyStatementList ??= new JintStatementList(Function);
+        var list = _bodyStatementList ?? BuildBodyStatementList(context);
         return list.Execute(context);
     }
 
@@ -210,9 +209,19 @@ internal sealed class JintFunctionDefinition
         // on this handler's nodes anyway, the way a generator or an async body holds its statement list. The
         // handler's node is Function.Body itself, so the delegate captures it in place of `this` and its closure
         // is no larger than before.
-        var bodyExpression = _bodyExpression!;
-
         var promiseCapability = PromiseConstructor.NewPromiseCapability(context.Engine, context.Engine.Realm.Intrinsics.Promise);
+        var bodyExpression = _bodyExpression;
+        if (bodyExpression is null)
+        {
+            bodyExpression = BuildAsyncBody(context, promiseCapability, static function => BuildConciseBody(function));
+            if (bodyExpression is null)
+            {
+                return new Completion(CompletionType.Return, promiseCapability.PromiseInstance, Function.Body);
+            }
+
+            _bodyExpression = bodyExpression;
+        }
+
         // Expression bodies don't have a statement list (used only for resumption)
         AsyncFunctionStart(context, promiseCapability, body: null, context =>
         {
@@ -253,7 +262,18 @@ internal sealed class JintFunctionDefinition
         var promiseCapability = PromiseConstructor.NewPromiseCapability(context.Engine, context.Engine.Realm.Intrinsics.Promise);
         // The statement list is immutable and shareable across invocations: each invocation's
         // resume position lives on its AsyncFunctionInstance (SuspendDataDictionary).
-        var bodyStatementList = _bodyStatementList ??= new JintStatementList(Function);
+        var bodyStatementList = _bodyStatementList;
+        if (bodyStatementList is null)
+        {
+            bodyStatementList = BuildAsyncBody(context, promiseCapability, static function => new JintStatementList(function));
+            if (bodyStatementList is null)
+            {
+                return new Completion(CompletionType.Return, promiseCapability.PromiseInstance, Function.Body);
+            }
+
+            _bodyStatementList = bodyStatementList;
+        }
+
         AsyncFunctionStart(context, promiseCapability, bodyStatementList, context =>
         {
             context.Engine.FunctionDeclarationInstantiation(context, function, arguments);
@@ -401,8 +421,7 @@ internal sealed class JintFunctionDefinition
 
         // The statement list is immutable and shareable across generator instances:
         // each instance's resume position lives on the instance itself (SuspendDataDictionary).
-        _bodyStatementList ??= new JintStatementList(Function);
-        G.GeneratorStart(_bodyStatementList);
+        G.GeneratorStart(_bodyStatementList ?? BuildBodyStatementList(context));
 
         return new Completion(CompletionType.Return, G, Function.Body);
     }
@@ -423,10 +442,99 @@ internal sealed class JintFunctionDefinition
             static (Engine engine, Realm _, object? _) => new AsyncGeneratorInstance(engine));
 
         // See EvaluateGeneratorBody: the shared list is safe, positions are per instance.
-        _bodyStatementList ??= new JintStatementList(Function);
-        G.AsyncGeneratorStart(_bodyStatementList);
+        G.AsyncGeneratorStart(_bodyStatementList ?? BuildBodyStatementList(context));
 
         return new Completion(CompletionType.Return, G, Function.Body);
+    }
+
+    /// <summary>
+    /// Builds the body's statement list. Building is part of the call, so a body too deep for the stack fails as a
+    /// <c>RangeError</c> the script can catch, the way the statements' own lazy builds do; see <see cref="SyntaxNesting"/>.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private JintStatementList BuildBodyStatementList(EvaluationContext context)
+        => _bodyStatementList = BuildBody(context, static function => new JintStatementList(function));
+
+    /// <summary>
+    /// <see cref="BuildBodyStatementList"/> for a concise body.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private JintExpression BuildBodyExpression(EvaluationContext context)
+        => _bodyExpression = BuildBody(context, static function => BuildConciseBody(function));
+
+    private static JintExpression BuildConciseBody(IFunction function)
+    {
+        var body = JintExpression.Build((Expression) function.Body);
+        return IsBeyondFixedLimit(function) ? JintStackProbeExpression.Around(body) : body;
+    }
+
+    /// <summary>
+    /// Whether the body of <paramref name="function"/>, whose State is built, is beyond the fixed limit; see
+    /// <see cref="SyntaxNesting"/>.
+    /// </summary>
+    internal static bool IsBeyondFixedLimit(IFunction function) => ((Node) function).UserData is State { BeyondFixedLimit: true };
+
+    private T BuildBody<T>(EvaluationContext context, Func<IFunction, T> build)
+    {
+        try
+        {
+            return build(Function);
+        }
+        catch (ScriptPreparationException exception) when (SyntaxNesting.IsTooDeep(exception))
+        {
+            // Nothing runs in here: a catch block runs on top of the frames of the build that threw, and only
+            // leaving it gives their stack back.
+        }
+
+        Throw.RangeError(context.Engine.Realm, SyntaxNesting.RangeErrorMessage);
+        return default!;
+    }
+
+    /// <summary>
+    /// <see cref="BuildBody{T}"/> for an async function, which reports a body too deep for the stack by rejecting its
+    /// promise, as it reports a throw from its body; <see langword="null"/> when it has.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private T? BuildAsyncBody<T>(EvaluationContext context, PromiseCapability promiseCapability, Func<IFunction, T> build) where T : class
+    {
+        try
+        {
+            return build(Function);
+        }
+        catch (ScriptPreparationException exception) when (SyntaxNesting.IsTooDeep(exception))
+        {
+            // See BuildBody: the rejection waits until the build's frames are gone.
+        }
+
+        promiseCapability.Reject(SyntaxNesting.CreateRangeError(context.Engine.Realm));
+        return null;
+    }
+
+    /// <summary>
+    /// The State, when <see cref="Initialize"/> has built it.
+    /// </summary>
+    internal State? BuiltState => ((Node) Function).UserData as State;
+
+    /// <summary>
+    /// <see cref="Initialize"/> for a function being called, constructed, or having its <c>length</c> or source text
+    /// read: a body too deep for the stack to analyse fails as the <c>RangeError</c> a call throws, whoever asked,
+    /// script or host. See <see cref="SyntaxNesting"/>.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal State InitializeOrThrowRangeError(Realm realm)
+    {
+        try
+        {
+            return Initialize();
+        }
+        catch (ScriptPreparationException exception) when (SyntaxNesting.IsTooDeep(exception))
+        {
+            // Nothing runs in here: a catch block runs on top of the frames of the walk that threw, and only
+            // leaving it gives their stack back.
+        }
+
+        Throw.RangeError(realm, SyntaxNesting.RangeErrorMessage);
+        return null!;
     }
 
     internal State Initialize()
@@ -487,6 +595,13 @@ internal sealed class JintFunctionDefinition
         public HashSet<Key>? ParameterBindings;
         public List<VariableValuePair>? VarsToInitialize;
         public bool NeedsEvalContext;
+
+        /// <summary>
+        /// Whether the body nests deeper than <see cref="SyntaxNesting.MaxUnprobedDepth"/> levels, so that it runs behind
+        /// a stack probe.
+        /// </summary>
+        public bool BeyondFixedLimit;
+
         /// <summary>
         /// B.3.3.1: Names of block-level function declarations that need runtime var-scope copy.
         /// </summary>
@@ -640,6 +755,7 @@ internal sealed class JintFunctionDefinition
         var functionDeclarations = hoistingScope._functionDeclarations;
         var lexicalNames = hoistingScope._lexicalNames;
         state.VarNames = hoistingScope._varNames;
+        state.BeyondFixedLimit = hoistingScope._beyondFixedLimit;
 
         State.FunctionToInitialize[]? functionsToInitialize = null;
 
@@ -1058,25 +1174,29 @@ internal sealed class JintFunctionDefinition
         {
             if (body is Expression expression)
             {
-                MarkTailExpression(expression);
+                MarkTailExpression(expression, SyntaxNesting.StartWalk());
                 return;
             }
 
-            MarkReturns(body, blockedByCleanup: false);
+            MarkReturns(body, blockedByCleanup: false, SyntaxNesting.StartWalk());
         }
 
-        private static void MarkReturns(Node node, bool blockedByCleanup)
+        private static void MarkReturns(Node node, bool blockedByCleanup, int depth)
         {
-            if (node is IFunction)
+            // A return is a statement, and no expression holds one of this function's: the functions and
+            // arrows inside an expression return for themselves.
+            if (node is IFunction or Expression)
             {
                 return;
             }
+
+            SyntaxNesting.CheckLevel(node, depth);
 
             if (node is ReturnStatement returnStatement)
             {
                 if (!blockedByCleanup && returnStatement.Argument is not null)
                 {
-                    MarkTailExpression(returnStatement.Argument);
+                    MarkTailExpression(returnStatement.Argument, depth + 1);
                 }
                 return;
             }
@@ -1086,7 +1206,7 @@ internal sealed class JintFunctionDefinition
                 var precedingUsing = blockedByCleanup;
                 foreach (var statement in block.Body)
                 {
-                    MarkReturns(statement, precedingUsing);
+                    MarkReturns(statement, precedingUsing, depth + 1);
                     precedingUsing |= statement is VariableDeclaration
                     {
                         Kind: VariableDeclarationKind.Using or VariableDeclarationKind.AwaitUsing
@@ -1098,14 +1218,14 @@ internal sealed class JintFunctionDefinition
             if (node is TryStatement tryStatement)
             {
                 var hasFinalizer = tryStatement.Finalizer is not null;
-                MarkReturns(tryStatement.Block, blockedByCleanup || hasFinalizer || tryStatement.Handler is not null);
+                MarkReturns(tryStatement.Block, blockedByCleanup || hasFinalizer || tryStatement.Handler is not null, depth + 1);
                 if (tryStatement.Handler is not null)
                 {
-                    MarkReturns(tryStatement.Handler.Body, blockedByCleanup || hasFinalizer);
+                    MarkReturns(tryStatement.Handler.Body, blockedByCleanup || hasFinalizer, depth + 1);
                 }
                 if (tryStatement.Finalizer is not null)
                 {
-                    MarkReturns(tryStatement.Finalizer, blockedByCleanup);
+                    MarkReturns(tryStatement.Finalizer, blockedByCleanup, depth + 1);
                 }
                 return;
             }
@@ -1117,12 +1237,14 @@ internal sealed class JintFunctionDefinition
 
             foreach (var child in node.ChildNodes)
             {
-                MarkReturns(child, blockedByCleanup);
+                MarkReturns(child, blockedByCleanup, depth + 1);
             }
         }
 
-        private static void MarkTailExpression(Expression expression)
+        private static void MarkTailExpression(Expression expression, int depth)
         {
+            SyntaxNesting.CheckLevel(expression, depth);
+
             switch (expression)
             {
                 case CallExpression call:
@@ -1134,20 +1256,20 @@ internal sealed class JintFunctionDefinition
                     break;
 
                 case ChainExpression chain:
-                    MarkTailExpression(chain.Expression);
+                    MarkTailExpression(chain.Expression, depth + 1);
                     break;
 
                 case ConditionalExpression conditional:
-                    MarkTailExpression(conditional.Consequent);
-                    MarkTailExpression(conditional.Alternate);
+                    MarkTailExpression(conditional.Consequent, depth + 1);
+                    MarkTailExpression(conditional.Alternate, depth + 1);
                     break;
 
                 case LogicalExpression logical:
-                    MarkTailExpression(logical.Right);
+                    MarkTailExpression(logical.Right, depth + 1);
                     break;
 
                 case SequenceExpression sequence when sequence.Expressions.Count > 0:
-                    MarkTailExpression(sequence.Expressions[^1]);
+                    MarkTailExpression(sequence.Expressions[^1], depth + 1);
                     break;
             }
         }
@@ -1187,7 +1309,7 @@ internal sealed class JintFunctionDefinition
 
         foreach (var parameter in function.Params.AsSpan())
         {
-            if (!parameter.ChildNodes.IsEmpty() && ContainsThisEscapingCall(parameter))
+            if (!parameter.ChildNodes.IsEmpty() && ContainsThisEscapingCall(parameter, SyntaxNesting.StartWalk()))
             {
                 return false;
             }
@@ -1195,7 +1317,7 @@ internal sealed class JintFunctionDefinition
 
         foreach (var statement in body.Body.AsSpan())
         {
-            if (!IsShapeEligibleCtorStatement(statement))
+            if (!IsShapeEligibleCtorStatement(statement, SyntaxNesting.StartWalk()))
             {
                 return false;
             }
@@ -1213,8 +1335,10 @@ internal sealed class JintFunctionDefinition
     /// practice, and a path-divergent layout merely splits the interned transition tree, which
     /// TryShapeAdd's fanout guard already bounds.
     /// </summary>
-    private static bool IsShapeEligibleCtorStatement(Statement statement)
+    private static bool IsShapeEligibleCtorStatement(Statement statement, int depth)
     {
+        SyntaxNesting.CheckLevel(statement, depth);
+
         switch (statement.Type)
         {
             case NodeType.EmptyStatement:
@@ -1232,7 +1356,7 @@ internal sealed class JintFunctionDefinition
                         Operator: Operator.Assignment,
                         Left: MemberExpression { Object.Type: NodeType.ThisExpression, Computed: false, Property.Type: NodeType.Identifier },
                     } assignment
-                    && !ContainsThisEscapingCall(assignment.Right))
+                    && !ContainsThisEscapingCall(assignment.Right, depth + 1))
                 {
                     return true;
                 }
@@ -1240,7 +1364,7 @@ internal sealed class JintFunctionDefinition
                 return false;
 
             case NodeType.VariableDeclaration:
-                return !ContainsThisEscapingCall(statement);
+                return !ContainsThisEscapingCall(statement, depth + 1);
 
             case NodeType.ReturnStatement:
                 // `return expr` could replace the instance or evaluate arbitrarily
@@ -1248,14 +1372,14 @@ internal sealed class JintFunctionDefinition
 
             case NodeType.IfStatement:
                 var ifStatement = (IfStatement) statement;
-                return !ContainsThisEscapingCall(ifStatement.Test)
-                    && IsShapeEligibleCtorStatement(ifStatement.Consequent)
-                    && (ifStatement.Alternate is null || IsShapeEligibleCtorStatement(ifStatement.Alternate));
+                return !ContainsThisEscapingCall(ifStatement.Test, depth + 1)
+                    && IsShapeEligibleCtorStatement(ifStatement.Consequent, depth + 1)
+                    && (ifStatement.Alternate is null || IsShapeEligibleCtorStatement(ifStatement.Alternate, depth + 1));
 
             case NodeType.BlockStatement:
                 foreach (var inner in ((BlockStatement) statement).Body.AsSpan())
                 {
-                    if (!IsShapeEligibleCtorStatement(inner))
+                    if (!IsShapeEligibleCtorStatement(inner, depth + 1))
                     {
                         return false;
                     }
@@ -1276,14 +1400,16 @@ internal sealed class JintFunctionDefinition
     /// capture it could invoke mid-construction. Aliases (<c>var self = this</c> passed to a later call)
     /// are not tracked; a missed escape only risks bounded transition-tree churn, never correctness.
     /// </summary>
-    private static bool ContainsThisEscapingCall(Node node)
+    private static bool ContainsThisEscapingCall(Node node, int depth)
     {
+        SyntaxNesting.CheckLevel(node, depth);
+
         var type = node.Type;
         if (type is NodeType.CallExpression or NodeType.NewExpression or NodeType.TaggedTemplateExpression)
         {
             // A this-free call cannot leak `this`, and nothing nested inside it (including further
             // calls) can contain one either — so this check is complete for the whole subtree.
-            return ContainsThis(node);
+            return ContainsThis(node, depth + 1);
         }
 
         if (type is NodeType.FunctionExpression or NodeType.ArrowFunctionExpression or NodeType.FunctionDeclaration)
@@ -1293,7 +1419,7 @@ internal sealed class JintFunctionDefinition
 
         foreach (var childNode in node.ChildNodes)
         {
-            if (!childNode.ChildNodes.IsEmpty() && ContainsThisEscapingCall(childNode))
+            if (!childNode.ChildNodes.IsEmpty() && ContainsThisEscapingCall(childNode, depth + 1))
             {
                 return true;
             }
@@ -1302,12 +1428,14 @@ internal sealed class JintFunctionDefinition
         return false;
     }
 
-    private static bool ContainsThis(Node node)
+    private static bool ContainsThis(Node node, int depth)
     {
+        SyntaxNesting.CheckLevel(node, depth);
+
         foreach (var childNode in node.ChildNodes)
         {
             if (childNode.Type == NodeType.ThisExpression
-                || (!childNode.ChildNodes.IsEmpty() && ContainsThis(childNode)))
+                || (!childNode.ChildNodes.IsEmpty() && ContainsThis(childNode, depth + 1)))
             {
                 return true;
             }
@@ -1385,7 +1513,7 @@ Start:
             else if (parameter.Type == NodeType.AssignmentPattern)
             {
                 var assignmentPattern = (AssignmentPattern) parameter;
-                hasParameterExpressions |= ExpressionAstVisitor.HasExpression(assignmentPattern.ChildNodes);
+                hasParameterExpressions |= ExpressionAstVisitor.HasExpression(assignmentPattern);
                 parameter = assignmentPattern.Left;
 
                 // need to goto Start so Identifier case is handled
@@ -1444,14 +1572,14 @@ Start:
     {
         public static bool HasArgumentsReference(IFunction function)
         {
-            if (HasArgumentsReference(function.Body))
+            if (HasArgumentsReference(function.Body, SyntaxNesting.StartWalk()))
             {
                 return true;
             }
 
             foreach (var parameter in function.Params.AsSpan())
             {
-                if (HasArgumentsReference(parameter))
+                if (!parameter.ChildNodes.IsEmpty() && HasArgumentsReference(parameter, SyntaxNesting.StartWalk()))
                 {
                     return true;
                 }
@@ -1460,8 +1588,10 @@ Start:
             return false;
         }
 
-        private static bool HasArgumentsReference(Node node)
+        private static bool HasArgumentsReference(Node node, int depth)
         {
+            SyntaxNesting.CheckLevel(node, depth);
+
             foreach (var childNode in node.ChildNodes)
             {
                 var childType = childNode.Type;
@@ -1474,7 +1604,7 @@ Start:
                 }
                 else if (childType != NodeType.FunctionDeclaration && !childNode.ChildNodes.IsEmpty())
                 {
-                    if (HasArgumentsReference(childNode))
+                    if (HasArgumentsReference(childNode, depth + 1))
                     {
                         return true;
                     }
@@ -1506,16 +1636,16 @@ Start:
         {
             foreach (var parameter in function.Params.AsSpan())
             {
-                if (Visit(parameter, insideArrow: false))
+                if (Visit(parameter, insideArrow: false, SyntaxNesting.StartWalk()))
                 {
                     return true;
                 }
             }
 
-            return Visit(function.Body, insideArrow: false);
+            return Visit(function.Body, insideArrow: false, SyntaxNesting.StartWalk());
         }
 
-        private static bool Visit(Node node, bool insideArrow)
+        private static bool Visit(Node node, bool insideArrow, int depth)
         {
             switch (node.Type)
             {
@@ -1531,9 +1661,11 @@ Start:
                     return true;
             }
 
+            SyntaxNesting.CheckLevel(node, depth);
+
             foreach (var childNode in node.ChildNodes)
             {
-                if (Visit(childNode, insideArrow))
+                if (Visit(childNode, insideArrow, depth + 1))
                 {
                     return true;
                 }
@@ -1549,17 +1681,19 @@ Start:
         {
             foreach (var parameter in function.Params.AsSpan())
             {
-                if (HasReference(parameter))
+                if (!parameter.ChildNodes.IsEmpty() && HasReference(parameter, SyntaxNesting.StartWalk()))
                 {
                     return true;
                 }
             }
 
-            return HasReference(function.Body);
+            return HasReference(function.Body, SyntaxNesting.StartWalk());
         }
 
-        private static bool HasReference(Node node)
+        private static bool HasReference(Node node, int depth)
         {
+            SyntaxNesting.CheckLevel(node, depth);
+
             foreach (var childNode in node.ChildNodes)
             {
                 var childType = childNode.Type;
@@ -1573,7 +1707,7 @@ Start:
                     return true;
                 }
 
-                if (!childNode.ChildNodes.IsEmpty() && HasReference(childNode))
+                if (!childNode.ChildNodes.IsEmpty() && HasReference(childNode, depth + 1))
                 {
                     return true;
                 }
@@ -1621,7 +1755,7 @@ Start:
             {
                 if (!parameter.ChildNodes.IsEmpty())
                 {
-                    Scan(parameter, sharesArguments: true, ref usage);
+                    Scan(parameter, sharesArguments: true, SyntaxNesting.StartWalk(), ref usage);
                     if (usage == Usage.Both)
                     {
                         return usage;
@@ -1637,12 +1771,14 @@ Start:
                 return Usage.Both;
             }
 
-            Scan(body, sharesArguments: true, ref usage);
+            Scan(body, sharesArguments: true, SyntaxNesting.StartWalk(), ref usage);
             return usage;
         }
 
-        private static void Scan(Node node, bool sharesArguments, ref Usage usage)
+        private static void Scan(Node node, bool sharesArguments, int depth, ref Usage usage)
         {
+            SyntaxNesting.CheckLevel(node, depth);
+
             foreach (var childNode in node.ChildNodes)
             {
                 if (usage == Usage.Both)
@@ -1677,7 +1813,7 @@ Start:
                 {
                     // A nested function has an arguments object of its own, and that is the one its
                     // direct eval names. An arrow has none, so an eval inside it still names ours.
-                    Scan(childNode, sharesArguments && childType != NodeType.FunctionExpression, ref usage);
+                    Scan(childNode, sharesArguments && childType != NodeType.FunctionExpression, depth + 1, ref usage);
                 }
             }
         }
@@ -1685,9 +1821,13 @@ Start:
 
     private static class ExpressionAstVisitor
     {
-        internal static bool HasExpression(ChildNodes nodes)
+        internal static bool HasExpression(Node node) => HasExpression(node, SyntaxNesting.StartWalk());
+
+        private static bool HasExpression(Node node, int depth)
         {
-            foreach (var childNode in nodes)
+            SyntaxNesting.CheckLevel(node, depth);
+
+            foreach (var childNode in node.ChildNodes)
             {
                 switch (childNode.Type)
                 {
@@ -1702,7 +1842,7 @@ Start:
                     default:
                         if (!childNode.ChildNodes.IsEmpty())
                         {
-                            if (HasExpression(childNode.ChildNodes))
+                            if (HasExpression(childNode, depth + 1))
                             {
                                 return true;
                             }
@@ -1725,8 +1865,12 @@ Start:
     /// </summary>
     internal static class SelfCallAstVisitor
     {
-        internal static bool ContainsCallTo(Node node, string name)
+        internal static bool ContainsCallTo(Node node, string name) => ContainsCallTo(node, name, SyntaxNesting.StartWalk());
+
+        private static bool ContainsCallTo(Node node, string name, int depth)
         {
+            SyntaxNesting.CheckLevel(node, depth);
+
             foreach (var childNode in node.ChildNodes)
             {
                 if (childNode.Type == NodeType.CallExpression
@@ -1736,7 +1880,7 @@ Start:
                     return true;
                 }
 
-                if (!childNode.ChildNodes.IsEmpty() && ContainsCallTo(childNode, name))
+                if (!childNode.ChildNodes.IsEmpty() && ContainsCallTo(childNode, name, depth + 1))
                 {
                     return true;
                 }
@@ -1794,10 +1938,10 @@ Start:
             // For concise arrows like x => y => x * y, the body itself is a closure
             if (IsCapturing(body))
             {
-                return ClosureReferencesAny(body, slotNames);
+                return ClosureReferencesAny(body, slotNames, SyntaxNesting.StartWalk());
             }
 
-            return ScanForCapturingReferences(body, slotNames);
+            return ScanForCapturingReferences(body, slotNames, SyntaxNesting.StartWalk());
         }
 
         internal static bool IsCapturing(Node node)
@@ -1822,8 +1966,12 @@ Start:
             return false;
         }
 
-        internal static bool MayEscape(Node node)
+        internal static bool MayEscape(Node node) => MayEscape(node, SyntaxNesting.StartWalk());
+
+        private static bool MayEscape(Node node, int depth)
         {
+            SyntaxNesting.CheckLevel(node, depth);
+
             foreach (var childNode in node.ChildNodes)
             {
                 // Captures the environment — function/class/eval/with create closures over bindings
@@ -1834,7 +1982,7 @@ Start:
 
                 // Safe to recurse: IsCapturing already caught function/class/eval/with nodes,
                 // so we only recurse into non-capturing nodes (blocks, if/else, loops, etc.)
-                if (!childNode.ChildNodes.IsEmpty() && MayEscape(childNode))
+                if (!childNode.ChildNodes.IsEmpty() && MayEscape(childNode, depth + 1))
                 {
                     return true;
                 }
@@ -1848,8 +1996,10 @@ Start:
         /// When a closure is found, its body is searched for identifier references matching slot names.
         /// eval() and with statements always cause escape (dynamic references can't be analyzed).
         /// </summary>
-        private static bool ScanForCapturingReferences(Node node, Key[] slotNames)
+        private static bool ScanForCapturingReferences(Node node, Key[] slotNames, int depth)
         {
+            SyntaxNesting.CheckLevel(node, depth);
+
             foreach (var childNode in node.ChildNodes)
             {
                 // eval() and with statement always capture — can't analyze dynamic references
@@ -1871,7 +2021,7 @@ Start:
                     or NodeType.ClassDeclaration
                     or NodeType.ClassExpression)
                 {
-                    if (ClosureReferencesAny(childNode, slotNames))
+                    if (ClosureReferencesAny(childNode, slotNames, depth + 1))
                     {
                         return true;
                     }
@@ -1880,7 +2030,7 @@ Start:
                 }
 
                 // Recurse into non-capturing nodes (blocks, if/else, loops, etc.)
-                if (!childNode.ChildNodes.IsEmpty() && ScanForCapturingReferences(childNode, slotNames))
+                if (!childNode.ChildNodes.IsEmpty() && ScanForCapturingReferences(childNode, slotNames, depth + 1))
                 {
                     return true;
                 }
@@ -1894,8 +2044,10 @@ Start:
         /// Walks the entire closure tree looking for matching identifiers, including nested functions
         /// (since they can access outer variables through the scope chain).
         /// </summary>
-        private static bool ClosureReferencesAny(Node closureNode, Key[] slotNames)
+        private static bool ClosureReferencesAny(Node closureNode, Key[] slotNames, int depth)
         {
+            SyntaxNesting.CheckLevel(closureNode, depth);
+
             foreach (var childNode in closureNode.ChildNodes)
             {
                 if (childNode.Type == NodeType.Identifier)
@@ -1930,7 +2082,7 @@ Start:
                     return true;
                 }
 
-                if (!childNode.ChildNodes.IsEmpty() && ClosureReferencesAny(childNode, slotNames))
+                if (!childNode.ChildNodes.IsEmpty() && ClosureReferencesAny(childNode, slotNames, depth + 1))
                 {
                     return true;
                 }

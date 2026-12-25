@@ -41,7 +41,7 @@ public partial class Engine
         }
         catch (Exception e)
         {
-            throw new ScriptPreparationException("Could not prepare script: " + e.Message, e);
+            throw new ScriptPreparationException("Could not prepare script: " + e.Message, SyntaxNesting.Unmark(e));
         }
     }
 
@@ -73,7 +73,7 @@ public partial class Engine
         }
         catch (Exception e)
         {
-            throw new ScriptPreparationException("Could not prepare script: " + e.Message, e);
+            throw new ScriptPreparationException("Could not prepare script: " + e.Message, SyntaxNesting.Unmark(e));
         }
     }
 

@@ -466,7 +466,7 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
                             return false;
                         }
 
-                        if (declarator.Init is { } init && ReferencesUndeclaredSlot(init, slotNames, declaredMask))
+                        if (declarator.Init is { } init && ReferencesUndeclaredSlot(init, slotNames, declaredMask, SyntaxNesting.StartWalk()))
                         {
                             return false;
                         }
@@ -479,7 +479,7 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
                         }
                     }
                 }
-                else if (ReferencesUndeclaredSlot(statement, slotNames, declaredMask))
+                else if (ReferencesUndeclaredSlot(statement, slotNames, declaredMask, SyntaxNesting.StartWalk()))
                 {
                     return false;
                 }
@@ -488,16 +488,18 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
             return true;
         }
 
-        private static bool ReferencesUndeclaredSlot(Node node, Key[] slotNames, int declaredMask)
+        private static bool ReferencesUndeclaredSlot(Node node, Key[] slotNames, int declaredMask, int depth)
         {
             if (node.Type == NodeType.Identifier)
             {
                 return IsUndeclaredSlotName(((Identifier) node).Name, slotNames, declaredMask);
             }
 
+            SyntaxNesting.CheckLevel(node, depth);
+
             foreach (var child in node.ChildNodes)
             {
-                if (ReferencesUndeclaredSlot(child, slotNames, declaredMask))
+                if (ReferencesUndeclaredSlot(child, slotNames, declaredMask, depth + 1))
                 {
                     return true;
                 }

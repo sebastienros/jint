@@ -404,7 +404,7 @@ internal class SourceTextModule : CyclicModule
             _engine.EnterExecutionContext(in moduleContext);
             try
             {
-                var statementList = new JintStatementList(statement: null, _source.Body);
+                var statementList = new JintStatementList(_source);
 
                 //Create new evaluation context when called from e.g. module tests
                 var context = _engine._evaluationContext;
@@ -429,7 +429,7 @@ internal class SourceTextModule : CyclicModule
             // Create the statement list and async instance once, reuse for resumption
             if (_tlaStatementList is null)
             {
-                _tlaStatementList = new JintStatementList(statement: null, _source.Body);
+                _tlaStatementList = new JintStatementList(_source);
                 _tlaAsyncInstance = new AsyncFunctionInstance
                 {
                     _state = AsyncFunctionState.Executing,

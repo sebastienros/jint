@@ -210,9 +210,19 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
                     or VariableDeclarationKind.Const;
 
             case NodeType.IfStatement:
+                // A chain of `else if` is as long as the script wrote it, so it is followed in a loop.
                 var ifStatement = (IfStatement) statement;
-                return IsTightBranch(ifStatement.Consequent)
-                    && (ifStatement.Alternate is null || IsTightBranch(ifStatement.Alternate));
+                while (IsTightBranch(ifStatement.Consequent))
+                {
+                    if (ifStatement.Alternate is not IfStatement elseIf)
+                    {
+                        return ifStatement.Alternate is null || IsTightBranch(ifStatement.Alternate);
+                    }
+
+                    ifStatement = elseIf;
+                }
+
+                return false;
 
             default:
                 return false;
@@ -704,12 +714,12 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
     /// </summary>
     private static bool HeaderReferencesAnyBodyName(ForStatement statement, Key[] bodyNames)
     {
-        return (statement.Init is not null && ReferencesAnyName(statement.Init, bodyNames))
-            || (statement.Test is not null && ReferencesAnyName(statement.Test, bodyNames))
-            || (statement.Update is not null && ReferencesAnyName(statement.Update, bodyNames));
+        return (statement.Init is not null && ReferencesAnyName(statement.Init, bodyNames, SyntaxNesting.StartWalk()))
+            || (statement.Test is not null && ReferencesAnyName(statement.Test, bodyNames, SyntaxNesting.StartWalk()))
+            || (statement.Update is not null && ReferencesAnyName(statement.Update, bodyNames, SyntaxNesting.StartWalk()));
     }
 
-    private static bool ReferencesAnyName(Node node, Key[] names)
+    private static bool ReferencesAnyName(Node node, Key[] names, int depth)
     {
         if (node.Type == NodeType.Identifier)
         {
@@ -725,9 +735,11 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
             return false;
         }
 
+        SyntaxNesting.CheckLevel(node, depth);
+
         foreach (var childNode in node.ChildNodes)
         {
-            if (ReferencesAnyName(childNode, names))
+            if (ReferencesAnyName(childNode, names, depth + 1))
             {
                 return true;
             }

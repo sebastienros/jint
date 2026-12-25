@@ -86,7 +86,7 @@ internal sealed class ReferencedGlobalsCollector
     /// </summary>
     public ReferencedGlobals Build(Program program)
     {
-        Walk(program);
+        Walk(program, SyntaxNesting.StartWalk());
 
         string[] names;
         if (_free.Count == 0)
@@ -121,19 +121,21 @@ internal sealed class ReferencedGlobalsCollector
         }
     }
 
-    private void Walk(Node node)
+    private void Walk(Node node, int depth)
     {
+        SyntaxNesting.CheckLevel(node, depth);
+
         if (node.Type == NodeType.SwitchStatement)
         {
             // The parser attaches the switch body's scope to the SwitchStatement node, but the discriminant is not
             // part of that scope: in `switch (y) { case 1: let y; }` the discriminant `y` is free.
             var switchStatement = (SwitchStatement) node;
-            Walk(switchStatement.Discriminant);
+            Walk(switchStatement.Discriminant, depth + 1);
 
             var pushedSwitchScope = TryPushScope(node);
             foreach (var switchCase in switchStatement.Cases)
             {
-                Walk(switchCase);
+                Walk(switchCase, depth + 1);
             }
             if (pushedSwitchScope)
             {
@@ -143,14 +145,14 @@ internal sealed class ReferencedGlobalsCollector
         }
 
         var pushed = TryPushScope(node);
-        WalkCore(node);
+        WalkCore(node, depth);
         if (pushed)
         {
             PopScope();
         }
     }
 
-    private void WalkCore(Node node)
+    private void WalkCore(Node node, int depth)
     {
         switch (node.Type)
         {
@@ -161,10 +163,10 @@ internal sealed class ReferencedGlobalsCollector
             case NodeType.MemberExpression:
                 // `a.b` references only `a`; `a[b]` references both.
                 var memberExpression = (MemberExpression) node;
-                Walk(memberExpression.Object);
+                Walk(memberExpression.Object, depth + 1);
                 if (memberExpression.Computed)
                 {
-                    Walk(memberExpression.Property);
+                    Walk(memberExpression.Property, depth + 1);
                 }
                 return;
 
@@ -175,9 +177,9 @@ internal sealed class ReferencedGlobalsCollector
                 var property = (Property) node;
                 if (property.Computed)
                 {
-                    Walk(property.Key);
+                    Walk(property.Key, depth + 1);
                 }
-                Walk(property.Value);
+                Walk(property.Value, depth + 1);
                 return;
 
             case NodeType.MethodDefinition:
@@ -191,13 +193,13 @@ internal sealed class ReferencedGlobalsCollector
                     {
                         continue;
                     }
-                    Walk(child);
+                    Walk(child, depth + 1);
                 }
                 return;
 
             case NodeType.LabeledStatement:
                 // A label is not an identifier binding and cannot resolve against any environment.
-                Walk(((LabeledStatement) node).Body);
+                Walk(((LabeledStatement) node).Body, depth + 1);
                 return;
 
             case NodeType.BreakStatement:
@@ -213,7 +215,7 @@ internal sealed class ReferencedGlobalsCollector
                 var exportDeclaration = (ExportNamedDeclaration) node;
                 if (exportDeclaration.Declaration is not null)
                 {
-                    Walk(exportDeclaration.Declaration);
+                    Walk(exportDeclaration.Declaration, depth + 1);
                 }
                 if (exportDeclaration.Source is null)
                 {
@@ -249,7 +251,7 @@ internal sealed class ReferencedGlobalsCollector
 
         foreach (var child in node.ChildNodes)
         {
-            Walk(child);
+            Walk(child, depth + 1);
         }
     }
 
