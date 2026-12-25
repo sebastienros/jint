@@ -38,24 +38,29 @@ internal sealed class ReferencedGlobalsCollector
 
         ref readonly var scope = ref ctx.Scope;
 
-        var function = node as IFunction;
-        var variables = scope.VarVariables;
-        var parameterCount = scope.VarParamCount;
-
         HashSet<string>? names = null;
-        Collect(ref names, variables.Slice(parameterCount));
-        Collect(ref names, scope.LexicalVariables);
+        Collect(ref names, scope.VarVariables.Slice(scope.VarParamCount));
+        Collect(ref names, scope.LexicalVariables.Slice(scope.LexicalParamCount));
         Collect(ref names, scope.Functions);
 
-        if (function is not null)
+        Node? body = node switch
+        {
+            IFunction function => function.Body,
+            CatchClause catchClause => catchClause.Body,
+            _ => null,
+        };
+
+        if (body is not null)
         {
             // The parser keeps one scope for the parameters and the body, but a default value or a computed key among
             // the parameters does not see what the body declares, so the body gets a scope of its own here:
             // https://tc39.es/ecma262/#sec-functiondeclarationinstantiation
-            Record(function.Body, names);
+            // https://tc39.es/ecma262/#sec-runtime-semantics-catchclauseevaluation
+            Record(body, names);
 
             names = null;
-            Collect(ref names, variables.Slice(0, parameterCount));
+            Collect(ref names, scope.VarVariables.Slice(0, scope.VarParamCount));
+            Collect(ref names, scope.LexicalVariables.Slice(0, scope.LexicalParamCount));
         }
 
         switch (node.Type)
@@ -67,9 +72,10 @@ internal sealed class ReferencedGlobalsCollector
                 // not visible outside the function. The parameters see both, so both belong here.
                 names ??= NewNameSet();
                 names.Add("arguments");
-                if (function!.Id is not null)
+                var functionId = ((IFunction) node).Id;
+                if (functionId is not null)
                 {
-                    names.Add(function.Id.Name);
+                    names.Add(functionId.Name);
                 }
                 break;
 
