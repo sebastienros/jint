@@ -345,6 +345,27 @@ public class ArrayLikeLengthClampTests
         Assert.Equal(expected, result);
     }
 
+    /// <summary>
+    /// From 2^32 - 1 on a property of an array is no element (https://tc39.es/ecma262/#array-index), and splice reaches
+    /// one before the new length is refused: it moves the hole at 2^32 - 2 to 2^32 + 1, which deletes the ordinary
+    /// property of that name. The index wrapped to element 1.
+    /// </summary>
+    [Theory]
+    [InlineData("var a = ['a', 'b', 'c', 'd'];", "RangeError|0,1,2,3,4294967294,4294967295,4294967296")]
+    [InlineData("var a = []; a[1] = 'b'; a[4294967290] = 's';", "RangeError|1,4294967290,4294967294,4294967295,4294967296")]
+    [InlineData("var a = ['a', 'b']; Object.defineProperty(a, 4294967297, { value: 'p', enumerable: true });", "TypeError|0,1,4294967297")]
+    public void ADeletePastTheIndexRangeOfAnArrayRemovesTheOrdinaryProperty(string create, string expected)
+    {
+        var result = Run(
+            create +
+            "a.length = 4294967295;" +
+            "if (!(4294967297 in a)) a[4294967297] = 'p';" +
+            "try { a.splice(4294967294, 0, 'x', 'y', 'z'); return 'no throw'; }" +
+            "catch (e) { return e.name + '|' + Object.keys(a).join(); }");
+
+        Assert.Equal(expected, result);
+    }
+
     [Fact]
     public void AtFollowsALengthTrackingTypedArray()
     {
