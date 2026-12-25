@@ -23,13 +23,6 @@ parents before children. The emitter builds the registry and orders type-map can
 JavaScript conversions live in the recorded member bodies: changing a native CLR signature does not
 automatically update the contract's WebIDL behavior.
 
-### The override table
-
-`overrides.json` and `pin.json` retain the old extraction decisions and assembly provenance. They are **not
-generation inputs**, and changing them alone changes no binding. `Inventory`, `ModelBuilder`, `Conversions`
-and `Nullability` remain in the generator sources as extraction-era code; the active entry point does not
-call them. Do not revive assembly reflection or infer behavior from their old `[DomName]` rules.
-
 When replacing a getter, setter or operation, preserve its contract name, length, conversions and descriptor
 attributes. Keep computed getters when changing only reflection on setting: a meter getter's clamping is
 not the same algorithm as serializing its setter's argument. Record the actual body/adapter in the contract,

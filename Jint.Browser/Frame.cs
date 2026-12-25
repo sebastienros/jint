@@ -9,13 +9,10 @@ namespace Jint.Browser;
 /// </summary>
 /// <remarks>
 /// <para>
-/// A page has exactly one scripted frame, its main frame. A child frame has a <b>document</b> — its
-/// <c>src</c> is fetched over the page's own network position and parsed, so <c>contentDocument</c> answers
-/// it and <c>load</c> arrives at the element — and a <b>window</b>, on the page's own realm
-/// (<c>Runtime/FrameWindows</c>), so <c>contentWindow</c>, <c>defaultView</c> and <c>frames[i]</c> answer it.
-/// What it has no <b>realm</b> of its own: nothing in it runs, and every constructor it reaches is the
-/// page's. One realm per frame is what is left, and the survey on
-/// <a href="https://github.com/sebastienros/jint/issues/3771">#3771</a> says what it would cost.
+/// A child frame has a <b>document</b> — its <c>src</c> is fetched over the page's own network position and
+/// parsed, so <c>contentDocument</c> answers it and <c>load</c> arrives at the element — and a <b>window</b> with
+/// a realm of its own (<c>Runtime/FrameWindows</c>). Scripts of a frame of the page's origin run in that realm. A
+/// frame of another origin, or one with a <c>sandbox</c> attribute, runs none; <see cref="IsScripted"/> says which.
 /// </para>
 /// <para>
 /// A frame is a snapshot taken when the document finished loading, not a live view: a frame added by script
@@ -24,12 +21,13 @@ namespace Jint.Browser;
 /// </remarks>
 public sealed class Frame
 {
-    private Frame(Page page, Frame? parent, string url, string name, IReadOnlyList<Frame> frames)
+    private Frame(Page page, Frame? parent, string url, string name, bool isScripted, IReadOnlyList<Frame> frames)
     {
         Page = page;
         Parent = parent;
         Url = url;
         Name = name;
+        IsScripted = isScripted;
         Frames = frames;
     }
 
@@ -55,22 +53,23 @@ public sealed class Frame
     /// </remarks>
     public IReadOnlyList<Frame> Frames { get; }
 
-    /// <summary>Whether this frame runs script. Only a page's main frame does.</summary>
+    /// <summary>Whether scripts of this frame's document may run.</summary>
     /// <remarks>
-    /// A child frame has a document and no realm, so it is readable and inert: its markup is parsed, its
-    /// style sheets load and <c>contentDocument</c> answers it, while every <c>&lt;script&gt;</c> in it is
-    /// skipped rather than run somewhere it does not belong.
+    /// They may in the main frame, and in a child frame of the page's origin whose element has no <c>sandbox</c>
+    /// attribute. The document of any other child frame is parsed and its style sheets load, but its scripts are
+    /// skipped. When a client of the DevTools protocol has switched scripts off
+    /// (<c>Emulation.setScriptExecutionDisabled</c>), no frame runs any.
     /// </remarks>
-    public bool IsScripted => Parent is null;
+    public bool IsScripted { get; }
 
-    internal static Frame Detached(Page page) => new(page, parent: null, "about:blank", "", []);
+    internal static Frame Detached(Page page, bool isScripted = true) => new(page, parent: null, "about:blank", "", isScripted, []);
 
     internal static Frame Build(Page page, PageRuntime runtime, Document document, string url)
     {
         // The list is handed to the main frame before it is filled, because a child needs the parent it is
         // being added to. Nothing outside this method sees either until both are complete.
         var children = new List<Frame>();
-        var main = new Frame(page, parent: null, url, "", children);
+        var main = new Frame(page, parent: null, url, "", runtime.ScriptingEnabled, children);
 
         foreach (var element in NodeTraversal.DescendantElements(document, runtime.Engine.Constraints.Check, runtime.Dom.CancellationToken))
         {
@@ -80,7 +79,10 @@ public sealed class Frame
             var name = work.Attribute(element, "name");
             work.Check();
 
-            children.Add(new Frame(page, main, source ?? "about:blank", name ?? "", []));
+            var scripted = runtime.ScriptingEnabled
+                && DomBrowsingContext.OfFrame(element)?.Active is { } content
+                && FrameWindows.CanRunScripts(runtime, content);
+            children.Add(new Frame(page, main, source ?? "about:blank", name ?? "", scripted, []));
         }
 
         return main;

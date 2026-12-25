@@ -1,0 +1,4 @@
+page: language
+kind: fix
+title: "A caught error after `await` or `yield` no longer affects a retry"
+refs: [5080]

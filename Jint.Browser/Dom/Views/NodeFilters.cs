@@ -21,7 +21,7 @@ namespace Jint.Browser.Dom.Views;
 /// The generator could not project <c>createTreeWalker</c> and <c>createNodeIterator</c> at all: their filter
 /// parameter is a CLR delegate, which the conversion table has no entry for and deliberately no general one —
 /// a delegate parameter is a callback whose IDL shape only the standard knows. That is why they arrive
-/// through <c>overrides.json</c>'s additions with a hand-written body instead.
+/// through bodies written by hand in <c>contract.json</c> instead.
 /// </para>
 /// </remarks>
 internal static class NodeFilters

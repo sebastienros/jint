@@ -315,11 +315,11 @@ internal sealed class JintMemberExpression : JintExpression
         // deferral below intact across `super[await x]`.
         if (suspendable is { IsResuming: true }
             && _objectExpression is not JintSuperExpression
-            && suspendable.Data.TryGet(this, out MemberExpressionSuspendData? suspendData))
+            && suspendable.Data.TryTake(this, out MemberExpressionSuspendData? suspendData))
         {
             // Resume: reuse the previously-resolved object state so a side-effectful
             // object expression (e.g. getObj()[await x]) doesn't run twice.
-            baseValue = suspendData!.BaseValue;
+            baseValue = suspendData.BaseValue;
             baseReferenceName = suspendData.BaseReferenceName;
             actualThis = suspendData.ActualThis;
         }
@@ -451,10 +451,6 @@ internal sealed class JintMemberExpression : JintExpression
                 data.BaseReferenceName = baseReferenceName;
                 data.ActualThis = actualThis;
             }
-        }
-        else
-        {
-            suspendable?.Data.Clear(this);
         }
 
         if (property.IsPrivateName())

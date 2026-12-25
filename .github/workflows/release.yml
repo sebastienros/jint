@@ -130,7 +130,7 @@ jobs:
 
     # Jint.Browser ships from the same tag and carries the same version, for the same reason Jint.DevTools
     # does: it references Jint by project, and its checked-in DOM bindings are only meaningful against the
-    # engine — and the AngleSharp version — they were generated with.
+    # engine they were generated for.
     - name: Pack Jint.Browser with dotnet
       run: >
         dotnet pack Jint.Browser/Jint.Browser.csproj --output artifacts --configuration Release

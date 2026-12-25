@@ -64,7 +64,6 @@ binding changes are explicit contract changes followed by regeneration and revie
 **Never hand-edit a `.g.cs`.** `DomBindingsStalenessTests` runs the same emitter in memory and fails on any
 difference; `JINT_DOM_BINDINGS=update` writes the difference back.
 [`tools/dom-bindings/README.md`](../tools/dom-bindings/README.md) has both regeneration commands.
-`overrides.json` and `pin.json` preserve historical decisions and provenance; neither drives generation.
 
 ### Where the cascade diverges from CSSOM
 
@@ -138,7 +137,7 @@ input and editing are [`Events/AGENTS.md`](Events/AGENTS.md).
 that touch them are mailbox requests, and neither a `JsValue` nor a native DOM node may escape in their
 returned tasks. Native HTML parsing also runs on that loop. Cooperative parser yields are not permission
 to run unrelated page tasks; resource waits use the pump described in
-[`Runtime/Parsing/AGENTS.md`](Runtime/Parsing/AGENTS.md#the-parser-driver-and-the-baton).
+[`Runtime/Parsing/AGENTS.md`](Runtime/Parsing/AGENTS.md#the-parser-driver).
 
 ### The observers, and when each of them delivers
 

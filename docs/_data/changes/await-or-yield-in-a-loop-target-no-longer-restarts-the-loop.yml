@@ -1,0 +1,4 @@
+page: language
+kind: fix
+title: "`await` or `yield` in a loop target no longer restarts the loop"
+refs: [5080]

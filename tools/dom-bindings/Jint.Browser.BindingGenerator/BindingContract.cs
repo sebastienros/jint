@@ -1,27 +1,18 @@
 using System.Text.Json;
-using System.Text.Encodings.Web;
 
 namespace Jint.Browser.BindingGenerator;
 
 /// <summary>The checked-in interface and member contract consumed by the binding emitter.</summary>
 internal sealed class BindingContract
 {
-    private static readonly JsonSerializerOptions SerializationOptions = new()
-    {
-        WriteIndented = true,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-    };
-
     public int Version { get; set; } = 1;
     public List<ContractInterface> Interfaces { get; set; } = [];
     public List<ContractEnum> StringEnums { get; set; } = [];
     public List<string> HtmlCollectionElements { get; set; } = [];
     public string HtmlCollectionOpenType { get; set; } = "global::Jint.Browser.Dom.Collections.DomHtmlCollection";
     public string HtmlCollectionDefaultElement { get; set; } = "global::Jint.HtmlParser.Element";
-    public List<string> ExtensionNamespaces { get; set; } = [];
     public List<SkipRecord> Skipped { get; set; } = [];
     public List<ReflectedModel> Reflected { get; set; } = [];
-    public List<string> Diagnostics { get; set; } = [];
 
     public static BindingContract Load(string path)
     {
@@ -33,67 +24,6 @@ internal sealed class BindingContract
         }
 
         return contract;
-    }
-
-    public void Save(string path)
-    {
-        File.WriteAllText(path, JsonSerializer.Serialize(this, SerializationOptions) + "\n");
-    }
-
-    public static BindingContract FromModel(BindingModel model)
-    {
-        var result = new BindingContract();
-        foreach (var source in model.Interfaces)
-        {
-            var target = new ContractInterface
-            {
-                DomName = source.DomName,
-                ClrTypeName = source.ClrTypeName,
-                ReceiverType = source.ReceiverType,
-                TypeMapCandidate = source.TypeMapCandidate,
-                Parent = source.Parent?.DomName,
-                RootsAtEventTarget = source.RootsAtEventTarget,
-                HasInterfaceObject = source.HasInterfaceObject,
-                Kind = source.Kind,
-                FieldName = source.FieldName,
-                Group = source.Group,
-                ManualShape = source.ManualShape,
-                ShapeAdditions = source.ShapeAdditions,
-                AccessorClass = source.AccessorClass,
-                AccessorReference = source.AccessorReference,
-            };
-            target.Members.AddRange(source.Members.Select(m => new ContractMember
-            {
-                DomName = m.DomName,
-                Kind = m.Kind,
-                Body = m.Body,
-                SetterBody = m.SetterBody,
-                Length = m.Length,
-                Origin = m.Origin,
-            }));
-            target.Constants.AddRange(source.Constants);
-            target.Unscopables.AddRange(source.Unscopables);
-            result.Interfaces.Add(target);
-        }
-
-        foreach (var source in model.StringEnums.Values.OrderBy(e => e.ClrFullName, StringComparer.Ordinal))
-        {
-            result.StringEnums.Add(new ContractEnum
-            {
-                ClrFullName = source.ClrFullName,
-                HelperName = source.HelperName,
-                Values = source.Values.Select(v => new ContractEnumValue(v.FieldName, v.Literal)).ToList(),
-            });
-        }
-
-        result.HtmlCollectionElements.AddRange(model.HtmlCollectionElements);
-        result.HtmlCollectionOpenType = model.HtmlCollectionOpenType;
-        result.HtmlCollectionDefaultElement = model.HtmlCollectionDefaultElement;
-        result.ExtensionNamespaces.AddRange(model.ExtensionNamespaces);
-        result.Skipped.AddRange(model.Skipped);
-        result.Reflected.AddRange(model.Reflected);
-        result.Diagnostics.AddRange(model.Diagnostics);
-        return result;
     }
 
     public BindingModel ToModel()
@@ -152,7 +82,6 @@ internal sealed class BindingContract
                 Body = m.Body,
                 SetterBody = m.SetterBody,
                 Length = m.Length,
-                Origin = m.Origin,
             }));
             target.Constants.AddRange(source.Constants);
             target.Unscopables.AddRange(source.Unscopables);
@@ -181,10 +110,8 @@ internal sealed class BindingContract
         model.HtmlCollectionElements.UnionWith(HtmlCollectionElements);
         model.HtmlCollectionOpenType = HtmlCollectionOpenType;
         model.HtmlCollectionDefaultElement = HtmlCollectionDefaultElement;
-        model.ExtensionNamespaces.UnionWith(ExtensionNamespaces);
         model.Skipped.AddRange(Skipped);
         model.Reflected.AddRange(Reflected);
-        model.Diagnostics.AddRange(Diagnostics);
         return model;
     }
 }
@@ -217,6 +144,8 @@ internal sealed class ContractMember
     public required string Body { get; set; }
     public string? SetterBody { get; set; }
     public int Length { get; set; }
+
+    /// <summary>What the member rests on, such as a section of a standard. It is for the reader; nothing uses it.</summary>
     public required string Origin { get; set; }
 }
 

@@ -62,7 +62,7 @@ public class FrameScriptTests
             """)).Should().BeTrue();
         (await page.EvaluateAsync<string>("f.getAttribute('src')")).Should().Be(source);
         page.MainFrame.Frames.Single().Url.Should().Be(source);
-        page.MainFrame.Frames.Single().IsScripted.Should().BeFalse();
+        page.MainFrame.Frames.Single().IsScripted.Should().BeTrue("the blank document has the origin of its creator");
         page.Requests.Should().BeEmpty();
         page.Errors.Should().BeEmpty();
     }
@@ -347,6 +347,41 @@ public class FrameScriptTests
         });
         (await loopback.Page.EvaluateAsync<bool>("typeof leaked === 'undefined'")).Should().BeTrue();
         loopback.Page.Errors.Should().BeEmpty();
+    }
+
+    [Test]
+    public async Task AFrameSaysWhetherItsScriptsRun()
+    {
+        const string child = "<!doctype html><script>parent.postMessage(name, '*');</script>";
+        using var other = new LoopbackServer();
+        other.MapHtml("/child", child);
+        await using var loopback = await LoopbackPage.CreateAsync(server => server
+                .MapHtml("/child", child)
+                .MapHtml("/", $"""
+                    <!doctype html><script>var ran = []; onmessage = e => ran.push(e.data);</script>
+                    <iframe name=same src=/child></iframe>
+                    <iframe name=inline srcdoc="{child}"></iframe>
+                    <iframe name=sandboxed src=/child sandbox=allow-scripts></iframe>
+                    <iframe name=foreign src="{other.Url("/child")}"></iframe>
+                    """),
+            context => context.UrlFilter = uri => uri.IsLoopback);
+
+        await loopback.Page.NavigateAsync(loopback.Url("/"));
+
+        (await loopback.Page.WaitForAsync("ran.length >= 2", TestBudgets.WedgeCeiling)).Should().BeTrue();
+        var ran = await loopback.Page.EvaluateAsync<string>("ran.sort().join()");
+        ran.Should().Be("inline,same");
+        other.Received.Should().ContainSingle(request => request.Path == "/child", "the document of the other origin loads");
+        string.Join(",", loopback.Page.MainFrame.Frames.Where(frame => frame.IsScripted).Select(frame => frame.Name).Order())
+            .Should().Be(ran);
+        loopback.Page.MainFrame.IsScripted.Should().BeTrue();
+
+        // What Emulation.setScriptExecutionDisabled sets. It counts from the next document.
+        loopback.Page.Emulation.ScriptExecutionDisabled = true;
+        await loopback.Page.NavigateAsync(loopback.Url("/"));
+
+        loopback.Page.MainFrame.Frames.Should().HaveCount(4);
+        loopback.Page.MainFrame.Frames.Append(loopback.Page.MainFrame).Should().NotContain(frame => frame.IsScripted);
     }
 
     [Test]

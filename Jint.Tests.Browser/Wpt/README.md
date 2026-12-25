@@ -111,7 +111,7 @@ consults it: there is no `ElementInternals`. The file's other three rows pass.
 
 **`@@unscopables` was another of them, and it is gone.** WebIDL puts one on the interface prototype object of
 every interface with an `[Unscopable]` member, the former DOM integration's metadata cannot say which members those are, and
-the answer is an `unscopables` list in `overrides.json` — the standard's half of the table, the way
+the answer is the `unscopables` lists in `contract.json` — the standard's half of the table, the way
 `reflected` is — rather than a hand-edited `.g.cs`. DOM §4.2.8 and §4.2.9 mark every member of `ChildNode` and
 `ParentNode`, which is seven names on `Element` and three or four on each of the other four interfaces that
 include one; `compile-event-handler-symbol-unscopables.html` and `dom/nodes/remove-unscopable.html` pass
@@ -191,9 +191,7 @@ and the two that write the `is` attribute in markup did not. `custom-elements/up
 same rule read from the other side — a clone must follow the slot even when the `is` attribute says
 something else — and it went with it.
 
-Two more things the corpus found are **not** defects and are recorded where they belong instead.
-`Element.insertAdjacentText` is missing, which upstream's own result renderer calls — the overlay turns the
-renderer off for its own reasons and `AGENTS.md` says so rather than letting that line hide it. And
+One more thing the corpus found is **not** a defect and is recorded where it belongs instead.
 `Event.timeStamp` is not coarsened, which `PerformancePrototype` records as a deliberate divergence; the one
 document whose subject is that resolution is in the not-vendored table for the reason
 `performance-timeline/webtiming-resolution.any.js` is out of the engine lane.
@@ -225,7 +223,7 @@ exactly this model — and each needs upstream's photographs, a 91 kB and a 380 
 `?pipe=trickle(d1)` server-side throttling for the assertion that `complete` cannot change inside a task.
 This corpus vendors no binary at all today, and adding half a megabyte of them is a change of its own rather
 than a passenger on the one that made the model exist. `img.complete.html` would also fail that one
-assertion honestly: a subresource fetch is synchronous with the parse here (`Runtime/Parsing/AGENTS.md`), so
+assertion honestly: an image fetch blocks the parse here (`Runtime/Parsing/AGENTS.md`), so
 `complete` really can move inside the task that set `src`. `update-media.html`, `adoption.html` and
 `relevant-mutations.html` are the source set's own siblings and are held back by the same missing bytes:
 each names `/images/green-2x2.png` or its kind.
@@ -249,8 +247,7 @@ Between them they cover HTML §4.13.2.3 — the supported names, the "all"-named
 answers a live `HTMLCollection` when several elements match, `item(nameOrIndex)`, `namedItem(name)` and the
 legacy caller, including that it is not a constructor and ignores its `this` — and ECMAScript Annex B.3.6's
 `[[IsHTMLDDA]]` slot, which is what makes `typeof document.all` answer `"undefined"` and
-`if (document.all)` take its else branch. `Dom/AGENTS.md` says which wrapper carries the slot and how the
-override table selects it.
+`if (document.all)` take its else branch. `Dom/Collections/DomHtmlAllCollectionObject.cs` carries the slot.
 
 **One document is vendored out of each directory**, because a suite is a directory here and each of these two
 is one. Their siblings are about other interfaces — `HTMLFormControlsCollection`, `HTMLOptionsCollection`,
@@ -343,7 +340,7 @@ answer is reachable through no seam: `getElementById` refuses the empty key DOM 
 have, `getElementsByClassName` parses the ordered set and folds ASCII case only in quirks mode,
 `NodeList.item` answers `null` past the end the way an indexed getter must, and `HTMLCollection.namedItem`
 takes the first element in tree order whose ID or *HTML-namespace* `name` is the key. `Dom/divergences.md`
-has the upstream half of each, and `Dom/AGENTS.md` says which override list carries it.
+has the upstream half of each.
 
 `dom/nodes/`, `dom/collections/`, `dom/lists/`, `dom/traversal/`, `dom/ranges/` and `html/dom/` are the DOM
 standard's own suites and HTML's DOM half — the corpus every other suite in this lane is written on top of.
@@ -432,7 +429,7 @@ subject the document was about.
 
 **All ten of HTML's reflection documents are cases, and nine of the ten pass whole**
 ([#3770](https://github.com/sebastienros/jint/issues/3770)). HTML §2.6.1's reflection algorithms are
-`Jint.Browser/Dom/ReflectedAttribute.cs` and the members that take them are `overrides.json`'s `reflected`
+`Jint.Browser/Dom/ReflectedAttribute.cs` and the members that take them are `contract.json`'s `reflected`
 list, so `reflection-misc.html` (4,877 assertions, 1,866 of them failing before), `reflection-text.html`
 (10,202, 3,360 failing before), `reflection-sections.html` (5,604, 2,189 failing before),
 `reflection-tabular.html` (6,116, 3,552 failing before), `reflection-forms-weekmonth.html` (1,579, 420

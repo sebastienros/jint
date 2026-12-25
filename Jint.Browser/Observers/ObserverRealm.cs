@@ -11,7 +11,7 @@ namespace Jint.Browser.Observers;
 /// </summary>
 /// <remarks>
 /// Native mutation subscriptions provide records; Browser owns script callbacks and their delivery.
-/// Observer instances and callbacks belong to one realm and never cross to a transport or parser thread.
+/// Observer instances and callbacks belong to one realm and never cross to another thread.
 /// </remarks>
 internal sealed class ObserverRealm
 {

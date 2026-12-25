@@ -4,8 +4,8 @@ using Jint.Native;
 namespace Jint.Browser.Dom;
 
 /// <summary>
-/// The shapes the generator leaves to a hand-written file, named from <c>overrides.json</c>'s <c>manual</c>
-/// list so that the interface still gets its place in the generated prototype chain, its interface object and
+/// The shapes the generator leaves to a hand-written file, named from <c>contract.json</c>
+/// so that the interface still gets its place in the generated prototype chain, its interface object and
 /// its type-map entry.
 /// </summary>
 internal static class DomManualShapes

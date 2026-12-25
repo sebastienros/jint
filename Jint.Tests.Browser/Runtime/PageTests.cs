@@ -462,7 +462,7 @@ public sealed class PageTests
     }
 
     [Test]
-    public async Task ChildFramesAreListedAndNoneOfThemIsScripted()
+    public async Task ChildFramesAreListed()
     {
         await using var browser = new Browser();
         var page = await browser.NewPageAsync();
@@ -473,7 +473,6 @@ public sealed class PageTests
         page.MainFrame.Frames.Should().ContainSingle();
         page.MainFrame.Frames[0].Name.Should().Be("side");
         page.MainFrame.Frames[0].Url.Should().Be("/side.html");
-        page.MainFrame.Frames[0].IsScripted.Should().BeFalse();
         page.MainFrame.Frames[0].Parent.Should().BeSameAs(page.MainFrame);
 
         (await page.EvaluateAsync<int>("window.length")).Should().Be(1);

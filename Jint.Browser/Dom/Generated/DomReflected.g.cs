@@ -10,7 +10,7 @@
 namespace Jint.Browser.Dom;
 
 /// <summary>
-/// HTML §2.6.1's reflected content attributes, from <c>overrides.json</c>'s <c>reflected</c> list:
+/// HTML §2.6.1's reflected content attributes, from the <c>Reflected</c> list of <c>contract.json</c>:
 /// one descriptor per IDL attribute, named by the generated accessor pair that reads it.
 /// </summary>
 internal static class DomReflected

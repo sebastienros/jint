@@ -46,7 +46,7 @@ is open anyway. `AgentInstructionFileTests` does not weigh these files — nothi
 agent loads — but every pointer into one, from a file it does weigh, still has to resolve.
 
 Where a document beside that code already exists, the recipe extends it rather than starting a second one.
-The field reference for every list in `tools/dom-bindings/overrides.json` lives in the generator's own
+The field reference of `tools/dom-bindings/contract.json` lives in the generator's own
 `tools/dom-bindings/README.md`, which already described the file in outline, so the binding surface has one
 description instead of two; `Jint.Browser/Dom/divergences.md` is the same shape from the other direction —
 a register of data beside the code, pointed at from the `AGENTS.md` that governs it.

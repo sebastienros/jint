@@ -19,9 +19,6 @@ internal static class RepositoryPaths
     /// <summary>The generator and its contract.</summary>
     internal static string GeneratorDirectory => Path.Combine(Root, "tools", "dom-bindings");
 
-    /// <summary>The curated half of the binding.</summary>
-    internal static string OverridesPath => Path.Combine(GeneratorDirectory, "overrides.json");
-
     /// <summary>The explicit interface and member contract consumed by the emitter.</summary>
     internal static string ContractPath => Path.Combine(GeneratorDirectory, "contract.json");
 

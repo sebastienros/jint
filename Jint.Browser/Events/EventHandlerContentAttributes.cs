@@ -303,7 +303,7 @@ internal static class EventHandlerContentAttributes
     /// </para>
     /// <para>
     /// It is reached from <c>DomHostHooks.SetAttribute</c> and <c>RemoveAttribute</c>, which is the seam the
-    /// override table already has for a member whose body this package owns. The two are the whole of what a
+    /// binding contract already has for a member whose body this package owns. The two are the whole of what a
     /// page uses; <c>setAttributeNS</c>, <c>toggleAttribute</c>, an <c>Attr</c>'s <c>value</c> and
     /// <c>NamedNodeMap</c> write to the same attribute without passing here, and a handler written that way
     /// is still reconciled at the next dispatch or IDL read — it merely takes its position then.

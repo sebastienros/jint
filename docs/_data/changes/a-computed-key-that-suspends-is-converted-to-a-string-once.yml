@@ -1,0 +1,4 @@
+page: language
+kind: fix
+title: "A computed key that suspends is converted to a string once"
+refs: [5080]

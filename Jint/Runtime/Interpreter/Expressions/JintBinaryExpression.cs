@@ -746,9 +746,9 @@ internal abstract class JintBinaryExpression : JintExpression
     {
         var suspendable = context.Engine?.ExecutionContext.Suspendable;
         if (suspendable is { IsResuming: true }
-            && suspendable.Data.TryGet(this, out LeftOperandSuspendData? suspendData))
+            && suspendable.Data.TryTake(this, out LeftOperandSuspendData? suspendData))
         {
-            left = suspendData!.LeftValue;
+            left = suspendData.LeftValue;
         }
         else
         {
@@ -771,7 +771,6 @@ internal abstract class JintBinaryExpression : JintExpression
             return false;
         }
 
-        suspendable?.Data.Clear(this);
         return true;
     }
 
@@ -2234,9 +2233,9 @@ internal abstract class JintBinaryExpression : JintExpression
             int nextFold;
             JsValue? accumulator;
             if (suspendable.IsResuming
-                && suspendDataDictionary.TryGet(this, out AdditionChainSuspendData? suspendData))
+                && suspendDataDictionary.TryTake(this, out AdditionChainSuspendData? suspendData))
             {
-                buffer = suspendData!.Buffer;
+                buffer = suspendData.Buffer;
                 nextEvaluate = suspendData.NextEvaluate;
                 nextPrimitive = suspendData.NextPrimitive;
                 nextFold = suspendData.NextFold;
@@ -2334,7 +2333,6 @@ internal abstract class JintBinaryExpression : JintExpression
                 {
                     // Kept alive in suspend data when suspended; released on both normal completion
                     // and an exception thrown out of an operand.
-                    suspendDataDictionary.Clear(this);
                     engine._jsValueArrayPool.ReturnArray(buffer);
                 }
             }

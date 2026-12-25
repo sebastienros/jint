@@ -209,12 +209,12 @@ internal sealed class JintAssignmentExpression : JintExpression
         JsValue originalLeftValue;
         Reference lref;
         if (suspendable is { IsResuming: true }
-            && suspendable.Data.TryGet(this, out AssignmentSuspendData? suspendData))
+            && suspendable.Data.TryTake(this, out AssignmentSuspendData? suspendData))
         {
             // Resuming: the left-hand side was evaluated and read before the right-hand side suspended
             // (HandleSuspendedRight), so neither happens again. Re-evaluating would repeat a side effect
             // (obj[++i]), and re-reading would see a write made while the frame was suspended.
-            lref = suspendData!.Lref;
+            lref = suspendData.Lref;
             originalLeftValue = suspendData.OriginalLeftValue;
         }
         else if (_leftIdentifier is not null && JintEnvironment.TryGetIdentifierEnvironmentWithBindingValue(
@@ -277,7 +277,6 @@ internal sealed class JintAssignmentExpression : JintExpression
                         if (!originalLeftValue.IsNullOrUndefined())
                         {
                             engine._referencePool.Return(lref);
-                            suspendable?.Data.Clear(this);
                             return MaterializeIfArguments(originalLeftValue);
                         }
 
@@ -297,7 +296,6 @@ internal sealed class JintAssignmentExpression : JintExpression
                         if (!TypeConverter.ToBoolean(originalLeftValue))
                         {
                             engine._referencePool.Return(lref);
-                            suspendable?.Data.Clear(this);
                             return MaterializeIfArguments(originalLeftValue);
                         }
 
@@ -317,7 +315,6 @@ internal sealed class JintAssignmentExpression : JintExpression
                         if (TypeConverter.ToBoolean(originalLeftValue))
                         {
                             engine._referencePool.Return(lref);
-                            suspendable?.Data.Clear(this);
                             return MaterializeIfArguments(originalLeftValue);
                         }
 
@@ -350,7 +347,6 @@ internal sealed class JintAssignmentExpression : JintExpression
         engine.PutValue(lref, newLeftValue!);
 
         engine._referencePool.Return(lref);
-        suspendable?.Data.Clear(this);
         return newLeftValue!;
     }
 
@@ -1368,13 +1364,13 @@ internal sealed class JintAssignmentExpression : JintExpression
             // slower version
             Reference? lref;
             if (suspendable is { IsResuming: true }
-                && suspendable.Data.TryGet(this, out AssignmentSuspendData? suspendData))
+                && suspendable.Data.TryTake(this, out AssignmentSuspendData? suspendData))
             {
                 // Resuming: the left-hand side ran to completion before the suspension and may have
                 // observable side effects in its base or its computed key (`o[f()] = await x`), so
                 // the parked Reference is consumed instead of re-evaluating it. Mirrors the compound
                 // path in JintAssignmentExpression.EvaluateMaterialized.
-                lref = suspendData!.Lref;
+                lref = suspendData.Lref;
             }
             else
             {
@@ -1428,13 +1424,8 @@ internal sealed class JintAssignmentExpression : JintExpression
                 if (context.IsGeneratorAborted())
                 {
                     engine._referencePool.Return(lref);
-                    suspendable.Data.Clear(this);
                     return rval;
                 }
-
-                // Cleared before the store rather than after it, so a throwing setter cannot leave a
-                // consumed entry behind for a later replay of this node to pick up.
-                suspendable.Data.Clear(this);
             }
 
             // Fast path for dense array element writes: arr[intIndex] = rval. Overwrite of an
