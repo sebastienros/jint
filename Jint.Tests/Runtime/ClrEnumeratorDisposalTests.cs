@@ -351,6 +351,271 @@ public class ClrEnumeratorDisposalTests
         items.Disposals.Should().Be(1);
     }
 
+    private const string YieldStarReturnHarness = """
+        // A generator of each kind suspended in yield* over `operand`, resumed with return('R'): what that answered.
+        const returnFrom = {
+            sync: async function (operand) {
+                const g = (function* () { yield* operand; })();
+                g.next();
+                const r = g.return('R');
+                return r.value + ',' + r.done;
+            },
+            async: async function (operand) {
+                const g = (async function* () { yield* operand; })();
+                await g.next();
+                const r = await g.return('R');
+                return r.value + ',' + r.done;
+            }
+        };
+
+        // The delegates: `items` itself, a CLR iterator it handed out, and (async only) a script @@asyncIterator
+        // answering that iterator, which the async yield* steps as its record. The second and third take an own `return`.
+        function operandFor(name) {
+            if (name === 'items') { return { operand: items, it: null }; }
+            const it = items[Symbol.iterator]();
+            return { operand: name === 'it' ? it : { [Symbol.asyncIterator]() { return it; } }, it: it };
+        }
+        """;
+
+    /// <summary>
+    /// A generator suspended in <c>yield*</c> and resumed with <c>return()</c> forwards the return to the delegate
+    /// (https://tc39.es/ecma262/#sec-generator-function-definitions-runtime-semantics-evaluation step 7.c): it calls
+    /// the delegate's <c>return</c>, or with none completes with the value it was sent. Either way the delegation is
+    /// over, and a CLR collection's iterator disposes its enumerator, once, whatever the script's <c>return</c> did - a
+    /// throw and a non-object answer included (sebastienros/jint#4429). The sync and async paths both left it
+    /// undisposed. An async generator over <c>items</c> itself goes through the CreateAsyncFromSyncIterator wrapper,
+    /// whose own <c>return</c> disposed an iterator that has none, so its <c>none</c> row is the control. The outcomes
+    /// are Node 26's for an array iterator given the same <c>return</c>.
+    /// </summary>
+    [Theory]
+    [InlineData("sync", "items", "none", "ok", "R,true", 0)]
+    [InlineData("sync", "items", "prototype", "ok", "r:R,true", 1)]
+    [InlineData("sync", "items", "prototype", "throws", "threw:X", 1)]
+    [InlineData("sync", "items", "prototype", "nonObject", "threw:TypeError", 1)]
+    [InlineData("sync", "it", "none", "ok", "R,true", 0)]
+    [InlineData("sync", "it", "own", "ok", "r:R,true", 1)]
+    [InlineData("sync", "it", "own", "throws", "threw:X", 1)]
+    [InlineData("sync", "it", "own", "nonObject", "threw:TypeError", 1)]
+    [InlineData("async", "items", "none", "ok", "R,true", 0)]
+    [InlineData("async", "items", "prototype", "ok", "r:R,true", 1)]
+    [InlineData("async", "items", "prototype", "throws", "threw:X", 1)]
+    [InlineData("async", "items", "prototype", "nonObject", "threw:TypeError", 1)]
+    [InlineData("async", "it", "own", "ok", "r:R,true", 1)]
+    [InlineData("async", "it", "own", "throws", "threw:X", 1)]
+    [InlineData("async", "asyncIterable", "none", "ok", "R,true", 0)]
+    [InlineData("async", "asyncIterable", "own", "ok", "r:R,true", 1)]
+    [InlineData("async", "asyncIterable", "own", "throws", "threw:X", 1)]
+    [InlineData("async", "asyncIterable", "own", "nonObject", "threw:TypeError", 1)]
+    [InlineData("async", "asyncIterable", "prototype", "ok", "r:R,true", 1)]
+    public void ReturningFromAGeneratorSuspendedInYieldStarDisposesTheEnumerator(
+        string kind, string operand, string where, string returnKind, string expected, int calls)
+    {
+        var items = new CountingEnumerable();
+        var engine = new Engine();
+        engine.SetValue("items", items);
+
+        engine.Evaluate(YieldStarReturnHarness + "\n" + $$"""
+            (async function () {
+                const proto = Object.getPrototypeOf([].values());
+                let calls = 0;
+                const returns = {
+                    ok: function (v) { calls++; return { value: 'r:' + v, done: true }; },
+                    throws: function () { calls++; throw 'X'; },
+                    nonObject: function () { calls++; return 1; }
+                };
+                const delegate = operandFor('{{operand}}');
+                if ('{{where}}' === 'own') { delegate.it.return = returns.{{returnKind}}; }
+                else if ('{{where}}' === 'prototype') { proto.return = returns.{{returnKind}}; }
+                let outcome;
+                try { outcome = String(await returnFrom.{{kind}}(delegate.operand)); }
+                catch (e) { outcome = 'threw:' + (typeof e === 'string' ? e : e.constructor.name); }
+                finally { delete proto.return; }
+                return outcome + ' ' + calls;
+            })()
+            """).UnwrapIfPromise().AsString().Should().Be(expected + " " + calls);
+        items.Disposals.Should().Be(1);
+        items.StepsAfterDisposal.Should().Be(0);
+    }
+
+    /// <summary>
+    /// A delegate's <c>return</c> that answers not done keeps the delegation going (step 7.c.ix-x): the generator yields
+    /// what it answered and its next <c>next()</c> steps the same iterator, which Node 26 shows for an array. So the
+    /// enumerator is not disposed then, only when the delegation runs it out.
+    /// </summary>
+    [Theory]
+    [InlineData("sync", "items")]
+    [InlineData("async", "items")]
+    [InlineData("async", "asyncIterable")]
+    public void ADelegateReturnThatAnswersNotDoneLeavesTheEnumeratorToTheDelegation(string kind, string operand)
+    {
+        var items = new CountingEnumerable();
+        var engine = new Engine();
+        engine.SetValue("items", items);
+        engine.SetValue("disposals", new Func<int>(() => items.Disposals));
+
+        engine.Evaluate(YieldStarReturnHarness + "\n" + $$"""
+            (async function () {
+                const proto = Object.getPrototypeOf([].values());
+                proto.return = function (v) { return { value: 'r:' + v, done: false }; };
+                try {
+                    const delegate = operandFor('{{operand}}').operand;
+                    const g = '{{kind}}' === 'sync'
+                        ? (function* () { yield* delegate; return 'end'; })()
+                        : (async function* () { yield* delegate; return 'end'; })();
+                    const out = [];
+                    const show = function (r) { out.push(r.value + ':' + r.done); };
+                    show(await g.next());
+                    show(await g.return('R'));
+                    out.push('disposed ' + disposals());
+                    show(await g.next());
+                    show(await g.next());
+                    show(await g.next());
+                    return out.join(' ');
+                } finally {
+                    delete proto.return;
+                }
+            })()
+            """).UnwrapIfPromise().AsString().Should().Be("1:false r:R:false disposed 0 2:false 3:false end:true");
+        items.Disposals.Should().Be(1);
+        items.StepsAfterDisposal.Should().Be(0);
+    }
+
+    /// <summary>
+    /// The delegate's <c>return</c> throws into a <c>catch</c> around the <c>yield*</c>: the delegation is over, the
+    /// enumerator is disposed once, and the body goes on, yielding from the <c>catch</c> and after it as Node 26 does for
+    /// an array.
+    /// </summary>
+    [Theory]
+    [InlineData("sync")]
+    [InlineData("async")]
+    public void AReturnThatThrowsIntoACatchAroundYieldStarEndsTheDelegation(string kind)
+    {
+        var items = new CountingEnumerable();
+        var engine = new Engine();
+        engine.SetValue("items", items);
+
+        engine.Evaluate($$"""
+            (async function () {
+                const proto = Object.getPrototypeOf([].values());
+                proto.return = function () { throw 'X'; };
+                try {
+                    const g = '{{kind}}' === 'sync'
+                        ? (function* () { try { yield* items; } catch (e) { yield 'caught:' + e; } yield 'after'; })()
+                        : (async function* () {
+                            try { yield* { [Symbol.asyncIterator]() { return items[Symbol.iterator](); } }; } catch (e) { yield 'caught:' + e; }
+                            yield 'after';
+                        })();
+                    const out = [];
+                    const show = function (r) { out.push(r.value + ':' + r.done); };
+                    show(await g.next());
+                    show(await g.return('R'));
+                    show(await g.next());
+                    show(await g.next());
+                    return out.join(' ');
+                } finally {
+                    delete proto.return;
+                }
+            })()
+            """).UnwrapIfPromise().AsString().Should().Be("1:false caught:X:false after:false undefined:true");
+        items.Disposals.Should().Be(1);
+        items.StepsAfterDisposal.Should().Be(0);
+    }
+
+    /// <summary>
+    /// A host <c>Dispose</c> that throws as the delegation ends is swallowed exactly when a throw is already leaving the
+    /// <c>yield*</c>: what the delegate's <c>return</c> threw, or the <c>TypeError</c> for its non-object answer. A
+    /// delegation that ends with the return completion leaves the host's exception as the result, as a <c>for</c>-<c>of</c>
+    /// left by <c>break</c> does. The async generator over <c>items</c> itself is the control: the wrapper's own
+    /// <c>return</c> disposes there.
+    /// </summary>
+    [Theory]
+    [InlineData("sync", "items", "none", "ok", "dispose failed")]
+    [InlineData("sync", "it", "own", "ok", "dispose failed")]
+    [InlineData("sync", "it", "own", "throws", "threw:X")]
+    [InlineData("sync", "it", "own", "nonObject", "threw:TypeError")]
+    [InlineData("async", "items", "none", "ok", "dispose failed")]
+    [InlineData("async", "asyncIterable", "none", "ok", "dispose failed")]
+    [InlineData("async", "asyncIterable", "own", "ok", "dispose failed")]
+    [InlineData("async", "asyncIterable", "own", "throws", "threw:X")]
+    [InlineData("async", "asyncIterable", "own", "nonObject", "threw:TypeError")]
+    public void AHostDisposeThatThrowsAsAYieldStarReturnEndsDoesNotReplaceAThrowThatIsLeaving(
+        string kind, string operand, string where, string returnKind, string expected)
+    {
+        var items = new FaultingEnumerable("dispose");
+        var engine = new Engine();
+        engine.SetValue("items", items);
+
+        AnswerOrHostFailure(engine, YieldStarReturnHarness + "\n" + $$"""
+            (async function () {
+                const returns = {
+                    ok: function (v) { return { value: 'r:' + v, done: true }; },
+                    throws: function () { throw 'X'; },
+                    nonObject: function () { return 1; }
+                };
+                const delegate = operandFor('{{operand}}');
+                if ('{{where}}' === 'own') { delegate.it.return = returns.{{returnKind}}; }
+                try { return String(await returnFrom.{{kind}}(delegate.operand)); }
+                catch (e) { return 'threw:' + (typeof e === 'string' ? e : e.constructor.name); }
+            })()
+            """).Should().Be(expected);
+        items.Disposals.Should().Be(1);
+    }
+
+    /// <summary>
+    /// The delegate's <c>return</c>, or the <c>done</c> getter of the object it answers, fails with an exception no script
+    /// can catch: the statement limit trips inside it, or a host function it calls throws. That exception is what leaves
+    /// <c>Evaluate</c>, and the delegation it ends still disposes the enumerator once, as IteratorClose does
+    /// (sebastienros/jint#4429). An async generator reads <c>done</c> once the answer has settled, in a promise job; over
+    /// <c>items</c> itself the CreateAsyncFromSyncIterator wrapper's <c>return</c> reads it inside the call.
+    /// </summary>
+    [Theory]
+    [InlineData("sync", "it", "own", "statementLimit")]
+    [InlineData("sync", "it", "own", "host")]
+    [InlineData("sync", "it", "own", "doneStatementLimit")]
+    [InlineData("sync", "it", "own", "doneHost")]
+    [InlineData("async", "asyncIterable", "own", "statementLimit")]
+    [InlineData("async", "asyncIterable", "own", "host")]
+    [InlineData("async", "asyncIterable", "own", "doneStatementLimit")]
+    [InlineData("async", "asyncIterable", "own", "doneHost")]
+    [InlineData("async", "items", "prototype", "statementLimit")]
+    [InlineData("async", "items", "prototype", "host")]
+    [InlineData("async", "items", "prototype", "doneStatementLimit")]
+    [InlineData("async", "items", "prototype", "doneHost")]
+    public void AReturnThatTripsAConstraintOrThrowsAHostExceptionStillDisposesTheEnumerator(
+        string kind, string operand, string where, string returnKind)
+    {
+        var items = new CountingEnumerable();
+        var engine = new Engine(options => options.MaxStatements(100_000));
+        engine.SetValue("items", items);
+        engine.SetValue("hostFail", new Action(() => throw new InvalidOperationException("host failed")));
+
+        var thrown = Record.Exception(() => engine.Evaluate(YieldStarReturnHarness + "\n" + $$"""
+            (async function () {
+                const returns = {
+                    statementLimit: function () { let n = 0; for (;;) { n++; } },
+                    host: function () { hostFail(); },
+                    doneStatementLimit: function () { return { get done() { let n = 0; for (;;) { n++; } } }; },
+                    doneHost: function () { return { get done() { hostFail(); return true; } }; }
+                };
+                const delegate = operandFor('{{operand}}');
+                if ('{{where}}' === 'own') { delegate.it.return = returns.{{returnKind}}; }
+                else { Object.getPrototypeOf([].values()).return = returns.{{returnKind}}; }
+                return String(await returnFrom.{{kind}}(delegate.operand));
+            })()
+            """).UnwrapIfPromise());
+
+        if (returnKind is "host" or "doneHost")
+        {
+            thrown.Should().BeOfType<InvalidOperationException>().Which.Message.Should().Be("host failed");
+        }
+        else
+        {
+            thrown.Should().BeOfType<Jint.Runtime.StatementsCountOverflowException>();
+        }
+
+        items.Disposals.Should().Be(1);
+    }
+
     /// <summary>
     /// A step that throws marks the record done, so no IteratorClose follows it and no script <c>return</c> is called
     /// (https://tc39.es/ecma262/#sec-iteratorclose is reached only for the consumer's own abrupt completion): the CLR
