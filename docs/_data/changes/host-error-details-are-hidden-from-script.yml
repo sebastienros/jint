@@ -1,0 +1,9 @@
+page: errors
+kind: change
+title: "Host error details are hidden from script"
+v4: "With `CatchClrExceptions`, scripts see the message of the .NET exception."
+v5: "With `CatchClrExceptions`, scripts and `JavaScriptException.Message` get \"A host operation failed.\", also for your own `JavaScriptException`, whose type is now kept."
+todo: "Read the original with `JintException.TryGetClrException(ex, out var original)`, or call `ExposeDetailedErrors()`."
+restore: "options.ExposeDetailedErrors();"
+must: true
+refs: [3051]

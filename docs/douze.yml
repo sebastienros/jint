@@ -1,0 +1,63 @@
+# Jint's documentation, https://sebastienros.github.io/jint/
+site:
+  theme: docs
+  output: _site
+  url: https://sebastienros.github.io/jint
+
+vars:
+  build: dev # part of the addresses of worker.js and open-link.js: tools/docs/docs.cs sets it to the time of the build
+
+markdown:
+  mermaid: true
+
+steps:
+  site-data:       { inputs: "_data/**/*.{yml,yaml,json}", uses: data, with: { scope: site } }
+  folder-data:     { inputs: "_content/**/*.yml", uses: data, with: { scope: folder, root: _content } }
+  pages:           { inputs: ["_content/**", "!_content/**/*.yml", "!_content/playground-runtime/**"], needs: [site-data, folder-data], uses: frontmatter }
+
+  # API references. The last api-pages step owns the `api:` links, so 5 comes last.
+  api-4:           { inputs: "_api/4.x/*.{dll,xml,pdb}", uses: dotnet-api, with: { as: api4, url: /4.x/api/ } }
+  api-pages-4:     { needs: api-4, uses: api-pages, with: { data: api4, title: Jint 4.x API, layout: api/doc.html, stylesheet: false } }
+  api-5:           { inputs: "_api/5/*.{dll,xml,pdb}", uses: dotnet-api, with: { as: api5, url: /api/ } }
+  api-pages-5:     { needs: [api-5, api-pages-4], uses: api-pages, with: { data: api5, title: Jint 5 API, layout: api/doc.html, stylesheet: /assets/api.css } }
+
+  permalink:       { needs: pages, uses: permalink, with: { root: _content } }
+  versions:        { needs: [permalink, api-pages-4, api-pages-5], uses: versions }
+  collections:     { needs: permalink, uses: collect }
+  paginate:        { needs: [permalink, collections, versions], uses: paginate }
+
+  render:          { needs: [paginate, api-pages-4, api-pages-5], uses: liquid }
+  check-markdown:  { needs: render, uses: check-markdown }
+  twins:
+    needs: check-markdown
+    uses: fork
+    match: ["upgrade/**/*.md", "guide/**/*.md", "packages/**/*.md", "reference/**/*.md", "architecture/**/*.md", "4.x/**/*.md"]
+    with:
+      permalink: "{{ url | replace: 'index.html', 'index.html.md' }}"
+      content: "# {{ title }}\n\n> {% if url contains '/4.x/' %}Jint 4.x, the stable version.{% else %}Jint 5, a preview. The stable version is 4.x: https://sebastienros.github.io/jint/4.x/index.html.md{% endif %}{% if description %} {{ description }}{% endif %}\n\n{{ content }}"
+      data: { markdown: false }
+  markdown:        { needs: twins, uses: markdown }
+  headings:        { needs: markdown, uses: headings, with: { anchors: true } }
+  highlight:       { needs: headings, uses: highlight, with: { themes: [github-light, github-dark], stylesheet: assets/code.css, aliases: { "c#": csharp, "C#": csharp, "CSharp": csharp } } }
+
+  theme-nav-html:  { inputs: _includes/theme/theme_nav.json, needs: [site-data, collections], uses: liquid, with: { encode: html } }
+  theme-nav:       { needs: theme-nav-html, uses: data, match: "**/theme_nav.json", with: { scope: site, root: _includes/theme } }
+  layout:          { needs: [highlight, theme-nav], uses: layout }
+
+  links:           { needs: layout, uses: links, with: { base-path: true } }
+  redirects:       { needs: layout, uses: redirects, with: { data: _data/redirects.yml, template: redirect.html } }
+  theme-nav-check: { inputs: _includes/theme/theme_nav.html, needs: [site-data, collections], uses: liquid }
+  theme-nav-links: { needs: theme-nav-check, uses: links }
+  check-links:     { needs: [links, theme-nav-links, redirects], uses: check-links }
+  search:
+    needs: headings
+    uses: minisearch
+    group-by: "{% if data.url contains '/api/' %}api-{% endif %}{{ data.page_versions[data.url].version.name | default: 'site' }}"
+    with: { output: "search/{group}" }
+  sitemap:         { needs: links, uses: sitemap }
+
+  # Jint as WebAssembly for the playground, copied as it is.
+  runtime:         { inputs: "_content/playground-runtime/**", uses: permalink, with: { root: _content }, match: "**" }
+  runtime-write:   { needs: runtime, uses: write }
+
+  write:           { needs: [links, search, redirects, sitemap], uses: write }

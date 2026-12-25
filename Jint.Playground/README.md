@@ -1,18 +1,18 @@
 # Jint.Playground
 
-The Jint side of the documentation site's [playground](../docs/playground.md): Jint compiled to WebAssembly, run in
-a Web Worker. It is not a page and has no UI; the page is a Vue component under
-[`docs/.vitepress/theme/playground/`](../docs/.vitepress/theme/playground/).
+The Jint side of the documentation site's [playground](../docs/_content/playground.md): Jint compiled to WebAssembly, run in
+a Web Worker. It is not a page and has no UI; the markup of the page is
+[`docs/_includes/playground.html`](../docs/_includes/playground.html), and its scripts are in
+[`docs/_content/assets/playground/`](../docs/_content/assets/playground/).
 
 ## Build it
 
 ```bash
-cd docs
-npm run playground:publish
+dotnet run tools/docs/docs.cs -- inputs
 ```
 
-That runs `dotnet publish` and copies `wwwroot/` (this project's `worker.js` and the `_framework/` folder) to
-`docs/public/playground-runtime/`, which VitePress serves and copies into the site as is.
+That also builds the API reference. It runs `dotnet publish` and copies `wwwroot/` (this project's `worker.js` and the `_framework/` folder) to
+`docs/_content/playground-runtime/`, which Douze serves and copies into the site as is.
 [`.github/workflows/docs.yml`](../.github/workflows/docs.yml) does the same before building the site. No workload
 is needed: the publish is trimmed and interpreted, without ahead-of-time compilation.
 
@@ -27,7 +27,7 @@ otherwise restore and build the WebAssembly SDK for a project that only the docu
   from a Blob inside an `<iframe sandbox="allow-scripts">`, so code from a shared link has an opaque origin and
   cannot reach the site's storage. The price is that this worker is not a secure context: `crypto.subtle` and
   `crypto.randomUUID` do not exist there.
-- **One formatter.** `docs/.vitepress/theme/playground/runtime/format.js` is evaluated inside both engines before the
+- **One formatter.** `docs/_content/assets/playground/runtime/format.js` is evaluated inside both engines before the
   code, and prints console arguments and results the way Node's `util.inspect` does, without running getters. So the
   Compare tab shows differences between the engines rather than between two printers.
 - **A deadline of its own.** `PlaygroundRunner` evaluates the script or module with `EvaluateAsync` or `ImportAsync`,

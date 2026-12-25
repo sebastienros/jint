@@ -1,0 +1,17 @@
+- label: Jint.Browser.Mcp
+  collapsed: false
+  items:
+  - label: Overview
+    link: /packages/jint-browser-mcp/
+  - label: Command line
+    link: /packages/jint-browser-mcp/command-line/
+  - label: Embedding
+    link: /packages/jint-browser-mcp/embedding/
+  - label: Tools and resources
+    link: /packages/jint-browser-mcp/tools-and-resources/
+  - label: Sessions and transports
+    link: /packages/jint-browser-mcp/sessions-and-transports/
+  - label: Security
+    link: /packages/jint-browser-mcp/security/
+  - label: Limitations
+    link: /packages/jint-browser-mcp/limitations/

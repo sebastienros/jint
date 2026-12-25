@@ -213,7 +213,7 @@ public class HostReadOnlyDictionaryWriteTests
 
     /// <summary>
     /// A refused write or delete leaves no key behind. A property the script creates on a wrapper is listed after
-    /// the target's keys (#4503, migration guide 4.223), and an entry the dictionary refused is not one: the keys
+    /// the target's keys (#4503), and an entry the dictionary refused is not one: the keys
     /// the wrapper reports are the dictionary's before and after, and the refused key is no property of the wrapper
     /// either. A property the script does define afterwards is listed once, last, and <c>delete</c> forgets it.
     /// Only the keys are read, never an entry's value, which .NET Framework cannot do for a

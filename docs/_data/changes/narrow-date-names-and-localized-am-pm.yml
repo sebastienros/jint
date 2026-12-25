@@ -1,0 +1,4 @@
+page: intl
+kind: fix
+title: "Narrow month and weekday names, localized AM/PM"
+refs: [3398, 3399, 4692]

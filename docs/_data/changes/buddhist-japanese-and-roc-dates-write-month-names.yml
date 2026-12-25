@@ -1,0 +1,5 @@
+page: intl
+kind: fix
+title: "Buddhist, Japanese and ROC dates write month names"
+also: "4.18.2"
+refs: [3574, 3589]

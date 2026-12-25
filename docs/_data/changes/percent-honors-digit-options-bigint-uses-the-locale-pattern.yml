@@ -1,0 +1,9 @@
+page: intl
+kind: change
+title: "Percent honors digit options; BigInt uses the locale pattern"
+v4: "Percent with `maximumFractionDigits` 1 formats 0.4 as 40.0% and ignores `signDisplay` and `useGrouping`; -123n in USD is $-123.00."
+v5: "0.4 is 40%, all options apply, and -123n in USD is -$123.00."
+todo: "Set `minimumFractionDigits` where trailing zeros of a percentage are wanted."
+restore: "{ minimumFractionDigits: 1 }"
+must: true
+refs: [3498, 3504, 3514]

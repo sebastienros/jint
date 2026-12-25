@@ -55,14 +55,14 @@ unintended public API change: there is no ApiCompat run and no shipped/unshipped
 
 **A failure is a diff to review, not a bug report to act on blindly.** Read it first.
 
-- **Intended?** Accept the new baseline and carry the same diff into the v5 migration guide. A failing run
+- **Intended?** Accept the new baseline and record the same diff for the upgrade guide. A failing run
   prints the changed lines and writes a `*.received.txt` beside the `*.verified.txt`; accepting is copying
   the one over the other.
 - **Not intended?** The diff *is* the bug report. Nothing else in the repository would have caught it.
 - **Never hand-edit a baseline.** A hand-written line is a claim about the assembly that nothing checked, and
   it survives forever because the next run compares against it rather than against the compiler.
 
-These files are also what the migration guide gets written from: `git diff <rev>:<path> <rev>:<path>` over a
+These files are also what the upgrade guide gets written from: `git diff <rev>:<path> <rev>:<path>` over a
 baseline is the exhaustive, always-current API delta between two revisions, which no hand-maintained table
 stays.
 
@@ -132,9 +132,9 @@ All four checks together cost about a second, so they are not gated on an enviro
 
 ### What counts as a public contract
 
-**A change to any of it is a row in [`docs/guide/migrating-to-v5.md`](../docs/guide/migrating-to-v5.md), written in the same pull request.**
+**A change to any of it is [a file in `docs/_data/changes/`](../docs/README.md#record-a-change-for-the-upgrade-guide), written in the same pull request.**
 That includes a change that breaks nothing at compile time — a flipped default, a narrowed lane, a message that stops
-being detailed. A compiler cannot find those, so the guide is the only place an embedder can.
+being detailed. A compiler cannot find those, so the upgrade guide is the only place an embedder can.
 
 | Surface | Location |
 | --- | --- |

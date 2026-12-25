@@ -1,0 +1,5 @@
+page: language
+kind: fix
+title: "Lone surrogates no longer throw in normalize and `localeCompare`"
+also: "4.18.2"
+refs: [4748, 4749]

@@ -101,28 +101,28 @@ only when the application needs an optional debugging or browser surface.
 
 | Package | Purpose |
 | --- | --- |
-| [`Jint.DevTools`](https://www.nuget.org/packages/Jint.DevTools) | Chrome DevTools Protocol server for debugging and profiling an engine |
-| [`Jint.Browser`](https://www.nuget.org/packages/Jint.Browser) | Headless HTML, DOM, navigation, networking, storage, and content extraction |
-| [`Jint.Browser.Tool`](https://www.nuget.org/packages/Jint.Browser.Tool) | `jint-browser` command-line tool |
-| [`Jint.Browser.Mcp`](https://www.nuget.org/packages/Jint.Browser.Mcp) | Model Context Protocol server for browser automation |
+| [`Jint.DevTools`](https://sebastienros.github.io/jint/packages/jint-devtools/) | Chrome DevTools Protocol server for debugging and profiling an engine |
+| [`Jint.Browser`](https://sebastienros.github.io/jint/packages/jint-browser/) | Headless HTML, DOM, navigation, networking, storage, and content extraction |
+| [`Jint.Browser.Tool`](https://sebastienros.github.io/jint/packages/jint-browser-tool/) | `jint-browser` command-line tool |
+| [`Jint.Browser.Mcp`](https://sebastienros.github.io/jint/packages/jint-browser-mcp/) | Model Context Protocol server for browser automation |
 
-See [Additional packages](https://sebastienros.github.io/jint/guide/choosing-a-package)
+See [Additional packages](https://sebastienros.github.io/jint/guide/choosing-a-package/)
 for dependencies, target frameworks, and common combinations.
 
 ## Branches and releases
 
 Jint 5 is under development on `main` and has not been released. This branch
 includes breaking changes; development packages are available from the
-[preview feed](https://sebastienros.github.io/jint/guide/preview-packages).
+[preview feed](https://sebastienros.github.io/jint/guide/preview-packages/).
 
-The `4.x` branch is the maintenance lane for Jint 4.16. Changes there preserve
+The `4.x` branch is the maintenance lane for Jint 4. Changes there preserve
 compatibility and focus on non-breaking correctness and conformance fixes. The
 `3.x` branch receives only security and severe-correctness maintenance.
 
 Pull requests target `main` unless they are explicit backports. See
-[Branches and Releases](https://sebastienros.github.io/jint/reference/releases)
+[Branches and Releases](https://sebastienros.github.io/jint/reference/releases/)
 for the complete policy and
-[Migrating to Jint 5](https://sebastienros.github.io/jint/guide/migrating-to-v5)
+[Upgrade from 4.x to 5](https://sebastienros.github.io/jint/upgrade/)
 when upgrading from Jint 4.
 
 ## Standards conformance
@@ -140,9 +140,9 @@ entire web platform.
 The test262 result uses commit
 [`419d3e0`](https://github.com/tc39/test262/commit/419d3e0a2273ba01a3bfcbec423f2801425b8e93).
 Read the detailed scope and exclusions for
-[ECMAScript](https://sebastienros.github.io/jint/reference/ecmascript),
-[Web APIs](https://sebastienros.github.io/jint/reference/web-api-features), and
-[Jint.Browser](https://sebastienros.github.io/jint/reference/browser-compatibility).
+[ECMAScript](https://sebastienros.github.io/jint/reference/ecmascript/),
+[Web APIs](https://sebastienros.github.io/jint/reference/web-api-features/), and
+[Jint.Browser](https://sebastienros.github.io/jint/reference/browser-compatibility/).
 
 ## Recommended usage
 
@@ -156,8 +156,8 @@ Read the detailed scope and exclusions for
 - Measure with your own scripts and host objects. Interpreter performance
   depends heavily on call frequency and script-to-host traffic.
 
-See [performance](https://sebastienros.github.io/jint/guide/performance)
-and [advanced hosting](https://sebastienros.github.io/jint/guide/advanced-hosting)
+See [performance](https://sebastienros.github.io/jint/guide/performance/)
+and [advanced hosting](https://sebastienros.github.io/jint/guide/advanced-hosting/)
 for engine lifetime, pooling, projection, and caching guidance.
 
 ## Benchmarks
@@ -175,7 +175,7 @@ engine's recommended cached execution path:
 
 Native V8 remains faster on long, compute-heavy loops. Managed allocation
 figures also cannot include V8's native heap. Read the
-[engine comparison and methodology](https://sebastienros.github.io/jint/guide/engine-comparison)
+[engine comparison and methodology](https://sebastienros.github.io/jint/guide/engine-comparison/)
 before comparing engines; absolute numbers from different benchmark sessions
 are not comparable.
 
@@ -214,7 +214,7 @@ Constraints are cooperative and cannot preempt arbitrary host callbacks. Use
 an external deadline, restrict module and network loaders on every hop, and run
 hostile code in a least-privileged disposable process or container.
 
-Read [Running untrusted code](https://sebastienros.github.io/jint/guide/untrusted-code)
+Read [Running untrusted code](https://sebastienros.github.io/jint/guide/untrusted-code/)
 and the [threat model](https://github.com/sebastienros/jint/blob/main/.github/THREAT_MODEL.md)
 before deploying a script service.
 
@@ -222,8 +222,8 @@ before deploying a script service.
 
 - [Documentation](https://sebastienros.github.io/jint/)
 - [Preview packages](https://feedz.io/org/sebastienros/repository/jint/packages)
-- [Migration to Jint 5](https://sebastienros.github.io/jint/guide/migrating-to-v5)
+- [Upgrade from 4.x to 5](https://sebastienros.github.io/jint/upgrade/)
 - [Issues](https://github.com/sebastienros/jint/issues)
-- [Sponsors](https://sebastienros.github.io/jint/sponsors)
+- [Sponsors](https://sebastienros.github.io/jint/sponsors/)
 
-Jint is licensed under the [BSD 2-Clause License](LICENSE.txt).
+Jint is licensed under the [BSD 2-Clause License](https://github.com/sebastienros/jint/blob/main/LICENSE.txt).

@@ -12,7 +12,7 @@ internal sealed class PlaygroundRequest
     public bool Module { get; set; }
 
     /// <summary>
-    /// The source of the value formatter (docs/.vitepress/theme/playground/runtime/format.js), evaluated in the engine
+    /// The source of the value formatter (docs/_content/assets/playground/runtime/format.js), evaluated in the engine
     /// before the code so that both engines print values with the same code.
     /// </summary>
     public string Formatter { get; set; } = "";

@@ -1,0 +1,8 @@
+page: setup
+kind: change
+title: "`Evaluate` and `Execute`: `parsingOptions` is a named argument"
+v4: "`Evaluate(code, parsingOptions)` and `Execute(code, parsingOptions)` compile."
+v5: "The second argument is the source name, so they do not compile."
+todo: "Write `Evaluate(code, parsingOptions: options)`, and the same for `Execute`."
+must: true
+refs: [3309]

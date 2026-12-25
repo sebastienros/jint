@@ -1,0 +1,7 @@
+page: limits
+kind: change
+title: "`Constraints.Check()` between two calls ignores the time limit"
+v4: "It threw `TimeoutException` once the time of `LimitExecutionTime` had passed since the last call began."
+v5: "The clock stops when a call ends, so the check never fails for time."
+todo: "Limit several calls together with `OperationDeadlineConstraint`."
+refs: [4955]

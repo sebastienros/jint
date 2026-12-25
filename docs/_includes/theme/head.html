@@ -1,0 +1,7 @@
+<meta name="theme-color" content="#6f42c1">
+{%- if item.kind and url contains "/api/" %}
+<link rel="stylesheet" href="/assets/api.css">
+{%- endif %}
+{%- if content contains "data-playground" %}
+<script type="module" src="/assets/playground/open-link.js?v={{ vars.build }}"></script>
+{%- endif %}

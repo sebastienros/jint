@@ -439,7 +439,7 @@ public class HostDictionaryForeignKeyWriteTests
         engine.Evaluate("try { d.expando = 2; 'no error' } catch (e) { e.constructor.name }").AsString().Should().Be("TypeError");
     }
 
-    // How the kept key is enumerated (#4503, migration guide 4.223). A property the script creates on a wrapper is
+    // How the kept key is enumerated (#4503). A property the script creates on a wrapper is
     // listed after the target's own keys because ObjectWrapper.SetOwnProperty marks a creation. The key this class
     // keeps on the wrapper reaches SetOwnProperty through [[Set]]'s ordinary algorithm
     // (https://tc39.es/ecma262/#sec-ordinarysetwithowndescriptor, CreateDataProperty on the receiver), so it is

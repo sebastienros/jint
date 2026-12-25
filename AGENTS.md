@@ -94,7 +94,7 @@ and a run that passed needs no repeat.
 | a reflection lane, or a trimming or AOT annotation | the native leg in [`Jint.AotExample/AGENTS.md`](Jint.AotExample/AGENTS.md), which no pull request runs |
 | code that sits behind a target-framework condition | a build of the whole solution |
 | a path most scripts run, or anything claimed to be faster | the paired comparison in [`Jint.Benchmark/AGENTS.md`](Jint.Benchmark/AGENTS.md); no other change needs a benchmark |
-| only instruction files or documentation | `AgentInstructionFileTests`, `MigrationGuideTests` for the migration guide, and the checks in [`docs/README.md`](docs/README.md#validate-documentation-changes) for a page of the site |
+| only instruction files or documentation | `AgentInstructionFileTests`, `UpgradeGuideTests` for the upgrade guide, and the build in [`docs/README.md`](docs/README.md#check) for a page of the site |
 
 Go further, and repeat runs, where one green run proves little: a race, state shared between engines or threads,
 an execution constraint, suspension and resume, a failure that comes and goes.

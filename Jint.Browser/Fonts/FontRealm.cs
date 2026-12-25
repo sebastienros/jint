@@ -21,7 +21,7 @@ namespace Jint.Browser.Fonts;
 /// Nothing here renders text, so a font is never decoded: a face "loads" when its bytes arrive and carry a
 /// font file's signature, which is what lets <c>ready</c>, <c>check()</c> and the load events a page waits on
 /// settle as a browser's do. <c>@font-face</c> rules are not reflected into <c>document.fonts</c> — no face
-/// is CSS-connected — which <c>docs/packages/jint-browser/limitations.md</c> records.
+/// is CSS-connected — which <c>docs/_content/packages/jint-browser/limitations.md</c> records.
 /// </para>
 /// </remarks>
 internal sealed class FontRealm

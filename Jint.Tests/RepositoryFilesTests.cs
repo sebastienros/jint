@@ -24,6 +24,7 @@ public class RepositoryFilesTests
             ".alta/worktrees/notes.md",
             ".claude/rules/rule.md",
             "Area/Source.cs",
+            "docs/_content/packages/page.md",
         ];
         string[] notRead =
         [
@@ -36,6 +37,7 @@ public class RepositoryFilesTests
             "Clone/Area/Source.cs",
             "Area/obj/Generated.cs",
             "artifacts/bin/Area/AGENTS.md",
+            "docs/_site/index.html",
         ];
 
         try

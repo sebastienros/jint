@@ -1,0 +1,5 @@
+page: language
+kind: fix
+title: "`new BigInt` throws; function names and large positions corrected"
+also: "the next 4.x"
+refs: [4983, 4984, 4987, 4989, 4990, 4991, 5002, 5003, 5004, 5007, 5009, 5022, 5028, 5031, 5036, 5037, 5038, 5042]

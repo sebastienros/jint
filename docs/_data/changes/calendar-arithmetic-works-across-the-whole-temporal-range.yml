@@ -1,0 +1,4 @@
+page: intl
+kind: fix
+title: "Calendar arithmetic works across the whole Temporal range"
+refs: [3483, 3502, 3511, 3519]

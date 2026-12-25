@@ -1,0 +1,5 @@
+page: intl
+kind: fix
+title: "Time zone transitions are the exact instants"
+also: "the next 4.x"
+refs: [4876]

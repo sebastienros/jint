@@ -1,0 +1,5 @@
+page: clr
+kind: fix
+title: "Type converters no longer affect other engines' member reads"
+also: "4.18.2"
+refs: [3436, 3522]

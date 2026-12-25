@@ -1,4 +1,4 @@
-// The Jint worker of the playground. The page (docs/.vitepress/theme/playground/jint-host.js) creates it as a module
+// The Jint worker of the playground. The page (docs/_content/assets/playground/jint-host.js) creates it as a module
 // worker, keeps it for every run, and terminates it to stop a run that does not stop by itself.
 //
 // Page -> worker: { type: "run", id, request }

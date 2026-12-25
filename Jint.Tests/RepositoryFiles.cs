@@ -12,13 +12,13 @@ namespace Jint.Tests;
 internal static class RepositoryFiles
 {
     /// <summary>
-    /// Directories a repository checkout carries that are not the repository: build output, package caches and
-    /// version control. A restored package can perfectly well ship an <c>AGENTS.md</c> of its own, and
-    /// <c>tools/package-consumer</c> restores into the tree.
+    /// Directories a repository checkout carries that are not the repository: version control and build output,
+    /// that of the documentation (<c>_api</c>, <c>_site</c>) included. The package consumers below <c>tools</c> restore
+    /// into <c>artifacts</c>. <c>packages</c> is not here: <c>docs/_content/packages</c> holds pages.
     /// </summary>
     private static readonly string[] _notSourceDirectories =
     [
-        ".git", ".vs", ".idea", "artifacts", "bin", "obj", "node_modules", "packages", "TestResults"
+        ".git", ".vs", ".idea", "artifacts", "bin", "obj", "node_modules", "TestResults", "_api", "_site"
     ];
 
     /// <summary>

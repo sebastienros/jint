@@ -1,0 +1,7 @@
+page: language
+kind: change
+title: "Very deep regular expression backtracking throws a `RangeError`"
+v4: "`/\"(?:[^\"\\\\]|\\\\.)*(?=\")\"/` matched a string of two million characters."
+v5: "A `RangeError` when one match needs more than 64 MiB to backtrack."
+todo: "Avoid an alternation inside a repeat together with a lookahead, a backreference or the `u` or `v` flag."
+refs: [4300]

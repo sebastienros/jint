@@ -40,7 +40,7 @@ internal readonly record struct CssFontSource(bool IsLocal, string Value, string
 /// </para>
 /// <para>
 /// Nothing in parsing calls it: a style sheet's <c>@font-face</c> descriptors stay text, per the
-/// <a href="../../README.md#renderless-css-boundary">renderless boundary</a>. <c>font-variant</c> is read
+/// <a href="../../CONTRIBUTING.md#renderless-css-boundary">renderless boundary</a>. <c>font-variant</c> is read
 /// laxly — any sequence of identifiers and functions that is not a CSS-wide keyword — because its grammar
 /// is a dozen sub-properties' worth of keywords and nothing here matches on it.
 /// </para>

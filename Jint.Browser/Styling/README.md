@@ -1,6 +1,6 @@
 # Native styling boundary
 
-Browser follows the [renderless CSS boundary](../../Jint.HtmlParser/README.md#renderless-css-boundary).
+Browser follows the [renderless CSS boundary](../../Jint.HtmlParser/CONTRIBUTING.md#renderless-css-boundary).
 `NativeCssStyleSheets.Install` stores owner identity, source/base URLs, source text and resource
 revision. It does not parse inline attributes, run the cascade or perform layout. `NativeCssParsing`
 owns demand-driven rule/media caches; inactive bodies stay raw until CSSOM inspection or matching

@@ -1,0 +1,7 @@
+page: errors
+kind: change
+title: "Scripts cannot catch a timeout or cancellation of your method"
+v4: "With `CatchClrExceptions`, a script could catch a `TimeoutException` or `OperationCanceledException` that your method threw."
+v5: "Both end the run and reach the host. The failure of an awaited `Task` can still be caught."
+todo: "Throw another exception if the script should handle it."
+refs: [3051]

@@ -1,0 +1,43 @@
+---
+title: "Budgets"
+description: "Limit what a page may use, in time, memory, requests and downloads."
+---
+```csharp
+var options = new BrowserOptions
+{
+    MaxTaskDuration = TimeSpan.FromSeconds(2),
+    MemoryLimit = 128 * 1024 * 1024,
+    MaxDomNodes = 100_000,
+    MaxDocumentBytes = 8 * 1024 * 1024,
+};
+```
+
+| Option | Default | Scope |
+| --- | ---: | --- |
+| `MaxTaskDuration` | 5 s | One turn |
+| `MemoryLimit` | Unlimited | Managed allocation in one turn |
+| `MaxPages` | Unlimited | Pages open in one context; 16 for untrusted content |
+| `MaxActiveTimers` | 1,000 | One page engine |
+| `MaxResponseBytes` | 32 MiB | One script `fetch`/XHR response |
+| `FetchTimeout` | 30 s | One script fetch redirect chain |
+| `MaxDocumentBytes` | 32 MiB | One navigation document |
+| `MaxSubresourceBytes` | 8 MiB | One script, module, style, or frame resource |
+| `SubresourceTimeout` | 30 s | One subresource |
+| `MaxDomNodes` | Unlimited | Document nodes and projected wrappers |
+| `MaxFrameDocuments` | 16 | Fetched child-frame documents per load |
+| `MaxImageRequests` | 1,000 | Image requests started per document; `0` fetches none |
+| `MaxRedirects` | 20 | One redirect chain |
+
+A turn is one posted page call, one task with its microtasks (such as a timer callback), or one inline script. Parsing XML counts too, in a navigation, `DOMParser` or `innerHTML`.
+
+A call of yours over its budget throws `TimeoutException` or `MemoryLimitExceededException`. A script or callback of the page becomes a `PageErrorKind.BudgetExceeded` in `Page.Errors`. The page stays usable in both cases.
+
+The engine limits that `ForUntrustedContent` or `ConfigureEngine` set, `LimitStatements` and `LimitExecutionTime`, start again for each turn and for each call into the engine.
+
+`NavigationOptions.Timeout` limits a whole navigation. [Storage limits](network-and-storage.md#storage-limits) are separate.
+
+## Wait until the network is idle
+
+`WaitForIdleAsync` and `WaitForNetworkIdleAsync` take a timeout of their own. Network idle counts running requests, not timers or animation frames.
+
+A response that the script never reads can keep the network busy: only its first 64 KiB are read ahead. A larger one stays active until the script reads or cancels it.

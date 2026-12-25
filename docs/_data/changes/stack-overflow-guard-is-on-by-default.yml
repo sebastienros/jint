@@ -1,0 +1,8 @@
+page: limits
+kind: change
+title: "The stack overflow guard is on by default"
+v4: "Endless recursion ended the process."
+v5: "It throws a `RangeError` that the script and the host can catch."
+todo: "Nothing for most. Turn it off only for trusted scripts with limited recursion."
+restore: "options.Constraints.StackOverflowGuard = false;"
+refs: [3057]

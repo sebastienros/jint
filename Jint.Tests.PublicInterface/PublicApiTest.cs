@@ -14,7 +14,7 @@ namespace Jint.Tests.PublicInterface;
 /// This is the only guard the repository has against an unintended public API change — there is no ApiCompat
 /// run and no shipped/unshipped API files. A failure here is therefore not automatically a bug: read the
 /// diff, and when the change is deliberate, accept the new baseline and carry the same diff into the v5
-/// migration guide. When it is not deliberate, the diff is the bug report. Never hand-edit a baseline.
+/// upgrade guide. When it is not deliberate, the diff is the bug report. Never hand-edit a baseline.
 /// </remarks>
 /// <remarks>
 /// <para>

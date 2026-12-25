@@ -1,0 +1,5 @@
+page: clr
+kind: fix
+title: "`return()` inside `yield*` disposes the .NET enumerator"
+also: "the next 4.x"
+refs: [4429, 4436]

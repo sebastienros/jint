@@ -1,0 +1,4 @@
+page: errors
+kind: fix
+title: "The `SuppressedError` of `using` has no own `message`"
+refs: [4494, 4533]

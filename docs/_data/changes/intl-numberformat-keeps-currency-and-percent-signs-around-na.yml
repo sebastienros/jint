@@ -1,0 +1,5 @@
+page: intl
+kind: fix
+title: "`Intl.NumberFormat` keeps currency and percent signs around `NaN`"
+also: "the next 4.x"
+refs: [3465, 3489]

@@ -1,0 +1,8 @@
+page: setup
+kind: change
+title: "`Options` cannot be changed after building an engine"
+v4: "Some settings changed a running engine, others had no effect."
+v5: "Every setter, list and configuration method throws `InvalidOperationException` once an engine uses the options."
+todo: "Configure first. Keep state that changes in your own object. Use separate `Options` for each configuration."
+must: true
+refs: [3327]

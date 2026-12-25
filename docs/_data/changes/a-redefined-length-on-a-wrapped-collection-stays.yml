@@ -1,0 +1,4 @@
+page: clr
+kind: fix
+title: "A redefined `length` on a wrapped collection stays"
+refs: [4678]

@@ -122,10 +122,8 @@ None of them is satisfied by editing the thing it checks.
   register; re-verifying against the living documents is `JINT_SPEC_ANCHORS=update`, which is a periodic
   chore rather than a gate. The `!` lines are **debt with a reason**, not configuration, and an update will
   not add one on its own.
-- **`MigrationGuideTests`** — the numbering rule `docs/guide/migrating-to-v5.md` states for itself. Two pull requests
-  that each pick "the next free subsection" append to different parts of one file, so **git merges them
-  cleanly** and the duplicate exists only in the rendered document. Gaps are legitimate; duplication and
-  disorder are not.
+- **`UpgradeGuideTests`** — the fields and the length of each file in `docs/_data/changes/`, from which the upgrade
+  guide is built. A row that does not fit is shortened, or its details go to the page of the feature.
 - **`TestFrameworkConventions`** — the two assembly attributes above, which is the section to read before
   touching it.
 

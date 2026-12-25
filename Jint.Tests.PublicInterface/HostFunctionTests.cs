@@ -175,8 +175,7 @@ public class HostFunctionTests
         var engine = new Engine(options => options.CatchClrExceptions());
         engine.SetValue("boom", new ThrowingFunction(engine));
 
-        // The text itself is redacted by default (see the v5 migration guide, "Script-visible error text is
-        // redacted"); what this pins is that the throw became a JavaScript error script could catch at all.
+        // The text itself is redacted by default (see "Errors" in the upgrade guide); what this pins is that the throw became a JavaScript error script could catch at all.
         engine.Evaluate("try { boom(); 'not reached'; } catch (e) { e instanceof Error ? 'caught' : 'other' }")
             .AsString().Should().Be("caught");
     }

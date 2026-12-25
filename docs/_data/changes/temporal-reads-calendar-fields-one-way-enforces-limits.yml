@@ -1,0 +1,8 @@
+page: intl
+kind: change
+title: "Temporal refuses contradictory fields, unknown month codes, out-of-range dates"
+v4: "persian M13 gave a date; with({ era, `eraYear`, year }) took one of two different years."
+v5: "Both are a `RangeError`; `PlainTime.with`({ hour: -1 }) gives hour 0 where it was a `RangeError`."
+todo: "Give fields that agree, and month codes that the calendar has."
+also: "the next 4.x"
+refs: [4976]

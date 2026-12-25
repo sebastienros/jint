@@ -1,0 +1,8 @@
+page: intl
+kind: change
+title: "Temporal parses strings strictly"
+v4: "Malformed annotations, offsets and times were ignored: 2025-01-01[Europe/] was a date, T10:60 was 10:59."
+v5: "A string outside the grammar is a `RangeError`."
+todo: "Pass `timeZoneId` or `calendarId`, not a longer string, and correct malformed strings."
+also: "the next 4.x"
+refs: [4944]

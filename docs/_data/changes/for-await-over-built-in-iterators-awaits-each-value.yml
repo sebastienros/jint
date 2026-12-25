@@ -1,0 +1,5 @@
+page: language
+kind: fix
+title: "for await over built-in iterators awaits each value"
+also: "the next 4.x"
+refs: [4392]

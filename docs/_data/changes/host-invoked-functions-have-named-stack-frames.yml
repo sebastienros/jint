@@ -1,0 +1,7 @@
+page: errors
+kind: change
+title: "Functions without a name are `(anonymous)` in stack traces"
+v4: "A nameless function called by the host had no name in the stack. A `name` getter ran."
+v5: "Its frame is `(anonymous)`. A `name` getter does not run."
+todo: "Update tests that compare stack text."
+refs: [3635]

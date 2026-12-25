@@ -1,0 +1,8 @@
+page: intl
+kind: change
+title: "`ICldrProvider` gains `GetDefaultCalendar`, `GetHourCycles` and `GetCalendars`"
+v4: "This data came from .NET; an `ICldrProvider` could not supply it."
+v5: "All three members are required. Null means the embedded table, but gregory for `GetDefaultCalendar`."
+todo: "Derive from `DefaultCldrProvider`, which is no longer sealed, or call `DefaultCldrProvider.Instance` in the new members."
+must: true
+refs: [3457, 3474, 4178]

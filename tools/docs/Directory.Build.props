@@ -1,0 +1,3 @@
+<Project>
+  <!-- docs.cs is one file on its own: it takes nothing from the props of the repository, which are for Jint's projects. -->
+</Project>

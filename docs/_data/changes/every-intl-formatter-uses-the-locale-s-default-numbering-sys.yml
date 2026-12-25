@@ -1,0 +1,4 @@
+page: intl
+kind: fix
+title: "A provider's default numbering system reaches every Intl formatter"
+refs: [3418, 3458]

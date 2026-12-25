@@ -1,0 +1,7 @@
+page: language
+kind: change
+title: "`DataView` `byteLength` and `byteOffset` return 0 out of bounds"
+v4: "`byteLength` and `byteOffset` threw a `TypeError` when the buffer was detached or had shrunk below the view."
+v5: "Both are 0. Reads and writes through the view still throw."
+todo: "To detect a detached buffer, test `view.buffer.detached` instead of catching the error."
+refs: [4411]

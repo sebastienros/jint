@@ -1,0 +1,7 @@
+kind: change
+title: "A failed `import()` rejects with an `Error`"
+v4: "If the loader failed, the reason was a string that names the module."
+v5: "The reason is an `Error` with the message \"Could not load module.\"."
+todo: "In scripts, read `error.message`. For the details, call `ExposeDetailedErrors()`, or `JintException.TryGetClrException` in the host."
+page: async
+refs: [3051]

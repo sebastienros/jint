@@ -1,0 +1,7 @@
+page: language
+kind: change
+title: "`RegExp.$1` throws after a match by a `RegExp` subclass"
+v4: "`RegExp.$1` to `$9`, `lastMatch` and the others gave the values of that match."
+v5: "Reading them throws a `TypeError` until a plain `RegExp` matches."
+todo: "Read the captures from the result of `exec` or `match`."
+refs: [4300]

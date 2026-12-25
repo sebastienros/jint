@@ -1,0 +1,8 @@
+page: errors
+kind: change
+title: "`JavaScriptException.Location` returns a value, not a reference"
+v4: "`Location` is a `ref readonly` property."
+v5: "`Location` returns a `SourceLocation`."
+todo: "Replace `ref readonly var x = ref ex.Location` with `var x = ex.Location`."
+must: true
+refs: [3549, 3564]

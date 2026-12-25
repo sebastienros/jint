@@ -1,0 +1,32 @@
+title: Jint
+description: A JavaScript interpreter for .NET.
+logo: /favicon.svg
+icon: /favicon.svg
+repo: https://github.com/sebastienros/jint
+edit: https://github.com/sebastienros/jint/edit/main/docs/{path}
+nav:
+  - { label: Docs, link: /guide/ }
+  - { label: Packages, link: /guide/choosing-a-package/ }
+  - { label: Reference, link: /reference/ }
+  - { label: Playground, link: /playground/ }
+  - { label: API, link: /api/ }
+  - { label: Sponsors, link: /sponsors/ }
+footer:
+  label: BSD 2-Clause License. Copyright © Jint contributors.
+  items:
+    - { label: GitHub, link: "https://github.com/sebastienros/jint" }
+    - { label: NuGet, link: "https://www.nuget.org/packages/Jint" }
+    - { label: Releases, link: "https://github.com/sebastienros/jint/releases" }
+stylesheets: [/assets/site.css]
+variables:
+  accent: "light-dark(#6f42c1, #b69cff)"
+  on-accent: "light-dark(#fff, #150b2e)"
+  background: "light-dark(#fff, #0e0b16)"
+  surface: "light-dark(#f7f5fb, #181325)"
+  text: "light-dark(#17131f, #ebe7f4)"
+  muted: "light-dark(#565064, #a49cb8)"
+  border: "light-dark(#e6e1f0, #2b2340)"
+  control: "light-dark(#81799a, #6e6588)"
+  font: '"Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif'
+  font-heading: '"Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif'
+  radius: 10px

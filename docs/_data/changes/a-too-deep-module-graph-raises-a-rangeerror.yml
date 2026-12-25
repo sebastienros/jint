@@ -1,0 +1,4 @@
+page: async
+kind: fix
+title: "A too deep module graph throws instead of crashing"
+refs: [3401, 3415]

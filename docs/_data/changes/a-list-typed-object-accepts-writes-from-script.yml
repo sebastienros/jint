@@ -1,0 +1,5 @@
+page: clr
+kind: fix
+title: "A list typed `object` accepts writes from script"
+also: "the next 4.x"
+refs: [4680]
