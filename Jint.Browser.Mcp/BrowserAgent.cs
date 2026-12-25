@@ -426,12 +426,7 @@ public sealed class BrowserAgent : IAsyncDisposable
             throw new BrowserToolException("Name at least one file to upload.");
         }
 
-        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(_options.UploadDirectory))
-            + Path.DirectorySeparatorChar;
-        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
-            ? StringComparison.OrdinalIgnoreCase
-            : StringComparison.Ordinal;
-
+        var directory = AsFolder(Path.GetFullPath(_options.UploadDirectory));
         var allowed = new List<string>(paths.Count);
 
         foreach (var path in paths)
@@ -441,47 +436,127 @@ public sealed class BrowserAgent : IAsyncDisposable
                 throw new BrowserToolException("A file to upload was named as an empty path.");
             }
 
-            var resolved = Path.GetFullPath(path);
-
             // Containment is decided before existence, and that order is the point: answering "there is no
             // file there" for a path outside the directory would turn this tool into a way of asking
             // whether one exists, which is a thing the caller is not allowed to know.
-            Contain(path, resolved);
+            var resolved = ResolveInside(directory, path);
 
             if (!File.Exists(resolved))
             {
                 throw new BrowserToolException($"There is no file at '{path}'.");
             }
 
-            // Then the link is followed to its final target and the check is made again, because a link
-            // inside the directory pointing outside it is the shape that survives the first one. A link
-            // that cannot be walked is refused rather than accepted as itself.
-            try
-            {
-                if (new FileInfo(resolved).ResolveLinkTarget(returnFinalTarget: true) is { } target)
-                {
-                    resolved = target.FullName;
-                    Contain(path, resolved);
-                }
-            }
-            catch (IOException failure)
-            {
-                throw new BrowserToolException($"'{path}' could not be resolved: {failure.Message}", failure);
-            }
-
             allowed.Add(resolved);
         }
 
         return allowed;
+    }
 
-        void Contain(string named, string full)
+    /// <summary>
+    /// Where <paramref name="path"/> leads once the links below <paramref name="directory"/> are followed, or
+    /// the refusal of a path that leaves it.
+    /// </summary>
+    /// <remarks>
+    /// Any folder of the path can be the link that leaves the directory, so each is followed and checked in
+    /// turn, and nothing beyond the first one outside is looked at. The directory itself is resolved only to
+    /// compare a link's target with it: a path without a link is inside however the directory is spelled, and
+    /// the folders above it may be ones this process cannot read.
+    /// </remarks>
+    private static string ResolveInside(string directory, string path)
+    {
+        var full = Path.GetFullPath(path);
+        Contain(directory, full);
+
+        var resolved = directory;
+
+        try
         {
-            if (!full.StartsWith(root, comparison))
+            foreach (var part in full[directory.Length..].Split(Path.DirectorySeparatorChar))
             {
-                throw new BrowserToolException(
-                    $"'{named}' is outside the one directory this server uploads from.");
+                resolved = Path.Join(resolved, part);
+
+                if (LinkTarget(resolved) is not null)
+                {
+                    resolved = ResolveLinks(resolved);
+                    Contain(AsFolder(ResolveLinks(directory)), AsFolder(resolved));
+                }
             }
         }
+        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
+        {
+            // Refused rather than accepted as itself, and without the failure's own message, which can name
+            // a path outside the directory.
+            throw new BrowserToolException(
+                $"'{path}' could not be resolved: a folder or a link on the way to it cannot be followed.",
+                failure);
+        }
+
+        return resolved;
+
+        void Contain(string folder, string candidate)
+        {
+            var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+
+            if (!candidate.StartsWith(folder, comparison))
+            {
+                throw new BrowserToolException(
+                    $"'{path}' is outside the one directory this server uploads from.");
+            }
+        }
+    }
+
+    /// <summary>The path with one separator at its end, which the root of a volume already has.</summary>
+    private static string AsFolder(string path)
+        => Path.EndsInDirectorySeparator(path) ? path : path + Path.DirectorySeparatorChar;
+
+    /// <summary>
+    /// <paramref name="path"/> with every link followed: its own, those of the folders above it, and those a
+    /// link's target goes through in turn.
+    /// </summary>
+    private static string ResolveLinks(string path)
+    {
+        // As many as Linux follows before it calls the path a loop.
+        const int MaxLinks = 40;
+
+        var followed = 0;
+        return Resolve(path);
+
+        string Resolve(string unresolved)
+        {
+            while (Path.GetDirectoryName(unresolved) is { } folder)
+            {
+                unresolved = Path.Join(Resolve(folder), Path.GetFileName(unresolved));
+
+                if (LinkTarget(unresolved) is not { } target)
+                {
+                    break;
+                }
+
+                if (++followed > MaxLinks)
+                {
+                    throw new IOException("The path goes through too many links.");
+                }
+
+                unresolved = target;
+            }
+
+            return unresolved;
+        }
+    }
+
+    /// <summary>What the link at <paramref name="path"/> names, or null for anything else and for nothing.</summary>
+    private static string? LinkTarget(string path)
+    {
+        // The attributes come first because a file system without links fails the question itself. They are
+        // -1, every flag at once, where there is nothing.
+        var file = new FileInfo(path);
+        var attributes = file.Attributes;
+
+        return (int) attributes != -1 && (attributes & FileAttributes.ReparsePoint) != 0
+            ? file.ResolveLinkTarget(returnFinalTarget: false)?.FullName
+            : null;
     }
 
     private async Task<Page> PageAsync()

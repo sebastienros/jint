@@ -98,7 +98,7 @@ internal sealed class TimerFunctions
     /// writable nor enumerable — https://webidl.spec.whatwg.org/#dfn-create-operation-function.
     /// </summary>
     private ClrFunction Operation(string name, int length, JsCallDelegate body)
-        => new(_engine, _realm, name, body, length, PropertyFlag.Configurable);
+        => ClrFunction.CreateBuiltIn(_engine, _realm, name, body, length, PropertyFlag.Configurable);
 
     /// <summary>
     /// The timer initialization steps, https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#timer-initialisation-steps,

@@ -632,10 +632,18 @@ internal sealed class VariableDeclarationSuspendData : SuspendData
 }
 
 /// <summary>
-/// Says that <c>for (var a = init in obj)</c> has run its initializer, parked when <c>obj</c> suspends, so that the
-/// resume does not run it again. It shares the key of the loop with the data of the body, which starts later.
+/// Parked when the expression of a <c>for</c>-<c>in</c> or <c>for</c>-<c>of</c> head suspends. It also says that
+/// <c>for (var a = init in obj)</c> has run its initializer, so that the resume does not run it again. It shares the
+/// key of the loop with the data of the body, which starts later.
 /// </summary>
-internal sealed class ForInInitializerSuspendData : SuspendData;
+internal sealed class LoopHeadSuspendData : SuspendData
+{
+    /// <summary>
+    /// The environment the loop runs in. An async function resumes in the environment its <c>await</c> suspended in,
+    /// which is the one that holds the uninitialized names of the head.
+    /// </summary>
+    public Environments.Environment? OuterEnvironment { get; set; }
+}
 
 /// <summary>
 /// Stores where an assignment, a <c>var</c> declarator or the initializer of a <c>for</c>-<c>in</c> puts its value when

@@ -785,7 +785,7 @@ internal sealed class JintYieldExpression : JintExpression
         // Capture the delegation resume type to know if this was a return/throw delegation
         var delegationResumeType = asyncGenerator._delegationResumeType;
 
-        var onFulfilled = new ClrFunction(engine, "", (_, args) =>
+        var onFulfilled = ClrFunction.CreateBuiltIn(engine, "", (_, args) =>
         {
             var resolvedResult = args.At(0);
 
@@ -852,7 +852,7 @@ internal sealed class JintYieldExpression : JintExpression
             return JsValue.Undefined;
         }, 1, Runtime.Descriptors.PropertyFlag.Configurable);
 
-        var onRejected = new ClrFunction(engine, "", (_, args) =>
+        var onRejected = ClrFunction.CreateBuiltIn(engine, "", (_, args) =>
         {
             // The delegate failed: `? Await(innerResult)` is abrupt, and the throw is the yield*'s own
             ReleaseAfterForwardedResumption(asyncGenerator, delegationResumeType, CompletionType.Throw);
@@ -968,7 +968,7 @@ internal sealed class JintYieldExpression : JintExpression
         var promiseCapability = asyncGenerator._currentPromiseCapability;
         asyncGenerator._asyncGeneratorState = AsyncGeneratorState.SuspendedYield;
 
-        var onFulfilled = new ClrFunction(engine, "", (_, args) =>
+        var onFulfilled = ClrFunction.CreateBuiltIn(engine, "", (_, args) =>
         {
             asyncGenerator._resumeCompletionType = CompletionType.Return;
             if (promiseCapability is not null)
@@ -979,7 +979,7 @@ internal sealed class JintYieldExpression : JintExpression
             return JsValue.Undefined;
         }, 1, Runtime.Descriptors.PropertyFlag.Configurable);
 
-        var onRejected = new ClrFunction(engine, "", (_, args) =>
+        var onRejected = ClrFunction.CreateBuiltIn(engine, "", (_, args) =>
         {
             asyncGenerator.ThrowAfterDelegation(args.At(0), promiseCapability);
             return JsValue.Undefined;

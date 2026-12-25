@@ -419,7 +419,16 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
         }
 
         public override void DeletePropertyOrThrow(ulong index)
-            => _target.DeletePropertyOrThrow((uint) index);
+        {
+            // From 2^32 - 1 on it is no index of an array but an ordinary property.
+            if (index >= MaxArrayLength)
+            {
+                _target.DeletePropertyOrThrow(JsString.Create(index));
+                return;
+            }
+
+            _target.DeletePropertyOrThrow((uint) index);
+        }
 
         public override void CreateDataPropertyOrThrow(ulong index, JsValue value)
         {
@@ -509,7 +518,12 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
             => _target.CreateDataPropertyOrThrow(index, value);
 
         public override void Set(ulong index, JsValue value, bool updateLength = false, bool throwOnError = true)
-            => _target[ToElementIndex(index)] = value;
+        {
+            // https://tc39.es/proposal-immutable-arraybuffer/#sec-typedarray-set
+            // Refused before the value is converted, and even out of bounds, as JsTypedArray.Set does.
+            _target._viewedArrayBuffer.AssertNotImmutable();
+            _target[ToElementIndex(index)] = value;
+        }
 
         public override void DeletePropertyOrThrow(ulong index)
             => _target.DeletePropertyOrThrow(index);

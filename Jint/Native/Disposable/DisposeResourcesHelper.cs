@@ -65,14 +65,14 @@ internal static class DisposeResourcesHelper
                 continue;
             }
 
-            var onFulfilled = new ClrFunction(engine, "", (_, args) =>
+            var onFulfilled = ClrFunction.CreateBuiltIn(engine, "", (_, args) =>
             {
                 var next = continueDispose(args.At(0), false);
                 Drive(engine, promiseConstructor, next, continueWith, continueDispose);
                 return JsValue.Undefined;
             }, 1, PropertyFlag.Configurable);
 
-            var onRejected = new ClrFunction(engine, "", (_, args) =>
+            var onRejected = ClrFunction.CreateBuiltIn(engine, "", (_, args) =>
             {
                 var next = continueDispose(args.At(0), true);
                 Drive(engine, promiseConstructor, next, continueWith, continueDispose);

@@ -1,5 +1,7 @@
 #nullable enable
 
+using Jint.Runtime;
+
 namespace Jint.Tests.Runtime;
 
 /// <summary>
@@ -76,6 +78,30 @@ public class ParameterExpressionScopeTests
     public void TheParameterListDoesNotSeeTheBodysDeclarations(string script, string expected)
     {
         new Engine().Evaluate(script).ToString().Should().Be(expected);
+    }
+
+    // https://tc39.es/ecma262/#sec-runtime-semantics-iteratorbindinginitialization
+    // A parameter its own default names is in its dead zone only when that default is evaluated.
+    [TestCase("((a = a) => a)", "1", "undefined")]
+    [TestCase("(function (a = a) { return a })", "1", "undefined")]
+    [TestCase("(function (a = a) { var a; return a })", "1", "undefined")]
+    [TestCase("(({ a = a }) => a)", "{ a: 1 }", "{}")]
+    [TestCase("(({ p: a = a }) => a)", "{ p: 1 }", "{}")]
+    [TestCase("(function ({ a = a }) { return a })", "{ a: 1 }", "{}")]
+    [TestCase("(([a = a]) => a)", "[1]", "[]")]
+    [TestCase("(function ([a = a]) { return a })", "[1]", "[]")]
+    [TestCase("(([a = a]) => a)", "new Set([1])", "new Set()")]
+    [TestCase("((...[a = a]) => a)", "1", "")]
+    public void AParameterNamedInItsOwnDefaultTakesAnArgument(string function, string given, string missing)
+    {
+        // The outer variable of the same name is what the default would find if the parameter did not hide it.
+        var engine = new Engine();
+        engine.Execute("var a = 'outer'");
+
+        engine.Evaluate($"{function}({given})").Should().Be(1);
+
+        var error = Invoking(() => engine.Evaluate($"{function}({missing})")).Should().ThrowExactly<JavaScriptException>().Which.Error;
+        error.InstanceofOperator(engine.Intrinsics.ReferenceError).Should().BeTrue();
     }
 
     [TestCase("var x = 'o'; function* g(a = x) { var x = 'i'; yield a; yield x } [...g()].join()", "o,i")]

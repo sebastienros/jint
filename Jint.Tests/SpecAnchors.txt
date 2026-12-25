@@ -15,11 +15,12 @@
 # resolving here until somebody re-runs that.
 #
 verified: 2026-12-25
-anchors: 1459
+anchors: 1462
 absent: 2
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
 ecma262 ASCII-word-characters
+ecma262 array-index
 ecma262 await
 ecma262 eqn-Day
 ecma262 exportentry-record
@@ -728,6 +729,7 @@ ecma262 sec-runtime-semantics-arrayaccumulation
 ecma262 sec-runtime-semantics-bindingclassdeclarationevaluation
 ecma262 sec-runtime-semantics-bindinginitialization
 ecma262 sec-runtime-semantics-canonicalize-ch
+ecma262 sec-runtime-semantics-caseblockevaluation
 ecma262 sec-runtime-semantics-catchclauseevaluation
 ecma262 sec-runtime-semantics-classdefinitionevaluation
 ecma262 sec-runtime-semantics-classfielddefinitionevaluation
@@ -850,6 +852,7 @@ ecma262 sec-stringtobigint
 ecma262 sec-stringtonumber
 ecma262 sec-super-keyword-runtime-semantics-evaluation
 ecma262 sec-suppressederror.prototype.message
+ecma262 sec-switch-statement-runtime-semantics-evaluation
 ecma262 sec-symbol.for
 ecma262 sec-symbol.keyfor
 ecma262 sec-symbol.prototype-@@toprimitive

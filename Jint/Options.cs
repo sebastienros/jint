@@ -691,15 +691,13 @@ public sealed partial class Options
 
         if (Modules.RegisterRequire)
         {
-            // Node js like loading of modules
-            engine.Realm.GlobalObject.SetProperty("require", new PropertyDescriptor(new ClrFunction(
+            // Node js like loading of modules. The import runs the host's module loader, whose exceptions are redacted as
+            // those of any function of the host; only the conversion of the specifier is the built-in's own step.
+            var import = new ClrFunction(engine, "require", (_, arguments) => engine.Modules.Import(arguments[0].ToString()));
+            engine.Realm.GlobalObject.SetProperty("require", new PropertyDescriptor(ClrFunction.CreateBuiltIn(
                     engine,
                     "require",
-                    (thisObj, arguments) =>
-                    {
-                        var specifier = TypeConverter.ToString(arguments.At(0));
-                        return engine.Modules.Import(specifier);
-                    }),
+                    (_, arguments) => import.Call(JsValue.Undefined, [TypeConverter.ToJsString(arguments.At(0))])),
                 PropertyFlag.AllForbidden));
         }
     }
@@ -728,7 +726,7 @@ public sealed partial class Options
 
         engine.Realm.GlobalObject.SetProperty("System", new PropertyDescriptor(new NamespaceReference(engine, "System", typeResolutionPolicy), PropertyFlag.AllForbidden));
 
-        engine.Realm.GlobalObject.SetProperty("importNamespace", new PropertyDescriptor(new ClrFunction(
+        engine.Realm.GlobalObject.SetProperty("importNamespace", new PropertyDescriptor(ClrFunction.CreateBuiltIn(
                 engine,
                 "importNamespace",
                 (_, arguments) => new NamespaceReference(
@@ -1430,6 +1428,9 @@ public sealed partial class Options
         /// another route — <c>new</c>, an accessor, a coercion, a Proxy trap — still overflows the native
         /// stack; <see cref="StackOverflowGuard"/> is the one that covers those, and setting this property
         /// takes precedence over it. A direct <c>eval</c> counts as a call, as an indirect one always has.
+        /// Native code that a call reaches cannot move to another thread, so a built-in that itself recurses, such as
+        /// <c>JSON.stringify</c> of a deeply nested value, still ends in the <c>RangeError</c> of
+        /// <see cref="StackOverflowGuard"/> when the stack runs low.
         /// </remarks>
         public int MaxExecutionStackCount { get; set { ThrowIfReadOnly(); field = value; } } = StackGuard.Disabled;
 

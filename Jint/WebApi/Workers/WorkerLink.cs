@@ -322,13 +322,13 @@ internal sealed class WorkerLink
             return;
         }
 
-        var onFulfilled = new ClrFunction(_worker, "", (_, _) =>
+        var onFulfilled = ClrFunction.CreateBuiltIn(_worker, "", (_, _) =>
         {
             OnModuleEvaluated();
             return JsValue.Undefined;
         }, 1, PropertyFlag.Configurable);
 
-        var onRejected = new ClrFunction(_worker, "", (_, arguments) =>
+        var onRejected = ClrFunction.CreateBuiltIn(_worker, "", (_, arguments) =>
         {
             OnModuleFailed(arguments.At(0));
             return JsValue.Undefined;

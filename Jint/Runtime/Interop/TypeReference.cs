@@ -284,7 +284,7 @@ public sealed class TypeReference : Constructor, IObjectWrapper
         {
             if (property == GlobalSymbolRegistry.HasInstance)
             {
-                var hasInstanceFunction = new ClrFunction(
+                var hasInstanceFunction = ClrFunction.CreateBuiltIn(
                     Engine,
                     "[Symbol.hasInstance]",
                     HasInstance,

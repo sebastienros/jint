@@ -234,13 +234,13 @@ public class Host
             return;
         }
 
-        var onRejected = new ClrFunction(Engine, "", (thisObj, args) =>
+        var onRejected = ClrFunction.CreateBuiltIn(Engine, "", (thisObj, args) =>
         {
             payload.Reject(args.At(0));
             return JsValue.Undefined;
         }, 1, PropertyFlag.Configurable);
 
-        var linkAndEvaluate = new ClrFunction(Engine, "", (thisObj, args) =>
+        var linkAndEvaluate = ClrFunction.CreateBuiltIn(Engine, "", (thisObj, args) =>
         {
             LinkAndEvaluateForDynamicImport(module, moduleRequest, payload);
             return JsValue.Undefined;
@@ -321,14 +321,14 @@ public class Host
             else
             {
                 // Pending - chain on the evaluation promise
-                var onEvalFulfilled = new ClrFunction(Engine, "", (_, evalArgs) =>
+                var onEvalFulfilled = ClrFunction.CreateBuiltIn(Engine, "", (_, evalArgs) =>
                 {
                     var ns = ModuleRecord.GetModuleNamespace(moduleRecord);
                     payload.Resolve(ns);
                     return JsValue.Undefined;
                 }, 0, PropertyFlag.Configurable);
 
-                var onEvalRejected = new ClrFunction(Engine, "", (_, evalArgs) =>
+                var onEvalRejected = ClrFunction.CreateBuiltIn(Engine, "", (_, evalArgs) =>
                 {
                     payload.Reject(evalArgs.At(0));
                     return JsValue.Undefined;
@@ -408,7 +408,7 @@ public class Host
         var remaining = pending;
         var deferredModule = moduleRecord;
 
-        var onDepFulfilled = new ClrFunction(Engine, "", (_, _) =>
+        var onDepFulfilled = ClrFunction.CreateBuiltIn(Engine, "", (_, _) =>
         {
             if (settled)
             {
@@ -423,7 +423,7 @@ public class Host
             return JsValue.Undefined;
         }, 0, PropertyFlag.Configurable);
 
-        var onDepRejected = new ClrFunction(Engine, "", (_, depArgs) =>
+        var onDepRejected = ClrFunction.CreateBuiltIn(Engine, "", (_, depArgs) =>
         {
             if (settled)
             {
