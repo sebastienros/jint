@@ -1,6 +1,7 @@
 #nullable enable
 
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using Jint.Native;
 using Jint.Native.Promise;
 using Jint.Runtime;
@@ -236,18 +237,27 @@ public class SettleFromAnotherThreadTests
         log.Should().Equal("nested", "reaction", "last");
     }
 
-    [Fact]
-    public void AReactionMayWaitForAnotherThreadsCall()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AReactionThatWaitsForAnotherThreadsCallIsNotADeadlock(bool isPromiseTimeoutOff)
     {
-        // As Control.Invoke does. The call must not wait for the settling thread, so nothing bounds a wait here.
-        var engine = new Engine(options => options.Constraints.PromiseTimeout = Timeout.InfiniteTimeSpan);
+        // As Control.Invoke does. The call must not wait for the settling thread, not even for a promise's time.
+        var engine = isPromiseTimeoutOff
+            ? new Engine(options => options.Constraints.PromiseTimeout = Timeout.InfiniteTimeSpan)
+            : new Engine();
         var log = Log(engine);
         var gate = Gate(engine);
         engine.SetValue("callFromElsewhere", new Action(() => OnAnotherThread(() => engine.Execute("log('elsewhere');"))));
         engine.Execute("gate.then(() => { callFromElsewhere(); log('reaction'); });");
 
+        var watch = Stopwatch.StartNew();
         gate.Resolve(1);
         log.Should().Equal("elsewhere", "reaction");
+        if (!isPromiseTimeoutOff)
+        {
+            watch.Elapsed.Should().BeLessThan(engine.Options.Constraints.PromiseTimeout);
+        }
 
         // That call gave the turn back: the next settle finds an idle engine and runs at once.
         var next = Gate(engine, "next");
@@ -378,6 +388,37 @@ public class SettleFromAnotherThreadTests
                 }));
 
                 (await engine.EvaluateAsync(script)).AsNumber().Should().Be(value);
+            }
+        })));
+    }
+
+    [Fact]
+    public async Task AScriptAndAReactionThatBothWorkDoNotDisturbEachOther()
+    {
+        // Both use the scopes and the stack of the engine all the time, so an overlap ends in a wrong result or
+        // in an error such as "i is not defined".
+        const int Runs = 1000;
+        const int AtATime = 4;
+
+        await Task.WhenAll(Enumerable.Range(0, AtATime).Select(_ => Task.Run(async () =>
+        {
+            for (var run = 0; run < Runs / AtATime; run++)
+            {
+                var engine = CreateEngine();
+                var gate = Gate(engine);
+                Task? settling = null;
+                engine.SetValue("startSettling", new Action(() => settling = Task.Run(() => gate.Resolve(1))));
+
+                engine.Execute("""
+                    var a = 0, b = 0;
+                    function add(n) { var s = 0; for (var i = 0; i < n; i++) { s += [i, i].length; } return s; }
+                    gate.then(() => { b = add(200); });
+                    startSettling();
+                    a = add(400);
+                    """);
+                await settling!;
+
+                engine.Evaluate("a + ',' + b").AsString().Should().Be("800,400");
             }
         })));
     }
