@@ -29,7 +29,7 @@ internal static class CanvasShapes
     };
 
     internal static JsObjectShape For(string name) => Shapes[name];
-    private static JsObjectShape.Builder Base(string name) => new JsObjectShape.Builder().PerRealmSlot("constructor").ToStringTag(name);
+    private static JsObjectShape.Builder Base(string name) => JsObjectShape.CreateBuiltInBuilder().PerRealmSlot("constructor").ToStringTag(name);
 
     private static JsObjectShape Context(bool offscreen)
     {

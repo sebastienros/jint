@@ -173,7 +173,7 @@ internal static class WindowInstaller
             global.SetProperty(
                 "event",
                 new GetSetPropertyDescriptor(
-                    new ClrFunction(engine, "get event", (_, _) => scope.CurrentEvent),
+                    ClrFunction.CreateBuiltIn(engine, "get event", (_, _) => scope.CurrentEvent),
                     set: null,
                     PropertyFlag.Configurable | PropertyFlag.Enumerable));
         }
@@ -200,8 +200,8 @@ internal static class WindowInstaller
         global.SetProperty(
             "location",
             new GetSetPropertyDescriptor(
-                new ClrFunction(engine, "get location", (_, _) => LocationOf(engine)),
-                new ClrFunction(engine, "set location", (_, arguments) =>
+                ClrFunction.CreateBuiltIn(engine, "get location", (_, _) => LocationOf(engine)),
+                ClrFunction.CreateBuiltIn(engine, "set location", (_, arguments) =>
                 {
                     PageRuntime.Find(engine)?.Page.RequestNavigation(
                         TypeConverter.ToString(arguments.At(0)),
@@ -260,7 +260,7 @@ internal static class WindowInstaller
         realm.GlobalObject.Prototype = prototype;
         realm.GlobalObject.SetProperty("Window", new PropertyDescriptor(constructor, PropertyFlag.NonEnumerable));
         realm.GlobalObject.SetProperty("event", new GetSetPropertyDescriptor(
-            new ClrFunction(engine, realm, "get event", (_, _) => target.CurrentEvent, 0), null,
+            ClrFunction.CreateBuiltIn(engine, realm, "get event", (_, _) => target.CurrentEvent, 0), null,
             PropertyFlag.Configurable | PropertyFlag.Enumerable));
     }
 
@@ -269,7 +269,7 @@ internal static class WindowInstaller
     {
         var realm = dom.OwningRealm;
         realm.GlobalObject.SetProperty("cookieStore", new GetSetPropertyDescriptor(
-            new ClrFunction(dom.Engine, realm, "get cookieStore", (receiver, _) =>
+            ClrFunction.CreateBuiltIn(dom.Engine, realm, "get cookieStore", (receiver, _) =>
             {
                 if (!ReferenceEquals(receiver, realm.GlobalObject))
                 {
@@ -281,20 +281,20 @@ internal static class WindowInstaller
 
     private static JsObjectShape BuildFrameWindowShape()
     {
-        var builder = new JsObjectShape.Builder().PerRealmSlot("constructor").ToStringTag("Window")
+        var builder = JsObjectShape.CreateBuiltInBuilder().PerRealmSlot("constructor").ToStringTag("Window")
             .PerRealmSlot("getComputedStyle", static prototype =>
             {
                 var engine = prototype.Engine;
                 var realm = prototype.CreationRealm;
                 var dom = DomRealm.Of(engine, realm);
-                return new ClrFunction(engine, realm, "getComputedStyle", (_, arguments) =>
+                return ClrFunction.CreateBuiltIn(engine, realm, "getComputedStyle", (_, arguments) =>
                     GetComputedStyle(RuntimeOf(engine, "getComputedStyle"), dom, arguments), 1);
             }, enumerable: true)
             .PerRealmSlot("postMessage", static prototype =>
             {
                 var engine = prototype.Engine;
                 var realm = prototype.CreationRealm;
-                return new ClrFunction(engine, realm, "postMessage", (_, arguments) =>
+                return ClrFunction.CreateBuiltIn(engine, realm, "postMessage", (_, arguments) =>
                     PostMessage(RuntimeOf(engine, "postMessage"), realm, arguments), 1);
             }, enumerable: true);
         foreach (var type in _eventHandlers)
@@ -384,7 +384,7 @@ internal static class WindowInstaller
     /// </remarks>
     private static JsObjectShape BuildWindowShape()
     {
-        var builder = new JsObjectShape.Builder()
+        var builder = JsObjectShape.CreateBuiltInBuilder()
             .PerRealmSlot("constructor")
             .ToStringTag("Window")
             .Accessor("innerWidth", static (t, _) => JsNumber.Create(PageRuntime.Of(t, "innerWidth").Viewport.Width))
@@ -449,17 +449,17 @@ internal static class WindowInstaller
             .PerRealmSlot("getSelection", Operation("getSelection", 0, static (runtime, _) => runtime.Views.Selection), enumerable: true)
             .PerRealmSlot("alert", Operation("alert", 1, static (runtime, args) =>
             {
-                runtime.Page.RaiseDialog(DialogKind.Alert, Text(args, 0), "");
+                RaiseDialog(runtime, DialogKind.Alert, Text(args, 0), "");
                 return JsValue.Undefined;
             }), enumerable: true)
             .PerRealmSlot("confirm", Operation("confirm", 1, static (runtime, args) =>
             {
-                var dialog = runtime.Page.RaiseDialog(DialogKind.Confirm, Text(args, 0), "");
+                var dialog = RaiseDialog(runtime, DialogKind.Confirm, Text(args, 0), "");
                 return dialog.Accepted ? JsBoolean.True : JsBoolean.False;
             }), enumerable: true)
             .PerRealmSlot("prompt", Operation("prompt", 2, static (runtime, args) =>
             {
-                var dialog = runtime.Page.RaiseDialog(DialogKind.Prompt, Text(args, 0), Text(args, 1));
+                var dialog = RaiseDialog(runtime, DialogKind.Prompt, Text(args, 0), Text(args, 1));
                 return dialog.Accepted ? JsString.Create(dialog.PromptText) : JsValue.Null;
             }), enumerable: true)
             .PerRealmSlot("matchMedia", Operation("matchMedia", 1, static (runtime, args) =>
@@ -496,7 +496,7 @@ internal static class WindowInstaller
     /// page written before 2018 uses; they forward to <c>EventTarget</c> rather than reimplementing it, so
     /// the listener list stays the one the engine owns.
     /// </summary>
-    private static JsObjectShape BuildMediaQueryListShape() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildMediaQueryListShape() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("MediaQueryList")
         .Accessor("media", static (t, _) => JsString.Create(JsMediaQueryList.Brand(t, "media").Media))
@@ -516,6 +516,21 @@ internal static class WindowInstaller
     }
 
     /// <summary>
+    /// Raises a dialog. <see cref="Page.DialogOpened"/> runs the embedder's handler, so the call goes through a function
+    /// of the host, whose exceptions are redacted; the conversion of the arguments stays the built-in's own step.
+    /// </summary>
+    private static DialogEventArgs RaiseDialog(PageRuntime runtime, DialogKind kind, string message, string defaultPromptText)
+    {
+        DialogEventArgs? dialog = null;
+        new ClrFunction(runtime.Engine, "dialog", (_, _) =>
+        {
+            dialog = runtime.Page.RaiseDialog(kind, message, defaultPromptText);
+            return JsValue.Undefined;
+        }).Call(JsValue.Undefined, []);
+        return dialog!;
+    }
+
+    /// <summary>
     /// A window operation that needs its page, declared as a per-realm slot holding a function bound to the
     /// engine rather than as a shape method reading its receiver.
     /// </summary>
@@ -531,7 +546,7 @@ internal static class WindowInstaller
         {
             var engine = prototype.Engine;
             var realm = prototype.Engine._mainRealm;
-            return new ClrFunction(engine, realm, name, (_, arguments) => body(RuntimeOf(engine, name), arguments), length);
+            return ClrFunction.CreateBuiltIn(engine, realm, name, (_, arguments) => body(RuntimeOf(engine, name), arguments), length);
         };
 
     /// <summary>The page behind an engine, or a <c>TypeError</c> when the engine is not a page's.</summary>

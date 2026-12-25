@@ -64,7 +64,7 @@ internal static class CustomElementInstaller
     }
 
     /// <summary>The interface's shape, which is five operations and no attribute at all.</summary>
-    private static JsObjectShape BuildShape() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildShape() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("CustomElementRegistry")
         .Method("define", static (t, args) => CustomElementRegistry.Brand(t, "define").Define(args), length: 2)

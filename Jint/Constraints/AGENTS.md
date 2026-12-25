@@ -56,8 +56,11 @@ A stack overflow ends the process. No `catch` sees it, and a test run dies inste
   | a walk over objects | where it hands over to another object |
   | a walk over the syntax tree | with `SyntaxNesting.Enter` |
 
-- **These probes stay on when `MaxExecutionStackCount` is set**: nothing else stops a deep native recursion. A call expression asks for
-  `StackGuard.HopMargin` more stack than they do, so it moves to a new thread before one of them throws.
+- **These probes stay on when `MaxExecutionStackCount` is set**: nothing else stops a deep native recursion. A call expression and the
+  entry of a script function (`StackGuard.MayStayOnCurrentStack`) ask for `StackGuard.HopMargin` more stack than they do, so they move
+  to a new thread before one of them throws.
+- **A route that moves to a new thread has to count in `StackGuard.NestedCalls`**, or an endless recursion takes one thread after
+  another. A coercion, a proxy trap and a direct `eval` push no frame on the call stack, so it reads the execution contexts too.
 - **`Engine.CallNativeFunction` probes; `JintCallExpression` and `Engine.Invoke` do not.** Leave it so. Some built-ins have only the
   probe of the first one, and the callees of the other two probe themselves.
 - **The second probe on an accessor read stays.** Removing it was measured and gained nothing

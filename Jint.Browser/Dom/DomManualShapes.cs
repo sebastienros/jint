@@ -14,7 +14,7 @@ internal static class DomManualShapes
     /// The HTMLCollection prototype; its members call the collection wrapper's own virtuals.
     /// </summary>
     internal static JsObjectShape HtmlCollection()
-        => new JsObjectShape.Builder()
+        => JsObjectShape.CreateBuiltInBuilder()
             .ToStringTag("HTMLCollection")
             .PerRealmSlot("constructor", enumerable: false)
             // https://webidl.spec.whatwg.org/#es-attributes — IDL attributes are enumerable, configurable
@@ -58,7 +58,7 @@ internal static class DomManualShapes
     /// <c>HTMLCollection</c> or <c>null</c>.
     /// </remarks>
     internal static JsObjectShape HtmlAllCollection()
-        => new JsObjectShape.Builder()
+        => JsObjectShape.CreateBuiltInBuilder()
             .ToStringTag("HTMLAllCollection")
             .PerRealmSlot("constructor", enumerable: false)
             .Accessor("length", static (thisObj, _) => JsNumber.Create(AllCollection(thisObj, "HTMLAllCollection.length").Length))

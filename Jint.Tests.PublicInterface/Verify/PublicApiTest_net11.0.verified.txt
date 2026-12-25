@@ -692,6 +692,7 @@ namespace Jint
         public const string GetTypeEnabled = "JINTSEC016";
         public const string LiveClrArrayWritesEnabled = "JINTSEC055";
         public const string LiveClrArraysEnabled = "JINTSEC019";
+        public const string MaxExecutionStackCountEnabled = "JINTSEC013";
         public const string MemoryLimitMissing = "JINTSEC004";
         public const string MemoryLimitNonPositive = "JINTSEC005";
         public const string MemoryLimitSaturated = "JINTSEC006";
@@ -721,7 +722,6 @@ namespace Jint
         public const string ResultLimitsUnlimited = "JINTSEC047";
         public const string SharedConstraintInstance = "JINTSEC029";
         public const string StackOverflowGuardDisabled = "JINTSEC012";
-        public const string StackOverflowGuardShadowed = "JINTSEC013";
         public const string StatementLimitMissing = "JINTSEC001";
         public const string StatementLimitNonPositive = "JINTSEC002";
         public const string StatementLimitSaturated = "JINTSEC003";

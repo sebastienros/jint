@@ -1424,13 +1424,12 @@ public sealed partial class Options
         /// When set to a different value except -1, it can reduce slight performance/stack trace readability drawback. (after hitting the engine's own limit),
         /// When max stack size to be exceeded, Engine throws an exception <see cref="JavaScriptException" />.
         /// Read once, while the engine is being constructed.
-        /// This lane is probed at the call expression only, so a recursion that reaches a function body by
-        /// another route — <c>new</c>, an accessor, a coercion, a Proxy trap — still overflows the native
-        /// stack; <see cref="StackOverflowGuard"/> is the one that covers those, and setting this property
-        /// takes precedence over it. A direct <c>eval</c> counts as a call, as an indirect one always has.
-        /// Native code that a call reaches cannot move to another thread, so a built-in that itself recurses, such as
-        /// <c>JSON.stringify</c> of a deeply nested value, still ends in the <c>RangeError</c> of
-        /// <see cref="StackOverflowGuard"/> when the stack runs low.
+        /// Any script function continues on another thread, however it is reached: a call, <c>new</c>, an accessor, a
+        /// coercion or a Proxy trap. Each counts as a call, and so does <c>eval</c>. Native code cannot move, so a
+        /// built-in that itself recurses, such as <c>JSON.stringify</c> of a deeply nested value, still ends in the
+        /// <c>RangeError</c> of <see cref="StackOverflowGuard"/> when the stack runs low.
+        /// Leave it disabled for script you did not write. The stacks of the threads a recursion continues on count
+        /// toward no limit of the engine.
         /// </remarks>
         public int MaxExecutionStackCount { get; set { ThrowIfReadOnly(); field = value; } } = StackGuard.Disabled;
 
@@ -1461,15 +1460,13 @@ public sealed partial class Options
         /// otherwise decided by the calling thread's stack rather than by
         /// <see cref="Options.ModuleOptions.MaxModuleGraphDepth"/> — and exceeding it ends the process
         /// (sebastienros/jint#3401). With this on, a graph too deep to link raises a <c>RangeError</c> the
-        /// host can catch and leaves the engine usable. That half of the guard is <em>not</em> displaced by
-        /// <see cref="MaxExecutionStackCount"/>: that limit's own probe sits at the call expression, which no
-        /// part of the module pipeline reaches, so there would be nothing in its place.
+        /// host can catch and leaves the engine usable.
         /// </para>
         /// <para>
         /// It is a backstop, not a policy: where <see cref="MaxRecursionDepth"/> is also set that limit fires
-        /// first, and <see cref="MaxExecutionStackCount"/> takes precedence over this flag for function
-        /// entry. Set it to <see langword="false"/> to recover the probe's cost when every script is trusted
-        /// and independently bounded. Read once, while the engine is being constructed.
+        /// first, and where <see cref="MaxExecutionStackCount"/> is, a function continues on another thread before
+        /// this throws for it. Set it to <see langword="false"/> to recover the probe's cost when every script
+        /// is trusted and independently bounded. Read once, while the engine is being constructed.
         /// </para>
         /// </remarks>
         public bool StackOverflowGuard { get; set { ThrowIfReadOnly(); field = value; } } = true;
