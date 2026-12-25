@@ -145,11 +145,29 @@ internal sealed class JsDateTimeFormat : ObjectInstance
         var names = cache[index];
         if (names is null)
         {
-            names = CldrProvider.GetMonthNames(Locale, style!, Calendar) ?? [];
+            names = CldrProvider.GetMonthNames(Locale, style!, Calendar) ?? OwnCalendarMonthNames(style!) ?? [];
             cache[index] = names;
         }
 
         return month <= names.Length && names[month - 1].Length > 0 ? names[month - 1] : null;
+    }
+
+    /// <summary>
+    /// The month names of the calendar the locale itself uses, which its culture carries: Hijri ones for
+    /// <c>ar-SA</c>, Persian ones for <c>fa-IR</c>. Null for any other calendar.
+    /// </summary>
+    private string[]? OwnCalendarMonthNames(string style)
+    {
+        // This formatter's own culture is pinned to the Gregorian calendar.
+        var culture = IntlUtilities.GetCultureInfo(Locale);
+        if (culture is null || !string.Equals(DateTimeFormatConstructor.GetDefaultCalendarForLocale(culture), Calendar, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return string.Equals(style, "long", StringComparison.Ordinal)
+            ? culture.DateTimeFormat.MonthNames
+            : culture.DateTimeFormat.AbbreviatedMonthNames;
     }
 
     /// <summary>
