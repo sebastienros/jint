@@ -8,7 +8,7 @@ namespace Jint.Browser.Runtime;
 /// The page's entry into a parse: hands the markup to <see cref="ParserDriver"/> and answers what it built.
 /// </summary>
 /// <remarks>
-/// It is one method because the parse is one thing now: the driver owns the parser thread, the baton, script
+/// It is one method because the parse is one thing now: the driver owns the native session, script
 /// scheduling, the subresource loads and the load lifecycle. What stays here is the shape a navigation
 /// commits through, so that <c>Page.Navigation</c> has one call and not five.
 /// </remarks>

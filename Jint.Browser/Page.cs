@@ -213,7 +213,7 @@ public sealed partial class Page : IAsyncDisposable
     /// </remarks>
     internal EmulationState Emulation { get; }
 
-    /// <summary>The page's only scripted frame; child frames are parsed and listed but do not run script.</summary>
+    /// <summary>The page's main frame, whose child frames are listed under it.</summary>
     public Frame MainFrame => _mainFrame;
 
     /// <summary>The URL of the document currently loaded.</summary>

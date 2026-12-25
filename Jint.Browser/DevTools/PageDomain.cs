@@ -145,11 +145,9 @@ internal sealed partial class PageDomain : PageDomainBase, IDetachableDomain
     /// Answers the page's one frame, which is its main frame.
     /// </summary>
     /// <remarks>
-    /// <b>No child frames, and that is the runtime's shape rather than an omission here.</b> An
-    /// <c>&lt;iframe&gt;</c> has a document now — it is fetched and parsed and <c>contentDocument</c> answers
-    /// it — and it still has no realm, so it runs no script and a client told about it would be told about a
-    /// frame it could never evaluate in. <c>childFrames</c> is therefore absent rather than
-    /// empty-but-present.
+    /// <b>Child frames are not reported.</b> They have documents and run scripts of the page's origin, but the
+    /// protocol layer publishes no execution context for them, so a client told about one would have a frame it
+    /// could not evaluate in. <c>childFrames</c> is therefore absent rather than empty-but-present.
     /// </remarks>
     protected override ValueTask<GetFrameTreeResponse> GetFrameTreeAsync(EmptyParameters parameters, CommandContext context)
     {
@@ -245,7 +243,7 @@ internal sealed partial class PageDomain : PageDomainBase, IDetachableDomain
     /// <inheritdoc/>
     /// <remarks>
     /// A world is a second name for the document's own realm — the divergence
-    /// <c>Jint.DevTools/AGENTS.md</c> states — so this mints a context identifier and announces it, and a
+    /// <c>Jint.DevTools/Session/AGENTS.md</c> states — so this mints a context identifier and announces it, and a
     /// script a client evaluates against it runs in the page.
     /// </remarks>
     protected override ValueTask<CreateIsolatedWorldResponse> CreateIsolatedWorldAsync(CreateIsolatedWorldRequest parameters, CommandContext context)
@@ -405,7 +403,7 @@ internal sealed partial class PageDomain : PageDomainBase, IDetachableDomain
     private Viewport Viewport()
         => PageRuntime.Find(_target.Runtime.Engine)?.Viewport ?? _target.Emulation.Viewport;
 
-    /// <summary>Refuses a frame identifier that is not the page's one scripted frame.</summary>
+    /// <summary>Refuses a frame identifier that is not the page's main frame, the only one the protocol names.</summary>
     private void RequireMainFrame(string? frameId)
     {
         if (frameId is not null && frameId.Length != 0 && !string.Equals(frameId, _target.FrameId, StringComparison.Ordinal))

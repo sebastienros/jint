@@ -13,15 +13,12 @@ namespace Jint.Browser.CustomElements;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>The queue is HTML's and the drain points are this package's approximation of <c>[CEReactions]</c>.</b>
-/// HTML pushes an element queue for every <c>[CEReactions]</c> operation and processes it when that
-/// operation returns to script; nothing here can see a generated member return, so the queue is drained at
-/// the moment a reaction <i>arrives</i> instead — which, for everything a script does, is inside the DOM
-/// call that caused it and therefore before that call returns. Each drain takes the queue the arrivals
-/// landed on and leaves a fresh one, so an arrival <i>during</i> a callback is its own queue and runs before
-/// that callback returns, which is what the stack buys. What is deliberately not drained on arrival is a
-/// reaction that arrived on the parser thread, which waits for the checkpoint.
-/// <c>Jint.Browser/AGENTS.md</c> states the approximation and what it costs.
+/// <b>The queue is HTML's and the drain points stand in for <c>[CEReactions]</c>.</b> HTML pushes an element
+/// queue for every <c>[CEReactions]</c> operation and processes it when that operation returns to script. Here
+/// <c>DomFailures.GuardMutation</c> drains after the complete native operation and before the generated member
+/// returns, and the parser driver drains when the native session yields for a custom element. Each drain takes
+/// the queue the arrivals landed on and leaves a fresh one, so an arrival <i>during</i> a callback is its own
+/// queue and runs before that callback returns, which is what the stack buys.
 /// </para>
 /// <para>
 /// The two-level shape — an element queue of elements, each with its own reaction queue — is the
@@ -184,10 +181,8 @@ internal sealed partial class CustomElementRegistry
     /// <i>being invoked</i> run before the next element's, which is the specification's own note.
     /// </para>
     /// <para>
-    /// A reaction that arrives from another thread — the parser's — is still left on the queue for the
-    /// checkpoint job, because nothing may run script there. The queue itself needs no lock for that: the
-    /// parser baton parks one holder while the other works, so the parser thread and the loop are never both
-    /// inside this class, which is the same property <c>Observers/MutationObserverLane</c> rests on.
+    /// The queue needs no lock, because the parser and script share the page loop. A call from any other thread
+    /// only schedules the checkpoint job, because nothing may run script there.
     /// </para>
     /// </remarks>
     internal void Drain()
@@ -307,7 +302,7 @@ internal sealed partial class CustomElementRegistry
     /// </summary>
     /// <remarks>
     /// The two documents are wrapped here rather than when the reaction was enqueued, because a wrapper is
-    /// an object in the engine's realm and the enqueue may have happened on the parser's thread.
+    /// an object in the engine's realm and nothing may enter the engine while a native mutation runs.
     /// </remarks>
     private JsValue[] ArgumentsFor(in CustomElementReaction reaction)
     {

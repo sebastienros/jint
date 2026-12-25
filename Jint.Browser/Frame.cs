@@ -57,18 +57,19 @@ public sealed class Frame
     /// <remarks>
     /// They may in the main frame, and in a child frame of the page's origin whose element has no <c>sandbox</c>
     /// attribute. The document of any other child frame is parsed and its style sheets load, but its scripts are
-    /// skipped.
+    /// skipped. When a client of the DevTools protocol has switched scripts off
+    /// (<c>Emulation.setScriptExecutionDisabled</c>), no frame runs any.
     /// </remarks>
     public bool IsScripted { get; }
 
-    internal static Frame Detached(Page page) => new(page, parent: null, "about:blank", "", isScripted: true, []);
+    internal static Frame Detached(Page page, bool isScripted = true) => new(page, parent: null, "about:blank", "", isScripted, []);
 
     internal static Frame Build(Page page, PageRuntime runtime, Document document, string url)
     {
         // The list is handed to the main frame before it is filled, because a child needs the parent it is
         // being added to. Nothing outside this method sees either until both are complete.
         var children = new List<Frame>();
-        var main = new Frame(page, parent: null, url, "", isScripted: true, children);
+        var main = new Frame(page, parent: null, url, "", runtime.ScriptingEnabled, children);
 
         foreach (var element in NodeTraversal.DescendantElements(document, runtime.Engine.Constraints.Check, runtime.Dom.CancellationToken))
         {
@@ -78,7 +79,9 @@ public sealed class Frame
             var name = work.Attribute(element, "name");
             work.Check();
 
-            var scripted = DomBrowsingContext.OfFrame(element)?.Active is { } content && FrameWindows.CanRunScripts(runtime, content);
+            var scripted = runtime.ScriptingEnabled
+                && DomBrowsingContext.OfFrame(element)?.Active is { } content
+                && FrameWindows.CanRunScripts(runtime, content);
             children.Add(new Frame(page, main, source ?? "about:blank", name ?? "", scripted, []));
         }
 

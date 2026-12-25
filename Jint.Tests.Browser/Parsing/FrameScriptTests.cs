@@ -375,6 +375,13 @@ public class FrameScriptTests
         string.Join(",", loopback.Page.MainFrame.Frames.Where(frame => frame.IsScripted).Select(frame => frame.Name).Order())
             .Should().Be(ran);
         loopback.Page.MainFrame.IsScripted.Should().BeTrue();
+
+        // What Emulation.setScriptExecutionDisabled sets. It counts from the next document.
+        loopback.Page.Emulation.ScriptExecutionDisabled = true;
+        await loopback.Page.NavigateAsync(loopback.Url("/"));
+
+        loopback.Page.MainFrame.Frames.Should().HaveCount(4);
+        loopback.Page.MainFrame.Frames.Append(loopback.Page.MainFrame).Should().NotContain(frame => frame.IsScripted);
     }
 
     [Test]

@@ -1151,10 +1151,10 @@ public sealed partial class Page
         _url = url;
         _referrer = referrer;
         _response = response;
-        _mainFrame = Frame.Detached(this);
+        var runtime = PageRuntime.Find(engine)!;
+        _mainFrame = Frame.Detached(this, runtime.ScriptingEnabled);
         Release(previous);
 
-        var runtime = PageRuntime.Find(engine)!;
         runtime.DocumentUrl = url;
         runtime.Referrer = referrer;
         runtime.DocumentCreationOrigin = creationOrigin;

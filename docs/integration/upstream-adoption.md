@@ -23,8 +23,8 @@ this proposal claims no measured speedup over reflection bindings.
 
 | Artifact | What can be reused | Current boundary |
 | --- | --- | --- |
-| [Metadata reader and emitter](https://github.com/sebastienros/jint/tree/main/tools/dom-bindings/Jint.Browser.BindingGenerator/) | The retired metadata extractor read upstream attributes; the active emitter reads `contract.json` and emits native calls and checked-in shapes | Generator output currently names `Jint.Browser.Dom` helpers; namespace and runtime targeting need an explicit extraction design |
-| [Pin and overrides](https://github.com/sebastienros/jint/blob/main/tools/dom-bindings/README.md) | Historical extraction provenance, WebIDL corrections and skipped-member reports; current generation uses the native contract | Some overrides are browser services, such as navigation, parser insertion and custom-element reactions; adopting every override would also adopt those obligations |
+| [Emitter](https://github.com/sebastienros/jint/tree/main/tools/dom-bindings/Jint.Browser.BindingGenerator/) | It reads `contract.json` and emits native calls and checked-in shapes | Generator output currently names `Jint.Browser.Dom` helpers; namespace and runtime targeting need an explicit extraction design |
+| [Binding contract](https://github.com/sebastienros/jint/blob/main/tools/dom-bindings/README.md) | Names, conversions, constants and member bodies of each interface, with the WebIDL corrections in place | Some bodies are browser services, such as navigation, parser insertion and custom-element reactions; adopting every body would also adopt those obligations |
 | [Generated output](https://github.com/sebastienros/jint/tree/main/Jint.Browser/Dom/Generated/) | Interface shapes, constants, inheritance, conversion call sites and collection accessors | It is source to review, not a standalone consumer library |
 | [Binding runtime](https://github.com/sebastienros/jint/blob/main/Jint.Browser/Dom/DomBindings.cs) and [realm](https://github.com/sebastienros/jint/blob/main/Jint.Browser/Dom/DomRealm.cs) | Receiver brands, one native-object/wrapper identity cache per engine, and realm-owned lazy prototypes and constructors | Both are internal; installation accepts an owning realm, with the principal default reaching `Engine._mainRealm`; realm scoping and installation still need a public extraction boundary |
 | [Node wrapper](https://github.com/sebastienros/jint/blob/main/Jint.Browser/Dom/DomNodeObject.cs) and [tree dispatcher](https://github.com/sebastienros/jint/blob/main/Jint/WebApi/Events/EventDispatch.cs) | DOM event paths, retargeting and listener dispatch over host-provided tree relationships | `JsEventTarget`, the dispatch entry and tree overrides are internal; this is not a public event adapter today |
@@ -89,7 +89,7 @@ The old #3898 AngleSharp.Js binding harness and its workflows have been retired;
 remain available. Current AngleSharp dependencies are exclusively native parser benchmark controls.
 
 The maintainer review should resolve the desired ownership location, minimum target frameworks, selected
-interface scope, versioning policy, and who maintains overrides when AngleSharp metadata changes. Delivery
+interface scope, versioning policy, and who maintains the contract when a specification changes. Delivery
 should ask whether this experiment would be useful, rather than present a package split as a settled choice.
 
 ## Integration note for Jither

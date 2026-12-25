@@ -349,22 +349,20 @@ public sealed class BrowserOptions
     }
 
     /// <summary>
-    /// How many child-frame documents one page load may fetch and parse; 16 by default, and 0 loads none.
+    /// How many child-frame documents one page load may create; 16 by default, and 0 loads none.
     /// </summary>
     /// <remarks>
     /// <para>
     /// <b>The count is over the whole load and not per document</b>, because a frame's document may hold
     /// frames of its own: one ceiling per document would let a page pointing a frame at itself recurse until
-    /// the parser thread's stack ran out, and one ceiling for the load bounds the depth and the breadth
+    /// the page thread's stack ran out, and one ceiling for the load bounds the depth and the breadth
     /// together. A frame over the ceiling is recorded in <see cref="Page.Requests"/> with a
     /// <see cref="PageRequest.NotFetchedReason"/> and left with no document, which is what every frame was
     /// before there was a number here at all.
     /// </para>
     /// <para>
-    /// <b>It counts the frame documents the page <i>fetches</i>.</b> An <c>&lt;iframe srcdoc&gt;</c> is
-    /// parsed out of the attribute with no request to answer, so it is neither counted nor refused; what
-    /// bounds it is the document that carries it, which <see cref="MaxDocumentBytes"/> and
-    /// <see cref="MaxDomNodes"/> already bound.
+    /// <b>Every frame document counts</b>, <c>srcdoc</c> and <c>about:blank</c> included, although neither is
+    /// fetched.
     /// </para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">The value is negative.</exception>
