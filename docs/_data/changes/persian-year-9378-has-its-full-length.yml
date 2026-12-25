@@ -1,4 +1,5 @@
 page: intl
 kind: fix
 title: "Persian year 9378 has its full length"
+also: "4.18.2"
 refs: [3523, 3528]

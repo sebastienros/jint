@@ -282,7 +282,7 @@
   "4-45-getownproperties-reports-what-the-key-enumerations-report-3461": /jint/upgrade/host-objects/
   "4-46-intl-writes-the-numbering-system-s-digits-in-the-parts-lane-and-only-in-the-number-3455-3456": /jint/upgrade/intl/
   "4-47-intl-datetimeformat-s-calendar-default-comes-from-the-cldr-provider-3457": /jint/upgrade/intl/
-  "4-48-the-blocking-promise-drain-is-bounded-on-the-engine-s-clock-not-on-the-wall-clock-3406": /jint/upgrade/limits/
+  "4-48-the-blocking-promise-drain-is-bounded-on-the-engine-s-clock-not-on-the-wall-clock-3406": "/jint/guide/constraints/#test-with-a-clock-of-your-own"
   "4-49-duration-prototype-round-reckons-in-the-calendar-its-relativeto-carries-3450": /jint/upgrade/intl/
   "4-5-the-stack-overflow-guard-is-enabled-by-default-3057": /jint/upgrade/limits/
   "4-50-a-date-past-a-lunisolar-calendar-s-table-is-still-reckoned-in-that-calendar-3451": /jint/upgrade/intl/
@@ -665,7 +665,7 @@
   "_4-45-getownproperties-reports-what-the-key-enumerations-report-3461": /jint/upgrade/host-objects/
   "_4-46-intl-writes-the-numbering-system-s-digits-in-the-parts-lane-and-only-in-the-number-3455-3456": /jint/upgrade/intl/
   "_4-47-intl-datetimeformat-s-calendar-default-comes-from-the-cldr-provider-3457": /jint/upgrade/intl/
-  "_4-48-the-blocking-promise-drain-is-bounded-on-the-engine-s-clock-not-on-the-wall-clock-3406": /jint/upgrade/limits/
+  "_4-48-the-blocking-promise-drain-is-bounded-on-the-engine-s-clock-not-on-the-wall-clock-3406": "/jint/guide/constraints/#test-with-a-clock-of-your-own"
   "_4-49-duration-prototype-round-reckons-in-the-calendar-its-relativeto-carries-3450": /jint/upgrade/intl/
   "_4-5-the-stack-overflow-guard-is-enabled-by-default-3057": /jint/upgrade/limits/
   "_4-50-a-date-past-a-lunisolar-calendar-s-table-is-still-reckoned-in-that-calendar-3451": /jint/upgrade/intl/

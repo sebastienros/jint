@@ -57,7 +57,8 @@ objects belong to the engine and realm that created them. Convert output before 
 [Values](values.md).
 
 `PrepareScript` and `PrepareModule` also accept an Acornima syntax tree, for example from a TypeScript front end. Jint
-then owns the tree: do not change it. `RetainFunctionSourceText` is refused, as there is no source text.
+then owns the tree: do not change it. `RetainFunctionSourceText` and `CollectReferencedGlobals`
+are refused, as there is no source text.
 
 Each top-level `Execute`, `Evaluate`, `Invoke`, or `Call` is a separate run and resets ordinary execution
 budgets. See [Execution constraints](constraints.md) when one host operation makes several calls.

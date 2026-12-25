@@ -40,6 +40,9 @@ If a `JavaScriptException` escapes host-owned scheduled work, call
 `target.ReportUncaughtException(exception)` on the engine thread if attached clients should receive it.
 Reporting does not handle or suppress the exception.
 
+`EngineTargetOptions.Url` is the address that clients show for the target. An absolute file path is published as a
+`file://` URL.
+
 ## LibraryOwned
 
 `LibraryOwned` creates one background thread for the target. Submit all host work through the target; do not

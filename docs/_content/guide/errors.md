@@ -41,7 +41,8 @@ var engine = new Engine(options =>
 ```
 
 Use `options.CatchClrExceptions()` when every CLR exception should be converted. Cancellation, timeout, memory,
-statement, and recursion-limit exceptions always remain host control flow.
+statement, and recursion-limit exceptions always remain host control flow, also a `TimeoutException` or
+`OperationCanceledException` that your own method throws.
 
 Script-visible messages are redacted by default. A JavaScript error, such as the `TypeError` of a failed
 `TypeConverter.ToNumber`, keeps its kind. The original CLR exception remains host-only and can be recovered:
@@ -61,6 +62,10 @@ catch (JavaScriptException exception)
 `ExposeDetailedErrors` restores host exception, loader, and overload-resolution details. Enable it only for
 trusted development output because messages may contain paths, URLs, type names, signatures, stack traces, or
 secrets.
+
+The failure of a `Task` is not redacted. A script that awaits it gets the `AggregateException` as an object, with or
+without `CatchClrExceptions`, and can read its messages and stack traces. Catch the exception in your method, and throw
+one that the script may see.
 
 The JavaScript error retains the original exception and everything reachable from it for as long as that error
 remains reachable.

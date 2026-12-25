@@ -69,7 +69,7 @@ the engine again or dispose it.
 | To | Use |
 | --- | --- |
 | Release the engine | `Dispose()`. Calling it twice is safe |
-| Know that it is gone | `IsDisposed`, or the event `Disposed`, raised once at the start on the thread that calls `Dispose` |
+| Know that it is gone | `IsDisposed`, or the event `Disposed`, raised once at the start on the thread that calls `Dispose`. A handler must not run script or post work |
 | End its work for good, from any thread | `engine.Advanced.Retire()`, then `Dispose()` when the current call has returned |
 | Know that it is retired | `IsRetired` |
 | Reset the globals of a trusted engine | `CaptureGlobalSnapshot` and `RestoreGlobalSnapshot`: see [Performance](performance.md#choose-the-right-lifetime) |

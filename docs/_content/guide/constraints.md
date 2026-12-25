@@ -53,6 +53,12 @@ For a hard bound, also limit the time, CPU and memory of the process.
 - `MaxArraySize` ignores a list written out in the source, and one that the host passes in, except to a bound function
   with arguments of its own.
 
+## Test with a clock of your own
+
+`Options.Constraints.TimeProvider` replaces the clock of `LimitExecutionTime` and `PromiseTimeout`, so that a test does
+not depend on the speed of the machine. While that clock stands still, `UnwrapIfPromise` and `Modules.Import` can wait
+forever. `OperationDeadlineConstraint` takes its clock in its constructor.
+
 ## Bound several calls together
 
 ```mermaid title="What each limit covers"

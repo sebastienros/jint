@@ -13,7 +13,9 @@ The language, JSON, regular expressions, promises and modules work without any s
 | Delegates, extension methods, `new` on an exposed type | An `IEnumerable<long>` or similar parameter that gets a JavaScript array |
 | Generic host methods with a reference type | A generic type that a script closes over a value type |
 
-The right column throws `NotSupportedException`. Avoid these shapes, or make the compiler see the exact type once:
+The right column throws `NotSupportedException`. Avoid these shapes, or make the compiler see the exact type once, as
+below. One shape fails without an exception: a type that implements `IReadOnlyList<double>`, or another value type, but
+not `IList`. Scripts can read `list[0]`, but `list.length` and the array methods are missing.
 
 ```csharp
 // Never called: it only has to be compiled

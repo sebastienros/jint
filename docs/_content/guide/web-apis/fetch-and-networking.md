@@ -74,6 +74,9 @@ sealed class Observer : FetchObserver
 | `OnAuthRequiredAsync` | Give a user name and password, for `Basic` only and once for each request |
 | `OnData`, `OnCompleted`, `OnFailed` | Follow the body and the end |
 
+`TryReadBodyAsync` waits for the whole body, at most until `Fetch.Timeout`. It returns `null` when the body is larger than
+your budget.
+
 `request.Initiator` says which API made the request. Each reconnection of an `EventSource` is a new request.
 
 For sockets, set `Options.WebApi.Fetch.WebSocketObserver`. It sees the creation, the handshake and the end, and cannot change them. Both
