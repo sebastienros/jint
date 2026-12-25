@@ -94,11 +94,11 @@ internal sealed class StackGuard
     /// strict tail recursion once per hop.
     /// </para>
     /// <para>
-    /// <c>EvalFunction.PerformEval</c> is the one caller besides those four, for the one entry into
-    /// interpreted code that enters no function: evaluating <c>eval</c>'s source text. It takes this flag
-    /// rather than <see cref="EnsureNativeStackHeadroom"/>'s for the reason <c>_backstopEnabled</c> gives way
-    /// to the count lane: eval is reached through a call expression too, so on that lane a probe a few
-    /// frames below the hop would sometimes throw where the lane hops, and which of the two fires first moves
+    /// Two callers besides those four enter no function: <c>EvalFunction.PerformEval</c>, evaluating
+    /// <c>eval</c>'s source text, and a deep chain's probe (<c>JintStackProbeExpression.MustMoveToFreshStack</c>).
+    /// They take this flag rather than <see cref="EnsureNativeStackHeadroom"/>'s for the reason
+    /// <c>_backstopEnabled</c> gives way to the count lane: both come after a probe of that lane, so a probe a
+    /// few frames below it would sometimes throw where the lane hops, and which of the two fires first moves
     /// with the JIT's frame sizes. The lane bounds eval by counting it instead.
     /// </para>
     /// <para>
