@@ -162,11 +162,32 @@ internal sealed class StackGuard
     /// so <see cref="Options.ConstraintOptions.MaxExecutionStackCount"/> cannot move them to another thread.
     /// The default backstop therefore remains active for these paths even when interpreted calls use that lane.
     /// </remarks>
-    /// <param name="always">Whether to probe without the option too, for what has no other bound.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal void EnsureNativeStackHeadroom(bool always = false)
+    internal void EnsureNativeStackHeadroom()
     {
-        if (_nativeBackstopEnabled || always)
+        if (_nativeBackstopEnabled)
+        {
+            ProbeStackHeadroom();
+        }
+    }
+
+    /// <summary>
+    /// The backstop of a chain deeper than the fixed limit, after <see cref="TryEnterOnCurrentStack"/> let it stay.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// It probes whether or not <see cref="Options.ConstraintOptions.StackOverflowGuard"/> is on, because nothing else
+    /// bounds such a chain. <see cref="EnsureStackHeadroom"/> would leave it without a probe on a default engine.
+    /// </para>
+    /// <para>
+    /// It stands down for <see cref="Options.ConstraintOptions.MaxExecutionStackCount"/>, whose probe has just passed.
+    /// This one runs in a deeper frame, so at the edge of the reserve it would throw where that lane carries on.
+    /// </para>
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void EnsureDeepChainHeadroom()
+    {
+        if (!_enabled)
         {
             ProbeStackHeadroom();
         }

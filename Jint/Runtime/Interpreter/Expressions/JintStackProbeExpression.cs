@@ -150,8 +150,8 @@ internal sealed class JintStackProbeExpression : JintExpression
     internal override void EnableShortCircuitPropagation() => _operator.EnableShortCircuitPropagation();
 
     /// <summary>
-    /// <see cref="JintCallExpression"/>'s probe: whether the stack-hopping lane wants a fresh stack, after which the
-    /// backstop, on or not, throws if the stack is still too low.
+    /// <see cref="JintCallExpression"/>'s probe: whether the stack-hopping lane wants a fresh stack. With that lane off
+    /// the backstop, on or not, throws instead if the stack is too low.
     /// </summary>
     internal static bool MustMoveToFreshStack(EvaluationContext context)
     {
@@ -161,7 +161,7 @@ internal sealed class JintStackProbeExpression : JintExpression
             return true;
         }
 
-        stackGuard.EnsureNativeStackHeadroom(always: true);
+        stackGuard.EnsureDeepChainHeadroom();
         return false;
     }
 }
