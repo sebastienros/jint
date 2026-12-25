@@ -121,8 +121,23 @@ public class SuspensionAtEveryOperandTests
     [InlineData("switch («t(9)») { case «t(1)»: r = 'one'; default: r = «t('d')»; case «t(3)»: r += «t('x')»; }")]
     [InlineData("switch (1) { case 1: let x = «t(1)»; case 2: x += «t(2)»; const y = () => x; r = y() + «t(3)»; }")]
     [InlineData("a: { b: { «t(1)»; if («t(1)») break a; r = 1; } r = 2; } r = [r, «t(3)»];")]
-    // It assigns to no name: `x = await y` inside `with` looks x up again when it resumes.
-    [InlineData("with («o('a', { p: 1 })») { say(p + «t(2)»); say(p + «t(3)»); }")]
+
+    // Names, looked up once and before the value
+    [InlineData("with («o('a', { p: 1 })») { r = p + «t(2)»; p = «t(3)»; }")]
+    [InlineData("with («o('a', { p: 1 })») { var p = «t(2)», v = p + «t(3)»; } r = v;")]
+    [InlineData("let z = 0; const q = {}; with (q) { z = «t((q.z = 5, 1))»; } r = [z, q];")]
+    [InlineData("let z = 0; const q = { z: 2 }; with (q) { z = «t((delete q.z, 1))»; } r = [z, q];")]
+    [InlineData("const q = {}; with (q) { var z = «t((q.z = 5, 1))»; } r = [z, q];")]
+    [InlineData("const q = {}; with (q) { for (var z = «t((q.z = 5, 1))» in {}); } r = [z, q];")]
+    [InlineData("with («o('a', { p: 1, s: 2 })») { [p = «t(2)», ...s] = «list('s', [undefined, 3])»; r = [p, s]; }")]
+    [InlineData("with («o('a', { p: 1, s: 2 })») { var { p = «t(2)», ...s } = «o('b', { q: 3 })»; r = [p, s.q]; }")]
+    [InlineData("let z = 0; const q = {}; with (q) { [z = «t((q.z = 5, 1))»] = «list('s', [])»; } r = [z, q];")]
+    [InlineData("const q = {}; with (q) { for (var [z = «t((q.z = 5, 1))»] of «list('s', [[]])»); } r = [z, q];")]
+    [InlineData("{ let x = 0, y; const f = () => [x, y]; x = «t(1)»; y = x = «t(x + 1)»; r = f(); }")]
+    [InlineData("switch (1) { case 1: let x; const f = () => x; x = «t(1)»; r = f(); }")]
+    [InlineData("const f = []; for (let i = 0; i < 2; i = «t(i + 1)») { f.push(() => i); i = «t(i)»; } r = f.map(g => g());")]
+    [InlineData("const f = []; for (let a of «list('s', [1, 2])») { f.push(() => a); a = «t(a + 1)»; } r = f.map(g => g());")]
+    [InlineData("try { throw 1; } catch (e) { const f = () => e; e = «t(2)»; r = f(); }")]
 
     // Loops
     [InlineData("for (let i = «t(0)»; i < «t(2)»; i += «t(1)») { r = (r ?? '') + i + «t('b')»; }")]
@@ -249,7 +264,7 @@ public class SuspensionAtEveryOperandTests
               results.push(r); }
             return results;
           }`;
-          return (0, eval)(/^with|for \(var \w+ =/.test(body)
+          return (0, eval)(/\bwith \(|for \(var \w+ =/.test(body)
             ? `(function () { return { ${run} }; })`
             : `(class extends Base { #x = 1; #m(...args) { this.c.say('#m(' + args + ')'); return args.length; } ${run} })`);
         }

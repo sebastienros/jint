@@ -84,9 +84,8 @@ internal sealed class DestructuringSuspendData : SuspendData
     public bool PendingValueIsFinal { get; set; }
 
     /// <summary>
-    /// The suspended element's target, when it was resolved before the suspension: a member expression evaluated
-    /// before the step or the read, or an object pattern's binding resolved before the read. The resume writes
-    /// through it, and it goes back to the reference pool only then.
+    /// The suspended element's target, resolved before the step or the read, when it is no nested pattern. The resume
+    /// writes through it.
     /// </summary>
     public Reference? PendingTarget { get; set; }
 }
@@ -636,6 +635,21 @@ internal sealed class VariableDeclarationSuspendData : SuspendData
 internal sealed class ForInInitializerSuspendData : SuspendData;
 
 /// <summary>
+/// Stores where an assignment, a <c>var</c> declarator or the initializer of a <c>for</c>-<c>in</c> puts its value when
+/// that value suspends (<c>x = await y</c>) and a second lookup of the name could give another answer.
+/// </summary>
+/// <remarks>
+/// The key is the handler of the name.
+/// </remarks>
+internal sealed class AssignmentTargetSuspendData : SuspendData
+{
+    /// <summary>
+    /// The environment that binds the name, or <see langword="null"/> when none does.
+    /// </summary>
+    public Environments.Environment? Target { get; set; }
+}
+
+/// <summary>
 /// Stores what a call (<c>f(…)</c>, <c>o.m(…)</c>, <c>super(…)</c>) or a <c>new</c> had resolved when its
 /// argument list suspended, so the resume goes back into the arguments instead of evaluating the callee, and
 /// every call and member read inside it, a second time.
@@ -690,9 +704,13 @@ internal sealed class ImportCallSuspendData : SuspendData
 internal sealed class SuspendDataDictionary
 {
     /// <summary>
-    /// Unified dictionary for all suspend data (for-of loops, destructuring patterns, etc.).
+    /// Suspend data of every construct that has some parked (for-of loops, destructuring patterns, etc.).
+    /// Most suspendables only ever park one at a time, so a single inline slot fronts the dictionary;
+    /// a key never moves between slot and dictionary.
     /// </summary>
-    private Dictionary<object, SuspendData>? _suspendData;
+    private object? _dataKey;
+    private SuspendData? _data;
+    private Dictionary<object, SuspendData>? _moreData;
 
     /// <summary>
     /// Saved resume positions of statement lists, keyed by the JintStatementList instance.
@@ -759,12 +777,11 @@ internal sealed class SuspendDataDictionary
     /// </remarks>
     public T GetOrCreate<T>(object key, IteratorInstance? iteratorInstance = null) where T : SuspendData, new()
     {
-        _suspendData ??= [];
         // An entry of another type under this key belongs to a construct that no longer owns it, so
         // it is treated as absent rather than cast: a handler that can evaluate a construct through
         // two lanes must keep the same lane across a suspension, but this backstop keeps a lapse from
-        // escaping as an InvalidCastException. TryGet applies the same type test.
-        if (_suspendData.TryGetValue(key, out var data) && data is T existing)
+        // escaping as an InvalidCastException.
+        if (TryGet<T>(key, out var existing))
         {
             return existing;
         }
@@ -773,8 +790,21 @@ internal sealed class SuspendDataDictionary
         {
             Iterator = iteratorInstance,
         };
-        _suspendData[key] = created;
+        Store(key, created);
         return created;
+    }
+
+    private void Store(object key, SuspendData data)
+    {
+        if (ReferenceEquals(_dataKey, key) || (_dataKey is null && _moreData?.ContainsKey(key) != true))
+        {
+            _dataKey = key;
+            _data = data;
+            return;
+        }
+
+        _moreData ??= [];
+        _moreData[key] = data;
     }
 
     /// <summary>
@@ -782,13 +812,18 @@ internal sealed class SuspendDataDictionary
     /// </summary>
     public bool TryGet<T>(object key, [NotNullWhen(true)] out T? data) where T : SuspendData
     {
-        if (_suspendData?.TryGetValue(key, out var baseData) == true && baseData is T d)
+        SuspendData? entry = null;
+        if (ReferenceEquals(_dataKey, key))
         {
-            data = d;
-            return true;
+            entry = _data;
         }
-        data = null;
-        return false;
+        else
+        {
+            _moreData?.TryGetValue(key, out entry);
+        }
+
+        data = entry as T;
+        return data is not null;
     }
 
     /// <summary>
@@ -815,6 +850,13 @@ internal sealed class SuspendDataDictionary
     /// </summary>
     public void Clear(object key)
     {
-        _suspendData?.Remove(key);
+        if (ReferenceEquals(_dataKey, key))
+        {
+            _dataKey = null;
+            _data = null;
+            return;
+        }
+
+        _moreData?.Remove(key);
     }
 }
