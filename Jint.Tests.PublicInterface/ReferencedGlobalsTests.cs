@@ -226,6 +226,35 @@ public class ReferencedGlobalsTests
             .Should().BeEquivalentTo(["x", "y"]);
     }
 
+    [Theory]
+    // the body's declarations do not exist yet when the parameter list runs, so the name is the outer one
+    [InlineData("(function f(a = x) { return a; })();", "x")]
+    [InlineData("(function f(a = x) { var x = 1; return a; })();", "x")]
+    [InlineData("(function f(a = x) { if (a) { var x; } return a; })();", "x")]
+    [InlineData("(function f(a = g) { function g() {} return a; })();", "g")]
+    [InlineData("(function f({[k]: a}) { var k; return a; })({});", "k")]
+    [InlineData("(function f(a = () => x) { let x; return a; })();", "x")]
+    [InlineData("((a = y) => { let y; return a; })();", "y")]
+    [InlineData("(async (a = y) => { const y = 1; return a; })();", "y")]
+    [InlineData("({ m(a = x) { class x {} return a; } });", "x")]
+    [InlineData("((a = arguments) => { var arguments; return a; })();", "arguments")]
+    // what an enclosing function declares is there
+    [InlineData("(function o() { var x; return function f(a = x) { var x; return a; }; })();", "")]
+    [InlineData("(function o(a = x) { var x; return function f(b = x) { return b; }; })();", "x")]
+    // the parameters, `arguments` and the function's own name stay visible, whatever the body declares
+    [InlineData("(function f(a, b = a) { var a; return b; })();", "")]
+    [InlineData("(function f({ p, q = p }, ...[r = q]) { var p, q; return r; })({});", "")]
+    [InlineData("(function f(a = arguments) { var arguments; return a; })();", "")]
+    [InlineData("(function f(a = f) { var f; return a; })();", "")]
+    // the body sees the parameters and its own declarations
+    [InlineData("(function f(a = 1) { var x = a; let y = x; function g() { return a + x + y; } return g(); })();", "")]
+    [InlineData("((a = 1) => { let y = a; return () => a + y; })();", "")]
+    [InlineData("((a, b = a) => a + b + z)();", "z")]
+    public void ParameterListDoesNotSeeTheDeclarationsOfTheBody(string code, string expected)
+    {
+        string.Join(",", Collect(code)).Should().Be(expected);
+    }
+
     // ---------------------------------------------------------------- positions
 
     [Fact]
