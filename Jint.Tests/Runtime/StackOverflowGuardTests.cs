@@ -1,6 +1,7 @@
 #nullable enable
 
 using Jint.Runtime;
+using Jint.Runtime.Interop;
 
 namespace Jint.Tests.Runtime;
 
@@ -311,4 +312,171 @@ public class StackOverflowGuardTests
             },
             maxStackSize: SmallStack);
     }
+
+    /// <summary>
+    /// What a call may reach that probes the native stack for itself and cannot move to another thread. The last rows
+    /// are the ones with a long way to that probe: script and native code in between, or a value nested twenty deep.
+    /// </summary>
+    public static TheoryData<string, string> CallsThatReachANativeProbe => new()
+    {
+        { "host delegate", "host(1)" },
+        { "ClrFunction", "clr(1)" },
+        { "bound function", "bound(1)" },
+        { "host delegate as a callback", "[1].map(host)" },
+        { "read through a proxy", "proxy.a" },
+        { "join", "[1, [2]].join()" },
+        { "flat", "[1, [2]].flat()" },
+        { "JSON.stringify", "JSON.stringify({ a: 1 })" },
+        { "new Function", "new Function('return 1')" },
+        { "proxy in a constructor", "new C()" },
+        { "proxy in a coercion", "+coerced" },
+        { "JSON.stringify, nested", "JSON.stringify(nested)" },
+    };
+
+    /// <summary>
+    /// With <see cref="Options.ConstraintOptions.MaxExecutionStackCount"/> set, a call either stays because the stack
+    /// holds what it needs or continues on a fresh thread. It threw instead just above the point where it moves: the
+    /// call expression found the runtime's reserve intact and stayed, and the native code it called found it used up a
+    /// few frames later. A recursion that calls the host crosses that point once per stack, so this walks the stack
+    /// across it in steps of the stack's alignment rather than repeating a recursion. It is also what fails when the
+    /// frames between a call and those probes outgrow <c>StackGuard.HopMargin</c>.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(CallsThatReachANativeProbe))]
+    public void ACallStaysOrMovesAtEveryPositionOfTheLanesEdge(string route, string expression)
+    {
+        _ = route;
+        DedicatedThread.Run(
+            () =>
+            {
+                const int Stride = 1024;
+                var engine = Guarded(options => options.Constraints.MaxExecutionStackCount = 100_000);
+                engine.SetValue("host", new Func<double, double>(x => x));
+                engine.SetValue("clr", new ClrFunction(engine, "clr", static (_, arguments) => arguments[0]));
+                engine.Execute($$"""
+                    var proxy = new Proxy({ a: 1 }, {}), nested = {};
+                    var bound = function (x) { return x; }.bind(null), coerced = { valueOf() { return proxy.a; } };
+                    class C { field = proxy.a; }
+                    for (var i = 0; i < 20; i++) { nested = { nested }; }
+                    function reach() { return {{expression}}; }
+                    function call() { reach(); return true; }
+                    """);
+                var call = engine.GetValue("call");
+
+                var edge = 0;
+                while (DedicatedThread.WithStackInUse(edge, engine._stackGuard.TryEnterOnCurrentStack))
+                {
+                    edge += Stride;
+                }
+
+                // The call is made some frames further down than the edge was looked for, so it moves before the walk ends.
+                const int Walked = 12 * Stride;
+                edge.Should().BeGreaterThan(Walked);
+                for (var position = edge - Walked; position <= edge; position += 16)
+                {
+                    Record.Exception(() => DedicatedThread.WithStackInUse(position, () => engine.Invoke(call))).Should().BeNull($"{position} bytes down");
+                }
+            },
+            maxStackSize: SmallStack);
+    }
+
+    /// <summary>
+    /// Only the probes of native code make the margin necessary, and native code probes only with
+    /// <see cref="Options.ConstraintOptions.StackOverflowGuard"/> on. With
+    /// <see cref="Options.ConstraintOptions.MaxExecutionStackCount"/> alone a call stays until the runtime's own reserve
+    /// is used up, as it did before there was a margin.
+    /// </summary>
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 32 * 1024)]
+    public void ACallAsksForMoreThanTheRuntimesReserveOnlyWithTheGuardOn(bool guard, int margin)
+    {
+        DedicatedThread.Run(
+            () =>
+            {
+                const int Stride = 1024;
+                var engine = new Engine(options =>
+                {
+                    options.Constraints.MaxExecutionStackCount = 100_000;
+                    options.Constraints.StackOverflowGuard = guard;
+                });
+
+                var reserve = EdgeOf(System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack);
+                var lane = EdgeOf(engine._stackGuard.TryEnterOnCurrentStack);
+
+                (reserve - lane).Should().BeInRange(margin, margin + Stride);
+
+                static int EdgeOf(Func<bool> stays)
+                {
+                    var edge = 0;
+                    while (DedicatedThread.WithStackInUse(edge, stays))
+                    {
+                        edge += Stride;
+                    }
+
+                    return edge;
+                }
+            },
+            maxStackSize: SmallStack);
+    }
+
+    /// <summary>
+    /// A call that has just moved to a new thread stays there even if that thread does not hold the lane's margin, which
+    /// is what a host gets that sets a small default stack size for the process: the next thread would be no larger,
+    /// and the call moved from one to the next without end. Only that call stays unasked, not the ones it makes.
+    /// </summary>
+    [Fact]
+    public void ACallThatHasJustMovedDoesNotMoveAgain()
+    {
+        DedicatedThread.Run(
+            () =>
+            {
+                const int Stride = 1024;
+                var guard = Guarded(options => options.Constraints.MaxExecutionStackCount = 100_000)._stackGuard;
+
+                var low = 0;
+                while (DedicatedThread.WithStackInUse(low, guard.TryEnterOnCurrentStack))
+                {
+                    low += Stride;
+                }
+
+                guard.StayOnEmptyStack();
+                DedicatedThread.WithStackInUse(low + Stride, guard.TryEnterOnCurrentStack).Should().BeTrue();
+                DedicatedThread.WithStackInUse(low + Stride, guard.TryEnterOnCurrentStack).Should().BeFalse();
+            },
+            maxStackSize: SmallStack);
+    }
+
+#if !NETFRAMEWORK
+    /// <summary>
+    /// A recursion through <c>new</c> or an accessor meets no call expression, so it can arrive at one with less stack
+    /// left than the lane's margin. Asking for the margin there without asking for the reserve first would itself
+    /// overflow the stack and end the test host. Not on .NET Framework, where a refused probe is an exception the
+    /// runtime has to dispatch in what is left.
+    /// </summary>
+    [Fact]
+    public void ACallMovesWithLessStackLeftThanTheMargin()
+    {
+        DedicatedThread.Run(
+            () =>
+            {
+                const int Stride = 1024;
+                var engine = Guarded(options => options.Constraints.MaxExecutionStackCount = 100_000);
+
+                var reserve = 0;
+                while (DedicatedThread.WithStackInUse(reserve, System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack))
+                {
+                    reserve += Stride;
+                }
+
+                // Refused here first, where there is still room to compile what the call below runs.
+                DedicatedThread.WithStackInUse(reserve + Stride, engine._stackGuard.TryEnterOnCurrentStack).Should().BeFalse();
+
+                // The runtime keeps 128 KB in a 64-bit process and 64 KB in a 32-bit one. This leaves 24 KB of it.
+                var position = reserve + (IntPtr.Size == 8 ? 104 : 40) * Stride;
+                DedicatedThread.WithStackInUse(position, engine._stackGuard.TryEnterOnCurrentStack).Should().BeFalse();
+            },
+            maxStackSize: SmallStack);
+    }
+#endif
 }

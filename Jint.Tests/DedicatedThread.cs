@@ -1,5 +1,6 @@
 #nullable enable
 
+using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using Xunit.Sdk;
 
@@ -124,6 +125,21 @@ internal static class DedicatedThread
         }
 
         exception?.Throw();
+    }
+
+    /// <summary>
+    /// Runs <paramref name="func"/> with <paramref name="bytes"/> more of the current thread's stack in use, for a test
+    /// that walks a position of the stack instead of repeating a recursion that meets it by chance.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static T WithStackInUse<T>(int bytes, Func<T> func)
+    {
+        Span<byte> used = stackalloc byte[bytes + 1];
+        used[bytes] = 1;
+        var result = func();
+
+        // Read after the call, so that the bytes are still in use while it runs.
+        return used[bytes] == 1 ? result : default!;
     }
 
     /// <summary>
