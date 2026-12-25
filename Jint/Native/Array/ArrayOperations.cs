@@ -797,11 +797,11 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
                 // the index straight to the collection — List<T>'s own ArgumentOutOfRangeException out of
                 // Evaluate, where neither a script try/catch nor a host catch (JavaScriptException) can see
                 // it. A position this view cannot hold is refused the way its read-only "length" already is
-                // (#3394). The message is the one ObjectInstance.Set(p, v, throwOnError) gives, because that
+                // (#3394). The error is the one ObjectInstance.Set(p, v, throwOnError) raises, because that
                 // refusal is what is being stood in for.
                 if (throwOnError)
                 {
-                    Throw.TypeError(_target.Engine.Realm, $"Cannot assign to read only property '{index}' of object '#<Object>'");
+                    _target.ThrowSetRefused(index);
                 }
 
                 return;
@@ -947,21 +947,27 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
         {
             // CanWrite, not Options.Interop.AllowWrite: a wrapper over a target that declared itself
             // read-only refuses the write, and the refusal it owes an Array.prototype generic is the
-            // TypeError Set(O, k, v, true) raises on a false [[Set]] - which is what routing through the
-            // wrapper produces, where SetAt would reach the collection and let its NotSupportedException
-            // past script (#3382).
+            // TypeError Set(O, k, v, true) raises on a false [[Set]], where SetAt would reach the collection
+            // and let its NotSupportedException past script (#3382). Raised here rather than by asking the
+            // wrapper, to which the number may be a key and no position (a JObject, #4501).
             if (_target.CanWrite)
             {
                 _target.SetAt((int) index, value);
             }
-            else
+            else if (throwOnError)
             {
-                _target.Set(JsNumber.Create(index), value, throwOnError);
+                _target.ThrowSetRefused(index);
             }
         }
 
+        // the element, not the wrapper's [[Delete]], for the same reason
         public override void DeletePropertyOrThrow(ulong index)
-            => _target.DeletePropertyOrThrow(index);
+        {
+            if (!_target.DeleteElementAt((int) index))
+            {
+                _target.ThrowDeleteRefused(index);
+            }
+        }
     }
 }
 

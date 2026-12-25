@@ -10,6 +10,7 @@ using Jint.Native.Iterator;
 using Jint.Native.Object;
 using Jint.Native.Symbol;
 using Jint.Runtime.Descriptors;
+using Jint.Runtime.Descriptors.Specialized;
 using Jint.Runtime.Interop.Reflection;
 
 #pragma warning disable IL2067
@@ -160,16 +161,24 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
             Throw.ArgumentNullException(nameof(target));
         }
 
-        // STJ integration
-        if (SystemTextJsonNodes.IsJsonNode(type))
+        // A declared object names nothing about the target, and System.Text.Json's JsonNode nothing a JsonObject or a
+        // JsonArray is to script, so either is exposed as the runtime type - which GetClrType, and so the wrapper's
+        // ClrType, already says. Wrapping a List<int> typed object as object took the non-generic list view, whose
+        // writes handed the list a script value it refused.
+        if (type is null || type == typeof(object) || SystemTextJsonNodes.IsJsonNode(type))
         {
-            // we need to always expose the actual type instead of the type nodes provide
             type = target.GetType();
         }
 
-        type ??= target.GetType();
+        // a JObject typed JToken or JContainer is wrapped as the JObject it is, and a JArray as the JArray (#4524)
+        var resolution = ResolveExposure(type);
+        if (resolution.DefersToRuntimeTypeOf(target))
+        {
+            type = target.GetType();
+            resolution = ResolveExposure(type);
+        }
 
-        if (TryBuildArrayLikeWrapper(engine, target, type, out var wrapper))
+        if (TryBuildArrayLikeWrapper(engine, target, type, resolution.Factory, out var wrapper))
         {
             return wrapper;
         }
@@ -177,20 +186,18 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
         return new ObjectWrapper(engine, target, type);
     }
 
-    private static readonly ConcurrentDictionary<Type, ArrayLikeWrapperFactory?> _arrayLikeWrapperResolution = new();
+    private static readonly ConcurrentDictionary<Type, ExposureResolution> _exposureResolution = new();
 
-    private static bool TryBuildArrayLikeWrapper(
-        Engine engine,
-        object target,
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)] Type type,
-        [NotNullWhen(true)] out ArrayLikeWrapper? result)
+    /// <summary>
+    /// What wrapping a target under <paramref name="type"/> needs resolved once: the array-like view factory, and
+    /// whether the target's runtime type may decide the exposure instead.
+    /// </summary>
+    internal static ExposureResolution ResolveExposure(Type type)
     {
-        result = null;
-
         // resolved once per exposed type: reflection (interface scan + generic instantiation +
         // Activator) runs only on the first sighting, every later wrapper creation is a single
         // virtual call into the cached factory
-        var factory = _arrayLikeWrapperResolution.GetOrAdd(type, static t =>
+        return _exposureResolution.GetOrAdd(type, static t =>
         {
 #pragma warning disable IL2055
 #pragma warning disable IL2070
@@ -236,22 +243,48 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
 #pragma warning restore IL2070
 #pragma warning restore IL2055
 
-            if (factoryType is null)
+            ArrayLikeWrapperFactory? factory = null;
+            if (factoryType is not null)
             {
-                return null;
+                // Activator.CreateInstance may fail in trimmed/AOT scenarios where the constructor
+                // was removed by the linker - fall back to the non-generic ListWrapper in that case
+                try
+                {
+                    factory = (ArrayLikeWrapperFactory) Activator.CreateInstance(factoryType)!;
+                }
+                catch (MissingMethodException)
+                {
+                }
             }
 
-            // Activator.CreateInstance may fail in trimmed/AOT scenarios where the constructor
-            // was removed by the linker - fall back to the non-generic ListWrapper in that case
-            try
-            {
-                return (ArrayLikeWrapperFactory) Activator.CreateInstance(factoryType)!;
-            }
-            catch (MissingMethodException)
-            {
-                return null;
-            }
+            return new ExposureResolution(t, TypeDescriptor.Get(t).IsAddressedByKeyOnly, factory);
         });
+    }
+
+    /// <summary>
+    /// Whether <paramref name="wrapper"/> is what wrapping its target under <paramref name="exposedType"/> builds,
+    /// although its <see cref="ClrType"/> is another type: the runtime type that exposure defers to (#4524).
+    /// </summary>
+    /// <remarks>
+    /// The identity caches match a wrapper to the type its target is crossing as, and for a deferring exposure that
+    /// is not the wrapper's own type. Asked only once a cached wrapper's type has already differed, so an ordinary
+    /// lookup never reaches it.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static bool IsDeferredExposureOf(ObjectWrapper wrapper, Type exposedType)
+        => ReferenceEquals(wrapper.ClrType, wrapper.Target.GetType())
+           && (ResolveExposure(exposedType).DefersToRuntimeTypeOf(wrapper.Target)
+               // Create exposes every node typed JsonNode as its runtime type
+               || SystemTextJsonNodes.IsJsonNode(exposedType));
+
+    private static bool TryBuildArrayLikeWrapper(
+        Engine engine,
+        object target,
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)] Type type,
+        ArrayLikeWrapperFactory? factory,
+        [NotNullWhen(true)] out ArrayLikeWrapper? result)
+    {
+        result = null;
 
         // IsInstanceOfType is what keeps the factory's cast honest. Every factory casts the target to the
         // contract the exposed type named - (T[]), (IList<T>), (IReadOnlyList<T>) - and until the exposed
@@ -676,7 +709,10 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
                 // CanPut logic
                 if (!accessor.Writable || !_engine.Options.Interop.AllowWrite)
                 {
-                    return false;
+                    // a name the dictionary cannot hold as a key resolves to an indexer that writes nothing
+                    return accessor is IndexerAccessor { KeyCannotBeAnEntry: true }
+                           && _engine.Options.Interop.AllowWrite
+                           && SetKeyTheDictionaryCannotHold(property, member, value, receiver);
                 }
 
                 if (!Extensible)
@@ -685,8 +721,8 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
                     return false;
                 }
 
-                accessor.SetValue(_engine, Target, member, value);
-                return true;
+                // false when a dictionary refused the entry as read-only
+                return accessor.SetValue(_engine, Target, member, value);
             }
         }
         else if (property is JsSymbol jsSymbol)
@@ -735,6 +771,36 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
     }
 
     /// <summary>
+    /// [[Set]] under <see cref="Options.InteropOptions.AllowWrite"/> for a name a non-string-keyed dictionary
+    /// cannot hold as a key, such as <c>"expando"</c> on a <c>Dictionary&lt;int, string&gt;</c> (#4518). It
+    /// cannot be an entry, so it is what a name the CLR type has no member for is on any wrapper: a property of
+    /// the wrapper itself, through the ordinary algorithm
+    /// (https://tc39.es/ecma262/#sec-ordinarysetwithowndescriptor). That is also what a symbol key is on the same
+    /// wrapper, and what the name is on a dictionary that implements only the generic contract.
+    /// </summary>
+    /// <remarks>
+    /// Two things differ from the <see cref="ConstantValueAccessor.NullAccessor"/> lane in <see cref="Set"/>.
+    /// It is reached only under <c>AllowWrite</c>, so without it the write stays refused, as every write to a
+    /// string-keyed dictionary is. And <see cref="Options.InteropOptions.ThrowOnUnresolvedMember"/> raises
+    /// nothing, as it raises nothing for the same name's read on a dictionary.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool SetKeyTheDictionaryCannotHold(JsValue property, string member, JsValue value, JsValue receiver)
+    {
+        // The writable-filtered resolution passes over a CLR member that cannot be written and lands on the
+        // indexer, so ask again without the requirement, as the NullAccessor lane does: a member answering
+        // the name (Count) refuses the write like a non-writable property would.
+        var answering = ResolveMemberAccessor(member, MemberResolutionRequirement.None);
+        if (answering is not IndexerAccessor { KeyCannotBeAnEntry: true }
+            && !ReferenceEquals(answering, ConstantValueAccessor.NullAccessor))
+        {
+            return false;
+        }
+
+        return base.Set(property, value, receiver);
+    }
+
+    /// <summary>
     /// Resolves the accessor the write lane in <see cref="Set"/> consults, under the given
     /// <paramref name="requirement"/>. Falls back to the runtime type when the exposed type differs,
     /// mirroring <see cref="GetOwnProperty(JsValue, MemberResolutionRequirement, bool)"/>.
@@ -777,6 +843,13 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
         }
 
         var ownDesc = GetOwnProperty(property);
+        if (ownDesc is ReflectionDescriptor reflected)
+        {
+            // a read stores an indexer's descriptor here, and the dictionary behind it may refuse the write as
+            // read-only, which the Value setter below cannot report (#4518)
+            return reflected.TrySetValue(value);
+        }
+
         ownDesc.Value = value;
         return true;
     }
@@ -811,7 +884,36 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
         base.SetOwnProperty(property, desc);
     }
 
-    public override void RemoveOwnProperty(JsValue property)
+    /// <summary>
+    /// Deletes the property as an ordinary object does, and refuses an entry the wrapped dictionary will not remove.
+    /// </summary>
+    public override bool Delete(JsValue property)
+    {
+        // https://tc39.es/ecma262/#sec-ordinarydelete, except that an entry a read-only dictionary refuses to
+        // remove is refused rather than reported deleted
+        var descriptor = GetOwnProperty(property);
+        if (ReferenceEquals(descriptor, PropertyDescriptor.Undefined))
+        {
+            return true;
+        }
+
+        // ObjectInstance.Delete calls RemoveOwnProperty virtually. This calls its body directly, because the body
+        // can report a refusal. That skips no override: ObjectWrapper has no constructor outside the assembly, and
+        // no wrapper inside it overrides RemoveOwnProperty.
+        return descriptor.Configurable && RemoveOwnPropertyUnlessRefused(property);
+    }
+
+    /// <summary>
+    /// Removes the property, and under <see cref="Options.InteropOptions.AllowWrite"/> the dictionary entry it
+    /// names. Nothing is removed when the dictionary holds the entry and refuses to remove it.
+    /// </summary>
+    public override void RemoveOwnProperty(JsValue property) => RemoveOwnPropertyUnlessRefused(property);
+
+    /// <summary>
+    /// <see cref="RemoveOwnProperty"/>, answering <see langword="false"/>, with nothing removed, when the
+    /// dictionary holds the entry and refuses to remove it.
+    /// </summary>
+    private bool RemoveOwnPropertyUnlessRefused(JsValue property)
     {
         ForgetResolvedProperty(property);
 
@@ -819,21 +921,43 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
         {
             if (property is JsString jsString && _typeDescriptor.IsStringKeyedGenericDictionary)
             {
-                _typeDescriptor.TryRemoveDictionaryValue(Target, jsString.ToString());
+                var key = jsString.ToString();
+                var removed = _typeDescriptor.TryRemoveDictionaryValue(Target, key);
                 _engine.CheckAmortizedConstraintsAtHostBoundary();
+                if (!removed && HoldsDictionaryKey(key))
+                {
+                    return false;
+                }
             }
             else if (!property.IsString()
                 && !property.IsSymbol()
                 && _typeDescriptor.IsNonStringKeyedGenericDictionary
                 && TryConvertJsValueToDictionaryKey(property, _typeDescriptor.GenericDictionaryKeyType!, out var clrKey))
             {
-                _typeDescriptor.TryRemoveDictionaryValue(Target, clrKey!);
+                var removed = _typeDescriptor.TryRemoveDictionaryValue(Target, clrKey!);
                 _engine.CheckAmortizedConstraintsAtHostBoundary();
+                if (!removed && HoldsDictionaryKey(clrKey!))
+                {
+                    return false;
+                }
             }
         }
 
         // also remove from _properties cache to avoid stale entries
         base.RemoveOwnProperty(property);
+        return true;
+    }
+
+    /// <summary>
+    /// Whether a dictionary that refused a removal holds <paramref name="key"/>: only an entry is refused, and a
+    /// property the script defined on the wrapper is removed as on any object.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool HoldsDictionaryKey(object key)
+    {
+        var contains = _typeDescriptor.ContainsDictionaryKey(Target, key);
+        _engine.CheckAmortizedConstraintsAtHostBoundary();
+        return contains;
     }
 
     /// <summary>
@@ -1430,8 +1554,8 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
     /// <para>
     /// Also the escape hatch for a subclass whose write path does not reach <see cref="Set"/>'s per-key
     /// eviction — <see cref="ArrayLikeWrapper"/> serves length and fixed-size index writes itself. Such a
-    /// target only ever carries a memo when it is dictionary-shaped as well (Newtonsoft's <c>JObject</c> is
-    /// both), which is exactly when a length write can invalidate arbitrary keys.
+    /// target only ever carries a memo when it is dictionary-shaped as well, which is exactly when a length write
+    /// can invalidate arbitrary keys.
     /// </para>
     /// </summary>
     private protected void DropCrossingMemo() => _crossingMemo = null;
@@ -1453,7 +1577,8 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
     /// <item>the target is a dictionary (member values are dynamic; descriptors are created fresh per access),</item>
     /// <item>a custom <see cref="Options.InteropOptions.MemberAccessor"/> is configured (stay conservative),</item>
     /// <item>the name is <c>length</c> on an <see cref="ICollection"/> target (<see cref="Get"/> serves the live count ahead of any stored descriptor),</item>
-    /// <item>the member has not been resolved-and-stored yet — the caller's slow path performs the store (bumping the version) so a later populate succeeds.</item>
+    /// <item>the member has not been resolved-and-stored yet — the caller's slow path performs the store (bumping the version) so a later populate succeeds,</item>
+    /// <item>the descriptor's write can be refused (a dictionary's indexer, see <see cref="ReflectionDescriptor.WriteCanBeRefused"/>), which only <see cref="Set"/> can report.</item>
     /// </list>
     /// </remarks>
     internal PropertyDescriptor? TryGetInlineCacheableDescriptor(JsString property)
@@ -1471,14 +1596,33 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
             return null;
         }
 
-        if (!_properties.TryGetValue(property.ToString(), out var descriptor)
-            || ReferenceEquals(descriptor, PropertyDescriptor.Undefined))
+        if (!_properties.TryGetValue(property.ToString(), out var descriptor))
         {
             return null;
         }
 
-        return descriptor;
+        return CacheableOrNull(descriptor);
     }
+
+    /// <summary>
+    /// <paramref name="descriptor"/>, or <see langword="null"/> when it is <see cref="PropertyDescriptor.Undefined"/>
+    /// or a write through it can be refused, which the member lane, writing through <c>Value</c>, cannot report.
+    /// </summary>
+    /// <remarks>
+    /// A dictionary is declined before this, but a member resolved against the runtime type (the exposed type
+    /// having none) can still be a dictionary's indexer, so the descriptor is asked as well. This runs when the
+    /// lane populates: once per call site and wrapper, or per access at a site that sees a different stored
+    /// wrapper each time. The read lane populates through here too, so reads of that rare shape also go uncached;
+    /// they still answer correctly, through <see cref="Get"/>. Out of line, and with the <c>Undefined</c> test
+    /// that used to be inline, because <see cref="TryGetInlineCacheableDescriptor"/> is inlined into the
+    /// interpreter's member read lane, which every wrapper read runs, a dictionary's included: the inlined copy
+    /// stays no larger than before the refusal test, so that lane keeps its size and its code placement (#4518).
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static PropertyDescriptor? CacheableOrNull(PropertyDescriptor descriptor)
+        => ReferenceEquals(descriptor, PropertyDescriptor.Undefined) || descriptor is ReflectionDescriptor { WriteCanBeRefused: true }
+            ? null
+            : descriptor;
 
     // need to be public for advanced cases like RavenDB yielding properties from CLR objects
     public static PropertyDescriptor GetPropertyDescriptor(Engine engine, object target, MemberInfo member)

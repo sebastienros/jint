@@ -78,8 +78,14 @@ internal sealed class ReflectionDescriptor : PropertyDescriptor
     protected internal override JsValue? CustomValue
     {
         get => DoGet(thisObj: null);
-        set => DoSet(thisObj: null, value);
+        set => TrySetValue(value!);
     }
+
+    /// <summary>
+    /// Whether a write through this descriptor can be refused, which only a dictionary's indexer does
+    /// (<see cref="IndexerAccessor.TargetIsDictionary"/>), and which only <see cref="TrySetValue"/> reports.
+    /// </summary>
+    internal bool WriteCanBeRefused => _reflectionAccessor is IndexerAccessor { TargetIsDictionary: true };
 
     private JsValue DoGet(JsValue? thisObj)
     {
@@ -146,7 +152,16 @@ internal sealed class ReflectionDescriptor : PropertyDescriptor
         return result;
     }
 
-    private void DoSet(JsValue? thisObj, JsValue? v)
+    private void DoSet(JsValue? thisObj, JsValue? v) => TrySetValue(v!);
+
+    /// <summary>
+    /// Writes the member, answering <see langword="false"/> when the target refused it as a read-only dictionary
+    /// does. <see cref="PropertyDescriptor.Value"/>'s setter and the accessor's setter function cannot report
+    /// that and discard the answer, so <see cref="ObjectWrapper"/> asks here, and
+    /// <see cref="ObjectWrapper.TryGetInlineCacheableDescriptor"/> keeps a descriptor whose
+    /// <see cref="WriteCanBeRefused"/> out of the interpreter's member lane.
+    /// </summary>
+    internal bool TrySetValue(JsValue value)
     {
         // A write invalidates the memo whether or not the target was declared immutable: without this a
         // declared-immutable member would keep serving the pre-write value to the very script that wrote it.
@@ -156,11 +171,12 @@ internal sealed class ReflectionDescriptor : PropertyDescriptor
 
         try
         {
-            _reflectionAccessor.SetValue(_engine, _target, _propertyName, v!);
+            return _reflectionAccessor.SetValue(_engine, _target, _propertyName, value);
         }
         catch (TargetInvocationException exception)
         {
             Throw.MeaningfulException(_engine, exception);
+            return false;
         }
     }
 }
