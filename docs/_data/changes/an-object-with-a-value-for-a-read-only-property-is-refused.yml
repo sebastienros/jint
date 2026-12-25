@@ -4,4 +4,4 @@ title: "An object with a value for a read-only property is refused"
 v4: "`take({ id: 5 })` ended `Evaluate` with `ArgumentException` when `Id` has no setter."
 v5: "The script gets a `TypeError`. An overload that takes the object is called instead."
 todo: "Catch `JavaScriptException` instead, or give the property a setter. A private one is enough."
-refs: [5081]
+refs: [5107]

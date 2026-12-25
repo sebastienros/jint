@@ -4,4 +4,4 @@ title: "Delegates, constructors and operators convert their arguments with `TryC
 v4: "They asked `ITypeConverter.Convert`, methods asked `TryConvert`."
 v5: "All ask `ClrTypeConverter.TryConvert`."
 todo: "If your converter overrides only `Convert`, override `TryConvert` instead. `DefaultTypeConverter.Convert` asks it first."
-refs: [5069, 5081]
+refs: [5069, 5107]

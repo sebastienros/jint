@@ -4,4 +4,5 @@ title: "An object passed to .NET no longer sets static members"
 v4: "`take({ shared: 'x' })` also set the public static property `Shared` of the parameter's class."
 v5: "The entry is ignored, as one that names no member is."
 todo: "Set static members in .NET, or in script on a type reference."
-refs: [5081]
+also: "the next 4.x"
+refs: [5107]

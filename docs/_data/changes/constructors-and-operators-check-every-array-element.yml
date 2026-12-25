@@ -1,4 +1,4 @@
 page: clr
 kind: fix
 title: "Constructors and operators check every element of an array argument"
-refs: [5081]
+refs: [5107]

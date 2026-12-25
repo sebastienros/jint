@@ -4,4 +4,4 @@ title: "`DefaultTypeConverter.Convert` refuses every value with a .NET exception
 v4: "An object for a `DateTime` or a number for an array was a `JavaScriptException`."
 v5: "It is an `InvalidCastException`, unless `Interop.ExceptionHandler` gives the reason to the script."
 todo: "If your code calls `Convert`, catch `InvalidCastException` too."
-refs: [5081]
+refs: [5107]
