@@ -33,8 +33,8 @@ License:      MIT - https://github.com/jstedfast/MimeKit/blob/master/LICENSE
 Unicode CLDR
 -----
 Jint's Intl implementation embeds data derived from the Unicode Common Locale Data Repository (CLDR):
-likely subtags, week data, locale tag mappings, metazones, and the compact, list, relative-time and unit
-patterns under Jint/Native/Intl/Data/.
+likely subtags, week data, locale tag mappings, metazones, plural rules, and the compact, list, relative-time and
+unit patterns under Jint/Native/Intl/Data/.
 
 Website:      https://cldr.unicode.org/
 Copyright:    Copyright © 1991-2026 Unicode, Inc.
