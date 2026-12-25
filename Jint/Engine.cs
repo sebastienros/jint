@@ -176,7 +176,7 @@ public sealed partial class Engine : IDisposable
         {
             // First evaluation on this engine (fresh-engine-per-op hosts only ever hit this):
             // build fresh and cache nothing, byte-identical to the historical path.
-            return new JintStatementList(null, script.Body);
+            return new JintStatementList(script);
         }
 
         var cache = _scriptStatementLists ??= new Dictionary<Script, JintStatementList>();
@@ -189,7 +189,7 @@ public sealed partial class Engine : IDisposable
                 cache.Clear();
             }
 
-            cache[script] = list = new JintStatementList(null, script.Body);
+            cache[script] = list = new JintStatementList(script);
         }
 
         return list;
@@ -2193,9 +2193,16 @@ public sealed partial class Engine : IDisposable
         // handling in Invoke, or the base global context itself). The base context pushed at
         // realm init is never popped, so a top context is always present.
         var previousStrict = strict && ReplaceTopStrict(true);
+        ScriptPreparationException? tooDeep;
         try
         {
             return callback(source, state);
+        }
+        catch (ScriptPreparationException exception) when (SyntaxNesting.IsTooDeep(exception))
+        {
+            // Leaving the entry, a tree too deep for the stack is the host's failure, not a RangeError for a script
+            // that called the host: see SyntaxNesting. Thrown below, once this block has given the stack back.
+            tooDeep = exception;
         }
         finally
         {
@@ -2211,6 +2218,8 @@ public sealed partial class Engine : IDisposable
             }
             _agent.ClearKeptObjects();
         }
+
+        throw SyntaxNesting.RethrowForHost(tooDeep);
     }
 
     /// <summary>

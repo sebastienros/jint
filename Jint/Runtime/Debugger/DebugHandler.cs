@@ -106,7 +106,7 @@ public class DebugHandler
         var context = _engine._evaluationContext;
         var callStackSize = _engine.CallStack.Count;
 
-        var list = new JintStatementList(null, preparedScript.Program.Body);
+        var list = new JintStatementList(preparedScript.Program);
         Completion result;
         var previousDebuggerEvaluating = _engine._debuggerEvaluating;
         _engine._debuggerEvaluating = true;

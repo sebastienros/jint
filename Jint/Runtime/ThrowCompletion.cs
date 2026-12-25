@@ -24,6 +24,8 @@ internal static class ThrowCompletion
     {
         // Keep in lock-step with ValueOf's switch below.
         JavaScriptException or TypeErrorException or RangeErrorException or SyntaxErrorException => true,
+        // A syntax tree too deep for the stack, built while script runs: see SyntaxNesting.
+        ScriptPreparationException => SyntaxNesting.IsTooDeep(exception),
         _ => false,
     };
 
@@ -37,6 +39,7 @@ internal static class ThrowCompletion
         TypeErrorException => realm.Intrinsics.TypeError.Construct(exception.Message),
         RangeErrorException => realm.Intrinsics.RangeError.Construct(exception.Message),
         SyntaxErrorException => realm.Intrinsics.SyntaxError.Construct(exception.Message),
+        ScriptPreparationException when SyntaxNesting.IsTooDeep(exception) => SyntaxNesting.CreateRangeError(realm),
         // Unreachable through the callers, whose filters decline anything this switch cannot map;
         // kept so the switch stays total and so a future caller without a filter still behaves.
         _ => throw exception

@@ -104,6 +104,9 @@ internal abstract class JintStatement
             return preparedStatement;
         }
 
+        // A handler builds the statements nested in it as it is built. Once per handler built, never per execution.
+        using var nesting = SyntaxNesting.Enter(statement);
+
         JintStatement? result = statement.Type switch
         {
             NodeType.BlockStatement => new JintBlockStatement((NestedBlockStatement) statement),
@@ -120,6 +123,7 @@ internal abstract class JintStatement
             NodeType.ForStatement => new JintForStatement((ForStatement) statement),
             NodeType.ForInStatement => new JintForInForOfStatement((ForInStatement) statement),
             NodeType.ForOfStatement => new JintForInForOfStatement((ForOfStatement) statement),
+            NodeType.IfStatement when ((IfStatement) statement).Alternate is IfStatement => BuildElseIfChain((IfStatement) statement),
             NodeType.IfStatement => new JintIfStatement((IfStatement) statement),
             NodeType.LabeledStatement => new JintLabeledStatement((LabeledStatement) statement),
             NodeType.SwitchStatement => new JintSwitchStatement((SwitchStatement) statement),
@@ -143,6 +147,35 @@ internal abstract class JintStatement
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Builds an <c>if</c> and the <c>else if</c> chain it heads. The <c>else</c> is a tail position, so the chain is
+    /// built from its last arm up in a loop rather than one frame deeper per arm. Running it still recurses once per
+    /// arm, so in a tree beyond the fixed limit every <see cref="SyntaxNesting.EvaluationProbeInterval"/>th arm that the
+    /// chain continues below is behind a <see cref="JintStackProbeStatement"/>; any other chain runs exactly as before.
+    /// An <c>if</c> without an <c>else if</c> does not come through here: nested ones would need this frame each.
+    /// </summary>
+    private static JintStatement BuildElseIfChain(IfStatement statement)
+    {
+        var arms = new List<IfStatement> { statement };
+        while (arms[arms.Count - 1].Alternate is IfStatement next && next.UserData is not JintStatement)
+        {
+            arms.Add(next);
+        }
+
+        var probed = SyntaxNesting.IsBeyondFixedLimit(statement, arms.Count);
+        JintStatement built = new JintIfStatement(arms[arms.Count - 1]);
+        for (var i = arms.Count - 2; i >= 0; i--)
+        {
+            var position = i + 1;
+            var alternate = probed && position % SyntaxNesting.EvaluationProbeInterval == 0 && position < arms.Count - 1
+                ? new JintStackProbeStatement(built)
+                : built;
+            built = new JintIfStatement(arms[i], alternate);
+        }
+
+        return built;
     }
 
     internal static JsValue? FastResolve(StatementOrExpression statement)

@@ -210,9 +210,19 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
                     or VariableDeclarationKind.Const;
 
             case NodeType.IfStatement:
+                // A chain of `else if` is as long as the script wrote it, so it is followed in a loop.
                 var ifStatement = (IfStatement) statement;
-                return IsTightBranch(ifStatement.Consequent)
-                    && (ifStatement.Alternate is null || IsTightBranch(ifStatement.Alternate));
+                while (IsTightBranch(ifStatement.Consequent))
+                {
+                    if (ifStatement.Alternate is not IfStatement elseIf)
+                    {
+                        return ifStatement.Alternate is null || IsTightBranch(ifStatement.Alternate);
+                    }
+
+                    ifStatement = elseIf;
+                }
+
+                return false;
 
             default:
                 return false;
@@ -724,6 +734,8 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
 
             return false;
         }
+
+        using var nesting = SyntaxNesting.Enter(node);
 
         foreach (var childNode in node.ChildNodes)
         {

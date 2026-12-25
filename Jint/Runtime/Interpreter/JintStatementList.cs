@@ -36,28 +36,26 @@ internal sealed class JintStatementList
     internal int Count => _jintStatements.Length;
     internal JintStatement GetStatement(int index) => _jintStatements[index].Statement;
 
-    public JintStatementList(IFunction function) : this((FunctionBody) function.Body)
-    {
-    }
-
-    public JintStatementList(BlockStatement blockStatement)
-        : this(blockStatement, blockStatement.Body)
+    public JintStatementList(IFunction function)
+        : this((FunctionBody) function.Body, ((FunctionBody) function.Body).Body, probed: JintFunctionDefinition.IsBeyondFixedLimit(function))
     {
     }
 
     public JintStatementList(Program program)
-        : this(null, program.Body, CompletionValueObservability.Observable)
+        : this(null, program.Body, CompletionValueObservability.Observable, probed: SyntaxNesting.IsBeyondFixedLimit(program))
     {
     }
 
     // blockLevel: true for the StatementList of a Block, a CaseClause or a DefaultClause - the
     // syntactic position Annex B B.3.2 gives a function declaration its var-scope alias in. See
     // JintFunctionDeclarationStatement.
+    // probed: true for the body of a script, module or function whose tree is beyond the fixed limit; see SyntaxNesting.
     public JintStatementList(
         Statement? statement,
         in NodeList<Statement> statements,
         CompletionValueObservability? observability = null,
-        bool blockLevel = false)
+        bool blockLevel = false,
+        bool probed = false)
     {
         _statement = statement;
         _observability = observability
@@ -74,6 +72,11 @@ internal sealed class JintStatementList
                 ? JintStatement.BuildBlockLevel(esprimaStatement)
                 : JintStatement.Build(esprimaStatement);
             (stmt as JintExpressionStatement)?.MarkStatementPosition(YieldStatementPosition.StatementList);
+            if (probed)
+            {
+                stmt = new JintStackProbeStatement(stmt);
+            }
+
             // FastResolve pre-evaluates literal return values.
             // Debug mode check moved to Execute loop to preserve stepping behavior.
             var value = JintStatement.FastResolve(esprimaStatement);
