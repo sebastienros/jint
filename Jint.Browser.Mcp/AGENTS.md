@@ -13,7 +13,7 @@ Governs `Jint.Browser.Mcp/`, the `mcp` command and `Jint.Tests.Browser/Mcp/`.
   repair by looking again.
 - **`upload` is the only tool that sends the user's files to a site, and a page can try to instruct the model.** Keep all
   three checks: no upload unless `UploadDirectory` is set; test that the path is inside before you test that it exists;
-  resolve a symbolic link and test again. Set no default directory.
+  resolve every link on the path, a folder as well as the file, and test again. Set no default directory.
 - One `Browser` and one `BrowserAgent` serve one client, over standard input and output. Over HTTP every caller would share
   them, so do not add `ModelContextProtocol.AspNetCore`. A host that wants HTTP configures its own sessions.
 - `BrowserAgent` runs one tool at a time, so that a snapshot cannot describe a document that a click is replacing.
