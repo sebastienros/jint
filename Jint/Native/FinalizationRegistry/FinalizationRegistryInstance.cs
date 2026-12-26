@@ -1,5 +1,5 @@
 using System.Collections.Concurrent;
-using System.Runtime.CompilerServices;
+using Jint.Collections;
 using Jint.Native.Object;
 using Jint.Runtime;
 
@@ -25,7 +25,7 @@ internal sealed record Cell(JsValue WeakRefTarget, JsValue HeldValue, JsValue? U
 /// <b>only</b> from the target-keyed table, or a live unregister token would keep it alive after its target
 /// died and the collection would never be observed at all — which is exactly what the earlier strongly-keyed
 /// token dictionary did. The token table therefore holds the record, never the sentinel, and both tables are
-/// <see cref="ConditionalWeakTable{TKey,TValue}"/>s so that neither target nor token is kept alive by being
+/// <see cref="InvertedWeakTable{TValue}"/>s so that neither target nor token is kept alive by being
 /// registered: "registering an object with itself as its unregister token would not keep the object alive
 /// forever" (the note under https://tc39.es/ecma262/#sec-finalization-registry.prototype.register). The
 /// record is held strongly, which is the other half of that note — <c>cell.[[HeldValue]]</c> is live while
@@ -50,17 +50,17 @@ internal sealed class FinalizationRegistryInstance : ObjectInstance
 
     /// <summary>
     /// The finalization sentinels, keyed by the cell's <c>[[WeakRefTarget]]</c>: a target may be registered
-    /// more than once, so the value is a list. Ephemeron semantics are the whole point — the sentinels for a
-    /// target become unreachable exactly when the target does.
+    /// more than once, so the value is a list. Nothing but the target reaches the sentinels, so they become
+    /// unreachable exactly when it does.
     /// </summary>
-    private readonly ConditionalWeakTable<JsValue, List<Observer>> _cells = new();
+    private readonly InvertedWeakTable<List<Observer>> _cells = new();
 
     /// <summary>
     /// The cells indexed by their <c>[[UnregisterToken]]</c>, for <see cref="Remove"/>. Deliberately holds
     /// <see cref="FinalizationCell"/> records rather than <see cref="Observer"/> sentinels; see the remarks
     /// on the class.
     /// </summary>
-    private readonly ConditionalWeakTable<JsValue, List<FinalizationCell>> _byToken = new();
+    private readonly InvertedWeakTable<List<FinalizationCell>> _byToken = new();
 
     /// <summary>
     /// The cells whose <c>[[WeakRefTarget]]</c> has been observed to be empty and whose callback has not run
@@ -159,7 +159,12 @@ internal sealed class FinalizationRegistryInstance : ObjectInstance
         // belong to the new cycle.
         var finalizationCell = new FinalizationCell(cell.HeldValue, _engine.EventLoopGeneration);
 
-        var observers = _cells.GetOrCreateValue(cell.WeakRefTarget);
+        if (!_cells.TryGetValue(cell.WeakRefTarget, out var observers))
+        {
+            observers = new List<Observer>();
+            _cells.Set(cell.WeakRefTarget, observers);
+        }
+
         observers.Add(new Observer(_self, finalizationCell));
 
         // "If CanBeHeldWeakly(unregisterToken) is false, then ... Set unregisterToken to empty" — the
@@ -170,7 +175,7 @@ internal sealed class FinalizationRegistryInstance : ObjectInstance
             if (!_byToken.TryGetValue(cell.UnregisterToken, out var list))
             {
                 list = new List<FinalizationCell>();
-                _byToken.Add(cell.UnregisterToken, list);
+                _byToken.Set(cell.UnregisterToken, list);
             }
 
             list.Add(finalizationCell);
@@ -264,7 +269,7 @@ internal sealed class FinalizationRegistryInstance : ObjectInstance
 
     /// <summary>
     /// The finalizable sentinel that stands for one cell's <c>[[WeakRefTarget]]</c>. It is stored as the
-    /// value of a <see cref="ConditionalWeakTable{TKey,TValue}"/> entry keyed by that target, so it becomes
+    /// value of an <see cref="InvertedWeakTable{TValue}"/> entry keyed by that target, so it becomes
     /// unreachable exactly when the target does and its finalizer running is the engine's only way of
     /// learning that the target was collected.
     /// </summary>

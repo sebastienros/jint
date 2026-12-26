@@ -29,13 +29,6 @@
     // clock, and beside a full run a file can time out only because others use the processors. One that
     // passes alone belongs in _slowTestFiles of Test262Test.cs.
 
-    // Would take about an hour, in .NET's garbage collector and not in the interpreter: the file links
-    // 99,999 keys through one WeakMap, and the time of a collection grows with the square of the length of
-    // such a chain in a ConditionalWeakTable (9 seconds for 5,000 links, 35 for 10,000). LimitExecutionTime
-    // cannot stop a collection. Removed when WeakMap keeps its values where one pass of the collector
-    // finds them.
-    "staging/sm/regress/regress-1507322-deep-weakmap.js",
-
     // Passes, but takes 15 seconds in each mode with the machine to itself, and 4 GB of memory for the
     // two, which is too much for a CI runner. It runs three scripts of 2 to 4 million empty blocks.
     // Removed when a statement costs a fraction of that memory.

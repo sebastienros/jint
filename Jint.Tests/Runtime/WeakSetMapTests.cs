@@ -57,6 +57,82 @@ public class WeakSetMapTests
     }
 
     [Test]
+    public void AKeyKeepsTheValuesOfManyWeakMapsApart()
+    {
+        new Engine().Evaluate("""
+            var result = [];
+            for (var key of [{}, [], () => {}, new Proxy({}, {}), Symbol(), Symbol.iterator, Object.freeze({})]) {
+                var maps = Array.from({ length: 40 }, () => new WeakMap());
+                maps.forEach((map, i) => map.set(key, i));
+                maps.forEach((map, i) => { if (i % 3 === 0) map.delete(key); });
+                maps.forEach((map, i) => { if (i % 6 === 0) map.set(key, -i); });
+                result.push(maps.every((map, i) => {
+                    var present = i % 3 !== 0 || i % 6 === 0;
+                    return map.has(key) === present
+                        && map.get(key) === (present ? (i % 6 === 0 ? -i : i) : undefined)
+                        && map.delete(key) === present
+                        && !map.has(key);
+                }));
+            }
+            result.join();
+            """).AsString().Should().Be("true,true,true,true,true,true,true");
+    }
+
+    [Test]
+    public void AWellKnownSymbolAsAKeyDoesNotCarryItsValueToAnotherEngine()
+    {
+        const string Script = "var map = new WeakMap(); var before = map.has(Symbol.iterator); map.set(Symbol.iterator, 1); before";
+
+        new Engine().Evaluate(Script).AsBoolean().Should().BeFalse();
+        new Engine().Evaluate(Script).AsBoolean().Should().BeFalse();
+    }
+
+    /// <summary>
+    /// The value is stored on its key, beside the symbol properties. Those are replaced as a whole when an intrinsic
+    /// fills in its properties on first use.
+    /// </summary>
+    [TestCase("Math")]
+    [TestCase("JSON")]
+    [TestCase("Array.prototype")]
+    [TestCase("Promise")]
+    public void AKeyKeepsItsValuesWhenItsPropertiesAreCreated(string key)
+    {
+        new Engine().Evaluate($$"""
+            class ReturnsItsArgument { constructor(o) { return o; } }
+            class Stamp extends ReturnsItsArgument { #value = 2; static read(o) { return o.#value; } }
+
+            var map = new WeakMap();
+            map.set({{key}}, 1);
+            new Stamp({{key}});
+            var symbols = Object.getOwnPropertySymbols({{key}}).length;
+            [map.get({{key}}), Stamp.read({{key}}), symbols > 0].join();
+            """).AsString().Should().Be("1,2,true");
+    }
+
+    [Test]
+    public void TheGlobalObjectKeepsItsValuesWhenASnapshotIsRestored()
+    {
+        var engine = new Engine();
+        var snapshot = engine.Advanced.CaptureGlobalSnapshot();
+        var map = engine.Evaluate("globalThis[Symbol()] = 2; new WeakMap([[globalThis, 1]])");
+
+        engine.Advanced.RestoreGlobalSnapshot(snapshot);
+
+        engine.Evaluate("Object.getOwnPropertySymbols(globalThis).length").AsNumber().Should().Be(0);
+        engine.Invoke(engine.Evaluate("map => map.get(globalThis)"), map).AsNumber().Should().Be(1);
+    }
+
+    [Test]
+    public void ScriptDoesNotSeeThatAnObjectIsAKey()
+    {
+        new Engine().Evaluate("""
+            var key = { a: 1 };
+            new WeakMap().set(key, 2);
+            [Reflect.ownKeys(key), JSON.stringify(key), Reflect.ownKeys({ ...key }), Reflect.ownKeys(Object.assign({}, key))].join(' ');
+            """).AsString().Should().Be("a {\"a\":1} a a");
+    }
+
+    [Test]
     public void WeakSetWithInteropObject()
     {
         var engine = new Engine(options => options.Interop.TrackObjectWrapperIdentity = true);
