@@ -10,7 +10,6 @@ namespace Jint.Native.Intl.Data;
 /// </summary>
 internal sealed partial class UnitPatternData
 {
-
     private const string Per = "-per-";
 
     private const string Number = "{0}";
