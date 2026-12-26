@@ -13,18 +13,14 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Jint\Jint.csproj" />
+    <ProjectReference Include="..\Jint.Localization\Jint.Localization.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Acornima.Extras" />
     <PackageReference Include="GitHubActionsTestLogger" />
-    <PackageReference Include="Meziantou.Framework.Globalization.Lists" />
-    <PackageReference Include="Meziantou.Framework.Globalization.Locales" />
-    <PackageReference Include="Meziantou.Framework.Globalization.RelativeTime" />
-    <PackageReference Include="Meziantou.Framework.Globalization.Units" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="Newtonsoft.Json" />
-    <PackageReference Include="NodaTime" />
     <PackageReference Include="NUnit" />
     <PackageReference Include="NUnit3TestAdapter" />
     <PackageReference Include="Test262Harness" />

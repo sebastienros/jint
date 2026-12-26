@@ -67,10 +67,8 @@ public abstract partial class Test262Test
             {
                 cfg.AgentCanSuspend = false;
             }
-            // Lists, relative times, units and default digits for languages other than English
-            cfg.Intl.CldrProvider = MeziantouCldrProvider.Instance;
-            // Use NodaTime for accurate IANA timezone support (sub-minute offsets, historical DST)
-            cfg.Temporal.TimeZoneProvider = NodaTimeZoneProvider.Instance;
+            // The suite asks for languages other than English, and for offsets that .NET does not have on Windows.
+            cfg.UseLocalization();
         });
 
         if (file.Flags.Contains("raw"))
