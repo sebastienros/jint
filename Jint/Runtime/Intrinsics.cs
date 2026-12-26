@@ -140,7 +140,15 @@ public sealed partial class Intrinsics
         // ClrFunction(Engine, ...) constructor that realm's Function.prototype for every function built
         // afterwards, so a global materialized after `new ShadowRealm()` came back wearing a prototype from
         // a realm the script cannot even reach.
-        _engine._originalIntrinsics ??= this;
+        if (_engine._originalIntrinsics is null)
+        {
+            _engine._originalIntrinsics = this;
+        }
+        else
+        {
+            _engine._hasSecondRealm = true;
+            _engine._untouchedPromisePrototype = null;
+        }
 
         Object = new ObjectConstructor(engine, realm);
         Function = new FunctionConstructor(engine, realm, Object.PrototypeObject);

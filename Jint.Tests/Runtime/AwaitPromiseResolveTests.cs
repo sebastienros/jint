@@ -346,6 +346,17 @@ public class AwaitPromiseResolveTests
     [InlineData("Object.setPrototypeOf(p, Object.create(Promise.prototype, { constructor: { value: Other } }));", "other")]
     [InlineData("p.constructor = Other;", "other")]
     [InlineData("p.unrelated = 1;", "same")]
+    // Routes to the same write that end in another method of the engine. Only a plain function's assignment, which nothing
+    // can suspend, stores through the cache of the member it writes.
+    [InlineData("(() => { Promise.prototype.constructor = Other; })();", "other")]
+    [InlineData("const set = c => { Promise.prototype.constructor = c; }; for (const c of [Promise, Promise, Other]) { set(c); if (c === Promise) await Promise.resolve(0); }", "other")]
+    [InlineData("Object.assign(Promise.prototype, { constructor: Other });", "other")]
+    [InlineData("Reflect.set({}, 'constructor', Other, Promise.prototype);", "other")]
+    // An await between a change that is undone and the next one warms the lane again, if it still can be.
+    [InlineData("const set = c => { Promise.prototype.constructor = c; }; set(Other); set(Promise); await Promise.resolve(0); set(Other);", "other")]
+    [InlineData("const set = c => { Promise.prototype.constructor = c; }; delete Promise.prototype.constructor; set(Promise); await Promise.resolve(0); set(Other);", "other")]
+    [InlineData("Object.defineProperty(Promise.prototype, 'constructor', { get() { return Promise; } }); Object.defineProperty(Promise.prototype, 'constructor', { value: Promise, writable: true }); await Promise.resolve(0); (() => { Promise.prototype.constructor = Other; })();", "other")]
+    [InlineData("Promise.prototype[0] = 1; await Promise.resolve(0); (() => { Promise.prototype.constructor = Other; })();", "other")]
     public void ChangingTheConstructorIsSeenByTheNextAwait(string change, string expected)
     {
         // A promise awaited as it is resumes the await before a job queued after it, and one wrapped in a new %Promise%
@@ -371,6 +382,35 @@ public class AwaitPromiseResolveTests
     }
 
     /// <summary>
+    /// <see cref="ChangingTheConstructorIsSeenByTheNextAwait"/> for a host, which can store a descriptor on
+    /// <c>Promise.prototype</c> without a [[DefineOwnProperty]].
+    /// </summary>
+    [Fact(Timeout = 10000)]
+    public void AConstructorAHostStoresIsSeenByTheNextAwait()
+    {
+        var engine = new Engine(options => options.CancellationToken(TestContext.Current.CancellationToken));
+        engine.Evaluate(AwaitOrder("Promise.resolve(1)")).UnwrapIfPromise().AsString().Should().Be("same");
+
+        engine.Evaluate("Promise.prototype").AsObject().FastSetDataProperty("constructor", engine.Evaluate("(function Other() {})"));
+
+        engine.Evaluate(AwaitOrder("Promise.resolve(1)")).UnwrapIfPromise().AsString().Should().Be("other");
+    }
+
+    /// <summary>
+    /// A promise with no prototype has no <c>constructor</c>, so it is wrapped, and with no <c>then</c> either it is what
+    /// the wrapper is fulfilled with, whether or not an await has found an untouched <c>Promise.prototype</c> before.
+    /// </summary>
+    [Theory(Timeout = 10000)]
+    [InlineData("")]
+    [InlineData("await Promise.resolve(0);")]
+    public void APromiseWithoutAPrototypeIsWrapped(string before)
+    {
+        var engine = new Engine(options => options.CancellationToken(TestContext.Current.CancellationToken));
+        engine.Evaluate("(async () => { const p = Object.setPrototypeOf(Promise.resolve(1), null); " + before + " return (await p) === p; })();")
+            .UnwrapIfPromise().AsBoolean().Should().BeTrue();
+    }
+
+    /// <summary>
     /// A promise made in another realm inherits that realm's <c>Promise.prototype</c>, so its <c>constructor</c> is not
     /// the <c>%Promise%</c> the await resolves against, and the await wraps it, as Node does a promise from another
     /// <c>vm</c> context.
@@ -391,16 +431,36 @@ public class AwaitPromiseResolveTests
             ? WithRealm(engine, other, scoped => scoped.Evaluate("Promise.resolve(1)"))
             : engine.Evaluate("Promise.resolve(1)"));
 
-        engine.Evaluate("""
-            (async () => {
-              const log = [];
-              const a = (async () => { await p; log.push('awaited'); })();
-              const b = Promise.resolve().then(() => log.push('queued'));
-              await a;
-              await b;
-              return log[0] === 'awaited' ? 'same' : 'other';
-            })();
-            """).UnwrapIfPromise().AsString().Should().Be(expected);
+        engine.Evaluate(AwaitOrder("p")).UnwrapIfPromise().AsString().Should().Be(expected);
+    }
+
+    /// <summary>
+    /// <see cref="APromiseFromAnotherRealmIsWrapped"/>, from the realm created last: awaits of the first realm's promises
+    /// have warmed the lane before the other realm exists, and that realm wraps them all the same, before and after the
+    /// first realm awaits again.
+    /// </summary>
+    [Fact(Timeout = 10000)]
+    public void ARealmCreatedAfterAnAwaitWrapsThePromisesOfTheFirst()
+    {
+        var host = new RealmHost();
+        var engine = new Engine(options =>
+        {
+            options.UseHostFactory(_ => host);
+            options.CancellationToken(TestContext.Current.CancellationToken);
+        });
+        engine.Evaluate(AwaitOrder("Promise.resolve(1)")).UnwrapIfPromise().AsString().Should().Be("same");
+        var p = engine.Evaluate("Promise.resolve(1)");
+
+        var other = host.CreateAdditionalRealm();
+        other.GlobalObject.Set("p", p);
+
+        using var _ = new AssertionScope();
+        for (var i = 0; i < 2; i++)
+        {
+            WithRealm(engine, other, scoped => scoped.Evaluate(AwaitOrder("p")).UnwrapIfPromise()).AsString().Should().Be("other");
+            WithRealm(engine, other, scoped => scoped.Evaluate(AwaitOrder("Promise.resolve(1)")).UnwrapIfPromise()).AsString().Should().Be("same");
+            engine.Evaluate(AwaitOrder("Promise.resolve(1)")).UnwrapIfPromise().AsString().Should().Be("same");
+        }
     }
 
     /// <summary>
@@ -466,6 +526,22 @@ public class AwaitPromiseResolveTests
             engine.LeaveExecutionContext();
         }
     }
+
+    /// <summary>
+    /// A script that answers whether an await takes <paramref name="promise"/> as it is (<c>same</c>) or wraps it
+    /// (<c>other</c>), told by the job queued right after the await: it runs after the one and before the other.
+    /// </summary>
+    private static string AwaitOrder(string promise) => """
+        (async () => {
+          const log = [];
+          const p1 = PROMISE;
+          const a = (async () => { await p1; log.push('awaited'); })();
+          const b = Promise.resolve().then(() => log.push('queued'));
+          await a;
+          await b;
+          return log[0] === 'awaited' ? 'same' : 'other';
+        })();
+        """.Replace("PROMISE", promise);
 
     private static string Body(Dictionary<string, string> sites, string row)
     {
