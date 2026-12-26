@@ -5,4 +5,5 @@ v4: "Only twelve languages, such as de, fr and es, used 24 hours; en-GB wrote 3:
 v5: "en-GB and, with `Jint.Localization`, cs-CZ, tr-TR, ja-JP and others use 24 hours; es-MX, es-US and others 12."
 todo: "Pass hour12 or `hourCycle` at each call that needs a fixed clock."
 must: true
+also: "the next 4.x"
 refs: [4179, 4190]

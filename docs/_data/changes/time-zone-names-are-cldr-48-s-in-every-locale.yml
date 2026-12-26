@@ -4,4 +4,5 @@ title: "Time zone names are CLDR 48's in every locale"
 v4: "Zone names were English in every locale, some of them stale; en wrote CET."
 v5: "With `Jint.Localization`, names and offsets are the locale's; en writes GMT+1 for Paris."
 todo: "Update recorded output; do not parse zone abbreviations."
+also: "the next 4.x"
 refs: [4882]

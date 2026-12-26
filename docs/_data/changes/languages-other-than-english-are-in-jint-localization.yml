@@ -6,4 +6,5 @@ v5: "Jint alone writes English for every locale, and for every `Options.Culture`
 todo: "If scripts write another language, add the package and call `options.UseLocalization()`."
 restore: "options.UseLocalization();"
 must: true
+also: "the next 4.x"
 refs: [5125]

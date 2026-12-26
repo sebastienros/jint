@@ -4,4 +4,5 @@ title: "Intl reads currency and week data from your provider"
 v4: "`GetCurrencyData` and `GetWeekInfo` on `ICldrProvider` were never called."
 v5: "`Intl.NumberFormat` and `getWeekInfo` use them."
 todo: "Check what your `ICldrProvider` returns; null from `GetCurrencyData` writes the code, such as USD 12.50."
+also: "the next 4.x"
 refs: [3336]

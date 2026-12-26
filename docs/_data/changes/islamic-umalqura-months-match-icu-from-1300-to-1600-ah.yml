@@ -4,4 +4,5 @@ title: "Islamic-umalqura months match ICU from 1300 to 1600 AH"
 v4: "The months come from .NET's `UmAlQuraCalendar`: 1318 to 1500 AH, and other lengths than in browsers."
 v5: "ICU's months for 1300 to 1600 AH, as in browsers. Dates from 1420 to 1450 AH are unchanged."
 todo: "Recompute stored islamic-umalqura fields of dates outside 1420 to 1450 AH, April 1999 to May 2029."
+also: "the next 4.x"
 refs: [5122]

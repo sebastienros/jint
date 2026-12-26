@@ -4,4 +4,5 @@ title: "Compact and scientific notation are localized"
 v4: "Abbreviations for twelve languages, English in the others."
 v5: "CLDR patterns; with `Jint.Localization` for every locale: en-IN 12L, en-GB 1.2m, fr mille; sv writes 1,234×10^3."
 todo: "Find parts by type, not by position; update recorded output."
+also: "the next 4.x"
 refs: [4971]

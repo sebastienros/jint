@@ -13,6 +13,9 @@ Until Jint 5 is released, [register the preview feed](../../guide/preview-packag
 dotnet add package Jint.Localization --prerelease
 ```
 
+Jint 4.x has this package from 4.20, without a preview feed: see
+[Languages other than English](../../4.x/guide/internationalization.md#languages-other-than-english).
+
 ## Use it
 
 <!-- snippet: localization-use -->
@@ -65,7 +68,11 @@ yourself keeps its own rules.
 A `CldrProvider`, `TimeZoneProvider` or `TimeSystem` that you set after `UseLocalization` replaces that part of it. A
 `TimeSystem` that you set before stays too.
 
-To change single names and keep every language, build your provider on the one that is set:
+A provider that implements `ICldrProvider` itself keeps every language for what it does not answer, when you set it after
+`UseLocalization`. If it passes questions on, pass them to the provider that `UseLocalization` has set:
+`DefaultCldrProvider.Instance` knows only English.
+
+To change single names, derive from `DefaultCldrProvider` and build your provider on the one that is set:
 
 <!-- snippet: localization-provider -->
 ```csharp
