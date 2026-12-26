@@ -336,7 +336,7 @@ internal sealed partial class LocalePrototype : Prototype
 
         // 2. Let match be LookupMatchingLocaleByPrefix(%Intl.NumberFormat%.[[AvailableLocales]], « loc.[[Locale]] »).
         var foundLocale = IntlUtilities.BestAvailableLocale(
-            IntlUtilities.GetAvailableLocales(),
+            IntlUtilities.GetAllLocales(Engine),
             UnicodeExtension.RemoveSequence(locale.Locale));
 
         // 4. Else, let list be « "latn" ».
@@ -347,7 +347,7 @@ internal sealed partial class LocalePrototype : Prototype
 
         // 3. If match is not undefined, the numbering systems of foundLocale.
         var preferred = IntlUtilities.GetLocaleDefaultNumberingSystem(Engine, foundLocale) ?? "latn";
-        var native = DefaultNumberingSystemData.NativeOf(foundLocale);
+        var native = DefaultNumberingSystemData.NativeOf(Engine.Options.Intl.LocaleData.DateTimePatterns, foundLocale);
         if (native is null
             || string.Equals(native, preferred, StringComparison.Ordinal)
             || !IntlUtilities.IsSupportedNumberingSystem(Engine, native))

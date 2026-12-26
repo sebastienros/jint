@@ -58,7 +58,7 @@ public sealed partial class Options
         // original each build one and hand two engines two different clocks. Freezing resolves it and this
         // only ever runs on an engine's own frozen options, so the read is a read; it stays because the
         // invariant is the copy's, not the freeze's.
-        clone._timeSystem = TimeSystem;
+        clone._createdTimeSystem = TimeSystem;
 
         // Every part of the copy carries the source's frozen state on its own: the groups through
         // MemberwiseClone, and the registries through OptionsList<T>.Clone. That is what keeps the live door

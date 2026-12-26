@@ -4,6 +4,13 @@ using Jint.Native.Date;
 
 namespace Jint.Runtime;
 
+/// <summary>
+/// The clock, date parser and time zone an engine uses unless the host replaces them. The offsets are .NET's.
+/// </summary>
+/// <remarks>
+/// .NET's offsets are right today, but on Windows they leave out much of a zone's history. The package <c>Jint.Localization</c>
+/// has the tz database's own.
+/// </remarks>
 public class DefaultTimeSystem : ITimeSystem
 {
     private static readonly string[] _defaultFormats = ["yyyy-MM-dd", "yyyy-MM", "yyyy"];
@@ -261,21 +268,22 @@ public class DefaultTimeSystem : ITimeSystem
 
         if (convertToUtcAfter)
         {
-            // datePresentation is local time encoded as epoch milliseconds.
-            // Two-pass conversion to get correct DST offset near transitions.
-            var offset = GetUtcOffset(datePresentation.Value).TotalMilliseconds;
-            var estimatedUtc = (datePresentation - offset).Value;
-            var refinedOffset = GetUtcOffset(estimatedUtc).TotalMilliseconds;
-            datePresentation -= refinedOffset;
+            datePresentation -= this.GetUtcOffsetOfLocalTime(datePresentation.Value).TotalMilliseconds;
         }
 
         epochMilliseconds = datePresentation.Value;
         return true;
     }
 
+    /// <summary>
+    /// Whether this is a time system Jint or <c>Jint.Localization</c> made, whose clock runs no code of the host and cannot throw.
+    /// </summary>
+    internal virtual bool IsShipped => GetType() == typeof(DefaultTimeSystem);
+
+    /// <inheritdoc />
     public virtual TimeSpan GetUtcOffset(long epochMilliseconds)
     {
-        // we have limited capabilities without addon like NodaTime
+        // .NET has no dates outside the years 1 to 9999
         if (epochMilliseconds is < -62135596800000L or > 253402300799999L)
         {
             return this.DefaultTimeZone.BaseUtcOffset;
@@ -283,4 +291,25 @@ public class DefaultTimeSystem : ITimeSystem
 
         return this.DefaultTimeZone.GetUtcOffset(DateTimeOffset.FromUnixTimeMilliseconds(epochMilliseconds));
     }
+}
+
+internal static class TimeSystemExtensions
+{
+    /// <summary>
+    /// The offset of a local time: https://tc39.es/ecma262/#sec-utc-t. The local time read as an instant can have the offset of the
+    /// other side of a change of clocks, so the offset is taken at the instant that one gives.
+    /// </summary>
+    /// <param name="timeSystem">The time system whose zone the time is in.</param>
+    /// <param name="localMilliseconds">The local time, as the milliseconds since the epoch it would be in UTC.</param>
+    internal static TimeSpan GetUtcOffsetOfLocalTime(this ITimeSystem timeSystem, long localMilliseconds)
+    {
+        var estimate = timeSystem.GetUtcOffset(localMilliseconds);
+        return timeSystem.GetUtcOffset(localMilliseconds - (long) estimate.TotalMilliseconds);
+    }
+
+    /// <summary>
+    /// The local time of an instant in the engine's zone, https://tc39.es/ecma262/#sec-localtime for a <see cref="DateTime"/>.
+    /// </summary>
+    internal static DateTime ToLocalTime(this ITimeSystem timeSystem, DateTime utc)
+        => utc.Shift(timeSystem.GetUtcOffset(utc.ToEpochMilliseconds()));
 }

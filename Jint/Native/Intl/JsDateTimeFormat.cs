@@ -171,6 +171,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
     /// Gets the CLDR provider from engine options.
     /// </summary>
     private ICldrProvider CldrProvider => _engine.Options.Intl.CldrProvider;
+    private Data.CldrDataSet LocaleData => _engine.Options.Intl.LocaleData;
 
     /// <summary>
     /// The resolved calendar's own month names, one array per textual style, asked for once each and only by
@@ -275,20 +276,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
             return default;
         }
 
-        // Apply the offset, saturating rather than throwing: the last instant DateTime can hold has no DateTime to
-        // land on once a positive offset is added, and Add answers that with an ArgumentOutOfRangeException - a CLR
-        // exception, which leaves engine.Evaluate without ever reaching a script try/catch.
-        var shiftedTicks = dateTime.Ticks + offsetNanoseconds / 100;
-        if (shiftedTicks < DateTime.MinValue.Ticks)
-        {
-            shiftedTicks = DateTime.MinValue.Ticks;
-        }
-        else if (shiftedTicks > DateTime.MaxValue.Ticks)
-        {
-            shiftedTicks = DateTime.MaxValue.Ticks;
-        }
-
-        return new DateTime(shiftedTicks, DateTimeKind.Unspecified);
+        return dateTime.Shift(new TimeSpan(offsetNanoseconds / 100));
     }
 
     private static BigInteger EpochNanosecondsOf(DateTime dateTime) => (BigInteger) (dateTime.Ticks - DateConstructor.Epoch.Ticks) * 100;
@@ -315,29 +303,57 @@ internal sealed class JsDateTimeFormat : ObjectInstance
 
         try
         {
-            var at = EpochNanosecondsOf(instant);
-            var offset = provider.GetOffsetNanosecondsFor(timeZoneId, at);
+            var offset = provider.GetOffsetNanosecondsFor(timeZoneId, EpochNanosecondsOf(instant));
             if (timeZoneInfo is not null && offset == timeZoneInfo.GetUtcOffset(instant).Ticks * 100)
             {
                 return IsDaylightSavingTime(timeZoneInfo, instant);
             }
 
-            // A transition at the instant itself starts the interval the instant is in.
-            if (provider.GetPreviousTransition(timeZoneId, at + 1) is not { } previous
-                || provider.GetNextTransition(timeZoneId, at) is not { } next
-                || next - previous >= NanosecondsPerYear)
-            {
-                return false;
-            }
-
-            return offset > provider.GetOffsetNanosecondsFor(timeZoneId, previous - 1)
-                   && offset > provider.GetOffsetNanosecondsFor(timeZoneId, next);
+            return IsSummerOffset(provider, timeZoneId, EpochNanosecondsOf(instant), offset);
         }
         catch (ArgumentException)
         {
             // The format already took this zone's offset from the provider; a name is no reason to fail it now.
             return false;
         }
+    }
+
+    private static bool IsSummerOffset(ITimeZoneProvider provider, string timeZoneId, BigInteger at, long offset)
+    {
+        // A transition at the instant itself starts the interval the instant is in.
+        if (provider.GetPreviousTransition(timeZoneId, at + 1) is not { } previous
+            || provider.GetNextTransition(timeZoneId, at) is not { } next
+            || next - previous >= NanosecondsPerYear)
+        {
+            return false;
+        }
+
+        return offset > provider.GetOffsetNanosecondsFor(timeZoneId, previous - 1)
+               && offset > provider.GetOffsetNanosecondsFor(timeZoneId, next);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="instant"/> is summer time in the engine's zone, whose offsets are its time system's: by the zone's
+    /// .NET rules where the two agree on the offset, and otherwise as for a named zone. An instant that is not in UTC is the
+    /// zone's own local time, which only .NET's rules are asked about.
+    /// </summary>
+    internal static bool IsDaylightSavingTime(Options options, DateTime instant)
+    {
+        var timeSystem = options.TimeSystem;
+        var zone = timeSystem.DefaultTimeZone;
+        if (instant.Kind != DateTimeKind.Utc)
+        {
+            return IsDaylightSavingTime(zone, instant);
+        }
+
+        var offset = timeSystem.GetUtcOffset(instant.ToEpochMilliseconds());
+        if (offset == zone.GetUtcOffset(instant))
+        {
+            return IsDaylightSavingTime(zone, instant);
+        }
+
+        var provider = options.Temporal.TimeZoneProvider;
+        return IsSummerOffset(provider, TemporalHelpers.TimeZoneIdentifierOf(zone, provider), EpochNanosecondsOf(instant), offset.Ticks * 100);
     }
 
     // Per zone, its adjustment rules whose daylight saving time is negative: tzdata's own data gives Europe/Dublin Irish
@@ -402,11 +418,11 @@ internal sealed class JsDateTimeFormat : ObjectInstance
         return false;
     }
 
-    private static bool ObservesDaylightSavingTime(TimeZoneInfo zone, DateTime instant)
+    private static bool ObservesDaylightSavingTime(Options options, DateTime instant)
     {
         foreach (var days in DaylightSavingTimeProbeDays)
         {
-            if (TryAddDays(instant, days, out var at) && IsDaylightSavingTime(zone, at))
+            if (TryAddDays(instant, days, out var at) && IsDaylightSavingTime(options, at))
             {
                 return true;
             }
@@ -922,7 +938,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
             return -1;
         }
 
-        var keys = Data.DateTimeCalendarPatternData.Shared.EraKeys(index);
+        var keys = LocaleData.DateTimeCalendarPatterns.EraKeys(index);
         for (var i = 0; i < keys.Length; i++)
         {
             if (string.Equals(keys[i], key, StringComparison.Ordinal))
@@ -970,9 +986,8 @@ internal sealed class JsDateTimeFormat : ObjectInstance
         }
         else if (dateTime.Kind == DateTimeKind.Utc)
         {
-            // No explicit timezone: convert UTC to engine's default timezone
-            var defaultTz = _engine.Options.TimeSystem.DefaultTimeZone;
-            dateTime = TimeZoneInfo.ConvertTimeFromUtc(dateTime, defaultTz);
+            // No explicit timezone: convert UTC to engine's default timezone, as Date does
+            dateTime = _engine.Options.TimeSystem.ToLocalTime(dateTime);
         }
 
         // A conversion can carry the representative date over a year boundary - an instant just
@@ -1059,12 +1074,12 @@ internal sealed class JsDateTimeFormat : ObjectInstance
         // No explicit timezone: use the engine's default timezone, an IANA or a Windows one, which CLDR knows by its zone
         var defaultTz = _engine.Options.TimeSystem.DefaultTimeZone;
         var defaultTzId = defaultTz.Id;
-        var defaultIsDst = !generic && IsDaylightSavingTime(defaultTz, instant);
+        var defaultIsDst = !generic && IsDaylightSavingTime(_engine.Options, instant);
 
         // A value the engine's zone did not convert is its wall clock; a metazone is chosen by the instant in UTC.
         var utc = instant.Kind == DateTimeKind.Utc ? instant : dateTime - OffsetOf(dateTime, instant);
         var defaultCldrName = generic
-            ? Data.MetaZoneData.GetGenericName(ZoneNames, defaultTzId, utc, longName, ObservesDaylightSavingTime(defaultTz, instant))
+            ? Data.MetaZoneData.GetGenericName(ZoneNames, defaultTzId, utc, longName, ObservesDaylightSavingTime(_engine.Options, instant))
             : Data.MetaZoneData.GetSpecificName(ZoneNames, defaultTzId, utc, defaultIsDst, longName);
         if (defaultCldrName != null)
         {
@@ -1094,7 +1109,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
     }
 
     /// <summary>This formatter's locale's time zone names, read the first time a zone is named.</summary>
-    private Data.TimeZoneNames ZoneNames => _zoneNames ??= Data.TimeZoneNameData.Shared.GetNames(Locale);
+    private Data.TimeZoneNames ZoneNames => _zoneNames ??= LocaleData.TimeZoneNames.GetNames(Locale);
 
     /// <summary>
     /// An offset in the locale's GMT format, as ICU's <c>TimeZoneFormat::formatOffsetLocalizedGMT</c> writes it: the locale's
@@ -1250,7 +1265,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
         var hourCycle = Hour is null ? "h23" : ResolvedHourCycle;
         var skeleton = DateTimePatternGenerator.Skeleton.FromOptions(
             Weekday, Era, Year, Month, Day, DayPeriod, Hour, Minute, Second, FractionalSecondDigits, TimeZoneName, hourCycle);
-        return _componentPattern = DateTimePatternGenerator.ForLocale(Locale, Calendar).GetPattern(skeleton, hourCycle, _numberingSystem.DecimalSeparator);
+        return _componentPattern = LocaleData.PatternGenerators.ForLocale(Locale, Calendar).GetPattern(skeleton, hourCycle, _numberingSystem.DecimalSeparator);
     }
 
     /// <summary>
@@ -1303,7 +1318,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
 
         // The hour cycle is looked up only by a formatter that writes an hour, which is one with a timeStyle.
         var hourCycle = TimeStyle is null ? "h23" : ResolvedHourCycle;
-        var generator = DateTimePatternGenerator.ForLocale(Locale, Calendar);
+        var generator = LocaleData.PatternGenerators.ForLocale(Locale, Calendar);
         var decimalSeparator = _numberingSystem.DecimalSeparator;
         var style = _stylePattern ??= generator.GetStylePattern(StyleWidth(DateStyle), StyleWidth(TimeStyle), hourCycle, decimalSeparator);
         if (allowed == DateTimeFormatFields.All)
@@ -1509,7 +1524,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
             return text;
         }
 
-        var leapMonth = DateTimePatternGenerator.ForLocale(Locale, Calendar).Data.CyclicYears!;
+        var leapMonth = LocaleData.PatternGenerators.ForLocale(Locale, Calendar).Data.CyclicYears!;
         return length < 3
             ? leapMonth.LeapMonthNumber(text)
             : leapMonth.LeapMonthName(
@@ -1540,7 +1555,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
                 return names![era];
             }
 
-            var gregorian = DateTimePatternGenerator.ForLocale(Locale).GetEraNames(DateTimeFormatPattern.NameWidth(length, allowsShort: false));
+            var gregorian = LocaleData.PatternGenerators.ForLocale(Locale).GetEraNames(DateTimeFormatPattern.NameWidth(length, allowsShort: false));
             return gregorian[(originalYear ?? dateTime.Year) <= 0 ? 0 : 1];
         }
 
@@ -1588,7 +1603,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
     private string[]?[]? GetHostNames(DateTimePatternRun[] runs)
     {
         var provider = CldrProvider;
-        if (ReferenceEquals(provider, DefaultCldrProvider.Instance))
+        if (DefaultCldrProvider.IsShipped(provider))
         {
             return null;
         }
@@ -1843,14 +1858,13 @@ internal sealed class JsDateTimeFormat : ObjectInstance
 
     /// <summary>
     /// The offset of this formatter's zone, or of the engine's, at the instant formatted - what its wall clock was moved by,
-    /// from the engine's time zone provider or the engine's zone - for a <c>longOffset</c> or <c>shortOffset</c> name, and for
-    /// a zone CLDR names but not in the form asked for. A value the engine's zone did not convert is its local time, whose
-    /// offset the zone gives.
+    /// from the engine's time zone provider or its time system - for a <c>longOffset</c> or <c>shortOffset</c> name, and for
+    /// a zone CLDR names but not in the form asked for. A value the engine's zone did not convert is its local time.
     /// </summary>
     private TimeSpan OffsetOf(DateTime wallClock, DateTime instant)
         => instant.Kind == DateTimeKind.Utc
             ? wallClock - instant
-            : _engine.Options.TimeSystem.DefaultTimeZone.GetUtcOffset(DateTime.SpecifyKind(wallClock, DateTimeKind.Unspecified));
+            : _engine.Options.TimeSystem.GetUtcOffsetOfLocalTime(wallClock.ToEpochMilliseconds());
 
     /// <summary>
     /// The range patterns of the format record whose pattern is <paramref name="format"/>, built for this locale, pattern
@@ -1865,7 +1879,7 @@ internal sealed class JsDateTimeFormat : ObjectInstance
         }
 
         // The calendar's own generator, whose interval patterns are the calendar's (a style range too).
-        _intervalFormat = DateTimePatternGenerator.ForLocale(Locale, Calendar).GetIntervalFormat(
+        _intervalFormat = LocaleData.PatternGenerators.ForLocale(Locale, Calendar).GetIntervalFormat(
             format,
             format.Hour is null ? "h23" : ResolvedHourCycle,
             _numberingSystem.DecimalSeparator);
