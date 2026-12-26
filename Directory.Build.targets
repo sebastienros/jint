@@ -4,7 +4,7 @@
     A package that uses internals of another one works with exactly the version it was built with. The SDK packs a project
     reference as a lower bound and has no setting for anything else, so ExactPackageVersion="true" on a ProjectReference makes
     its dependency [x.y.z] here. The version is the referenced project's own. _GetProjectReferenceVersions is a private target
-    of NuGet's pack targets: the step "Packages" of pr.yml fails when it no longer runs.
+    of NuGet's pack targets: the job "packages" of pr.yml fails when it no longer runs.
   -->
   <Target Name="PackExactProjectReferences" AfterTargets="_GetProjectReferenceVersions">
     <PropertyGroup>

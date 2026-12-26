@@ -106,3 +106,50 @@ jobs:
     - name: Test Jint.Tests.PublicInterface
       run: dotnet test Jint.Tests.PublicInterface/Jint.Tests.PublicInterface.csproj --configuration Release --logger "console;verbosity=quiet" --logger "GitHubActions;summary-include-passed=false;summary-include-skipped=false"
 
+  # What no test sees: the packages themselves. Jint.Localization uses internals of Jint, so its dependency has to be the
+  # version it was built with and no other, and the licenses of the CLDR data have to go with every copy of it.
+  packages:
+
+    name: 'linux - packages'
+
+    runs-on: ubuntu-latest
+
+    steps:
+
+    - name: Checkout source code
+      uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Setup NET
+      uses: actions/setup-dotnet@v6.1.0
+      with:
+        global-json-file: global.json
+
+    - name: Pack
+      run: |
+        for project in Jint Jint.Localization; do
+          dotnet pack $project/$project.csproj --output artifacts/packages --configuration Release -p:Version=4.99.1
+        done
+
+    - name: Check the dependency on Jint and the licenses
+      shell: pwsh
+      run: |
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        function Read-Entry($package, $name) {
+          $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path "artifacts/packages/$package.4.99.1.nupkg"))
+          try {
+            $entry = $zip.GetEntry($name)
+            if (-not $entry) { throw "$package has no $name" }
+            $reader = [System.IO.StreamReader]::new($entry.Open())
+            return $reader.ReadToEnd()
+          }
+          finally { $zip.Dispose() }
+        }
+        foreach ($package in 'Jint', 'Jint.Localization') {
+          if ((Read-Entry $package 'CREDITS.txt') -notmatch 'Unicode CLDR') { throw "$package has no license of the CLDR data" }
+        }
+        $dependency = ([xml](Read-Entry 'Jint.Localization' 'Jint.Localization.nuspec')).package.metadata.dependencies.group.dependency |
+          Where-Object id -eq 'Jint'
+        if ($dependency.version -ne '[4.99.1]') { throw "Jint.Localization depends on Jint '$($dependency.version)', not on exactly [4.99.1]" }
+        Write-Host "Jint.Localization 4.99.1 depends on Jint $($dependency.version)"
