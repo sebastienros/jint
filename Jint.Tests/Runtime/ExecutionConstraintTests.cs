@@ -1,4 +1,5 @@
-﻿using Jint.Constraints;
+﻿using System.Text.RegularExpressions;
+using Jint.Constraints;
 using Jint.Native;
 using Jint.Native.Function;
 using Jint.Runtime;
@@ -7,6 +8,52 @@ namespace Jint.Tests.Runtime;
 
 public class ExecutionConstraintTests
 {
+    /// <summary>A regexp on a .NET <see cref="Regex"/> the host built, which no script pattern reaches.</summary>
+    private static void SetHostRegex(Engine engine, string pattern, string flags)
+        => engine.SetValue("host", engine.Intrinsics.RegExp.Construct(new Regex(pattern), pattern, flags));
+
+    [TestCase("input.replaceAll('a', 'b')")]
+    [TestCase("input.replace(host, 'b')")]
+    [TestCase("input.replaceAll(host, 'b')")]
+    [TestCase("input.replace(host, Boolean)")]
+    public void NativeReplacementChargesTheStatementLimit(string script)
+    {
+        var engine = new Engine(cfg => cfg.LimitStatements(2));
+        SetHostRegex(engine, "a", "g");
+        engine.SetValue("input", new string('a', 40_000));
+
+        Invoking(() => engine.Evaluate(script)).Should().ThrowExactly<StatementsCountOverflowException>();
+    }
+
+    [TestCase("input.replaceAll('a', 'b')")]
+    [TestCase("input.replace(host, 'b')")]
+    [TestCase("input.replace(host, Boolean)")]
+    public void NativeReplacementBelowTheCheckIntervalChargesNothing(string script)
+    {
+        var engine = new Engine(cfg => cfg.LimitStatements(2));
+        SetHostRegex(engine, "a", "g");
+        engine.SetValue("input", new string('a', 9_999));
+
+        Invoking(() => engine.Evaluate(script)).Should().NotThrow();
+    }
+
+    // The statement limit would end the scan first if the array size were checked only when it is over.
+    [TestCase("/a/g", "g")]
+    [TestCase("/a/gy", "g")]
+    [TestCase("host", "g")]
+    [TestCase("host", "gy")]
+    public void GlobalMatchChecksTheArraySizeWhileItScans(string regexp, string hostFlags)
+    {
+        var engine = new Engine(cfg => cfg.LimitStatements(2).Constraints.MaxArraySize = 4);
+        SetHostRegex(engine, "a", hostFlags);
+
+        engine.SetValue("input", "aaaa");
+        engine.Evaluate($"input.match({regexp}).length").Should().Be(4);
+
+        engine.SetValue("input", new string('a', 40_000));
+        Invoking(() => engine.Evaluate($"input.match({regexp})")).Should().ThrowExactly<MemoryLimitExceededException>();
+    }
+
     [Test]
     public void ShouldThrowStatementCountOverflow()
     {

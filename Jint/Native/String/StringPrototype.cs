@@ -1532,8 +1532,13 @@ internal sealed partial class StringPrototype : StringInstance
             var newValue = replaceValue.ToString();
             if (!newValue.Contains('$') && searchString.Length > 0)
             {
-                // just plain old string replace
-                return thisString.Replace(searchString, newValue);
+                // string.Replace neither checks a constraint nor bounds its result, so it takes only what needs neither.
+                var maxMatches = thisString.Length / searchString.Length;
+                if ((maxMatches < ConstraintCheckInterval || (_engine._constraints.Length == 0 && !_engine.ObservesNativeSteps))
+                    && thisString.Length + (long) maxMatches * System.Math.Max(0, newValue.Length - searchString.Length) <= JsString.MaxLength)
+                {
+                    return thisString.Replace(searchString, newValue);
+                }
             }
         }
 

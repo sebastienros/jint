@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using Jint.Native.Array;
 using Jint.Native.Number;
 using Jint.Native.Object;
 using Jint.Native.String;
@@ -375,8 +376,15 @@ internal sealed partial class RegExpPrototype : Prototype
             string result;
             if (functionalReplace)
             {
+                var replacedCount = 0;
+
                 string Evaluator(Match match)
                 {
+                    if (++replacedCount % ConstraintCheckInterval == 0)
+                    {
+                        _engine.Constraints.Check();
+                    }
+
                     var actualGroupCount = GetActualRegexGroupCount(rei, match);
 
                     ObjectInstance? groups = null;
@@ -424,7 +432,7 @@ internal sealed partial class RegExpPrototype : Prototype
 
                 result = rei.HostRegex!.Replace(s, Evaluator, count);
             }
-            else if (global && _engine.ObservesNativeSteps)
+            else if (global && (_engine.ObservesNativeSteps || (_engine._constraints.Length != 0 && s.Length >= ConstraintCheckInterval - 1)))
             {
                 result = ReplaceLiteralInterruptibly(rei.HostRegex!, s, TypeConverter.ToString(replaceValue));
             }
@@ -905,11 +913,32 @@ internal sealed partial class RegExpPrototype : Prototype
     /// overload avoids, so only an engine with something to observe comes here.
     /// </summary>
     private string ReplaceLiteralInterruptibly(Regex regex, string s, string replacement)
-        => regex.Replace(s, _ =>
+    {
+        var matchCount = 0;
+        return regex.Replace(s, _ =>
         {
             _engine.CheckAmortizedConstraintsAfterNativeStep();
+            if (++matchCount % ConstraintCheckInterval == 0)
+            {
+                _engine.Constraints.Check();
+            }
+
             return replacement;
         });
+    }
+
+    /// <summary>
+    /// Refuses the next match of a global match once the result holds <c>MaxArraySize</c> of them, instead of
+    /// collecting the rest of the subject for an array that cannot be built.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void ThrowIfMatchesFillTheArray(int count)
+    {
+        if ((uint) count >= _engine.Options.Constraints.MaxArraySize)
+        {
+            ArrayInstance.ThrowMaximumArraySizeReachedException(_engine, (uint) count + 1);
+        }
+    }
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-getsubstitution
@@ -2020,6 +2049,7 @@ internal sealed partial class RegExpPrototype : Prototype
                         break;
                     }
 
+                    ThrowIfMatchesFillTheArray(builder.Length);
                     builder.Add(match.Value);
                     expectedIndex = match.Index + System.Math.Max(match.Length, 1);
                 }
@@ -2078,6 +2108,7 @@ internal sealed partial class RegExpPrototype : Prototype
 
                         var matchIndex = ranges[i].Index;
                         var matchLength = ranges[i].Length;
+                        ThrowIfMatchesFillTheArray(builder.Length);
                         builder.Add(s.Substring(matchIndex, matchLength));
                         lastMatchIndex = matchIndex;
                         lastMatchLength = matchLength;
@@ -2101,6 +2132,7 @@ internal sealed partial class RegExpPrototype : Prototype
                         break;
                     }
 
+                    ThrowIfMatchesFillTheArray(builder.Length);
                     builder.Add(s.Substring(matchIndex, matchLength));
                     lastMatchIndex = matchIndex;
                     lastMatchLength = matchLength;
