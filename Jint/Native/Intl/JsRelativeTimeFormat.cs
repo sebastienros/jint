@@ -62,11 +62,6 @@ internal sealed class JsRelativeTimeFormat : ObjectInstance
     internal CultureInfo CultureInfo { get; }
 
     /// <summary>
-    /// Gets the CLDR provider from engine options.
-    /// </summary>
-    private ICldrProvider CldrProvider => _engine.Options.Intl.CldrProvider;
-
-    /// <summary>
     /// Formats a relative time value.
     /// </summary>
     /// <remarks>
@@ -94,63 +89,7 @@ internal sealed class JsRelativeTimeFormat : ObjectInstance
         // Per ECMA-402 17.5.2 step 11: Use PartitionNumberPattern for formatting
         var formattedNumber = NumberFormat.Format(absValue);
 
-        // Try to get patterns from CLDR provider
-        var patterns = CldrProvider.GetRelativeTimePatterns(Locale, unit, Style);
-        if (patterns != null)
-        {
-            string pattern;
-
-            // Use plural rules if available
-            if (patterns.FuturePatterns != null || patterns.PastPatterns != null)
-            {
-                // Get plural form using PluralRules logic
-                var pluralForm = GetPluralForm(absValue);
-
-                var patternsDict = isPast ? patterns.PastPatterns : patterns.FuturePatterns;
-                if (patternsDict != null)
-                {
-                    // Try exact plural form, fallback to "other"
-                    if (!patternsDict.TryGetValue(pluralForm, out pattern!))
-                    {
-                        pattern = patternsDict.TryGetValue("other", out var fallback) ? fallback : "";
-                    }
-                }
-                else
-                {
-                    pattern = "";
-                }
-            }
-            else
-            {
-                // Legacy: simple plural check (backwards compatibility)
-                var plural = absValue != 1;
-                pattern = isPast
-                    ? (plural ? patterns.PastPlural : patterns.Past)
-                    : (plural ? patterns.FuturePlural : patterns.Future);
-            }
-
-            return pattern.Replace("{0}", formattedNumber);
-        }
-
-        // Fallback to hardcoded patterns
-        var isEnglish = Locale.StartsWith("en", StringComparison.OrdinalIgnoreCase);
-        var unitName = GetUnitName(unit, absValue != 1);
-
-        if (isEnglish)
-        {
-            if (isPast)
-            {
-                return $"{formattedNumber} {unitName} ago";
-            }
-            return $"in {formattedNumber} {unitName}";
-        }
-
-        // For non-English, use a simple format
-        if (isPast)
-        {
-            return $"-{formattedNumber} {unitName}";
-        }
-        return $"+{formattedNumber} {unitName}";
+        return GetPattern(absValue, unit, isPast).Replace("{0}", formattedNumber);
     }
 
     /// <summary>
@@ -171,83 +110,37 @@ internal sealed class JsRelativeTimeFormat : ObjectInstance
             return result;
         }
 
-        // Try to get patterns from CLDR provider
-        var patterns = CldrProvider.GetRelativeTimePatterns(Locale, unit, Style);
-        if (patterns != null)
-        {
-            string pattern;
-
-            // Use plural rules if available
-            if (patterns.FuturePatterns != null || patterns.PastPatterns != null)
-            {
-                // Get plural form using PluralRules logic
-                var pluralForm = GetPluralForm(absValue);
-
-                var patternsDict = isPast ? patterns.PastPatterns : patterns.FuturePatterns;
-                if (patternsDict != null)
-                {
-                    // Try exact plural form, fallback to "other"
-                    if (!patternsDict.TryGetValue(pluralForm, out pattern!))
-                    {
-                        pattern = patternsDict.TryGetValue("other", out var fallback) ? fallback : "";
-                    }
-                }
-                else
-                {
-                    pattern = "";
-                }
-            }
-            else
-            {
-                // Legacy: simple plural check (backwards compatibility)
-                var plural = absValue != 1;
-                pattern = isPast
-                    ? (plural ? patterns.PastPlural : patterns.Past)
-                    : (plural ? patterns.FuturePlural : patterns.Future);
-            }
-
-            // Parse the pattern and create parts
-            // Pattern format: "in {0} days" or "{0} days ago"
-            FormatPatternToParts(engine, result, ref index, pattern, absValue, unit);
-            return result;
-        }
-
-        // Fallback to hardcoded patterns
-        var isEnglish = Locale.StartsWith("en", StringComparison.OrdinalIgnoreCase);
-        var unitName = GetUnitName(unit, absValue != 1);
-
-        if (isEnglish)
-        {
-            if (isPast)
-            {
-                // "X units ago"
-                AddNumberParts(engine, result, ref index, absValue, unit, CultureInfo, NumberingSystem);
-                AddLiteralPart(engine, result, ref index, $" {unitName} ago");
-            }
-            else
-            {
-                // "in X units"
-                AddLiteralPart(engine, result, ref index, "in ");
-                AddNumberParts(engine, result, ref index, absValue, unit, CultureInfo, NumberingSystem);
-                AddLiteralPart(engine, result, ref index, $" {unitName}");
-            }
-        }
-        else
-        {
-            // Simple format for non-English
-            if (isPast)
-            {
-                AddLiteralPart(engine, result, ref index, "-");
-            }
-            else
-            {
-                AddLiteralPart(engine, result, ref index, "+");
-            }
-            AddNumberParts(engine, result, ref index, absValue, unit, CultureInfo, NumberingSystem);
-            AddLiteralPart(engine, result, ref index, $" {unitName}");
-        }
-
+        FormatPatternToParts(engine, result, ref index, GetPattern(absValue, unit, isPast), absValue, unit);
         return result;
+    }
+
+    /// <summary>
+    /// The pattern a value is written into, such as "in {0} days": the provider's, or CLDR's where it has none.
+    /// </summary>
+    private string GetPattern(double absValue, string unit, bool isPast)
+    {
+        var intl = _engine.Options.Intl;
+        var patterns = intl.CldrProvider.GetRelativeTimePatterns(Locale, unit, Style)
+                       ?? intl.LocaleData.RelativeTimePatterns.GetLocale(Locale).GetPatterns(unit, Style)!;
+
+        if (patterns.FuturePatterns is null && patterns.PastPatterns is null)
+        {
+            // A provider that tells one from many alone.
+            var plural = absValue != 1;
+            return isPast
+                ? (plural ? patterns.PastPlural : patterns.Past)
+                : (plural ? patterns.FuturePlural : patterns.Future);
+        }
+
+        var byCategory = isPast ? patterns.PastPatterns : patterns.FuturePatterns;
+        if (byCategory is null)
+        {
+            return "";
+        }
+
+        return byCategory.TryGetValue(GetPluralForm(absValue), out var pattern) || byCategory.TryGetValue("other", out pattern)
+            ? pattern
+            : "";
     }
 
     /// <summary>
@@ -326,66 +219,12 @@ internal sealed class JsRelativeTimeFormat : ObjectInstance
         return phrase is not null;
     }
 
+    /// <summary>The provider's phrase, or CLDR's where it has none.</summary>
     private string? GetSpecialPhrase(int value, string unit, bool isPast)
     {
-        // Try to get special phrase from CLDR provider
-        var phrase = CldrProvider.GetRelativeTimeSpecialPhrase(Locale, unit, value, isPast, Style);
-        if (phrase != null)
-        {
-            return phrase;
-        }
-
-        // Fallback to hardcoded English phrases
-        if (!Locale.StartsWith("en", StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        // English special phrases per CLDR
-        // second/minute/hour only have special form for 0
-        // day/week/month/quarter/year have special forms for -1, 0, 1
-        if (value == 0)
-        {
-            return unit switch
-            {
-                "second" => "now",
-                "minute" => "this minute",
-                "hour" => "this hour",
-                "day" => "today",
-                "week" => "this week",
-                "month" => "this month",
-                "quarter" => "this quarter",
-                "year" => "this year",
-                _ => null
-            };
-        }
-
-        if (value == 1)
-        {
-            if (isPast)
-            {
-                return unit switch
-                {
-                    "day" => "yesterday",
-                    "week" => "last week",
-                    "month" => "last month",
-                    "quarter" => "last quarter",
-                    "year" => "last year",
-                    _ => null
-                };
-            }
-            return unit switch
-            {
-                "day" => "tomorrow",
-                "week" => "next week",
-                "month" => "next month",
-                "quarter" => "next quarter",
-                "year" => "next year",
-                _ => null
-            };
-        }
-
-        return null;
+        var intl = _engine.Options.Intl;
+        return intl.CldrProvider.GetRelativeTimeSpecialPhrase(Locale, unit, value, isPast, Style)
+               ?? intl.LocaleData.RelativeTimePatterns.GetLocale(Locale).GetPhrase(unit, Style, isPast ? -value : value);
     }
 
     /// <summary>
@@ -394,66 +233,4 @@ internal sealed class JsRelativeTimeFormat : ObjectInstance
     /// </summary>
     private string GetPluralForm(double value)
         => Data.PluralRulesData.Select(Locale, ordinal: false, NumberFormat.PluralOperandsOf(IntlMathematicalValue.Of(value)));
-
-    private string GetUnitName(string unit, bool plural)
-    {
-        var isShort = string.Equals(Style, "short", StringComparison.Ordinal);
-        var isNarrow = string.Equals(Style, "narrow", StringComparison.Ordinal);
-
-        if (isNarrow)
-        {
-            return unit switch
-            {
-                "second" or "seconds" => "s",
-                "minute" or "minutes" => "m",
-                "hour" or "hours" => "h",
-                "day" or "days" => "d",
-                "week" or "weeks" => "w",
-                "month" or "months" => "mo",
-                "quarter" or "quarters" => "q",
-                "year" or "years" => "y",
-                _ => unit
-            };
-        }
-
-        if (isShort)
-        {
-            return unit switch
-            {
-                "second" or "seconds" => "sec.",
-                "minute" or "minutes" => "min.",
-                "hour" or "hours" => "hr.",
-                "day" => plural ? "days" : "day",
-                "days" => "days",
-                "week" or "weeks" => "wk.",
-                "month" or "months" => "mo.",
-                "quarter" => plural ? "qtrs." : "qtr.",
-                "quarters" => "qtrs.",
-                "year" or "years" => "yr.",
-                _ => unit
-            };
-        }
-
-        // Long style
-        return unit switch
-        {
-            "second" => plural ? "seconds" : "second",
-            "seconds" => "seconds",
-            "minute" => plural ? "minutes" : "minute",
-            "minutes" => "minutes",
-            "hour" => plural ? "hours" : "hour",
-            "hours" => "hours",
-            "day" => plural ? "days" : "day",
-            "days" => "days",
-            "week" => plural ? "weeks" : "week",
-            "weeks" => "weeks",
-            "month" => plural ? "months" : "month",
-            "months" => "months",
-            "quarter" => plural ? "quarters" : "quarter",
-            "quarters" => "quarters",
-            "year" => plural ? "years" : "year",
-            "years" => "years",
-            _ => unit
-        };
-    }
 }

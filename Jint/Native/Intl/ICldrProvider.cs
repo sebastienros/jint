@@ -25,7 +25,7 @@ public partial interface ICldrProvider
     /// <param name="locale">The locale identifier.</param>
     /// <param name="unit">Time unit: "second", "minute", "hour", "day", "week", "month", "quarter", "year".</param>
     /// <param name="style">Style: "long", "short", or "narrow".</param>
-    /// <returns>Relative time patterns or null if not available.</returns>
+    /// <returns>Relative time patterns, or null for those of CLDR.</returns>
     RelativeTimePatterns? GetRelativeTimePatterns(string locale, string unit, string style);
 
     /// <summary>
@@ -36,7 +36,7 @@ public partial interface ICldrProvider
     /// <param name="value">The relative value (-1, 0, or 1).</param>
     /// <param name="past">Whether the value represents past time.</param>
     /// <param name="style">Style: "long", "short", or "narrow".</param>
-    /// <returns>Special phrase or null if not available (fallback to numeric format).</returns>
+    /// <returns>Special phrase, or null for that of CLDR, and for a number where CLDR has none.</returns>
     string? GetRelativeTimeSpecialPhrase(string locale, string unit, int value, bool past, string style);
 
     // === Number Formatting (NumberFormat) ===

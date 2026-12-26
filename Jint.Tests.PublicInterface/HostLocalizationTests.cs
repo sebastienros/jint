@@ -276,6 +276,30 @@ public class HostLocalizationTests
         engine.Evaluate("new Date(Date.UTC(2026, 11, 24)).toLocaleDateString('de', { dateStyle: 'full' })")
             .AsString().Should().Be("Thursday, December 24, 2026");
         engine.Evaluate("new Intl.RelativeTimeFormat('de').format(-2, 'day')").AsString().Should().Be("2 days ago");
+        engine.Evaluate("new Intl.RelativeTimeFormat('en-GB', { style: 'short' }).format(-2, 'year')").AsString().Should().Be("2 yr ago");
+        engine.Evaluate("new Intl.ListFormat('de').format(['a', 'b'])").AsString().Should().Be("a + b", "that is its own answer");
+    }
+
+    /// <summary>
+    /// Set after <c>UseLocalization</c>, such a provider keeps every language: it has none of its own to put in their place.
+    /// </summary>
+    [Fact]
+    public void AProviderWrittenFromScratchKeepsTheLanguagesOfTheOneItReplaces()
+    {
+        var engine = new Engine(options =>
+        {
+            options.TimeZone = TimeZoneInfo.Utc;
+            options.Culture = CultureInfo.GetCultureInfo("en-US");
+            options.UseLocalization();
+            options.Intl.CldrProvider = new OneListPattern();
+        });
+
+        engine.Evaluate("new Intl.DateTimeFormat('de').resolvedOptions().locale").AsString().Should().Be("de");
+        engine.Evaluate("new Date(Date.UTC(2026, 11, 24)).toLocaleDateString('de', { dateStyle: 'full' })")
+            .AsString().Should().Be("Donnerstag, 24. Dezember 2026");
+        engine.Evaluate("new Intl.RelativeTimeFormat('de').format(-2, 'day')").AsString().Should().Be("vor 2 Tagen");
+        engine.Evaluate("new Intl.RelativeTimeFormat('de').formatToParts(-2, 'day').map(p => p.value).join('')").AsString().Should().Be("vor 2 Tagen");
+        engine.Evaluate("new Intl.RelativeTimeFormat('de', { numeric: 'auto' }).format(-1, 'day')").AsString().Should().Be("gestern");
         engine.Evaluate("new Intl.ListFormat('de').format(['a', 'b'])").AsString().Should().Be("a + b", "that is its own answer");
     }
 
