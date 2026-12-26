@@ -4,5 +4,5 @@ title: "A throw no longer reads the `stack` property"
 v4: "A throw ran proxy traps and `stack` getters; `JavaScriptStackTrace` could be the result of the getter."
 v5: "A throw runs no script. `JavaScriptStackTrace` is the recorded stack."
 todo: "To get the script's own text, call `ex.Error.Get(\"stack\")` on the thread of the engine."
-also: "the next 4.x"
+also: "4.19.0"
 refs: [4813, 4823]

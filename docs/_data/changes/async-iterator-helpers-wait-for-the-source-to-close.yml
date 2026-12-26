@@ -1,5 +1,5 @@
 page: language
 kind: fix
 title: "Async iterator helpers wait for the source to close"
-also: "the next 4.x"
+also: "4.19.0"
 refs: [4500, 4539]

@@ -1,5 +1,5 @@
 page: clr
 kind: fix
 title: "A constructor can be called without its optional `JsString` parameter"
-also: "the next 4.x"
+also: "4.19.0"
 refs: [5081]

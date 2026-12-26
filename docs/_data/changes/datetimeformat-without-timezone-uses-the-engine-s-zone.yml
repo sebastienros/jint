@@ -4,5 +4,5 @@ title: "`DateTimeFormat` without `timeZone` uses the engine's zone"
 v4: "`Intl.DateTimeFormat` without `timeZone` formatted in and reported the machine's zone, ignoring `Options.TimeZone`."
 v5: "It formats in and reports `Options.TimeZone`, as Date does."
 todo: "Pass `timeZone` where the machine's zone was wanted."
-also: "the next 4.x"
+also: "4.19.0"
 refs: [4865]

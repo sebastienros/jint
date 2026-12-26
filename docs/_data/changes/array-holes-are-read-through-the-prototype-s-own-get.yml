@@ -1,5 +1,5 @@
 page: language
 kind: fix
 title: "Array holes are read through the prototype's own get"
-also: "the next 4.x"
+also: "4.19.0"
 refs: [4566]

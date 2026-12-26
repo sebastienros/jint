@@ -4,5 +4,5 @@ title: "Windows zones are named by their city"
 v4: "FLE Standard Time was named EET and W. Europe Standard Time Antarctica/Troll."
 v5: "They are Europe/Helsinki and Europe/Berlin; other Windows zones have CLDR's name."
 todo: "Update comparisons with, or stored values of, the old names; nothing brings them back."
-also: "the next 4.x"
+also: "4.19.0"
 refs: [4863]

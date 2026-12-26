@@ -4,5 +4,5 @@ title: "Wrapped dictionaries no longer throw .NET exceptions on writes"
 v4: "For non-string keys, writing an unconvertible name or to a read-only dictionary let `ArgumentException` or `NotSupportedException` out of `Evaluate`."
 v5: "With `AllowWrite`, the name becomes a property of the wrapper; a read-only dictionary refuses: ignored, or `TypeError` in strict mode."
 todo: "Remove host catches of `ArgumentException`, `NotSupportedException` and `TargetInvocationException`; use strict mode to notice refused writes."
-also: "the next 4.x"
+also: "4.19.0"
 refs: [4518, 4546]

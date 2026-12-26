@@ -1,5 +1,5 @@
 page: intl
 kind: fix
 title: "`Duration.round` uses the calendar of `relativeTo`"
-also: "the next 4.x"
+also: "4.19.0"
 refs: [3450, 3463]

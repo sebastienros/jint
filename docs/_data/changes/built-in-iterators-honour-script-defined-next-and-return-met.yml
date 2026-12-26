@@ -1,5 +1,5 @@
 page: language
 kind: fix
 title: "Built-in iterators honour script-defined next and return methods"
-also: "the next 4.x"
+also: "4.19.0"
 refs: [4406]

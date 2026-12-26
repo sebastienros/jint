@@ -1,5 +1,5 @@
 page: setup
 kind: fix
 title: "`ReferencedGlobals` lists globals read by parameter and catch defaults"
-also: "the next 4.x"
+also: "4.19.0"
 refs: [5055, 5092]

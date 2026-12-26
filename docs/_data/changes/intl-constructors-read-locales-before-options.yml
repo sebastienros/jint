@@ -4,5 +4,5 @@ title: "`toLocaleDateString` refuses `timeStyle`, `toLocaleTimeString` refuses `
 v4: "Both formatted the style that was passed. Intl constructors read some options before locales."
 v5: "Both are a `TypeError`. Intl constructors read locales first."
 todo: "Call `toLocaleString`, or the method that matches the style."
-also: "the next 4.x"
+also: "4.19.0"
 refs: [4778, 4782]
