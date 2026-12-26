@@ -50,7 +50,7 @@ internal sealed partial class JsNumberFormat
         if (first.IsWrittenAs(in last))
         {
             var body = BodyOf(in start, out var sign);
-            AddRangeParts(result, FinishParts(WritePattern(in body, sign with { ShowApproximately = true })), Shared);
+            AddRangeParts(result, FinishParts(PartsOf(in body, sign with { ShowApproximately = true })), Shared);
             return result;
         }
 
@@ -100,7 +100,7 @@ internal sealed partial class JsNumberFormat
     private RangeEnd RangeEndOf(in IntlMathematicalValue value)
     {
         var body = BodyOf(in value, out var sign);
-        return new RangeEnd(WritePattern(in body, sign, withName: false), HasName ? NameAffixes.CategoryOf(Locale, in body) : "other");
+        return new RangeEnd(PartsOf(in body, sign, withName: false), HasName ? NameAffixes.CategoryOf(Locale, in body) : "other");
     }
 
     /// <summary>The separator with a space at each end that has none, for which ICU does not take any other character.</summary>

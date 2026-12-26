@@ -104,9 +104,9 @@ public class IntlNumberFormatPartsTests
     /// added: fifteen significant digits under the decimal style, a saturated <c>long</c> under compact, a
     /// significant-digit option under a notation, and a notation's sign display.
     /// <para>
-    /// <c>format</c> is now the concatenation itself rather than a second assembly of the same characters,
-    /// so what the grid asserts is that this one assembly reaches every combination in it without throwing
-    /// or dropping a part. The exact strings the four defects produced are asserted separately, below.
+    /// Both lanes now walk one pattern, which writes either text or parts, so what the grid asserts is that
+    /// the two writers put down the same characters in every combination. The exact strings the four defects
+    /// produced are asserted separately, below.
     /// </para>
     /// </summary>
     [Test]

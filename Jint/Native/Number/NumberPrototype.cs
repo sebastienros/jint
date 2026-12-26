@@ -16,7 +16,7 @@ namespace Jint.Native.Number;
 [JsObject(UseShape = true)]
 internal sealed partial class NumberPrototype : NumberInstance
 {
-    private const int SmallDtoaLength = FastDtoa.KFastDtoaMaximalLength + 8;
+    internal const int SmallDtoaLength = FastDtoa.KFastDtoaMaximalLength + 8;
     private const int LargeDtoaLength = 101;
 
     private readonly Realm _realm;
