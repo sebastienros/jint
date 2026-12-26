@@ -622,7 +622,7 @@ var engine = new Engine(options =>
 });
 ```
 
-A separate `ICalendarProvider` for non-ISO calendar arithmetic (Islamic UmAlQura, Persian
+A separate `ICalendarProvider` for non-ISO calendar arithmetic (Persian
 astronomical, Chinese/Dangi at extreme dates) is on the roadmap; until then non-ISO
 calendars use `System.Globalization.Calendar` subclasses, which constrains some date
 ranges (see [`Jint/Native/Temporal/NonIsoCalendars.cs`](Jint/Native/Temporal/NonIsoCalendars.cs)).

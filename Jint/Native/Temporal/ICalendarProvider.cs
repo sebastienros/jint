@@ -3,11 +3,8 @@ using System.Runtime.InteropServices;
 namespace Jint.Native.Temporal;
 
 /// <summary>
-/// Interface for pluggable non-ISO calendar support in the Temporal API.
-/// Override this on <see cref="Options.TemporalOptions.CalendarProvider"/> to plug in
-/// richer calendar data (e.g. ICU4N for islamic-umalqura, NodaTime for Persian/Hebrew
-/// at extreme dates, or icu-dotnet for Chinese/Dangi astronomical tables) without
-/// modifying the Jint core.
+/// Supplies non-ISO calendars to the Temporal API: one that the engine does not implement, or other data for one that it does.
+/// Set it on <see cref="Options.TemporalOptions.CalendarProvider"/>.
 /// </summary>
 /// <remarks>
 /// The provider is consulted only for calendars where <see cref="IsSupported"/> returns
