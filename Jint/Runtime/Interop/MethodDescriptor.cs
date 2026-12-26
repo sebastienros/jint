@@ -1,5 +1,6 @@
 using Jint.Native;
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -636,8 +637,14 @@ internal sealed class MethodDescriptor
         return type.Name;
     }
 
-    public JsValue Call(Engine engine, object? instance, JsCallArguments arguments)
+    /// <summary>
+    /// Calls the method, or answers <see langword="false"/> without calling it when an argument does not convert.
+    /// Scoring reads only the first elements of an array, so the best candidate can still refuse the call, and the
+    /// caller goes on with the next one.
+    /// </summary>
+    public bool TryCall(Engine engine, object? instance, JsCallArguments arguments, [NotNullWhen(true)] out JsValue? result)
     {
+        result = null;
         object?[] parameters = arguments.Length == 0 ? [] : new object?[arguments.Length];
         var methodParameters = Parameters;
         var parameterFlags = ParameterFlags;
@@ -665,24 +672,23 @@ internal sealed class MethodDescriptor
                 {
                     // common numeric argument converted without the generic converter
                 }
-                else if (!ReflectionExtensions.TryConvertViaTypeCoercion(parameterType, valueCoercionType, value, out converted))
+                else if (!ReflectionExtensions.TryConvertViaTypeCoercion(parameterType, valueCoercionType, value, out converted)
+                         && !engine._typeConverter.TryConvert(value.ToObject(), parameterType, System.Globalization.CultureInfo.InvariantCulture, out converted))
                 {
-                    converted = engine._typeConverter.Convert(
-                        value.ToObject(),
-                        parameterType,
-                        System.Globalization.CultureInfo.InvariantCulture);
+                    return false;
                 }
 
                 parameters[i] = converted;
             }
 
             var retVal = Invoke(instance, parameters);
-            return JsValue.FromObject(engine, retVal);
+            result = JsValue.FromObject(engine, retVal);
+            return true;
         }
         catch (TargetInvocationException exception)
         {
             Throw.MeaningfulException(engine, exception);
-            return null;
+            return false;
         }
     }
 }

@@ -31,8 +31,8 @@ Governs `Jint/Runtime/Interop/`. The generator project and its package are in
 
 ### Choosing an overload
 
-- **Only a negative score rejects a candidate.** A rule that is unsure asks the installed converter, because operators and constructors
-  take the best candidate and do not try the next.
+- **Only a negative score rejects a candidate.** A rule that is unsure asks the installed converter. Scoring reads only the first
+  elements of an array, so every caller takes the next candidate when the conversion of an argument declines.
 - **Score by what the conversion accepts:** the range of the number, the elements of the array.
 - **A score may convert, so a user's conversion can run twice.** It should not throw and catch: ask `InteropHelper.ChangeTypeMustFail`
   first.

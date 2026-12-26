@@ -199,11 +199,13 @@ public sealed class TypeReference : Constructor, IObjectWrapper
                 var resolverState = new MethodResolverState(engine, arguments);
                 foreach (var (method, methodArguments, _) in InteropHelper.FindBestMatch(engine, constructors, argumentProvider, resolverState))
                 {
-                    var retVal = method.Call(engine, null, methodArguments);
-                    result = TypeConverter.ToObject(realm, retVal);
+                    if (method.TryCall(engine, null, methodArguments, out var created))
+                    {
+                        result = TypeConverter.ToObject(realm, created);
 
-                    // todo: cache method info
-                    break;
+                        // todo: cache method info
+                        break;
+                    }
                 }
             }
 
