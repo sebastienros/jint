@@ -95,8 +95,9 @@ internal sealed partial class NumberFormatConstructor : Constructor
         }
 
         // Resolve locale using already-read localeMatcher
-        var availableLocales = IntlUtilities.GetAvailableLocales();
-        var resolvedLocale = ResolveNumberFormatLocale(_engine, availableLocales, requestedLocales, localeMatcher);
+        var availableLocales = IntlUtilities.GetAvailableLocales(_engine);
+        var resolved = ResolveNumberFormatLocale(_engine, availableLocales, requestedLocales, localeMatcher);
+        var resolvedLocale = resolved.Locale;
 
         // SetNumberFormatUnitOptions - read style, currency, currencyDisplay, currencySign, unit, unitDisplay
         var style = GetStringOption(optionsObj, "style", StyleValues, "decimal");
@@ -177,15 +178,7 @@ internal sealed partial class NumberFormatConstructor : Constructor
         // 1. If options.numberingSystem is a supported system, use it
         // 2. Otherwise, fall back to locale extension if supported
         // 3. Otherwise, use the locale's own default, and Latin only when that has no opinion either
-        string? localeNumberingSystem = null;
-        foreach (var loc in requestedLocales)
-        {
-            localeNumberingSystem = UnicodeExtension.GetKeywordValue(loc, "nu");
-            if (localeNumberingSystem != null)
-            {
-                break;
-            }
-        }
+        var localeNumberingSystem = UnicodeExtension.GetKeywordValue(resolved.Request, "nu");
 
         string resolvedNumberingSystem;
         bool numberingSystemFromOptions = false;
@@ -233,7 +226,7 @@ internal sealed partial class NumberFormatConstructor : Constructor
             proto,
             finalResolvedLocale,
             Data.ResolvedNumberingSystem.Resolve(_engine, resolvedNumberingSystem),
-            Data.NumberSymbolData.Of(resolvedLocale, resolvedNumberingSystem),
+            _engine.Options.Intl.LocaleData.NumberSymbols.Of(resolvedLocale, resolvedNumberingSystem),
             style,
             currency,
             currencyData,
@@ -259,7 +252,7 @@ internal sealed partial class NumberFormatConstructor : Constructor
             PrototypeObject,
             locale,
             Data.ResolvedNumberingSystem.Resolve(_engine, "latn"),
-            Data.NumberSymbolData.Of(locale, "latn"),
+            _engine.Options.Intl.LocaleData.NumberSymbols.Of(locale, "latn"),
             style: "decimal",
             currency: null,
             currencyData: null,
@@ -409,10 +402,9 @@ internal sealed partial class NumberFormatConstructor : Constructor
         return false;
     }
 
-    private static string ResolveNumberFormatLocale(Engine engine, HashSet<string> availableLocales, List<string> requestedLocales, string localeMatcher)
+    private static IntlUtilities.ResolvedLocale ResolveNumberFormatLocale(Engine engine, HashSet<string> availableLocales, List<string> requestedLocales, string localeMatcher)
     {
-        var resolved = IntlUtilities.ResolveLocale(engine, availableLocales, requestedLocales, localeMatcher, []);
-        return resolved.Locale;
+        return IntlUtilities.ResolveLocale(engine, availableLocales, requestedLocales, localeMatcher, []);
     }
 
     /// <summary>
@@ -423,7 +415,7 @@ internal sealed partial class NumberFormatConstructor : Constructor
     {
 
         var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
-        var availableLocales = IntlUtilities.GetAvailableLocales();
+        var availableLocales = IntlUtilities.GetAvailableLocales(_engine);
 
         // Validate localeMatcher option
         var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);

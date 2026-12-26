@@ -20,12 +20,13 @@ public class IntlUnitPatternDataTests
     public void TheEmbeddedResourceIsTheOneItsGeneratedHeaderDescribes()
     {
         var slotNames = IntlLocaleSlotResource.Verify(
-            "Jint.Native.Intl.Data.UnitPatterns.bin",
+            "UnitPatterns.bin",
             "JUPT",
             UnitPatternData.CldrVersion,
             UnitPatternData.SlotCount,
             UnitPatternData.LocaleCount,
-            UnitPatternData.PayloadSha256);
+            UnitPatternData.EnglishPayloadSha256,
+            UnitPatternData.OtherLanguagesPayloadSha256);
 
         slotNames.Should().HaveCount(3 * (50 * 7 + 1));
         slotNames[0].Should().Be("long/acre/zero");
@@ -41,7 +42,7 @@ public class IntlUnitPatternDataTests
         {
             foreach (var style in (string[]) ["long", "short", "narrow"])
             {
-                UnitPatternData.Shared.GetLocale("und").GetPatterns(unit, style).Should().NotBeNull($"{unit}, {style}");
+                EveryLanguage.Data.UnitPatterns.GetLocale("und").GetPatterns(unit, style).Should().NotBeNull($"{unit}, {style}");
             }
         }
     }
@@ -53,15 +54,15 @@ public class IntlUnitPatternDataTests
     [Test]
     public void ResolvesALocaleThroughItsParents()
     {
-        var english = UnitPatternData.Shared.GetLocale("en").GetPatterns("month", "short")!;
+        var english = EveryLanguage.Data.UnitPatterns.GetLocale("en").GetPatterns("month", "short")!;
         (english.Zero, english.One, english.Two, english.Few, english.Many, english.Other).Should().Be((null, "{0} mth", null, null, null, "{0} mths"));
         english.DisplayName.Should().Be("mths");
 
-        UnitPatternData.Shared.GetLocale("de-AT").GetPatterns("year", "long")!.One.Should().Be("{0} Jahr");
-        UnitPatternData.Shared.GetLocale("en-GB").GetPatterns("celsius", "narrow")!.Other.Should().Be("{0}\u00b0C");
-        UnitPatternData.Shared.GetLocale("en").GetPatterns("celsius", "narrow")!.Other.Should().Be("{0}\u00b0C");
-        UnitPatternData.Shared.GetLocale("cy").GetPatterns("day", "long")!.Few.Should().Be("{0} diwrnod");
-        UnitPatternData.Shared.GetLocale("xx-unknown").GetPatterns("year", "long")!.Other.Should().Be("{0} y", "an unknown language is served by the root");
+        EveryLanguage.Data.UnitPatterns.GetLocale("de-AT").GetPatterns("year", "long")!.One.Should().Be("{0} Jahr");
+        EveryLanguage.Data.UnitPatterns.GetLocale("en-GB").GetPatterns("celsius", "narrow")!.Other.Should().Be("{0}\u00b0C");
+        EveryLanguage.Data.UnitPatterns.GetLocale("en").GetPatterns("celsius", "narrow")!.Other.Should().Be("{0}\u00b0C");
+        EveryLanguage.Data.UnitPatterns.GetLocale("cy").GetPatterns("day", "long")!.Few.Should().Be("{0} diwrnod");
+        EveryLanguage.Data.UnitPatterns.GetLocale("xx-unknown").GetPatterns("year", "long")!.Other.Should().Be("{0} y", "an unknown language is served by the root");
     }
 
     /// <summary>
@@ -75,7 +76,7 @@ public class IntlUnitPatternDataTests
     [TestCase("en", "byte-per-acre", "short", "{0} byte/ac")]
     public void ACompoundIsComposedOfItsUnits(string locale, string unit, string style, string expected)
     {
-        UnitPatternData.Shared.GetLocale(locale).GetPatterns(unit, style)!.Other.Should().Be(expected);
+        EveryLanguage.Data.UnitPatterns.GetLocale(locale).GetPatterns(unit, style)!.Other.Should().Be(expected);
     }
 
     [TestCase("parsec", "long")]
@@ -84,7 +85,7 @@ public class IntlUnitPatternDataTests
     [TestCase("meter", "medium")]
     public void AnUnknownUnitOrStyleHasNoPatterns(string unit, string style)
     {
-        UnitPatternData.Shared.GetLocale("en").GetPatterns(unit, style).Should().BeNull();
+        EveryLanguage.Data.UnitPatterns.GetLocale("en").GetPatterns(unit, style).Should().BeNull();
         DefaultCldrProvider.Instance.GetUnitPatterns("en", unit, style).Should().BeNull();
     }
 }

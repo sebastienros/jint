@@ -65,6 +65,7 @@ These change what your scripts can do, without an error in your C# code.
 | [Scripts cannot write to .NET objects](clr.md) | `host.Count = 5` does nothing, or throws a `TypeError` in strict mode | `options.Interop.AllowWrite = true;` |
 | [.NET arrays are copied](clr.md) | A script changes its copy, not your array | `options.Interop.ArrayConversion = ArrayConversionMode.LiveView;` and `AllowWrite` as above |
 | [Only assemblies you name are searched](clr.md) | After `AllowClr(typeof(MyModel).Assembly)`, scripts no longer find `System` types | `options.AllowClr(typeof(MyModel).Assembly, typeof(object).Assembly);` |
+| [Jint alone writes English](intl.md) | Dates, numbers and names are in English, also with a German `Options.Culture` | Add the package [`Jint.Localization`](../packages/jint-localization/index.md) and call `options.UseLocalization();` |
 | [Error details stay with the host](errors.md) | Scripts see a general message | `options.ExposeDetailedErrors();` |
 | [Scripts cannot block your thread](limits.md) | `Atomics.wait` throws a `TypeError` | `options.AgentCanSuspend = true;` |
 | [Time limits count work, not waiting](limits.md) | A script that waits for your code can take longer than its time limit | Pass a `CancellationToken` to the `*Async` call, which limits the total time |

@@ -2,7 +2,7 @@ page: intl
 kind: change
 title: "Intl date and time text follows CLDR 48.2 patterns"
 v4: "Component options used the field order of .NET's short date and fixed separators: December, 2022."
-v5: "Text, names and `resolvedOptions()` follow CLDR as in V8: December 2022, 24. Dezember."
+v5: "Text, names and `resolvedOptions()` follow CLDR as in V8: December 2022, and with `Jint.Localization` 24. Dezember."
 todo: "Update expected texts; build fixed formats from `formatToParts()`; do not parse formatted dates."
 must: true
 refs: [4158]

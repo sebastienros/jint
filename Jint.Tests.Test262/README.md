@@ -17,9 +17,7 @@ choose the directory that holds `test262-<sha>.zip`. Set `JINT_TEST262_OFFLINE=1
 exact cached archive and disable network acquisition; a missing, partial, corrupt, or mismatched
 archive fails the run rather than falling back to another corpus.
 
-## The time zone provider
+## Languages and time zones
 
-`NodaTimeZoneProvider.cs` in this directory is an example of a provider extension point described in the
-[internationalization guide](../docs/_content/guide/internationalization.md#intl-and-temporal-data).
-The test suite registers it as `Options.Temporal.TimeZoneProvider`, with the `NodaTime` NuGet package.
-For the locale data, the suite uses what Jint contains.
+The suite asks for languages other than English and for old offsets of time zones, so it calls `UseLocalization()` of
+[`Jint.Localization`](../Jint.Localization/README.md).

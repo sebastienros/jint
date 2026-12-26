@@ -11,17 +11,14 @@ namespace Jint.Native.Intl.Data;
 /// </summary>
 internal sealed partial class DisplayNameData
 {
-    private const string ResourceName = "Jint.Native.Intl.Data.DisplayNames.bin";
-
-    internal static readonly DisplayNameData Shared = new(OpenEmbeddedResource, DateTimePatternData.Shared);
-
     private readonly LocaleSlotData<DisplayNameLocale> _data;
 
     /// <param name="openResource">Opens a seekable stream over the resource; called once for the index and once per block inflated.</param>
     /// <param name="patterns">The date and time data whose locales and parents this data follows.</param>
-    internal DisplayNameData(Func<Stream> openResource, DateTimePatternData patterns)
+    /// <param name="english">The data with English and the root, for a resource that holds the other languages.</param>
+    internal DisplayNameData(Func<Stream> openResource, DateTimePatternData patterns, DisplayNameData? english = null)
     {
-        _data = new LocaleSlotData<DisplayNameLocale>("display name", nameof(DisplayNameData), "JDSP", openResource, patterns, CldrVersion, SlotCount, LocaleCount, static slotNames =>
+        _data = new LocaleSlotData<DisplayNameLocale>("display name", nameof(DisplayNameData), "JDSP", openResource, patterns, english?._data, CldrVersion, SlotCount, LocaleCount, static slotNames =>
         {
             CheckLayout(slotNames);
             return slots => new DisplayNameLocale(slotNames, slots);
@@ -46,13 +43,6 @@ internal sealed partial class DisplayNameData
         {
             Throw.InvalidOperationException("The embedded display name data has a layout DisplayNameData does not read; update both together.");
         }
-    }
-
-    private static Stream OpenEmbeddedResource()
-    {
-        // As DateTimePatternData's: a constant name on the declaring type's own assembly, which trimming and Native AOT keep.
-        return typeof(DisplayNameData).Assembly.GetManifestResourceStream(ResourceName)
-               ?? throw new InvalidOperationException("Could not load the embedded Intl display name data.");
     }
 }
 

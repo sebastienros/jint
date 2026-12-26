@@ -1,0 +1,4 @@
+page: intl
+kind: fix
+title: "`getTimezoneOffset` keeps the seconds of an `ITimeSystem`'s offset"
+refs: [5125]

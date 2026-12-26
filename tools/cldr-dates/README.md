@@ -1,11 +1,11 @@
 # CLDR date and time patterns and time zone names
 
-`Jint.CldrDates.Generator` writes [`Jint/Native/Intl/Data/DateTimePatterns.bin`](../../Jint/Native/Intl/Data/DateTimePatterns.bin),
+`Jint.CldrDates.Generator` writes [`DateTimePatterns.bin`](../../Jint/Native/Intl/Data/English/DateTimePatterns.bin),
 an embedded resource with CLDR's Gregorian date and time patterns and names for every locale cldr-json carries, and
 [`DateTimePatternData.Data.cs`](../../Jint/Native/Intl/Data/DateTimePatternData.Data.cs), the header that says where
 it came from. [`DateTimePatternData`](../../Jint/Native/Intl/Data/DateTimePatternData.cs) reads it. It writes the other
 calendars' patterns and names beside them, into
-[`DateTimeCalendarPatterns.bin`](../../Jint/Native/Intl/Data/DateTimeCalendarPatterns.bin) and its header
+[`DateTimeCalendarPatterns.bin`](../../Jint/Native/Intl/Data/English/DateTimeCalendarPatterns.bin) and its header
 [`DateTimeCalendarPatternData.Data.cs`](../../Jint/Native/Intl/Data/DateTimeCalendarPatternData.Data.cs), which
 [`DateTimeCalendarPatternData`](../../Jint/Native/Intl/Data/DateTimeCalendarPatternData.cs) reads
 ([the other calendars](#the-other-calendars)). It is the
@@ -15,33 +15,33 @@ a component bag is resolved against it by the format matcher,
 `timeStyle` too, and the ranges of both are written with their interval patterns by
 [`DateTimeIntervalFormat`](../../Jint/Native/Intl/DateTimeIntervalFormat.cs); their reference models and golden tables
 are under [`reference/`](#the-format-matchers-reference-model). It also writes every locale's time zone names into
-[`TimeZoneNames.bin`](../../Jint/Native/Intl/Data/TimeZoneNames.bin) and its header
+[`TimeZoneNames.bin`](../../Jint/Native/Intl/Data/English/TimeZoneNames.bin) and its header
 [`TimeZoneNameData.Data.cs`](../../Jint/Native/Intl/Data/TimeZoneNameData.Data.cs), which
 [`TimeZoneNameData`](../../Jint/Native/Intl/Data/TimeZoneNameData.cs) reads, and CLDR's account of each zone in no
 language, [`MetaZoneData.Data.cs`](../../Jint/Native/Intl/Data/MetaZoneData.Data.cs), with which
 [`MetaZoneData`](../../Jint/Native/Intl/Data/MetaZoneData.cs) chooses a zone's name ([time zone names](#time-zone-names)).
 It writes every locale's relative-time patterns into
-[`RelativeTimePatterns.bin`](../../Jint/Native/Intl/Data/RelativeTimePatterns.bin) and its header
+[`RelativeTimePatterns.bin`](../../Jint/Native/Intl/Data/English/RelativeTimePatterns.bin) and its header
 [`RelativeTimePatternData.Data.cs`](../../Jint/Native/Intl/Data/RelativeTimePatternData.Data.cs), which
 [`RelativeTimePatternData`](../../Jint/Native/Intl/Data/RelativeTimePatternData.cs) reads for `Intl.RelativeTimeFormat`
 ([relative-time patterns](#relative-time-patterns)), and every locale's list patterns into
-[`ListPatterns.bin`](../../Jint/Native/Intl/Data/ListPatterns.bin) and its header
+[`ListPatterns.bin`](../../Jint/Native/Intl/Data/English/ListPatterns.bin) and its header
 [`ListPatternData.Data.cs`](../../Jint/Native/Intl/Data/ListPatternData.Data.cs), which
 [`ListPatternData`](../../Jint/Native/Intl/Data/ListPatternData.cs) reads for `Intl.ListFormat`
 ([list patterns](#list-patterns)). Every locale's unit patterns go into
-[`UnitPatterns.bin`](../../Jint/Native/Intl/Data/UnitPatterns.bin) and its header
+[`UnitPatterns.bin`](../../Jint/Native/Intl/Data/English/UnitPatterns.bin) and its header
 [`UnitPatternData.Data.cs`](../../Jint/Native/Intl/Data/UnitPatternData.Data.cs), which
 [`UnitPatternData`](../../Jint/Native/Intl/Data/UnitPatternData.cs) reads for `Intl.NumberFormat` and
 `Intl.DurationFormat` ([unit patterns](#unit-patterns)), and every locale's compact number patterns into
-[`CompactPatterns.bin`](../../Jint/Native/Intl/Data/CompactPatterns.bin) and its header
+[`CompactPatterns.bin`](../../Jint/Native/Intl/Data/English/CompactPatterns.bin) and its header
 [`CompactPatternData.Data.cs`](../../Jint/Native/Intl/Data/CompactPatternData.Data.cs), which
 [`CompactPatternData`](../../Jint/Native/Intl/Data/CompactPatternData.cs) reads for `Intl.NumberFormat`
 ([compact patterns](#compact-patterns)). Every locale's currency symbols and names go into
-[`CurrencyNames.bin`](../../Jint/Native/Intl/Data/CurrencyNames.bin) and its header
+[`CurrencyNames.bin`](../../Jint/Native/Intl/Data/English/CurrencyNames.bin) and its header
 [`CurrencyNameData.Data.cs`](../../Jint/Native/Intl/Data/CurrencyNameData.Data.cs), which
 [`CurrencyNameData`](../../Jint/Native/Intl/Data/CurrencyNameData.cs) reads for `Intl.NumberFormat` and
 `Intl.DisplayNames` ([currency names](#currency-names)), and the other names `Intl.DisplayNames` answers with into
-[`DisplayNames.bin`](../../Jint/Native/Intl/Data/DisplayNames.bin) and its header
+[`DisplayNames.bin`](../../Jint/Native/Intl/Data/English/DisplayNames.bin) and its header
 [`DisplayNameData.Data.cs`](../../Jint/Native/Intl/Data/DisplayNameData.Data.cs), which
 [`DisplayNameData`](../../Jint/Native/Intl/Data/DisplayNameData.cs) reads
 ([display names](#display-names)). It writes each locale's default and native numbering systems too,
@@ -70,6 +70,23 @@ tag against ([available locales](#available-locales)).
 
 **The build never runs the generator.** Its outputs are committed, and regenerating them is a manual step taken
 when the pinned release changes.
+
+## Two files for each resource
+
+Jint has the data of English, and the package [`Jint.Localization`](../../Jint.Localization/README.md) has that of every
+other language. So the generator writes each resource twice, with the same name:
+
+| Folder | Has |
+| --- | --- |
+| [`Jint/Native/Intl/Data/English`](../../Jint/Native/Intl/Data/English) | The blocks of `en` and of the root |
+| [`Jint.Localization/Data`](../../Jint.Localization/Data) | The blocks of every other language |
+
+Nothing is in both. The index of each file still names every locale, and a block of the other file has the length 0 there.
+[`LanguageFiles.cs`](Jint.CldrDates.Generator/LanguageFiles.cs) decides which language goes where. The number symbols are
+code, and are divided the same way: into `NumberSymbolData.Data.cs` and
+[`OtherLanguagesNumberSymbols.cs`](../../Jint.Localization/Data/OtherLanguagesNumberSymbols.cs). What writes no text, such as
+the plural rules, the aliases and the list of locales, is in Jint for every language. The sizes below are those of both
+files together.
 
 ## Inputs
 
@@ -356,11 +373,11 @@ compare this symbol with cldr-json's; it equals Node 26's in its 637 locales in 
 `superscriptingExponent` is not here, since ICU writes it only before an exponent in superscript, which `Intl` has no
 option for.
 
-`NumberSymbolData.Data.cs` keeps a symbol set only where it differs from what the locale's parent gives: 350 entries
+The two files keep a symbol set only where it differs from what the locale's parent gives: 350 entries
 over 124 distinct sets stand for all 766 × 78 pairs, and the generator checks that the runtime's lookup reproduces every
 one of them. A key is the locale for `latn` and the locale with a `-u-nu-` extension for any other system.
 
-The same file has each locale's `minimumGroupingDigits`, how many digits the first group separator needs before it under
+The same files have each locale's `minimumGroupingDigits`, how many digits the first group separator needs before it under
 `useGrouping: "auto"`: `es` writes 1234 and 12.345. It is one number per locale, whatever the numbering system, so it is
 a table of its own, read from cldr-json as resolved there. The 19 entries are again the locales that differ from their
 parent (`es` has 2 and `es-419` 1; `ee` is the only one with 3), and the run fails if the root's is not 1, which is what
@@ -417,13 +434,13 @@ dotnet run --project tools/cldr-dates/Jint.CldrDates.Generator -c Release
 It prints each resource's size, in total and for the largest blocks, and leaves a resource whose content is the
 committed one as it is. `--check` regenerates in memory and compares the content of the nine resources
 (`DateTimePatterns.bin`, `DateTimeCalendarPatterns.bin`, `TimeZoneNames.bin`, `RelativeTimePatterns.bin`,
-`ListPatterns.bin`, `UnitPatterns.bin`, `CompactPatterns.bin`, `CurrencyNames.bin` and `DisplayNames.bin`) with their
+`ListPatterns.bin`, `UnitPatterns.bin`, `CompactPatterns.bin`, `CurrencyNames.bin` and `DisplayNames.bin`, two files each) with their
 committed headers instead of writing anything, and the files that are code alone,
 `MetaZoneData.Data.cs`, `DefaultNumberingSystemData.Data.cs`, `PluralRulesData.Data.cs`, `NumberSymbolData.Data.cs`,
-`AvailableLocaleData.Data.cs` and `LocaleAliasData.Data.cs`, as text.
+`OtherLanguagesNumberSymbols.cs`, `AvailableLocaleData.Data.cs` and `LocaleAliasData.Data.cs`, as text.
 
 The deflated bytes depend on the runtime's zlib, so a different .NET can write a different `.bin` from the same
-inputs. The header therefore records two hashes: the file's, and the **payload's** — the inflated index followed by
+inputs. The header therefore records the hash of each file's **payload**: the inflated index followed by
 every inflated block, which does not depend on the encoder. `--check` compares the payload, and
 `IntlDateTimePatternDataTests`, `IntlDateTimeCalendarPatternDataTests`, `IntlTimeZoneNameDataTests`,
 `IntlRelativeTimePatternDataTests`, `IntlListPatternDataTests`, `IntlUnitPatternDataTests`,
@@ -441,7 +458,8 @@ index:  string cldrVersion
         varint blockCount, blockCount x { string language, varint offset, varint deflatedLength, varint length,
                                           varint localeCount, localeCount x string locale }
         varint parentCount, parentCount x { string locale, string parent }
-block:  one record per locale, in the index's order (raw deflate; offset counted from the end of the index)
+block:  one record per locale, in the index's order (raw deflate; offset counted from the end of the index);
+        length 0 is a language that the other file has
 record: varint n, n x { varint gap, string value }        slots: the index is the previous one + gap + 1
         varint n, n x { string skeleton, string pattern } availableFormats entries new or different, in ordinal order
         varint n, n x string skeleton                     availableFormats entries the parent has and this locale drops

@@ -9,6 +9,7 @@ on:
       - 'tools/docs/**'
       # The API reference and the playground are built from the libraries of main: a change in them redeploys the site.
       - 'Jint/**'
+      - 'Jint.Localization/**'
       - 'Jint.HtmlParser/**'
       - 'Jint.DevTools/**'
       - 'Jint.Browser/**'

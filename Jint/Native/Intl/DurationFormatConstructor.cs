@@ -71,15 +71,11 @@ internal sealed partial class DurationFormatConstructor : Constructor
         var style = GetStringOption(optionsObj, "style", StyleValues, "short");
 
         // Resolve locale (don't re-read localeMatcher from options)
-        var availableLocales = IntlUtilities.GetAvailableLocales();
+        var availableLocales = IntlUtilities.GetAvailableLocales(_engine);
         var resolved = IntlUtilities.ResolveLocale(_engine, availableLocales, requestedLocales, localeMatcher, []);
 
-        // Parse -u-nu- extension from the first requested locale
-        string? extensionNu = null;
-        if (requestedLocales.Count > 0)
-        {
-            extensionNu = UnicodeExtension.GetKeywordValue(requestedLocales[0], "nu");
-        }
+        // Parse -u-nu- extension from the requested locale that matched
+        var extensionNu = UnicodeExtension.GetKeywordValue(resolved.Request, "nu");
 
         // Resolve numbering system: option overrides extension, and the locale's own default is below both
         var numberingSystem = ResolveNumberingSystem(numberingSystemOption, extensionNu, resolved.Locale);
@@ -348,7 +344,7 @@ internal sealed partial class DurationFormatConstructor : Constructor
     {
 
         var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
-        var availableLocales = IntlUtilities.GetAvailableLocales();
+        var availableLocales = IntlUtilities.GetAvailableLocales(_engine);
 
         // Validate localeMatcher option
         var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);

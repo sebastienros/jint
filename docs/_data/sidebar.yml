@@ -84,6 +84,8 @@
     link: /guide/choosing-a-package/
   - label: Preview packages
     link: /guide/preview-packages/
+  - label: Jint.Localization
+    link: /packages/jint-localization/
   - label: Jint.HtmlParser
     link: /packages/jint-htmlparser/
   - label: Jint.DevTools

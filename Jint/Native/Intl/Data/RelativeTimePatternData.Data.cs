@@ -5,8 +5,10 @@
 // pattern of each plural category in each style, and the phrases numeric: "auto" writes for -2 to 2.
 // Every locale but the root stores only what differs from its CLDR parent, in DateTimePatterns.bin's language blocks
 // (323). tools/cldr-dates/README.md describes the layout.
-//   RelativeTimePatterns.bin: 79877 bytes, SHA-256 bc68b9169d3286adfbc76b1f6b6d7ae147d14ac73b3d362b605318ee2b0d98d3
-//   inflated content: 509056 bytes, SHA-256 64739772a580e2553465f840a2eb6fd801c43dba39a55ed3e6ec38f0bf1fff89
+//   Jint/Native/Intl/Data/English/RelativeTimePatterns.bin, English and the root: 3689 bytes, SHA-256 18a322e68dbcc7fd4b1b86e9904c3d37d7b9d1d36f9f09ee9b3c3493b9f09425
+//   inflated content: 16711 bytes, SHA-256 2b465f1ce29349996ab88aa8a0d477d7cb8542de11783ffc22055f00a93bfc1d
+//   Jint.Localization/Data/RelativeTimePatterns.bin, the other languages: 78787 bytes, SHA-256 83a9b9d0e87aee3a69385c937b700c948131670f38fba640c927895f3fff3169
+//   inflated content: 503635 bytes, SHA-256 0cb70a407b0a4f40945590a388745a9ce7c7e77d670184cca461ff9bc05bb95a
 // Unicode License v3 (CREDITS.txt). The data is CLDR's own: update it from a later release, not entry by entry.
 
 namespace Jint.Native.Intl.Data;
@@ -19,7 +21,12 @@ internal sealed partial class RelativeTimePatternData
 
     /// <summary>
     /// The SHA-256 of the inflated index followed by every inflated block in order, which does not depend on the
-    /// deflate encoder that wrote the resource.
+    /// deflate encoder that wrote the resource. This is the one with English, in Jint.
     /// </summary>
-    internal const string PayloadSha256 = "64739772a580e2553465f840a2eb6fd801c43dba39a55ed3e6ec38f0bf1fff89";
+    internal const string EnglishPayloadSha256 = "2b465f1ce29349996ab88aa8a0d477d7cb8542de11783ffc22055f00a93bfc1d";
+
+    /// <summary>
+    /// The same for the resource with the other languages, in Jint.Localization.
+    /// </summary>
+    internal const string OtherLanguagesPayloadSha256 = "0cb70a407b0a4f40945590a388745a9ce7c7e77d670184cca461ff9bc05bb95a";
 }

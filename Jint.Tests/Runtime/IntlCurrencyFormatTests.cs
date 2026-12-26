@@ -163,7 +163,7 @@ public class IntlCurrencyFormatTests
     [TestCase("ur", "PKR", "maximumFractionDigits: 0", "-5", "literal:\u200e|minusSign:-|currency:Rs|literal:\u00a0|integer:5")]
     public void FormatToPartsNamesWhatThePatternWrites(string locale, string currency, string options, string value, string expected)
     {
-        var parts = new Engine().Evaluate(
+        var parts = EveryLanguage.NewEngine().Evaluate(
             $"{Constructor(locale, currency, options)}.formatToParts({value}).map(function (p) {{ return p.type + ':' + p.value; }}).join('|')").AsString();
         parts.Should().Be(expected);
 
@@ -181,12 +181,12 @@ public class IntlCurrencyFormatTests
     [TestCase("style: 'currency', currencyDisplay: 'symbol'", "\u20ac\u00a012.345,50")]
     public void AnotherStyleDoesNotUseTheCurrency(string options, string expected)
     {
-        new Engine().Evaluate($"new Intl.NumberFormat('de-AT', {{ currency: 'EUR', currencyDisplay: 'name', {options} }}).format(12345.5)")
+        EveryLanguage.NewEngine().Evaluate($"new Intl.NumberFormat('de-AT', {{ currency: 'EUR', currencyDisplay: 'name', {options} }}).format(12345.5)")
             .AsString().Should().Be(expected);
     }
 
     private static string Format(string locale, string currency, string options, string value)
-        => new Engine().Evaluate($"{Constructor(locale, currency, options)}.format({value})").AsString();
+        => EveryLanguage.NewEngine().Evaluate($"{Constructor(locale, currency, options)}.format({value})").AsString();
 
     private static string Constructor(string locale, string currency, string options)
         => $"new Intl.NumberFormat('{locale}', {{ style: 'currency', currency: '{currency}', {options} }})";

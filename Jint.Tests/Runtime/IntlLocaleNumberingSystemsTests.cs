@@ -31,7 +31,7 @@ public class IntlLocaleNumberingSystemsTests
     [TestCase("xx", "latn")]
     public void TheDefaultComesFirstAndTheNativeOneAfterIt(string tag, string expected)
     {
-        NumberingSystems(new Engine(), tag).Should().Be(expected);
+        NumberingSystems(EveryLanguage.NewEngine(), tag).Should().Be(expected);
     }
 
     [TestCase("ar")]
@@ -40,7 +40,7 @@ public class IntlLocaleNumberingSystemsTests
     [TestCase("ne")]
     public void TheFirstOneIsTheOneNumberFormatDefaultsTo(string tag)
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
 
         engine.Evaluate($"new Intl.Locale('{tag}').getNumberingSystems()[0] === new Intl.NumberFormat('{tag}').resolvedOptions().numberingSystem")
             .AsBoolean().Should().BeTrue();
@@ -57,12 +57,12 @@ public class IntlLocaleNumberingSystemsTests
         NumberingSystems(new Engine(options => options.Intl.CldrProvider = new HasNoArabicDigits()), "ar").Should().Be("latn");
     }
 
-    private sealed class DefaultsToThai : DefaultCldrProvider
+    private sealed class DefaultsToThai() : DefaultCldrProvider(EveryLanguage.Provider)
     {
         public override string? GetDefaultNumberingSystem(string locale) => "thai";
     }
 
-    private sealed class HasNoArabicDigits : DefaultCldrProvider
+    private sealed class HasNoArabicDigits() : DefaultCldrProvider(EveryLanguage.Provider)
     {
         public override string? GetNumberingSystemDigits(string numberingSystem)
             => numberingSystem == "arab" ? null : base.GetNumberingSystemDigits(numberingSystem);
