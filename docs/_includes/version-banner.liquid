@@ -1,4 +1,4 @@
-{%- comment %}The pages of the preview say so, and link to the same page of the stable version.{% endcomment %}
+{%- comment %}Replaces the banner of Douze, by its name. The pages of the preview say so, and link to the same page of the stable version.{% endcomment %}
 {%- assign v = page_versions[url] %}
 {%- assign released = versions | where: "status", "stable" | first %}
 {%- if v.version.status == "unreleased" and url != "/index.html" and url != "/sponsors/index.html" and url != "/playground/index.html" %}
