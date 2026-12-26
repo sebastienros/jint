@@ -114,8 +114,7 @@ internal sealed partial class RelativeTimeFormatConstructor : Constructor
         }
         else
         {
-            // Default to "latn"
-            resolvedNumberingSystem = "latn";
+            resolvedNumberingSystem = IntlUtilities.GetDefaultNumberingSystem(_engine, resolvedLocale);
         }
 
         // Adjust the resolved locale based on numbering system source
@@ -155,9 +154,12 @@ internal sealed partial class RelativeTimeFormatConstructor : Constructor
         // Get CultureInfo for the locale
         var culture = IntlUtilities.GetCultureInfo(finalResolvedLocale) ?? CultureInfo.InvariantCulture;
 
-        // Per ECMA-402 17.1.1 step 24: Create NumberFormat for number formatting
+        // https://tc39.es/ecma402/#sec-InitializeRelativeTimeFormat gives the NumberFormat the resolved numbering system. The
+        // locale alone does not carry it: an option that differs from the tag's -u-nu- has just removed that.
         var numberFormatConstructor = (NumberFormatConstructor) _realm.Intrinsics.NumberFormat;
-        var numberFormat = (JsNumberFormat) numberFormatConstructor.Construct([new JsString(finalResolvedLocale), Undefined], numberFormatConstructor);
+        var numberFormatOptions = OrdinaryObjectCreate(_engine, null);
+        numberFormatOptions.CreateDataPropertyOrThrow("numberingSystem", resolvedNumberingSystem);
+        var numberFormat = (JsNumberFormat) numberFormatConstructor.Construct([new JsString(finalResolvedLocale), numberFormatOptions], numberFormatConstructor);
 
         return new JsRelativeTimeFormat(
             _engine,

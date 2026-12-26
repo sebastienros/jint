@@ -131,7 +131,7 @@ internal sealed class JsPluralRules : ObjectInstance
     /// "other", read from the number as the digit options write it (1 is "other" in English with two fraction digits).
     /// </summary>
     internal string Select(double n)
-        => double.IsFinite(n) ? Data.PluralRulesData.Select(Locale, IsOrdinal, Operands(n)) : "other";
+        => double.IsFinite(n) ? Data.PluralRulesData.Select(Locale, IsOrdinal, _digits.PluralOperandsOf(n, CompactExponent(n))) : "other";
 
     /// <summary>
     /// The plural category of the range from <paramref name="x"/> to <paramref name="y"/>, by CLDR's plural ranges over the
@@ -141,12 +141,6 @@ internal sealed class JsPluralRules : ObjectInstance
 
     /// <summary>The categories this locale's rules have, in CLDR's order.</summary>
     internal string[] GetPluralCategories() => Data.PluralRulesData.CategoriesOf(Locale, IsOrdinal);
-
-    private Data.PluralOperands Operands(double n)
-    {
-        var (integerDigits, fractionDigits) = _digits.FormatDigits(n);
-        return Data.PluralOperands.Of(integerDigits, fractionDigits, CompactExponent(n));
-    }
 
     /// <summary>
     /// The exponent compact notation writes a number with, CLDR's <c>e</c> operand: its thousands, millions, billions or

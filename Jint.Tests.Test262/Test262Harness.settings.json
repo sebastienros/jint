@@ -180,8 +180,6 @@
 
     // DurationFormat - precision formatting requires exact sub-second arithmetic
     "intl402/DurationFormat/prototype/format/precision-exact-mathematical-values.js",
-    // Requires Spanish unit patterns (ICU4N doesn't include unit data, only core locale data)
-    "intl402/DurationFormat/prototype/format/mixed-non-numeric-styles-es.js",
 
     // NumberFormat - string arguments need mathematical value precision (not IEEE 754 double)
     //"intl402/NumberFormat/prototype/format/format-significant-digits.js",

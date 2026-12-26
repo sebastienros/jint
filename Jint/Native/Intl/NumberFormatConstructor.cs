@@ -102,17 +102,6 @@ internal sealed partial class NumberFormatConstructor : Constructor
         var availableLocales = IntlUtilities.GetAvailableLocales();
         var resolvedLocale = ResolveNumberFormatLocale(_engine, availableLocales, requestedLocales, localeMatcher);
 
-        // If no user-supplied numberingSystem, fall back to the locale's CLDR default
-        // (e.g. ar-EG → arab). Provider returning null means "no opinion" → use Latin.
-        if (numberingSystem is null)
-        {
-            var localeDefault = _engine.Options.Intl.CldrProvider.GetDefaultNumberingSystem(resolvedLocale);
-            if (localeDefault is not null && !string.Equals(localeDefault, "latn", StringComparison.OrdinalIgnoreCase))
-            {
-                numberingSystem = localeDefault;
-            }
-        }
-
         // SetNumberFormatUnitOptions - read style, currency, currencyDisplay, currencySign, unit, unitDisplay
         var style = GetStringOption(optionsObj, "style", StyleValues, "decimal");
 
@@ -290,7 +279,7 @@ internal sealed partial class NumberFormatConstructor : Constructor
         // Resolve numbering system with proper fallback logic
         // 1. If options.numberingSystem is a supported system, use it
         // 2. Otherwise, fall back to locale extension if supported
-        // 3. Otherwise, use default "latn"
+        // 3. Otherwise, use the locale's own (ar-EG has arab), which is "latn" unless the provider names another
         string? localeNumberingSystem = null;
         foreach (var loc in requestedLocales)
         {
@@ -317,8 +306,7 @@ internal sealed partial class NumberFormatConstructor : Constructor
         }
         else
         {
-            // Default to "latn"
-            resolvedNumberingSystem = "latn";
+            resolvedNumberingSystem = IntlUtilities.GetDefaultNumberingSystem(_engine, resolvedLocale);
         }
 
         // Adjust the resolved locale based on numbering system source

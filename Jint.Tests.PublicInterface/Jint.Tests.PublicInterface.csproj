@@ -82,6 +82,19 @@
     <Compile Include="..\Jint.Tests\TestBudgets.cs" Link="TestBudgets.cs" />
   </ItemGroup>
 
+  <!--
+    The provider samples that README.md tells hosts to copy. Compiled here, where Jint's internals are out of reach, they
+    cannot come to need something a host does not have. The CLDR packages are for .NET 10 and later.
+  -->
+  <ItemGroup Condition="'$(TargetFramework)' != 'net472'">
+    <Compile Include="..\Jint.Tests.Test262\MeziantouCldrProvider.cs" Link="Samples\MeziantouCldrProvider.cs" />
+    <Compile Include="..\Jint.Tests.Test262\NodaTimeZoneProvider.cs" Link="Samples\NodaTimeZoneProvider.cs" />
+    <PackageReference Include="Meziantou.Framework.Globalization.Lists" />
+    <PackageReference Include="Meziantou.Framework.Globalization.Locales" />
+    <PackageReference Include="Meziantou.Framework.Globalization.RelativeTime" />
+    <PackageReference Include="Meziantou.Framework.Globalization.Units" />
+  </ItemGroup>
+
   <ItemGroup>
     <Using Include="AwesomeAssertions" />
     <Using Include="AwesomeAssertions.FluentActions" Static="true" />

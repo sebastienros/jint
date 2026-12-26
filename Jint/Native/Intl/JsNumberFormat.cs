@@ -1118,70 +1118,15 @@ internal sealed class JsNumberFormat : ObjectInstance
 
     private string FormatUnitBigInt(BigInteger value)
     {
-        var formattedNumber = FormatDecimalBigInt(value);
-        var unitDisplay = UnitDisplay ?? "short";
-        var unitStr = Unit ?? "";
-
-        // Try to get unit patterns from CLDR provider
-        var unitPatterns = CldrProvider.GetUnitPatterns(Locale, unitStr, unitDisplay);
-        if (unitPatterns != null)
-        {
-            // Use the CLDR pattern - it already contains spacing information
-            // Select singular or plural pattern based on the absolute value
-            var isSingular = BigInteger.Abs(value) == BigInteger.One;
-            var pattern = isSingular ? (unitPatterns.One ?? unitPatterns.Other) : unitPatterns.Other;
-            return pattern.Replace("{0}", formattedNumber);
-        }
-
-        // Fallback to legacy behavior if no CLDR pattern found
-        var unitSuffix = GetUnitSuffix(unitStr, unitDisplay, (double) value);
-
-        // Determine if we need a space before the unit
-        // Narrow display never has space; percent/degree units don't have space
-        var needsSpace = !string.Equals(unitDisplay, "narrow", StringComparison.Ordinal) &&
-                        !string.Equals(unitStr, "percent", StringComparison.Ordinal) &&
-                        !string.Equals(unitStr, "celsius", StringComparison.Ordinal) &&
-                        !string.Equals(unitStr, "fahrenheit", StringComparison.Ordinal);
-
-        if (needsSpace)
-        {
-            return $"{formattedNumber} {unitSuffix}";
-        }
-
-        return $"{formattedNumber}{unitSuffix}";
+        var number = FormatDecimalBigInt(value);
+        return GetUnitPattern(number, (double) value).Replace("{0}", number);
     }
-
-    /// <summary>The ASCII digits of a number before and after its decimal separator.</summary>
-    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
-    internal readonly record struct NumberDigits(string IntegerDigits, string FractionDigits);
 
     /// <summary>
-    /// The ASCII integer and fraction digits https://tc39.es/ecma402/#sec-formatnumberstring writes for a finite value, without
-    /// the sign and the separators: what a plural rule's operands are read from.
+    /// The operands plural rules read from a finite value as https://tc39.es/ecma402/#sec-formatnumberstring writes it.
     /// </summary>
-    internal NumberDigits FormatDigits(double value)
-    {
-        var text = FormatDecimal(value);
-        var separator = NumberFormatInfo.NumberDecimalSeparator;
-        var point = text.IndexOf(separator, StringComparison.Ordinal);
-        return point < 0
-            ? new NumberDigits(AsciiDigitsOf(text), string.Empty)
-            : new NumberDigits(AsciiDigitsOf(text.Substring(0, point)), AsciiDigitsOf(text.Substring(point + separator.Length)));
-    }
-
-    private static string AsciiDigitsOf(string text)
-    {
-        var digits = new System.Text.StringBuilder(text.Length);
-        foreach (var c in text)
-        {
-            if (char.IsAsciiDigit(c))
-            {
-                digits.Append(c);
-            }
-        }
-
-        return digits.ToString();
-    }
+    internal Data.PluralOperands PluralOperandsOf(double value, int exponent = 0)
+        => Data.PluralOperands.OfWritten(FormatDecimal(value), NumberFormatInfo.NumberDecimalSeparator, exponent);
 
     private string FormatDecimal(double value)
     {
@@ -2112,37 +2057,34 @@ internal sealed class JsNumberFormat : ObjectInstance
 
     private string FormatUnit(double value)
     {
-        var formattedNumber = FormatDecimal(value);
-        var unitDisplay = UnitDisplay ?? "short";
-        var unitStr = Unit ?? "";
+        var number = FormatDecimal(value);
+        return GetUnitPattern(number, value).Replace("{0}", number);
+    }
 
-        // Try to get unit patterns from CLDR provider
-        var unitPatterns = CldrProvider.GetUnitPatterns(Locale, unitStr, unitDisplay);
-        if (unitPatterns != null)
+    /// <summary>
+    /// The pattern of the unit around a number, <c>{0} days</c>: the provider's for the plural category of the number, or the
+    /// English name where the provider has none.
+    /// </summary>
+    /// <param name="number">The number as it is written, or null for NaN and infinity, which have the other form.</param>
+    /// <param name="value">The value, for the English name.</param>
+    private string GetUnitPattern(string? number, double value)
+    {
+        var unitDisplay = UnitDisplay ?? "short";
+        var unit = Unit ?? "";
+
+        var patterns = CldrProvider.GetUnitPatterns(Locale, unit, unitDisplay);
+        if (patterns is not null)
         {
-            // Use the CLDR pattern - it already contains spacing information
-            // Select singular or plural pattern based on the absolute value
-            var isSingular = System.Math.Abs(value) == 1;
-            var pattern = isSingular ? (unitPatterns.One ?? unitPatterns.Other) : unitPatterns.Other;
-            return pattern.Replace("{0}", formattedNumber);
+            return number is null ? patterns.Other : patterns.For(Locale, number, NumberFormatInfo.NumberDecimalSeparator);
         }
 
-        // Fallback to legacy behavior if no CLDR pattern found
-        var unitSuffix = GetUnitSuffix(unitStr, unitDisplay, value);
-
-        // Determine if we need a space before the unit
         // Narrow display never has space; percent/degree units don't have space
         var needsSpace = !string.Equals(unitDisplay, "narrow", StringComparison.Ordinal) &&
-                        !string.Equals(unitStr, "percent", StringComparison.Ordinal) &&
-                        !string.Equals(unitStr, "celsius", StringComparison.Ordinal) &&
-                        !string.Equals(unitStr, "fahrenheit", StringComparison.Ordinal);
+                        !string.Equals(unit, "percent", StringComparison.Ordinal) &&
+                        !string.Equals(unit, "celsius", StringComparison.Ordinal) &&
+                        !string.Equals(unit, "fahrenheit", StringComparison.Ordinal);
 
-        if (needsSpace)
-        {
-            return $"{formattedNumber} {unitSuffix}";
-        }
-
-        return $"{formattedNumber}{unitSuffix}";
+        return (needsSpace ? "{0} " : "{0}") + GetUnitSuffix(unit, unitDisplay, value);
     }
 
     private static string GetUnitSuffix(string unit, string display, double value)
@@ -3102,15 +3044,6 @@ internal sealed class JsNumberFormat : ObjectInstance
         return parts;
     }
 
-    /// <summary>
-    /// Walks the CLDR unit pattern around whatever number stands in it, both of its sides included.
-    /// </summary>
-    /// <remarks>
-    /// A pattern can put text on either side — <c>ja-JP</c>'s long kilometre-per-hour is
-    /// <c>"時速 {0} キロメートル"</c> — and https://tc39.es/ecma402/#sec-partitionnumberpattern appends a
-    /// <c>unit</c> part for each, the leading one before the sign. Reporting only the trailing side left
-    /// <c>formatToParts</c> describing a string <c>format</c> never wrote.
-    /// </remarks>
     private void AppendUnitParts(
         List<NumberFormatPart> parts,
         in NumberBody body,
@@ -3118,43 +3051,35 @@ internal sealed class JsNumberFormat : ObjectInstance
         bool showPositiveSign,
         double value)
     {
-        var unitDisplay = UnitDisplay ?? "short";
-        var unitStr = Unit ?? "";
+        var number = new List<NumberFormatPart>();
+        AppendSignPart(number, showNegativeSign, showPositiveSign);
+        AddNumberParts(number, in body);
 
-        string beforeNumber;
-        string afterNumber;
+        AddUnitPatternParts(parts, GetUnitPattern(body.NonFinite is null ? FormatDecimal(value) : null, value), number);
+    }
 
-        // Try to get unit patterns from CLDR provider
-        var unitPatterns = CldrProvider.GetUnitPatterns(Locale, unitStr, unitDisplay);
-        if (unitPatterns != null)
+    /// <summary>
+    /// Walks a unit's pattern around the parts of whatever number stands in it, both of its sides included.
+    /// </summary>
+    /// <remarks>
+    /// A pattern can put text on either side — <c>ja-JP</c>'s long kilometre-per-hour is
+    /// <c>"時速 {0} キロメートル"</c> — and https://tc39.es/ecma402/#sec-partitionnumberpattern appends a
+    /// <c>unit</c> part for each, the leading one before the sign. Reporting only the trailing side left
+    /// <c>formatToParts</c> describing a string <c>format</c> never wrote. A pattern can also stand for its number:
+    /// Arabic's long day is <c>يوم</c> for one and <c>يومان</c> for two, and then neither the digits nor the sign is written.
+    /// </remarks>
+    internal static void AddUnitPatternParts(List<NumberFormatPart> parts, string pattern, List<NumberFormatPart> number)
+    {
+        var placeholderIndex = pattern.IndexOf("{0}", StringComparison.Ordinal);
+        if (placeholderIndex < 0)
         {
-            // Extract the two sides of the pattern by removing the {0} placeholder
-            // Select singular or plural pattern based on the absolute value
-            var isSingular = System.Math.Abs(value) == 1;
-            var pattern = isSingular ? (unitPatterns.One ?? unitPatterns.Other) : unitPatterns.Other;
-            var placeholderIndex = pattern.IndexOf("{0}", StringComparison.Ordinal);
-
-            beforeNumber = placeholderIndex >= 0 ? pattern.Substring(0, placeholderIndex) : "";
-            afterNumber = placeholderIndex >= 0 ? pattern.Substring(placeholderIndex + 3) : "";
-        }
-        else
-        {
-            // Fallback to legacy behavior, which only ever writes a suffix
-            beforeNumber = "";
-
-            // Narrow display never has space; percent/degree units don't have space
-            var needsSpace = !string.Equals(unitDisplay, "narrow", StringComparison.Ordinal) &&
-                            !string.Equals(unitStr, "percent", StringComparison.Ordinal) &&
-                            !string.Equals(unitStr, "celsius", StringComparison.Ordinal) &&
-                            !string.Equals(unitStr, "fahrenheit", StringComparison.Ordinal);
-
-            afterNumber = (needsSpace ? " " : "") + GetUnitSuffix(unitStr, unitDisplay, value);
+            AddUnitAffixParts(parts, pattern, leading: true);
+            return;
         }
 
-        AddUnitAffixParts(parts, beforeNumber, leading: true);
-        AppendSignPart(parts, showNegativeSign, showPositiveSign);
-        AddNumberParts(parts, in body);
-        AddUnitAffixParts(parts, afterNumber, leading: false);
+        AddUnitAffixParts(parts, pattern.Substring(0, placeholderIndex), leading: true);
+        parts.AddRange(number);
+        AddUnitAffixParts(parts, pattern.Substring(placeholderIndex + 3), leading: false);
     }
 
     /// <summary>
@@ -3170,7 +3095,8 @@ internal sealed class JsNumberFormat : ObjectInstance
 
         // the separator sits between the two, so it trails a prefix and leads a suffix
         var separatorIndex = leading ? affix.Length - 1 : 0;
-        var hasSeparator = affix[separatorIndex] == ' ';
+        var separator = affix[separatorIndex];
+        var hasSeparator = separator is ' ' or '\u00A0' or '\u202F'; // French has a no-break space
         var unit = hasSeparator
             ? (leading ? affix.Substring(0, separatorIndex) : affix.Substring(1))
             : affix;
@@ -3182,7 +3108,7 @@ internal sealed class JsNumberFormat : ObjectInstance
 
         if (hasSeparator)
         {
-            parts.Add(new NumberFormatPart("literal", " "));
+            parts.Add(new NumberFormatPart("literal", separator.ToString()));
         }
 
         if (!leading && unit.Length > 0)

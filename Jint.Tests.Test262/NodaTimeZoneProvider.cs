@@ -411,6 +411,17 @@ internal sealed class NodaTimeZoneProvider : ITimeZoneProvider
         return (BigInteger)ticks * NanosecondsPerTick;
     }
 
+    // Temporal's years go beyond those of NodaTime's LocalDate, so the days are counted here:
+    // https://howardhinnant.github.io/date_algorithms.html#days_from_civil
+    private static long DaysSinceEpoch(int year, int month, int day)
+    {
+        long y = month <= 2 ? year - 1 : year; // the year starts in March, so that a leap day is its last
+        var era = (y >= 0 ? y : y - 399) / 400;
+        var yearOfEra = y - era * 400;
+        var dayOfYear = (153 * (month > 2 ? month - 3 : month + 9) + 2) / 5 + day - 1;
+        return era * 146_097 + yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear - 719_468;
+    }
+
     private static BigInteger LocalToEpochNanoseconds(
         int year, int month, int day,
         int hour, int minute, int second,
@@ -418,7 +429,7 @@ internal sealed class NodaTimeZoneProvider : ITimeZoneProvider
         Offset offset)
     {
         // Calculate total nanoseconds from epoch, then subtract offset
-        var daysSinceEpoch = TemporalHelpers.IsoDateToDays(year, month, day);
+        var daysSinceEpoch = DaysSinceEpoch(year, month, day);
         BigInteger totalNs = daysSinceEpoch;
         totalNs *= 24L * 60 * 60 * NanosecondsPerSecond;
         totalNs += (BigInteger)hour * 60 * 60 * NanosecondsPerSecond;
