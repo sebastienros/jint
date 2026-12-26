@@ -192,24 +192,17 @@ public class GarbageCollectionTests
     }
 
     /// <summary>
-    /// The held value of a FinalizationRegistry can be a key that nothing else reaches any more. The callback brings
-    /// it back, and its entry has to follow the map as any other does.
+    /// A finalizer of the host can bring back a key that nothing else reaches any more. Its entry has to follow the map
+    /// as any other does.
     /// </summary>
     [Test]
     public void AKeyThatAFinalizerBringsBackLosesItsValueWithTheMap()
     {
         var engine = new Engine();
-        engine.Execute("""
-            var map = new WeakMap(), key;
-            var registry = new FinalizationRegistry(held => { key = held; });
-            """);
+        engine.Execute("var map = new WeakMap();");
 
-        var value = RunWithAValue(engine, "var held = {}; map.set(held, value); registry.register({}, held);");
-        for (var i = 0; i < 10 && engine.GetValue("key").IsUndefined(); i++)
-        {
-            Collect();
-            engine.Tasks.ProcessTasks();
-        }
+        var value = RunWithAValue(engine, "var key = {}; map.set(key, value); bringBack(key);");
+        CollectAndSetWhatCameBack(engine, "key");
 
         engine.Evaluate("map.has(key)").AsBoolean().Should().BeTrue();
         value.IsAlive.Should().BeTrue();
@@ -223,8 +216,8 @@ public class GarbageCollectionTests
     }
 
     /// <summary>
-    /// The held value can also be the map or the registry, or lead to it. The callback gets it as it was, and it goes on
-    /// working: it takes more entries, and releases their values when it goes for good.
+    /// A finalizer of the host can also bring back the map or a registry. It is as it was and goes on working: it takes
+    /// more entries, and releases their values when it goes for good.
     /// </summary>
     [Test]
     public void AMapThatAFinalizerBringsBackKeepsItsEntries()
@@ -233,8 +226,7 @@ public class GarbageCollectionTests
         engine.Execute("""
             class Holder { #map; constructor(map) { this.#map = map; } get(key) { return this.#map.get(key); } }
 
-            var key = {}, held = {};
-            var registry = new FinalizationRegistry(value => { Object.assign(held, value); });
+            var key = {};
             """);
 
         RunWithAValue(engine, """
@@ -242,13 +234,9 @@ public class GarbageCollectionTests
             var holder = new Holder(new WeakMap([[key, 2]]));
             var inner = new FinalizationRegistry(() => {});
             inner.register(key, 3, key);
-            registry.register({}, { map, holder, inner });
+            bringBack({ map, holder, inner });
             """);
-        for (var i = 0; i < 10 && engine.Evaluate("held.map").IsUndefined(); i++)
-        {
-            Collect();
-            engine.Tasks.ProcessTasks();
-        }
+        CollectAndSetWhatCameBack(engine, "held");
 
         engine.Evaluate("[held.map.get(key), held.holder.get(key), held.inner.unregister(key)].join()").AsString().Should().Be("1,2,true");
 
@@ -267,6 +255,23 @@ public class GarbageCollectionTests
         GC.KeepAlive(engine);
     }
 
+    /// <summary>An object of the host that saves the value it holds from the collection it dies in itself.</summary>
+    private sealed class BringsBack(JsValue value)
+    {
+        internal static readonly System.Collections.Concurrent.ConcurrentQueue<JsValue> Saved = new();
+
+        ~BringsBack() => Saved.Enqueue(value);
+    }
+
+    // NoInlining so the value cannot stay stack-rooted in the caller's frame across the collections that follow.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static void CollectAndSetWhatCameBack(Engine engine, string name)
+    {
+        Collect();
+        BringsBack.Saved.TryDequeue(out var value).Should().BeTrue();
+        engine.SetValue(name, value);
+    }
+
     /// <summary>Runs <paramref name="script"/> in a function where <c>value</c> is a new object, and returns a weak
     /// reference to that object.</summary>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
@@ -274,6 +279,7 @@ public class GarbageCollectionTests
     {
         WeakReference observed = null;
         engine.SetValue("observe", new Action<JsValue>(value => observed ??= new WeakReference(value, trackResurrection: true)));
+        engine.SetValue("bringBack", new Action<JsValue>(value => _ = new BringsBack(value)));
         engine.Execute($$"""(function () { var value = {}; observe(value); {{script}}; })(); observe({});""");
         return observed;
     }
