@@ -1,0 +1,4 @@
+page: language
+kind: fix
+title: "A function no longer skips disposing its `using` after a nested call"
+refs: [5112]
