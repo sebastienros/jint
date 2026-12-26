@@ -1580,8 +1580,29 @@ internal static class IntlUtilities
             return cached;
         }
 
-        var culture = CreateCultureInfo(locale);
+        return CacheCulture(locale, CreateCultureInfo(locale));
+    }
 
+    /// <summary>
+    /// The culture whose <see cref="CompareInfo"/> sorts <paramref name="locale"/> by <paramref name="collation"/>, a
+    /// <c>-u-co-</c> value. It sorts in the locale's own order where the host's .NET does not have that collation.
+    /// </summary>
+    internal static CultureInfo? GetCultureInfo(string locale, string collation)
+    {
+        Interlocked.Increment(ref _cultureLookups);
+
+        // Not the tag itself, under which the other overload caches the culture without its extensions.
+        var key = locale + "@" + collation;
+        if (_cultureCache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        return CacheCulture(key, CreateCollationCulture(locale, collation));
+    }
+
+    private static CultureInfo? CacheCulture(string key, CultureInfo? culture)
+    {
         if (_cultureCache.Count >= CultureCacheCapacity)
         {
             _cultureCache.Clear();
@@ -1589,7 +1610,27 @@ internal static class IntlUtilities
 
         // GetOrAdd rather than the indexer: another thread may already have published an instance for this
         // tag, and a caller holding that one has to keep matching what the next lookup returns.
-        return _cultureCache.GetOrAdd(locale, culture);
+        return _cultureCache.GetOrAdd(key, culture);
+    }
+
+    private static CultureInfo? CreateCollationCulture(string locale, string collation)
+    {
+        var tag = locale;
+        if (RegionPreference.GetLocaleRegion(locale) is null)
+        {
+            // .NET reads the collation of a tag only when the tag has a region: "de-u-co-phonebk" is not found.
+            LikelySubtags.ParseBaseName(locale, out var language, out var script, out _, out _);
+            tag = LikelySubtags.BuildBaseTag(language, script, RegionPreference.Of(locale).Region);
+        }
+
+        try
+        {
+            return CultureInfo.ReadOnly(new CultureInfo(tag + "-u-co-" + collation, false));
+        }
+        catch (CultureNotFoundException)
+        {
+            return GetCultureInfo(locale);
+        }
     }
 
     private static CultureInfo? CreateCultureInfo(string locale)

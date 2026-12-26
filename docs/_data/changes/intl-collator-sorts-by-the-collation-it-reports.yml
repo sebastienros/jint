@@ -1,0 +1,7 @@
+page: intl
+kind: change
+title: "`Intl.Collator` sorts by the collation it reports"
+v4: "`de-u-co-phonebk` was reported and sorted like `de`; `usage: \"search\"` changed nothing."
+v5: "Both use .NET's collation. .NET Framework has only a few, and none for `search`."
+todo: "Sort lists again that were stored in the order of such a collator."
+refs: [5124]

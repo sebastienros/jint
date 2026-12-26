@@ -29,7 +29,10 @@ It also gives scripts the full history of time zones, of which .NET leaves out m
 
 ## `Intl` and `Temporal` data
 
-Names and patterns are those of CLDR 48.2, the same on every platform. This is with `Jint.Localization`:
+Names and patterns are those of CLDR 48.2, the same on every platform. The order in which `Intl.Collator` sorts comes
+from .NET.
+
+This is with `Jint.Localization`:
 
 <div data-playground>
 

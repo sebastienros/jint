@@ -1,0 +1,7 @@
+page: intl
+kind: change
+title: "`Intl.Collator` applies `caseFirst`, and `numeric` to whole strings"
+v4: "`caseFirst` changed nothing. `numeric` compared character by character and threw `OverflowException` for numbers above `Int64`."
+v5: "Both sort as in browsers. Danish and Maltese report `caseFirst: \"upper\"`, the order they already had."
+todo: "Sort lists again that were stored in the order of such a collator."
+refs: [5124]
