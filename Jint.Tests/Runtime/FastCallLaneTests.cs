@@ -163,6 +163,11 @@ public class FastCallLaneTests
     [TestCase("isNaN(p)", "isNaN")]
     [TestCase("isFinite(p)", "isFinite")]
     [TestCase("parseInt(\"10\", p)", "parseInt")]
+    [TestCase("Math.sqrt(p)", "sqrt")]
+    [TestCase("Math.tan(p)", "tan")]
+    [TestCase("Math.tanh(p)", "tanh")]
+    [TestCase("Math.pow(p, 2)", "pow")]
+    [TestCase("Math.pow(2, p)", "pow")]
     public void AWarmedSiteKeepsTheBuiltinFrameWhenAnArgumentCoercesThroughUserCode(string call, string builtin)
     {
         var engine = new Engine();
@@ -861,6 +866,225 @@ public class FastCallLaneTests
             """).AsString();
 
         stack.Should().Contain("at " + builtin, "the built-in frame must survive at a warmed variadic site too");
+    }
+
+    /// <summary>
+    /// <c>Math.pow</c>, <c>sqrt</c>, <c>tan</c> and <c>tanh</c> at a warmed site. The values are the
+    /// edges where a shortcut can differ from the specification: signed zeros, NaN, infinities, a
+    /// base of one, subnormal and very large operands, and omitted arguments. The exponent rows follow
+    /// https://tc39.es/ecma262/#sec-numeric-types-number-exponentiate step by step. The site's first
+    /// evaluation dispatches generically and arms the lane, so every row is asserted for every pass.
+    /// </summary>
+    [TestCase("Math.pow(a, b)", "1, Infinity", "NaN")]
+    [TestCase("Math.pow(a, b)", "1, -Infinity", "NaN")]
+    [TestCase("Math.pow(a, b)", "1, NaN", "NaN")]
+    [TestCase("Math.pow(a, b)", "NaN, 0", "1")]
+    [TestCase("Math.pow(a, b)", "NaN, 2", "NaN")]
+    [TestCase("Math.pow(a, b)", "2, -0", "1")]
+    [TestCase("Math.pow(a, b)", "-0, -3", "-Infinity")]
+    [TestCase("Math.pow(a, b)", "-0, 3", "-0")]
+    [TestCase("Math.pow(a, b)", "0, -1", "Infinity")]
+    [TestCase("Math.pow(a, b)", "0, 0.5", "0")]
+    [TestCase("Math.pow(a, b)", "-2, 3", "-8")]
+    [TestCase("Math.pow(a, b)", "-2, 0.5", "NaN")]
+    [TestCase("Math.pow(a, b)", "Infinity, -1", "0")]
+    [TestCase("Math.pow(a, b)", "Infinity, 2", "Infinity")]
+    [TestCase("Math.pow(a, b)", "1, 5", "1")]
+    [TestCase("Math.pow(a, b)", "0.5, 2", "0.25")]
+    [TestCase("Math.pow(a, b)", "4, -0.5", "0.5")]
+    [TestCase("Math.pow(a, b)", "2, 0.5", "1.4142135623730951")]
+    [TestCase("Math.pow(a, b)", "3000000000, 2", "9000000000000000000")]
+    [TestCase("Math.pow(a, b)", "1e300, 2", "Infinity")]
+    [TestCase("Math.pow(a, b)", "2, 1e10", "Infinity")]
+    [TestCase("Math.pow(a, b)", "0.5, 1e10", "0")]
+    [TestCase("Math.pow(a, b)", "Number.MIN_VALUE, 1", "5e-324")]
+    [TestCase("Math.pow(a, b)", "Number.MIN_VALUE, -1", "Infinity")]
+    [TestCase("Math.sqrt(a)", "4", "2")]
+    [TestCase("Math.sqrt(a)", "-0", "-0")]
+    [TestCase("Math.sqrt(a)", "0", "0")]
+    [TestCase("Math.sqrt(a)", "-1", "NaN")]
+    [TestCase("Math.sqrt(a)", "Infinity", "Infinity")]
+    [TestCase("Math.tan(a)", "-0", "-0")]
+    [TestCase("Math.tan(a)", "0", "0")]
+    [TestCase("Math.tan(a)", "Infinity", "NaN")]
+    [TestCase("Math.tan(a)", "NaN", "NaN")]
+    [TestCase("Math.tanh(a)", "-0", "-0")]
+    [TestCase("Math.tanh(a)", "0", "0")]
+    [TestCase("Math.tanh(a)", "Infinity", "1")]
+    [TestCase("Math.tanh(a)", "-Infinity", "-1")]
+    [TestCase("Math.tanh(a)", "NaN", "NaN")]
+    [TestCase("Math.pow()", "", "NaN")]
+    [TestCase("Math.pow(a)", "2", "NaN")]
+    [TestCase("Math.sqrt()", "", "NaN")]
+    [TestCase("Math.tan()", "", "NaN")]
+    [TestCase("Math.tanh()", "", "NaN")]
+    [TestCase("Math.pow(a, b, c)", "2, 3, 4", "8")]
+    [TestCase("Math.sqrt(a, b)", "9, 4", "3")]
+    public void AWarmedMathSiteGivesTheSpecifiedResult(string call, string arguments, string expected)
+    {
+        var engine = new Engine();
+        var result = engine.Evaluate($$"""
+            function f(a, b, c) { return {{call}}; }
+            const results = [];
+            for (let i = 0; i < 4; i++) {
+                const v = f({{arguments}});
+                results.push(Object.is(v, -0) ? "-0" : String(v));
+            }
+            results.join();
+            """).AsString();
+
+        result.Should().Be(string.Join(",", expected, expected, expected, expected));
+    }
+
+    /// <summary>
+    /// An object argument turns the frameless branch down at a site already warmed with numbers:
+    /// its <c>valueOf</c> runs once per call, base before exponent, and a throw stops the coercion
+    /// of what follows it (https://tc39.es/ecma262/#sec-numeric-types-number-exponentiate is only
+    /// reached once both operands are Numbers).
+    /// </summary>
+    [Test]
+    public void AWarmedMathSiteCoercesEachObjectArgumentOnceAndInOrder()
+    {
+        var engine = new Engine();
+        var result = engine.Evaluate("""
+            const log = [];
+            const arg = (name, value) => ({ valueOf: function () { log.push(name); return value; } });
+            const boom = { valueOf: function () { log.push("boom"); throw new RangeError("boom"); } };
+            function pow(a, b) { return Math.pow(a, b); }
+            function sqrt(a) { return Math.sqrt(a); }
+            function tan(a) { return Math.tan(a); }
+            function tanh(a) { return Math.tanh(a); }
+            for (let i = 0; i < 3; i++) { pow(2, 3); sqrt(4); tan(0); tanh(0); }
+
+            const out = [];
+            out.push(pow(arg("base", 2), arg("exponent", 3)));
+            out.push(sqrt(arg("sqrt", 16)));
+            out.push(tan(arg("tan", 0)));
+            out.push(tanh(arg("tanh", 0)));
+            for (const call of [() => pow(boom, arg("unreached", 1)), () => sqrt(boom), () => tan(boom), () => tanh(boom)]) {
+                try { call(); out.push("returned"); } catch (e) { out.push(e.constructor.name); }
+            }
+            out.join() + "|" + log.join();
+            """).AsString();
+
+        result.Should().Be("8,4,0,0,RangeError,RangeError,RangeError,RangeError|base,exponent,sqrt,tan,tanh,boom,boom,boom,boom");
+    }
+
+    [TestCase("pow", "3, 2", "9")]
+    [TestCase("sqrt", "9", "3")]
+    [TestCase("tan", "0", "0")]
+    [TestCase("tanh", "0", "0")]
+    public void ReassigningAMathBuiltinIsObservedByAWarmedSite(string name, string arguments, string expected)
+    {
+        var engine = new Engine();
+        var result = engine.Evaluate($$"""
+            function f() { return Math.{{name}}({{arguments}}); }
+            const original = Math.{{name}};
+            const out = [f(), f(), f()];
+            Math.{{name}} = function () { return "patched"; };
+            out.push(f(), f());
+            Math.{{name}} = original;
+            out.push(f(), f());
+            out.join();
+            """).AsString();
+
+        result.Should().Be(string.Join(",", expected, expected, expected, "patched", "patched", expected, expected));
+    }
+
+    /// <summary>
+    /// The <c>**</c> operator has its own implementation of
+    /// https://tc39.es/ecma262/#sec-numeric-types-number-exponentiate and never enters
+    /// <c>Math.pow</c>; these are the rows both must agree on.
+    /// </summary>
+    [TestCase("1, Infinity", "NaN")]
+    [TestCase("1, NaN", "NaN")]
+    [TestCase("NaN, 0", "1")]
+    [TestCase("-0, -3", "-Infinity")]
+    [TestCase("-0, 3", "-0")]
+    [TestCase("Infinity, -1", "0")]
+    [TestCase("-2, 3", "-8")]
+    [TestCase("0.5, 2", "0.25")]
+    [TestCase("4, -0.5", "0.5")]
+    [TestCase("2, 0.5", "1.4142135623730951")]
+    public void TheExponentOperatorAgreesWithMathPow(string arguments, string expected)
+    {
+        var engine = new Engine();
+        var result = engine.Evaluate($$"""
+            const show = v => Object.is(v, -0) ? "-0" : String(v);
+            function f(a, b) {
+                let compound = a;
+                compound **= b;
+                return [show(a ** b), show(compound), show(Math.pow(a, b))].join();
+            }
+            const results = [];
+            for (let i = 0; i < 3; i++) {
+                results.push(f({{arguments}}));
+            }
+            results.join();
+            """).AsString();
+
+        result.Should().Be(string.Join(",", Enumerable.Repeat(expected, 9)));
+    }
+
+    /// <summary>
+    /// A suspendable frame declines the lane, so the same calls inside a generator and an async
+    /// function stay on the generic path while their arguments suspend.
+    /// </summary>
+    [Test]
+    public void MathCallsWhoseArgumentsSuspendGiveTheSameResultInGeneratorsAndAsyncFunctions()
+    {
+        var engine = new Engine();
+        engine.Execute("""
+            function* g() { return Math.pow(yield 1, yield 2) + Math.sqrt(yield 3); }
+            async function a() { return Math.pow(await 2, await 10) + Math.sqrt(await 16); }
+            var generated = [];
+            var awaited = [];
+            for (let i = 0; i < 3; i++) {
+                const it = g();
+                it.next(); it.next(2); it.next(10);
+                generated.push(it.next(16).value);
+                a().then(v => awaited.push(v));
+            }
+            """);
+
+        engine.Evaluate("generated.join()").AsString().Should().Be("1028,1028,1028");
+        engine.Evaluate("awaited.join()").AsString().Should().Be("1028,1028,1028");
+    }
+
+    /// <summary>
+    /// The shape itself, which no script can observe: a guard-passing call runs no user code and
+    /// raises no error, so only the verdict the call site reads shows that the lane is taken.
+    /// </summary>
+    [TestCase("pow", 2)]
+    [TestCase("sqrt", 1)]
+    [TestCase("tan", 1)]
+    [TestCase("tanh", 1)]
+    public void ANumericMathBuiltinIsLeafForNumbersAlone(string name, int arity)
+    {
+        var engine = new Engine();
+        var integer = JsNumber.Create(2);
+        var fraction = JsNumber.Create(0.5);
+        var undefined = JsValue.Undefined;
+        var coercible = engine.Evaluate("({ valueOf: function () { return 1; } })");
+        var symbol = engine.Evaluate("Symbol()");
+        var second = arity == 2 ? (JsValue) fraction : undefined;
+
+        var shape = ShapeOf(engine, "Math." + name, arity);
+
+        shape.Supported.Should().BeTrue();
+        shape.Leaf.Should().BeTrue();
+        shape.IsLeafFor(undefined, integer, second).Should().BeTrue();
+        shape.IsLeafFor(undefined, fraction, second).Should().BeTrue();
+        shape.IsLeafFor(undefined, coercible, second).Should().BeFalse("an object's valueOf is user code");
+        shape.IsLeafFor(undefined, symbol, second).Should().BeFalse("ToNumber of a Symbol is a TypeError");
+        shape.IsLeafFor(undefined, new JsString("1"), second).Should().BeFalse("only a Number makes ToNumber a no-op");
+        shape.IsLeafFor(undefined, undefined, second).Should().BeFalse("an omitted argument keeps the frame");
+
+        if (arity == 2)
+        {
+            shape.IsLeafFor(undefined, integer, coercible).Should().BeFalse("the exponent is coerced too");
+            shape.IsLeafFor(undefined, integer, undefined).Should().BeFalse();
+        }
     }
 
     /// <summary>
