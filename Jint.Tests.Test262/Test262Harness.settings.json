@@ -161,10 +161,6 @@
 
     // === INTL402 EXCLUSIONS ===
 
-    // Collator - the phonebook collation of German, which .NET's collation does not offer by its CLDR name.
-    "intl402/Collator/prototype/compare/non-normative-phonebook.js",
-    "intl402/Collator/usage-de.js",
-
     // The Chinese calendar is .NET's ChineseLunisolarCalendar on this branch, which has the years 1901 to 2100. Outside them a
     // date keeps its ISO fields. Removed by the lunisolar reckoning of main (#3482, #3502, #3519), which 4.x does not carry.
     "intl402/DateTimeFormat/prototype/formatRangeToParts/chinese-calendar-dates.js",
