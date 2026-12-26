@@ -8,7 +8,7 @@ namespace Jint.Tests.PublicInterface;
 
 /// <summary>
 /// An <see cref="ICldrProvider"/> as hosts wrote them until 4.19, when the default provider was sealed: a class of their own that
-/// answers for some data and hands the rest to <see cref="DefaultCldrProvider.Instance"/>.
+/// answers for some data and hands the rest to <see cref="DefaultCldrProvider.Instance"/>, or to the provider it replaces.
 /// </summary>
 public class HostProviderCompatibilityTests
 {
@@ -31,7 +31,7 @@ public class HostProviderCompatibilityTests
         {
             options.Culture = CultureInfo.GetCultureInfo("en-US");
             options.UseLocalization();
-            options.Intl.CldrProvider = new OwnDays();
+            options.Intl.CldrProvider = new OwnDays(DefaultCldrProvider.Instance);
         });
 
         // "2 days ago" and "a and b" are what the provider itself answers with, from DefaultCldrProvider.Instance
@@ -40,12 +40,26 @@ public class HostProviderCompatibilityTests
     }
 
     [Fact]
+    public void AProviderThatHandsTheRestToTheOneItReplacesKeepsEveryLanguage()
+    {
+        var engine = new Engine(options =>
+        {
+            options.Culture = CultureInfo.GetCultureInfo("en-US");
+            options.UseLocalization();
+            options.Intl.CldrProvider = new OwnDays(options.Intl.CldrProvider);
+        });
+
+        engine.Evaluate(GermanTexts).AsString()
+            .Should().Be("1.234.567,5 | Donnerstag, 24. Dezember 2026 | vor 2 Tagen | a und b | 2 Tage (host) | de");
+    }
+
+    [Fact]
     public void AProviderOfItsOwnWithoutThePackageHasEnglishBelowIt()
     {
         var engine = new Engine(options =>
         {
             options.Culture = CultureInfo.GetCultureInfo("en-US");
-            options.Intl.CldrProvider = new OwnDays();
+            options.Intl.CldrProvider = new OwnDays(DefaultCldrProvider.Instance);
         });
 
         engine.Evaluate(GermanTexts).AsString()
@@ -59,7 +73,7 @@ public class HostProviderCompatibilityTests
         var engine = new Engine(options =>
         {
             options.Culture = CultureInfo.GetCultureInfo("en-US");
-            options.Intl.CldrProvider = new OwnDays();
+            options.Intl.CldrProvider = new OwnDays(DefaultCldrProvider.Instance);
             options.UseLocalization();
         });
 
@@ -86,14 +100,12 @@ public class HostProviderCompatibilityTests
         provider.GetWeekInfo("de-DE")!.MinimalDays.Should().Be(4);
     }
 
-    private sealed class OwnDays : ICldrProvider
+    private sealed class OwnDays(ICldrProvider rest) : ICldrProvider
     {
-        private static readonly DefaultCldrProvider Fallback = DefaultCldrProvider.Instance;
-
         public UnitPatterns? GetUnitPatterns(string locale, string unit, string style)
             => locale == "de" && unit == "day"
                 ? new UnitPatterns { DisplayName = "Tage", One = "{0} Tag (host)", Other = "{0} Tage (host)" }
-                : Fallback.GetUnitPatterns(locale, unit, style);
+                : rest.GetUnitPatterns(locale, unit, style);
 
         public CompactPatterns? GetCompactPatterns(string locale, string style) => throw new NotSupportedException();
         public DateTimePatterns? GetDateTimePatterns(string locale, string? dateStyle, string? timeStyle) => throw new NotSupportedException();
@@ -101,22 +113,22 @@ public class HostProviderCompatibilityTests
         public string SelectPluralCategory(string locale, double value, string type) => throw new NotSupportedException();
         public IReadOnlyCollection<string> GetSupportedCalendars() => throw new NotSupportedException();
 
-        public ListPatterns? GetListPatterns(string locale, string type, string style) => Fallback.GetListPatterns(locale, type, style);
-        public RelativeTimePatterns? GetRelativeTimePatterns(string locale, string unit, string style) => Fallback.GetRelativeTimePatterns(locale, unit, style);
-        public string? GetRelativeTimeSpecialPhrase(string locale, string unit, int value, bool past, string style) => Fallback.GetRelativeTimeSpecialPhrase(locale, unit, value, past, style);
-        public string? GetNumberingSystemDigits(string numberingSystem) => Fallback.GetNumberingSystemDigits(numberingSystem);
-        public string? GetDefaultNumberingSystem(string locale) => Fallback.GetDefaultNumberingSystem(locale);
-        public CurrencyData? GetCurrencyData(string locale, string currencyCode) => Fallback.GetCurrencyData(locale, currencyCode);
-        public string[]? GetMonthNames(string locale, string style, string? calendar) => Fallback.GetMonthNames(locale, style, calendar);
-        public string[]? GetWeekdayNames(string locale, string style) => Fallback.GetWeekdayNames(locale, style);
-        public string[]? GetDayPeriods(string locale, string style, string? calendar) => Fallback.GetDayPeriods(locale, style, calendar);
-        public string[]? GetEraNames(string locale, string style, string? calendar) => Fallback.GetEraNames(locale, style, calendar);
-        public string? GetCurrencyDisplayName(string locale, string code) => Fallback.GetCurrencyDisplayName(locale, code);
-        public WeekInfo? GetWeekInfo(string locale) => Fallback.GetWeekInfo(locale);
-        public IReadOnlyCollection<string> GetSupportedCollations() => Fallback.GetSupportedCollations();
-        public IReadOnlyCollection<string> GetSupportedCurrencies() => Fallback.GetSupportedCurrencies();
-        public IReadOnlyCollection<string> GetSupportedNumberingSystems() => Fallback.GetSupportedNumberingSystems();
-        public IReadOnlyCollection<string> GetSupportedTimeZones() => Fallback.GetSupportedTimeZones();
-        public IReadOnlyCollection<string> GetSupportedUnits() => Fallback.GetSupportedUnits();
+        public ListPatterns? GetListPatterns(string locale, string type, string style) => rest.GetListPatterns(locale, type, style);
+        public RelativeTimePatterns? GetRelativeTimePatterns(string locale, string unit, string style) => rest.GetRelativeTimePatterns(locale, unit, style);
+        public string? GetRelativeTimeSpecialPhrase(string locale, string unit, int value, bool past, string style) => rest.GetRelativeTimeSpecialPhrase(locale, unit, value, past, style);
+        public string? GetNumberingSystemDigits(string numberingSystem) => rest.GetNumberingSystemDigits(numberingSystem);
+        public string? GetDefaultNumberingSystem(string locale) => rest.GetDefaultNumberingSystem(locale);
+        public CurrencyData? GetCurrencyData(string locale, string currencyCode) => rest.GetCurrencyData(locale, currencyCode);
+        public string[]? GetMonthNames(string locale, string style, string? calendar) => rest.GetMonthNames(locale, style, calendar);
+        public string[]? GetWeekdayNames(string locale, string style) => rest.GetWeekdayNames(locale, style);
+        public string[]? GetDayPeriods(string locale, string style, string? calendar) => rest.GetDayPeriods(locale, style, calendar);
+        public string[]? GetEraNames(string locale, string style, string? calendar) => rest.GetEraNames(locale, style, calendar);
+        public string? GetCurrencyDisplayName(string locale, string code) => rest.GetCurrencyDisplayName(locale, code);
+        public WeekInfo? GetWeekInfo(string locale) => rest.GetWeekInfo(locale);
+        public IReadOnlyCollection<string> GetSupportedCollations() => rest.GetSupportedCollations();
+        public IReadOnlyCollection<string> GetSupportedCurrencies() => rest.GetSupportedCurrencies();
+        public IReadOnlyCollection<string> GetSupportedNumberingSystems() => rest.GetSupportedNumberingSystems();
+        public IReadOnlyCollection<string> GetSupportedTimeZones() => rest.GetSupportedTimeZones();
+        public IReadOnlyCollection<string> GetSupportedUnits() => rest.GetSupportedUnits();
     }
 }

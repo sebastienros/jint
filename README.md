@@ -41,10 +41,21 @@
 > - Dates in the calendar `islamic-umalqura` move by up to two days in years before 1420 and after 1450 AH.
 > - The default calendar of `ar-SA` is the Gregorian one.
 >
-> **Do you have an `ICldrProvider` of your own**, or a copy of the samples `MeziantouCldrProvider.cs`, `IcuCldrProvider.cs` or
-> `NodaTimeZoneProvider.cs`? It still works without a new build. Call `UseLocalization()` first and set your provider after it,
-> or remove the sample, because the package does what it did. When you build it again, the compiler warns where it calls one of
-> the five members of `DefaultCldrProvider` that Jint no longer asks for.
+> **Do you have a copy of one of the samples** `MeziantouCldrProvider.cs`, `IcuCldrProvider.cs` or `NodaTimeZoneProvider.cs`?
+> Remove it: the package does what it did.
+>
+> **Do you have an `ICldrProvider` of your own?** It still runs without a new build, with English below it. For the other
+> languages, call `UseLocalization()` first and set your provider after it. If it passes questions on to
+> `DefaultCldrProvider.Instance`, pass them to the provider that `UseLocalization()` has set instead, because `Instance` now
+> knows only English:
+>
+> ```c#
+> options.UseLocalization();
+> options.Intl.CldrProvider = new MyProvider(options.Intl.CldrProvider);
+> ```
+>
+> When you build it again, the compiler warns where it calls one of the five members of `DefaultCldrProvider` that Jint no
+> longer asks for.
 
 Jint is a __Javascript interpreter__ for .NET which can run on __any modern .NET platform__ as it supports .NET Standard 2.0 and .NET 4.6.2 targets (and later).
 
@@ -683,7 +694,8 @@ var engine = new Engine(options =>
 ```
 
 A provider has the languages of the one it is built on. One that implements `ICldrProvider` itself has those of the provider
-it replaces.
+it replaces for what it is not asked. `DefaultCldrProvider.Instance` knows only English, so a provider that passes questions on
+passes them to the one it replaces.
 
 A separate `ICalendarProvider` for non-ISO calendar arithmetic (Persian
 astronomical, Chinese/Dangi at extreme dates) is on the roadmap; until then non-ISO

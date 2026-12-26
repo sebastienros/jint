@@ -20,7 +20,9 @@ string text = engine.Evaluate("new Date(0).toLocaleString()").AsString(); // 1.1
 
 The package needs exactly its own version of Jint, so update both together.
 
-A host with an `ICldrProvider` of its own calls `UseLocalization()` first and sets `options.Intl.CldrProvider` after it.
+A host with an `ICldrProvider` of its own calls `UseLocalization()` first and sets `options.Intl.CldrProvider` after it. A
+provider that passes questions on passes them to the one `UseLocalization()` has set: `DefaultCldrProvider.Instance` knows only
+English.
 
 ## Requirements
 
