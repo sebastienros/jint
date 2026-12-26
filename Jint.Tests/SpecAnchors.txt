@@ -2,21 +2,19 @@
 #
 # One line per anchor, as "<document> <anchor>", where <document> is the path segment under
 # tc39.es. A '!' line is the opposite: an anchor that is cited and that the document does not have,
-# kept with the reason it is still written that way. Those are debt, and a regeneration will not
-# add one on its own — an anchor that stops resolving fails the run instead.
+# kept with the reason it is still written that way. Those are debt, and no run adds one on its
+# own — an anchor that does not resolve fails the run instead.
 #
-# The gate is Jint.Tests/SpecCitationTests.cs. To re-verify every anchor against the living
-# documents and rewrite this file, with a network available:
+# The gate is Jint.Tests/SpecCitationTests.cs. After citing a new anchor, or removing the last
+# citation of one, rewrite this file with a network available:
 #
-#     JINT_SPEC_ANCHORS=update dotnet test -c Release Jint.Tests/Jint.Tests.csproj \
-#         -f net10.0 --filter "FullyQualifiedName~SpecCitationTests"
+#     JINT_SPEC_ANCHORS=update dotnet test --project Jint.Tests/Jint.Tests.csproj -c Release -f net10.0 --filter "FullyQualifiedName~SpecCitationTests"
 #
-# The 'verified' date is the only thing bounding anchor rot: a clause renamed upstream keeps
-# resolving here until somebody re-runs that.
+# That looks up only the new anchors. The same command with JINT_SPEC_ANCHORS=verify looks up every
+# one again. The 'verified' date is the day of the last such run, and the only thing bounding
+# anchor rot: a clause renamed upstream keeps resolving here until somebody re-runs that.
 #
-verified: 2026-12-25
-anchors: 1462
-absent: 2
+verified: 2026-12-26
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
 ecma262 ASCII-word-characters

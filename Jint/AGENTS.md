@@ -72,7 +72,7 @@ Governs everything under `Jint/`. The folders below have their own files for the
   | a proposal | `https://tc39.es/proposal-<name>/#sec-...` |
 
   When a proposal is merged, its anchors get new names: change the citations. `SpecCitationTests` fails for an anchor that is not in
-  `Jint.Tests/SpecAnchors.txt`. A run with `JINT_SPEC_ANCHORS=update` checks the list against the live documents.
+  `Jint.Tests/SpecAnchors.txt`. A run with `JINT_SPEC_ANCHORS=update` looks it up in the live document and adds it.
 
 ### Performance checklist
 
