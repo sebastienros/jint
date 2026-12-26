@@ -55,43 +55,40 @@ internal sealed class JsListFormat : ObjectInstance
     /// </summary>
     internal string Format(string[] list)
     {
-        if (list.Length == 0)
-        {
-            return "";
-        }
-
-        if (list.Length == 1)
-        {
-            return list[0];
-        }
-
-        // Get separators based on type and style
-        GetSeparators(out var separator, out var twoItemSeparator, out var finalSeparator);
-
-        if (list.Length == 2)
-        {
-            return $"{list[0]}{twoItemSeparator}{list[1]}";
-        }
-
-        // For 3+ items: "A, B, and C" or "A, B, or C"
+        var separators = GetSeparators(list.Length);
         var result = new ValueStringBuilder();
         for (var i = 0; i < list.Length; i++)
         {
             if (i > 0)
             {
-                if (i == list.Length - 1)
-                {
-                    result.Append(finalSeparator);
-                }
-                else
-                {
-                    result.Append(separator);
-                }
+                result.Append(separators[i - 1]);
             }
             result.Append(list[i]);
         }
 
         return result.ToString();
+    }
+
+    /// <summary>
+    /// What stands between each of <paramref name="count"/> elements, one or more, and the next one.
+    /// </summary>
+    internal string[] GetSeparators(int count)
+    {
+        if (count < 2)
+        {
+            return [];
+        }
+
+        GetSeparators(out var separator, out var twoItemSeparator, out var finalSeparator);
+
+        var separators = new string[count - 1];
+        for (var i = 0; i < separators.Length; i++)
+        {
+            separators[i] = separator;
+        }
+
+        separators[separators.Length - 1] = count == 2 ? twoItemSeparator : finalSeparator;
+        return separators;
     }
 
     /// <summary>
@@ -191,11 +188,7 @@ internal sealed class JsListFormat : ObjectInstance
             return result;
         }
 
-        GetSeparators(out var separator, out var twoItemSeparator, out var finalSeparator);
-
-        // For 2 items, use twoItemSeparator
-        // For 3+ items, use separator for middle, finalSeparator for last
-        var actualSeparator = list.Length == 2 ? twoItemSeparator : finalSeparator;
+        var separators = GetSeparators(list.Length);
 
         for (var i = 0; i < list.Length; i++)
         {
@@ -210,17 +203,7 @@ internal sealed class JsListFormat : ObjectInstance
             {
                 var literalPart = ObjectInstance.OrdinaryObjectCreate(engine, engine.Realm.Intrinsics.Object.PrototypeObject);
                 literalPart.Set("type", "literal");
-                // For 2-item lists, use twoItemSeparator; for 3+ items, use separator (middle) or finalSeparator (end)
-                string sep;
-                if (list.Length == 2)
-                {
-                    sep = twoItemSeparator;
-                }
-                else
-                {
-                    sep = i == list.Length - 2 ? finalSeparator : separator;
-                }
-                literalPart.Set("value", sep);
+                literalPart.Set("value", separators[i]);
                 result.SetIndexValue(index++, literalPart, updateLength: false);
             }
         }

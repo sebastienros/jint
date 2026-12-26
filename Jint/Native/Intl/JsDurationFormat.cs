@@ -10,6 +10,8 @@ namespace Jint.Native.Intl;
 /// </summary>
 internal sealed class JsDurationFormat : ObjectInstance
 {
+    private JsListFormat? _listFormat;
+
     internal JsDurationFormat(
         Engine engine,
         ObjectInstance prototype,
@@ -275,7 +277,7 @@ internal sealed class JsDurationFormat : ObjectInstance
 
         parts.Add(sb.ToString());
 
-        return string.Join(", ", parts);
+        return ListFormat.Format(parts.ToArray());
     }
 
     private string FormatNonDigital(DurationRecord duration)
@@ -655,15 +657,41 @@ internal sealed class JsDurationFormat : ObjectInstance
             return "";
         }
 
-        // Join parts based on style
-        if (string.Equals(Style, "narrow", StringComparison.Ordinal))
-        {
-            return string.Join(' ', parts);
-        }
+        return ListFormat.Format(parts.ToArray());
+    }
 
-        // For long and short, use comma-separated
-        // Note: The test harness expects comma separation, not "and" conjunction
-        return string.Join(", ", parts);
+    /// <summary>
+    /// The list the units of a duration make: https://tc39.es/ecma402/#sec-listformatparts
+    /// </summary>
+    private JsListFormat ListFormat
+    {
+        get
+        {
+            if (_listFormat is null)
+            {
+                var options = OrdinaryObjectCreate(_engine, null);
+                options.CreateDataPropertyOrThrow("type", "unit");
+                options.CreateDataPropertyOrThrow("style", Style is "digital" ? "short" : Style);
+
+                var constructor = _engine.Realm.Intrinsics.ListFormat;
+                _listFormat = (JsListFormat) constructor.Construct([new JsString(Locale), options], constructor);
+            }
+
+            return _listFormat;
+        }
+    }
+
+    /// <summary>
+    /// Writes the separators between the units into the parts that stand for them. They depend on how many units there are, so
+    /// this comes after the last unit.
+    /// </summary>
+    private void WriteSeparators(JsArray parts, List<uint> indexes)
+    {
+        var separators = ListFormat.GetSeparators(indexes.Count + 1);
+        for (var i = 0; i < separators.Length; i++)
+        {
+            ((ObjectInstance) parts[indexes[i]]).Set("value", separators[i]);
+        }
     }
 
     private static bool IsNumericStyle(string style)
@@ -725,6 +753,7 @@ internal sealed class JsDurationFormat : ObjectInstance
     private JsArray FormatToPartsDigital(Engine engine, DurationRecord duration)
     {
         var result = new JsArray(engine);
+        var separators = new List<uint>();
         uint index = 0;
 
         // Check if the duration is negative
@@ -775,7 +804,8 @@ internal sealed class JsDurationFormat : ObjectInstance
             // Add separator if not first
             if (index > 0)
             {
-                AddPart("literal", ", ");
+                separators.Add(index);
+                AddPart("literal", "");
             }
 
             AddUnitPatternParts((long) value, unitName, "short", displayNegativeSign, AddPart);
@@ -791,7 +821,8 @@ internal sealed class JsDurationFormat : ObjectInstance
         // Add separator before time portion if there were date units
         if (index > 0)
         {
-            AddPart("literal", ", ");
+            separators.Add(index);
+            AddPart("literal", "");
         }
 
         // Add minus sign for time if negative and no date units were shown
@@ -862,12 +893,14 @@ internal sealed class JsDurationFormat : ObjectInstance
             }
         }
 
+        WriteSeparators(result, separators);
         return result;
     }
 
     private JsArray FormatToPartsNonDigital(Engine engine, DurationRecord duration)
     {
         var result = new JsArray(engine);
+        var separators = new List<uint>();
         uint index = 0;
 
         // Check if the duration is negative
@@ -899,9 +932,8 @@ internal sealed class JsDurationFormat : ObjectInstance
             // Add separator if not first
             if (index > 0)
             {
-                // Narrow style uses space separator, others use comma-space
-                var separator = string.Equals(Style, "narrow", StringComparison.Ordinal) ? " " : ", ";
-                AddPart("literal", separator);
+                separators.Add(index);
+                AddPart("literal", "");
             }
 
             // Use absolute value for formatting
@@ -944,6 +976,7 @@ internal sealed class JsDurationFormat : ObjectInstance
             AddUnitPatternParts(0, "second", SecondsStyle, isNegative: false, AddPart);
         }
 
+        WriteSeparators(result, separators);
         return result;
     }
 
