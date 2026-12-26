@@ -7,6 +7,7 @@ The pages of <https://sebastienros.github.io/jint/>, built with [Douze](https://
 | `_content/` | The pages. `guide/`, `packages/`, `reference/` and `architecture/` describe Jint 5, `4.x/` the stable version, `upgrade/` the way from one to the other |
 | `_data/` | Menus (`sidebar.yml`, `sidebars/`), versions, redirects, and `changes/`, one file per change from 4.x to 5 |
 | `_includes/` | What differs from the theme of Douze |
+| `_scripts/` | The code editor of the playground, made with CodeMirror. The build downloads the packages of `package-lock.json`, without Node.js |
 | `snippets/` | The samples that the pages show. They compile |
 | `tests/` | Tests of the playground's scripts |
 | `design/`, `integration/`, `releases/`, `benchmarks/` | Notes for contributors. They are not on the site |
@@ -87,3 +88,5 @@ dotnet run tools/docs/docs.cs -- build
 ```
 
 compiles the samples, builds the API reference and the playground, builds the site into `_site/`, and fails on a dead link, a missing heading or an old copy of a sample. It is what the pull request runs. After a change to the playground's scripts also run `node --test docs/tests/*.test.mjs`.
+
+Dependabot updates the packages of the editor. To do it by hand, run `npm update --package-lock-only` in `docs/`.
