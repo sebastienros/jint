@@ -576,7 +576,7 @@ public abstract partial class Function : ObjectInstance, ICallable
     /// <summary>
     /// https://tc39.es/ecma262/#sec-ordinarycallbindthis
     /// </summary>
-    internal void OrdinaryCallBindThis(in ExecutionContext calleeContext, JsValue thisArgument)
+    internal void OrdinaryCallBindThis(FunctionEnvironment localEnv, JsValue thisArgument)
     {
         if (_thisMode == FunctionThisMode.Lexical)
         {
@@ -585,7 +585,6 @@ public abstract partial class Function : ObjectInstance, ICallable
 
         var calleeRealm = _realm;
 
-        var localEnv = (FunctionEnvironment) calleeContext.LexicalEnvironment;
         JsValue thisValue;
         if (_thisMode == FunctionThisMode.Strict)
         {
@@ -610,8 +609,12 @@ public abstract partial class Function : ObjectInstance, ICallable
     /// <summary>
     /// https://tc39.es/ecma262/#sec-prepareforordinarycall
     /// </summary>
+    /// <returns>
+    /// The function's environment, and not a reference to calleeContext: that would point into the array of the
+    /// execution context stack, which a call from the body replaces when it makes the stack grow.
+    /// </returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal ref readonly ExecutionContext PrepareForOrdinaryCall(JsValue newTarget, JintFunctionDefinition.State state, bool strict)
+    internal FunctionEnvironment PrepareForOrdinaryCall(JsValue newTarget, JintFunctionDefinition.State state, bool strict)
     {
         var localEnv = JintEnvironment.NewFunctionEnvironment(_engine, this, newTarget, state);
         var calleeRealm = _realm;
@@ -629,10 +632,9 @@ public abstract partial class Function : ObjectInstance, ICallable
         // If callerContext is not already suspended, suspend callerContext.
         // Push calleeContext onto the execution context stack; calleeContext is now the running execution context.
         // NOTE: Any exception objects produced after this point are associated with calleeRealm.
-        // Return calleeContext.
 
         _engine.EnterExecutionContext(in calleeContext);
-        return ref _engine.ExecutionContext;
+        return localEnv;
     }
 
     internal void MakeConstructor(bool writableProperty = true, ObjectInstance? prototype = null)

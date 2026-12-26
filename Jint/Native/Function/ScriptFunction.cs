@@ -300,11 +300,11 @@ public sealed class ScriptFunction : Function, IConstructor
 
         try
         {
-            ref readonly var calleeContext = ref PrepareForOrdinaryCall(Undefined, state, strict);
+            var localEnv = PrepareForOrdinaryCall(Undefined, state, strict);
 
             if (_isClassConstructor)
             {
-                Throw.TypeError(calleeContext.Realm, ClassConstructorWithoutNewMessage());
+                Throw.TypeError(_realm, ClassConstructorWithoutNewMessage());
             }
 
             // Capture funcEnv for end-of-call pool return when bindings can't escape. Direct-recursive
@@ -312,7 +312,7 @@ public sealed class ScriptFunction : Function, IConstructor
             // env); other non-escaping functions use the single-slot pool. Escaping envs are not pooled.
             if (!state.EnvironmentMayEscape)
             {
-                funcEnv = (FunctionEnvironment) calleeContext.LexicalEnvironment;
+                funcEnv = localEnv;
             }
 
             // Bodies that provably never resolve this/super/new.target leave the this-binding
@@ -321,7 +321,7 @@ public sealed class ScriptFunction : Function, IConstructor
             // so debug mode always binds.
             if (!state.CanSkipThisBinding || _engine._isDebugMode)
             {
-                OrdinaryCallBindThis(in calleeContext, thisObject);
+                OrdinaryCallBindThis(localEnv, thisObject);
             }
 
             // actual call
@@ -334,7 +334,7 @@ public sealed class ScriptFunction : Function, IConstructor
             // Calling it here would dispose too early (before awaits complete).
             if (!_functionDefinition.Function.Async)
             {
-                result = calleeContext.LexicalEnvironment.DisposeResources(result);
+                result = DisposeBodyResources(localEnv, state, result);
             }
 
             if (result.Type == CompletionType.Throw)
@@ -369,6 +369,16 @@ public sealed class ScriptFunction : Function, IConstructor
 
         return Undefined;
     }
+
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-disposeresources for the <c>using</c> declarations of a body that has completed.
+    /// They registered in the body's lexical environment: the function's own, or a child of it where parameter
+    /// expressions, a sloppy direct eval or a debugger call for one.
+    /// </summary>
+    private Completion DisposeBodyResources(FunctionEnvironment localEnv, JintFunctionDefinition.State state, Completion result)
+        => state.HasParameterExpressions || state.NeedsEvalContext || _engine._isDebugMode
+            ? _engine.ExecutionContext.LexicalEnvironment.DisposeResources(result)
+            : localEnv.DisposeResources(result);
 
     /// <summary>
     /// The message for calling a class constructor as a function. The class's name lives on the constructor's
@@ -468,19 +478,19 @@ public sealed class ScriptFunction : Function, IConstructor
 
         try
         {
-            ref readonly var calleeContext = ref PrepareForOrdinaryCall(Undefined, state, _strict);
+            var localEnv = PrepareForOrdinaryCall(Undefined, state, _strict);
 
             // Capture funcEnv for end-of-call pool return when bindings can't escape.
             if (!state.EnvironmentMayEscape)
             {
-                funcEnv = (FunctionEnvironment) calleeContext.LexicalEnvironment;
+                funcEnv = localEnv;
             }
 
             // Bodies that provably never resolve this/super/new.target leave the this-binding
             // Uninitialized. Debug mode, which always binds, is excluded by the gate.
             if (!state.CanSkipThisBinding)
             {
-                OrdinaryCallBindThis(in calleeContext, thisObject);
+                OrdinaryCallBindThis(localEnv, thisObject);
             }
 
             // actual call
@@ -488,8 +498,9 @@ public sealed class ScriptFunction : Function, IConstructor
 
             var result = _functionDefinition!.EvaluateBodyFast(context, in args, state);
 
-            // Not async by the gate, so disposal is never deferred to AsyncBlockStart.
-            result = calleeContext.LexicalEnvironment.DisposeResources(result);
+            // Not async by the gate, so disposal is never deferred to AsyncBlockStart. Fixed slots also mean that the
+            // body has no environment but the function's own (see DisposeBodyResources).
+            result = localEnv.DisposeResources(result);
 
             if (result.Type == CompletionType.Throw)
             {
@@ -821,15 +832,14 @@ public sealed class ScriptFunction : Function, IConstructor
         }
 
         var strict = _thisMode == FunctionThisMode.Strict;
-        ref readonly var calleeContext = ref PrepareForOrdinaryCall(newTarget, state, strict);
-        var constructorEnv = (FunctionEnvironment) calleeContext.LexicalEnvironment;
+        var constructorEnv = PrepareForOrdinaryCall(newTarget, state, strict);
         TailCallRequest? tailCallRequest = null;
 
         try
         {
             if (kind == ConstructorKind.Base)
             {
-                OrdinaryCallBindThis(in calleeContext, thisArgument);
+                OrdinaryCallBindThis(constructorEnv, thisArgument);
                 ((ObjectInstance) thisArgument).InitializeInstanceElements(this);
             }
 
@@ -837,12 +847,7 @@ public sealed class ScriptFunction : Function, IConstructor
 
             var result = _functionDefinition.EvaluateBody(context, this, arguments, state);
 
-            // The body's `using` declarations registered in its lexical environment, which parameter expressions,
-            // a sloppy direct eval or a debugger make a child of the constructor's own. Read it off the live
-            // context: calleeContext is stale once the context stack has grown under the body.
-            result = state.HasParameterExpressions || state.NeedsEvalContext || _engine._isDebugMode
-                ? _engine.ExecutionContext.LexicalEnvironment.DisposeResources(result)
-                : constructorEnv.DisposeResources(result);
+            result = DisposeBodyResources(constructorEnv, state, result);
 
             // The DebugHandler needs the current execution context before the return for stepping through the return point
             // We exclude the constructors Jint synthesizes for classes without an explicit one: their body
