@@ -19,7 +19,7 @@ var text = engine.Evaluate("(1234.5).toLocaleString()").AsString();
 ## `Intl` and `Temporal` data
 
 Jint contains the locale data of CLDR 48.2, so names and patterns are the same on every platform. The rules of time
-zones come from .NET.
+zones and the order in which `Intl.Collator` sorts come from .NET.
 
 <div data-playground>
 

@@ -32,6 +32,10 @@ public abstract partial class Test262Test
         // 4-level byte-range loops, ~1.3M decodeURI calls per script (~1.5s alone)
         "built-ins/decodeURI/S15.1.3.1_A2.5_T1.js",
         "built-ins/decodeURIComponent/S15.1.3.2_A2.5_T1.js",
+        // 1e5 calls of a function with thirteen assertions (~1.5s alone)
+        "staging/sm/expressions/nullish-coalescing.js",
+        // ~3M getTimezoneOffset calls (~7s alone)
+        "staging/sm/Date/dst-offset-caching-1-of-8.js",
     };
 
     private static TimeSpan GetTimeoutInterval(Test262File file)

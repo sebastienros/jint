@@ -210,8 +210,7 @@ internal sealed partial class CollatorConstructor : Constructor
             numeric, uNumeric,
             caseFirst, uCaseFirst);
 
-        // Get CompareInfo for the locale
-        var culture = IntlUtilities.GetCultureInfo(resolvedLocale) ?? CultureInfo.InvariantCulture;
+        var culture = GetCollationCulture(resolvedLocale, usage, collation) ?? CultureInfo.InvariantCulture;
 
         // Get ignorePunctuation with locale-specific default
         // Thai (th) defaults to true, others default to false
@@ -234,6 +233,23 @@ internal sealed partial class CollatorConstructor : Constructor
             caseFirst,
             compareInfo,
             compareOptions);
+    }
+
+    /// <summary>
+    /// The culture that sorts by the resolved collation. Without one, usage "search" takes CLDR's "search" collation,
+    /// the [[SearchLocaleData]] of https://tc39.es/ecma402/#sec-intl-collator-internal-slots. A script can neither
+    /// request that type nor see it, so the resolved collation stays "default".
+    /// </summary>
+    private static CultureInfo? GetCollationCulture(string locale, string usage, string collation)
+    {
+        if (!string.Equals(collation, "default", StringComparison.Ordinal))
+        {
+            return IntlUtilities.GetCultureInfo(locale, collation);
+        }
+
+        return string.Equals(usage, "search", StringComparison.Ordinal)
+            ? IntlUtilities.GetCultureInfo(locale, "search")
+            : IntlUtilities.GetCultureInfo(locale);
     }
 
     private static string BuildLocaleWithExtensions(string baseLocale,

@@ -25,21 +25,25 @@
 
     // === STAGING EXCLUSIONS ===
 
-    // Unbounded JavaScript recursion. Jint's default MaxRecursionDepth is -1, so the CLR stack
-    // overflows and the whole test host dies, taking every other test in the process with it.
-    "staging/sm/extensions/recursion.js",
+    // Before you add an entry for a file that times out, run it on its own: TimeoutInterval is wall
+    // clock, and beside a full run a file can time out only because others use the processors. One that
+    // passes alone belongs in _slowTestFiles of Test262Test.cs.
 
-    // Non-terminating under an interpreter: each of these only ends at the 30-second
-    // TimeoutInterval, and the DST ones additionally drive the engine into multi-GB
-    // allocation. Removed when the underlying loop terminates, not by "make it faster".
-    //
-    // What earns a place in this group is a file that does not finish on its own, and nothing else.
-    // Five entries that sat here were re-measured and pass, in 0.2 to 1.0 seconds each: the group
-    // was filed off one run in which every file still listed here was running too, and
-    // TimeoutInterval is wall clock, so a test whose worker is starved by a neighbour holding the
-    // whole 30 seconds times out on the neighbour's behalf. Before adding an entry, run the file on
-    // its own and confirm that the file is what does not terminate.
-    "staging/sm/Date/dst-offset-caching-1-of-8.js",
+    // Would take about an hour, in .NET's garbage collector and not in the interpreter: the file links
+    // 99,999 keys through one WeakMap, and the time of a collection grows with the square of the length of
+    // such a chain in a ConditionalWeakTable (9 seconds for 5,000 links, 35 for 10,000). LimitExecutionTime
+    // cannot stop a collection. Removed when WeakMap keeps its values where one pass of the collector
+    // finds them.
+    "staging/sm/regress/regress-1507322-deep-weakmap.js",
+
+    // Passes, but takes 15 seconds in each mode with the machine to itself, and 4 GB of memory for the
+    // two, which is too much for a CI runner. It runs three scripts of 2 to 4 million empty blocks.
+    // Removed when a statement costs a fraction of that memory.
+    "staging/sm/regress/regress-610026.js",
+
+    // Pass, but take 7 seconds in each mode, and check nothing that part 1 does not, which runs. The eight
+    // files divide one loop over all sequences of four timestamps, made to reach every path of
+    // SpiderMonkey's cache of time zone offsets. Jint has no such cache. Removed when it gets one.
     "staging/sm/Date/dst-offset-caching-2-of-8.js",
     "staging/sm/Date/dst-offset-caching-3-of-8.js",
     "staging/sm/Date/dst-offset-caching-4-of-8.js",
@@ -47,18 +51,6 @@
     "staging/sm/Date/dst-offset-caching-6-of-8.js",
     "staging/sm/Date/dst-offset-caching-7-of-8.js",
     "staging/sm/Date/dst-offset-caching-8-of-8.js",
-    "staging/sm/JSON/parse-mega-huge-array.js",
-    "staging/sm/regress/regress-610026.js",
-    "staging/sm/regress/regress-1507322-deep-weakmap.js",
-
-    // Terminates, and passes, but is the most expensive file in the whole suite: 1e5 iterations of
-    // a thirteen-assertion function, three seconds per mode with the machine to itself, against a
-    // staging/sm median in the single-digit milliseconds. Three times the next slowest, which is
-    // enough that a full run starves it past the 30-second budget - four full runs, four failures,
-    // including the run in which nothing else failed at all. So the entry stays, but not for the
-    // reason above: this one is a cost, not a loop that never ends. Removed by raising the
-    // throughput of the interpreted loop, or by a budget that measures work rather than wall clock.
-    "staging/sm/expressions/nullish-coalescing.js",
 
     // === PERMANENT EXCLUSIONS ===
     //
@@ -137,40 +129,9 @@
     // reasonable. It is still a change to implementation-defined behaviour and not a conformance fix,
     // which is why it sits here rather than in the debt list above - but of everything under this
     // banner it is the entry most likely to be argued back out, and a PR that argues it is welcome.
+    // tc39/test262#4874 proposes to delete both files upstream.
     "staging/sm/Date/non-iso.js",
-    "staging/sm/Date/two-digit-years.js",
-
-    // === STALE TEST ===
-
-    // Fails in every engine since tc39/test262#4551 reworked harness/propertyHelper.js: isConfigurable
-    // deletes the global String to test it, then its new _isCanonicalNumericIndexString helper calls
-    // String(n), which throws "String is not defined". Reported as tc39/test262#5191, which proposes
-    // capturing String with the harness's other primordials. Removed when a fix for it lands.
-    "built-ins/String/prop-desc.js",
-
-    // === INTL402 EXCLUSIONS ===
-    // The following tests require full CLDR locale data support which is not available in the default provider.
-    // Many of these tests require non-English locales (Spanish, Polish, German, Chinese, etc.) or
-    // advanced features like formatRange, calendar-specific formatting, or complex locale canonicalization.
-
-    // Collator - German phonebook collation
-    "intl402/Collator/prototype/compare/non-normative-phonebook.js",
-    "intl402/Collator/usage-de.js"
-
-    // NumberFormat - string arguments need mathematical value precision (not IEEE 754 double)
-    //"intl402/NumberFormat/prototype/format/format-significant-digits.js",
-    //"intl402/NumberFormat/prototype/format/value-decimal-string.js",
-
-    // Locale fallback chains - zh-CN should match zh-Hans-CN in supportedLocalesOf
-    //"intl402/fallback-locales-are-supported.js",
-    //"intl402/supportedLocalesOf-consistent-with-resolvedOptions.js",
-    // formatRange - locale-specific range patterns + sign-collapse + string precision (unblocks once P1.2/P1.3 land)
-    //"intl402/NumberFormat/prototype/formatRange/en-US.js",
-    //"intl402/NumberFormat/prototype/formatRange/pt-PT.js",
-    //"intl402/NumberFormat/prototype/formatRangeToParts/en-US.js",
-
-    // PluralRules - compact notation affects plural category
-    //"intl402/PluralRules/prototype/select/notation.js",
+    "staging/sm/Date/two-digit-years.js"
   ],
   // Timing-sensitive suites: serialise the whole generated test method instead of
   // disabling individual cases. The Atomics.waitAsync no-spurious-wakeup-* tests
