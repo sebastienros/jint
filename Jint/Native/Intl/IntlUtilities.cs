@@ -956,6 +956,19 @@ internal static class IntlUtilities
     }
 
     /// <summary>
+    /// The numbering system of a locale when neither the <c>numberingSystem</c> option nor the tag's <c>-u-nu-</c> names one,
+    /// the first element of its locale data in https://tc39.es/ecma402/#sec-resolvelocale: what the provider answers, or
+    /// Latin digits when it has no opinion or names a system without digits.
+    /// </summary>
+    internal static string GetDefaultNumberingSystem(Engine engine, string locale)
+    {
+        var numberingSystem = engine.Options.Intl.CldrProvider.GetDefaultNumberingSystem(locale);
+        return numberingSystem is not null && Data.NumberingSystemData.Digits.ContainsKey(numberingSystem)
+            ? CanonicalizeUValue("nu", numberingSystem)
+            : "latn";
+    }
+
+    /// <summary>
     /// https://tc39.es/ecma402/#sec-canonicalizeuvalue (9.2.2) — the canonical, case-regularized form
     /// of <paramref name="value"/> read as a value of the Unicode extension key
     /// <paramref name="unicodeKey"/>: step 1 ASCII-lowercases it, step 2 canonicalizes it per UTS #35

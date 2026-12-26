@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace Jint.Native.Intl.Data;
 
@@ -26,6 +27,32 @@ internal readonly record struct PluralOperands(decimal N, decimal I, decimal V, 
         // cannot hold all the digits: it overflows on the integer ones and rounds the fraction ones, 1.00...01 to 1.
         var n = trimmed.Length == 0 ? i : i + 0.5m;
         return new PluralOperands(n, i, fractionDigits.Length, trimmed.Length, Parse(fractionDigits), Parse(trimmed), exponent);
+    }
+
+    /// <summary>
+    /// The operands of a number as it is written with ASCII digits, <c>1,234.50</c>. The sign and the group separators do not
+    /// count.
+    /// </summary>
+    internal static PluralOperands OfWritten(string number, string decimalSeparator, int exponent = 0)
+    {
+        var point = number.IndexOf(decimalSeparator, StringComparison.Ordinal);
+        return point < 0
+            ? Of(DigitsOf(number), string.Empty, exponent)
+            : Of(DigitsOf(number.Substring(0, point)), DigitsOf(number.Substring(point + decimalSeparator.Length)), exponent);
+    }
+
+    private static string DigitsOf(string text)
+    {
+        var digits = new StringBuilder(text.Length);
+        foreach (var c in text)
+        {
+            if (char.IsAsciiDigit(c))
+            {
+                digits.Append(c);
+            }
+        }
+
+        return digits.ToString();
     }
 
     /// <summary>A relation's <c>a..b</c>: the value is an integer from <paramref name="low"/> to <paramref name="high"/>.</summary>

@@ -1,3 +1,5 @@
+using Jint.Native.Intl.Data;
+
 namespace Jint.Native.Intl;
 
 /// <summary>
@@ -131,6 +133,31 @@ public sealed class UnitPatterns
     /// Pattern for plural/other. E.g., "{0} meters". Required fallback.
     /// </summary>
     public required string Other { get; init; }
+
+    /// <summary>
+    /// The pattern of the plural category that <paramref name="number"/> has in <paramref name="locale"/>, or the other one
+    /// where that category has none.
+    /// </summary>
+    /// <param name="locale">The locale whose plural rules decide.</param>
+    /// <param name="number">
+    /// The number as it is written, with ASCII digits: English has "1 day" and "1.0 days".
+    /// </param>
+    /// <param name="decimalSeparator">What separates the fraction digits of <paramref name="number"/>.</param>
+    internal string For(string locale, string number, string decimalSeparator)
+    {
+        var category = PluralRulesData.Select(locale, ordinal: false, PluralOperands.OfWritten(number, decimalSeparator));
+        var pattern = category switch
+        {
+            "zero" => Zero,
+            "one" => One,
+            "two" => Two,
+            "few" => Few,
+            "many" => Many,
+            _ => Other
+        };
+
+        return pattern ?? Other;
+    }
 }
 
 /// <summary>

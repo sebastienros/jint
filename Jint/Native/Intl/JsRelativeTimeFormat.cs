@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Jint.Native.Object;
 
@@ -66,21 +67,20 @@ internal sealed class JsRelativeTimeFormat : ObjectInstance
     /// <summary>
     /// Formats a relative time value.
     /// </summary>
+    /// <remarks>
+    /// https://tc39.es/ecma402/#sec-PartitionRelativeTimePattern puts one number into a pattern whose other characters are
+    /// literals. <see cref="NumberFormat"/> writes that number in the numbering system, so nothing is transliterated here: the
+    /// full stop of an abbreviation in the pattern is no decimal separator.
+    /// </remarks>
     internal string Format(double value, string unit)
     {
         var absValue = System.Math.Abs(value);
         // Handle negative zero: value < 0 is false for -0, so we check for negative infinity from 1/value
         var isPast = value < 0 || double.IsNegativeInfinity(1.0 / value);
-        var intValue = (long) System.Math.Round(absValue);
 
-        // Handle "auto" numeric - special phrases for -1, 0, 1
-        if (string.Equals(Numeric, "auto", StringComparison.Ordinal))
+        if (TryGetSpecialPhrase(absValue, unit, isPast, out var specialPhrase))
         {
-            var specialPhrase = GetSpecialPhrase(intValue, unit, isPast);
-            if (specialPhrase != null)
-            {
-                return specialPhrase;
-            }
+            return specialPhrase;
         }
 
         // Format the number according to locale conventions using NumberFormat
@@ -122,8 +122,7 @@ internal sealed class JsRelativeTimeFormat : ObjectInstance
                     : (plural ? patterns.FuturePlural : patterns.Future);
             }
 
-            var result = pattern.Replace("{0}", formattedNumber);
-            return Data.NumberingSystemData.TransliterateDigits(result, NumberingSystem);
+            return pattern.Replace("{0}", formattedNumber);
         }
 
         // Fallback to hardcoded patterns
@@ -134,17 +133,17 @@ internal sealed class JsRelativeTimeFormat : ObjectInstance
         {
             if (isPast)
             {
-                return Data.NumberingSystemData.TransliterateDigits($"{formattedNumber} {unitName} ago", NumberingSystem);
+                return $"{formattedNumber} {unitName} ago";
             }
-            return Data.NumberingSystemData.TransliterateDigits($"in {formattedNumber} {unitName}", NumberingSystem);
+            return $"in {formattedNumber} {unitName}";
         }
 
         // For non-English, use a simple format
         if (isPast)
         {
-            return Data.NumberingSystemData.TransliterateDigits($"-{formattedNumber} {unitName}", NumberingSystem);
+            return $"-{formattedNumber} {unitName}";
         }
-        return Data.NumberingSystemData.TransliterateDigits($"+{formattedNumber} {unitName}", NumberingSystem);
+        return $"+{formattedNumber} {unitName}";
     }
 
     /// <summary>
@@ -158,20 +157,11 @@ internal sealed class JsRelativeTimeFormat : ObjectInstance
         var absValue = System.Math.Abs(value);
         // Handle negative zero: value < 0 is false for -0, so we check for negative infinity from 1/value
         var isPast = value < 0 || double.IsNegativeInfinity(1.0 / value);
-        var intValue = (long) System.Math.Round(absValue);
 
-        // Handle "auto" numeric - special phrases
-        if (string.Equals(Numeric, "auto", StringComparison.Ordinal))
+        if (TryGetSpecialPhrase(absValue, unit, isPast, out var specialPhrase))
         {
-            var specialPhrase = GetSpecialPhrase(intValue, unit, isPast);
-            if (specialPhrase != null)
-            {
-                var literalPart = OrdinaryObjectCreate(engine, engine.Realm.Intrinsics.Object.PrototypeObject);
-                literalPart.Set("type", "literal");
-                literalPart.Set("value", specialPhrase);
-                result.SetIndexValue(index++, literalPart, updateLength: true);
-                return result;
-            }
+            AddLiteralPart(engine, result, ref index, specialPhrase);
+            return result;
         }
 
         // Try to get patterns from CLDR provider
@@ -312,10 +302,27 @@ internal sealed class JsRelativeTimeFormat : ObjectInstance
         }
     }
 
-    private string? GetSpecialPhrase(long value, string unit, bool isPast)
+    /// <summary>
+    /// The phrase <c>numeric: "auto"</c> writes instead of a number, "yesterday". The specification looks it up by
+    /// ToString(value), so only a whole number has one: 0.6 days is "in 0.6 days", not "tomorrow"
+    /// (https://tc39.es/ecma402/#sec-PartitionRelativeTimePattern).
+    /// </summary>
+    private bool TryGetSpecialPhrase(double absValue, string unit, bool isPast, [NotNullWhen(true)] out string? phrase)
+    {
+        phrase = null;
+        if (!string.Equals(Numeric, "auto", StringComparison.Ordinal) || absValue > int.MaxValue || absValue != System.Math.Floor(absValue))
+        {
+            return false;
+        }
+
+        phrase = GetSpecialPhrase((int) absValue, unit, isPast);
+        return phrase is not null;
+    }
+
+    private string? GetSpecialPhrase(int value, string unit, bool isPast)
     {
         // Try to get special phrase from CLDR provider
-        var phrase = CldrProvider.GetRelativeTimeSpecialPhrase(Locale, unit, (int) value, isPast, Style);
+        var phrase = CldrProvider.GetRelativeTimeSpecialPhrase(Locale, unit, value, isPast, Style);
         if (phrase != null)
         {
             return phrase;
@@ -379,10 +386,7 @@ internal sealed class JsRelativeTimeFormat : ObjectInstance
     /// formatter's NumberFormat writes it: https://tc39.es/ecma402/#sec-PartitionRelativeTimePattern's ResolvePlural.
     /// </summary>
     private string GetPluralForm(double value)
-    {
-        var (integerDigits, fractionDigits) = NumberFormat.FormatDigits(value);
-        return Data.PluralRulesData.Select(Locale, ordinal: false, Data.PluralOperands.Of(integerDigits, fractionDigits, 0));
-    }
+        => Data.PluralRulesData.Select(Locale, ordinal: false, NumberFormat.PluralOperandsOf(value));
 
     private string GetUnitName(string unit, bool plural)
     {

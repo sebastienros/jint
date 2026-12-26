@@ -179,33 +179,11 @@ internal sealed class JsDurationFormat : ObjectInstance
                 return;
             }
 
-            var absValue = System.Math.Abs(value);
+            var number = Grouped((long) System.Math.Abs(value));
             var prefix = displayNegativeSign ? "-" : "";
             displayNegativeSign = false;
 
-            // Get unit patterns from CLDR provider for proper pluralization
-            var unitPatterns = CldrProvider.GetUnitPatterns(Locale, unitName, "short");
-            string formatted;
-
-            if (unitPatterns != null)
-            {
-                // Choose singular or plural based on value
-                var isPlural = absValue != 1;
-                var pattern = isPlural ? unitPatterns.Other : (unitPatterns.One ?? unitPatterns.Other);
-
-                // Format the number with grouping using locale's culture
-                var numberWithGrouping = Grouped((long) absValue);
-                formatted = pattern.Replace("{0}", $"{prefix}{numberWithGrouping}");
-            }
-            else
-            {
-                // Fallback: use simple formatting with grouping
-                var label = GetUnitLabel(absValue, unitName, "short");
-                var numberWithGrouping = Grouped((long) absValue);
-                formatted = $"{prefix}{numberWithGrouping} {label}";
-            }
-
-            parts.Add(formatted);
+            parts.Add(GetUnitPattern(unitName, "short", number).Replace("{0}", prefix + number));
         }
 
         // Add date units with their unit names (per Table 1, digital style uses "short")
@@ -313,11 +291,6 @@ internal sealed class JsDurationFormat : ObjectInstance
         // Track whether we've shown the negative sign yet
         var displayNegativeSign = isNegative;
 
-        // Helper to check if a style is numeric
-        bool IsNumericStyle(string style) =>
-            string.Equals(style, "numeric", StringComparison.Ordinal) ||
-            string.Equals(style, "2-digit", StringComparison.Ordinal);
-
         void AddUnitIfNeeded(double value, string display, string unitName, string unitStyle)
         {
             if (!ShouldShowUnit(value, display))
@@ -346,22 +319,8 @@ internal sealed class JsDurationFormat : ObjectInstance
 
         string FormatUnitWithCldr(double absValue, string unitName, string unitStyle, string prefix)
         {
-            // Get unit patterns from CLDR provider
-            var unitPatterns = CldrProvider.GetUnitPatterns(Locale, unitName, unitStyle);
-            if (unitPatterns == null)
-            {
-                // Fallback using GetUnitLabel
-                var label = GetUnitLabel(absValue, unitName, unitStyle);
-                var needsSpace = !string.Equals(unitStyle, "narrow", StringComparison.Ordinal);
-                return needsSpace ? $"{prefix}{Grouped((long) absValue)} {label}" : $"{prefix}{Grouped((long) absValue)}{label}";
-            }
-
-            // Choose singular or plural based on value
-            var isPlural = absValue != 1;
-            var pattern = isPlural ? unitPatterns.Other : (unitPatterns.One ?? unitPatterns.Other);
-
-            // Replace {0} with the formatted number
-            return pattern.Replace("{0}", $"{prefix}{Grouped((long) absValue)}");
+            var number = Grouped((long) absValue);
+            return GetUnitPattern(unitName, unitStyle, number).Replace("{0}", prefix + number);
         }
 
         void AddSubSecondUnitIfNeeded(double value, string display, string unitName, string unitStyle)
@@ -634,64 +593,14 @@ internal sealed class JsDurationFormat : ObjectInstance
                     return;
                 }
 
+                // Up to 9 decimal places, trailing zeros trimmed
                 var absValue = System.Math.Abs(value);
-                var totalValue = absValue + fractionalValue;
+                var number = fractionalValue > 0 ? GroupedWithFraction(absValue + fractionalValue) : Grouped((long) absValue);
 
-                // Get unit patterns from CLDR provider
-                var unitPatterns = CldrProvider.GetUnitPatterns(Locale, unitName, unitStyle);
-                string formatted;
+                var prefix = displayNegativeSign ? "-" : "";
+                displayNegativeSign = false;
 
-                if (unitPatterns != null)
-                {
-                    // Choose singular or plural based on whole value (not fractional)
-                    var isPlural = absValue != 1;
-                    var pattern = isPlural ? unitPatterns.Other : (unitPatterns.One ?? unitPatterns.Other);
-
-                    // Format the number with fractional digits
-                    string numStr;
-                    if (fractionalValue > 0)
-                    {
-                        // Format with up to 9 decimal places, trimming trailing zeros
-                        numStr = GroupedWithFraction(totalValue);
-                    }
-                    else
-                    {
-                        numStr = Grouped((long) absValue);
-                    }
-
-                    var prefix = displayNegativeSign ? "-" : "";
-                    if (displayNegativeSign)
-                    {
-                        displayNegativeSign = false;
-                    }
-
-                    formatted = pattern.Replace("{0}", $"{prefix}{numStr}");
-                }
-                else
-                {
-                    // Fallback
-                    var label = GetUnitLabel(absValue, unitName, unitStyle);
-                    var needsSpace = !string.Equals(unitStyle, "narrow", StringComparison.Ordinal);
-                    string numStr;
-                    if (fractionalValue > 0)
-                    {
-                        numStr = GroupedWithFraction(totalValue);
-                    }
-                    else
-                    {
-                        numStr = Grouped((long) absValue);
-                    }
-
-                    var prefix = displayNegativeSign ? "-" : "";
-                    if (displayNegativeSign)
-                    {
-                        displayNegativeSign = false;
-                    }
-
-                    formatted = needsSpace ? $"{prefix}{numStr} {label}" : $"{prefix}{numStr}{label}";
-                }
-
-                parts.Add(formatted);
+                parts.Add(GetUnitPattern(unitName, unitStyle, number).Replace("{0}", prefix + number));
             }
 
             var milliseconds = System.Math.Abs(duration.Milliseconds);
@@ -741,19 +650,7 @@ internal sealed class JsDurationFormat : ObjectInstance
             // Only show "0 seconds" if at least one unit has display "always"
             if (HasAnyAlwaysDisplay())
             {
-                // Format zero seconds using CLDR provider
-                var unitPatterns = CldrProvider.GetUnitPatterns(Locale, "second", SecondsStyle);
-                if (unitPatterns != null)
-                {
-                    // Use plural form for 0 (CLDR treats 0 as "other" category)
-                    return unitPatterns.Other.Replace("{0}", "0");
-                }
-                else
-                {
-                    var label = GetUnitLabel(0, "second", SecondsStyle);
-                    var needsSpace = !string.Equals(SecondsStyle, "narrow", StringComparison.Ordinal);
-                    return needsSpace ? $"0 {label}" : $"0{label}";
-                }
+                return GetUnitPattern("second", SecondsStyle, "0").Replace("{0}", "0");
             }
             return "";
         }
@@ -768,6 +665,9 @@ internal sealed class JsDurationFormat : ObjectInstance
         // Note: The test harness expects comma separation, not "and" conjunction
         return string.Join(", ", parts);
     }
+
+    private static bool IsNumericStyle(string style)
+        => string.Equals(style, "numeric", StringComparison.Ordinal) || string.Equals(style, "2-digit", StringComparison.Ordinal);
 
     private static bool ShouldShowUnit(double value, string display)
     {
@@ -878,36 +778,8 @@ internal sealed class JsDurationFormat : ObjectInstance
                 AddPart("literal", ", ");
             }
 
-            // Add minus sign for first displayed unit of negative duration
-            if (displayNegativeSign)
-            {
-                displayNegativeSign = false;
-                AddPart("minusSign", "-", unitName);
-            }
-
-            // Add integer value with grouping
-            AddGroupedIntegerParts((long) value, unitName, AddPart);
-
-            // Add space separator
-            AddPart("literal", " ", unitName);
-
-            // Get proper short form label with pluralization
-            var unitPatterns = CldrProvider.GetUnitPatterns(Locale, unitName, "short");
-            string shortLabel;
-            if (unitPatterns != null)
-            {
-                // Extract just the unit part from the pattern (e.g., "{0} days" -> "days")
-                var pattern = value != 1 ? unitPatterns.Other : (unitPatterns.One ?? unitPatterns.Other);
-                shortLabel = pattern.Replace("{0}", "").Trim();
-            }
-            else
-            {
-                // Fallback using GetUnitLabel
-                shortLabel = GetUnitLabel(value, unitName, "short");
-            }
-
-            // Add unit label (short form for digital style with proper pluralization)
-            AddPart("unit", shortLabel, unitName);
+            AddUnitPatternParts((long) value, unitName, "short", displayNegativeSign, AddPart);
+            displayNegativeSign = false;
         }
 
         // Add date unit parts (digital style uses short form labels with proper pluralization)
@@ -1035,6 +907,13 @@ internal sealed class JsDurationFormat : ObjectInstance
             // Use absolute value for formatting
             var absValue = System.Math.Abs(unitValue);
 
+            if (!IsNumericStyle(unitStyle))
+            {
+                AddUnitPatternParts((long) absValue, unitName, unitStyle, displayNegativeSign, AddPart);
+                displayNegativeSign = false;
+                return;
+            }
+
             // Add minus sign for first displayed unit of negative duration
             if (displayNegativeSign)
             {
@@ -1043,27 +922,8 @@ internal sealed class JsDurationFormat : ObjectInstance
             }
 
             // The numeric styles write a number that is not grouped and has no unit label
-            if (string.Equals(unitStyle, "2-digit", StringComparison.Ordinal))
-            {
-                AddPart("integer", ((long) absValue).ToString("D2", CultureInfo.InvariantCulture), unitName);
-            }
-            else if (string.Equals(unitStyle, "numeric", StringComparison.Ordinal))
-            {
-                AddPart("integer", ((long) absValue).ToString(CultureInfo.InvariantCulture), unitName);
-            }
-            else
-            {
-                AddGroupedIntegerParts((long) absValue, unitName, AddPart);
-
-                // Narrow style: no space between number and unit
-                // Long/short style: space between number and unit
-                if (!string.Equals(unitStyle, "narrow", StringComparison.Ordinal))
-                {
-                    AddPart("literal", " ", unitName);
-                }
-                var label = GetUnitLabel(absValue, unitName, unitStyle);
-                AddPart("unit", label, unitName);
-            }
+            var format = string.Equals(unitStyle, "2-digit", StringComparison.Ordinal) ? "D2" : "D";
+            AddPart("integer", ((long) absValue).ToString(format, CultureInfo.InvariantCulture), unitName);
         }
 
         // Add parts for each unit
@@ -1081,63 +941,74 @@ internal sealed class JsDurationFormat : ObjectInstance
         // If no parts, add zero seconds
         if (index == 0)
         {
-            AddPart("integer", "0", "second");
-            AddPart("literal", " ", "second");
-            AddPart("unit", GetUnitLabel(0, "second", SecondsStyle), "second");
+            AddUnitPatternParts(0, "second", SecondsStyle, isNegative: false, AddPart);
         }
 
         return result;
     }
 
     /// <summary>
+    /// Adds the parts of a number with its unit, each with the name of the unit: what
+    /// https://tc39.es/ecma402/#sec-partitiondurationformatpattern takes from the unit's NumberFormat.
+    /// </summary>
+    private void AddUnitPatternParts(long value, string unitName, string unitStyle, bool isNegative, Action<string, string, string?> addPart)
+    {
+        var number = new List<NumberFormatPart>();
+        if (isNegative)
+        {
+            number.Add(new NumberFormatPart("minusSign", "-"));
+        }
+
+        var grouped = Grouped(value);
+        AddGroupedIntegerParts(number, grouped);
+
+        var parts = new List<NumberFormatPart>();
+        JsNumberFormat.AddUnitPatternParts(parts, GetUnitPattern(unitName, unitStyle, grouped), number);
+        foreach (var part in parts)
+        {
+            addPart(part.Type, part.Value, unitName);
+        }
+    }
+
+    /// <summary>
     /// What <see cref="Grouped(long)"/> writes, as parts: each group separator between the integer parts it separates.
     /// </summary>
-    private void AddGroupedIntegerParts(long value, string unit, Action<string, string, string?> addPart)
+    private void AddGroupedIntegerParts(List<NumberFormatPart> parts, string grouped)
     {
-        var grouped = Grouped(value);
         var separator = CultureInfo.NumberFormat.NumberGroupSeparator;
         var start = 0;
         while (separator.Length > 0 && grouped.IndexOf(separator, start, StringComparison.Ordinal) is var boundary and >= 0)
         {
-            addPart("integer", grouped.Substring(start, boundary - start), unit);
-            addPart("group", separator, unit);
+            parts.Add(new NumberFormatPart("integer", grouped.Substring(start, boundary - start)));
+            parts.Add(new NumberFormatPart("group", separator));
             start = boundary + separator.Length;
         }
 
-        addPart("integer", grouped.Substring(start), unit);
+        parts.Add(new NumberFormatPart("integer", grouped.Substring(start)));
     }
 
-    private string GetUnitLabel(double value, string unitName, string style)
+    /// <summary>
+    /// The pattern of a unit around a number, <c>{0} days</c>: the provider's for the plural category of the number, or the
+    /// English name where the provider has none.
+    /// </summary>
+    /// <param name="unitName">The unit, in the singular.</param>
+    /// <param name="style">The style of the unit.</param>
+    /// <param name="number">The number as it is written.</param>
+    private string GetUnitPattern(string unitName, string style, string number)
     {
-        // Use CLDR provider to get unit patterns
-        // This ensures consistency with NumberFormat and provides correct formatting (periods, spaces, etc.)
-        var unitPatterns = CldrProvider.GetUnitPatterns(Locale, unitName, style);
-        if (unitPatterns != null)
+        // A provider knows three styles. A unit of a numeric style that is not part of a clock has its long name.
+        var patterns = CldrProvider.GetUnitPatterns(Locale, unitName, IsNumericStyle(style) ? "long" : style);
+        if (patterns is not null)
         {
-            // Choose singular or plural form based on value
-            var isPlural = System.Math.Abs(value) != 1;
-            var pattern = isPlural ? unitPatterns.Other : (unitPatterns.One ?? unitPatterns.Other);
-
-            // Extract the unit suffix from the pattern by removing {0} placeholder
-            // Pattern format is typically "{0} unit" or "{0}unit" (space is part of pattern)
-            var placeholderIndex = pattern.IndexOf("{0}", StringComparison.Ordinal);
-            if (placeholderIndex >= 0)
-            {
-                // Get the part after {0}
-                var afterPlaceholder = pattern.Substring(placeholderIndex + 3);
-
-                // The unit suffix starts after any leading space
-                // We trim here because the space is added separately in the calling code
-                return afterPlaceholder.TrimStart();
-            }
-
-            // If no placeholder found, return pattern as-is (shouldn't happen with valid CLDR data)
-            return pattern;
+            return patterns.For(Locale, number, CultureInfo.NumberFormat.NumberDecimalSeparator);
         }
 
-        // Fallback to hardcoded values if CLDR provider doesn't have data
-        // This preserves backwards compatibility for non-English locales
-        var plural = System.Math.Abs(value) != 1;
+        var name = GetEnglishUnitName(unitName, style, plural: !string.Equals(number, "1", StringComparison.Ordinal));
+        return string.Equals(style, "narrow", StringComparison.Ordinal) ? "{0}" + name : "{0} " + name;
+    }
+
+    private static string GetEnglishUnitName(string unitName, string style, bool plural)
+    {
         var isLong = string.Equals(style, "long", StringComparison.Ordinal);
 
         if (string.Equals(unitName, "millisecond", StringComparison.Ordinal))
