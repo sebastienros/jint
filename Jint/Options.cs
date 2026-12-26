@@ -1781,7 +1781,8 @@ public sealed partial class Options
         /// <remarks>
         /// <c>UseLocalization</c> of the package <c>Jint.Localization</c> sets this to the data of every language CLDR has. To
         /// change single answers, derive from <see cref="DefaultCldrProvider"/>, which can keep the texts of the provider that is
-        /// set here. A provider that does not derive from it has the texts of English for what its members do not answer.
+        /// set here. A provider that does not derive from it has the texts of the one it replaces for what its members do not answer, so
+        /// set it after calling <c>UseLocalization</c>.
         /// </remarks>
         public ICldrProvider CldrProvider
         {
@@ -1790,7 +1791,8 @@ public sealed partial class Options
             {
                 ThrowIfReadOnly();
                 field = value;
-                LocaleData = DefaultCldrProvider.LocaleDataOf(value);
+                // A provider that does not derive from Jint's has no texts to hand over: it keeps those of the one it replaces.
+                LocaleData = (value as DefaultCldrProvider)?.LocaleData ?? LocaleData;
             }
         } = DefaultCldrProvider.Instance;
 

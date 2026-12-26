@@ -57,7 +57,8 @@ namespace Jint.Native.Intl;
 public class DefaultCldrProvider : ICldrProvider
 {
     /// <summary>
-    /// Singleton instance of the default provider.
+    /// The instance an engine has unless the host replaces it. It has the texts of English alone, also when
+    /// <c>UseLocalization</c> of <c>Jint.Localization</c> was called: that installs another instance.
     /// </summary>
     public static readonly DefaultCldrProvider Instance = new(CldrDataSet.English, isShipped: true);
 
