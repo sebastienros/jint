@@ -1372,7 +1372,7 @@ internal sealed partial class RegExpPrototype : Prototype
     internal bool CanSplitOnOwnMatcher(JsRegExp rx)
     {
         return rx.Properties is null
-               && rx._symbols is null
+               && !rx.HasSymbolProperties
                && ReferenceEquals(rx.Prototype, this)
                && !rx.UsesDotNetEngine
                // The splitter step 10 builds is allocated by this realm's %RegExp% itself, so its matches update

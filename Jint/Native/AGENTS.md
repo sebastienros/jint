@@ -26,6 +26,12 @@ Governs `Jint/Native/`: what the ECMAScript specification defines. Objects and p
 - **A promise job runs in the realm of its handler**, so `engine.Realm` is right there. An `IPromiseContinuation` starts in the realm
   of the pump: enter your own with a `RealmScope` before you create anything.
 
+### Weak keys
+
+- **When script chooses the keys and what the values refer to, use `InvertedWeakTable`, not `ConditionalWeakTable`.** A chain in which
+  each value is the next key makes every collection of the second one quadratic, and no constraint can stop a collection. A table whose
+  values lead to no key, as in `JsWeakSet`, can stay as it is.
+
 ### Closing an iterator after a throw
 
 - **Call `IteratorInstance.Close(CompletionType.Throw)` and put no `catch` around it.** It drops what `return` throws by itself. What

@@ -49,7 +49,6 @@
     "staging/sm/Date/dst-offset-caching-8-of-8.js",
     "staging/sm/JSON/parse-mega-huge-array.js",
     "staging/sm/regress/regress-610026.js",
-    "staging/sm/regress/regress-1507322-deep-weakmap.js",
 
     // Terminates, and passes, but is the most expensive file in the whole suite: 1e5 iterations of
     // a thirteen-assertion function, three seconds per mode with the machine to itself, against a

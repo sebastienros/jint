@@ -702,7 +702,7 @@ public sealed class GlobalSnapshot
         global.ConvertToDictionaryMode();
 
         global._properties = BuildProperties();
-        global._symbols = BuildSymbols();
+        global.SetSymbols(BuildSymbols());
         global._prototype = _prototype;
         global.Extensible = _extensible;
 

@@ -6,6 +6,7 @@ namespace Jint.Native;
 
 internal sealed class JsWeakSet : ObjectInstance
 {
+    // The value is always undefined, so no value leads to another key: see InvertedWeakTable for why that matters.
     private readonly ConditionalWeakTable<JsValue, JsValue> _table;
 
     public JsWeakSet(Engine engine) : base(engine)
