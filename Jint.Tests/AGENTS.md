@@ -59,8 +59,10 @@ The project that needs the test is often not the one you edit.
 
 - **`AgentInstructionFileTests`** checks the size, the links and the routing of every `AGENTS.md`. When a file is too large:
   first remove what the code or a test says, then shorten. Move a procedure to a skill or a named file.
-- **`SpecCitationTests`** compares every `tc39.es` link with `SpecAnchors.txt`. `JINT_SPEC_ANCHORS=update` checks the list
-  against the published documents. A line with `!` is a known fault and carries its reason.
+- **`SpecCitationTests`** compares every `tc39.es` link with `SpecAnchors.txt`. Do not add an anchor by hand:
+  `JINT_SPEC_ANCHORS=update` looks new anchors up in the published documents and writes it, also after a merge conflict.
+  `JINT_SPEC_ANCHORS=verify` looks every anchor up again and moves the date. A line with `!` is a known fault and carries its
+  reason.
 - **`UpgradeGuideTests`** checks the fields and the length of the files in `docs/_data/changes/`. Shorten a text that does not
   fit, or move details to the page of the feature.
 
