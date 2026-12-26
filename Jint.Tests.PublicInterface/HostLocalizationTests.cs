@@ -77,6 +77,7 @@ public class HostLocalizationTests
     private static Engine NewEngine(ICldrProvider provider) => new(options =>
     {
         options.TimeZone = TimeZoneInfo.Utc;
+        options.Culture = CultureInfo.GetCultureInfo("en-US");
         options.Intl.CldrProvider = provider;
     });
 
