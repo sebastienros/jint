@@ -267,7 +267,12 @@ internal sealed class JintYieldExpression : JintExpression
         }
         else if (asyncGenerator is not null)
         {
+            // https://tc39.es/ecma262/#sec-yield: AsyncGeneratorYield(? Await(value)). Await's PromiseResolve reads a
+            // promise's constructor, which may throw: that is this yield's throw, so it comes before anything marks the
+            // generator suspended here.
+            var promise = PromiseConstructor.ResolveForAwaitToPromise(context.Engine, value);
             asyncGenerator._lastYieldNode = _expression;
+            return asyncGenerator.AsyncGeneratorYield(value, promise);
         }
 
         return Yield(context, value);
@@ -678,19 +683,11 @@ internal sealed class JintYieldExpression : JintExpression
     }
 
     /// <summary>
-    /// Wraps a value in a promise via PromiseResolve if it isn't already a JsPromise.
-    /// This implements the spec's Await semantics for async generator yield* delegation.
+    /// The PromiseResolve(%Promise%, value) step of the <c>? Await(innerResult)</c> async generator yield* delegation
+    /// performs on each answer of its delegate. It reads a promise's constructor, which may throw: that throw is the
+    /// yield*'s own and ends the delegation, without closing the delegate.
     /// </summary>
-    private static JsPromise EnsurePromise(Engine engine, JsValue value)
-    {
-        if (value is JsPromise p)
-        {
-            return p;
-        }
-
-        // PromiseResolve(%Promise%, value) — handles thenables via NewPromiseResolveThenableJob
-        return (JsPromise) engine.Intrinsics.Promise.PromiseResolve(value);
-    }
+    private static JsPromise EnsurePromise(Engine engine, JsValue value) => PromiseConstructor.ResolveForAwaitToPromise(engine, value);
 
     /// <summary>
     /// Awaits the inner iterator's result and continues the delegation: yields it, completes the

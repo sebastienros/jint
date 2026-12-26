@@ -477,6 +477,7 @@ internal class SourceTextModule : CyclicModule
                 {
                     DisposeResourcesHelper.DisposeAndThen(
                         _engine,
+                        _realm,
                         env,
                         new Completion(CompletionType.Throw, e.Error, null!),
                         final => cap.Reject(final.Value));
@@ -516,7 +517,7 @@ internal class SourceTextModule : CyclicModule
                 }
                 else
                 {
-                    DisposeResourcesHelper.DisposeAndThen(_engine, env, result,
+                    DisposeResourcesHelper.DisposeAndThen(_engine, _realm, env, result,
                         final => SettleTla(cap, final));
                 }
             }
