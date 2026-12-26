@@ -1,4 +1,59 @@
+using System.Globalization;
+using System.Runtime.InteropServices;
+
 namespace Jint.Native.Intl.Data;
+
+/// <summary>
+/// A numbering system resolved against <see cref="ICldrProvider.GetNumberingSystemDigits"/> once, while a
+/// formatter is being constructed, so that <c>format()</c> never asks the provider again.
+/// </summary>
+/// <param name="Name">The resolved numbering system, as <c>resolvedOptions()</c> reports it.</param>
+/// <param name="Digits">The ten digits, or null for Latin and for a system the provider does not answer for.</param>
+/// <param name="DecimalSeparator">The separator this system writes, which is '.' unless CLDR says otherwise.</param>
+[StructLayout(LayoutKind.Auto)]
+internal readonly record struct ResolvedNumberingSystem(string Name, string? Digits, char DecimalSeparator)
+{
+    /// <summary>The Latin digits every formatter falls back to; null digits mean "write the string as it is".</summary>
+    public static ResolvedNumberingSystem Latin { get; } = new("latn", Digits: null, DecimalSeparator: '.');
+
+    /// <summary>
+    /// Asks the engine's <see cref="ICldrProvider"/> for the system's digits. Latin is answered inline:
+    /// its digits are the ones the formatter already wrote, so there is nothing to transliterate.
+    /// </summary>
+    public static ResolvedNumberingSystem Resolve(Engine engine, string? numberingSystem)
+    {
+        if (string.IsNullOrEmpty(numberingSystem)
+            || string.Equals(numberingSystem, "latn", StringComparison.OrdinalIgnoreCase))
+        {
+            return Latin;
+        }
+
+        var name = numberingSystem!;
+        var digits = engine.Options.Intl.CldrProvider.GetNumberingSystemDigits(name);
+        return new ResolvedNumberingSystem(name, digits, NumberingSystemData.GetDecimalSeparator(name));
+    }
+
+    /// <summary>True when <see cref="TransliterateDigitsOnly(string)"/> can change anything; false for Latin.</summary>
+    public bool RewritesDigits => Digits is not null;
+
+    /// <summary>
+    /// Whether the digits are Unicode's decimal digits, CLDR's <c>[:digit:]</c>, as every system's are but <c>hanidec</c>'s, which
+    /// are letters.
+    /// </summary>
+    public bool HasDecimalDigits
+        => string.IsNullOrEmpty(Digits) || CharUnicodeInfo.GetUnicodeCategory(Digits!, 0) is not (UnicodeCategory.OtherLetter or UnicodeCategory.LetterNumber);
+
+    /// <summary>
+    /// Rewrites the ASCII digits of an already-formatted string and nothing else, leaving every separator
+    /// and every character of pattern text as the pattern wrote it.
+    /// </summary>
+    /// <remarks>
+    /// A number formatter writes its separators from <see cref="NumberSymbols"/>, which are already this system's, so
+    /// nothing is left for a transliteration to rewrite but digits: rewriting a full stop as well is what once turned
+    /// German's <c>"1,2 Mio."</c> into <c>"1,2 Mio٫"</c>.
+    /// </remarks>
+    public string TransliterateDigitsOnly(string input) => NumberingSystemData.TransliterateDigits(input, Digits, '.', '.');
+}
 
 /// <summary>
 /// Provides digit mappings for numbering systems.
@@ -111,24 +166,24 @@ internal static class NumberingSystemData
     }
 
     /// <summary>
-    /// Transliterates Latin digits (0-9) and decimal separator in the input string to the specified numbering system.
+    /// Transliterates Latin digits (0-9) and the decimal separator in the input string into the digits a
+    /// <see cref="ResolvedNumberingSystem"/> carries. Null digits — Latin, or a system the provider does not
+    /// answer for — leave the string alone.
     /// </summary>
-    public static string TransliterateDigits(string input, string numberingSystem)
+    /// <param name="input">The already-formatted string.</param>
+    /// <param name="targetDigits">The ten digits to write, or null to leave the string alone.</param>
+    /// <param name="sourceDecimalSeparator">The character the string's writer used as a decimal separator.</param>
+    /// <param name="targetDecimalSeparator">The character to write instead; equal to the source means leave it.</param>
+    public static string TransliterateDigits(
+        string input,
+        string? targetDigits,
+        char sourceDecimalSeparator,
+        char targetDecimalSeparator)
     {
-        // "latn" is the default - no transliteration needed
-        if (string.Equals(numberingSystem, "latn", StringComparison.OrdinalIgnoreCase))
+        if (targetDigits is null)
         {
             return input;
         }
-
-        if (!Digits.TryGetValue(numberingSystem, out var targetDigits))
-        {
-            // Unknown numbering system - return as-is
-            return input;
-        }
-
-        // Get the decimal separator for this numbering system
-        var decimalSeparator = GetDecimalSeparator(numberingSystem);
 
         // Use a StringBuilder for efficient character replacement
         var sb = new System.Text.StringBuilder(input.Length * 2); // Extra space for surrogate pairs
@@ -143,10 +198,10 @@ internal static class NumberingSystemData
                 var digitStr = GetDigitAtIndex(targetDigits, digitIndex);
                 sb.Append(digitStr);
             }
-            else if (c == '.' && decimalSeparator != '.')
+            else if (c == sourceDecimalSeparator && targetDecimalSeparator != sourceDecimalSeparator)
             {
-                // Replace Latin decimal separator with target numbering system's separator
-                sb.Append(decimalSeparator);
+                // Replace the writer's decimal separator with the target numbering system's
+                sb.Append(targetDecimalSeparator);
             }
             else
             {

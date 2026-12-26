@@ -183,17 +183,71 @@ internal sealed partial class LocalePrototype : Prototype
     }
 
     /// <summary>
-    /// https://tc39.es/ecma402/#sec-Intl.Locale.prototype.getCalendars
+    /// https://tc39.es/ecma402/#sec-Intl.Locale.prototype.getCalendars, which is
+    /// https://tc39.es/ecma402/#sec-calendarsoflocale.
     /// </summary>
+    /// <remarks>
+    /// The ordering is what <see cref="DefaultCldrProvider.GetCalendars"/> answers for the whole tag, and a provider
+    /// with no opinion leaves it to the CLDR <c>calendarPreferenceData</c> Jint embeds, read for the region
+    /// https://tc39.es/ecma402/#sec-regionpreference picks. <see cref="DefaultCldrProvider"/> answers both that
+    /// member and <see cref="DefaultCldrProvider.GetDefaultCalendar"/> from the same table, so with it the first
+    /// calendar listed is the one <c>Intl.DateTimeFormat</c> defaults to. A host overriding only one of the two
+    /// moves only its own reader, and the two can then disagree.
+    /// </remarks>
     [JsFunction]
     private JsArray GetCalendars(JsValue thisObject)
     {
         var locale = ValidateLocale(thisObject);
 
-        // Return array of supported calendars
-        // For .NET, we primarily support Gregorian calendar
+        // 1. If loc.[[Calendar]] is not undefined, return CreateArrayFromList(« loc.[[Calendar]] »).
+        if (locale.Calendar is not null)
+        {
+            return CreateArrayOfOne(locale.Calendar);
+        }
+
+        // 2-6. The calendars in common use in the region RegionPreference picks, as the CLDR provider answers
+        // them for the whole tag. One with no opinion leaves them to the embedded table.
+        var calendarsInUse = Engine.Options.Intl.CldrProvider.GetCalendars(locale.Locale)
+                             ?? CalendarPreferenceData.GetCalendarsInUse(RegionPreference.Of(locale.Locale));
+
+        // 7-9. Each one canonicalized, kept only if AvailableCalendars() contains it, and listed once. CLDR
+        // lists islamic and islamic-rgsa for several regions, and neither is available unless a host
+        // calendar provider claims it; a host's CLDR provider may answer anything at all.
+        var list = new List<string>(calendarsInUse.Length);
+        foreach (var identifier in calendarsInUse)
+        {
+            if (identifier is null)
+            {
+                continue;
+            }
+
+            var canonical = IntlUtilities.CanonicalizeUValue("ca", identifier);
+            if (AvailableCalendars.Contains(Engine, canonical) && !list.Contains(canonical))
+            {
+                list.Add(canonical);
+            }
+        }
+
+        // 10. If list is empty, set list to « "gregory" ».
+        if (list.Count == 0)
+        {
+            return CreateArrayOfOne(CalendarPreferenceData.Default);
+        }
+
+        // 11. Return CreateArrayFromList(list).
+        var values = new JsValue[list.Count];
+        for (var i = 0; i < values.Length; i++)
+        {
+            values[i] = JsString.Create(list[i]);
+        }
+
+        return new JsArray(Engine, values);
+    }
+
+    private JsArray CreateArrayOfOne(string value)
+    {
         var result = new JsArray(Engine, 1);
-        result.SetIndexValue(0, locale.Calendar ?? "gregory", updateLength: true);
+        result.SetIndexValue(0, value, updateLength: true);
         return result;
     }
 
@@ -226,38 +280,82 @@ internal sealed partial class LocalePrototype : Prototype
     }
 
     /// <summary>
-    /// https://tc39.es/ecma402/#sec-Intl.Locale.prototype.getHourCycles
+    /// https://tc39.es/ecma402/#sec-Intl.Locale.prototype.getHourCycles, which is
+    /// https://tc39.es/ecma402/#sec-hourcyclesoflocale.
     /// </summary>
+    /// <remarks>
+    /// The hour cycles are what <see cref="DefaultCldrProvider.GetHourCycles"/> answers for the whole tag, and a
+    /// provider with no opinion leaves them to the CLDR <c>timeData</c> Jint embeds, read for the language and
+    /// the region https://tc39.es/ecma402/#sec-regionpreference picks. <c>Intl.DateTimeFormat</c> takes its
+    /// default hour cycle from the same member, through <see cref="IntlUtilities.GetLocaleHourCycles"/>, so a
+    /// host's answer moves both.
+    /// </remarks>
     [JsFunction]
     private JsArray GetHourCycles(JsValue thisObject)
     {
         var locale = ValidateLocale(thisObject);
-        var culture = locale.CultureInfo;
 
-        // Determine hour cycle based on culture's time format
-        var timePattern = culture.DateTimeFormat.ShortTimePattern;
+        // 1. If loc.[[HourCycle]] is not undefined, return CreateArrayFromList(« loc.[[HourCycle]] »).
+        if (locale.HourCycle is not null)
+        {
+            return CreateArrayOfOne(locale.HourCycle);
+        }
 
-        // 24-hour format uses 'H', 12-hour format uses 'h'
-        var hourCycle = timePattern.Contains('H') ? "h23" : "h12";
+        // 2-7. The hour cycles in common use for the language in the region RegionPreference picks, or « "h23" »,
+        // as the CLDR provider answers them for the whole tag.
+        var hourCycles = IntlUtilities.GetLocaleHourCycles(Engine, locale.Locale);
 
-        var result = new JsArray(Engine, 1);
-        result.SetIndexValue(0, locale.HourCycle ?? hourCycle, updateLength: true);
-        return result;
+        // 8. Return CreateArrayFromList(hourCycles).
+        var values = new JsValue[hourCycles.Length];
+        for (var i = 0; i < values.Length; i++)
+        {
+            values[i] = JsString.Create(hourCycles[i]);
+        }
+
+        return new JsArray(Engine, values);
     }
 
     /// <summary>
-    /// https://tc39.es/ecma402/#sec-Intl.Locale.prototype.getNumberingSystems
+    /// https://tc39.es/ecma402/#sec-numberingsystemsoflocale
     /// </summary>
+    /// <remarks>
+    /// The numbering system a formatter defaults to in the locale comes first, and the locale's native one follows where
+    /// that is another. ECMA-402 lists the default alone until https://github.com/tc39/ecma402/pull/1074 lands, and
+    /// test262 already expects both.
+    /// </remarks>
     [JsFunction]
     private JsArray GetNumberingSystems(JsValue thisObject)
     {
         var locale = ValidateLocale(thisObject);
 
-        // Return array of numbering systems
-        // Most locales use "latn" (Latin digits 0-9)
-        var result = new JsArray(Engine, 1);
-        result.SetIndexValue(0, locale.NumberingSystem ?? "latn", updateLength: true);
-        return result;
+        // 1. If loc.[[NumberingSystem]] is not undefined, return CreateArrayFromList(« loc.[[NumberingSystem]] »).
+        if (locale.NumberingSystem is not null)
+        {
+            return CreateArrayOfOne(locale.NumberingSystem);
+        }
+
+        // 2. Let match be LookupMatchingLocaleByPrefix(%Intl.NumberFormat%.[[AvailableLocales]], « loc.[[Locale]] »).
+        var foundLocale = IntlUtilities.BestAvailableLocale(
+            IntlUtilities.GetAllLocales(Engine),
+            UnicodeExtension.RemoveSequence(locale.Locale));
+
+        // 4. Else, let list be « "latn" ».
+        if (foundLocale is null)
+        {
+            return CreateArrayOfOne("latn");
+        }
+
+        // 3. If match is not undefined, the numbering systems of foundLocale.
+        var preferred = IntlUtilities.GetLocaleDefaultNumberingSystem(Engine, foundLocale) ?? "latn";
+        var native = DefaultNumberingSystemData.NativeOf(Engine.Options.Intl.LocaleData.DateTimePatterns, foundLocale);
+        if (native is null
+            || string.Equals(native, preferred, StringComparison.Ordinal)
+            || !IntlUtilities.IsSupportedNumberingSystem(Engine, native))
+        {
+            return CreateArrayOfOne(preferred);
+        }
+
+        return new JsArray(Engine, [JsString.Create(preferred), JsString.Create(native)]);
     }
 
     /// <summary>
@@ -309,16 +407,83 @@ internal sealed partial class LocalePrototype : Prototype
     private JsObject GetTextInfo(JsValue thisObject)
     {
         var locale = ValidateLocale(thisObject);
-        var culture = locale.CultureInfo;
 
         var result = OrdinaryObjectCreate(Engine, Engine.Realm.Intrinsics.Object.PrototypeObject);
 
-        // Determine text direction
-        // RTL languages include Arabic, Hebrew, Persian, Urdu, etc.
-        var isRtl = culture.TextInfo.IsRightToLeft;
-        result.CreateDataPropertyOrThrow("direction", isRtl ? "rtl" : "ltr");
+        var direction = TextDirectionOfLocale(locale);
+        result.CreateDataPropertyOrThrow("direction", direction is null ? Undefined : JsString.Create(direction));
 
         return result;
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma402/#sec-textdirectionoflocale - <c>"rtl"</c>, <c>"ltr"</c>, or null for undefined.
+    /// </summary>
+    /// <remarks>
+    /// The direction is the script's, read from CLDR's script metadata (<see cref="ScriptMetadata"/>), never the
+    /// .NET culture's: a script whose direction the metadata records as unknown, or does not list at all, is
+    /// undefined, as is a language with no likely script.
+    /// </remarks>
+    private static string? TextDirectionOfLocale(JsLocale loc)
+    {
+        // 1. Let locale be loc.[[Locale]].
+        var locale = loc.Locale;
+
+        // 2. Let script be GetLocaleScript(locale).
+        var script = GetLocaleScript(locale);
+
+        // 3. If script is undefined, then
+        if (script is null)
+        {
+            // a. Let maximal be the result of the Add Likely Subtags algorithm applied to locale. If an error is
+            //    signaled, return undefined.
+            //    AddLikelySubtags answers a tag it has no likely subtags for unchanged, and that tag has no script,
+            //    so step c returns undefined for it as this step would.
+            // b. Set script to GetLocaleScript(maximal).
+            script = GetLocaleScript(LikelySubtags.AddLikelySubtags(locale));
+
+            // c. If script is undefined, return undefined.
+            if (script is null)
+            {
+                return null;
+            }
+        }
+
+        // 4. If the default general ordering of characters within a line in script is right-to-left, return "rtl".
+        // 5. If the default general ordering of characters within a line in script is left-to-right, return "ltr".
+        // 6. Return undefined.
+        return ScriptMetadata.GetDirection(script);
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma402/#sec-getlocalescript - the script subtag of the tag's base name, or null.
+    /// </summary>
+    /// <remarks>
+    /// A script subtag can only be the second subtag, and there it is the only one of four letters: a variant of
+    /// four characters starts with a digit, and a region is two letters or three digits.
+    /// </remarks>
+    private static string? GetLocaleScript(string locale)
+    {
+        var start = locale.IndexOf('-') + 1;
+        if (start == 0 || locale.Length - start < 4)
+        {
+            return null;
+        }
+
+        if (locale.Length - start > 4 && locale[start + 4] != '-')
+        {
+            return null;
+        }
+
+        for (var i = start; i < start + 4; i++)
+        {
+            if (!char.IsAsciiLetter(locale[i]))
+            {
+                return null;
+            }
+        }
+
+        return locale.Substring(start, 4);
     }
 
     /// <summary>
@@ -328,27 +493,50 @@ internal sealed partial class LocalePrototype : Prototype
     private JsObject GetWeekInfo(JsValue thisObject)
     {
         var locale = ValidateLocale(thisObject);
+        var weekInfo = Engine.Options.Intl.CldrProvider.GetWeekInfo(locale.Locale);
 
-        // The embedded CLDR week data is read for the region https://tc39.es/ecma402/#sec-weekinfooflocale
-        // picks rather than for the region subtag alone.
-        var region = WeekData.GetLookupRegion(RegionPreference.Of(locale.Locale));
+        // A provider with no opinion falls back to the embedded CLDR data, read for the region
+        // https://tc39.es/ecma402/#sec-weekinfooflocale picks rather than for the region subtag alone.
+        var fallbackRegion = weekInfo is null ? WeekData.GetLookupRegion(RegionPreference.Of(locale.Locale)) : null;
 
         var result = OrdinaryObjectCreate(Engine, Engine.Realm.Intrinsics.Object.PrototypeObject);
 
-        // First day of week (1=Monday, 7=Sunday). The fw extension wins over the data.
+        // First day of week (1=Monday, 7=Sunday). The fw extension wins over the provider and the data.
         int firstDayNum;
         if (locale.FirstDayOfWeek is { } firstDayOfWeek && WeekdayUValueToNumber(firstDayOfWeek) is { } overrideDay)
         {
             firstDayNum = overrideDay;
         }
+        else if (weekInfo != null)
+        {
+            firstDayNum = IntlUtilities.DayOfWeekToCldrDayNumber(weekInfo.FirstDay);
+        }
         else
         {
-            firstDayNum = WeekData.GetFirstDayOfWeek(region);
+            firstDayNum = WeekData.GetFirstDayOfWeek(fallbackRegion);
         }
         result.CreateDataPropertyOrThrow("firstDay", firstDayNum);
 
-        // Weekend days from CLDR data
-        var weekendDays = WeekData.GetWeekend(region);
+        // [[Weekend]] is a list of day numbers in ascending order, so sort whatever the provider gave.
+        int[] weekendDays;
+        if (weekInfo?.Weekend is { } providerWeekend)
+        {
+            weekendDays = new int[providerWeekend.Length];
+            for (var i = 0; i < providerWeekend.Length; i++)
+            {
+                weekendDays[i] = IntlUtilities.DayOfWeekToCldrDayNumber(providerWeekend[i]);
+            }
+            System.Array.Sort(weekendDays);
+        }
+        else if (weekInfo != null)
+        {
+            weekendDays = [];
+        }
+        else
+        {
+            weekendDays = WeekData.GetWeekend(fallbackRegion);
+        }
+
         var weekend = new JsArray(Engine, (uint) weekendDays.Length);
         for (var i = 0; i < weekendDays.Length; i++)
         {

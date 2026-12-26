@@ -161,105 +161,27 @@
     "annexB/language/function-code/block-decl-func-skip-arguments.js",
 
     // === INTL402 EXCLUSIONS ===
-    // The following tests require full CLDR locale data support which is not available in the default provider.
-    // Many of these tests require non-English locales (Spanish, Polish, German, Chinese, etc.) or
-    // advanced features like formatRange, calendar-specific formatting, or complex locale canonicalization.
 
-    // Collator - German phonebook collation
+    // Collator - the phonebook collation of German, which .NET's collation does not offer by its CLDR name.
     "intl402/Collator/prototype/compare/non-normative-phonebook.js",
     "intl402/Collator/usage-de.js",
 
-    // DateTimeFormat - hanidec numbering system has different AM/PM behavior in ICU/CLDR
-    "intl402/DateTimeFormat/prototype/format/numbering-system.js",
-
-    // DateTimeFormat - Chinese/Dangi calendar date range issues (.NET ChineseLunisolarCalendar limitations)
+    // The Chinese calendar is .NET's ChineseLunisolarCalendar on this branch, which has the years 1901 to 2100. Outside them a
+    // date keeps its ISO fields. Removed by the lunisolar reckoning of main (#3482, #3502, #3519), which 4.x does not carry.
     "intl402/DateTimeFormat/prototype/formatRangeToParts/chinese-calendar-dates.js",
-    "intl402/DateTimeFormat/prototype/formatRangeToParts/dangi-calendar-dates.js",
     "intl402/DateTimeFormat/prototype/formatToParts/chinese-calendar-dates.js",
-    "intl402/DateTimeFormat/prototype/formatToParts/dangi-calendar-dates.js",
-
-    // DurationFormat - precision formatting requires exact sub-second arithmetic
-    "intl402/DurationFormat/prototype/format/precision-exact-mathematical-values.js",
-
-    // NumberFormat - string arguments need mathematical value precision (not IEEE 754 double)
-    //"intl402/NumberFormat/prototype/format/format-significant-digits.js",
-    //"intl402/NumberFormat/prototype/format/value-decimal-string.js",
-
-    // Locale fallback chains - zh-CN should match zh-Hans-CN in supportedLocalesOf
-    //"intl402/fallback-locales-are-supported.js",
-    //"intl402/supportedLocalesOf-consistent-with-resolvedOptions.js",
-    // NumberFormat - Indian lakh/crore grouping and compact patterns
-    // NumberFormat - Indian lakh/crore compact notation (1L for 100K, 1C for 10M)
-    "intl402/NumberFormat/prototype/format/useGrouping-extended-en-IN.js",
-    // formatRange - locale-specific range patterns + sign-collapse + string precision (unblocks once P1.2/P1.3 land)
-    //"intl402/NumberFormat/prototype/formatRange/en-US.js",
-    //"intl402/NumberFormat/prototype/formatRange/pt-PT.js",
-    //"intl402/NumberFormat/prototype/formatRangeToParts/en-US.js",
-
-    // PluralRules - compact notation affects plural category
-    //"intl402/PluralRules/prototype/select/notation.js",
-
-    // Locale - CalendarsOfLocale/HourCyclesOfLocale do not go through RegionPreference yet
-    // (https://github.com/sebastienros/jint/issues/4159). The spec selects the lookup region in
-    // priority order: "rg" region-override keyword > region subtag > "sd" subdivision keyword >
-    // Add Likely Subtags region > "001". getWeekInfo does (Jint/Native/Intl/RegionPreference.cs);
-    // getHourCycles still reads the .NET CultureInfo and does not honor the "rg"/"sd" Unicode
-    // keywords, so region-override/subdivision/region-priority cases mismatch. getCalendars
-    // additionally has no region-specific calendar data (it always reports "gregory"), so its
-    // region tests are inconclusive by the test's own precondition.
-    "intl402/Locale/prototype/getCalendars/likely-subtags-region.js",
-    "intl402/Locale/prototype/getCalendars/region-override.js",
-    "intl402/Locale/prototype/getCalendars/region-priority.js",
-    "intl402/Locale/prototype/getCalendars/subdivision-region.js",
-    "intl402/Locale/prototype/getHourCycles/region-override.js",
-    "intl402/Locale/prototype/getHourCycles/region-priority.js",
-    "intl402/Locale/prototype/getHourCycles/subdivision-region.js",
-
-    // === INTL402 TEMPORAL EXCLUSIONS ===
-
-    // dateStyle with non-ISO calendar formatting (Islamic month names etc.)
-    "intl402/Temporal/Instant/prototype/toLocaleString/dateStyle.js",
-    "intl402/Temporal/PlainDate/prototype/toLocaleString/dateStyle.js",
-    "intl402/Temporal/PlainDateTime/prototype/toLocaleString/dateStyle.js",
-    "intl402/Temporal/PlainMonthDay/prototype/toLocaleString/dateStyle.js",
-    "intl402/Temporal/PlainYearMonth/prototype/toLocaleString/dateStyle.js",
-    "intl402/Temporal/ZonedDateTime/prototype/toLocaleString/dateStyle.js",
-
-    // Remaining intl402/Temporal calendar failures
-    "intl402/DateTimeFormat/prototype/formatToParts/compare-to-temporal-lunisolar.js",
     "intl402/Temporal/PlainDate/from/roundtrip-from-property-bag.js",
-    "intl402/Temporal/PlainDate/prototype/daysInMonth/basic-islamic-umalqura.js",
-    "intl402/Temporal/PlainDate/prototype/daysInYear/basic-islamic-umalqura.js",
-    "intl402/Temporal/PlainDate/prototype/inLeapYear/basic-islamic-umalqura.js",
-    "intl402/Temporal/PlainDate/prototype/with/basic-islamic-umalqura.js",
-    // The three `*/prototype/withCalendar/extreme-dates.js` files are out on `chinese`, not on a
-    // calendar this branch reckons: their persian rows pass since #3751 was backported, and the run
-    // now stops at "chinese minimum non-approximated date". That is the lunisolar reckoning chain
-    // (#3482/#3502/#3519), which 4.x does not carry -- on main these four came out together.
     "intl402/Temporal/PlainDate/prototype/withCalendar/extreme-dates.js",
-    // Still out, but on a range check rather than a calendar: one of its extremes raises
-    // "Date is outside valid range" from PlainDateTime.from. The persian rows it shares with the
-    // withCalendar files pass (https://github.com/sebastienros/jint/issues/3604).
-    "intl402/Temporal/PlainDateTime/from/extreme-dates.js",
     "intl402/Temporal/PlainDateTime/from/roundtrip-from-property-bag.js",
-    "intl402/Temporal/PlainDateTime/prototype/daysInMonth/basic-islamic-umalqura.js",
-    "intl402/Temporal/PlainDateTime/prototype/daysInYear/basic-islamic-umalqura.js",
-    "intl402/Temporal/PlainDateTime/prototype/inLeapYear/basic-islamic-umalqura.js",
-    "intl402/Temporal/PlainDateTime/prototype/with/basic-islamic-umalqura.js",
     "intl402/Temporal/PlainDateTime/prototype/withCalendar/extreme-dates.js",
-    "intl402/Temporal/PlainMonthDay/from/islamic-umalqura-month-codes.js",
     "intl402/Temporal/PlainYearMonth/from/extreme-dates.js",
-    "intl402/Temporal/PlainYearMonth/from/extreme-unsupported-dates.js",
     "intl402/Temporal/PlainYearMonth/from/roundtrip-from-property-bag.js",
-    "intl402/Temporal/PlainYearMonth/prototype/daysInMonth/basic-islamic-umalqura.js",
-    "intl402/Temporal/PlainYearMonth/prototype/daysInYear/basic-islamic-umalqura.js",
-    "intl402/Temporal/PlainYearMonth/prototype/inLeapYear/basic-islamic-umalqura.js",
     "intl402/Temporal/ZonedDateTime/from/roundtrip-from-property-bag.js",
-    "intl402/Temporal/ZonedDateTime/prototype/daysInMonth/basic-islamic-umalqura.js",
-    "intl402/Temporal/ZonedDateTime/prototype/daysInYear/basic-islamic-umalqura.js",
-    "intl402/Temporal/ZonedDateTime/prototype/inLeapYear/basic-islamic-umalqura.js",
-    "intl402/Temporal/ZonedDateTime/prototype/with/basic-islamic-umalqura.js",
-    "intl402/Temporal/ZonedDateTime/prototype/withCalendar/extreme-dates.js"
+    "intl402/Temporal/ZonedDateTime/prototype/withCalendar/extreme-dates.js",
+
+    // Stale at the pinned commit: it expects CST6CDT to be a link to America/Chicago, and tzdata 2026d made it a Zone again.
+    // test262 corrected the file in 61dc4de40b. Removed by the next update of the pin.
+    "intl402/Temporal/ZonedDateTime/links.js"
 
   ],
   // Timing-sensitive suites: serialise the whole generated test method instead of

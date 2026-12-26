@@ -45,29 +45,29 @@ internal sealed partial class DurationFormatPrototype : Prototype
     }
 
     /// <summary>
-    /// https://tc39.es/proposal-intl-duration-format/#sec-intl.durationformat.prototype.format
+    /// https://tc39.es/ecma402/#sec-Intl.DurationFormat.prototype.format
     /// </summary>
     [JsFunction]
     private JsValue Format(JsValue thisObject, JsValue duration)
     {
         var durationFormat = ValidateDurationFormat(thisObject);
         var durationRecord = ToDurationRecord(duration);
-        return durationFormat.Format(durationRecord);
+        return durationFormat.Format(in durationRecord);
     }
 
     /// <summary>
-    /// https://tc39.es/proposal-intl-duration-format/#sec-intl.durationformat.prototype.formattoparts
+    /// https://tc39.es/ecma402/#sec-Intl.DurationFormat.prototype.formatToParts
     /// </summary>
     [JsFunction]
     private JsArray FormatToParts(JsValue thisObject, JsValue duration)
     {
         var durationFormat = ValidateDurationFormat(thisObject);
         var durationRecord = ToDurationRecord(duration);
-        return durationFormat.FormatToParts(_engine, durationRecord);
+        return durationFormat.FormatToParts(_engine, in durationRecord);
     }
 
     /// <summary>
-    /// https://tc39.es/proposal-intl-duration-format/#sec-intl.durationformat.prototype.resolvedoptions
+    /// https://tc39.es/ecma402/#sec-Intl.DurationFormat.prototype.resolvedOptions
     /// </summary>
     [JsFunction]
     private JsObject ResolvedOptions(JsValue thisObject)
@@ -80,27 +80,12 @@ internal sealed partial class DurationFormatPrototype : Prototype
         result.CreateDataPropertyOrThrow("numberingSystem", durationFormat.NumberingSystem);
         result.CreateDataPropertyOrThrow("style", durationFormat.Style);
 
-        // Unit styles
-        result.CreateDataPropertyOrThrow("years", durationFormat.YearsStyle);
-        result.CreateDataPropertyOrThrow("yearsDisplay", durationFormat.YearsDisplay);
-        result.CreateDataPropertyOrThrow("months", durationFormat.MonthsStyle);
-        result.CreateDataPropertyOrThrow("monthsDisplay", durationFormat.MonthsDisplay);
-        result.CreateDataPropertyOrThrow("weeks", durationFormat.WeeksStyle);
-        result.CreateDataPropertyOrThrow("weeksDisplay", durationFormat.WeeksDisplay);
-        result.CreateDataPropertyOrThrow("days", durationFormat.DaysStyle);
-        result.CreateDataPropertyOrThrow("daysDisplay", durationFormat.DaysDisplay);
-        result.CreateDataPropertyOrThrow("hours", durationFormat.HoursStyle);
-        result.CreateDataPropertyOrThrow("hoursDisplay", durationFormat.HoursDisplay);
-        result.CreateDataPropertyOrThrow("minutes", durationFormat.MinutesStyle);
-        result.CreateDataPropertyOrThrow("minutesDisplay", durationFormat.MinutesDisplay);
-        result.CreateDataPropertyOrThrow("seconds", durationFormat.SecondsStyle);
-        result.CreateDataPropertyOrThrow("secondsDisplay", durationFormat.SecondsDisplay);
-        result.CreateDataPropertyOrThrow("milliseconds", durationFormat.MillisecondsStyle);
-        result.CreateDataPropertyOrThrow("millisecondsDisplay", durationFormat.MillisecondsDisplay);
-        result.CreateDataPropertyOrThrow("microseconds", durationFormat.MicrosecondsStyle);
-        result.CreateDataPropertyOrThrow("microsecondsDisplay", durationFormat.MicrosecondsDisplay);
-        result.CreateDataPropertyOrThrow("nanoseconds", durationFormat.NanosecondsStyle);
-        result.CreateDataPropertyOrThrow("nanosecondsDisplay", durationFormat.NanosecondsDisplay);
+        for (var i = 0; i < DurationProperties.Length; i++)
+        {
+            var unitOptions = durationFormat.UnitOptions[i];
+            result.CreateDataPropertyOrThrow(DurationProperties[i], unitOptions.Style);
+            result.CreateDataPropertyOrThrow(DurationProperties[i] + "Display", unitOptions.Display);
+        }
 
         // Fractional digits
         if (durationFormat.FractionalDigits.HasValue)
@@ -195,18 +180,19 @@ internal sealed partial class DurationFormatPrototype : Prototype
         }
 
         {
-            var record = new JsDurationFormat.DurationRecord();
-
-            record.Years = GetDurationComponent(obj, "years");
-            record.Months = GetDurationComponent(obj, "months");
-            record.Weeks = GetDurationComponent(obj, "weeks");
-            record.Days = GetDurationComponent(obj, "days");
-            record.Hours = GetDurationComponent(obj, "hours");
-            record.Minutes = GetDurationComponent(obj, "minutes");
-            record.Seconds = GetDurationComponent(obj, "seconds");
-            record.Milliseconds = GetDurationComponent(obj, "milliseconds");
-            record.Microseconds = GetDurationComponent(obj, "microseconds");
-            record.Nanoseconds = GetDurationComponent(obj, "nanoseconds");
+            var record = new JsDurationFormat.DurationRecord
+            {
+                Years = GetDurationComponent(obj, "years"),
+                Months = GetDurationComponent(obj, "months"),
+                Weeks = GetDurationComponent(obj, "weeks"),
+                Days = GetDurationComponent(obj, "days"),
+                Hours = GetDurationComponent(obj, "hours"),
+                Minutes = GetDurationComponent(obj, "minutes"),
+                Seconds = GetDurationComponent(obj, "seconds"),
+                Milliseconds = GetDurationComponent(obj, "milliseconds"),
+                Microseconds = GetDurationComponent(obj, "microseconds"),
+                Nanoseconds = GetDurationComponent(obj, "nanoseconds"),
+            };
 
             // Validate the duration record per spec (IsValidDurationRecord)
             ValidateDurationRecord(record);

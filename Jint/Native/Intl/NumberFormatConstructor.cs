@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Globalization;
 using System.Text;
 using Jint.Native.Function;
 using Jint.Native.Object;
@@ -24,9 +23,6 @@ internal sealed partial class NumberFormatConstructor : Constructor
     private static readonly string[] NotationValues = ["standard", "scientific", "engineering", "compact"];
     private static readonly string[] CompactDisplayValues = ["short", "long"];
     private static readonly string[] SignDisplayValues = ["auto", "never", "always", "exceptZero", "negative"];
-    private static readonly string[] RoundingModeValues = ["ceil", "floor", "expand", "trunc", "halfCeil", "halfFloor", "halfExpand", "halfTrunc", "halfEven"];
-    private static readonly string[] RoundingPriorityValues = ["auto", "morePrecision", "lessPrecision"];
-    private static readonly string[] TrailingZeroDisplayValues = ["auto", "stripIfInteger"];
 
     public NumberFormatConstructor(
         Engine engine,
@@ -99,24 +95,28 @@ internal sealed partial class NumberFormatConstructor : Constructor
         }
 
         // Resolve locale using already-read localeMatcher
-        var availableLocales = IntlUtilities.GetAvailableLocales();
-        var resolvedLocale = ResolveNumberFormatLocale(_engine, availableLocales, requestedLocales, localeMatcher);
+        var availableLocales = IntlUtilities.GetAvailableLocales(_engine);
+        var resolved = ResolveNumberFormatLocale(_engine, availableLocales, requestedLocales, localeMatcher);
+        var resolvedLocale = resolved.Locale;
 
         // SetNumberFormatUnitOptions - read style, currency, currencyDisplay, currencySign, unit, unitDisplay
         var style = GetStringOption(optionsObj, "style", StyleValues, "decimal");
 
-        // Read currency option (always read, validate if style is currency)
+        // Read currency option: read and validated for every style, but [[Currency]] is set for the currency style alone
+        var isCurrency = string.Equals(style, "currency", StringComparison.Ordinal);
         var currencyValue = optionsObj.Get("currency");
         string? currency = null;
         if (!currencyValue.IsUndefined())
         {
-            currency = TypeConverter.ToString(currencyValue).ToUpperInvariant();
-            if (!IsWellFormedCurrencyCode(currency))
+            var code = TypeConverter.ToString(currencyValue).ToUpperInvariant();
+            if (!IsWellFormedCurrencyCode(code))
             {
-                Throw.RangeError(_realm, $"Invalid currency code: {currency}");
+                Throw.RangeError(_realm, $"Invalid currency code: {code}");
             }
+
+            currency = isCurrency ? code : null;
         }
-        else if (string.Equals(style, "currency", StringComparison.Ordinal))
+        else if (isCurrency)
         {
             Throw.TypeError(_realm, "Currency code is required with currency style");
         }
@@ -149,146 +149,36 @@ internal sealed partial class NumberFormatConstructor : Constructor
         // Read notation option
         var notation = GetStringOption(optionsObj, "notation", NotationValues, "standard");
 
-        var isCurrency = string.Equals(style, "currency", StringComparison.Ordinal);
-        var isPercent = string.Equals(style, "percent", StringComparison.Ordinal);
-        var isCompact = string.Equals(notation, "compact", StringComparison.Ordinal);
-
-        // SetNumberFormatDigitOptions - digit options in spec order
-        var minimumIntegerDigits = GetNumberOption(optionsObj, "minimumIntegerDigits", 1, 21, 1);
-
-        // Determine default fraction digits based on style and notation
-        // Per spec: currency-specific digits only apply when notation is "standard"
-        var isStandardNotation = string.Equals(notation, "standard", StringComparison.Ordinal);
-        int minFracDefault, maxFracDefault;
-        if (isCurrency && isStandardNotation)
+        // The digits of the currency only apply when notation is "standard"
+        int minimumFractionDigitsDefault, maximumFractionDigitsDefault;
+        if (isCurrency && string.Equals(notation, "standard", StringComparison.Ordinal))
         {
-            // Only use currency-specific digits for standard notation
-            minFracDefault = maxFracDefault = GetCurrencyDigits(currency!);
-        }
-        else if (isPercent)
-        {
-            minFracDefault = maxFracDefault = 0;
-        }
-        else if (isCompact)
-        {
-            // Compact notation uses 0 fraction digits by default
-            minFracDefault = maxFracDefault = 0;
+            minimumFractionDigitsDefault = maximumFractionDigitsDefault = GetCurrencyDigits(currency!);
         }
         else
         {
-            // Scientific, engineering, and other notations (even with currency style)
-            minFracDefault = 0;
-            maxFracDefault = 3;
+            minimumFractionDigitsDefault = 0;
+            maximumFractionDigitsDefault = string.Equals(style, "percent", StringComparison.Ordinal) ? 0 : 3;
         }
 
-        // Per spec: fractionDigits range is 0-100
-        var minimumFractionDigits = GetNumberOption(optionsObj, "minimumFractionDigits", 0, 100, minFracDefault);
-        // Per spec: maximumFractionDigits minimum is 0, fallback is max(mnfd, mxfdDefault)
-        var maximumFractionDigits = GetNumberOption(optionsObj, "maximumFractionDigits", 0, 100, System.Math.Max(minimumFractionDigits, maxFracDefault));
-
-        // Per spec: if mnfd > mxfd, adjust mnfd down to mxfd
-        if (minimumFractionDigits > maximumFractionDigits)
-        {
-            minimumFractionDigits = maximumFractionDigits;
-        }
-
-        // Significant digits options - read in order (must only read each property once)
-        var minSigDigitsValue = optionsObj.Get("minimumSignificantDigits");
-        var maxSigDigitsValue = optionsObj.Get("maximumSignificantDigits");
-
-        int? minimumSignificantDigits = null;
-        int? maximumSignificantDigits = null;
-        var minimumSignificantDigitsExplicit = !minSigDigitsValue.IsUndefined();
-        var maximumSignificantDigitsExplicit = !maxSigDigitsValue.IsUndefined();
-
-        // If either significant digits option is present, use significant digits mode
-        if (!minSigDigitsValue.IsUndefined() || !maxSigDigitsValue.IsUndefined())
-        {
-            minimumSignificantDigits = GetNumberOptionFromValue(minSigDigitsValue, "minimumSignificantDigits", 1, 21, 1);
-            maximumSignificantDigits = GetNumberOptionFromValue(maxSigDigitsValue, "maximumSignificantDigits", minimumSignificantDigits.Value, 21, 21);
-        }
-
-        // Rounding options in spec order
-        var roundingIncrement = GetRoundingIncrementOption(optionsObj);
-        var roundingMode = GetStringOption(optionsObj, "roundingMode", RoundingModeValues, "halfExpand");
-        var roundingPriority = GetStringOption(optionsObj, "roundingPriority", RoundingPriorityValues, "auto");
-        var trailingZeroDisplay = GetStringOption(optionsObj, "trailingZeroDisplay", TrailingZeroDisplayValues, "auto");
+        var digitOptions = NumberFormatDigitOptions.Read(_realm, optionsObj, minimumFractionDigitsDefault, maximumFractionDigitsDefault, notation);
 
         // Remaining options in spec order
         var compactDisplay = GetStringOption(optionsObj, "compactDisplay", CompactDisplayValues, "short");
         var useGrouping = GetUseGroupingOption(optionsObj, notation);
         var signDisplay = GetStringOption(optionsObj, "signDisplay", SignDisplayValues, "auto");
 
-        // Validate roundingIncrement constraints
-        if (roundingIncrement > 1)
-        {
-            // roundingIncrement > 1 with roundingPriority != "auto" is TypeError
-            if (!string.Equals(roundingPriority, "auto", StringComparison.Ordinal))
-            {
-                Throw.TypeError(_realm, "roundingIncrement cannot be used with roundingPriority other than 'auto'");
-            }
+        // "code" is the currency code by specification, so it is the one display the provider is not asked about.
+        var currencyData = currency is null || currencyDisplay is "code"
+            ? null
+            : _engine.Options.Intl.CldrProvider.GetCurrencyData(resolvedLocale, currency);
 
-            // roundingIncrement > 1 with significantDigits is TypeError
-            if (minimumSignificantDigits.HasValue || maximumSignificantDigits.HasValue)
-            {
-                Throw.TypeError(_realm, "roundingIncrement cannot be used with significantDigits");
-            }
-
-            // roundingIncrement > 1 requires min == max fraction digits
-            if (minimumFractionDigits != maximumFractionDigits)
-            {
-                Throw.RangeError(_realm, "roundingIncrement requires minimumFractionDigits to equal maximumFractionDigits");
-            }
-        }
-
-        // Get NumberFormatInfo for the locale
-        // Try the first requested locale first (e.g., "zh-TW") before falling back to resolved locale (e.g., "zh")
-        // This ensures we get locale-specific data like NaN symbols from the exact requested locale
-        CultureInfo culture;
-        if (requestedLocales.Count > 0)
-        {
-            culture = IntlUtilities.GetCultureInfo(requestedLocales[0])
-                      ?? IntlUtilities.GetCultureInfo(resolvedLocale)
-                      ?? CultureInfo.InvariantCulture;
-        }
-        else
-        {
-            culture = IntlUtilities.GetCultureInfo(resolvedLocale) ?? CultureInfo.InvariantCulture;
-        }
-        var numberFormatInfo = (NumberFormatInfo) culture.NumberFormat.Clone();
-
-        // Apply digit options - .NET NumberFormatInfo only supports 0-99, so clamp
-        var clampedMaxFractionDigits = System.Math.Min(maximumFractionDigits, 99);
-        numberFormatInfo.NumberDecimalDigits = clampedMaxFractionDigits;
-        numberFormatInfo.CurrencyDecimalDigits = clampedMaxFractionDigits;
-        numberFormatInfo.PercentDecimalDigits = clampedMaxFractionDigits;
-
-        // Apply currency symbol based on currencyDisplay option
-        if (currency != null)
-        {
-            numberFormatInfo.CurrencySymbol = currencyDisplay switch
-            {
-                "code" => currency, // e.g., "USD"
-                "symbol" => GetLocaleAwareCurrencySymbol(currency, resolvedLocale), // e.g., "$" or "US$" depending on locale
-                "narrowSymbol" => GetCurrencyNarrowSymbol(currency), // e.g., "$"
-                "name" => GetCurrencyName(currency), // e.g., "US dollars"
-                _ => GetLocaleAwareCurrencySymbol(currency, resolvedLocale)
-            };
-        }
-
-        // Resolve numbering system with proper fallback logic
+        // Resolve numbering system per https://tc39.es/ecma402/#sec-resolvelocale (9.2.7) step 13 for the
+        // relevant extension key "nu":
         // 1. If options.numberingSystem is a supported system, use it
         // 2. Otherwise, fall back to locale extension if supported
-        // 3. Otherwise, use the locale's own (ar-EG has arab), which is "latn" unless the provider names another
-        string? localeNumberingSystem = null;
-        foreach (var loc in requestedLocales)
-        {
-            localeNumberingSystem = UnicodeExtension.GetKeywordValue(loc, "nu");
-            if (localeNumberingSystem != null)
-            {
-                break;
-            }
-        }
+        // 3. Otherwise, use the locale's own default, and Latin only when that has no opinion either
+        var localeNumberingSystem = UnicodeExtension.GetKeywordValue(resolved.Request, "nu");
 
         string resolvedNumberingSystem;
         bool numberingSystemFromOptions = false;
@@ -306,7 +196,8 @@ internal sealed partial class NumberFormatConstructor : Constructor
         }
         else
         {
-            resolvedNumberingSystem = IntlUtilities.GetDefaultNumberingSystem(_engine, resolvedLocale);
+            // keyLocaleData[0] — the locale's own default, which is Latin only when the provider says so
+            resolvedNumberingSystem = IntlUtilities.GetLocaleDefaultNumberingSystem(_engine, resolvedLocale) ?? "latn";
         }
 
         // Adjust the resolved locale based on numbering system source
@@ -334,9 +225,11 @@ internal sealed partial class NumberFormatConstructor : Constructor
             _engine,
             proto,
             finalResolvedLocale,
-            resolvedNumberingSystem,
+            Data.ResolvedNumberingSystem.Resolve(_engine, resolvedNumberingSystem),
+            _engine.Options.Intl.LocaleData.NumberSymbols.Of(resolvedLocale, resolvedNumberingSystem),
             style,
             currency,
+            currencyData,
             currencyDisplay,
             currencySign,
             unit,
@@ -345,25 +238,40 @@ internal sealed partial class NumberFormatConstructor : Constructor
             compactDisplay,
             signDisplay,
             useGrouping,
-            minimumIntegerDigits,
-            minimumFractionDigits,
-            maximumFractionDigits,
-            minimumSignificantDigits,
-            maximumSignificantDigits,
-            minimumSignificantDigitsExplicit,
-            maximumSignificantDigitsExplicit,
-            roundingMode,
-            roundingPriority,
-            roundingIncrement,
-            trailingZeroDisplay,
-            numberFormatInfo,
-            culture);
+            in digitOptions);
     }
 
-    private static bool IsSupportedNumberingSystem(string numberingSystem)
+    /// <summary>
+    /// The formatter <c>Intl.PluralRules</c> rounds its numbers with. It is not shown and writes no text, so everything that is
+    /// not about digits has its default.
+    /// </summary>
+    internal JsNumberFormat ConstructForPluralRules(string locale, string notation, string compactDisplay, in NumberFormatDigitOptions digitOptions)
     {
-        // Check if the numbering system is actually supported (has digit mappings)
-        return Data.NumberingSystemData.Digits.ContainsKey(numberingSystem);
+        return new JsNumberFormat(
+            _engine,
+            PrototypeObject,
+            locale,
+            Data.ResolvedNumberingSystem.Resolve(_engine, "latn"),
+            _engine.Options.Intl.LocaleData.NumberSymbols.Of(locale, "latn"),
+            style: "decimal",
+            currency: null,
+            currencyData: null,
+            currencyDisplay: null,
+            currencySign: null,
+            unit: null,
+            unitDisplay: null,
+            notation,
+            compactDisplay,
+            signDisplay: "auto",
+            useGrouping: "false",
+            in digitOptions);
+    }
+
+    private bool IsSupportedNumberingSystem(string numberingSystem)
+    {
+        // A system is supported when the provider can supply its digits — the embedded table is the
+        // default provider's answer, not the engine's own, so a host that adds a system is honoured here.
+        return IntlUtilities.IsSupportedNumberingSystem(_engine, numberingSystem);
     }
 
     private string GetStringOption(ObjectInstance options, string property, string[]? values, string fallback)
@@ -441,61 +349,6 @@ internal sealed partial class NumberFormatConstructor : Constructor
         return "auto"; // Never reached
     }
 
-    private static readonly int[] ValidRoundingIncrements = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000];
-
-    private int GetRoundingIncrementOption(ObjectInstance options)
-    {
-        var value = options.Get("roundingIncrement");
-        if (value.IsUndefined())
-        {
-            return 1;
-        }
-
-        var number = TypeConverter.ToNumber(value);
-        if (!double.IsFinite(number))
-        {
-            Throw.RangeError(_realm, "roundingIncrement must be a finite number");
-        }
-
-        var intValue = (int) System.Math.Floor(number);
-
-        // Must be one of the valid values
-        if (!System.Array.Exists(ValidRoundingIncrements, v => v == intValue))
-        {
-            Throw.RangeError(_realm, $"Invalid roundingIncrement value: {intValue}");
-        }
-
-        return intValue;
-    }
-
-    private int GetNumberOption(ObjectInstance options, string property, int minimum, int maximum, int fallback)
-    {
-        var value = options.Get(property);
-        return GetNumberOptionFromValue(value, property, minimum, maximum, fallback);
-    }
-
-    private int GetNumberOptionFromValue(JsValue value, string property, int minimum, int maximum, int fallback)
-    {
-        if (value.IsUndefined())
-        {
-            return fallback;
-        }
-
-        var number = TypeConverter.ToNumber(value);
-        if (double.IsNaN(number))
-        {
-            Throw.RangeError(_realm, $"Invalid number for option '{property}'");
-        }
-
-        var intValue = (int) System.Math.Floor(number);
-        if (intValue < minimum || intValue > maximum)
-        {
-            Throw.RangeError(_realm, $"Value {intValue} for option '{property}' is out of range [{minimum}, {maximum}]");
-        }
-
-        return intValue;
-    }
-
     private static int GetCurrencyDigits(string currency)
     {
         // Most currencies use 2 decimal places
@@ -507,125 +360,6 @@ internal sealed partial class NumberFormatConstructor : Constructor
             "KRW" or "PYG" or "RWF" or "UGX" or "UYI" or "VND" or "VUV" or
             "XAF" or "XOF" or "XPF" => 0, // 0 decimal places
             _ => 2 // Default 2 decimal places
-        };
-    }
-
-    /// <summary>
-    /// Gets the locale-aware currency symbol for a currency code.
-    /// Some locales display foreign currencies with a country code prefix (e.g., "US$" for USD in zh-TW).
-    /// </summary>
-    private static string GetLocaleAwareCurrencySymbol(string currency, string locale)
-    {
-        // Get the base language and region from the locale
-        var parts = locale.Split('-');
-        var lang = parts[0];
-        var region = parts.Length > 1 ? parts[parts.Length - 1] : "";
-
-        // Check if this is a foreign currency that needs a prefix
-        // zh-TW and ko-KR display USD as "US$" to distinguish from local currency
-        if (string.Equals(currency, "USD", StringComparison.Ordinal))
-        {
-            // In Taiwan, Korea, and Chinese locales (except Hong Kong), USD is displayed as "US$"
-            if (string.Equals(region, "TW", StringComparison.Ordinal) ||
-                string.Equals(region, "KR", StringComparison.Ordinal) ||
-                (string.Equals(lang, "zh", StringComparison.Ordinal) && !string.Equals(region, "HK", StringComparison.Ordinal)))
-            {
-                return "US$";
-            }
-        }
-
-        // For other cases, use the standard symbol
-        return GetCurrencySymbol(currency);
-    }
-
-    /// <summary>
-    /// Gets the currency symbol for a currency code.
-    /// </summary>
-    private static string GetCurrencySymbol(string currency)
-    {
-        return currency switch
-        {
-            "USD" => "$",
-            "EUR" => "€",
-            "GBP" => "£",
-            "JPY" => "¥",
-            "CNY" => "¥",
-            "KRW" => "₩",
-            "INR" => "₹",
-            "RUB" => "₽",
-            "BRL" => "R$",
-            "CAD" => "CA$",
-            "AUD" => "A$",
-            "CHF" => "CHF",
-            "HKD" => "HK$",
-            "SGD" => "S$",
-            "SEK" => "kr",
-            "NOK" => "kr",
-            "DKK" => "kr",
-            "MXN" => "MX$",
-            "NZD" => "NZ$",
-            "ZAR" => "R",
-            "TWD" => "NT$",
-            "THB" => "฿",
-            "PLN" => "zł",
-            "TRY" => "₺",
-            "ILS" => "₪",
-            "AED" => "د.إ",
-            "SAR" => "﷼",
-            "PHP" => "₱",
-            "MYR" => "RM",
-            "IDR" => "Rp",
-            "CZK" => "Kč",
-            "HUF" => "Ft",
-            _ => currency // Fall back to the code itself
-        };
-    }
-
-    /// <summary>
-    /// Gets the narrow currency symbol (usually same as regular symbol).
-    /// </summary>
-    private static string GetCurrencyNarrowSymbol(string currency)
-    {
-        // For most currencies, narrow symbol is the same as regular symbol
-        // Some exceptions exist but they're relatively rare
-        return currency switch
-        {
-            "USD" => "$",
-            "EUR" => "€",
-            "GBP" => "£",
-            "JPY" => "¥",
-            "CNY" => "¥",
-            "CAD" => "$", // Narrow: $ instead of CA$
-            "AUD" => "$", // Narrow: $ instead of A$
-            "HKD" => "$", // Narrow: $ instead of HK$
-            "SGD" => "$", // Narrow: $ instead of S$
-            "NZD" => "$", // Narrow: $ instead of NZ$
-            "MXN" => "$", // Narrow: $ instead of MX$
-            "TWD" => "$", // Narrow: $ instead of NT$
-            _ => GetCurrencySymbol(currency)
-        };
-    }
-
-    /// <summary>
-    /// Gets the currency name for a currency code.
-    /// </summary>
-    private static string GetCurrencyName(string currency)
-    {
-        return currency switch
-        {
-            "USD" => "US dollars",
-            "EUR" => "euros",
-            "GBP" => "British pounds",
-            "JPY" => "Japanese yen",
-            "CNY" => "Chinese yuan",
-            "KRW" => "South Korean won",
-            "INR" => "Indian rupees",
-            "RUB" => "Russian rubles",
-            "BRL" => "Brazilian reals",
-            "CAD" => "Canadian dollars",
-            "AUD" => "Australian dollars",
-            "CHF" => "Swiss francs",
-            _ => currency // Fall back to the code
         };
     }
 
@@ -668,10 +402,9 @@ internal sealed partial class NumberFormatConstructor : Constructor
         return false;
     }
 
-    private static string ResolveNumberFormatLocale(Engine engine, HashSet<string> availableLocales, List<string> requestedLocales, string localeMatcher)
+    private static IntlUtilities.ResolvedLocale ResolveNumberFormatLocale(Engine engine, HashSet<string> availableLocales, List<string> requestedLocales, string localeMatcher)
     {
-        var resolved = IntlUtilities.ResolveLocale(engine, availableLocales, requestedLocales, localeMatcher, []);
-        return resolved.Locale;
+        return IntlUtilities.ResolveLocale(engine, availableLocales, requestedLocales, localeMatcher, []);
     }
 
     /// <summary>
@@ -682,7 +415,7 @@ internal sealed partial class NumberFormatConstructor : Constructor
     {
 
         var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
-        var availableLocales = IntlUtilities.GetAvailableLocales();
+        var availableLocales = IntlUtilities.GetAvailableLocales(_engine);
 
         // Validate localeMatcher option
         var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);

@@ -1,10 +1,10 @@
-using System.Globalization;
+using Jint.Native.Intl.Data;
 using Jint.Native.Object;
 
 namespace Jint.Native.Intl;
 
 /// <summary>
-/// https://tc39.es/ecma402/#sec-displaynames-objects
+/// https://tc39.es/ecma402/#intl-displaynames-objects
 /// Represents an Intl.DisplayNames instance for locale-aware display name resolution.
 /// </summary>
 internal sealed class JsDisplayNames : ObjectInstance
@@ -16,8 +16,7 @@ internal sealed class JsDisplayNames : ObjectInstance
         string type,
         string style,
         string fallback,
-        string? languageDisplay,
-        CultureInfo cultureInfo) : base(engine)
+        string? languageDisplay) : base(engine)
     {
         _prototype = prototype;
         Locale = locale;
@@ -25,7 +24,6 @@ internal sealed class JsDisplayNames : ObjectInstance
         Style = style;
         Fallback = fallback;
         LanguageDisplay = languageDisplay;
-        CultureInfo = cultureInfo;
     }
 
     /// <summary>
@@ -54,192 +52,123 @@ internal sealed class JsDisplayNames : ObjectInstance
     internal string? LanguageDisplay { get; }
 
     /// <summary>
-    /// The .NET CultureInfo for locale-specific formatting.
-    /// </summary>
-    internal CultureInfo CultureInfo { get; }
-
-    /// <summary>
-    /// Returns the display name for the given code.
+    /// Returns the display name for the given code, which is spelled as
+    /// https://tc39.es/ecma402/#sec-canonicalcodefordisplaynames returns it.
     /// </summary>
     internal string? Of(string code)
     {
+        return GetName(code) ?? (string.Equals(Fallback, "code", StringComparison.Ordinal) ? code : null);
+    }
+
+    private string? GetName(string code)
+    {
+        if (string.Equals(DisplayType, "currency", StringComparison.Ordinal))
+        {
+            return _engine.Options.Intl.CldrProvider.GetCurrencyDisplayName(Locale, code);
+        }
+
+        // CLDR has one form for both short and narrow, except of a field's name
+        var abbreviated = !string.Equals(Style, "long", StringComparison.Ordinal);
+        var names = _engine.Options.Intl.LocaleData.DisplayNames.GetLocale(Locale);
         return DisplayType switch
         {
-            "language" => GetLanguageDisplayName(code),
-            "region" => GetRegionDisplayName(code),
-            "script" => GetScriptDisplayName(code),
-            "currency" => GetCurrencyDisplayName(code),
-            "calendar" => GetCalendarDisplayName(code),
-            "dateTimeField" => GetDateTimeFieldDisplayName(code),
-            _ => null
+            "language" => GetLanguageName(names, code, abbreviated),
+            "region" => GetRegionName(names, code, abbreviated),
+            "script" => names.GetStandAloneScript(code, abbreviated),
+            "calendar" => names.GetCalendar(IntlUtilities.CanonicalizeUValue("ca", code)),
+            _ => names.GetField(code, Style),
         };
     }
 
-    private string? GetLanguageDisplayName(string code)
+    private static string? GetRegionName(DisplayNameLocale names, string region, bool abbreviated)
     {
-        try
-        {
-            // Try to get CultureInfo for the language code
-            var culture = CultureInfo.GetCultureInfo(code.Replace('_', '-'));
+        return names.GetRegion(region, abbreviated)
+               ?? (LocaleAliasData.GetReplacementRegion(region) is { } replacement ? names.GetRegion(replacement, abbreviated) : null);
+    }
 
-            // Use native name if available and locale-appropriate
-            if (string.Equals(CultureInfo.TwoLetterISOLanguageName, culture.TwoLetterISOLanguageName, StringComparison.Ordinal))
+    /// <summary>
+    /// The locale display name algorithm, https://www.unicode.org/reports/tr35/tr35-general.html#locale_display_name_algorithm:
+    /// the name of the language, or in the dialect display that of the most subtags the locale has one name for, and then the
+    /// names of the others in parentheses. A tag with a subtag the locale has no name for has none itself.
+    /// </summary>
+    private string? GetLanguageName(DisplayNameLocale names, string tag, bool abbreviated)
+    {
+        LikelySubtags.ParseBaseName(tag, out var language, out var script, out var region, out var variants);
+
+        string? name = null;
+        if (string.Equals(LanguageDisplay, "dialect", StringComparison.Ordinal))
+        {
+            if (script is not null && region is not null)
             {
-                return culture.NativeName;
+                name = names.GetLanguage(language + "-" + script + "-" + region, abbreviated);
+                if (name is not null)
+                {
+                    script = null;
+                    region = null;
+                }
             }
 
-            // In English locale, use EnglishName; otherwise use DisplayName
-            if (Locale.StartsWith("en", StringComparison.OrdinalIgnoreCase))
+            if (name is null && script is not null)
             {
-                return culture.EnglishName;
+                name = names.GetLanguage(language + "-" + script, abbreviated);
+                if (name is not null)
+                {
+                    script = null;
+                }
             }
 
-            return culture.DisplayName;
-        }
-        catch (CultureNotFoundException)
-        {
-            return GetFallbackValue(code);
-        }
-    }
-
-    private string? GetRegionDisplayName(string code)
-    {
-        try
-        {
-            // RegionInfo expects a country/region code
-            var region = new RegionInfo(code);
-
-            if (Locale.StartsWith("en", StringComparison.OrdinalIgnoreCase))
+            if (name is null && region is not null)
             {
-                return region.EnglishName;
-            }
-
-            return region.DisplayName;
-        }
-        catch
-        {
-            return GetFallbackValue(code);
-        }
-    }
-
-    private string? GetScriptDisplayName(string code)
-    {
-        // .NET doesn't have built-in script names, provide common ones
-        var name = code.ToUpperInvariant() switch
-        {
-            "LATN" => "Latin",
-            "CYRL" => "Cyrillic",
-            "ARAB" => "Arabic",
-            "HANS" => "Simplified Han",
-            "HANT" => "Traditional Han",
-            "DEVA" => "Devanagari",
-            "GREK" => "Greek",
-            "HEBR" => "Hebrew",
-            "JPAN" => "Japanese",
-            "KORE" => "Korean",
-            "THAI" => "Thai",
-            "BENG" => "Bengali",
-            "GURU" => "Gurmukhi",
-            "GUJR" => "Gujarati",
-            "ORYA" => "Oriya",
-            "TAML" => "Tamil",
-            "TELU" => "Telugu",
-            "KNDA" => "Kannada",
-            "MLYM" => "Malayalam",
-            "SINH" => "Sinhala",
-            "MYMR" => "Myanmar",
-            "GEOR" => "Georgian",
-            "ARMN" => "Armenian",
-            "ETHI" => "Ethiopic",
-            "KHMR" => "Khmer",
-            "TIBT" => "Tibetan",
-            "MONG" => "Mongolian",
-            _ => null
-        };
-
-        return name ?? GetFallbackValue(code);
-    }
-
-    private string? GetCurrencyDisplayName(string code)
-    {
-        // Use CLDR provider to get currency display name
-        var cldrProvider = _engine.Options.Intl.CldrProvider;
-        var name = cldrProvider.GetCurrencyDisplayName(Locale, code);
-
-        return name ?? GetFallbackValue(code);
-    }
-
-    private string? GetCalendarDisplayName(string code)
-    {
-        var normalizedCode = code.ToLowerInvariant();
-
-        // Only return display names for calendars we actually support
-        // This ensures consistency with Intl.supportedValuesOf("calendar")
-        var supportedCalendars = _engine.Options.Intl.CldrProvider.GetSupportedCalendars();
-        var isSupported = false;
-        foreach (var supported in supportedCalendars)
-        {
-            if (string.Equals(supported, normalizedCode, StringComparison.OrdinalIgnoreCase) ||
-                (string.Equals(normalizedCode, "gregorian", StringComparison.Ordinal) && string.Equals(supported, "gregory", StringComparison.Ordinal)))
-            {
-                isSupported = true;
-                break;
+                name = names.GetLanguage(language + "-" + region, abbreviated);
+                if (name is not null)
+                {
+                    region = null;
+                }
             }
         }
 
-        if (!isSupported)
+        name ??= names.GetLanguage(language!, abbreviated);
+        if (name is null)
         {
-            return GetFallbackValue(code);
+            return null;
         }
 
-        var name = normalizedCode switch
+        string? qualifiers = null;
+        if ((script is not null && !Append(names.GetScript(script, abbreviated)))
+            || (region is not null && !Append(names.GetRegion(region, abbreviated))))
         {
-            "gregory" or "gregorian" => "Gregorian Calendar",
-            "buddhist" => "Buddhist Calendar",
-            "chinese" => "Chinese Calendar",
-            "coptic" => "Coptic Calendar",
-            "dangi" => "Dangi Calendar",
-            "ethioaa" => "Ethiopic Amete Alem Calendar",
-            "ethiopic" => "Ethiopic Calendar",
-            "hebrew" => "Hebrew Calendar",
-            "indian" => "Indian National Calendar",
-            "islamic-umalqura" => "Islamic (Umm al-Qura) Calendar",
-            "islamic-tbla" => "Islamic (tabular, Thursday epoch) Calendar",
-            "islamic-civil" => "Islamic (civil) Calendar",
-            "iso8601" => "ISO-8601 Calendar",
-            "japanese" => "Japanese Calendar",
-            "persian" => "Persian Calendar",
-            "roc" => "Minguo Calendar",
-            _ => null
-        };
+            return null;
+        }
 
-        return name ?? GetFallbackValue(code);
-    }
-
-    private string? GetDateTimeFieldDisplayName(string code)
-    {
-        var name = code.ToLowerInvariant() switch
+        foreach (var variant in variants)
         {
-            "era" => "era",
-            "year" => "year",
-            "quarter" => "quarter",
-            "month" => "month",
-            "weekofyear" => "week",
-            "weekday" => "day of the week",
-            "day" => "day",
-            "dayperiod" => "AM/PM",
-            "hour" => "hour",
-            "minute" => "minute",
-            "second" => "second",
-            "timezonename" => "time zone",
-            _ => null
-        };
+            if (!Append(names.GetVariant(variant)))
+            {
+                return null;
+            }
+        }
 
-        return name ?? GetFallbackValue(code);
-    }
+        if (qualifiers is null)
+        {
+            return name;
+        }
 
-    private string? GetFallbackValue(string code)
-    {
-        return string.Equals(Fallback, "code", StringComparison.Ordinal) ? code : null;
+        // Parentheses within the pattern's parentheses are brackets: Burmese (Myanmar [Burma])
+        var pattern = names.LocalePattern;
+        qualifiers = pattern.Contains('\uFF08')
+            ? qualifiers.Replace('\uFF08', '\uFF3B').Replace('\uFF09', '\uFF3D')
+            : qualifiers.Replace('(', '[').Replace(')', ']');
+        return pattern.Replace("{0}", name).Replace("{1}", qualifiers);
+
+        bool Append(string? qualifier)
+        {
+            if (qualifier is null)
+            {
+                return false;
+            }
+
+            qualifiers = qualifiers is null ? qualifier : names.LocaleSeparator.Replace("{0}", qualifiers).Replace("{1}", qualifier);
+            return true;
+        }
     }
 }

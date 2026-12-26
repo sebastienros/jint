@@ -110,6 +110,23 @@ public class IntlDateTimeFormatEngineTimeZoneTests
             .AsString().Should().Be(expected);
     }
 
+    // The engine's zone is CLDR's by its IANA identifier or its Windows one (.NET Framework knows only the latter), but a
+    // Windows zone spans countries and names no location; a zone CLDR does not know keeps the system's names.
+    [Theory]
+    [InlineData("Asia/Tokyo", "long", "Japan Standard Time")]
+    [InlineData("Asia/Tokyo", "longGeneric", "Japan Standard Time")]
+    [InlineData("Asia/Tokyo", "shortGeneric", "Japan Time")]
+    [InlineData("Tokyo Standard Time", "long", "Japan Standard Time")]
+    [InlineData("Tokyo Standard Time", "shortGeneric", "GMT+9")]
+    [InlineData("Mars/Olympus", "long", "Olympus Standard Time")]
+    public void NamesTheEnginesZoneByCldrsNamesForIt(string id, string style, string expected)
+    {
+        var zone = TimeZoneInfo.CreateCustomTimeZone(id, TimeSpan.FromHours(9), id, "Olympus Standard Time");
+        new Engine(options => options.TimeZone = zone)
+            .Evaluate($"new Intl.DateTimeFormat('en-US', {{ timeZoneName: '{style}' }}).formatToParts(0).find(p => p.type === 'timeZoneName').value")
+            .AsString().Should().Be(expected);
+    }
+
     [Fact]
     public void ReportsTheEnginesZoneAsTemporalNamesIt()
     {

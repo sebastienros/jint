@@ -6,11 +6,12 @@ namespace Jint.Tests.Runtime;
 
 /// <summary>
 /// The patterns of a unit a host's <see cref="ICldrProvider"/> supplies, one for each plural category of the language.
-/// https://tc39.es/ecma402/#sec-partitionnumberpattern writes the one for the number as it is written.
+/// https://tc39.es/ecma402/#sec-partitionnumberpattern writes the one for the number as it is written. A provider of this
+/// kind keeps the texts of the one it replaces, here those of every language.
 /// </summary>
 public class IntlProviderPluralFormTests
 {
-    private readonly Engine _engine = new(options => options.Intl.CldrProvider = new DaysProvider());
+    private readonly Engine _engine = new(options => options.UseLocalization().Intl.CldrProvider = new DaysProvider());
 
     /// <summary>The text of <c>format</c>, checked to be the text of <c>formatToParts</c> too.</summary>
     private string Format(string constructor, string locale, string options, string value)

@@ -6,6 +6,57 @@
 
 # Jint
 
+> [!WARNING]
+> **Jint 4.20 writes dates, numbers and names in English only, unless you add a package.** Until 4.19, `toLocaleString` and
+> `Intl` took other languages from .NET. The texts are now those of [Unicode CLDR](https://cldr.unicode.org/), the data that
+> browsers and Node.js use: `Jint` has English with its regions, and the new package `Jint.Localization` has every other
+> language, together with the full history of the time zones.
+>
+> With `options.Culture = CultureInfo.GetCultureInfo("de-DE")`:
+>
+> | Script | 4.19 | 4.20 | 4.20 with `Jint.Localization` |
+> | --- | --- | --- | --- |
+> | `(1234567.5).toLocaleString()` | `1.234.567,5` | `1,234,567.5` | `1.234.567,5` |
+> | `new Date(2026, 11, 24).toLocaleDateString()` | `24.12.2026` | `12/24/2026` | `24.12.2026` |
+> | `new Date(2026, 11, 24).toLocaleDateString(undefined, { dateStyle: "long" })` | `24. Dezember 2026` | `December 24, 2026` | `24. Dezember 2026` |
+> | `(9.5).toLocaleString(undefined, { style: "currency", currency: "EUR" })` | `9,50 €` | `€9.50` | `9,50 €` |
+> | `new Intl.DisplayNames(undefined, { type: "region" }).of("FR")` | `France` | `France` | `Frankreich` |
+>
+> **To get the languages back**, run `dotnet add package Jint.Localization` and call it where you create the engine:
+>
+> ```c#
+> var engine = new Engine(options => options.UseLocalization());
+> ```
+>
+> **Are you affected?** Yes, if a script calls `toLocaleString`, `toLocaleDateString`, `toLocaleTimeString` or `Intl` and the
+> language is not English. The language is the one the script names, or else `Options.Culture`, which is the culture of the
+> process when you do not set it. To find out, search your scripts for `toLocale` and `Intl.`, or run
+> `new Intl.NumberFormat().resolvedOptions().locale` in your engine: 4.20 answers `en-US` where 4.19 answered `de-DE`. Sorting
+> with `localeCompare`, plural rules, upper and lower case, and texts without a locale such as `toString()` need no package.
+>
+> **Some texts also change with the package**, and in English, because 4.19 differed from CLDR there:
+>
+> - Punctuation and words that 4.19 did not have: German `Donnerstag 24 Dezember` is now `Donnerstag, 24. Dezember`, and
+>   French `2 days ago` is now `il y a 2 jours`.
+> - Dates in the calendar `islamic-umalqura` move by up to two days in years before 1420 and after 1450 AH.
+> - The default calendar of `ar-SA` is the Gregorian one.
+>
+> **Do you have a copy of one of the samples** `MeziantouCldrProvider.cs`, `IcuCldrProvider.cs` or `NodaTimeZoneProvider.cs`?
+> Remove it: the package does what it did.
+>
+> **Do you have an `ICldrProvider` of your own?** It still runs without a new build, with English below it. For the other
+> languages, call `UseLocalization()` first and set your provider after it. If it passes questions on to
+> `DefaultCldrProvider.Instance`, pass them to the provider that `UseLocalization()` has set instead, because `Instance` now
+> knows only English:
+>
+> ```c#
+> options.UseLocalization();
+> options.Intl.CldrProvider = new MyProvider(options.Intl.CldrProvider);
+> ```
+>
+> When you build it again, the compiler warns where it calls one of the five members of `DefaultCldrProvider` that Jint no
+> longer asks for.
+
 Jint is a __Javascript interpreter__ for .NET which can run on __any modern .NET platform__ as it supports .NET Standard 2.0 and .NET 4.6.2 targets (and later).
 
 ## Use cases and users
@@ -581,48 +632,72 @@ var engine = new Engine(cfg => cfg.LocalTimeZone(PST));
 engine.Execute("new Date().toString()"); // Wed Dec 31 1969 16:00:00 GMT-08:00
 ```
 
-This example is using French as the default culture.
+This example is using French as the default culture. A language other than English needs the package `Jint.Localization`.
 ```c#
 var FR = CultureInfo.GetCultureInfo("fr-FR");
-var engine = new Engine(cfg => cfg.Culture(FR));
+var engine = new Engine(cfg => cfg.UseLocalization().Culture(FR));
     
 engine.Execute("new Number(1.23).toString()"); // 1.23
 engine.Execute("new Number(1.23).toLocaleString()"); // 1,23
 ```
 
-### Extending Temporal and Intl with custom providers
+### Other languages and exact time zones
 
-Jint ships English-only / ISO-only defaults to keep the binary small. Non-English CLDR
-data and full IANA timezone DST history are reachable via two pluggable providers:
+`Jint` has the texts of English and its regions, and takes the time zones from .NET. The package `Jint.Localization` adds the
+other languages of Unicode CLDR and the time zones of the tz database, with their full history:
 
-| Extension point | Default | What it covers | Reusable example |
-| --- | --- | --- | --- |
-| `Options.Temporal.TimeZoneProvider` (`ITimeZoneProvider`) | `DefaultTimeZoneProvider` (BCL `TimeZoneInfo` + Windows↔IANA mapping) | UTC offsets, DST transitions, IANA canonicalization | [`NodaTimeZoneProvider.cs`](Jint.Tests.Test262/NodaTimeZoneProvider.cs) — uses NodaTime TZDB for full historical accuracy |
-| `Options.Intl.CldrProvider` (`ICldrProvider`) | `DefaultCldrProvider` (English + .NET `CultureInfo`) | lists, relative times, units, default digits, currency names, calendar month/era names | [`MeziantouCldrProvider.cs`](Jint.Tests.Test262/MeziantouCldrProvider.cs) — lists, relative times, units and default digits of the languages of CLDR, from the Meziantou.Framework.Globalization packages (.NET 10 or later) |
-
-The provider files in `Jint.Tests.Test262/` are **MIT-licensed copy-and-modify templates**,
-not a stable API contract. They are also exactly how the test suite reaches its current
-test262 conformance numbers.
-
-To wire them into your project, copy the provider files in, add the NuGet packages they use,
-and register them on `Engine` options:
-
-* `NodaTimeZoneProvider.cs` needs `NodaTime`.
-* `MeziantouCldrProvider.cs` needs `Meziantou.Framework.Globalization.Lists`, `.Locales`, `.RelativeTime`
-  and `.Units`, which run on .NET 10 or later. It leaves everything else to `DefaultCldrProvider`, and also the
-  locales the packages have no data for. On an older .NET, start from the
-  [ICU4N sample of Jint 4.19.0](https://github.com/sebastienros/jint/blob/v4.19.0/Jint.Tests.Test262/IcuCldrProvider.cs),
-  which fills the lists and the default digits only.
+```bash
+dotnet add package Jint.Localization
+```
 
 ```c#
 var engine = new Engine(options =>
 {
-    options.Temporal.TimeZoneProvider = NodaTimeZoneProvider.Instance;
-    options.Intl.CldrProvider = MeziantouCldrProvider.Instance;
+    options.UseLocalization();
+    options.Culture = CultureInfo.GetCultureInfo("de-DE");
+    options.TimeZone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Berlin"); // .NET Framework: "W. Europe Standard Time"
+});
+
+engine.Evaluate("new Date(0).toLocaleString()"); // 1.1.1970, 01:00:00
+```
+
+| | `Jint` | with `Jint.Localization` |
+| --- | --- | --- |
+| Texts of `Intl` and `toLocaleString` | English; another language is written in English | every language of CLDR |
+| Offsets of `Date`, `Intl` and `Temporal` | the rules that .NET has on the system, so old years can be wrong on Windows | the tz database, by [NodaTime](https://nodatime.org/) |
+| Plural rules, sorting, segmentation, `Intl.Locale` | every language | every language |
+
+The package runs on .NET Framework 4.6.2 and on every later .NET, and needs exactly its own version of Jint: update both
+together. It works with trimming and Native AOT.
+
+### Extending Temporal and Intl with custom providers
+
+A host can answer for a part of the data itself. Derive from the default provider and override what you need:
+
+| Extension point | Default | What it covers |
+| --- | --- | --- |
+| `Options.Temporal.TimeZoneProvider` (`ITimeZoneProvider`) | `DefaultTimeZoneProvider` | UTC offsets, DST transitions, IANA canonicalization |
+| `Options.Intl.CldrProvider` (`ICldrProvider`) | `DefaultCldrProvider` | lists, relative times, units, default digits, currency names, calendar month and era names |
+
+```c#
+sealed class OwnCurrency(ICldrProvider texts) : DefaultCldrProvider(texts)
+{
+    public override string? GetCurrencyDisplayName(string locale, string code)
+        => code == "XPT" ? "Loyalty points" : base.GetCurrencyDisplayName(locale, code);
+}
+
+var engine = new Engine(options =>
+{
+    options.UseLocalization(); // first, because it sets both providers
+    options.Intl.CldrProvider = new OwnCurrency(options.Intl.CldrProvider);
 });
 ```
 
-A separate `ICalendarProvider` for non-ISO calendar arithmetic (Islamic UmAlQura, Persian
+A provider has the languages of the one it is built on. One that implements `ICldrProvider` itself has those of the provider
+it replaces for what it is not asked. `DefaultCldrProvider.Instance` knows only English, so a provider that passes questions on
+passes them to the one it replaces.
+
+A separate `ICalendarProvider` for non-ISO calendar arithmetic (Persian
 astronomical, Chinese/Dangi at extreme dates) is on the roadmap; until then non-ISO
 calendars use `System.Globalization.Calendar` subclasses, which constrains some date
 ranges (see [`Jint/Native/Temporal/NonIsoCalendars.cs`](Jint/Native/Temporal/NonIsoCalendars.cs)).

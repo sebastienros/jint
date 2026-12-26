@@ -6,355 +6,242 @@ using Jint.Native.Intl.Data;
 namespace Jint.Native.Intl;
 
 /// <summary>
-/// Default CLDR provider that uses embedded data files and hardcoded patterns.
-/// Supports basic en-US/en-GB with English fallback for other locales.
+/// The locale data an engine uses unless the host replaces it: CLDR's, with the texts of English alone.
 /// </summary>
-public sealed class DefaultCldrProvider : ICldrProvider
+/// <remarks>
+/// <para>
+/// The texts of every other language are in the package <c>Jint.Localization</c>, whose <c>UseLocalization</c> installs an instance
+/// of this class that has them. Without it a formatter resolves to an English locale, also for the engine's culture, and
+/// <c>supportedLocalesOf</c> lists no other. Plural rules, collation, segmentation and <c>Intl.Locale</c> know every language.
+/// </para>
+/// <para>
+/// Every member is <c>virtual</c>, so changing one datum means deriving from this class and overriding
+/// that one member. The other twenty are inherited, and nothing has to be delegated by hand. A derived class that should keep
+/// every language is built on the provider <c>UseLocalization</c> installed
+/// (<see cref="DefaultCldrProvider(ICldrProvider)"/>).
+/// </para>
+/// <para>
+/// Install the derived instance on <see cref="Options.IntlOptions.CldrProvider"/>; leaving that property
+/// alone keeps <see cref="Instance"/>, the shared singleton every unconfigured engine reads.
+/// </para>
+/// <para>
+/// Every member has a caller: whatever this class answers is what <c>Intl</c> shows, and whatever a derived
+/// class answers displaces it. Two answers here are derived rather than read, because .NET has nowhere to
+/// read them from. <see cref="DateTimeFormatInfo"/> has no narrow month slot at all, so
+/// <see cref="GetMonthNames"/> answers <c>"narrow"</c> with the first grapheme cluster of the abbreviated name,
+/// upper-cased; and its narrowest weekday slot, <c>ShortestDayNames</c>, holds CLDR's narrow names on Windows
+/// and its short ones on Linux, so <see cref="GetWeekdayNames"/> narrows that array the same way when the
+/// platform handed it the short one. Both reproduce CLDR for locales whose narrow form is an initial — Latin,
+/// Cyrillic and Greek — and neither does for the locales where it is not, such as the numeric narrow months of
+/// <c>ja</c>, <c>ko</c>, <c>cs</c> and <c>he</c>. A host that needs them exactly overrides the one member.
+/// </para>
+/// <para>
+/// <c>Intl.DateTimeFormat</c> writes its patterns — a component bag's and a <c>dateStyle</c>/<c>timeStyle</c>'s — and
+/// its Gregorian month, weekday, era and am/pm names in the format and stand-alone contexts, from its CLDR 48.2 data
+/// rather than from a member of this class. A derived class's name answer takes the place of CLDR's where it differs from <see cref="Instance"/>'s
+/// answer for the same arguments, in both contexts (see <see cref="ICldrProvider.GetMonthNames"/>); the patterns are
+/// not replaceable.
+/// </para>
+/// </remarks>
+/// <example>
+/// <code>
+/// sealed class GermanLists : DefaultCldrProvider
+/// {
+///     public override ListPatterns? GetListPatterns(string locale, string type, string style)
+///         => new ListPatterns { Start = "{0}, {1}", Middle = "{0}, {1}", End = "{0} und {1}", Two = "{0} und {1}" };
+/// }
+///
+/// options.Intl.CldrProvider = new GermanLists();
+/// </code>
+/// </example>
+public partial class DefaultCldrProvider : ICldrProvider
 {
     /// <summary>
-    /// Singleton instance of the default provider.
+    /// The instance an engine has unless the host replaces it. It has the texts of English alone, also when
+    /// <c>UseLocalization</c> of <c>Jint.Localization</c> was called: that installs another instance.
     /// </summary>
-    public static readonly DefaultCldrProvider Instance = new();
+    public static readonly DefaultCldrProvider Instance = new(CldrDataSet.English, isShipped: true);
 
-    // Caches for immutable locale-dependent data
+    private readonly bool _isShipped;
+
+    // Caches for immutable locale-dependent data, keyed on every argument the answer is allowed to depend
+    // on — which for months and day periods includes the calendar, even though the bodies below read the
+    // culture's own names and so answer the same for all of them. See NameCacheKey.
     private static readonly ConcurrentDictionary<string, string[]?> _monthNameCache = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, string[]?> _weekdayNameCache = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, string[]?> _dayPeriodCache = new(StringComparer.Ordinal);
-    private static readonly Lazy<string[]> _supportedCurrencies = new(BuildSupportedCurrencies);
-    private static readonly Lazy<Dictionary<string, string>> _currencyDisplayNames = new(BuildCurrencyDisplayNames);
+    private static readonly Lazy<string[]> _supportedCurrencies = new(static () => CldrDataSet.English.CurrencyNames.GetLocale("en").GetNamedCurrencies());
 
-    private DefaultCldrProvider()
+    /// <summary>
+    /// Initializes a new instance a derived provider builds on; hosts wanting the data itself read <see cref="Instance"/>.
+    /// </summary>
+    protected DefaultCldrProvider() : this(CldrDataSet.English, isShipped: false)
     {
     }
 
+    /// <summary>
+    /// Initializes a new instance that has the texts of another provider, so that a derived class changes single answers and keeps
+    /// every language.
+    /// </summary>
+    /// <param name="localeData">
+    /// The provider to take the texts of, such as the one <c>UseLocalization</c> of <c>Jint.Localization</c> installed. What it
+    /// overrides is not taken over. One that does not derive from this class has the texts of English.
+    /// </param>
+    /// <example>
+    /// <code>
+    /// sealed class MyProvider(ICldrProvider localeData) : DefaultCldrProvider(localeData)
+    /// {
+    ///     public override string? GetCurrencyDisplayName(string locale, string code)
+    ///         => code == "XCR" ? "credits" : base.GetCurrencyDisplayName(locale, code);
+    /// }
+    ///
+    /// options.UseLocalization();
+    /// options.Intl.CldrProvider = new MyProvider(options.Intl.CldrProvider);
+    /// </code>
+    /// </example>
+    protected DefaultCldrProvider(ICldrProvider localeData) : this(LocaleDataOf(localeData), isShipped: false)
+    {
+    }
+
+    /// <summary>
+    /// What <c>Jint.Localization</c> creates its provider with.
+    /// </summary>
+    /// <param name="localeData">The texts this provider and the formatters of an engine that has it write.</param>
+    /// <param name="isShipped">Whether this is an instance nothing is overridden in (<see cref="IsShipped"/>).</param>
+    internal DefaultCldrProvider(CldrDataSet localeData, bool isShipped)
+    {
+        LocaleData = localeData;
+        _isShipped = isShipped;
+    }
+
+    /// <summary>
+    /// CLDR's texts as this provider answers them, which the formatters read what no member answers from.
+    /// </summary>
+    internal CldrDataSet LocaleData { get; }
+
+    /// <summary>
+    /// The texts a formatter writes with <paramref name="provider"/>: its own, or English for one that does not derive from
+    /// this class.
+    /// </summary>
+    internal static CldrDataSet LocaleDataOf(ICldrProvider? provider)
+        => provider is DefaultCldrProvider shipped ? shipped.LocaleData : CldrDataSet.English;
+
+    /// <summary>
+    /// Whether <paramref name="provider"/> is one of the shared instances Jint and <c>Jint.Localization</c> ship. A host has changed
+    /// nothing in those, so what they answer is what the engine's own tables say and need not be asked for.
+    /// </summary>
+    internal static bool IsShipped(ICldrProvider? provider) => provider is DefaultCldrProvider { _isShipped: true };
+
     // === List Patterns ===
 
-    public ListPatterns? GetListPatterns(string locale, string type, string style)
+    /// <inheritdoc />
+    public virtual ListPatterns? GetListPatterns(string locale, string type, string style)
     {
-        // Try embedded CLDR data first
-        var localePatterns = ListPatternsData.GetPatternsForLocale(locale);
-        if (localePatterns != null)
-        {
-            var key = $"{type}_{style}";
-            if (localePatterns.TryGetValue(key, out var patterns))
-            {
-                return patterns;
-            }
-        }
-
-        // Fallback to English if not already English
-        if (!IsEnglish(locale))
-        {
-            var enPatterns = ListPatternsData.GetPatternsForLocale("en");
-            if (enPatterns != null)
-            {
-                var key = $"{type}_{style}";
-                if (enPatterns.TryGetValue(key, out var patterns))
-                {
-                    return patterns;
-                }
-            }
-        }
-
-        return null;
+        // CLDR's patterns of the locale that serves the tag.
+        return LocaleData.ListPatterns.GetLocale(locale).GetPatterns(type, style);
     }
 
     // === Relative Time Patterns ===
 
-    public RelativeTimePatterns? GetRelativeTimePatterns(string locale, string unit, string style)
+    /// <inheritdoc />
+    public virtual RelativeTimePatterns? GetRelativeTimePatterns(string locale, string unit, string style)
     {
-        // Try embedded CLDR data first
-        var localeData = RelativeTimePatternsData.GetDataForLocale(locale);
-
-        // Fallback to English if not found
-        if (localeData == null && !IsEnglish(locale))
-        {
-            localeData = RelativeTimePatternsData.GetDataForLocale("en");
-        }
-
-        if (localeData == null)
-        {
-            return null;
-        }
-
-        var key = $"{unit}_{style}";
-        if (!localeData.Patterns.TryGetValue(key, out var unitPatterns))
-        {
-            return null;
-        }
-
-        // Build RelativeTimePatterns with plural form support
-        var futurePatterns = new Dictionary<string, string>(StringComparer.Ordinal);
-        var pastPatterns = new Dictionary<string, string>(StringComparer.Ordinal);
-
-        foreach (var kvp in unitPatterns.Patterns)
-        {
-            var patternKey = kvp.Key;
-            var pattern = kvp.Value;
-
-            if (patternKey.StartsWith("future_", StringComparison.Ordinal))
-            {
-                futurePatterns[patternKey.Substring(7)] = pattern; // "future_one" → "one"
-            }
-            else if (patternKey.StartsWith("past_", StringComparison.Ordinal))
-            {
-                pastPatterns[patternKey.Substring(5)] = pattern; // "past_one" → "one"
-            }
-        }
-
-        // Legacy properties for backwards compatibility
-        var futureOne = futurePatterns.TryGetValue("one", out var f1) ? f1 : "";
-        var futureOther = futurePatterns.TryGetValue("other", out var f2) ? f2 : "";
-        var pastOne = pastPatterns.TryGetValue("one", out var p1) ? p1 : "";
-        var pastOther = pastPatterns.TryGetValue("other", out var p2) ? p2 : "";
-
-        return new RelativeTimePatterns
-        {
-            Future = futureOne,
-            FuturePlural = futureOther,
-            Past = pastOne,
-            PastPlural = pastOther,
-            FuturePatterns = futurePatterns.Count > 0 ? futurePatterns : null,
-            PastPatterns = pastPatterns.Count > 0 ? pastPatterns : null
-        };
+        // CLDR's patterns of the locale that serves the tag.
+        return LocaleData.RelativeTimePatterns.GetLocale(locale).GetPatterns(unit, style);
     }
 
-    public string? GetRelativeTimeSpecialPhrase(string locale, string unit, int value, bool past, string style)
+    /// <inheritdoc />
+    public virtual string? GetRelativeTimeSpecialPhrase(string locale, string unit, int value, bool past, string style)
     {
-        // Only provide English phrases
-        if (!IsEnglish(locale))
-        {
-            return null;
-        }
-
-        if (value == 0)
-        {
-            return unit switch
-            {
-                "second" => "now",
-                "minute" => "this minute",
-                "hour" => "this hour",
-                "day" => "today",
-                "week" => "this week",
-                "month" => "this month",
-                "quarter" => "this quarter",
-                "year" => "this year",
-                _ => null
-            };
-        }
-
-        if (value == 1)
-        {
-            if (past)
-            {
-                return unit switch
-                {
-                    "day" => "yesterday",
-                    "week" => "last week",
-                    "month" => "last month",
-                    "quarter" => "last quarter",
-                    "year" => "last year",
-                    _ => null
-                };
-            }
-            return unit switch
-            {
-                "day" => "tomorrow",
-                "week" => "next week",
-                "month" => "next month",
-                "quarter" => "next quarter",
-                "year" => "next year",
-                _ => null
-            };
-        }
-
-        return null;
+        // CLDR's relative-type-<n> phrase, which exists for -2 to 2 in some locales ("vorgestern") and for none in others.
+        return LocaleData.RelativeTimePatterns.GetLocale(locale).GetPhrase(unit, style, past ? -value : value);
     }
 
     // === Number Formatting ===
 
-    public string? GetNumberingSystemDigits(string numberingSystem)
+    /// <inheritdoc />
+    public virtual string? GetNumberingSystemDigits(string numberingSystem)
     {
         return NumberingSystemData.Digits.TryGetValue(numberingSystem, out var digits) ? digits : null;
     }
 
-    public string? GetDefaultNumberingSystem(string locale)
+    /// <inheritdoc />
+    public virtual string? GetDefaultNumberingSystem(string locale)
     {
-        // Default provider has no per-locale CLDR data; caller falls back to "latn".
-        return null;
+        // CLDR's defaultNumberingSystem for the locale that serves the tag; null where it is Latin.
+        return DefaultNumberingSystemData.Of(LocaleData.DateTimePatterns, locale);
     }
 
-    public CompactPatterns? GetCompactPatterns(string locale, string style)
+    /// <inheritdoc />
+    public virtual CurrencyData? GetCurrencyData(string locale, string currencyCode)
     {
-        // Use existing CompactPatterns data
-        // The default provider returns English patterns only
-        if (!IsEnglish(locale))
+        // CLDR's names of the locale that serves the tag; a currency it has none for is written as its code.
+        var names = LocaleData.CurrencyNames.GetLocale(locale).GetNames(currencyCode);
+        return new CurrencyData
         {
-            return null;
-        }
-
-        if (string.Equals(style, "short", StringComparison.Ordinal))
-        {
-            return new CompactPatterns
-            {
-                Patterns = new Dictionary<int, string>
-                {
-                    [3] = "{0}K",
-                    [6] = "{0}M",
-                    [9] = "{0}B",
-                    [12] = "{0}T"
-                }
-            };
-        }
-
-        if (string.Equals(style, "long", StringComparison.Ordinal))
-        {
-            return new CompactPatterns
-            {
-                Patterns = new Dictionary<int, string>
-                {
-                    [3] = "{0} thousand",
-                    [6] = "{0} million",
-                    [9] = "{0} billion",
-                    [12] = "{0} trillion"
-                }
-            };
-        }
-
-        return null;
-    }
-
-    public CurrencyData? GetCurrencyData(string locale, string currencyCode)
-    {
-        // Default provider returns basic currency data from .NET
-        try
-        {
-            var culture = IntlUtilities.GetCultureInfo(locale);
-            if (culture is null)
-            {
-                return null;
-            }
-            var region = new RegionInfo(culture.Name);
-
-            // Common currency symbols
-            var symbol = currencyCode switch
-            {
-                "USD" => "$",
-                "EUR" => "\u20AC",
-                "GBP" => "\u00A3",
-                "JPY" => "\u00A5",
-                "CNY" => "\u00A5",
-                _ => currencyCode
-            };
-
-            return new CurrencyData
-            {
-                Symbol = symbol,
-                NarrowSymbol = symbol,
-                DisplayName = currencyCode
-            };
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    public UnitPatterns? GetUnitPatterns(string locale, string unit, string style)
-    {
-        // Try embedded CLDR data first
-        var localePatterns = UnitPatternsData.GetPatternsForLocale(locale);
-        if (localePatterns != null)
-        {
-            var key = $"{unit}_{style}";
-            if (localePatterns.TryGetValue(key, out var pattern))
-            {
-                // For now, use the same pattern for both singular and plural
-                // (CLDR unit patterns like "km/h" don't change based on plurality)
-                return new UnitPatterns
-                {
-                    DisplayName = unit,
-                    One = pattern,
-                    Other = pattern
-                };
-            }
-        }
-
-        // Fallback to English if not already English
-        if (!IsEnglish(locale))
-        {
-            var enPatterns = UnitPatternsData.GetPatternsForLocale("en");
-            if (enPatterns != null)
-            {
-                var key = $"{unit}_{style}";
-                if (enPatterns.TryGetValue(key, out var pattern))
-                {
-                    return new UnitPatterns
-                    {
-                        DisplayName = unit,
-                        One = pattern,
-                        Other = pattern
-                    };
-                }
-            }
-        }
-
-        // Legacy fallback for units not in embedded data (English only)
-        if (!IsEnglish(locale))
-        {
-            return null;
-        }
-
-        var displayName = GetUnitDisplayName(unit, style);
-        var unitSingular = GetUnitSingular(unit, style);
-        var unitPlural = GetUnitPlural(unit, style);
-
-        // Special units like percent, celsius, fahrenheit don't have space before unit
-        // Narrow style also doesn't have space between number and unit
-        var needsSpace = !string.Equals(style, "narrow", StringComparison.Ordinal) &&
-                        !string.Equals(unit, "percent", StringComparison.Ordinal) &&
-                        !string.Equals(unit, "celsius", StringComparison.Ordinal) &&
-                        !string.Equals(unit, "fahrenheit", StringComparison.Ordinal);
-
-        var one = needsSpace ? $"{{0}} {unitSingular}" : $"{{0}}{unitSingular}";
-        var other = needsSpace ? $"{{0}} {unitPlural}" : $"{{0}}{unitPlural}";
-
-        return new UnitPatterns
-        {
-            DisplayName = displayName,
-            One = one,
-            Other = other
+            Symbol = names?.Symbol ?? currencyCode,
+            NarrowSymbol = names?.NarrowSymbol,
+            DisplayName = names?.Other ?? currencyCode,
+            DisplayNameZero = names?.Zero,
+            DisplayNameOne = names?.One,
+            DisplayNameTwo = names?.Two,
+            DisplayNameFew = names?.Few,
+            DisplayNameMany = names?.Many,
         };
+    }
+
+    /// <inheritdoc />
+    public virtual UnitPatterns? GetUnitPatterns(string locale, string unit, string style)
+    {
+        return LocaleData.UnitPatterns.GetLocale(locale).GetPatterns(unit, style);
     }
 
     // === Date/Time Formatting ===
 
-    public DateTimePatterns? GetDateTimePatterns(string locale, string? dateStyle, string? timeStyle)
-    {
-        // Default provider delegates to .NET's DateTimeFormatInfo
-        return null;
-    }
-
     /// <summary>
-    /// The month names this provider has for <paramref name="calendar"/>, or null when it has none for it.
+    /// The key a cached name array is stored under: every argument its member takes, so an entry can never
+    /// answer a question the caller did not ask.
     /// </summary>
     /// <remarks>
-    /// The names come from <see cref="DateTimeFormatInfo.MonthNames"/>, and those are the twelve Gregorian
-    /// months, so this provider answers for the calendars that count them - <c>gregory</c>, <c>iso8601</c>,
-    /// <c>buddhist</c>, <c>japanese</c> and <c>roc</c>, which differ in era and year only - and answers null
-    /// for a calendar counting months of its own. Writing "May" for Shevat would be a wrong name rather than
-    /// no name. A null calendar is the caller with nothing resolved, and reads the culture's names as before.
+    /// <para>
+    /// The calendar is in it because the two members taking one are <c>public virtual</c> on a class hosts
+    /// derive from, and a derived provider answering per calendar for some calendars and delegating the rest
+    /// asks the base for more than one. Whether the base's answer happens to depend on the argument is a
+    /// property of today's body rather than of the contract, and these caches outlive every engine in the
+    /// process.
+    /// </para>
+    /// <para>
+    /// The key space stays closed: a calendar reaching a provider from <c>Intl.DateTimeFormat</c> has been
+    /// through <c>AvailableCalendars.ResolveForDateTimeFormat</c>, so it is one of the sixteen built-in
+    /// identifiers, one an <see cref="Temporal.ICalendarProvider"/> claims, or <c>"gregory"</c> — never a
+    /// string a script invented.
+    /// </para>
     /// </remarks>
-    public string[]? GetMonthNames(string locale, string style, string? calendar)
+    private static string NameCacheKey(string locale, string style, string? calendar)
+        => string.Concat(locale, "_", style, "_", calendar);
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// <para>
+    /// The answer is cached per locale, style and calendar. The names come from
+    /// <see cref="DateTimeFormatInfo.MonthNames"/>, and those are the twelve Gregorian months, so this
+    /// provider answers for the calendars that count them — <c>gregory</c>, <c>iso8601</c>, <c>buddhist</c>,
+    /// <c>japanese</c> and <c>roc</c>, which differ in era and year only — and answers null for a calendar
+    /// counting months of its own. Writing "May" for Shevat would be a wrong name rather than no name, and a
+    /// derived provider delegating the calendars it does not handle would inherit it.
+    /// </para>
+    /// <para>
+    /// A null calendar is the caller with nothing resolved, and reads the culture's names as before.
+    /// </para>
+    /// </remarks>
+    public virtual string[]? GetMonthNames(string locale, string style, string? calendar)
     {
-        if (!IntlUtilities.UsesGregorianMonths(calendar))
+        if (!AvailableCalendars.UsesGregorianMonths(calendar))
         {
             return null;
         }
 
-        // Every calendar that reaches here answers with the same names, which is why the calendar is not
-        // part of the key.
-        var cacheKey = string.Concat(locale, "_", style);
+        var cacheKey = NameCacheKey(locale, style, calendar);
         return _monthNameCache.GetOrAdd(cacheKey, _ =>
         {
             var culture = IntlUtilities.GetCultureInfo(locale);
@@ -367,15 +254,84 @@ public sealed class DefaultCldrProvider : ICldrProvider
             {
                 "long" => culture.DateTimeFormat.MonthNames.Take(12).ToArray(),
                 "short" => culture.DateTimeFormat.AbbreviatedMonthNames.Take(12).ToArray(),
-                "narrow" => culture.DateTimeFormat.AbbreviatedMonthNames.Take(12).Select(m => m.Length > 0 ? m[0].ToString() : m).ToArray(),
+                "narrow" => NarrowMonths(culture),
                 _ => null
             };
         });
     }
 
-    public string[]? GetWeekdayNames(string locale, string style)
+    /// <summary>
+    /// Derives narrow month names from the abbreviated ones, because <see cref="DateTimeFormatInfo"/> has no
+    /// narrow month slot to read at all.
+    /// </summary>
+    private static string[] NarrowMonths(CultureInfo culture)
     {
-        var cacheKey = string.Concat(locale, "_", style);
+        var abbreviated = culture.DateTimeFormat.AbbreviatedMonthNames;
+        var result = new string[12];
+        for (var i = 0; i < 12; i++)
+        {
+            result[i] = Narrow(culture, abbreviated[i]);
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// .NET's narrowest weekday names, narrowed further when the platform filled that slot with CLDR's
+    /// <em>short</em> names rather than its <em>narrow</em> ones.
+    /// </summary>
+    /// <remarks>
+    /// Which of the two <c>ShortestDayNames</c> holds is a platform difference rather than a locale one: for
+    /// <c>en</c> it is <c>S,M,T,W,T,F,S</c> on Windows and <c>Su,Mo,Tu,We,Th,Fr,Sa</c> on Linux. An array in
+    /// which no entry is a single grapheme cluster is one of the latter, and narrowing each entry recovers the
+    /// CLDR narrow name for every locale whose narrow form is an initial. An array that already has a
+    /// single-element entry is left alone, so the locales whose narrow names are genuinely two characters
+    /// long — <c>th</c>'s <c>อา</c>, <c>hi</c>'s <c>सो</c> — keep them.
+    /// </remarks>
+    private static string[] NarrowWeekdays(CultureInfo culture)
+    {
+        var shortest = culture.DateTimeFormat.ShortestDayNames;
+
+        foreach (var name in shortest)
+        {
+            if (name.Length == 0 || GraphemeBreaker.NextBreak(name, 0) == name.Length)
+            {
+                return shortest;
+            }
+        }
+
+        var result = new string[shortest.Length];
+        for (var i = 0; i < shortest.Length; i++)
+        {
+            result[i] = Narrow(culture, shortest[i]);
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// One name reduced to its narrow form: the first extended grapheme cluster, upper-cased in the locale's own
+    /// casing rules.
+    /// </summary>
+    /// <remarks>
+    /// A grapheme cluster rather than a <c>char</c>, so a surrogate pair, a base letter carrying a combining mark or
+    /// a conjunct (GB9c, https://www.unicode.org/reports/tr29/#GB9c) stays whole. The cluster is
+    /// <see cref="GraphemeBreaker"/>'s, from the pinned Unicode table, rather than <see cref="StringInfo"/>'s text
+    /// element, which follows the runtime's Unicode data: no runtime applies GB9c, and .NET Framework's data
+    /// predates most of the other rules, so the same name was cut differently by each target framework. The locale's
+    /// own casing, so Turkish dotted and dotless I are not anglicised.
+    /// </remarks>
+    private static string Narrow(CultureInfo culture, string name)
+        => name.Length == 0 ? name : culture.TextInfo.ToUpper(name.Substring(0, GraphemeBreaker.NextBreak(name, 0)));
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// The answer is cached per locale and style, which is every argument there is: a weekday name is the
+    /// same in every calendar, which is why this is the one of the three name members taking no calendar.
+    /// </remarks>
+    public virtual string[]? GetWeekdayNames(string locale, string style)
+    {
+        var cacheKey = NameCacheKey(locale, style, calendar: null);
         return _weekdayNameCache.GetOrAdd(cacheKey, _ =>
         {
             var culture = IntlUtilities.GetCultureInfo(locale);
@@ -388,15 +344,21 @@ public sealed class DefaultCldrProvider : ICldrProvider
             {
                 "long" => culture.DateTimeFormat.DayNames,
                 "short" => culture.DateTimeFormat.AbbreviatedDayNames,
-                "narrow" => culture.DateTimeFormat.ShortestDayNames,
+                "narrow" => NarrowWeekdays(culture),
                 _ => null
             };
         });
     }
 
-    public string[]? GetDayPeriods(string locale, string style, string? calendar)
+    /// <inheritdoc />
+    /// <remarks>
+    /// The answer is cached per locale, style and calendar, for the reason given over
+    /// <see cref="GetMonthNames"/>: this body reads the culture's own designators and answers the same for
+    /// every calendar, and an override that does not gets one entry per calendar.
+    /// </remarks>
+    public virtual string[]? GetDayPeriods(string locale, string style, string? calendar)
     {
-        var cacheKey = string.Concat(locale, "_", style);
+        var cacheKey = NameCacheKey(locale, style, calendar);
         return _dayPeriodCache.GetOrAdd(cacheKey, _ =>
         {
             var culture = IntlUtilities.GetCultureInfo(locale);
@@ -409,7 +371,8 @@ public sealed class DefaultCldrProvider : ICldrProvider
         });
     }
 
-    public string[]? GetEraNames(string locale, string style, string? calendar)
+    /// <inheritdoc />
+    public virtual string[]? GetEraNames(string locale, string style, string? calendar)
     {
         if (!IsEnglish(locale))
         {
@@ -427,88 +390,141 @@ public sealed class DefaultCldrProvider : ICldrProvider
 
     // === Display Names ===
 
-    public string? GetCurrencyDisplayName(string locale, string code)
+    /// <inheritdoc />
+    public virtual string? GetCurrencyDisplayName(string locale, string code)
     {
-        if (!IsEnglish(locale))
-        {
-            return null;
-        }
+        return LocaleData.CurrencyNames.GetLocale(locale).GetNames(code.ToUpperInvariant())?.DisplayName;
+    }
 
-        var upperCode = code.ToUpperInvariant();
-        return _currencyDisplayNames.Value.TryGetValue(upperCode, out var name) ? name : null;
+    /// <summary>
+    /// Gets the calendar a locale itself uses (e.g. <c>"th-TH"</c> → <c>"buddhist"</c>), for a formatter
+    /// constructed without an explicit <c>calendar</c> option or Unicode extension.
+    /// </summary>
+    /// <param name="locale">The locale identifier.</param>
+    /// <returns>The calendar identifier, or null if the provider has no opinion (caller falls back to "gregory").</returns>
+    /// <remarks>
+    /// This is <c>keyLocaleData[0]</c> for <c>ca</c> — https://tc39.es/ecma402/#sec-resolvelocale step 13.c —
+    /// so it sits below the locale's <c>-u-ca-</c> extension and below the <c>calendar</c> option, both of
+    /// which the same step lets overwrite it. A calendar this engine does not answer for is not in
+    /// <c>keyLocaleData</c> at all, and is ignored rather than becoming a calendar nothing can format in.
+    /// <para>
+    /// Only <c>Intl.DateTimeFormat</c> reads it, with the locale it matched, which carries no Unicode extension.
+    /// <c>Intl.Locale.prototype.getCalendars</c> reads <see cref="GetCalendars"/> instead, so a host that wants
+    /// <c>getCalendars()[0]</c> to be the formatter's default calendar overrides both.
+    /// </para>
+    /// <para>
+    /// Read out of CLDR 48.2's <c>calendarPreferenceData</c>, which keys the answer by region, so a locale that
+    /// names none is maximized first — <c>"th"</c> is <c>"th-Thai-TH"</c> and therefore <c>"buddhist"</c>.
+    /// Three regions prefer something other than <c>"gregory"</c>: <c>AF</c> and <c>IR</c> (<c>"persian"</c>)
+    /// and <c>TH</c> (<c>"buddhist"</c>). <c>SA</c> preferred <c>"islamic-umalqura"</c> until CLDR 46.
+    /// </para>
+    /// <para>
+    /// <see cref="GetCalendars"/> reads the same table, so for a locale without <c>-u-rg-</c> or <c>-u-sd-</c>
+    /// this is the first calendar <c>Intl.Locale.prototype.getCalendars</c> lists. An override here moves only
+    /// <c>Intl.DateTimeFormat</c>'s default; a host that wants the two to agree overrides both members.
+    /// </para>
+    /// <para>
+    /// The <c>-u-rg-</c> and <c>-u-sd-</c> keywords are not read here. <c>Intl.DateTimeFormat</c> asks for the
+    /// locale https://tc39.es/ecma402/#sec-resolvelocale matched, which carries no extension, and the
+    /// specification keys that default by the matched locale alone.
+    /// </para>
+    /// </remarks>
+    public virtual string? GetDefaultCalendar(string locale)
+    {
+        var region = ExtractRegion(locale) ?? ExtractRegion(LikelySubtags.AddLikelySubtags(locale));
+        return CalendarPreferenceData.GetFirstPreference(region);
     }
 
     // === Locale Data ===
 
-    public string? GetLikelySubtags(string locale)
+    /// <inheritdoc />
+    /// <remarks>
+    /// Read out of CLDR's <c>weekData</c> for the region https://tc39.es/ecma402/#sec-weekinfooflocale picks:
+    /// a <c>-u-rg-</c> override CLDR has week data for, else the region subtag, a <c>-u-sd-</c> subdivision's
+    /// region, the region Add Likely Subtags supplies, and <c>001</c>, in that order - so <c>"en"</c> is
+    /// <c>"en-US"</c>'s Sunday and <c>"en-US-u-rg-gbzzzz"</c> is Great Britain's Monday.
+    /// </remarks>
+    public virtual WeekInfo? GetWeekInfo(string locale)
     {
-        return LikelySubtagsData.TryResolve(locale, out var result) ? result : null;
-    }
+        var region = WeekData.GetLookupRegion(RegionPreference.Of(locale));
 
-    public WeekInfo? GetWeekInfo(string locale)
-    {
-        // Extract region from locale for week data lookup
-        var region = ExtractRegion(locale);
-
-        var firstDayNum = WeekData.GetFirstDayOfWeek(region);
-        var minDays = WeekData.GetMinDays(region);
-
-        // Convert CLDR day number (1=Monday, 7=Sunday) to DayOfWeek
-        var firstDay = firstDayNum switch
+        var weekendNumbers = WeekData.GetWeekend(region);
+        var weekend = new DayOfWeek[weekendNumbers.Length];
+        for (var i = 0; i < weekendNumbers.Length; i++)
         {
-            1 => DayOfWeek.Monday,
-            2 => DayOfWeek.Tuesday,
-            3 => DayOfWeek.Wednesday,
-            4 => DayOfWeek.Thursday,
-            5 => DayOfWeek.Friday,
-            6 => DayOfWeek.Saturday,
-            7 => DayOfWeek.Sunday,
-            _ => DayOfWeek.Monday
-        };
+            weekend[i] = IntlUtilities.CldrDayNumberToDayOfWeek(weekendNumbers[i]);
+        }
 
         return new WeekInfo
         {
-            FirstDay = firstDay,
-            MinimalDays = minDays,
-            Weekend = new[] { DayOfWeek.Saturday, DayOfWeek.Sunday }
+            FirstDay = IntlUtilities.CldrDayNumberToDayOfWeek(WeekData.GetFirstDayOfWeek(region)),
+            MinimalDays = WeekData.GetMinDays(region),
+            Weekend = weekend
         };
     }
 
-    // === Plural Rules ===
-
-    public string SelectPluralCategory(string locale, double value, string type)
+    /// <summary>
+    /// Gets the hour cycles in common use for a locale, most preferred first.
+    /// </summary>
+    /// <param name="locale">The locale identifier.</param>
+    /// <returns>Hour cycle identifiers, or null to fall back to the embedded CLDR time data.</returns>
+    /// <remarks>
+    /// <para>
+    /// Read by <c>Intl.Locale.prototype.getHourCycles</c> with the whole tag, whose <c>-u-rg-</c> and
+    /// <c>-u-sd-</c> keywords can move the region, and by <c>Intl.DateTimeFormat</c> with the locale it matched,
+    /// for its default cycle and the cycles <c>hour12</c> picks. Neither asks when a <c>-u-hc-</c> keyword or an
+    /// <c>hourCycle</c> option decides the cycle.
+    /// </para>
+    /// <para>
+    /// Only <c>"h11"</c>, <c>"h12"</c>, <c>"h23"</c> and <c>"h24"</c> are kept, each once; an answer left with
+    /// none of them reads as <c>["h23"]</c>.
+    /// </para>
+    /// <para>
+    /// Read out of CLDR 48.2's <c>timeData</c> for the language and the region
+    /// https://tc39.es/ecma402/#sec-hourcyclesoflocale picks: a <c>-u-rg-</c> override CLDR has time data for,
+    /// else the region subtag, a <c>-u-sd-</c> subdivision's region, the likely region, and <c>001</c>. The
+    /// language joined to a region is tried first, so <c>"fr-CA"</c> is <c>h23</c> first and <c>"en-CA"</c> <c>h12</c>.
+    /// </para>
+    /// <para>
+    /// Never null: a region CLDR has no time data for answers <c>["h23"]</c>. Each call returns a new array.
+    /// </para>
+    /// </remarks>
+    public virtual string[]? GetHourCycles(string locale)
     {
-        // Basic English plural rules for cardinal numbers
-        // English only has "one" and "other" categories
-        // For ordinal: "one" (1st, 21st), "two" (2nd, 22nd), "few" (3rd, 23rd), "other" (4th, 11th, etc.)
+        return [.. TimeData.GetHourCycles(locale)];
+    }
 
-        var absValue = System.Math.Abs(value);
-
-        if (string.Equals(type, "ordinal", StringComparison.Ordinal))
-        {
-            // English ordinal rules
-            var intValue = (int) absValue;
-            var mod10 = intValue % 10;
-            var mod100 = intValue % 100;
-
-            if (mod10 == 1 && mod100 != 11)
-            {
-                return "one"; // 1st, 21st, 31st, ...
-            }
-            if (mod10 == 2 && mod100 != 12)
-            {
-                return "two"; // 2nd, 22nd, 32nd, ...
-            }
-            if (mod10 == 3 && mod100 != 13)
-            {
-                return "few"; // 3rd, 23rd, 33rd, ...
-            }
-            return "other"; // 4th, 5th, 11th, 12th, 13th, ...
-        }
-
-        // English cardinal rules: "one" for 1, "other" for everything else
-        // Note: Many languages have more complex rules (zero, two, few, many)
-        return absValue == 1 ? "one" : "other";
+    /// <summary>
+    /// Gets the calendars in common use for a locale, most preferred first.
+    /// </summary>
+    /// <param name="locale">The locale identifier.</param>
+    /// <returns>Calendar identifiers, or null to fall back to the embedded CLDR calendar preferences.</returns>
+    /// <remarks>
+    /// <para>
+    /// Read by <c>Intl.Locale.prototype.getCalendars</c> with the whole tag, whose <c>-u-rg-</c> and
+    /// <c>-u-sd-</c> keywords can move the region, unless a <c>-u-ca-</c> keyword or a <c>calendar</c> option
+    /// already names a calendar. Each identifier is canonicalized and kept once, and only when this engine can
+    /// format in it; an answer left with none reads as <c>["gregory"]</c>.
+    /// </para>
+    /// <para>
+    /// <c>Intl.DateTimeFormat</c> reads <see cref="GetDefaultCalendar"/> instead, so a host that wants
+    /// <c>getCalendars()[0]</c> to be the formatter's default calendar overrides both.
+    /// </para>
+    /// <para>
+    /// Read out of CLDR 48.2's <c>calendarPreferenceData</c> for the region
+    /// https://tc39.es/ecma402/#sec-calendarsoflocale picks, the way <see cref="GetHourCycles"/> picks it, and
+    /// answered as CLDR orders it — <c>islamic</c> and <c>islamic-rgsa</c> included, which
+    /// <c>getCalendars</c> then leaves out unless an <see cref="Temporal.ICalendarProvider"/> claims them.
+    /// </para>
+    /// <para>
+    /// Never null: a region CLDR lists no preferences for answers <c>["gregory"]</c>, the world's. Each call
+    /// returns a new array.
+    /// </para>
+    /// </remarks>
+    public virtual string[]? GetCalendars(string locale)
+    {
+        var calendars = CalendarPreferenceData.GetCalendarsInUse(RegionPreference.Of(locale));
+        return calendars.Length == 0 ? [CalendarPreferenceData.Default] : [.. calendars];
     }
 
     private static string? ExtractRegion(string locale)
@@ -532,21 +548,8 @@ public sealed class DefaultCldrProvider : ICldrProvider
 
     // === Supported Values ===
 
-    public IReadOnlyCollection<string> GetSupportedCalendars()
-    {
-        // Only return calendars that are fully supported per ECMA-402 and Intl.Era-monthcode spec
-        // Note: "islamic" and "islamic-rgsa" are excluded because they require specific
-        // DateTimeFormat support that maps them back correctly (not aliased to islamic-civil)
-        return new[]
-        {
-            "buddhist", "chinese", "coptic", "dangi", "ethioaa", "ethiopic",
-            "gregory", "hebrew", "indian", "islamic-civil",
-            "islamic-tbla", "islamic-umalqura", "iso8601",
-            "japanese", "persian", "roc"
-        };
-    }
-
-    public IReadOnlyCollection<string> GetSupportedCollations()
+    /// <inheritdoc />
+    public virtual IReadOnlyCollection<string> GetSupportedCollations()
     {
         // https://tc39.es/ecma402/#sec-availablecanonicalcollations wants the collations the
         // implementation provides Intl.Collator functionality for, which is the union of the one
@@ -554,22 +557,30 @@ public sealed class DefaultCldrProvider : ICldrProvider
         return CollatorConstructor.AvailableCanonicalCollations;
     }
 
-    public IReadOnlyCollection<string> GetSupportedCurrencies()
+    /// <inheritdoc />
+    /// <remarks>
+    /// Every currency CLDR 48.2 has an English name for, those no longer in use included: <c>Intl.DisplayNames</c> names them
+    /// all, and the specification has <c>Intl.supportedValuesOf</c> list what it names.
+    /// </remarks>
+    public virtual IReadOnlyCollection<string> GetSupportedCurrencies()
     {
         return _supportedCurrencies.Value;
     }
 
-    public IReadOnlyCollection<string> GetSupportedNumberingSystems()
+    /// <inheritdoc />
+    public virtual IReadOnlyCollection<string> GetSupportedNumberingSystems()
     {
         return NumberingSystemData.Digits.Keys.ToArray();
     }
 
-    public IReadOnlyCollection<string> GetSupportedTimeZones()
+    /// <inheritdoc />
+    public virtual IReadOnlyCollection<string> GetSupportedTimeZones()
     {
         return TimeZoneData.GetPrimaryTimeZones();
     }
 
-    public IReadOnlyCollection<string> GetSupportedUnits()
+    /// <inheritdoc />
+    public virtual IReadOnlyCollection<string> GetSupportedUnits()
     {
         return new[]
         {
@@ -588,228 +599,5 @@ public sealed class DefaultCldrProvider : ICldrProvider
     private static bool IsEnglish(string locale)
     {
         return locale.StartsWith("en", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static string RemoveExtensions(string locale) => UnicodeExtension.RemoveSequence(locale);
-
-    private static string GetUnitName(string unit, string style, bool plural)
-    {
-        if (string.Equals(style, "narrow", StringComparison.Ordinal))
-        {
-            return unit switch
-            {
-                "second" or "seconds" => "s",
-                "minute" or "minutes" => "m",
-                "hour" or "hours" => "h",
-                "day" or "days" => "d",
-                "week" or "weeks" => "w",
-                "month" or "months" => "mo",
-                "quarter" or "quarters" => "q",
-                "year" or "years" => "y",
-                "millisecond" or "milliseconds" => "ms",
-                "microsecond" or "microseconds" => "μs",
-                "nanosecond" or "nanoseconds" => "ns",
-                "meter" or "meters" => "m",
-                "kilometer" or "kilometers" => "km",
-                "centimeter" or "centimeters" => "cm",
-                "millimeter" or "millimeters" => "mm",
-                "mile" or "miles" => "mi",
-                "foot" or "feet" => "ft",
-                "inch" or "inches" => "in",
-                "yard" or "yards" => "yd",
-                "gram" or "grams" => "g",
-                "kilogram" or "kilograms" => "kg",
-                "pound" or "pounds" => "lb",
-                "ounce" or "ounces" => "oz",
-                "liter" or "liters" => "l",
-                "milliliter" or "milliliters" => "mL",
-                "gallon" or "gallons" => "gal",
-                "byte" or "bytes" => "B",
-                "kilobyte" or "kilobytes" => "kB",
-                "megabyte" or "megabytes" => "MB",
-                "gigabyte" or "gigabytes" => "GB",
-                "percent" => "%",
-                "celsius" => "°C",
-                "fahrenheit" => "°F",
-                _ => unit
-            };
-        }
-
-        if (string.Equals(style, "short", StringComparison.Ordinal))
-        {
-            return unit switch
-            {
-                "second" or "seconds" => "sec",
-                "minute" or "minutes" => "min",
-                "hour" or "hours" => "hr",
-                // "day" is special in English - short form has pluralization (day/days)
-                "day" or "days" => plural ? "days" : "day",
-                "week" or "weeks" => "wk",
-                "month" or "months" => "mo",
-                "quarter" or "quarters" => "qtr",
-                "year" or "years" => "yr",
-                "millisecond" or "milliseconds" => "ms",
-                "microsecond" or "microseconds" => "μs",
-                "nanosecond" or "nanoseconds" => "ns",
-                "meter" or "meters" => "m",
-                "kilometer" or "kilometers" => "km",
-                "centimeter" or "centimeters" => "cm",
-                "millimeter" or "millimeters" => "mm",
-                "mile" or "miles" => "mi",
-                "foot" or "feet" => "ft",
-                "inch" or "inches" => "in",
-                "yard" or "yards" => "yd",
-                "gram" or "grams" => "g",
-                "kilogram" or "kilograms" => "kg",
-                "pound" or "pounds" => "lb",
-                "ounce" or "ounces" => "oz",
-                "liter" or "liters" => "L",
-                "milliliter" or "milliliters" => "mL",
-                "gallon" or "gallons" => "gal",
-                "byte" or "bytes" => "B",
-                "kilobyte" or "kilobytes" => "kB",
-                "megabyte" or "megabytes" => "MB",
-                "gigabyte" or "gigabytes" => "GB",
-                "percent" => "%",
-                "celsius" => "°C",
-                "fahrenheit" => "°F",
-                _ => unit
-            };
-        }
-
-        // Long style
-        return unit switch
-        {
-            "second" => plural ? "seconds" : "second",
-            "seconds" => "seconds",
-            "minute" => plural ? "minutes" : "minute",
-            "minutes" => "minutes",
-            "hour" => plural ? "hours" : "hour",
-            "hours" => "hours",
-            "day" => plural ? "days" : "day",
-            "days" => "days",
-            "week" => plural ? "weeks" : "week",
-            "weeks" => "weeks",
-            "month" => plural ? "months" : "month",
-            "months" => "months",
-            "quarter" => plural ? "quarters" : "quarter",
-            "quarters" => "quarters",
-            "year" => plural ? "years" : "year",
-            "years" => "years",
-            "millisecond" => plural ? "milliseconds" : "millisecond",
-            "milliseconds" => "milliseconds",
-            "microsecond" => plural ? "microseconds" : "microsecond",
-            "microseconds" => "microseconds",
-            "nanosecond" => plural ? "nanoseconds" : "nanosecond",
-            "nanoseconds" => "nanoseconds",
-            "meter" => plural ? "meters" : "meter",
-            "meters" => "meters",
-            "kilometer" => plural ? "kilometers" : "kilometer",
-            "kilometers" => "kilometers",
-            "centimeter" => plural ? "centimeters" : "centimeter",
-            "centimeters" => "centimeters",
-            "millimeter" => plural ? "millimeters" : "millimeter",
-            "millimeters" => "millimeters",
-            "mile" => plural ? "miles" : "mile",
-            "miles" => "miles",
-            "foot" => plural ? "feet" : "foot",
-            "feet" => "feet",
-            "inch" => plural ? "inches" : "inch",
-            "inches" => "inches",
-            "yard" => plural ? "yards" : "yard",
-            "yards" => "yards",
-            "gram" => plural ? "grams" : "gram",
-            "grams" => "grams",
-            "kilogram" => plural ? "kilograms" : "kilogram",
-            "kilograms" => "kilograms",
-            "pound" => plural ? "pounds" : "pound",
-            "pounds" => "pounds",
-            "ounce" => plural ? "ounces" : "ounce",
-            "ounces" => "ounces",
-            "liter" => plural ? "liters" : "liter",
-            "liters" => "liters",
-            "milliliter" => plural ? "milliliters" : "milliliter",
-            "milliliters" => "milliliters",
-            "gallon" => plural ? "gallons" : "gallon",
-            "gallons" => "gallons",
-            "byte" => plural ? "bytes" : "byte",
-            "bytes" => "bytes",
-            "kilobyte" => plural ? "kilobytes" : "kilobyte",
-            "kilobytes" => "kilobytes",
-            "megabyte" => plural ? "megabytes" : "megabyte",
-            "megabytes" => "megabytes",
-            "gigabyte" => plural ? "gigabytes" : "gigabyte",
-            "gigabytes" => "gigabytes",
-            "percent" => "percent",
-            "celsius" => "degrees Celsius",
-            "fahrenheit" => "degrees Fahrenheit",
-            _ => unit
-        };
-    }
-
-    private static string GetUnitDisplayName(string unit, string style)
-    {
-        return GetUnitName(unit, style, plural: true);
-    }
-
-    private static string GetUnitSingular(string unit, string style)
-    {
-        return GetUnitName(unit, style, plural: false);
-    }
-
-    private static string GetUnitPlural(string unit, string style)
-    {
-        return GetUnitName(unit, style, plural: true);
-    }
-
-    private static string[] BuildSupportedCurrencies()
-    {
-        var currencies = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var culture in IntlUtilities.SpecificCultures.Value)
-        {
-            try
-            {
-                var region = new RegionInfo(culture.Name);
-                var currencyCode = region.ISOCurrencySymbol;
-
-                if (currencyCode.Length == 3 &&
-                    char.IsAsciiLetterUpper(currencyCode[0]) &&
-                    char.IsAsciiLetterUpper(currencyCode[1]) &&
-                    char.IsAsciiLetterUpper(currencyCode[2]) &&
-                    !string.Equals(currencyCode, "XXX", StringComparison.Ordinal))
-                {
-                    currencies.Add(currencyCode);
-                }
-            }
-            catch
-            {
-                // Skip cultures without region info
-            }
-        }
-
-        return currencies.ToArray();
-    }
-
-    private static Dictionary<string, string> BuildCurrencyDisplayNames()
-    {
-        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var culture in IntlUtilities.SpecificCultures.Value)
-        {
-            try
-            {
-                var region = new RegionInfo(culture.Name);
-                var code = region.ISOCurrencySymbol;
-                if (!names.ContainsKey(code))
-                {
-                    names[code] = region.CurrencyEnglishName;
-                }
-            }
-            catch
-            {
-                // Skip cultures without region info
-            }
-        }
-
-        return names;
     }
 }

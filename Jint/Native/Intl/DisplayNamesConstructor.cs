@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Globalization;
 using Jint.Native.Function;
 using Jint.Native.Object;
 using Jint.Runtime;
@@ -47,7 +46,7 @@ internal sealed partial class DisplayNamesConstructor : Constructor
     }
 
     /// <summary>
-    /// https://tc39.es/ecma402/#sec-intl.displaynames
+    /// https://tc39.es/ecma402/#sec-Intl.DisplayNames
     /// </summary>
     public override ObjectInstance Construct(JsCallArguments arguments, JsValue newTarget)
     {
@@ -79,7 +78,7 @@ internal sealed partial class DisplayNamesConstructor : Constructor
         var style = GetStringOption(optionsObj, "style", in StyleValues, "long");
 
         // Step 13: type (required)
-        // GetOption reads the property once: reading it for the undefined check and again to validate it ran a
+        // GetStringOption reads the property once: reading it for the undefined check and again to validate it ran a
         // getter twice.
         var typeValue = optionsObj.Get("type");
         if (typeValue.IsUndefined())
@@ -96,11 +95,8 @@ internal sealed partial class DisplayNamesConstructor : Constructor
         var languageDisplay = string.Equals(type, "language", StringComparison.Ordinal) ? languageDisplayOption : null;
 
         // Resolve locale
-        var availableLocales = IntlUtilities.GetAvailableLocales();
+        var availableLocales = IntlUtilities.GetAvailableLocales(_engine);
         var resolvedLocale = ResolveDisplayNamesLocale(_engine, availableLocales, requestedLocales, localeMatcher);
-
-        // Get CultureInfo for the locale
-        var culture = IntlUtilities.GetCultureInfo(resolvedLocale) ?? CultureInfo.InvariantCulture;
 
         return new JsDisplayNames(
             _engine,
@@ -109,8 +105,7 @@ internal sealed partial class DisplayNamesConstructor : Constructor
             type,
             style,
             fallback,
-            languageDisplay,
-            culture);
+            languageDisplay);
     }
 
     private string GetStringOption(ObjectInstance options, string property, in StringSearchValues values, string fallback)
@@ -143,14 +138,14 @@ internal sealed partial class DisplayNamesConstructor : Constructor
     }
 
     /// <summary>
-    /// https://tc39.es/ecma402/#sec-intl.displaynames.supportedlocalesof
+    /// https://tc39.es/ecma402/#sec-Intl.DisplayNames.supportedLocalesOf
     /// </summary>
     [JsFunction(Length = 1)]
     private JsArray SupportedLocalesOf(JsValue thisObject, JsValue locales, JsValue options)
     {
 
         var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
-        var availableLocales = IntlUtilities.GetAvailableLocales();
+        var availableLocales = IntlUtilities.GetAvailableLocales(_engine);
 
         // Validate localeMatcher option
         var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);

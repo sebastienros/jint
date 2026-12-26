@@ -1,7 +1,5 @@
 #nullable enable
 
-using System.Numerics;
-
 using Jint.Native.Intl.Data;
 using Jint.Native.Temporal;
 
@@ -30,16 +28,11 @@ public class IntlSupportedTimeZonesTests
             engine.Evaluate($"zones.includes('{primary}')").AsBoolean().Should().BeTrue(primary + " is a primary identifier");
         }
 
-#if NETFRAMEWORK
-        // The default provider resolves no IANA name outside its Windows table on .NET Framework, so such a zone is not available.
-        engine.Evaluate("zones.includes('Europe/Riga')").AsBoolean().Should().BeFalse();
-#else
         // zone.tab names that tzdata's default build links to another country's zone, and Zones the old list missed.
         foreach (var primary in new[] { "Atlantic/Reykjavik", "Europe/Bratislava", "Africa/Accra", "Arctic/Longyearbyen", "Antarctica/Vostok", "CST6CDT", "Europe/Riga" })
         {
             engine.Evaluate($"zones.includes('{primary}')").AsBoolean().Should().BeTrue(primary + " is a primary identifier");
         }
-#endif
     }
 
     [Fact]
@@ -126,76 +119,20 @@ public class IntlSupportedTimeZonesTests
             """).AsString().Should().BeEmpty();
     }
 
-    /// <summary>
-    /// Resolves <c>America/Coyhaique</c> whether or not the system's time zone data has it. Every other answer is the shipped
-    /// provider's: <see cref="DefaultTimeZoneProvider"/> is sealed on 4.x, so this delegates to it rather than deriving from it.
-    /// </summary>
-    private sealed class KnowsCoyhaique : ITimeZoneProvider
+    /// <summary>Resolves <c>America/Coyhaique</c> whether or not the system's time zone data has it.</summary>
+    private sealed class KnowsCoyhaique : DefaultTimeZoneProvider
     {
-        private static readonly DefaultTimeZoneProvider Inner = DefaultTimeZoneProvider.Instance;
-
-        public string? GetPrimaryTimeZoneIdentifier(string timeZoneId) => Inner.GetPrimaryTimeZoneIdentifier(timeZoneId);
-
-        public string GetDefaultTimeZone() => Inner.GetDefaultTimeZone();
-
-        public long GetOffsetNanosecondsFor(string timeZoneId, BigInteger epochNanoseconds)
-            => Inner.GetOffsetNanosecondsFor(timeZoneId, epochNanoseconds);
-
-        public BigInteger[] GetPossibleInstantsFor(
-            string timeZoneId,
-            int year, int month, int day,
-            int hour, int minute, int second,
-            int millisecond, int microsecond, int nanosecond)
-            => Inner.GetPossibleInstantsFor(timeZoneId, year, month, day, hour, minute, second, millisecond, microsecond, nanosecond);
-
-        public BigInteger? GetNextTransition(string timeZoneId, BigInteger epochNanoseconds)
-            => Inner.GetNextTransition(timeZoneId, epochNanoseconds);
-
-        public BigInteger? GetPreviousTransition(string timeZoneId, BigInteger epochNanoseconds)
-            => Inner.GetPreviousTransition(timeZoneId, epochNanoseconds);
-
-        public bool IsValidTimeZone(string timeZoneId)
-            => string.Equals(timeZoneId, "America/Coyhaique", StringComparison.Ordinal) || Inner.IsValidTimeZone(timeZoneId);
-
-        public string? CanonicalizeTimeZone(string timeZoneId) => Inner.CanonicalizeTimeZone(timeZoneId);
-
-        public IReadOnlyCollection<string> GetAvailableTimeZones() => Inner.GetAvailableTimeZones();
+        public override bool IsValidTimeZone(string timeZoneId)
+            => string.Equals(timeZoneId, "America/Coyhaique", StringComparison.Ordinal) || base.IsValidTimeZone(timeZoneId);
     }
 
     /// <summary>
     /// Names <c>Europe/Amsterdam</c> by <c>Europe/Brussels</c>, as a provider that follows tzdata's merges (NodaTime's) does;
-    /// both zones resolve on every target, .NET Framework included. Every other answer is the shipped provider's:
-    /// <see cref="DefaultTimeZoneProvider"/> is sealed on 4.x, so this delegates to it rather than deriving from it.
+    /// both zones resolve on every target, .NET Framework included.
     /// </summary>
-    private sealed class TzdataMergingTimeZoneProvider : ITimeZoneProvider
+    private sealed class TzdataMergingTimeZoneProvider : DefaultTimeZoneProvider
     {
-        private static readonly DefaultTimeZoneProvider Inner = DefaultTimeZoneProvider.Instance;
-
-        public string? GetPrimaryTimeZoneIdentifier(string timeZoneId)
-            => string.Equals(timeZoneId, "Europe/Amsterdam", StringComparison.OrdinalIgnoreCase) ? "Europe/Brussels" : Inner.GetPrimaryTimeZoneIdentifier(timeZoneId);
-
-        public string GetDefaultTimeZone() => Inner.GetDefaultTimeZone();
-
-        public long GetOffsetNanosecondsFor(string timeZoneId, BigInteger epochNanoseconds)
-            => Inner.GetOffsetNanosecondsFor(timeZoneId, epochNanoseconds);
-
-        public BigInteger[] GetPossibleInstantsFor(
-            string timeZoneId,
-            int year, int month, int day,
-            int hour, int minute, int second,
-            int millisecond, int microsecond, int nanosecond)
-            => Inner.GetPossibleInstantsFor(timeZoneId, year, month, day, hour, minute, second, millisecond, microsecond, nanosecond);
-
-        public BigInteger? GetNextTransition(string timeZoneId, BigInteger epochNanoseconds)
-            => Inner.GetNextTransition(timeZoneId, epochNanoseconds);
-
-        public BigInteger? GetPreviousTransition(string timeZoneId, BigInteger epochNanoseconds)
-            => Inner.GetPreviousTransition(timeZoneId, epochNanoseconds);
-
-        public bool IsValidTimeZone(string timeZoneId) => Inner.IsValidTimeZone(timeZoneId);
-
-        public string? CanonicalizeTimeZone(string timeZoneId) => Inner.CanonicalizeTimeZone(timeZoneId);
-
-        public IReadOnlyCollection<string> GetAvailableTimeZones() => Inner.GetAvailableTimeZones();
+        public override string? GetPrimaryTimeZoneIdentifier(string timeZoneId)
+            => string.Equals(timeZoneId, "Europe/Amsterdam", StringComparison.OrdinalIgnoreCase) ? "Europe/Brussels" : base.GetPrimaryTimeZoneIdentifier(timeZoneId);
     }
 }

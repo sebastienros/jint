@@ -1,5 +1,3 @@
-using Jint.Native.Intl.Data;
-
 namespace Jint.Native.Intl;
 
 /// <summary>
@@ -78,25 +76,64 @@ public sealed class RelativeTimePatterns
 public sealed class CurrencyData
 {
     /// <summary>
-    /// Currency symbol. E.g., "$".
+    /// Gets the symbol <c>currencyDisplay: "symbol"</c> writes, which may name the country. E.g., "US$".
     /// </summary>
     public required string Symbol { get; init; }
 
     /// <summary>
-    /// Narrow currency symbol. E.g., "$" instead of "US$".
+    /// Gets the symbol <c>currencyDisplay: "narrowSymbol"</c> writes. E.g., "$" instead of "US$".
     /// </summary>
+    /// <remarks>Null falls back to <see cref="Symbol"/>.</remarks>
     public string? NarrowSymbol { get; init; }
 
     /// <summary>
-    /// Display name for the currency. E.g., "US Dollar".
+    /// Gets the name <c>currencyDisplay: "name"</c> writes beside an amount. E.g., "US dollars".
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// This is the name for the plural category "other", and for every category without a name of its own below.
+    /// </para>
+    /// <para>
+    /// It is not the name <c>Intl.DisplayNames</c> shows — CLDR spells that one "US Dollar" and
+    /// <see cref="ICldrProvider.GetCurrencyDisplayName"/> answers for it.
+    /// </para>
+    /// </remarks>
     public required string DisplayName { get; init; }
+
+    /// <summary>
+    /// Gets the name beside an amount of the plural category "zero", or null for <see cref="DisplayName"/>.
+    /// </summary>
+    public string? DisplayNameZero { get; init; }
+
+    /// <summary>
+    /// Gets the name beside an amount of the plural category "one", or null for <see cref="DisplayName"/>. E.g., "US dollar".
+    /// </summary>
+    public string? DisplayNameOne { get; init; }
+
+    /// <summary>
+    /// Gets the name beside an amount of the plural category "two", or null for <see cref="DisplayName"/>.
+    /// </summary>
+    public string? DisplayNameTwo { get; init; }
+
+    /// <summary>
+    /// Gets the name beside an amount of the plural category "few", or null for <see cref="DisplayName"/>.
+    /// </summary>
+    public string? DisplayNameFew { get; init; }
+
+    /// <summary>
+    /// Gets the name beside an amount of the plural category "many", or null for <see cref="DisplayName"/>.
+    /// </summary>
+    public string? DisplayNameMany { get; init; }
 }
 
 /// <summary>
 /// Unit formatting patterns from CLDR.
 /// Supports all CLDR plural categories: zero, one, two, few, many, other.
 /// </summary>
+/// <remarks>
+/// A pattern without <c>{0}</c> stands for the number as well: Arabic's long year is <c>سنة</c> for one of it, and neither the
+/// digits nor the sign is written then.
+/// </remarks>
 public sealed class UnitPatterns
 {
     /// <summary>
@@ -133,83 +170,21 @@ public sealed class UnitPatterns
     /// Pattern for plural/other. E.g., "{0} meters". Required fallback.
     /// </summary>
     public required string Other { get; init; }
-
-    /// <summary>
-    /// The pattern of the plural category that <paramref name="number"/> has in <paramref name="locale"/>, or the other one
-    /// where that category has none.
-    /// </summary>
-    /// <param name="locale">The locale whose plural rules decide.</param>
-    /// <param name="number">
-    /// The number as it is written, with ASCII digits: English has "1 day" and "1.0 days".
-    /// </param>
-    /// <param name="decimalSeparator">What separates the fraction digits of <paramref name="number"/>.</param>
-    internal string For(string locale, string number, string decimalSeparator)
-    {
-        var category = PluralRulesData.Select(locale, ordinal: false, PluralOperands.OfWritten(number, decimalSeparator));
-        var pattern = category switch
-        {
-            "zero" => Zero,
-            "one" => One,
-            "two" => Two,
-            "few" => Few,
-            "many" => Many,
-            _ => Other
-        };
-
-        return pattern ?? Other;
-    }
-}
-
-/// <summary>
-/// Compact number formatting patterns from CLDR.
-/// </summary>
-public sealed class CompactPatterns
-{
-    /// <summary>
-    /// Patterns keyed by magnitude (3 for thousands, 6 for millions, etc.).
-    /// Value is the pattern, e.g., "{0}K" or "{0} thousand".
-    /// </summary>
-    public required Dictionary<int, string> Patterns { get; init; }
-}
-
-/// <summary>
-/// Date/time formatting patterns from CLDR.
-/// </summary>
-public sealed class DateTimePatterns
-{
-    /// <summary>
-    /// Date pattern component.
-    /// </summary>
-    public string? DatePattern { get; init; }
-
-    /// <summary>
-    /// Time pattern component.
-    /// </summary>
-    public string? TimePattern { get; init; }
-
-    /// <summary>
-    /// Combined date/time pattern.
-    /// </summary>
-    public string? DateTimePattern { get; init; }
 }
 
 /// <summary>
 /// Week information from CLDR.
 /// </summary>
-public sealed class WeekInfo
+public sealed partial class WeekInfo
 {
     /// <summary>
-    /// First day of the week.
+    /// Gets the day a week starts on.
     /// </summary>
     public required DayOfWeek FirstDay { get; init; }
 
     /// <summary>
-    /// Minimal days in first week of year.
+    /// Gets the days that are weekend, which <c>getWeekInfo</c> reports sorted with Sunday last.
     /// </summary>
-    public required int MinimalDays { get; init; }
-
-    /// <summary>
-    /// Weekend days.
-    /// </summary>
+    /// <remarks>Null and empty both report an empty <c>weekend</c> array.</remarks>
     public DayOfWeek[]? Weekend { get; init; }
 }

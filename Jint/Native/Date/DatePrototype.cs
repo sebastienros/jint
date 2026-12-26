@@ -514,7 +514,8 @@ internal sealed partial class DatePrototype : Prototype
         {
             return JsNumber.DoubleNaN;
         }
-        return (int) ((double) t.Value - LocalTime(t).Value) / MsPerMinute;
+        // Not a whole number for a zone whose offset has seconds, as most had before they had standard time.
+        return JsNumber.Create((t.Value - LocalTime(t).Value) / (double) MsPerMinute);
     }
 
     /// <summary>
@@ -1241,14 +1242,7 @@ internal sealed partial class DatePrototype : Prototype
 
     internal DatePresentation Utc(DatePresentation t)
     {
-        // t represents local time encoded as epoch milliseconds. GetUtcOffset treats
-        // its argument as a UTC instant, so a single-pass conversion uses the wrong
-        // DST offset near transitions. Use a two-pass approach matching the ES spec's
-        // UTC(t): first estimate UTC, then get the correct offset at that UTC instant.
-        var offset = _timeSystem.GetUtcOffset(t.Value).TotalMilliseconds;
-        var estimatedUtc = (t - offset).Value;
-        var refinedOffset = _timeSystem.GetUtcOffset(estimatedUtc).TotalMilliseconds;
-        return t - refinedOffset;
+        return t - _timeSystem.GetUtcOffsetOfLocalTime(t.Value).TotalMilliseconds;
     }
 
     private static int HourFromTime(DatePresentation t)
@@ -1554,7 +1548,10 @@ internal sealed partial class DatePrototype : Prototype
         if (tv.DateTimeRangeValid)
         {
             var dateTimeOffset = DateTimeOffset.FromUnixTimeMilliseconds(tv.Value);
-            timeZoneName = timeZone.IsDaylightSavingTime(dateTimeOffset) ? timeZone.DaylightName : timeZone.StandardName;
+            var isDaylight = timeZone.GetUtcOffset(dateTimeOffset).TotalMilliseconds == offset
+                ? timeZone.IsDaylightSavingTime(dateTimeOffset)
+                : JsDateTimeFormat.IsDaylightSavingTime(_engine.Options, dateTimeOffset.UtcDateTime);
+            timeZoneName = isDaylight ? timeZone.DaylightName : timeZone.StandardName;
         }
         else
         {

@@ -1,6 +1,6 @@
 ﻿using System.Buffers;
-using System.Globalization;
 using Jint.Native.Function;
+using Jint.Native.Intl.Data;
 using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
@@ -42,14 +42,6 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
     private static readonly StringSearchValues HourCycleValues = new(["h11", "h12", "h23", "h24"], StringComparison.Ordinal);
     private static readonly StringSearchValues DateStyleValues = new(["full", "long", "medium", "short"], StringComparison.Ordinal);
     private static readonly StringSearchValues TimeStyleValues = new(["full", "long", "medium", "short"], StringComparison.Ordinal);
-
-    // Supported calendars per ECMA-402 and Unicode CLDR
-    private static readonly StringSearchValues SupportedCalendars = new(
-    [
-        "buddhist", "chinese", "coptic", "dangi", "ethioaa", "ethiopic",
-        "gregory", "hebrew", "indian", "islamic", "islamic-civil", "islamic-rgsa",
-        "islamic-tbla", "islamic-umalqura", "iso8601", "japanese", "persian", "roc"
-    ], StringComparison.Ordinal);
 
     public DateTimeFormatConstructor(
         Engine engine,
@@ -118,18 +110,21 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
         var localeMatcher = GetStringOption(optionsObj, "localeMatcher", in LocaleMatcherValues, "best fit") ?? "best fit";
 
         // Resolve locale (uses pre-read localeMatcher)
-        var availableLocales = IntlUtilities.GetAvailableLocales();
+        var availableLocales = IntlUtilities.GetAvailableLocales(_engine);
         var resolved = IntlUtilities.ResolveLocale(_engine, availableLocales, requestedLocales, localeMatcher, []);
         var resolvedLocale = resolved.Locale;
 
-        // Extract unicode extension values from the requested locale. One walk answers for all three
+        // The matched available locale, which carries no Unicode extension: the locale the CLDR provider is
+        // asked about. resolvedLocale gains the extensions the formatter keeps further down.
+        var dataLocale = resolvedLocale;
+
+        // Extract unicode extension values from the requested locale that matched. One walk answers for all three
         // keys, and UnicodeExtension is the only thing in the engine that knows where a value ends —
         // reading a key at a time by hand is what cost every tag carrying more than one of them.
-        var requestedLocale = requestedLocales.Count > 0 ? requestedLocales[0] : "";
         string? extCalendar = null;
         string? extHourCycle = null;
         string? extNumberingSystem = null;
-        foreach (var keyword in UnicodeExtension.EnumerateKeywords(requestedLocale))
+        foreach (var keyword in UnicodeExtension.EnumerateKeywords(resolved.Request))
         {
             if (keyword.Value.IsEmpty)
             {
@@ -160,46 +155,21 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
         var calendarOption = GetUnicodeExtensionOption(optionsObj, "calendar");
         string? calendar;
 
-        if (calendarOption != null)
+        // https://tc39.es/ecma402/#sec-createdatetimeformat steps 7-9. An identifier this engine does not
+        // answer for is not an error: ResolveLocale simply keeps the locale's own calendar, and the option
+        // is dropped. AvailableCalendars is the one list all of that is decided against.
+        var resolvedExtCalendar = extCalendar != null ? AvailableCalendars.ResolveForDateTimeFormat(_engine, extCalendar) : null;
+        calendar = calendarOption != null ? AvailableCalendars.ResolveForDateTimeFormat(_engine, calendarOption) : null;
+
+        if (calendar != null)
         {
-            // Option provided - validate and canonicalize
-            var canonicalizedOption = CanonicalizeCalendar(calendarOption);
-            if (IsValidCalendar(canonicalizedOption))
-            {
-                // Valid option - it overrides extension
-                calendar = canonicalizedOption;
-                // If option matches extension, preserve the extension
-                preserveCalendarExt = extCalendar != null && string.Equals(calendar, CanonicalizeCalendar(extCalendar), StringComparison.Ordinal);
-            }
-            else if (extCalendar != null && IsValidCalendar(CanonicalizeCalendar(extCalendar)))
-            {
-                // Invalid option, but valid extension - use extension
-                calendar = CanonicalizeCalendar(extCalendar);
-                preserveCalendarExt = true;
-            }
-            else
-            {
-                // Both invalid - use default
-                calendar = null;
-            }
+            // The extension is preserved in the resolved locale only when it asked for the same calendar.
+            preserveCalendarExt = resolvedExtCalendar != null && string.Equals(calendar, resolvedExtCalendar, StringComparison.Ordinal);
         }
-        else if (extCalendar != null)
+        else if (resolvedExtCalendar != null)
         {
-            // No option, check if extension is valid
-            var canonicalizedExt = CanonicalizeCalendar(extCalendar);
-            if (IsValidCalendar(canonicalizedExt))
-            {
-                calendar = canonicalizedExt;
-                preserveCalendarExt = true;
-            }
-            else
-            {
-                calendar = null;
-            }
-        }
-        else
-        {
-            calendar = null;
+            calendar = resolvedExtCalendar;
+            preserveCalendarExt = true;
         }
 
         // Step 10: Get numberingSystem option
@@ -215,15 +185,7 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
                 Throw.RangeError(_realm, $"Invalid value '{nsOptionStr}' for option 'numberingSystem'");
             }
             // Validate against supported numbering systems
-            string? validatedOption = null;
-            foreach (var ns in supported)
-            {
-                if (string.Equals(ns, nsOptionStr, StringComparison.OrdinalIgnoreCase))
-                {
-                    validatedOption = ns;
-                    break;
-                }
-            }
+            var validatedOption = ResolveSupportedNumberingSystem(supported, nsOptionStr);
 
             if (validatedOption != null)
             {
@@ -236,15 +198,7 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
             else if (extNumberingSystem != null)
             {
                 // Invalid option, check if extension is valid
-                string? validatedExt = null;
-                foreach (var ns in supported)
-                {
-                    if (string.Equals(ns, extNumberingSystem, StringComparison.OrdinalIgnoreCase))
-                    {
-                        validatedExt = ns;
-                        break;
-                    }
-                }
+                var validatedExt = ResolveSupportedNumberingSystem(supported, extNumberingSystem);
                 if (validatedExt != null)
                 {
                     numberingSystem = validatedExt;
@@ -265,16 +219,8 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
         else if (extNumberingSystem != null)
         {
             // No option, use extension value if supported
-            numberingSystem = null;
-            foreach (var ns in supported)
-            {
-                if (string.Equals(ns, extNumberingSystem, StringComparison.OrdinalIgnoreCase))
-                {
-                    numberingSystem = ns;
-                    preserveNumberingSystemExt = true;
-                    break;
-                }
-            }
+            numberingSystem = ResolveSupportedNumberingSystem(supported, extNumberingSystem);
+            preserveNumberingSystemExt = numberingSystem != null;
         }
         else
         {
@@ -284,21 +230,7 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
         // If no user-supplied numberingSystem and no Unicode extension, fall back to the locale's
         // default per CLDR (e.g. ar-EG → arab). The provider returns null when it has no opinion;
         // in that case we leave numberingSystem null and the formatter uses Latin digits.
-        if (numberingSystem is null)
-        {
-            var localeDefault = _engine.Options.Intl.CldrProvider.GetDefaultNumberingSystem(resolvedLocale);
-            if (localeDefault is not null && !string.Equals(localeDefault, "latn", StringComparison.OrdinalIgnoreCase))
-            {
-                foreach (var ns in supported)
-                {
-                    if (string.Equals(ns, localeDefault, StringComparison.OrdinalIgnoreCase))
-                    {
-                        numberingSystem = ns;
-                        break;
-                    }
-                }
-            }
-        }
+        numberingSystem ??= IntlUtilities.GetLocaleDefaultNumberingSystem(_engine, resolvedLocale);
 
         // Step 13: Get hour12 option
         var hour12Value = optionsObj.Get("hour12");
@@ -317,15 +249,14 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
             // Option or hour12 provided - they override extension
             if (hour12.HasValue)
             {
-                if (hour12.Value)
-                {
-                    var lang = IntlUtilities.GetLanguageSubtag(resolvedLocale).ToLowerInvariant();
-                    hourCycle = string.Equals(lang, "ja", StringComparison.Ordinal) ? "h11" : "h12";
-                }
-                else
-                {
-                    hourCycle = "h23";
-                }
+                // https://tc39.es/ecma402/#sec-createdatetimeformat
+                // If hour12 is true, then
+                //   Let hc be resolvedLocaleData.[[hourCycle12]].
+                // Else if hour12 is false, then
+                //   Let hc be resolvedLocaleData.[[hourCycle24]].
+                // The locale data is the CLDR provider's answer for the data locale, which getHourCycles reads too.
+                var localeHourCycles = IntlUtilities.GetLocaleHourCycles(_engine, dataLocale);
+                hourCycle = hour12.Value ? Data.TimeData.GetHourCycle12(localeHourCycles) : Data.TimeData.GetHourCycle24(localeHourCycles);
             }
             else
             {
@@ -342,6 +273,8 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
         }
         else
         {
+            // "If hc is null, set hc to resolvedLocaleData.[[hourCycle]]." That is a table lookup a formatter
+            // without an hour never needs, so JsDateTimeFormat.ResolvedHourCycle makes it on first use.
             hourCycle = null;
         }
 
@@ -398,7 +331,10 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
             month != null || day != null || dayPeriod != null || hour != null ||
             minute != null || second != null || fractionalSecondDigits != null;
 
-        // Step 37: Get formatMatcher option
+        // Step 37: Get formatMatcher option. It is read and validated, and both values are answered by the best-fit
+        // matcher: https://tc39.es/ecma402/#sec-basicformatmatcher presumes a [[formats]] list with every width of
+        // every field already expanded, and run over CLDR's availableFormats as they are it disagrees with ICU on about
+        // half of the bags a locale is asked for. V8 ignores "basic" the same way. See DateTimePatternGenerator.
         GetStringOption(optionsObj, "formatMatcher", in FormatMatcherValues, null);
 
         // Date/time style options
@@ -518,34 +454,31 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
             fractionalSecondDigits = null;
         }
 
-        // Get DateTimeFormatInfo for the locale
-        var culture = IntlUtilities.GetCultureInfo(resolvedLocale) ?? CultureInfo.InvariantCulture;
-        var dateTimeFormatInfo = (DateTimeFormatInfo) culture.DateTimeFormat.Clone();
+        // https://tc39.es/ecma402/#sec-resolvelocale step 13.c: with no calendar option and no -u-ca-
+        // extension, the key starts at keyLocaleData[0] — the locale's own calendar, which the CLDR
+        // provider answers for. The calendar is always resolved, so an answer this engine cannot format
+        // in becomes "gregory" rather than a calendar nothing can write a date with. keyLocaleData is the
+        // data locale's, so the provider is asked about it and not about the -u-hc- or -u-nu- keyword the
+        // formatter kept, the same locale the hour cycles are asked about.
+        calendar ??= GetDefaultCalendarForLocale(dataLocale);
 
-        // Resolve default calendar from locale if not explicitly specified
-        // Per ECMA-402, the calendar is always resolved - defaults to "gregory" for most locales
-        calendar ??= GetDefaultCalendarForLocale(culture);
-
-        // https://tc39.es/ecma402/#sec-formatdatetimepattern step 13 takes the field values from
-        // dateTimeFormat.[[Calendar]] — the calendar resolvedOptions() reports — and JsDateTimeFormat is
-        // where that calendar is applied, by ResolveCalendarFieldsForFormatting, working from a proleptic
-        // Gregorian DateTime. A DateTimeFormatInfo whose own Calendar is not Gregorian would apply a second
-        // one underneath, so this formatter's copy is pinned to Gregorian first and the resolved calendar
-        // stays the only one anything converts to.
-        if (TryPinGregorianCalendar(dateTimeFormatInfo, culture))
+        // https://tc39.es/proposal-temporal/#sec-adjustdatetimestyleformat - a dateStyle resolves to the
+        // locale's own date pattern, and the format a year-month or a month-day is written with is the one the
+        // format matcher chooses for the fields of that pattern the type carries. Which type asked is what
+        // required says.
+        var dateStyleFields = required switch
         {
-            // The culture IntlUtilities hands out is read-only and shared process-wide, so this formatter
-            // formats through a clone carrying its own DateTimeFormatInfo.
-            culture = (CultureInfo) culture.Clone();
-            culture.DateTimeFormat = dateTimeFormatInfo;
-        }
+            DateTimeRequired.YearMonth => DateStyleFields.YearMonth,
+            DateTimeRequired.MonthDay => DateStyleFields.MonthDay,
+            _ => DateStyleFields.All,
+        };
 
         return new JsDateTimeFormat(
             _engine,
             proto,
             resolvedLocale,
             calendar,
-            numberingSystem,
+            Data.ResolvedNumberingSystem.Resolve(_engine, numberingSystem),
             timeZone,
             hourCycle,
             dateStyle,
@@ -562,8 +495,27 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
             fractionalSecondDigits,
             timeZoneName,
             hasExplicitFormatComponents,
-            dateTimeFormatInfo,
-            culture);
+            dateStyleFields);
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma402/#table-numbering-system-digits
+    /// Resolves one candidate numbering system to the spelling <c>resolvedOptions()</c> reports, or null
+    /// when nothing can format in it. The advertised list is scanned first because it carries the
+    /// canonical spelling; a system the provider has digits for but does not advertise is still accepted,
+    /// because digits are what formatting actually needs.
+    /// </summary>
+    private string? ResolveSupportedNumberingSystem(IReadOnlyCollection<string> supported, string candidate)
+    {
+        foreach (var ns in supported)
+        {
+            if (string.Equals(ns, candidate, StringComparison.OrdinalIgnoreCase))
+            {
+                return ns;
+            }
+        }
+
+        return IntlUtilities.IsSupportedNumberingSystem(_engine, candidate) ? candidate.ToLowerInvariant() : null;
     }
 
     private string? GetStringOption(ObjectInstance options, string property, in StringSearchValues values, string? fallback)
@@ -751,7 +703,7 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
     {
 
         var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
-        var availableLocales = IntlUtilities.GetAvailableLocales();
+        var availableLocales = IntlUtilities.GetAvailableLocales(_engine);
 
         // Validate localeMatcher option
         var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);
@@ -771,70 +723,33 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
     }
 
     /// <summary>
-    /// Points one formatter's <see cref="DateTimeFormatInfo"/> at the culture's Gregorian calendar, so that
-    /// .NET writes proleptic Gregorian fields and the resolved calendar is the only one applied.
+    /// The calendar a locale itself uses, as <see cref="DefaultCldrProvider.GetDefaultCalendar"/> answers it.
     /// </summary>
     /// <remarks>
-    /// <see cref="DateTimeFormatInfo.Calendar"/> accepts only a calendar the culture lists, and a culture
-    /// can offer more than one <see cref="GregorianCalendarTypes"/>, so the instance comes from
-    /// <see cref="CultureInfo.OptionalCalendars"/> rather than being constructed. A culture offering none is
-    /// left alone: the wrong date is better than no formatter at all.
+    /// <para>
+    /// It used to be read off <c>CultureInfo.Calendar</c> and mapped by .NET calendar class, which no host
+    /// could correct and which is coarser than the data: <see cref="System.Globalization.HijriCalendar"/> and
+    /// <see cref="System.Globalization.UmAlQuraCalendar"/> are one .NET type each and were both answered
+    /// <c>"islamic"</c>, so <c>ar-SA</c> could not resolve to the <c>islamic-umalqura</c> that CLDR's
+    /// <c>calendarPreferenceData</c> then put first for <c>SA</c>, even though Jint knows that calendar and an
+    /// explicit option resolves to it. (CLDR 46 put <c>gregorian</c> first for <c>SA</c>, and the CLDR 48.2
+    /// data the shipped provider reads now answers <c>"gregory"</c> there.)
+    /// </para>
+    /// <para>
+    /// An answer the engine does not answer for is discarded rather than resolved to: the specification
+    /// builds <c>keyLocaleData</c> out of the calendars the implementation supports, so a provider naming one
+    /// outside that list has named something that is not in the list at all.
+    /// </para>
     /// </remarks>
-    private static bool TryPinGregorianCalendar(DateTimeFormatInfo target, CultureInfo culture)
+    private string GetDefaultCalendarForLocale(string locale)
     {
-        if (target.Calendar is GregorianCalendar)
+        var preferred = _engine.Options.Intl.CldrProvider.GetDefaultCalendar(locale);
+        if (preferred is null)
         {
-            return false;
+            return "gregory";
         }
 
-        foreach (var candidate in culture.OptionalCalendars)
-        {
-            if (candidate is not GregorianCalendar)
-            {
-                continue;
-            }
-
-            try
-            {
-                target.Calendar = candidate;
-                return true;
-            }
-            catch (ArgumentException)
-            {
-                return false;
-            }
-        }
-
-        return false;
-    }
-
-    /// <summary>
-    /// Gets the default calendar for a locale. Per ECMA-402, most locales use "gregory".
-    /// Japanese locale uses "japanese", Thai uses "buddhist", etc.
-    /// </summary>
-    internal static string GetDefaultCalendarForLocale(CultureInfo culture)
-    {
-        var calendarName = culture.Calendar.GetType().Name;
-        return calendarName switch
-        {
-            "JapaneseCalendar" => "japanese",
-            "ThaiBuddhistCalendar" => "buddhist",
-            "KoreanCalendar" => "korean",
-            "TaiwanCalendar" => "roc",
-            "UmAlQuraCalendar" => "islamic-umalqura",
-            "HijriCalendar" => "islamic",
-            "HebrewCalendar" => "hebrew",
-            "PersianCalendar" => "persian",
-            _ => "gregory"
-        };
-    }
-
-    /// <summary>
-    /// Checks if the given calendar is supported.
-    /// </summary>
-    private static bool IsValidCalendar(string? calendar)
-    {
-        return calendar != null && SupportedCalendars.Contains(calendar);
+        return AvailableCalendars.ResolveForDateTimeFormat(_engine, preferred) ?? "gregory";
     }
 
     /// <summary>
@@ -872,31 +787,5 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
         }
 
         return $"{baseLocale}-u-{string.Join('-', extensions)}";
-    }
-
-    /// <summary>
-    /// Canonicalizes calendar names per ECMA-402.
-    /// Converts deprecated/alias names to their canonical forms.
-    /// Per ECMA-402, "islamic" and "islamic-rgsa" should fallback to a valid calendar
-    /// from AvailableCalendars (like "islamic-civil").
-    /// </summary>
-    private static string? CanonicalizeCalendar(string? calendar)
-    {
-        if (calendar == null)
-        {
-            return null;
-        }
-
-        // Calendar alias and fallback mappings per Unicode CLDR and ECMA-402
-        return calendar.ToLowerInvariant() switch
-        {
-            "ethiopic-amete-alem" => "ethioaa",
-            "islamicc" => "islamic-civil",
-            // Per ECMA-402 §11.1.2, "islamic" and "islamic-rgsa" are deprecated
-            // and should fallback to a valid calendar from AvailableCalendars
-            "islamic" => "islamic-civil",
-            "islamic-rgsa" => "islamic-civil",
-            _ => calendar.ToLowerInvariant()
-        };
     }
 }

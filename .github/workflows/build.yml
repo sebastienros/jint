@@ -80,7 +80,9 @@ jobs:
         fi
         prefix="${latest%.*}.$((${latest##*.} + 1))"
         echo "Latest release $latest, packing $prefix-preview-$GITHUB_RUN_NUMBER"
-        dotnet pack Jint/Jint.csproj --output artifacts --configuration Release -p:VersionPrefix=$prefix -p:VersionSuffix=preview-$GITHUB_RUN_NUMBER -p:ContinuousIntegrationBuild=True
+        for project in Jint Jint.Localization; do
+          dotnet pack $project/$project.csproj --output artifacts --configuration Release -p:VersionPrefix=$prefix -p:VersionSuffix=preview-$GITHUB_RUN_NUMBER -p:ContinuousIntegrationBuild=True
+        done
 
     - name: Push with dotnet
       run: dotnet nuget push artifacts/*.nupkg --api-key ${{ secrets.MYGET_API_KEY }} --skip-duplicate --source https://www.myget.org/F/jint/api/v2/package

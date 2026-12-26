@@ -26,6 +26,8 @@ jobs:
 
     # Must match the Environment field of the nuget.org trusted publishing policy.
     # Also the place to add required reviewers if releases should be approval-gated.
+    # Verify on nuget.org that the policy allows creating Jint.Localization: one restricted to new versions of the existing
+    # Jint package cannot ship it.
     environment: nuget
 
     permissions:
@@ -71,6 +73,16 @@ jobs:
     - name: Pack with dotnet
       run: >
         dotnet pack Jint/Jint.csproj --output artifacts --configuration Release
+        -p:Version=${{ steps.version.outputs.version }}
+        -p:AssemblyVersion=${{ steps.version.outputs.numeric }}
+        -p:FileVersion=${{ steps.version.outputs.numeric }}
+        -p:ContinuousIntegrationBuild=True
+
+    # The languages other than English and the time zones, from the same tag and with the same version: it uses internals of
+    # Jint, and its dependency on Jint is this version exactly.
+    - name: Pack Jint.Localization with dotnet
+      run: >
+        dotnet pack Jint.Localization/Jint.Localization.csproj --output artifacts --configuration Release
         -p:Version=${{ steps.version.outputs.version }}
         -p:AssemblyVersion=${{ steps.version.outputs.numeric }}
         -p:FileVersion=${{ steps.version.outputs.numeric }}

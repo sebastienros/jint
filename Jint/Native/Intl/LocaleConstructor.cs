@@ -31,7 +31,7 @@ internal sealed class LocaleConstructor : Constructor
     private LocalePrototype PrototypeObject { get; }
 
     /// <summary>
-    /// https://tc39.es/ecma402/#sec-intl.locale
+    /// https://tc39.es/ecma402/#sec-Intl.Locale
     /// </summary>
     public override ObjectInstance Construct(JsCallArguments arguments, JsValue newTarget)
     {
@@ -76,40 +76,28 @@ internal sealed class LocaleConstructor : Constructor
             Throw.RangeError(_realm, $"Invalid language tag: {tagString}");
         }
 
-        // Check for grandfathered tags before parsing
-        tagString = CanonicalizeGrandfatheredTag(tagString);
-
-        // Parse the tag
+        // Parse the tag and replace its aliases: https://tc39.es/ecma402/#sec-intl-locale-constructor's ApplyOptionsToTag
+        // canonicalizes the tag (CanonicalizeUnicodeLocaleId), sets the options over its language id, and canonicalizes the
+        // result again.
         var parsedLocale = ParseLanguageTag(tagString);
+        var tagLanguage = parsedLocale.Language!;
+        var tagScript = parsedLocale.Script;
+        var tagRegion = parsedLocale.Region;
+        var tagVariants = parsedLocale.Variants;
+        Data.LocaleAliasData.Apply(ref tagLanguage, ref tagScript, ref tagRegion, tagVariants);
 
         // Apply options - read in spec-defined order:
         // 1. Language ID components: language, script, region, variants
         // 2. Unicode extensions in key order: ca, co, fw, hc, kf, kn, nu
-        var language = GetLanguageOption(optionsObj, parsedLocale.Language);
-        var script = GetScriptOption(optionsObj, parsedLocale.Script);
-        var region = GetRegionOption(optionsObj, parsedLocale.Region);
-        var variants = GetVariantsOption(optionsObj, parsedLocale.Variants);
+        var language = GetLanguageOption(optionsObj, tagLanguage) ?? tagLanguage;
+        var script = GetScriptOption(optionsObj, tagScript);
+        var region = GetRegionOption(optionsObj, tagRegion);
+        var variants = GetVariantsOption(optionsObj, tagVariants);
 
-        // Check if the combination of language+variants forms a grandfathered tag
-        // e.g., "cel" + variants=["gaulish"] should become "xtg"
-        var combinedTag = BuildBaseName(language, script, region, variants);
-        var canonicalizedCombined = CanonicalizeGrandfatheredTag(combinedTag);
-        if (!string.Equals(combinedTag, canonicalizedCombined, StringComparison.Ordinal))
+        if (Data.LocaleAliasData.Apply(ref language, ref script, ref region, variants))
         {
-            // The combined tag was a grandfathered tag, re-parse it
-            var reparsed = ParseLanguageTag(canonicalizedCombined);
-            language = reparsed.Language;
-            script = reparsed.Script;
-            region = reparsed.Region;
-            variants = reparsed.Variants;
+            variants.Sort(StringComparer.Ordinal);
         }
-
-        // Apply language+variant mappings for grandfathered variants (e.g., art+lojban → jbo)
-        // This handles cases like "art-lojban-fonipa" which should become "jbo-fonipa"
-        ApplyLanguageVariantMappings(ref language, ref variants);
-
-        // Apply variant aliasing (e.g., arevela → language:hy, aaland → region:AX)
-        ApplyVariantMappings(ref language, ref script, ref region, ref variants);
 
         var calendar = GetUnicodeExtensionOption(optionsObj, "calendar", "ca", parsedLocale.Calendar);
         var collation = GetUnicodeExtensionOption(optionsObj, "collation", "co", parsedLocale.Collation);
@@ -226,7 +214,7 @@ internal sealed class LocaleConstructor : Constructor
             Throw.RangeError(_realm, $"Invalid value '{stringValue}' for option 'language'");
         }
 
-        return CanonicalizeLanguage(stringValue.ToLowerInvariant());
+        return stringValue.ToLowerInvariant();
     }
 
     /// <summary>
@@ -250,15 +238,7 @@ internal sealed class LocaleConstructor : Constructor
             Throw.RangeError(_realm, $"Invalid value '{stringValue}' for option 'region'");
         }
 
-        var region = stringValue.ToUpperInvariant();
-
-        // Apply region aliasing (e.g., 554 → NZ)
-        if (Data.LocaleData.RegionMappings.TryGetValue(region, out var replacement))
-        {
-            region = replacement;
-        }
-
-        return region;
+        return stringValue.ToUpperInvariant();
     }
 
     /// <summary>
@@ -442,7 +422,7 @@ internal sealed class LocaleConstructor : Constructor
 
     /// <summary>
     /// https://tc39.es/ecma402/#sec-Intl.Locale steps 22-24 — the <c>firstDayOfWeek</c> option is read
-    /// with <c>GetOption(options, "firstDayOfWeek", string, empty, undefined)</c>, so every value is
+    /// with <c>GetStringOption(options, "firstDayOfWeek", coerce, any, undefined)</c>, so every value is
     /// coerced with ToString before anything inspects it; the result is mapped by
     /// https://tc39.es/ecma402/#sec-weekdaytouvalue and then checked against the <c>type</c>
     /// Unicode locale nonterminal.
@@ -513,7 +493,7 @@ internal sealed class LocaleConstructor : Constructor
         // Language (required, 2-3 or 4-8 letters)
         if (index < parts.Length && parts[index].Length >= 2 && parts[index].Length <= 8 && IsAllLetters(parts[index]))
         {
-            result.Language = CanonicalizeLanguage(parts[index].ToLowerInvariant());
+            result.Language = parts[index].ToLowerInvariant();
             index++;
         }
 
@@ -528,27 +508,7 @@ internal sealed class LocaleConstructor : Constructor
         if (index < parts.Length && ((parts[index].Length == 2 && IsAllLetters(parts[index])) ||
                                      (parts[index].Length == 3 && IsAllDigits(parts[index]))))
         {
-            var region = parts[index].ToUpperInvariant();
-
-            // Apply script-sensitive region aliasing first (e.g., Armn + SU → AM)
-            var scriptRegionResolved = false;
-            if (result.Script != null)
-            {
-                var scriptRegionKey = result.Script + "+" + region;
-                if (Data.LocaleData.ScriptRegionMappings.TryGetValue(scriptRegionKey, out var scriptRegionReplacement))
-                {
-                    region = scriptRegionReplacement;
-                    scriptRegionResolved = true;
-                }
-            }
-
-            // Fall back to simple region aliasing (e.g., numeric codes like 554 → NZ)
-            if (!scriptRegionResolved && Data.LocaleData.RegionMappings.TryGetValue(region, out var regionReplacement))
-            {
-                region = regionReplacement;
-            }
-
-            result.Region = region;
+            result.Region = parts[index].ToUpperInvariant();
             index++;
         }
 
@@ -986,110 +946,4 @@ internal sealed class LocaleConstructor : Constructor
     }
 
     private readonly record struct ExtensionEntry(char Singleton, string Content);
-
-    /// <summary>
-    /// Canonicalizes grandfathered tags using CLDR data.
-    /// </summary>
-    private static string CanonicalizeGrandfatheredTag(string tag)
-    {
-        if (Data.LocaleData.TagMappings.TryGetValue(tag, out var replacement))
-        {
-            return replacement;
-        }
-        return tag;
-    }
-
-    /// <summary>
-    /// Canonicalizes a language subtag using CLDR data.
-    /// </summary>
-    private static string CanonicalizeLanguage(string language)
-    {
-        // Check simple language mappings (e.g., "mo" → "ro", "cmn" → "zh")
-        if (Data.LocaleData.LanguageMappings.TryGetValue(language, out var replacement))
-        {
-            return replacement;
-        }
-        return language;
-    }
-
-    /// <summary>
-    /// Applies variant aliasing per CLDR variantAlias rules.
-    /// For example:
-    /// - arevela → changes language to "hy" (and removes the variant)
-    /// - aaland → changes region to "AX" (and removes the variant)
-    /// - heploc → changes to variant "alalc97"
-    /// </summary>
-    private static void ApplyVariantMappings(ref string? language, ref string? script, ref string? region, ref List<string> variants)
-    {
-        if (variants.Count == 0)
-        {
-            return;
-        }
-
-        var changed = false;
-        var newVariants = new List<string>(variants.Count);
-
-        foreach (var variant in variants)
-        {
-            if (Data.LocaleData.VariantMappings.TryGetValue(variant, out var mapping))
-            {
-                changed = true;
-                switch (mapping.Type)
-                {
-                    case "language":
-                        language = mapping.Replacement;
-                        // Variant is removed (not added to newVariants)
-                        break;
-                    case "region":
-                        region = mapping.Replacement;
-                        // Variant is removed (not added to newVariants)
-                        break;
-                    case "variant":
-                        // Replace with the new variant name
-                        newVariants.Add(mapping.Replacement);
-                        break;
-                }
-            }
-            else
-            {
-                newVariants.Add(variant);
-            }
-        }
-
-        if (changed)
-        {
-            // Sort variants again after substitutions
-            newVariants.Sort(StringComparer.Ordinal);
-            variants = newVariants;
-        }
-    }
-
-    /// <summary>
-    /// Applies language+variant mappings for grandfathered variants.
-    /// For example, "art" + "lojban" → "jbo" (with "lojban" removed from variants).
-    /// </summary>
-    private static void ApplyLanguageVariantMappings(ref string? language, ref List<string> variants)
-    {
-        if (language == null || variants.Count == 0)
-        {
-            return;
-        }
-
-        // Check each variant to see if language+variant forms a grandfathered pattern
-        for (var i = 0; i < variants.Count; i++)
-        {
-            var key = language + "+" + variants[i];
-            if (Data.LocaleData.LanguageVariantMappings.TryGetValue(key, out var newLanguage))
-            {
-                // Found a match - update language and remove the variant
-                var newVariants = new List<string>(variants);
-                newVariants.RemoveAt(i);
-                language = newLanguage;
-                variants = newVariants;
-                // Recursively check for more mappings (unlikely but spec-compliant)
-                ApplyLanguageVariantMappings(ref language, ref variants);
-                return;
-            }
-        }
-    }
 }

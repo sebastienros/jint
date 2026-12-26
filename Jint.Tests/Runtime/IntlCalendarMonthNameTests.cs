@@ -14,7 +14,10 @@ public class IntlCalendarMonthNameTests
 {
     private readonly Engine _engine = new();
 
-    /// <summary>2024-01-15 is 5 Shevat 5784, 4 Rajab 1445, 25 Dey 1402, 6 Toba 1740 and 25 Pausa 1945.</summary>
+    /// <summary>
+    /// 2024-01-15 is 5 Shevat 5784, 4 Rajab 1445, 25 Dey 1402, 6 Toba 1740, 25 Pausa 1945 and the fifth of the twelfth
+    /// Chinese month.
+    /// </summary>
     private const string January15 = "Date.UTC(2024, 0, 15)";
 
     /// <summary>2024-09-08 is the third of the thirteenth month in both the Coptic and the Ethiopic year.</summary>
@@ -31,23 +34,18 @@ public class IntlCalendarMonthNameTests
     /// <summary>
     /// The defect this pins: every calendar but <c>gregory</c> wrote a bare number for all three textual
     /// styles. <c>buddhist</c>, <c>japanese</c> and <c>roc</c> differ from <c>gregory</c> in era and year
-    /// only - ICU writes "January" for all four - so the locale's own month name is the one to write.
+    /// only — ICU writes "January" for all four — so the locale's own month name is the one to write.
     /// </summary>
-    /// <remarks>
-    /// The expected <c>narrow</c> value is the abbreviated name rather than a single letter because that is
-    /// what this branch writes for <c>gregory</c>; narrow month names are a separate gap, and the point here
-    /// is that these three calendars write whatever <c>gregory</c> writes.
-    /// </remarks>
     [Theory]
     [InlineData("buddhist", "long", "January")]
     [InlineData("buddhist", "short", "Jan")]
-    [InlineData("buddhist", "narrow", "Jan")]
+    [InlineData("buddhist", "narrow", "J")]
     [InlineData("japanese", "long", "January")]
     [InlineData("japanese", "short", "Jan")]
-    [InlineData("japanese", "narrow", "Jan")]
+    [InlineData("japanese", "narrow", "J")]
     [InlineData("roc", "long", "January")]
     [InlineData("roc", "short", "Jan")]
-    [InlineData("roc", "narrow", "Jan")]
+    [InlineData("roc", "narrow", "J")]
     public void ACalendarCountingGregorianMonthsWritesTheGregorianName(string calendar, string style, string expected)
     {
         Month(calendar, style).Should().Be(expected);
@@ -75,28 +73,26 @@ public class IntlCalendarMonthNameTests
     }
 
     /// <summary>
-    /// A calendar counting months of its own is the other case, and the number is what the engine has: Jint
-    /// ships no month-name data for one, and a number is never a wrong name. ICU itself writes the number for
-    /// <c>"narrow"</c> on every one of these.
+    /// A calendar counting months of its own is the other case, and writes its own CLDR names
+    /// (sebastienros/jint#4204), as Node 24.19 does; CLDR's narrow names for these calendars are the numbers.
     /// </summary>
     [Theory]
-    [InlineData("islamic-civil", "7")]
-    [InlineData("islamic-tbla", "7")]
-    [InlineData("islamic-umalqura", "7")]
-    [InlineData("hebrew", "5")]
-    [InlineData("persian", "10")]
-    [InlineData("coptic", "5")]
-    [InlineData("ethiopic", "5")]
-    [InlineData("ethioaa", "5")]
-    [InlineData("indian", "10")]
-    [InlineData("chinese", "12")]
-    [InlineData("dangi", "12")]
-    public void ACalendarWithMonthsOfItsOwnKeepsTheNumberWithNoDataForIt(string calendar, string expected)
+    [InlineData("islamic-civil", "Rajab", "Raj.", "7")]
+    [InlineData("islamic-tbla", "Rajab", "Raj.", "7")]
+    [InlineData("islamic-umalqura", "Rajab", "Raj.", "7")]
+    [InlineData("hebrew", "Shevat", "Shevat", "5")]
+    [InlineData("persian", "Dey", "Dey", "10")]
+    [InlineData("coptic", "Toba", "Toba", "5")]
+    [InlineData("ethiopic", "Ter", "Ter", "5")]
+    [InlineData("ethioaa", "Ter", "Ter", "5")]
+    [InlineData("indian", "Pausa", "Pausa", "10")]
+    [InlineData("chinese", "Twelfth Month", "Mo12", "12")]
+    [InlineData("dangi", "Twelfth Month", "Mo12", "12")]
+    public void ACalendarWithMonthsOfItsOwnWritesItsCldrNames(string calendar, string wide, string abbreviated, string narrow)
     {
-        foreach (var style in new[] { "long", "short", "narrow" })
-        {
-            Month(calendar, style).Should().Be(expected, "{0} has no {1} month names to write", calendar, style);
-        }
+        Month(calendar, "long").Should().Be(wide);
+        Month(calendar, "short").Should().Be(abbreviated);
+        Month(calendar, "narrow").Should().Be(narrow);
     }
 
     /// <summary>
@@ -116,9 +112,7 @@ public class IntlCalendarMonthNameTests
     }
 
     /// <summary>
-    /// A thirteenth month is a month, and the calendars that have one carry a name for it. The
-    /// <see cref="System.Globalization.DateTimeFormatInfo"/> arrays the shipped provider reads carry twelve
-    /// names, which is why the calendar's own names are read from the provider rather than out of them.
+    /// A thirteenth month is a month, and a host answering for a calendar that has one names it.
     /// </summary>
     [Fact]
     public void AThirteenthMonthHasAName()
@@ -139,6 +133,39 @@ public class IntlCalendarMonthNameTests
         MonthOn(engine, "persian", "long", "en-US", January15);
 
         provider.Calendars.Should().Contain("persian");
+    }
+
+    /// <summary>
+    /// <c>dateStyle</c> writes its month through the locale's own pattern rather than through the
+    /// <c>month</c> option, and the two lanes have to agree: an <c>MMMM</c> run had no name left to write either.
+    /// </summary>
+    [Theory]
+    [InlineData("full")]
+    [InlineData("long")]
+    [InlineData("medium")]
+    public void ADateStylePatternWritesTheCalendarsMonthName(string dateStyle)
+    {
+        var value = _engine.Evaluate(
+                $"new Intl.DateTimeFormat('en-US-u-ca-buddhist', {{ dateStyle: '{dateStyle}', timeZone: 'UTC' }}).format({January15})")
+            .AsString();
+
+        value.Should().Contain("Jan").And.Contain("2567");
+    }
+
+    /// <summary>
+    /// A <c>dateStyle</c> resolves to a pattern whose <c>MMMM</c> run is written by the other lane, and a
+    /// host's name for the calendar has to reach that one too.
+    /// </summary>
+    [Theory]
+    [InlineData("full")]
+    [InlineData("long")]
+    public void APatternsTextualMonthTakesAHostsNameForTheCalendar(string dateStyle)
+    {
+        var engine = new Engine(options => options.Intl.CldrProvider = new HebrewMonths());
+
+        engine.Evaluate(
+                $"new Intl.DateTimeFormat('en-US-u-ca-hebrew', {{ dateStyle: '{dateStyle}', timeZone: 'UTC' }}).format({January15})")
+            .AsString().Should().Contain("Shevat");
     }
 
     /// <summary><c>format</c> is the concatenation of the parts <c>formatToParts</c> walks, name included.</summary>
@@ -176,7 +203,7 @@ public class IntlCalendarMonthNameTests
     /// <summary>
     /// The shipped provider reads month names out of <see cref="System.Globalization.CultureInfo"/>, and those
     /// are the Gregorian ones. Answering with them for <c>hebrew</c> would be a wrong name rather than no name,
-    /// and the engine would write "May" for Shevat.
+    /// and a host subclass delegating to <c>base</c> would inherit the lie.
     /// </summary>
     [Theory]
     [InlineData("gregory")]
@@ -184,7 +211,7 @@ public class IntlCalendarMonthNameTests
     [InlineData("buddhist")]
     [InlineData("japanese")]
     [InlineData("roc")]
-    [InlineData(null)]
+    [InlineData((string?) null)]
     public void TheShippedProviderAnswersForTheCalendarsItsNamesAreFor(string? calendar)
     {
         DefaultCldrProvider.Instance.GetMonthNames("en-US", "long", calendar).Should().HaveCount(12);
@@ -203,8 +230,8 @@ public class IntlCalendarMonthNameTests
     }
 }
 
-/// <summary>A host with the thirteen Hebrew month names Jint ships none of, and no other datum.</summary>
-file sealed class HebrewMonths : DelegatingCldrProvider
+/// <summary>A host with thirteen Hebrew month names of its own, and no other datum.</summary>
+file sealed class HebrewMonths : DefaultCldrProvider
 {
     private static readonly string[] Wide =
     [
@@ -241,7 +268,7 @@ file sealed class HebrewMonths : DelegatingCldrProvider
 }
 
 /// <summary>A host answering for the thirteen months of the Coptic year.</summary>
-file sealed class CopticMonths : DelegatingCldrProvider
+file sealed class CopticMonths : DefaultCldrProvider
 {
     private static readonly string[] Wide =
     [
@@ -256,7 +283,7 @@ file sealed class CopticMonths : DelegatingCldrProvider
 }
 
 /// <summary>A host that adds nothing and remembers what it was asked.</summary>
-file sealed class RecordsWhatItWasAsked : DelegatingCldrProvider
+file sealed class RecordsWhatItWasAsked : DefaultCldrProvider
 {
     public List<string> Calendars { get; } = [];
 

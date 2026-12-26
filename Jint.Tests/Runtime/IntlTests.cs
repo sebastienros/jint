@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using Jint.Native.Intl;
 using Jint.Runtime;
 
@@ -10,7 +10,7 @@ public class IntlTests
 
     public IntlTests()
     {
-        _engine = new Engine();
+        _engine = EveryLanguage.NewEngine();
     }
 
     [Fact]
@@ -320,8 +320,8 @@ public class IntlTests
         result.AsString().Should().Be("a,b,c,z");
     }
 
-    [Theory]
     // Empty, and the two lengths below the three-character minimum.
+    [Theory]
     [InlineData("")]
     [InlineData("a")]
     [InlineData("ab")]
@@ -353,8 +353,8 @@ public class IntlTests
             .AsString().Should().Be("RangeError");
     }
 
-    [Theory]
     // The lengths the nonterminal admits, and the digits it admits alongside letters.
+    [Theory]
     [InlineData("abc")]
     [InlineData("abcdefgh")]
     [InlineData("12345678")]
@@ -749,10 +749,8 @@ public class IntlTests
             _engine.Evaluate("new Intl.DateTimeFormat('en-US', { weekday: 'invalid' })")).Should().ThrowExactly<Jint.Runtime.JavaScriptException>();
     }
 
-    // Boundary tests for the precision-aware string-input paths in NumberFormatPrototype.
-    // These cover the 16/17 digit thresholds that route to FormatExactDecimal / Format(BigInteger),
-    // so a regression in TryParseLargeInteger / TryParseHighPrecisionDecimal is caught even when
-    // test262 isn't running.
+    // A numeric string is read exactly, https://tc39.es/ecma402/#sec-tointlmathematicalvalue: every digit it was
+    // written with is formatted, and rounded.
 
     [Fact]
     public void NumberFormat_LargeIntegerString_PreservesAllDigits()
@@ -769,13 +767,10 @@ public class IntlTests
     }
 
     [Fact]
-    public void NumberFormat_LargeIntegerString_BelowThreshold_StaysOnDoublePath()
+    public void NumberFormat_SixteenDigitIntegerStringPast2To53_PreservesAllDigits()
     {
-        // 16 digits — under the 17-digit boundary; goes through TypeConverter.ToNumber and
-        // the existing double pipeline. The chosen value is exactly representable as a
-        // double (≤ 2^53) so this also asserts no regression in the small-integer path.
-        var result = _engine.Evaluate("new Intl.NumberFormat('en-US').format('1000000000000000')");
-        result.AsString().Should().Be("1,000,000,000,000,000");
+        var result = _engine.Evaluate("new Intl.NumberFormat('en-US').format('9007199254740993')");
+        result.AsString().Should().Be("9,007,199,254,740,993");
     }
 
     [Fact]
@@ -786,10 +781,8 @@ public class IntlTests
     }
 
     [Fact]
-    public void NumberFormat_HighPrecisionDecimal_BelowThreshold_StaysOnDoublePath()
+    public void NumberFormat_ShortDecimalString_IsWrittenAsItsNumber()
     {
-        // 15 total digits — under the 16-digit precision boundary; format result still matches
-        // because the double can represent 1.23 exactly enough for a 2-fraction-digit display.
         var result = _engine.Evaluate("new Intl.NumberFormat('en-US').format('1.23')");
         result.AsString().Should().Be("1.23");
     }
@@ -797,8 +790,8 @@ public class IntlTests
     [Fact]
     public void NumberFormat_NegativeTinyDecimalRoundsToZero_KeepsMinus()
     {
-        // -1.23e-30 with maxFracDigits:3 rounds to -0.000 (displayed minimumFractionDigits=3).
-        // The originally-negative tracking in FormatExactDecimal must keep the leading '-'.
+        // -1.23e-30 with maxFracDigits:3 rounds to -0.000 (displayed minimumFractionDigits=3),
+        // and keeps the sign it had before.
         var result = _engine.Evaluate(
             "new Intl.NumberFormat('en-US', {minimumFractionDigits: 3, maximumFractionDigits: 3})" +
             ".format('-0.00000000000000000000000000000123')");
@@ -812,6 +805,108 @@ public class IntlTests
             "new Intl.NumberFormat('en-US', {useGrouping: false, maximumSignificantDigits: 5})" +
             ".format('12344501000000000000000000000000000')");
         result.AsString().Should().Be("12345000000000000000000000000000000");
+    }
+
+    /// <summary>
+    /// A value read exactly is rounded by the formatter's own <c>roundingMode</c>, <c>roundingIncrement</c> and
+    /// <c>roundingPriority</c>, as a Number is.
+    /// </summary>
+    [Theory]
+    [InlineData("{ roundingMode: 'ceil', maximumFractionDigits: 0 }", "'1.0000000000000001'", "2")]
+    [InlineData("{ roundingMode: 'ceil', maximumFractionDigits: 0 }", "'-1.0000000000000001'", "-1")]
+    [InlineData("{ roundingMode: 'floor', maximumFractionDigits: 0 }", "'-1.0000000000000001'", "-2")]
+    [InlineData("{ roundingMode: 'expand', maximumFractionDigits: 0 }", "'-1.0000000000000001'", "-2")]
+    [InlineData("{ roundingMode: 'trunc', maximumFractionDigits: 0 }", "'1.9999999999999999'", "1")]
+    [InlineData("{ roundingMode: 'halfExpand', maximumFractionDigits: 0 }", "'2.4999999999999999'", "2")]
+    [InlineData("{ roundingMode: 'halfEven', maximumFractionDigits: 0 }", "'2.5'", "2")]
+    [InlineData("{ roundingMode: 'halfEven', maximumFractionDigits: 0 }", "'2.5000000000000001'", "3")]
+    [InlineData("{ roundingMode: 'halfTrunc', maximumFractionDigits: 0 }", "'2.5'", "2")]
+    [InlineData("{ roundingMode: 'halfCeil', maximumFractionDigits: 0 }", "'-2.5'", "-2")]
+    [InlineData("{ roundingMode: 'halfFloor', maximumFractionDigits: 0 }", "'-2.5'", "-3")]
+    [InlineData("{ roundingIncrement: 5, minimumFractionDigits: 0, maximumFractionDigits: 0 }", "12n", "10")]
+    [InlineData("{ roundingIncrement: 5, minimumFractionDigits: 2, maximumFractionDigits: 2 }", "'1.0299999999999999999'", "1.05")]
+    [InlineData("{ roundingMode: 'trunc', maximumSignificantDigits: 3 }", "987654321987654321n", "987,000,000,000,000,000")]
+    [InlineData("{ maximumSignificantDigits: 2 }", "'999999999999999999'", "1,000,000,000,000,000,000")]
+    [InlineData("{ roundingPriority: 'morePrecision', maximumSignificantDigits: 2, maximumFractionDigits: 3 }", "987654321987654321n", "987,654,321,987,654,321")]
+    [InlineData("{ roundingPriority: 'lessPrecision', maximumSignificantDigits: 2, maximumFractionDigits: 3 }", "987654321987654321n", "990,000,000,000,000,000")]
+    public void NumberFormat_ExactValue_IsRoundedByTheFormattersOptions(string options, string value, string expected)
+    {
+        _engine.Evaluate($"new Intl.NumberFormat('en-US', {options}).format({value})").AsString().Should().Be(expected);
+    }
+
+    /// <summary>
+    /// Every style writes a string's own digits, and <c>percent</c> scales them without a Number in between.
+    /// </summary>
+    [Theory]
+    [InlineData("{ style: 'currency', currency: 'USD' }", "'9007199254740993.25'", "$9,007,199,254,740,993.25")]
+    [InlineData("{ style: 'currency', currency: 'USD', currencySign: 'accounting' }", "'-9007199254740993.25'", "($9,007,199,254,740,993.25)")]
+    [InlineData("{ style: 'currency', currency: 'JPY' }", "'9007199254740993.5'", "¥9,007,199,254,740,994")]
+    [InlineData("{ style: 'percent', maximumFractionDigits: 2 }", "'90071992547409.931234'", "9,007,199,254,740,993.12%")]
+    [InlineData("{ style: 'percent' }", "'-0.0049999999999999999'", "-0%")]
+    [InlineData("{ style: 'percent', maximumFractionDigits: 20 }", "'0.0000000000000000012'", "0.00000000000000012%")]
+    [InlineData("{ style: 'unit', unit: 'liter', roundingMode: 'ceil', maximumFractionDigits: 0 }", "'1.0000000000000000001'", "2 L")]
+    [InlineData("{ style: 'unit', unit: 'liter', unitDisplay: 'long', roundingMode: 'ceil', maximumFractionDigits: 0 }", "'1.0000000000000000001'", "2 liters")]
+    [InlineData("{ style: 'unit', unit: 'liter', unitDisplay: 'long', maximumFractionDigits: 0 }", "'1.0000000000000000001'", "1 liter")]
+    public void NumberFormat_ExactValue_KeepsItsDigitsInEveryStyle(string options, string value, string expected)
+    {
+        _engine.Evaluate($"new Intl.NumberFormat('en-US', {options}).format({value})").AsString().Should().Be(expected);
+    }
+
+    /// <summary>
+    /// A unit is singular when the number written is a one, whatever was rounded to it.
+    /// </summary>
+    [Theory]
+    [InlineData("maximumFractionDigits: 0", "1.2", "1 liter")]
+    [InlineData("maximumFractionDigits: 0", "'1.2'", "1 liter")]
+    [InlineData("maximumFractionDigits: 0", "-0.9", "-1 liter")]
+    [InlineData("maximumFractionDigits: 0, roundingMode: 'ceil'", "1.2", "2 liters")]
+    [InlineData("maximumSignificantDigits: 1", "1.2", "1 liter")]
+    [InlineData("minimumIntegerDigits: 2", "1", "01 liter")]
+    [InlineData("minimumIntegerDigits: 2", "11", "11 liters")]
+    [InlineData("maximumFractionDigits: 1", "1.1", "1.1 liters")]
+    [InlineData("maximumFractionDigits: 0", "0", "0 liters")]
+    [InlineData("maximumFractionDigits: 0", "Infinity", "∞ liters")]
+    public void NumberFormat_Unit_IsSingularForAWrittenOne(string options, string value, string expected)
+    {
+        _engine.Evaluate($"new Intl.NumberFormat('en-US', {{ style: 'unit', unit: 'liter', unitDisplay: 'long', {options} }}).format({value})")
+            .AsString().Should().Be(expected);
+    }
+
+    /// <summary>
+    /// Any https://tc39.es/ecma262/#prod-StringNumericLiteral is read exactly, and one that ToNumber rounds to an infinity
+    /// or to a zero is that; a BigInt has no such bound.
+    /// </summary>
+    [Theory]
+    [InlineData("' 1.0000000000000001\\n'", "1.0000000000000001")]
+    [InlineData("'+.10000000000000001e1'", "1.0000000000000001")]
+    [InlineData("'10000000000000001e-16'", "1.0000000000000001")]
+    [InlineData("'9007199254740993e2'", "900,719,925,474,099,300")]
+    [InlineData("'0x20000000000001'", "9,007,199,254,740,993")]
+    [InlineData("'0o400000000000000001'", "9,007,199,254,740,993")]
+    [InlineData("'0B100000000000000000000000000000000000000000000000000001'", "9,007,199,254,740,993")]
+    [InlineData("{ valueOf: function () { return '9007199254740993'; } }", "9,007,199,254,740,993")]
+    [InlineData("'1e400'", "∞")]
+    [InlineData("'-1e400'", "-∞")]
+    [InlineData("'1e-400'", "0")]
+    [InlineData("'-1e-400'", "-0")]
+    [InlineData("String(2n ** 1024n - 2n ** 970n)", "∞")]
+    [InlineData("'1_000'", "NaN")]
+    public void NumberFormat_StringLiteral_IsReadExactly(string value, string expected)
+    {
+        _engine.Evaluate($"new Intl.NumberFormat('en-US', {{ maximumFractionDigits: 20 }}).format({value})").AsString().Should().Be(expected);
+    }
+
+    [Fact]
+    public void NumberFormat_OnlyAStringIsBoundedByTheLargestNumber()
+    {
+        _engine.Evaluate(
+            """
+            (function () {
+                var bound = 2n ** 1024n - 2n ** 970n;
+                var nf = new Intl.NumberFormat('en-US', { useGrouping: false });
+                return nf.format(bound) === String(bound) && nf.format(String(bound - 1n)) === String(bound - 1n);
+            })()
+            """).AsBoolean().Should().BeTrue();
     }
 
     [Fact]
@@ -838,8 +933,8 @@ public class IntlTests
         result.AsString().Should().Be("+$2.90–3.10");
     }
 
-    [Theory]
     // a tag matching no available locale falls back to the hardcoded root collations
+    [Theory]
     [InlineData("und", """["emoji","eor"]""")]
     [InlineData("und-Latn-US", """["emoji","eor"]""")]
     [InlineData("qtz-CN", """["emoji","eor"]""")]
@@ -896,10 +991,10 @@ public class IntlTests
         result.AsString().Should().Be("[]");
     }
 
-    [Theory]
     // The thirteen locales whose getCollations() advertised the root "emoji" collation while
     // Intl.Collator refused it: the eleven carrying a collation table of their own besides "en",
     // plus "tr" and "fr", which carry none.
+    [Theory]
     [InlineData("ar")]
     [InlineData("da")]
     [InlineData("de")]
@@ -1006,11 +1101,11 @@ public class IntlTests
             .AsString().Should().Be("de");
     }
 
-    [Theory]
     // Every language CLDR gives a collation of its own, plus four that carry none. The expected list
     // is what common/collation/<language>.xml defines, minus the "standard" and "search" types those
     // files carry and the "private-" types CLDR keeps only for [import], plus the "emoji" and "eor"
     // that common/collation/root.xml contributes to every locale, in code unit order.
+    [Theory]
     [InlineData("ar", "compat,emoji,eor")]
     [InlineData("da", "emoji,eor")]
     [InlineData("de", "emoji,eor,phonebk")]
@@ -1033,9 +1128,9 @@ public class IntlTests
             .AsString().Should().Be(expected);
     }
 
-    [Theory]
     // Deprecated in common/bcp47/collation.xml, which is what makes them unavailable rather than
     // merely absent, and defined by no locale in common/collation.
+    [Theory]
     [InlineData("zh", "big5han")]
     [InlineData("hi", "direct")]
     [InlineData("zh", "gb2312")]
@@ -1126,8 +1221,8 @@ public class IntlTests
             "true true true compat,dict,emoji,eor,phonebk,phonetic,pinyin,searchjl,stroke,trad,unihan,zhuyin");
     }
 
-    [Theory]
     // Case folding alone.
+    [Theory]
     [InlineData("de", "collation", "PHONEBK", "de-u-co-phonebk")]
     [InlineData("en", "calendar", "GREGORY", "en-u-ca-gregory")]
     [InlineData("en", "numberingSystem", "LATN", "en-u-nu-latn")]
@@ -1181,9 +1276,9 @@ public class IntlTests
             .AsString().Should().Be(expected);
     }
 
-    [Theory]
     // The invalid list of intl402/NumberFormat/constructor-options-numberingSystem-invalid.js: what
     // relaxing the validator must not start accepting.
+    [Theory]
     [InlineData("")]
     [InlineData("a")]
     [InlineData("ab")]
@@ -1234,15 +1329,16 @@ public class IntlTests
             .AsString().Should().Be("gregory");
     }
 
-    [Theory]
     // The maximum time value: 275760-09-13T00:00:00.000Z.
+    [Theory]
     [InlineData(8640000000000000L, "9/13/275760")]
-    // The minimum time value: -271821-04-20T00:00:00.000Z.
-    [InlineData(-8640000000000000L, "4/20/-271821")]
+    // The minimum time value: -271821-04-20T00:00:00.000Z. A year of zero or less is written 1 - year, step 15.f.ii
+    // of https://tc39.es/ecma402/#sec-formatdatetimepattern.
+    [InlineData(-8640000000000000L, "4/20/271822")]
     // One millisecond past what DateTime can hold: +010000-01-01T00:00:00.001Z.
     [InlineData(253402300800001L, "1/1/10000")]
-    // One millisecond before it: 0000-12-31T23:59:59.999Z.
-    [InlineData(-62135596800001L, "12/31/0")]
+    // One millisecond before it: 0000-12-31T23:59:59.999Z, year 0, written 1.
+    [InlineData(-62135596800001L, "12/31/1")]
     public void DateTimeFormatKeepsEveryDateFieldOfAValueOutsideDateTimeRange(long timeValue, string expected)
     {
         // The conversion clamped an out-of-range time value to DateTime.MinValue/MaxValue and carried
@@ -1273,7 +1369,7 @@ public class IntlTests
                 timeZone: 'UTC', year: 'numeric', month: 'numeric', day: 'numeric',
                 hour: 'numeric', minute: 'numeric', second: 'numeric'
             }).format(new Date(-62135596800001))
-            """).AsString().Should().Be("12/31/0, 11:59:59 PM");
+            """).AsString().Should().Be("12/31/1, 11:59:59 PM");
     }
 
     [Fact]
@@ -1300,8 +1396,9 @@ public class IntlTests
         _engine.Evaluate("new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', dateStyle: 'full' }).format(new Date(8640000000000000))")
             .AsString().Should().Be("Saturday, September 13, 275760");
 
+        // A date style and a time style are joined with CLDR's atTime connector, as ICU joins them.
         _engine.Evaluate("new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', dateStyle: 'full', timeStyle: 'short' }).format(new Date(8640000000000000))")
-            .AsString().Should().Be("Saturday, September 13, 275760, 12:00 AM");
+            .AsString().Should().Be("Saturday, September 13, 275760 at 12:00 AM");
     }
 
     [Fact]
@@ -1315,27 +1412,145 @@ public class IntlTests
     }
 
     /// <summary>
-    /// The fraction digits go to 100, https://tc39.es/ecma402/#sec-setnumberformatdigitoptions, as <c>Intl.NumberFormat</c>'s do.
+    /// <see href="https://tc39.es/ecma402/#sec-formatdatetime">FormatDateTime</see> concatenates the very
+    /// list <see href="https://tc39.es/ecma402/#sec-formatdatetimetoparts">FormatDateTimeToParts</see> walks,
+    /// so <c>format</c> and <c>formatToParts</c> are two views of one partition and cannot disagree.
+    /// </summary>
+    [Fact]
+    public void DateStyleFormatIsTheConcatenationOfItsParts()
+    {
+        const string Script = """
+            (function () {
+              const d = new Date(Date.UTC(2026, 7, 27, 15, 4, 5));
+              const locales = ['en-US', 'en-GB', 'de-DE', 'fr-FR', 'ja-JP', 'pt-PT',
+                               'ru-RU', 'ko-KR', 'sv-SE', 'hu-HU', 'tr-TR', 'nl-NL', 'fi-FI', 'it-IT'];
+              const styles = [undefined, 'full', 'long', 'medium', 'short'];
+              const mismatches = [];
+              for (const locale of locales) {
+                for (const dateStyle of styles) {
+                  for (const timeStyle of styles) {
+                    if (dateStyle === undefined && timeStyle === undefined) continue;
+                    const f = new Intl.DateTimeFormat(locale, { timeZone: 'UTC', dateStyle, timeStyle });
+                    const whole = f.format(d);
+                    const joined = f.formatToParts(d).map(p => p.value).join('');
+                    if (whole !== joined) {
+                      mismatches.push(locale + ' ' + dateStyle + '/' + timeStyle +
+                                      ': format="' + whole + '" parts="' + joined + '"');
+                    }
+                  }
+                }
+              }
+              return mismatches.join(' | ');
+            })()
+            """;
+
+        _engine.Evaluate(Script).AsString().Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// <see href="https://tc39.es/ecma402/#sec-date-time-style-format">DateTimeStyleFormat</see> takes the
+    /// pattern out of the locale's own data, so a styled date is written in the locale's field order with the
+    /// locale's own literals - not in the American order with hard-coded slashes. The data is CLDR's, whose
+    /// <c>de</c> short date has a two-digit year, as ICU writes it.
     /// </summary>
     [Theory]
-    [InlineData("{ maximumFractionDigits: 100 }", "0,100")]
-    [InlineData("{ minimumFractionDigits: 100 }", "100,100")]
-    [InlineData("{ maximumFractionDigits: 101 }", "RangeError")]
-    public void PluralRulesTakesUpToAHundredFractionDigits(string options, string expected)
+    [InlineData("de-DE", "short", "27.08.26")]
+    [InlineData("de-DE", "long", "27. August 2026")]
+    [InlineData("de-DE", "full", "Donnerstag, 27. August 2026")]
+    [InlineData("fr-FR", "full", "jeudi 27 août 2026")]
+    [InlineData("ja-JP", "short", "2026/08/27")]
+    [InlineData("en-US", "medium", "Aug 27, 2026")]
+    [InlineData("en-US", "full", "Thursday, August 27, 2026")]
+    public void DateStyleWritesTheLocalesOwnDateShape(string locale, string dateStyle, string expected)
     {
-        _engine.Evaluate($$"""
-            (() => {
-                try {
-                    const { minimumFractionDigits, maximumFractionDigits } = new Intl.PluralRules('en', {{options}}).resolvedOptions();
-                    return `${minimumFractionDigits},${maximumFractionDigits}`;
-                } catch (e) { return e.constructor.name; }
+        var script = $$"""
+            (function () {
+              const f = new Intl.DateTimeFormat('{{locale}}', { timeZone: 'UTC', dateStyle: '{{dateStyle}}' });
+              const d = new Date(Date.UTC(2026, 7, 27));
+              return f.format(d) + '|' + f.formatToParts(d).map(p => p.value).join('');
             })()
-            """).AsString().Should().Be(expected);
+            """;
+
+        _engine.Evaluate(script).AsString().Should().Be(expected + "|" + expected);
+    }
+
+    /// <summary>
+    /// <see href="https://tc39.es/proposal-temporal/#sec-adjustdatetimestyleformat">AdjustDateTimeStyleFormat</see>
+    /// matches the fields of the format a <c>dateStyle</c> resolved to that the value has, so neither the
+    /// reference year a <c>Temporal.PlainMonthDay</c> carries nor the reference day a
+    /// <c>Temporal.PlainYearMonth</c> carries is written. The format is the one an ICU engine writes for those fields
+    /// as a component bag: <c>de</c> short's two-digit year and month are <c>MM/yy</c>, <c>ja</c> full's numeric year
+    /// and month <c>y/M</c>.
+    /// </summary>
+    [Theory]
+    [InlineData("en-US", "full", "August 2026", "August 27")]
+    [InlineData("en-US", "long", "August 2026", "August 27")]
+    [InlineData("en-US", "medium", "Aug 2026", "Aug 27")]
+    [InlineData("en-US", "short", "8/26", "8/27")]
+    [InlineData("de-DE", "full", "August 2026", "27. August")]
+    [InlineData("de-DE", "short", "08/26", "27.08.")]
+    [InlineData("fr-FR", "full", "août 2026", "27 août")]
+    [InlineData("ja-JP", "full", "2026/8", "8/27")]
+    [InlineData("pt-PT", "full", "agosto de 2026", "27 de agosto")]
+    public void ADateStyleWritesOnlyTheFieldsAYearMonthOrAMonthDayHas(
+        string locale, string dateStyle, string yearMonth, string monthDay)
+    {
+        var script = $$"""
+            (function () {
+              const ym = new Temporal.PlainYearMonth(2026, 8, 'gregory', 27);
+              const md = new Temporal.PlainMonthDay(8, 27, 'gregory', 2222);
+              const options = { dateStyle: '{{dateStyle}}' };
+              const f = new Intl.DateTimeFormat('{{locale}}', options);
+              return [
+                ym.toLocaleString('{{locale}}', options),
+                f.format(ym),
+                f.formatToParts(ym).map(p => p.value).join(''),
+                md.toLocaleString('{{locale}}', options),
+                f.format(md),
+                f.formatToParts(md).map(p => p.value).join('')
+              ].join('|');
+            })()
+            """;
+
+        var expected = string.Join("|", yearMonth, yearMonth, yearMonth, monthDay, monthDay, monthDay);
+        _engine.Evaluate(script).AsString().Should().Be(expected);
+    }
+
+    /// <summary>
+    /// The adjusted format is the locale's own pattern for the fields the style kept, so it has the locale's field
+    /// order and separators and the field widths the style itself asked for - a two-digit year under <c>"short"</c>,
+    /// the month written out under <c>"long"</c> - and nothing left over from the fields it dropped.
+    /// </summary>
+    [Fact]
+    public void ANarrowedDateStyleKeepsTheLocalesOwnShape()
+    {
+        const string Script = """
+            (function () {
+              const ym = new Temporal.PlainYearMonth(2026, 8, 'gregory', 27);
+              const md = new Temporal.PlainMonthDay(8, 27, 'gregory', 2222);
+              const wrong = [];
+              for (const locale of ['en-US', 'en-GB', 'de-DE', 'fr-FR', 'ja-JP', 'pt-PT', 'ru-RU', 'hu-HU', 'sv-SE']) {
+                for (const dateStyle of ['full', 'long', 'medium', 'short']) {
+                  const y = ym.toLocaleString(locale, { dateStyle });
+                  const m = md.toLocaleString(locale, { dateStyle });
+                  if (y.includes('27')) wrong.push(locale + ' ' + dateStyle + ' year-month wrote the reference day: ' + y);
+                  if (m.includes('2222')) wrong.push(locale + ' ' + dateStyle + ' month-day wrote the reference year: ' + m);
+                  if (!y.includes('26')) wrong.push(locale + ' ' + dateStyle + ' year-month lost the year: ' + y);
+                  if (!m.includes('27')) wrong.push(locale + ' ' + dateStyle + ' month-day lost the day: ' + m);
+                  if (/^[\s\p{P}]|[\s,;\/-]$/u.test(y)) wrong.push(locale + ' ' + dateStyle + ' year-month kept a stray separator: ' + y);
+                  if (/^[\s\p{P}]|[\s,;\/-]$/u.test(m)) wrong.push(locale + ' ' + dateStyle + ' month-day kept a stray separator: ' + m);
+                }
+              }
+              return wrong.join(' | ');
+            })()
+            """;
+
+        _engine.Evaluate(Script).AsString().Should().BeEmpty();
     }
 
     /// <summary>
     /// <see href="https://tc39.es/ecma402/#sec-resolveoptions">ResolveOptions</see> step 3 reads the
-    /// <c>localeMatcher</c> option through <c>GetOption</c>, which admits only <c>"lookup"</c> and
+    /// <c>localeMatcher</c> option through <c>GetStringOption</c>, which admits only <c>"lookup"</c> and
     /// <c>"best fit"</c> and raises a <c>RangeError</c> for anything else. <c>Intl.PluralRules</c> left the
     /// read to <c>ResolveLocale</c>, which takes the raw string and never validates it, so a bad value was
     /// accepted in silence — the one assertion in
@@ -1389,9 +1604,22 @@ public class IntlTests
     }
 
     /// <summary>
+    /// <c>Intl.DateTimeFormat</c> seeds each formatter's <c>DateTimeFormatInfo</c> from
+    /// <c>Options.Intl.CldrProvider</c>, and skips a shipped provider (<c>DefaultCldrProvider.IsShipped</c>)
+    /// rather than asking it and comparing — because it reads those names out of the very same
+    /// <c>CultureInfo</c> the formatter would otherwise have used, so it can only answer with what is
+    /// already there.
+    /// </summary>
+    /// <remarks>
+    /// This is what makes that shortcut sound, so it is the guard on it: it walks every culture the machine
+    /// has and compares all five arrays the seeding reads, entry by entry, against the
+    /// <c>DateTimeFormatInfo</c> behind them. Should the default provider ever start answering with names of
+    /// its own, this fails, and the identity check in <c>DateTimeFormatConstructor</c> is then wrong.
+    /// </remarks>
+    /// <summary>
     /// The <c>CultureInfo</c> instances <c>IntlUtilities</c> caches are process-wide: one per locale tag,
     /// shared by every engine, never evicted. A <c>CultureInfo</c> is writable unless it is explicitly made
-    /// read-only -- <c>useUserOverride: false</c> only suppresses the Windows user regional overrides -- so
+    /// read-only — <c>useUserOverride: false</c> only suppresses the Windows user regional overrides — so
     /// without this the two places that adjust a format for one formatter could instead have adjusted it for
     /// every engine in the process, and nothing would have reported it.
     /// </summary>
@@ -1417,5 +1645,335 @@ public class IntlTests
         ((CultureInfo) culture.Clone()).IsReadOnly.Should().BeFalse();
         ((DateTimeFormatInfo) culture.DateTimeFormat.Clone()).IsReadOnly.Should().BeFalse();
         ((NumberFormatInfo) culture.NumberFormat.Clone()).IsReadOnly.Should().BeFalse();
+    }
+
+    [Fact]
+    public void TheDefaultCldrProviderAnswersWithDotNetsOwnDateNames()
+    {
+        var provider = DefaultCldrProvider.Instance;
+        var compared = 0;
+
+        foreach (var culture in CultureInfo.GetCultures(CultureTypes.SpecificCultures))
+        {
+            var name = culture.Name;
+            if (name.Length == 0)
+            {
+                continue;
+            }
+
+            DateTimeFormatInfo dtfi;
+            try
+            {
+                dtfi = new CultureInfo(name, false).DateTimeFormat;
+            }
+            catch (CultureNotFoundException)
+            {
+                continue;
+            }
+
+            provider.GetMonthNames(name, "long", null).Should().Equal(dtfi.MonthNames.Take(12));
+            provider.GetMonthNames(name, "short", null).Should().Equal(dtfi.AbbreviatedMonthNames.Take(12));
+            provider.GetWeekdayNames(name, "long").Should().Equal(dtfi.DayNames);
+            provider.GetWeekdayNames(name, "short").Should().Equal(dtfi.AbbreviatedDayNames);
+            provider.GetDayPeriods(name, "short", null).Should().Equal(new[] { dtfi.AMDesignator, dtfi.PMDesignator });
+            compared++;
+        }
+
+        compared.Should().BeGreaterThan(100);
+    }
+
+    /// <summary>
+    /// The digits <c>Intl</c> transliterates with are the ones <c>ICldrProvider.GetNumberingSystemDigits</c>
+    /// answers with, and the set a formatter accepts is exactly the set that member answers for. On an
+    /// unconfigured engine that has to be the same set <c>Intl.supportedValuesOf('numberingSystem')</c>
+    /// reports, or a host can be told about a system no constructor will take.
+    /// </summary>
+    [Fact]
+    public void EveryAdvertisedNumberingSystemHasDigitsAndIsAccepted()
+    {
+        var provider = DefaultCldrProvider.Instance;
+        var advertised = provider.GetSupportedNumberingSystems();
+
+        advertised.Should().NotBeEmpty();
+
+        foreach (var system in advertised)
+        {
+            provider.GetNumberingSystemDigits(system).Should().NotBeNull($"'{system}' is advertised");
+
+            foreach (var constructor in new[] { "NumberFormat", "DateTimeFormat", "RelativeTimeFormat", "DurationFormat" })
+            {
+                _engine.Evaluate($"new Intl.{constructor}('en', {{ numberingSystem: '{system}' }}).resolvedOptions().numberingSystem")
+                    .AsString().Should().Be(system, $"Intl.{constructor} should accept '{system}'");
+            }
+        }
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma402/#table-datetimeformat-components lists <c>"narrow"</c> as a value of
+    /// <c>weekday</c> and of <c>month</c> in its own right, beside <c>"short"</c>. Both used to render the
+    /// abbreviated .NET pattern letter, so a narrow format was an abbreviated one.
+    /// </summary>
+    [Fact]
+    public void NarrowMonthAndWeekdayAreNotTheAbbreviatedName()
+    {
+        // 2024-01-15 is a Monday
+        const string Date = "Date.UTC(2024, 0, 15)";
+
+        _engine.Evaluate($"new Intl.DateTimeFormat('en', {{ month: 'narrow', timeZone: 'UTC' }}).format({Date})")
+            .AsString().Should().Be("J");
+        _engine.Evaluate($"new Intl.DateTimeFormat('en', {{ weekday: 'narrow', timeZone: 'UTC' }}).format({Date})")
+            .AsString().Should().Be("M");
+
+        // the parts lane and the string lane are the same names
+        _engine.Evaluate($"new Intl.DateTimeFormat('en', {{ month: 'narrow', timeZone: 'UTC' }}).formatToParts({Date})[0].value")
+            .AsString().Should().Be("J");
+        _engine.Evaluate($"new Intl.DateTimeFormat('en', {{ weekday: 'narrow', timeZone: 'UTC' }}).formatToParts({Date})[0].value")
+            .AsString().Should().Be("M");
+
+        // …and the two styles beside it are untouched
+        _engine.Evaluate($"new Intl.DateTimeFormat('en', {{ month: 'short', timeZone: 'UTC' }}).format({Date})")
+            .AsString().Should().Be("Jan");
+        _engine.Evaluate($"new Intl.DateTimeFormat('en', {{ month: 'long', timeZone: 'UTC' }}).format({Date})")
+            .AsString().Should().Be("January");
+        _engine.Evaluate($"new Intl.DateTimeFormat('en', {{ weekday: 'short', timeZone: 'UTC' }}).format({Date})")
+            .AsString().Should().Be("Mon");
+        _engine.Evaluate($"new Intl.DateTimeFormat('en', {{ weekday: 'long', timeZone: 'UTC' }}).format({Date})")
+            .AsString().Should().Be("Monday");
+    }
+
+    /// <summary>
+    /// All seven narrow weekday names, against the values every browser writes, so that the seeding is
+    /// reading a whole array and not one entry of it by luck.
+    /// </summary>
+    /// <remarks>
+    /// Literal values rather than a comparison against <c>ShortestDayNames</c>, because that array is where
+    /// the two platforms disagree: it holds CLDR's narrow names on Windows and its short ones — <c>Su</c>,
+    /// <c>Mo</c> — on Linux, and what this asserts is that <c>Intl</c> writes the same seven either way.
+    /// </remarks>
+    [Fact]
+    public void EveryNarrowWeekdayIsTheSameOnEveryPlatform()
+    {
+        string[] expected = ["S", "M", "T", "W", "T", "F", "S"];
+
+        // 2024-01-14 is a Sunday
+        for (var i = 0; i < 7; i++)
+        {
+            _engine.Evaluate($"new Intl.DateTimeFormat('en-US', {{ weekday: 'narrow', timeZone: 'UTC' }}).format(Date.UTC(2024, 0, {14 + i}))")
+                .AsString().Should().Be(expected[i]);
+        }
+    }
+
+    /// <summary>
+    /// .NET has narrow weekday names and no narrow month names, so <c>DefaultCldrProvider</c> reads the one
+    /// and derives the other. This is the guard on that derivation: it walks every culture the machine has and
+    /// compares entry by entry, so a change to either half fails here rather than in one spot-checked locale.
+    /// </summary>
+    [Fact]
+    public void TheDefaultCldrProviderDerivesNarrowNamesFromDotNetsOwnData()
+    {
+        var provider = DefaultCldrProvider.Instance;
+        var compared = 0;
+
+        foreach (var culture in CultureInfo.GetCultures(CultureTypes.SpecificCultures))
+        {
+            var name = culture.Name;
+            if (name.Length == 0)
+            {
+                continue;
+            }
+
+            CultureInfo resolved;
+            try
+            {
+                resolved = new CultureInfo(name, false);
+            }
+            catch (CultureNotFoundException)
+            {
+                continue;
+            }
+
+            var dtfi = resolved.DateTimeFormat;
+
+            var narrowMonths = provider.GetMonthNames(name, "narrow", null);
+            narrowMonths.Should().NotBeNull();
+            narrowMonths!.Should().HaveCount(12);
+            for (var i = 0; i < 12; i++)
+            {
+                narrowMonths[i].Should().Be(Narrow(resolved, dtfi.AbbreviatedMonthNames[i]), $"narrow month {i + 1} of '{name}'");
+            }
+
+            var narrowWeekdays = provider.GetWeekdayNames(name, "narrow");
+            narrowWeekdays.Should().NotBeNull();
+            narrowWeekdays!.Should().HaveCount(7);
+
+            // Already narrow when any entry is a single grapheme cluster; narrowed entry by entry when none is.
+            var shortest = dtfi.ShortestDayNames;
+            var alreadyNarrow = shortest.Any(d => d.Length == 0 || GraphemeBreaker.NextBreak(d, 0) == d.Length);
+            for (var i = 0; i < 7; i++)
+            {
+                var expected = alreadyNarrow ? shortest[i] : Narrow(resolved, shortest[i]);
+                narrowWeekdays[i].Should().Be(expected, $"narrow weekday {i} of '{name}'");
+            }
+
+            compared++;
+        }
+
+        compared.Should().BeGreaterThan(100);
+    }
+
+    /// <summary>
+    /// The narrowing the provider applies, written once so the test states the rule rather than copying it: the first
+    /// extended grapheme cluster of UAX #29, the same on every target framework, where a text element of
+    /// <see cref="StringInfo"/> follows the runtime's Unicode data and cuts a conjunct after its virama.
+    /// </summary>
+    private static string Narrow(CultureInfo culture, string name)
+        => name.Length == 0 ? name : culture.TextInfo.ToUpper(name.Substring(0, GraphemeBreaker.NextBreak(name, 0)));
+
+    /// <summary>
+    /// https://tc39.es/ecma402/#sec-formatdatetimepattern step 15.g makes the <c>ampm</c> a pattern writes an
+    /// ILD String, and both lanes that can write one — <c>timeStyle</c> and <c>hour</c> with <c>hour12</c> —
+    /// write the locale's own: the <c>timeStyle</c> lane used to write two English literals.
+    /// </summary>
+    /// <remarks>
+    /// Both read the same data: CLDR 48.2's format-context am/pm, through the pattern each resolves to, which is what
+    /// ICU writes (sebastienros/jint#4158). It differs from .NET's where .NET's data is older than CLDR's: CLDR 48.2
+    /// writes "PM" for Hebrew and Thai, where the <c>timeStyle</c> lane used to write the culture's designator.
+    /// </remarks>
+    [Theory]
+    [InlineData("en")]
+    [InlineData("ar")]
+    [InlineData("zh")]
+    [InlineData("ja")]
+    [InlineData("ko")]
+    [InlineData("el")]
+    [InlineData("tr")]
+    [InlineData("he")]
+    [InlineData("th")]
+    public void BothLanesWriteTheLocalesOwnDayPeriod(string locale)
+    {
+        var cldr = EveryLanguage.Data.DateTimePatterns.GetLocale(locale).GetDayPeriodNames(Jint.Native.Intl.Data.DateTimeNameWidth.Abbreviated)[1];
+
+        var script = $$"""
+            new Intl.DateTimeFormat('{{locale}}', { timeStyle: 'short', hour12: true, timeZone: 'UTC', numberingSystem: 'latn' })
+                .formatToParts(Date.UTC(2024, 0, 15, 15, 30))
+                .filter(function (p) { return p.type === 'dayPeriod'; })
+                .map(function (p) { return p.value; })
+                .join('');
+            """;
+
+        _engine.Evaluate(script).AsString().Should().Be(cldr);
+
+        var componentScript = $$"""
+            new Intl.DateTimeFormat('{{locale}}', { hour: 'numeric', hour12: true, timeZone: 'UTC', numberingSystem: 'latn' })
+                .formatToParts(Date.UTC(2024, 0, 15, 15, 30))
+                .filter(function (p) { return p.type === 'dayPeriod'; })
+                .map(function (p) { return p.value; })
+                .join('');
+            """;
+
+        _engine.Evaluate(componentScript).AsString().Should().Be(cldr);
+    }
+
+    /// <summary>
+    /// The English designators are still the English ones: the fix is where the two letters come from, not
+    /// what they are for a locale that spells them that way.
+    /// </summary>
+    [Fact]
+    public void TheEnglishTimeStyleStillWritesAmAndPm()
+    {
+        _engine.Evaluate("new Intl.DateTimeFormat('en', { timeStyle: 'short', timeZone: 'UTC' }).format(Date.UTC(2024, 0, 15, 15, 30))")
+            .AsString().Should().Be("3:30 PM");
+        _engine.Evaluate("new Intl.DateTimeFormat('en', { timeStyle: 'medium', timeZone: 'UTC' }).format(Date.UTC(2024, 0, 15, 9, 5, 7))")
+            .AsString().Should().Be("9:05:07 AM");
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma402/#sec-availablecalendars is one list, and three places used to carry their own
+    /// copy of it. This is the entry-by-entry statement of what an unconfigured engine answers, so that
+    /// collapsing the three cannot quietly change it.
+    /// </summary>
+    [Fact]
+    public void TheAvailableCalendarsOfADefaultEngineAreTheSixteen()
+    {
+        _engine.Evaluate("JSON.stringify(Intl.supportedValuesOf('calendar'))").AsString().Should().Be(
+            """
+            ["buddhist","chinese","coptic","dangi","ethioaa","ethiopic","gregory","hebrew","indian","islamic-civil","islamic-tbla","islamic-umalqura","iso8601","japanese","persian","roc"]
+            """);
+    }
+
+    /// <summary>
+    /// The three sites now read one list and one alias table, so they answer the same question the same way.
+    /// The two deprecated identifiers are the one place they part, and they part because the two
+    /// specifications ask for different things:
+    /// https://tc39.es/proposal-intl-era-monthcode/#sec-createdatetimeformat makes a formatter asking for
+    /// <c>islamic</c> resolve to <c>islamic-tbla</c> and one asking for <c>islamic-rgsa</c> ignore it, and
+    /// <c>Temporal</c> refuses both outright.
+    /// </summary>
+    [Theory]
+    [InlineData("islamicc", "islamic-civil")]
+    [InlineData("ethiopic-amete-alem", "ethioaa")]
+    [InlineData("ISO8601", "iso8601")]
+    [InlineData("Gregory", "gregory")]
+    [InlineData("islamic", "islamic-tbla")]
+    [InlineData("islamic-rgsa", "gregory")]
+    public void TheCalendarOptionResolvesThroughTheOneAliasTable(string requested, string resolved)
+    {
+        _engine.Evaluate($"new Intl.DateTimeFormat('en', {{ calendar: '{requested}' }}).resolvedOptions().calendar")
+            .AsString().Should().Be(resolved);
+    }
+
+    [Theory]
+    [InlineData("'en-u-ca-islamic'", "en-u-ca-islamic islamic-tbla")]
+    [InlineData("'en-u-ca-islamic-rgsa'", "en gregory")]
+    [InlineData("'en-u-ca-hebrew', { calendar: 'islamic-rgsa' }", "en-u-ca-hebrew hebrew")]
+    public void ADeprecatedCalendarExtensionResolvesAsTheOptionDoes(string arguments, string resolved)
+    {
+        _engine.Evaluate($"(function (o) {{ return o.locale + ' ' + o.calendar; }})(new Intl.DateTimeFormat({arguments}).resolvedOptions())")
+            .AsString().Should().Be(resolved);
+    }
+
+    /// <summary>
+    /// A grammatically valid identifier this engine does not answer for is not an error — ResolveLocale keeps
+    /// the locale's own calendar and the option is dropped — while an ill-formed one is a RangeError however
+    /// the locale would have resolved a well-formed one.
+    /// </summary>
+    [Fact]
+    public void ACalendarNobodyAnswersForFallsBackAndAnIllFormedOneThrows()
+    {
+        _engine.Evaluate("new Intl.DateTimeFormat('en', { calendar: 'mayan' }).resolvedOptions().calendar")
+            .AsString().Should().Be("gregory");
+        _engine.Evaluate("new Intl.DateTimeFormat('en-u-ca-mayan').resolvedOptions().calendar")
+            .AsString().Should().Be("gregory");
+
+        Assert.Throws<JavaScriptException>(() => _engine.Evaluate("new Intl.DateTimeFormat('en', { calendar: 'no' })"));
+        Assert.Throws<JavaScriptException>(() => _engine.Evaluate("new Intl.DateTimeFormat('en', { calendar: 'İSO8601' })"));
+    }
+
+    /// <summary>
+    /// <c>Intl.DisplayNames</c> has a name for every calendar <c>Intl.supportedValuesOf('calendar')</c> lists.
+    /// </summary>
+    [Fact]
+    public void DisplayNamesOffersANameForEveryAvailableCalendar()
+    {
+        _engine.Evaluate("""
+            const names = new Intl.DisplayNames('en', { type: 'calendar', fallback: 'none' });
+            Intl.supportedValuesOf('calendar').filter(calendar => names.of(calendar) === undefined).join();
+            """).AsString().Should().Be("");
+    }
+
+    /// <summary>
+    /// <c>Intl.supportedValuesOf('currency')</c> lists the currencies <c>Intl.DisplayNames</c> has a name for and no other, on
+    /// every platform: https://tc39.es/ecma402/#sec-availablecanonicalcurrencies.
+    /// </summary>
+    [Fact]
+    public void TheSupportedCurrenciesAreThoseWithAName()
+    {
+        _engine.Evaluate("""
+            const names = new Intl.DisplayNames('en', { type: 'currency', fallback: 'none' });
+            const letters = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
+            const named = letters.flatMap(a => letters.flatMap(b => letters.map(c => a + b + c))).filter(code => names.of(code) !== undefined);
+            const listed = Intl.supportedValuesOf('currency');
+            [listed.length, listed.join() === named.join(), listed.includes('EUR'), listed.includes('DEM')].join();
+            """).AsString().Should().Be("307,true,true,true");
     }
 }
