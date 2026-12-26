@@ -214,6 +214,27 @@ public class HostFunctionTests
     }
 
     /// <summary>
+    /// A call whose arguments are all literals passes the array that its call site keeps. An array of another
+    /// type breaks a host that takes a span of it, and ends a Native AOT process that enumerates it.
+    /// </summary>
+    [TestCase("inspect()", 0)]
+    [TestCase("inspect(1)", 1)]
+    [TestCase("inspect(1, 'x', null, true)", 4)]
+    [TestCase("inspect(1, 1 + 1)", 2)]
+    [TestCase("inspect(...[1, 2, 3])", 3)]
+    [TestCase("new Inspect().count", 0)]
+    [TestCase("new Inspect(1, 2).count", 2)]
+    [TestCase("new (class extends Inspect { constructor() { super(1, 2, 3); } })().count", 3)]
+    public void TheArgumentsAreAlwaysAnArrayOfJsValue(string code, int count)
+    {
+        var engine = new Engine();
+        engine.SetValue("inspect", new InspectFunction(engine));
+        engine.SetValue("Inspect", new InspectConstructor(engine));
+
+        engine.Evaluate(code).AsNumber().Should().Be(count);
+    }
+
+    /// <summary>
     /// The three coercion helpers that used to take a <c>Realm</c> — which no public member returns — now
     /// take the <see cref="Engine"/> a host has. That this file compiles is the whole assertion.
     /// </summary>
@@ -314,5 +335,34 @@ file sealed class BoxConstructor : Constructor
         var box = new JsObject(_engine);
         box.Set("tag", new JsString("box"));
         return box;
+    }
+}
+
+file sealed class InspectFunction : HostFunction
+{
+    public InspectFunction(Engine engine) : base(engine, "inspect")
+    {
+    }
+
+    protected override JsValue Invoke(JsValue thisObject, JsValue[] arguments)
+    {
+        arguments.GetType().Should().Be(typeof(JsValue[]));
+        return new JsNumber(arguments.Length);
+    }
+}
+
+file sealed class InspectConstructor : Constructor
+{
+    public InspectConstructor(Engine engine) : base(engine, "Inspect")
+    {
+        Set("prototype", new JsObject(engine));
+    }
+
+    public override ObjectInstance Construct(JsValue[] arguments, JsValue newTarget)
+    {
+        arguments.GetType().Should().Be(typeof(JsValue[]));
+        var result = new JsObject(_engine);
+        result.Set("count", new JsNumber(arguments.Length));
+        return result;
     }
 }

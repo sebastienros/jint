@@ -17,8 +17,8 @@ Governs `Jint/Native/`: what the ECMAScript specification defines. Objects and p
 
 ### Arguments and callbacks
 
-- **Do not call `arguments.AsSpan()`.** When all arguments of a call are cached constants, the array can have a narrower element type
-  than `JsValue[]`, and `AsSpan` throws `ArrayTypeMismatchException`. Index the array, or copy the rest with `Arguments.Slice`.
+- **Do not call `arguments.AsSpan()`.** A host can call with an array of a narrower element type, such as `JsString[]`, and `AsSpan`
+  then throws `ArrayTypeMismatchException`. Index the array, or copy the rest with `Arguments.Slice`.
 - **Take a callback with `GetCallable(realm)`, then use its `Call`.** The extension method `JsValue.Call` is for hosts: for a value
   that is not callable it throws a CLR `ArgumentException`, which script cannot catch, instead of a `TypeError`.
 - **Catch what a callback threw with `catch (Exception e) when (ThrowCompletion.Is(e))`, and take `ThrowCompletion.ValueOf(e, realm)`.**
