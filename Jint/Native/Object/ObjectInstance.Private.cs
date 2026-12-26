@@ -6,9 +6,9 @@ namespace Jint.Native.Object;
 
 public partial class ObjectInstance
 {
-    // [[PrivateElements]] is stored off-object in Engine._privateElementStore (a weak table keyed by this
-    // object) so the reference doesn't cost 8 bytes on every ObjectInstance; only objects of classes that
-    // declare #private members ever allocate an entry. See Engine._privateElementStore.
+    // [[PrivateElements]] is a packed array in the object's SymbolDictionary, so the reference does not cost 8 bytes on
+    // every ObjectInstance. Elements are found by PrivateName identity, which is what the specification's
+    // PrivateElementFind compares.
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-initializeinstanceelements
@@ -53,8 +53,7 @@ public partial class ObjectInstance
             Throw.TypeError(_engine.Realm, "Already present");
         }
 
-        var store = _engine._privateElementStore ??= new();
-        store.GetOrCreateValue(this).Add(method.Key, method);
+        AddPrivateElement(method);
     }
 
     /// <summary>
@@ -76,8 +75,7 @@ public partial class ObjectInstance
             Throw.TypeError(_engine.Realm, "Already present");
         }
 
-        var store = _engine._privateElementStore ??= new();
-        store.GetOrCreateValue(this).Add(property, new PrivateElement { Key = property, Kind = PrivateElementKind.Field, Value = value });
+        AddPrivateElement(new PrivateElement { Key = property, Kind = PrivateElementKind.Field, Value = value });
     }
 
     /// <summary>
@@ -143,13 +141,49 @@ public partial class ObjectInstance
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal PrivateElement? PrivateElementFind(PrivateName property)
     {
-        var store = _engine._privateElementStore;
-        if (store is not null && store.TryGetValue(this, out var elements))
+        var elements = _symbols?.PrivateElements;
+        if (elements is not null)
         {
-            return elements.TryGetValue(property, out var pe) ? pe : null;
+            for (var i = 0; i < elements.Length; i++)
+            {
+                var element = elements[i];
+                if (element is null)
+                {
+                    break;
+                }
+
+                if (ReferenceEquals(element.Key, property))
+                {
+                    return element;
+                }
+            }
         }
 
         return null;
+    }
+
+    /// <summary>Appends to [[PrivateElements]]; the caller has checked the name is not already present.</summary>
+    private void AddPrivateElement(PrivateElement element)
+    {
+        ref var elements = ref (_symbols ??= new SymbolDictionary()).PrivateElements;
+        if (elements is null)
+        {
+            elements = [element, null!, null!, null!];
+            return;
+        }
+
+        var count = 0;
+        while (count < elements.Length && elements[count] is not null)
+        {
+            count++;
+        }
+
+        if (count == elements.Length)
+        {
+            System.Array.Resize(ref elements, count * 2);
+        }
+
+        elements[count] = element;
     }
 }
 

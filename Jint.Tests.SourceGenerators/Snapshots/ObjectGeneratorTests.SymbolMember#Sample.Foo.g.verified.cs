@@ -16,7 +16,7 @@ internal sealed partial class Foo
     /// <summary>Generated symbol-keyed registration. Call from <c>Initialize()</c>, after <c>CreateProperties_Generated()</c>.</summary>
     private void CreateSymbols_Generated()
     {
-        var symbols = new global::Jint.Collections.DictionarySlim<global::Jint.Native.JsSymbol, global::Jint.Runtime.Descriptors.PropertyDescriptor>(1);
+        var symbols = new global::Jint.Collections.SymbolDictionary(1);
         symbols[global::Jint.Native.Symbol.GlobalSymbolRegistry.ToStringTag] = new global::Jint.Runtime.Descriptors.PropertyDescriptor(Foo.Tag, global::Jint.Runtime.Descriptors.PropertyFlag.Configurable);
         SetSymbols(symbols);
     }

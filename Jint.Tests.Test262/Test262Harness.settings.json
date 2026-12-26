@@ -51,7 +51,6 @@
     "staging/sm/RegExp/unicode-class-braced.js",
     "staging/sm/RegExp/unicode-ignoreCase.js",
     "staging/sm/expressions/nullish-coalescing.js",
-    "staging/sm/regress/regress-1507322-deep-weakmap.js",
 
     // Jint rejects a SuperCall inside a direct eval. Eval code is parsed with AllowSuperOutsideMethod,
     // which covers SuperProperty only, so `eval("super()")` in a derived constructor fails to parse

@@ -313,7 +313,7 @@ public sealed class JsArguments : ObjectInstance
     {
         if (_virtualMode
             && _properties is null or { Count: 0 }
-            && _symbols is null or { Count: 0 })
+            && !HasSymbolProperties)
         {
             if (Array.ArrayInstance.IsArrayIndex(property, out var index))
             {

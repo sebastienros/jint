@@ -69,7 +69,7 @@ internal abstract partial class IteratorInstance : ObjectInstance
     {
         if (hint == GeneratorKind.Sync
             && method is null
-            && _symbols is null
+            && !HasSymbolProperties
             && _prototype is IteratorPrototype prototype
             && prototype.InheritsOriginalIteratorMethod())
         {

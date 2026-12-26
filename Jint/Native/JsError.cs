@@ -149,7 +149,7 @@ public sealed class JsError : ErrorInstance
             // Invariant: while the message is virtual no other own property exists, because every addition
             // routes through the materializing DefineOwnProperty. Defensively fall back to the base ordering
             // if that invariant was somehow bypassed (e.g. a raw internal store).
-            if (_properties is { Count: > 0 } || _symbols is { Count: > 0 })
+            if (_properties is { Count: > 0 } || HasSymbolProperties)
             {
                 MaterializeMessage();
             }
