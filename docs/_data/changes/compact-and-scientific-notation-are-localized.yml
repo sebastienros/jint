@@ -2,6 +2,6 @@ page: intl
 kind: change
 title: "Compact and scientific notation are localized"
 v4: "Abbreviations for twelve languages, English in the others."
-v5: "CLDR patterns for every locale: en-IN 12L, en-GB 1.2m, fr mille; sv writes 1,234×10^3."
+v5: "CLDR patterns; with `Jint.Localization` for every locale: en-IN 12L, en-GB 1.2m, fr mille; sv writes 1,234×10^3."
 todo: "Find parts by type, not by position; update recorded output."
 refs: [4971]

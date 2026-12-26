@@ -69,7 +69,7 @@ internal sealed class JsDisplayNames : ObjectInstance
 
         // CLDR has one form for both short and narrow, except of a field's name
         var abbreviated = !string.Equals(Style, "long", StringComparison.Ordinal);
-        var names = DisplayNameData.Shared.GetLocale(Locale);
+        var names = _engine.Options.Intl.LocaleData.DisplayNames.GetLocale(Locale);
         return DisplayType switch
         {
             "language" => GetLanguageName(names, code, abbreviated),

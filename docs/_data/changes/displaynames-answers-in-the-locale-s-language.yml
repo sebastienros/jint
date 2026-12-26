@@ -2,6 +2,6 @@ page: intl
 kind: change
 title: "`DisplayNames` answers in the locale's language"
 v4: "Names were English or .NET's; style and `languageDisplay` were ignored."
-v5: "CLDR 48 names in every locale; codes come back canonicalized; `of()` without an argument is a `RangeError`."
+v5: "CLDR 48 names, with `Jint.Localization` in every locale; codes come back canonicalized; `of()` without an argument is a `RangeError`."
 todo: "Update recorded names; compare codes in canonical form."
 refs: [5030]

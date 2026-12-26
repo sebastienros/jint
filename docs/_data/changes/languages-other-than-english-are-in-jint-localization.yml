@@ -1,0 +1,9 @@
+page: intl
+kind: change
+title: "Languages other than English are in the package `Jint.Localization`"
+v4: "Several languages were written without a package, with separators, month names and date patterns of .NET's cultures."
+v5: "Jint alone writes English for every locale, and for every `Options.Culture`."
+todo: "If scripts write another language, add the package and call `options.UseLocalization()`."
+restore: "options.UseLocalization();"
+must: true
+refs: [5125]

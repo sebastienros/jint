@@ -19,8 +19,10 @@
 // of the Chinese and Dangi calendars, and the intervalFormats with their fallback. Every locale but the root stores
 // only what differs from its CLDR parent's, in DateTimePatterns.bin's language blocks (323). tools/cldr-dates/README.md describes
 // the layout.
-//   DateTimeCalendarPatterns.bin: 197600 bytes, SHA-256 e237c75dfc794304bee63e5243f032470ffdcdf4ba6ae42703f94fe24f69ee86
-//   inflated content: 3780231 bytes, SHA-256 66ce05e923f38f049699e996d84e50aadafdb72310118ffa601f9c099cc90d69
+//   Jint/Native/Intl/Data/English/DateTimeCalendarPatterns.bin, English and the root: 11497 bytes, SHA-256 b6173d342008bac99e9b30c4f5fba1ba7d7bcb992a472593cd7dc231005aa11c
+//   inflated content: 237065 bytes, SHA-256 dbdfc9e5125822b4a117fd07eeacf33698c666522ddf2e05ea05bfd5f6e8baba
+//   Jint.Localization/Data/DateTimeCalendarPatterns.bin, the other languages: 188603 bytes, SHA-256 5d4975464e1363eb9858b964601f8b7fb2266c73175c8f796ced485d155d876a
+//   inflated content: 3579893 bytes, SHA-256 0aa80fa8b748c07d4d962677a5f115e1eebb206375f7e840feebca17385bd1ea
 // Unicode License v3 (CREDITS.txt). The data is CLDR's own: update it from a later release, not entry by entry.
 
 namespace Jint.Native.Intl.Data;
@@ -33,7 +35,12 @@ internal sealed partial class DateTimeCalendarPatternData
 
     /// <summary>
     /// The SHA-256 of the inflated index followed by every inflated block in order, which does not depend on the
-    /// deflate encoder that wrote the resource.
+    /// deflate encoder that wrote the resource. This is the one with English, in Jint.
     /// </summary>
-    internal const string PayloadSha256 = "66ce05e923f38f049699e996d84e50aadafdb72310118ffa601f9c099cc90d69";
+    internal const string EnglishPayloadSha256 = "dbdfc9e5125822b4a117fd07eeacf33698c666522ddf2e05ea05bfd5f6e8baba";
+
+    /// <summary>
+    /// The same for the resource with the other languages, in Jint.Localization.
+    /// </summary>
+    internal const string OtherLanguagesPayloadSha256 = "0aa80fa8b748c07d4d962677a5f115e1eebb206375f7e840feebca17385bd1ea";
 }

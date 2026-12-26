@@ -44,6 +44,7 @@
     <!-- Floating, because the version carries a build-number suffix. The source mapping in nuget.config is
          what makes this resolve to the package under test rather than to anything on nuget.org. -->
     <PackageReference Include="Jint" Version="5.0.0-*" />
+    <PackageReference Include="Jint.Localization" Version="5.0.0-*" />
   </ItemGroup>
 
 </Project>

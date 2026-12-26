@@ -17,6 +17,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Jint\Jint.csproj" />
+    <ProjectReference Include="..\Jint.Localization\Jint.Localization.csproj" />
     <ProjectReference Include="..\Jint.HtmlParser\Jint.HtmlParser.csproj" Condition="'$(TargetFramework)' != 'net472'" />
     <!--
       Jint.Browser grants InternalsVisibleTo to Jint.Tests.Browser alone, so a page driven from here reaches
@@ -40,7 +41,6 @@
     <PackageReference Include="GitHubActionsTestLogger" />
     <PackageReference Include="MongoDB.Bson.signed" />
     <PackageReference Include="Newtonsoft.Json" />
-    <PackageReference Include="NodaTime" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
     <PackageReference Include="SourceMaps" />
     <PackageReference Include="NUnit" />

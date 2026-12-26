@@ -21,9 +21,9 @@ namespace Jint.Tests.Runtime;
 /// </remarks>
 public class IntlDateTimeCalendarPatternDataTests
 {
-    private const string ResourceName = "Jint.Native.Intl.Data.DateTimeCalendarPatterns.bin";
+    private const string FileName = "DateTimeCalendarPatterns.bin";
 
-    private static DateTimeCalendarPatternData Data => DateTimeCalendarPatternData.Shared;
+    private static DateTimeCalendarPatternData Data => EveryLanguage.Data.DateTimeCalendarPatterns;
 
     private static DateTimePatternLocale Calendar(string locale, string calendar) => Data.GetLocale(locale, DateTimeCalendarPatternData.CalendarOf(calendar));
 
@@ -31,11 +31,12 @@ public class IntlDateTimeCalendarPatternDataTests
     /// Decodes the resource independently of the loader and hashes what it holds: the constants the generator wrote
     /// beside it must describe it, and its blocks must be <c>DateTimePatterns.bin</c>'s languages with their locales.
     /// </summary>
-    [Test]
-    public void TheEmbeddedResourceIsTheOneItsGeneratedHeaderDescribes()
+    [TestCase(false)]
+    [TestCase(true)]
+    public void TheEmbeddedResourceIsTheOneItsGeneratedHeaderDescribes(bool english)
     {
         byte[] file;
-        using (var stream = typeof(Engine).Assembly.GetManifestResourceStream(ResourceName)!)
+        using (var stream = english ? EveryLanguage.OpenEnglishResource(FileName) : EveryLanguage.OpenResource(FileName))
         using (var buffer = new MemoryStream())
         {
             stream.CopyTo(buffer);
@@ -84,7 +85,7 @@ public class IntlDateTimeCalendarPatternDataTests
 
         using var payload = new MemoryStream();
         payload.Write(index, 0, index.Length);
-        var gregorianLocales = DateTimePatternData.Shared.Locales;
+        var gregorianLocales = EveryLanguage.Data.DateTimePatterns.Locales;
         var blockCount = ReadVarint(index, ref indexPosition);
         var locales = 0;
         var blockEnd = blockArea;
@@ -94,6 +95,7 @@ public class IntlDateTimeCalendarPatternDataTests
             var offset = ReadVarint(index, ref indexPosition);
             var compressedLength = ReadVarint(index, ref indexPosition);
             var rawLength = ReadVarint(index, ref indexPosition);
+            (rawLength > 0).Should().Be(EveryLanguage.IsEnglish(language) == english, $"{language} has its values in one resource");
             var raw = Inflate(file, blockArea + offset, compressedLength, rawLength);
             payload.Write(raw, 0, raw.Length);
             blockEnd = Math.Max(blockEnd, blockArea + offset + compressedLength);
@@ -109,7 +111,7 @@ public class IntlDateTimeCalendarPatternDataTests
         indexPosition.Should().Be(index.Length);
         locales.Should().Be(DateTimeCalendarPatternData.LocaleCount).And.Be(gregorianLocales.Count);
         blockEnd.Should().Be(file.Length, "the blocks end where the resource does");
-        Sha256(payload.ToArray()).Should().Be(DateTimeCalendarPatternData.PayloadSha256);
+        Sha256(payload.ToArray()).Should().Be(english ? DateTimeCalendarPatternData.EnglishPayloadSha256 : DateTimeCalendarPatternData.OtherLanguagesPayloadSha256);
     }
 
     /// <summary>
@@ -146,7 +148,7 @@ public class IntlDateTimeCalendarPatternDataTests
     {
         var problems = new List<string>();
         var identifiers = new[] { "buddhist", "japanese", "roc", "hebrew", "persian", "indian", "coptic", "ethiopic", "ethioaa", "islamic-civil", "chinese", "dangi" };
-        foreach (var locale in DateTimePatternData.Shared.Locales)
+        foreach (var locale in EveryLanguage.Data.DateTimePatterns.Locales)
         {
             foreach (var identifier in identifiers)
             {
@@ -158,7 +160,7 @@ public class IntlDateTimeCalendarPatternDataTests
                 }
 
                 if (data.Parent is { } parent
-                    && (!string.Equals(parent.Locale, DateTimePatternData.Shared.GetParentLocale(locale), StringComparison.Ordinal)
+                    && (!string.Equals(parent.Locale, EveryLanguage.Data.DateTimePatterns.GetParentLocale(locale), StringComparison.Ordinal)
                         || !string.Equals(parent.Calendar, data.Calendar, StringComparison.Ordinal)))
                 {
                     problems.Add(label + ": its parent is " + parent.Locale + " " + parent.Calendar);
@@ -249,9 +251,9 @@ public class IntlDateTimeCalendarPatternDataTests
 
         // A calendar writing the Gregorian months writes the locale's Gregorian names, and every calendar its weekdays.
         Calendar("de", "buddhist").GetMonthNames(DateTimeNameContext.Format, DateTimeNameWidth.Wide).ToArray()
-            .Should().Equal(DateTimePatternData.Shared.GetLocale("de").GetMonthNames(DateTimeNameContext.Format, DateTimeNameWidth.Wide).ToArray());
+            .Should().Equal(EveryLanguage.Data.DateTimePatterns.GetLocale("de").GetMonthNames(DateTimeNameContext.Format, DateTimeNameWidth.Wide).ToArray());
         Calendar("de", "hebrew").GetWeekdayNames(DateTimeNameContext.Format, DateTimeNameWidth.Wide).ToArray()
-            .Should().Equal(DateTimePatternData.Shared.GetLocale("de").GetWeekdayNames(DateTimeNameContext.Format, DateTimeNameWidth.Wide).ToArray());
+            .Should().Equal(EveryLanguage.Data.DateTimePatterns.GetLocale("de").GetWeekdayNames(DateTimeNameContext.Format, DateTimeNameWidth.Wide).ToArray());
     }
 
     /// <summary>
@@ -289,7 +291,7 @@ public class IntlDateTimeCalendarPatternDataTests
     {
         // en-GB defines no Buddhist or generic date patterns, so ICU reads en-001's array, twelve-hour times and all.
         Calendar("en-GB", "buddhist").GetTimeFormat(DateTimeStyleWidth.Short).Should().Be("h:mm a");
-        DateTimePatternData.Shared.GetLocale("en-GB").GetTimeFormat(DateTimeStyleWidth.Short).Should().Be("HH:mm");
+        EveryLanguage.Data.DateTimePatterns.GetLocale("en-GB").GetTimeFormat(DateTimeStyleWidth.Short).Should().Be("HH:mm");
         Calendar("es-MX", "buddhist").GetTimeFormat(DateTimeStyleWidth.Short).Should().Be("h:mm a");
 
         // zh-Hant defines Gregorian atTime patterns, its short one identical to its standard pattern; ICU joins every
@@ -298,11 +300,11 @@ public class IntlDateTimeCalendarPatternDataTests
 
         // Latvian defines none, so ICU joins with the calendar's own joining patterns.
         Calendar("lv", "buddhist").GetAtTimeFormat(DateTimeStyleWidth.Medium).Should().Be("{1}, {0}");
-        DateTimePatternData.Shared.GetLocale("lv").GetAtTimeFormat(DateTimeStyleWidth.Medium).Should().Be("{1} {0}");
+        EveryLanguage.Data.DateTimePatterns.GetLocale("lv").GetAtTimeFormat(DateTimeStyleWidth.Medium).Should().Be("{1} {0}");
 
         // A range's date and time are joined as the Gregorian calendar joins them, whatever the calendar.
         Calendar("lv", "buddhist").GetDateTimeFormat(DateTimeStyleWidth.Medium)
-            .Should().Be(DateTimePatternData.Shared.GetLocale("lv").GetDateTimeFormat(DateTimeStyleWidth.Medium));
+            .Should().Be(EveryLanguage.Data.DateTimePatterns.GetLocale("lv").GetDateTimeFormat(DateTimeStyleWidth.Medium));
 
         // The availableFormats Japanese defines for the Buddhist calendar itself come before the generic calendar's.
         var ja = Calendar("ja", "buddhist");
@@ -310,7 +312,7 @@ public class IntlDateTimeCalendarPatternDataTests
         ja.OwnCalendarFormats[0].Should().Contain(["Gy", "y", "yyyyMd"]).And.NotContain("Hm");
         ja.TryGetAvailableFormat("Gy", out var pattern).Should().BeTrue();
         pattern.Should().Be("GGGGy年");
-        DateTimePatternData.Shared.GetLocale("ja").OwnCalendarFormats.Length.Should().Be(0);
+        EveryLanguage.Data.DateTimePatterns.GetLocale("ja").OwnCalendarFormats.Length.Should().Be(0);
 
         // Dutch defines Dangi formats of its own, and those it takes from the Chinese calendar come after them.
         var nl = Calendar("nl", "dangi");
@@ -325,7 +327,10 @@ public class IntlDateTimeCalendarPatternDataTests
     [Test]
     public void ABlockIsReadOnlyForACalendarAskedForInItsLanguage()
     {
-        var data = new DateTimeCalendarPatternData(() => typeof(Engine).Assembly.GetManifestResourceStream(ResourceName)!, DateTimePatternData.Shared);
+        var data = new DateTimeCalendarPatternData(
+            () => EveryLanguage.OpenResource(FileName),
+            EveryLanguage.Data.DateTimePatterns,
+            new DateTimeCalendarPatternData(() => EveryLanguage.OpenEnglishResource(FileName), CldrDataSet.English.DateTimePatterns));
         var buddhist = data.GetLocale("de-AT", DateTimeCalendarPatternData.CalendarOf("buddhist"));
         buddhist.Locale.Should().Be("de-AT");
         buddhist.Parent!.Locale.Should().Be("de");

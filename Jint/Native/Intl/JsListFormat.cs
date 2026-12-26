@@ -30,8 +30,9 @@ internal sealed class JsListFormat : ObjectInstance
 
         // [[Templates]]: the provider's patterns, or CLDR's where it has none. The type and the style are the
         // constructor's validated options, so CLDR has patterns for them.
-        var patterns = engine.Options.Intl.CldrProvider.GetListPatterns(locale, type, style)
-                       ?? ListPatternData.Shared.GetLocale(locale).GetPatterns(type, style)!;
+        var intl = engine.Options.Intl;
+        var patterns = intl.CldrProvider.GetListPatterns(locale, type, style)
+                       ?? intl.LocaleData.ListPatterns.GetLocale(locale).GetPatterns(type, style)!;
         _templates = new ListTemplates(patterns, locale);
     }
 

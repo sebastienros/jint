@@ -459,11 +459,11 @@ internal sealed partial class DateTimeFormatPrototype : Prototype
     /// the year itself is therefore already right on the substitute, which is what lets a single
     /// per-field override carry the whole date.
     ///
-    /// The representative is taken from 401-800 rather than 1-400 for one reason: what the formatter
-    /// does next is convert this value into the resolved time zone, and <see cref="TimeZoneInfo"/>
-    /// saturates at <see cref="DateTime.MinValue"/>/<see cref="DateTime.MaxValue"/> rather than
-    /// wrapping, so a representative sitting on the first day of year 1 would lose its time and its day
-    /// to the clamp for any zone behind UTC.
+    /// What the formatter does next is convert this value into the resolved time zone. So a year before
+    /// the common era is represented by one of 401-800 and a year after 9999 by one of 9201-9600: the
+    /// zone then has the offset it had before its history starts, or the one its last rule goes on giving.
+    /// Neither range touches <see cref="DateTime.MinValue"/> or <see cref="DateTime.MaxValue"/>, where a
+    /// conversion saturates rather than wraps and would lose the time and the day.
     /// </summary>
     private static DateTime CreateDateTimeSafe(int year, int month, int day, int hour, int minute, int second, int millisecond, out int? originalYear)
     {
@@ -474,7 +474,7 @@ internal sealed partial class DateTimeFormatPrototype : Prototype
         }
 
         originalYear = year;
-        var repYear = ((year - 1) % 400 + 400) % 400 + 401;
+        var repYear = ((year - 1) % 400 + 400) % 400 + (year < 1 ? 401 : 9201);
 
         // 29 February exists in the representative year exactly when it exists in the real one, by the
         // congruence above. The guard stays as an assertion of that rather than as a fix-up: if it ever

@@ -94,14 +94,14 @@ int Compile() => Files(Path.Combine(docs, "snippets"), "*.csproj").Sum(project =
 
 async Task<int> Inputs()
 {
-    // The API reference of 5 is that of this commit. Jint.Browser.Mcp references the four other libraries.
+    // The API reference of 5 is that of this commit. Jint.Browser.Mcp references the five other libraries.
     string current = Folder("_api/5");
     if (Run("dotnet", "build", "Jint.Browser.Mcp/Jint.Browser.Mcp.csproj", "-c", "Release", "-f", "net10.0", "-v", "quiet", "-nologo") is not 0 and var build)
     {
         return build;
     }
 
-    foreach (string library in new[] { "Jint", "Jint.HtmlParser", "Jint.DevTools", "Jint.Browser", "Jint.Browser.Mcp" })
+    foreach (string library in new[] { "Jint", "Jint.Localization", "Jint.HtmlParser", "Jint.DevTools", "Jint.Browser", "Jint.Browser.Mcp" })
     {
         File.Copy(Path.Combine(root, "artifacts/bin/Jint.Browser.Mcp/release_net10.0", library + ".dll"), Path.Combine(current, library + ".dll"));
         File.Copy(Path.Combine(root, "artifacts/bin/Jint.Browser.Mcp/release_net10.0", library + ".xml"), Path.Combine(current, library + ".xml"));

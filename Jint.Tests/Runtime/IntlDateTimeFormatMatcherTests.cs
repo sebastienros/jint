@@ -76,7 +76,7 @@ public class IntlDateTimeFormatMatcherTests
     [Test]
     public void EveryGoldenRowFormatsAsTheReferenceModel()
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         var row = engine.Evaluate("""
             (function (locale, options, first, second) {
                 var f = new Intl.DateTimeFormat(locale, Object.assign({ timeZone: 'UTC', calendar: 'gregory', numberingSystem: 'latn' }, JSON.parse(options)));
@@ -177,7 +177,7 @@ public class IntlDateTimeFormatMatcherTests
     [TestCase("ja-u-nu-arab", "{ month: 'short' }", "١٢月")]
     public void AComponentBagWritesTheLocalesMatchedPattern(string locale, string options, string expected)
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         var script = $"new Intl.DateTimeFormat('{locale}', Object.assign({{ timeZone: 'UTC' }}, {options}))";
 
         engine.Evaluate($"{script}.format(Date.UTC(2022, 11, 24, 15, 7, 9, 123))").AsString().Should().Be(expected);
@@ -201,7 +201,7 @@ public class IntlDateTimeFormatMatcherTests
     [TestCase("en", "{ second: 'numeric', fractionalSecondDigits: 2 }", "second=numeric,fractionalSecondDigits=2")]
     public void ResolvedOptionsReportTheChosenPattern(string locale, string options, string expected)
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         engine.Evaluate($$"""
             (function () {
                 var ro = new Intl.DateTimeFormat('{{locale}}', Object.assign({ timeZone: 'UTC' }, {{options}})).resolvedOptions();
@@ -222,7 +222,7 @@ public class IntlDateTimeFormatMatcherTests
     [TestCase("en", "{ hour: 'numeric', minute: '2-digit', second: '2-digit' }")]
     public void TheBasicFormatMatcherIsAnsweredByBestFit(string locale, string options)
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         string Format(string matcher)
             => engine.Evaluate($"new Intl.DateTimeFormat('{locale}', Object.assign({{ timeZone: 'UTC', formatMatcher: '{matcher}' }}, {options})).format(Date.UTC(2022, 11, 24, 15, 7, 9))").AsString();
 
@@ -243,7 +243,7 @@ public class IntlDateTimeFormatMatcherTests
     [TestCase(1, "{ era: 'short', year: 'numeric' }", "1 AD")]
     public void AYearOfZeroOrLessIsWrittenOneMinusTheYear(int year, string options, string expected)
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         engine.Evaluate($$"""
             (function () {
                 var d = new Date(0);
@@ -262,7 +262,7 @@ public class IntlDateTimeFormatMatcherTests
     [Test]
     public void TheNarrowNoBreakSpaceIsAPlainSpaceInEveryPart()
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         engine.Evaluate("new Intl.DateTimeFormat('en', { hour: 'numeric', minute: 'numeric', timeZone: 'UTC' }).format(Date.UTC(2022, 11, 24, 15, 7))")
             .AsString().Should().Be("3:07 PM");
         engine.Evaluate("new Intl.DateTimeFormat('en', { hour: 'numeric', minute: 'numeric', timeZone: 'UTC' }).formatToParts(Date.UTC(2022, 11, 24, 15, 7))[3].value")
@@ -275,19 +275,22 @@ public class IntlDateTimeFormatMatcherTests
 
     /// <summary>
     /// A host's names win only where they differ from what <see cref="DefaultCldrProvider.Instance"/> answers: a
-    /// provider that overrides something else, or that implements the interface and delegates the names (as the
-    /// test262 harness's does), keeps CLDR's format-context names — German's "Sa." rather than .NET's stand-alone "Sa".
+    /// provider that overrides something else keeps CLDR's format-context names — German's "Sa." rather than .NET's
+    /// stand-alone "Sa". So does one that implements the interface and delegates the names, which has English below it.
     /// </summary>
     [Test]
     public void AProviderAnsweringAsTheDefaultKeepsTheCldrNames()
     {
-        foreach (var provider in new ICldrProvider[] { new UnrelatedOverride(), new DelegatingProvider() })
+        Expect(new UnrelatedOverride(), "Sa., 24. Dezember", "2022 n. Chr.");
+        Expect(new DelegatingProvider(), "Sat, December 24", "2022 AD");
+
+        static void Expect(ICldrProvider provider, string date, string year)
         {
             var engine = new Engine(options => options.Intl.CldrProvider = provider);
             engine.Evaluate("new Intl.DateTimeFormat('de', { weekday: 'short', day: 'numeric', month: 'long', timeZone: 'UTC' }).format(Date.UTC(2022, 11, 24))")
-                .AsString().Should().Be("Sa., 24. Dezember");
+                .AsString().Should().Be(date);
             engine.Evaluate("new Intl.DateTimeFormat('de', { era: 'short', year: 'numeric', timeZone: 'UTC' }).format(Date.UTC(2022, 11, 24))")
-                .AsString().Should().Be("2022 n. Chr.");
+                .AsString().Should().Be(year);
         }
     }
 
@@ -322,7 +325,7 @@ public class IntlDateTimeFormatMatcherTests
     [Test]
     public void OtherCalendarsWriteTheirOwnFields()
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         string Parts(string locale, string options)
             => engine.Evaluate($"new Intl.DateTimeFormat('{locale}', Object.assign({{ timeZone: 'UTC' }}, {options})).formatToParts(Date.UTC(2022, 11, 24)).filter(function (p) {{ return p.type !== 'literal'; }}).map(function (p) {{ return p.type + '=' + p.value; }}).join()").AsString();
 
@@ -338,12 +341,12 @@ public class IntlDateTimeFormatMatcherTests
     [Test]
     public void ATieGoesToTheEntryTheLocaleHoldsItself()
     {
-        var enAu = DateTimePatternData.Shared.GetLocale("en-AU");
+        var enAu = EveryLanguage.Data.DateTimePatterns.GetLocale("en-AU");
         enAu.Parent!.Locale.Should().Be("en-001");
         enAu.OwnFormats.ToArray().Select(e => e.Skeleton).Should().Contain("MMMMEEEEd").And.NotContain("MMMEd");
         enAu.Parent.OwnFormats.ToArray().Select(e => e.Skeleton).Should().Contain("MMMEd");
 
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         engine.Evaluate("new Intl.DateTimeFormat('en-AU', { weekday: 'short', month: 'long', day: 'numeric', timeZone: 'UTC' }).format(Date.UTC(2022, 11, 24))")
             .AsString().Should().Be("Sat 24 December");
         engine.Evaluate("new Intl.DateTimeFormat('en-NZ', { weekday: 'short', month: 'long', day: 'numeric', timeZone: 'UTC' }).format(Date.UTC(2022, 11, 24))")
@@ -364,9 +367,9 @@ public class IntlDateTimeFormatMatcherTests
         ];
 
         var problems = new List<string>();
-        foreach (var locale in DateTimePatternData.Shared.Locales)
+        foreach (var locale in EveryLanguage.Data.DateTimePatterns.Locales)
         {
-            var generator = DateTimePatternGenerator.ForLocale(locale);
+            var generator = EveryLanguage.Data.PatternGenerators.ForLocale(locale);
             foreach (var (skeleton, fields) in subsets)
             {
                 var hourCycle = skeleton.Contains('H') ? "h23" : "h12";
@@ -449,13 +452,13 @@ public class IntlDateTimeFormatMatcherTests
         => Regex.Replace(value, @"\\u([0-9a-f]{4})", m => ((char) Convert.ToInt32(m.Groups[1].Value, 16)).ToString());
 
     /// <summary>Overrides a member that has nothing to do with dates.</summary>
-    private sealed class UnrelatedOverride : DefaultCldrProvider
+    private sealed class UnrelatedOverride() : DefaultCldrProvider(EveryLanguage.Provider)
     {
         public override string? GetCurrencyDisplayName(string locale, string code) => "Space Credits";
     }
 
     /// <summary>Overrides the weekday and month names, in upper case.</summary>
-    private sealed class ShoutedGermanNames : DefaultCldrProvider
+    private sealed class ShoutedGermanNames() : DefaultCldrProvider(EveryLanguage.Provider)
     {
         public override string[]? GetWeekdayNames(string locale, string style)
             => string.Equals(style, "long", StringComparison.Ordinal)

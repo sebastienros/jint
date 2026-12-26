@@ -116,6 +116,10 @@ internal static class BrowserEngineFactory
 
             o.UseWebApis(features);
 
+            // A browser writes every language and knows the history of every time zone, whatever the page asks for or the client
+            // emulates.
+            o.UseLocalization();
+
             // The page-sized names for three engine settings, applied here rather than left to the host so
             // that one BrowserOptions is the whole configuration of a page. Before the host's own callbacks
             // below, which is what still lets a host override any of them per engine.

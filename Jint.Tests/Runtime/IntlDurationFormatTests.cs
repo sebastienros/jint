@@ -8,7 +8,7 @@ namespace Jint.Tests.Runtime;
 /// </summary>
 public class IntlDurationFormatTests
 {
-    private readonly Engine _engine = new();
+    private readonly Engine _engine = EveryLanguage.NewEngine();
 
     [Test]
     public void TheResolvedNumberingSystemIsTheOneFormatWritesIn()

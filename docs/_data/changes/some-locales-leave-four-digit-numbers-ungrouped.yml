@@ -2,7 +2,7 @@ page: intl
 kind: change
 title: "Some locales leave four-digit numbers ungrouped"
 v4: "es, it, pt-PT, hu, bg and others wrote 1.234."
-v5: "They write 1234; grouping starts at five digits (six in Ewe)."
+v5: "With `Jint.Localization` they write 1234; grouping starts at five digits (six in Ewe)."
 todo: "Pass `useGrouping`: \"always\" to keep the separator."
 restore: "useGrouping: \"always\" per formatter"
 must: true

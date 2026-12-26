@@ -32,10 +32,10 @@ internal sealed partial class DateConstructor : Constructor
         _prototypeDescriptor = new PropertyDescriptor(PrototypeObject, PropertyFlag.AllForbidden);
         _timeSystem = engine.Options.TimeSystem;
 
-        // Only the stock time system is proven side-effect- and throw-free; a derived or custom
+        // Only a shipped time system is proven side-effect- and throw-free; a derived or custom
         // ITimeSystem could throw from GetUtcNow and would then miss its `new Date()` stack frame
-        // on the leaf construct path, so the exact type is required.
-        _isZeroArgLeafConstructor = _timeSystem.GetType() == typeof(DefaultTimeSystem);
+        // on the leaf construct path, so a host's own type is not enough.
+        _isZeroArgLeafConstructor = _timeSystem is DefaultTimeSystem { IsShipped: true };
     }
 
     internal override bool IsZeroArgLeafConstructor => _isZeroArgLeafConstructor;

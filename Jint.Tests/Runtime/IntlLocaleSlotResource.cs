@@ -17,12 +17,20 @@ internal static class IntlLocaleSlotResource
     /// <summary>
     /// The resource's slot names, once its signature, CLDR version, slot and locale counts and the SHA-256 of the inflated
     /// index and blocks are the ones its generated header gives, and its blocks are <c>DateTimePatterns.bin</c>'s languages
-    /// with their locales.
+    /// with their locales. That holds for the resource with English and for the one with the other languages, which name the same
+    /// slots and locales, and each block has its bytes in one of them.
     /// </summary>
-    internal static List<string> Verify(string resourceName, string magic, string cldrVersion, int slotCount, int localeCount, string payloadSha256)
+    internal static List<string> Verify(string fileName, string magic, string cldrVersion, int slotCount, int localeCount, string englishPayloadSha256, string otherLanguagesPayloadSha256)
+    {
+        var slotNames = Verify(EveryLanguage.OpenEnglishResource(fileName), magic, cldrVersion, slotCount, localeCount, englishPayloadSha256, english: true);
+        Verify(EveryLanguage.OpenResource(fileName), magic, cldrVersion, slotCount, localeCount, otherLanguagesPayloadSha256, english: false).Should().Equal(slotNames);
+        return slotNames;
+    }
+
+    private static List<string> Verify(Stream resource, string magic, string cldrVersion, int slotCount, int localeCount, string payloadSha256, bool english)
     {
         byte[] file;
-        using (var stream = typeof(Engine).Assembly.GetManifestResourceStream(resourceName)!)
+        using (var stream = resource)
         using (var buffer = new MemoryStream())
         {
             stream.CopyTo(buffer);
@@ -49,7 +57,7 @@ internal static class IntlLocaleSlotResource
 
         using var payload = new MemoryStream();
         payload.Write(index, 0, index.Length);
-        var patternLocales = DateTimePatternData.Shared.Locales;
+        var patternLocales = EveryLanguage.Data.DateTimePatterns.Locales;
         var blockCount = ReadVarint(index, ref indexPosition);
         var locales = 0;
         var blockEnd = blockArea;
@@ -68,6 +76,7 @@ internal static class IntlLocaleSlotResource
                 patternLocales[locales + i].Split('-')[0].Should().Be(language);
             }
 
+            (rawLength > 0).Should().Be(EveryLanguage.IsEnglish(language) == english, $"{language} has its values in one resource");
             locales += blockLocales;
         }
 

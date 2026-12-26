@@ -6,12 +6,19 @@ using Jint.Native.Intl.Data;
 namespace Jint.Native.Intl;
 
 /// <summary>
-/// The locale data an engine uses unless the host replaces it: embedded CLDR files, with an English fallback.
+/// The locale data an engine uses unless the host replaces it: CLDR's, with the texts of English alone.
 /// </summary>
 /// <remarks>
 /// <para>
+/// The texts of every other language are in the package <c>Jint.Localization</c>, whose <c>UseLocalization</c> installs an instance
+/// of this class that has them. Without it a formatter resolves to an English locale, also for the engine's culture, and
+/// <c>supportedLocalesOf</c> lists no other. Plural rules, collation, segmentation and <c>Intl.Locale</c> know every language.
+/// </para>
+/// <para>
 /// Every member is <c>virtual</c>, so changing one datum means deriving from this class and overriding
-/// that one member. The other twenty are inherited, and nothing has to be delegated by hand.
+/// that one member. The other twenty are inherited, and nothing has to be delegated by hand. A derived class that should keep
+/// every language is built on the provider <c>UseLocalization</c> installed
+/// (<see cref="DefaultCldrProvider(ICldrProvider)"/>).
 /// </para>
 /// <para>
 /// Install the derived instance on <see cref="Options.IntlOptions.CldrProvider"/>; leaving that property
@@ -30,8 +37,8 @@ namespace Jint.Native.Intl;
 /// </para>
 /// <para>
 /// <c>Intl.DateTimeFormat</c> writes its patterns — a component bag's and a <c>dateStyle</c>/<c>timeStyle</c>'s — and
-/// its Gregorian month, weekday, era and am/pm names in the format and stand-alone contexts, from the CLDR 48.2 data
-/// embedded in the engine rather than from this class. A derived class's name answer takes the place of CLDR's where it differs from <see cref="Instance"/>'s
+/// its Gregorian month, weekday, era and am/pm names in the format and stand-alone contexts, from its CLDR 48.2 data
+/// rather than from a member of this class. A derived class's name answer takes the place of CLDR's where it differs from <see cref="Instance"/>'s
 /// answer for the same arguments, in both contexts (see <see cref="ICldrProvider.GetMonthNames"/>); the patterns are
 /// not replaceable.
 /// </para>
@@ -52,7 +59,9 @@ public class DefaultCldrProvider : ICldrProvider
     /// <summary>
     /// Singleton instance of the default provider.
     /// </summary>
-    public static readonly DefaultCldrProvider Instance = new();
+    public static readonly DefaultCldrProvider Instance = new(CldrDataSet.English, isShipped: true);
+
+    private readonly bool _isShipped;
 
     // Caches for immutable locale-dependent data, keyed on every argument the answer is allowed to depend
     // on — which for months and day periods includes the calendar, even though the bodies below read the
@@ -60,22 +69,75 @@ public class DefaultCldrProvider : ICldrProvider
     private static readonly ConcurrentDictionary<string, string[]?> _monthNameCache = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, string[]?> _weekdayNameCache = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, string[]?> _dayPeriodCache = new(StringComparer.Ordinal);
-    private static readonly Lazy<string[]> _supportedCurrencies = new(static () => CurrencyNameData.Shared.GetLocale("en").GetNamedCurrencies());
+    private static readonly Lazy<string[]> _supportedCurrencies = new(static () => CldrDataSet.English.CurrencyNames.GetLocale("en").GetNamedCurrencies());
 
     /// <summary>
     /// Initializes a new instance a derived provider builds on; hosts wanting the data itself read <see cref="Instance"/>.
     /// </summary>
-    protected DefaultCldrProvider()
+    protected DefaultCldrProvider() : this(CldrDataSet.English, isShipped: false)
     {
     }
+
+    /// <summary>
+    /// Initializes a new instance that has the texts of another provider, so that a derived class changes single answers and keeps
+    /// every language.
+    /// </summary>
+    /// <param name="localeData">
+    /// The provider to take the texts of, such as the one <c>UseLocalization</c> of <c>Jint.Localization</c> installed. What it
+    /// overrides is not taken over. One that does not derive from this class has the texts of English.
+    /// </param>
+    /// <example>
+    /// <code>
+    /// sealed class MyProvider(ICldrProvider localeData) : DefaultCldrProvider(localeData)
+    /// {
+    ///     public override string? GetCurrencyDisplayName(string locale, string code)
+    ///         => code == "XCR" ? "credits" : base.GetCurrencyDisplayName(locale, code);
+    /// }
+    ///
+    /// options.UseLocalization();
+    /// options.Intl.CldrProvider = new MyProvider(options.Intl.CldrProvider);
+    /// </code>
+    /// </example>
+    protected DefaultCldrProvider(ICldrProvider localeData) : this(LocaleDataOf(localeData), isShipped: false)
+    {
+    }
+
+    /// <summary>
+    /// What <c>Jint.Localization</c> creates its provider with.
+    /// </summary>
+    /// <param name="localeData">The texts this provider and the formatters of an engine that has it write.</param>
+    /// <param name="isShipped">Whether this is an instance nothing is overridden in (<see cref="IsShipped"/>).</param>
+    internal DefaultCldrProvider(CldrDataSet localeData, bool isShipped)
+    {
+        LocaleData = localeData;
+        _isShipped = isShipped;
+    }
+
+    /// <summary>
+    /// CLDR's texts as this provider answers them, which the formatters read what no member answers from.
+    /// </summary>
+    internal CldrDataSet LocaleData { get; }
+
+    /// <summary>
+    /// The texts a formatter writes with <paramref name="provider"/>: its own, or English for one that does not derive from
+    /// this class.
+    /// </summary>
+    internal static CldrDataSet LocaleDataOf(ICldrProvider? provider)
+        => provider is DefaultCldrProvider shipped ? shipped.LocaleData : CldrDataSet.English;
+
+    /// <summary>
+    /// Whether <paramref name="provider"/> is one of the shared instances Jint and <c>Jint.Localization</c> ship. A host has changed
+    /// nothing in those, so what they answer is what the engine's own tables say and need not be asked for.
+    /// </summary>
+    internal static bool IsShipped(ICldrProvider? provider) => provider is DefaultCldrProvider { _isShipped: true };
 
     // === List Patterns ===
 
     /// <inheritdoc />
     public virtual ListPatterns? GetListPatterns(string locale, string type, string style)
     {
-        // CLDR's patterns of the locale that serves the tag, in every locale cldr-json has.
-        return ListPatternData.Shared.GetLocale(locale).GetPatterns(type, style);
+        // CLDR's patterns of the locale that serves the tag.
+        return LocaleData.ListPatterns.GetLocale(locale).GetPatterns(type, style);
     }
 
     // === Relative Time Patterns ===
@@ -83,15 +145,15 @@ public class DefaultCldrProvider : ICldrProvider
     /// <inheritdoc />
     public virtual RelativeTimePatterns? GetRelativeTimePatterns(string locale, string unit, string style)
     {
-        // CLDR's patterns of the locale that serves the tag, in every locale cldr-json has.
-        return RelativeTimePatternData.Shared.GetLocale(locale).GetPatterns(unit, style);
+        // CLDR's patterns of the locale that serves the tag.
+        return LocaleData.RelativeTimePatterns.GetLocale(locale).GetPatterns(unit, style);
     }
 
     /// <inheritdoc />
     public virtual string? GetRelativeTimeSpecialPhrase(string locale, string unit, int value, bool past, string style)
     {
         // CLDR's relative-type-<n> phrase, which exists for -2 to 2 in some locales ("vorgestern") and for none in others.
-        return RelativeTimePatternData.Shared.GetLocale(locale).GetPhrase(unit, style, past ? -value : value);
+        return LocaleData.RelativeTimePatterns.GetLocale(locale).GetPhrase(unit, style, past ? -value : value);
     }
 
     // === Number Formatting ===
@@ -106,14 +168,14 @@ public class DefaultCldrProvider : ICldrProvider
     public virtual string? GetDefaultNumberingSystem(string locale)
     {
         // CLDR's defaultNumberingSystem for the locale that serves the tag; null where it is Latin.
-        return Data.DefaultNumberingSystemData.Of(locale);
+        return DefaultNumberingSystemData.Of(LocaleData.DateTimePatterns, locale);
     }
 
     /// <inheritdoc />
     public virtual CurrencyData? GetCurrencyData(string locale, string currencyCode)
     {
         // CLDR's names of the locale that serves the tag; a currency it has none for is written as its code.
-        var names = CurrencyNameData.Shared.GetLocale(locale).GetNames(currencyCode);
+        var names = LocaleData.CurrencyNames.GetLocale(locale).GetNames(currencyCode);
         return new CurrencyData
         {
             Symbol = names?.Symbol ?? currencyCode,
@@ -130,7 +192,7 @@ public class DefaultCldrProvider : ICldrProvider
     /// <inheritdoc />
     public virtual UnitPatterns? GetUnitPatterns(string locale, string unit, string style)
     {
-        return UnitPatternData.Shared.GetLocale(locale).GetPatterns(unit, style);
+        return LocaleData.UnitPatterns.GetLocale(locale).GetPatterns(unit, style);
     }
 
     // === Date/Time Formatting ===
@@ -330,7 +392,7 @@ public class DefaultCldrProvider : ICldrProvider
     /// <inheritdoc />
     public virtual string? GetCurrencyDisplayName(string locale, string code)
     {
-        return CurrencyNameData.Shared.GetLocale(locale).GetNames(code.ToUpperInvariant())?.DisplayName;
+        return LocaleData.CurrencyNames.GetLocale(locale).GetNames(code.ToUpperInvariant())?.DisplayName;
     }
 
     /// <inheritdoc />

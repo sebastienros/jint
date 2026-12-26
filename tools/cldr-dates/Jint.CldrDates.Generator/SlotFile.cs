@@ -18,7 +18,7 @@ internal static class SlotFile
 {
     internal const byte FormatVersion = 1;
 
-    internal static PatternFileResult Write(string magic, string cldrVersion, SlotTable data, ParentLocales parents)
+    internal static PatternFileResult Write(string magic, string cldrVersion, SlotTable data, ParentLocales parents, Func<string, bool> holds)
     {
         using var payload = new MemoryStream();
         using var blockArea = new MemoryStream();
@@ -32,11 +32,7 @@ internal static class SlotFile
                 WriteRecord(raw, data.Values[id], parents.ParentOf(id) is { } parent ? data.Values[parent] : null);
             }
 
-            var rawBytes = raw.ToArray();
-            var compressed = PatternFile.Deflate(rawBytes);
-            blocks.Add(new PatternBlock(group.Key, (int) blockArea.Length, compressed.Length, rawBytes.Length, ids));
-            blockArea.Write(compressed);
-            payload.Write(rawBytes);
+            blocks.Add(PatternFile.WriteBlock(group.Key, ids, raw.ToArray(), holds, blockArea, payload));
         }
 
         using var index = new MemoryStream();
@@ -91,10 +87,45 @@ internal static class SlotFile
     }
 
     /// <summary>
-    /// Decodes <paramref name="file"/> the way the loader does, independently of the writer, resolving every locale through
-    /// <paramref name="parents"/>, and requires each to come back exactly as it went in.
+    /// Decodes the two files the way the loader does, independently of the writer, resolving every locale through
+    /// <paramref name="parents"/>, and requires each to be in one of them and to come back exactly as it went in.
     /// </summary>
-    internal static void VerifyRoundTrip(byte[] file, string magic, SlotTable expected, ParentLocales parents)
+    internal static void VerifyRoundTrip(byte[][] files, string magic, SlotTable expected, ParentLocales parents)
+    {
+        var records = new Dictionary<string, List<(int Slot, string Value)>>(StringComparer.Ordinal);
+        foreach (var file in files)
+        {
+            Decode(file, magic, expected, records);
+        }
+
+        var resolved = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        foreach (var id in expected.Values.Keys)
+        {
+            if (!Resolve(id).SequenceEqual(expected.Values[id], StringComparer.Ordinal))
+            {
+                throw new InvalidDataException($"{magic} round trip: {id} does not decode to what was written");
+            }
+        }
+
+        string[] Resolve(string id)
+        {
+            if (resolved.TryGetValue(id, out var values))
+            {
+                return values;
+            }
+
+            values = parents.ParentOf(id) is { } parent ? (string[]) Resolve(parent).Clone() : Enumerable.Repeat("", expected.SlotNames.Length).ToArray();
+            foreach (var (slot, value) in records[id])
+            {
+                values[slot] = value;
+            }
+
+            resolved.Add(id, values);
+            return values;
+        }
+    }
+
+    private static void Decode(byte[] file, string magic, SlotTable expected, Dictionary<string, List<(int Slot, string Value)>> records)
     {
         var reader = new PatternFile.Reader(file);
         if (!reader.ReadBytes(4).SequenceEqual(System.Text.Encoding.ASCII.GetBytes(magic)) || reader.ReadByte() != FormatVersion)
@@ -118,7 +149,6 @@ internal static class SlotFile
             throw new InvalidDataException($"{magic} round trip: the slots differ");
         }
 
-        var records = new Dictionary<string, List<(int Slot, string Value)>>(StringComparer.Ordinal);
         var languages = expected.Values.Keys.GroupBy(PatternFile.LanguageOf).OrderBy(g => g.Key, StringComparer.Ordinal).ToList();
         var blockCount = index.ReadVarint();
         if (blockCount != languages.Count)
@@ -136,6 +166,11 @@ internal static class SlotFile
             if (!string.Equals(language, languages[b].Key, StringComparison.Ordinal) || index.ReadVarint() != ids.Count)
             {
                 throw new InvalidDataException($"{magic} round trip: the blocks differ");
+            }
+
+            if (rawLength == 0)
+            {
+                continue;
             }
 
             var block = new PatternFile.Reader(PatternFile.Inflate(file.AsSpan(blockArea + offset, compressedLength).ToArray(), rawLength));
@@ -161,33 +196,6 @@ internal static class SlotFile
         if (!index.AtEnd)
         {
             throw new InvalidDataException($"{magic} round trip: the index has bytes after its blocks");
-        }
-
-        var resolved = new Dictionary<string, string[]>(StringComparer.Ordinal);
-        foreach (var id in expected.Values.Keys)
-        {
-            var values = Resolve(id);
-            if (!values.SequenceEqual(expected.Values[id], StringComparer.Ordinal))
-            {
-                throw new InvalidDataException($"{magic} round trip: {id} does not decode to what was written");
-            }
-        }
-
-        string[] Resolve(string id)
-        {
-            if (resolved.TryGetValue(id, out var values))
-            {
-                return values;
-            }
-
-            values = parents.ParentOf(id) is { } parent ? (string[]) Resolve(parent).Clone() : Enumerable.Repeat("", slotNames.Length).ToArray();
-            foreach (var (slot, value) in records[id])
-            {
-                values[slot] = value;
-            }
-
-            resolved.Add(id, values);
-            return values;
         }
     }
 }

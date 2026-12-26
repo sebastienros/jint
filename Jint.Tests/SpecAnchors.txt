@@ -250,6 +250,7 @@ ecma262 sec-date-time-string-format
 ecma262 sec-date.parse
 ecma262 sec-date.prototype-@@toprimitive
 ecma262 sec-date.prototype.getdate
+ecma262 sec-date.prototype.gettimezoneoffset
 ecma262 sec-date.prototype.getutcmonth
 ecma262 sec-date.prototype.setdate
 ecma262 sec-date.prototype.setfullyear
@@ -383,6 +384,8 @@ ecma262 sec-getiteratorfrommethod
 ecma262 sec-getmatchindexpair
 ecma262 sec-getmethod
 ecma262 sec-getmodulenamespace
+ecma262 sec-getnamedtimezoneepochnanoseconds
+ecma262 sec-getnamedtimezoneoffsetnanoseconds
 ecma262 sec-getnewtarget
 ecma262 sec-getoptionsobject
 ecma262 sec-getownpropertykeys
@@ -904,6 +907,7 @@ ecma262 sec-typeof-operator
 ecma262 sec-unary-minus-operator-runtime-semantics-evaluation
 ecma262 sec-undefined
 ecma262 sec-updateempty
+ecma262 sec-utc-t
 ecma262 sec-validateandapplypropertydescriptor
 ecma262 sec-validateatomicaccess
 ecma262 sec-validateintegertypedarray
@@ -1011,6 +1015,7 @@ ecma402 sec-datetimeformat-format-record
 ecma402 sec-datetimeformat-range-pattern-format-record
 ecma402 sec-datetimeformat-range-pattern-part-record
 ecma402 sec-datetimeformat-range-pattern-record
+ecma402 sec-defaultlocale
 ecma402 sec-defaultnumberoption
 ecma402 sec-durationsign
 ecma402 sec-formatdatetime
@@ -1084,6 +1089,7 @@ ecma402 sec-issanctionedsingleunitidentifier
 ecma402 sec-isstructurallyvalidlanguagetag
 ecma402 sec-listformatparts
 ecma402 sec-lookupmatcher
+ecma402 sec-lookupsupportedlocales
 ecma402 sec-makelocalerecord
 ecma402 sec-nextunitfractional
 ecma402 sec-numberingsystemsoflocale

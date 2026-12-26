@@ -69,14 +69,15 @@ its unique `5.0.0-consumer-smoke` version and can only restore from the local fe
 
 The shared `html-parser-package-consumer.yml` workflow runs from PR, main and release builds; only
 release sets its `native-aot` input, so the Native AOT publish below runs there alone. Each Linux
-job starts with an empty feed and consumer package cache, then packs Jint, Jint.DevTools, Jint.HtmlParser
-and Jint.Browser. Its two version inputs cover a prerelease and a GA Browser whose parser remains
+job starts with an empty feed and consumer package cache, then packs Jint, Jint.DevTools, Jint.HtmlParser,
+Jint.Localization and Jint.Browser. Its two version inputs cover a prerelease and a GA Browser whose parser remains
 experimental. `verify_packages.py` checks both shipped framework assets, the parser's package policy,
-and Browser's exact dependency on the actual parser version before supplying consumer version properties.
+Browser's exact dependency on the actual parser version and Localization's on the actual Jint version before
+supplying consumer version properties.
 
 The consumer builds and runs on net10.0 and net11.0 with `IncludeBrowser=true`. This adds a packaged
 Browser smoke probe that creates a page, parses HTML, runs script and reads DOM text. For example,
-after packing all four packages with `Version=5.0.0`, run:
+after packing all five packages with `Version=5.0.0`, run:
 
 ```sh
 python3 tools/html-parser-package-consumer/verify_packages.py feed \

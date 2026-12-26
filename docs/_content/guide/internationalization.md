@@ -1,13 +1,13 @@
 ---
 title: "Internationalization"
-description: "Set the culture and the time zone that scripts see, and change locale data."
+description: "Set the culture and the time zone that scripts see, add languages, and change locale data."
 ---
 Set both, so that dates, times and numbers do not depend on the machine:
 
 ```csharp
 var engine = new Engine(options =>
 {
-    options.Culture = CultureInfo.GetCultureInfo("fr-FR");
+    options.Culture = CultureInfo.GetCultureInfo("en-GB");
     options.TimeZone = TimeZoneInfo.Utc;
 });
 
@@ -16,10 +16,23 @@ var text = engine.Evaluate("(1234.5).toLocaleString()").AsString();
 
 `Date`, `Intl.DateTimeFormat` and `Temporal.Now` use `TimeZone` when a script names no zone.
 
+## Languages other than English
+
+Jint alone writes English, whatever culture you set. For every other language add the package
+[`Jint.Localization`](../packages/jint-localization/index.md):
+
+```csharp
+options.UseLocalization();
+```
+
+It also gives scripts the full history of time zones, of which .NET leaves out much on Windows.
+
 ## `Intl` and `Temporal` data
 
-Jint contains the locale data of CLDR 48.2, so names and patterns are the same on every platform. The rules of time
-zones and the order in which `Intl.Collator` sorts come from .NET.
+Names and patterns are those of CLDR 48.2, the same on every platform. The order in which `Intl.Collator` sorts comes
+from .NET.
+
+This is with `Jint.Localization`:
 
 <div data-playground>
 
@@ -51,7 +64,8 @@ Some results differ from a browser:
 | `Options.Temporal.CalendarProvider` | `ICalendarProvider` | The calendars that exist, and their arithmetic |
 
 To change one value, derive from `DefaultCldrProvider`, `DefaultTimeZoneProvider` or `DefaultCalendarProvider`, and
-override one member:
+override one member. A provider that should keep every language is
+[built on the one of the package](../packages/jint-localization/index.md#keep-your-own-settings).
 
 ```csharp
 sealed class MyCldr : DefaultCldrProvider

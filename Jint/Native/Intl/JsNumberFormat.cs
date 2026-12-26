@@ -121,7 +121,7 @@ internal sealed partial class JsNumberFormat : ObjectInstance
         _rangeSeparator = localeData.Patterns.RangeSeparator;
         if (currency is not null)
         {
-            var own = Data.CurrencyNameData.Shared.GetLocale(locale).GetNames(currency);
+            var own = LocaleData.CurrencyNames.GetLocale(locale).GetNames(currency);
             _groupSeparator = own?.GroupSeparator ?? _numberSymbols.CurrencyGroup;
             _decimalSeparator = own?.DecimalSeparator ?? _numberSymbols.CurrencyDecimal;
             _currencyData = currencyData;
@@ -220,6 +220,7 @@ internal sealed partial class JsNumberFormat : ObjectInstance
     /// Gets the CLDR provider from engine options.
     /// </summary>
     private ICldrProvider CldrProvider => _engine.Options.Intl.CldrProvider;
+    private Data.CldrDataSet LocaleData => _engine.Options.Intl.LocaleData;
 
     /// <summary>
     /// Formats a number according to the formatter's locale and options.
@@ -1046,7 +1047,7 @@ internal sealed partial class JsNumberFormat : ObjectInstance
     /// CLDR's compact patterns for this formatter. They have the currency in them beside its symbol or code, where CLDR has
     /// no long form, so the short one is written, as in ICU: <c>$1.2K</c>, but <c>1.2 thousand US dollars</c>.
     /// </summary>
-    private Data.CompactPatterns CompactPatterns => _compactPatterns ??= Data.CompactPatternData.Shared.GetPatterns(
+    private Data.CompactPatterns CompactPatterns => _compactPatterns ??= LocaleData.CompactPatterns.GetPatterns(
         Locale,
         NumberingSystem,
         string.Equals(Style, "currency", StringComparison.Ordinal) && !IsCurrencyName ? Data.CompactForm.Currency
@@ -1278,7 +1279,7 @@ internal sealed partial class JsNumberFormat : ObjectInstance
     {
         var data = _currencyData;
         var other = data?.DisplayName ?? currency;
-        var pattern = Data.CurrencyNameData.Shared.GetLocale(Locale).NamePattern;
+        var pattern = LocaleData.CurrencyNames.GetLocale(Locale).NamePattern;
         return new PluralAffixes(
             "currency",
             new UnitPatterns
@@ -1306,7 +1307,7 @@ internal sealed partial class JsNumberFormat : ObjectInstance
             return new PluralAffixes("unit", patterns);
         }
 
-        var cldrPatterns = Data.UnitPatternData.Shared.GetLocale(Locale).GetPatterns(unit, unitDisplay)!;
+        var cldrPatterns = LocaleData.UnitPatterns.GetLocale(Locale).GetPatterns(unit, unitDisplay)!;
         patterns ??= cldrPatterns;
         return new PluralAffixes("unit", patterns, isPercentSign: IsPercentUnitSign && string.Equals(patterns.Other, cldrPatterns.Other, StringComparison.Ordinal));
     }

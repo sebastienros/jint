@@ -21,7 +21,7 @@ namespace Jint.Tests.Runtime;
 /// </remarks>
 public class IntlDateTimePatternDataTests
 {
-    private const string ResourceName = "Jint.Native.Intl.Data.DateTimePatterns.bin";
+    private const string FileName = "DateTimePatterns.bin";
 
     /// <summary>
     /// The letters ECMA-402's fields map to, as the generator checks them.
@@ -42,19 +42,21 @@ public class IntlDateTimePatternDataTests
         ("sc", "yM", "Y"),
     ];
 
-    private static DateTimePatternData Data => DateTimePatternData.Shared;
+    private static DateTimePatternData Data => EveryLanguage.Data.DateTimePatterns;
 
-    private static Stream OpenResource() => typeof(Engine).Assembly.GetManifestResourceStream(ResourceName)!;
+    private static DateTimePatternData NewData()
+        => new(() => EveryLanguage.OpenResource(FileName), new DateTimePatternData(() => EveryLanguage.OpenEnglishResource(FileName)));
 
     /// <summary>
     /// Decodes the resource independently of the loader and hashes what it holds: the constants the generator wrote
     /// beside it must describe it, or one of the two was regenerated without the other.
     /// </summary>
-    [Test]
-    public void TheEmbeddedResourceIsTheOneItsGeneratedHeaderDescribes()
+    [TestCase(false)]
+    [TestCase(true)]
+    public void TheEmbeddedResourceIsTheOneItsGeneratedHeaderDescribes(bool english)
     {
         byte[] file;
-        using (var stream = OpenResource())
+        using (var stream = english ? EveryLanguage.OpenEnglishResource(FileName) : EveryLanguage.OpenResource(FileName))
         using (var buffer = new MemoryStream())
         {
             stream.CopyTo(buffer);
@@ -88,10 +90,11 @@ public class IntlDateTimePatternDataTests
         var blockEnd = blockArea;
         for (var block = 0; block < blockCount; block++)
         {
-            ReadString(index, ref indexPosition);
+            var language = ReadString(index, ref indexPosition);
             var offset = ReadVarint(index, ref indexPosition);
             var compressedLength = ReadVarint(index, ref indexPosition);
             var rawLength = ReadVarint(index, ref indexPosition);
+            (rawLength > 0).Should().Be(EveryLanguage.IsEnglish(language) == english, $"{language} has its values in one resource");
             var raw = Inflate(file, blockArea + offset, compressedLength, rawLength);
             payload.Write(raw, 0, raw.Length);
             blockEnd = Math.Max(blockEnd, blockArea + offset + compressedLength);
@@ -106,7 +109,7 @@ public class IntlDateTimePatternDataTests
 
         locales.Should().Be(DateTimePatternData.LocaleCount);
         blockEnd.Should().Be(file.Length, "the blocks end where the resource does");
-        Sha256(payload.ToArray()).Should().Be(DateTimePatternData.PayloadSha256);
+        Sha256(payload.ToArray()).Should().Be(english ? DateTimePatternData.EnglishPayloadSha256 : DateTimePatternData.OtherLanguagesPayloadSha256);
     }
 
     [Test]
@@ -719,7 +722,7 @@ public class IntlDateTimePatternDataTests
     [Test]
     public void OnlyTheLanguagesALocaleNeedsAreInflated()
     {
-        var data = new DateTimePatternData(OpenResource);
+        var data = NewData();
         data.ResolveLocale("de-AT").Should().Be("de-AT");
         data.IsLanguageInflated("de").Should().BeFalse();
         data.IsLanguageInflated("und").Should().BeFalse();
@@ -750,7 +753,7 @@ public class IntlDateTimePatternDataTests
     {
         const int Callers = 8;
         string[] tags = ["de-AT", "de-CH", "de", "de-LI"];
-        var data = new DateTimePatternData(OpenResource);
+        var data = NewData();
         using var barrier = new Barrier(Callers);
         var results = new DateTimePatternLocale[Callers][];
         var callers = Enumerable.Range(0, Callers).Select(i => DedicatedThread.RunAsync(() =>

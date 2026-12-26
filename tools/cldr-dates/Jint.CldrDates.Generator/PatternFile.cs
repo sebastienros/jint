@@ -20,7 +20,11 @@ internal static class PatternFile
 
     internal static ReadOnlySpan<byte> Magic => "JDTP"u8;
 
-    internal static PatternFileResult Write(string cldrVersion, List<CldrLocale> locales, ParentLocales parents)
+    /// <param name="cldrVersion">The CLDR version.</param>
+    /// <param name="locales">Every locale.</param>
+    /// <param name="parents">Each locale's parent.</param>
+    /// <param name="holds">Whether the file has the block of a language, or names its locales and leaves it to the other file.</param>
+    internal static PatternFileResult Write(string cldrVersion, List<CldrLocale> locales, ParentLocales parents, Func<string, bool> holds)
     {
         var byId = locales.ToDictionary(l => l.Id, StringComparer.Ordinal);
         using var payload = new MemoryStream();
@@ -37,11 +41,7 @@ internal static class PatternFile
                 WriteRecord(raw, locale, parents.ParentOf(locale.Id) is { } parent ? byId[parent] : null);
             }
 
-            var rawBytes = raw.ToArray();
-            var compressed = Deflate(rawBytes);
-            blocks.Add(new PatternBlock(group.Key, (int) blockArea.Length, compressed.Length, rawBytes.Length, ids));
-            blockArea.Write(compressed);
-            payload.Write(rawBytes);
+            blocks.Add(WriteBlock(group.Key, ids, raw.ToArray(), holds, blockArea, payload));
         }
 
         using var index = new MemoryStream();
@@ -95,6 +95,24 @@ internal static class PatternFile
         payload.CopyTo(hashed);
 
         return new PatternFileResult(file.ToArray(), indexRaw.Length, indexCompressed.Length, blocks, exceptions.Count, Convert.ToHexStringLower(SHA256.HashData(hashed.ToArray())));
+    }
+
+    /// <summary>
+    /// Deflates a language's records to the end of <paramref name="blockArea"/>, or writes nothing and answers a block of no bytes
+    /// where the file does not hold the language.
+    /// </summary>
+    internal static PatternBlock WriteBlock(string language, List<string> ids, byte[] raw, Func<string, bool> holds, Stream blockArea, Stream payload)
+    {
+        var offset = (int) blockArea.Length;
+        if (!holds(language))
+        {
+            return new PatternBlock(language, offset, 0, 0, ids);
+        }
+
+        var compressed = Deflate(raw);
+        blockArea.Write(compressed);
+        payload.Write(raw);
+        return new PatternBlock(language, offset, compressed.Length, raw.Length, ids);
     }
 
     internal static string LanguageOf(string id)
@@ -166,10 +184,22 @@ internal static class PatternFile
     }
 
     /// <summary>
-    /// Decodes <paramref name="file"/> the way the loader does, independently of the writer, and requires every locale
-    /// to come back exactly as it went in.
+    /// Decodes the two files the way the loader does, independently of the writer, and requires each locale to be in one of them
+    /// and to come back exactly as it went in.
     /// </summary>
-    internal static void VerifyRoundTrip(byte[] file, List<CldrLocale> expected)
+    internal static void VerifyRoundTrip(byte[][] files, List<CldrLocale> expected)
+    {
+        var records = new Dictionary<string, DecodedRecord>(StringComparer.Ordinal);
+        var parents = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var file in files)
+        {
+            Decode(file, records, parents);
+        }
+
+        VerifyRecords(records, parents, expected);
+    }
+
+    private static void Decode(byte[] file, Dictionary<string, DecodedRecord> records, Dictionary<string, string> parents)
     {
         var reader = new Reader(file);
         if (!reader.ReadBytes(4).SequenceEqual(Magic.ToArray()) || reader.ReadByte() != FormatVersion)
@@ -192,7 +222,6 @@ internal static class PatternFile
             }
         }
 
-        var records = new Dictionary<string, DecodedRecord>(StringComparer.Ordinal);
         var blockCount = index.ReadVarint();
         for (var b = 0; b < blockCount; b++)
         {
@@ -205,6 +234,11 @@ internal static class PatternFile
             for (var l = 0; l < localeCount; l++)
             {
                 var id = index.ReadString();
+                if (rawLength == 0)
+                {
+                    continue;
+                }
+
                 var record = new DecodedRecord(new string[slotCount]);
                 var count = block.ReadVarint();
                 var slot = -1;
@@ -249,18 +283,20 @@ internal static class PatternFile
             }
         }
 
-        var parents = new Dictionary<string, string>(StringComparer.Ordinal);
         var parentCount = index.ReadVarint();
         for (var i = 0; i < parentCount; i++)
         {
-            parents.Add(index.ReadString(), index.ReadString());
+            parents[index.ReadString()] = index.ReadString();
         }
 
         if (!index.AtEnd)
         {
             throw new InvalidDataException("round trip: trailing bytes in the index");
         }
+    }
 
+    private static void VerifyRecords(Dictionary<string, DecodedRecord> records, Dictionary<string, string> parents, List<CldrLocale> expected)
+    {
         var resolved = new Dictionary<string, (string[] Slots, SortedDictionary<string, string> Formats, SortedDictionary<IntervalKey, string> Intervals)>(StringComparer.Ordinal);
         foreach (var locale in expected)
         {
@@ -341,6 +377,11 @@ internal static class PatternFile
 
     internal static byte[] Inflate(byte[] compressed, int rawLength)
     {
+        if (rawLength == 0)
+        {
+            return [];
+        }
+
         using var inflate = new DeflateStream(new MemoryStream(compressed), CompressionMode.Decompress);
         var raw = new byte[rawLength];
         inflate.ReadExactly(raw);
