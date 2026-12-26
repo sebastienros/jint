@@ -27,6 +27,20 @@ public class TimeSystemTests
         engine.Evaluate($"new Date({input}).toLocaleTimeString('en-GB')").AsString().Should().Be(expected == 949359661001 ? "01:01:01" : "00:00:00");
     }
 
+    /// <summary>
+    /// The clocks of Helsinki went from 0:00:00 to 0:20:11 on 1 May 1921. A local time between the two has the offset before.
+    /// </summary>
+    [Theory]
+    [InlineData("1921, 3, 30, 23, 59, 59", -1535938790000)]
+    [InlineData("1921, 4, 1, 0, 10, 0", -1535938189000)]
+    [InlineData("1921, 4, 1, 0, 20, 11", -1535938789000)]
+    public void ATimeSystemOfTheHostGivesTheOffsetsAtAChangeOfClocks(string input, long expected)
+    {
+        var engine = new Engine(options => options.TimeSystem = new HelsinkiInWinter());
+
+        engine.Evaluate($"new Date({input}) * 1").AsNumber().Should().Be(expected);
+    }
+
     [Fact]
     public void CanUseTimeProvider()
     {

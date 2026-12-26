@@ -262,6 +262,46 @@ public class HostLocalizationTimeZoneTests
     }
 
     /// <summary>
+    /// https://tc39.es/ecma262/#sec-utc-t reads a local time that a change of clocks skips or repeats with the offset before the
+    /// change, which is what Temporal calls compatible.
+    /// </summary>
+    [Theory]
+    [InlineData("America/New_York", "2024-03-10", "01:59", "2024-03-10T06:59:00.000Z")]
+    [InlineData("America/New_York", "2024-03-10", "02:00", "2024-03-10T07:00:00.000Z")]
+    [InlineData("America/New_York", "2024-03-10", "02:30", "2024-03-10T07:30:00.000Z")]
+    [InlineData("America/New_York", "2024-03-10", "03:00", "2024-03-10T07:00:00.000Z")]
+    [InlineData("America/New_York", "2024-11-03", "00:59", "2024-11-03T04:59:00.000Z")]
+    [InlineData("America/New_York", "2024-11-03", "01:00", "2024-11-03T05:00:00.000Z")]
+    [InlineData("America/New_York", "2024-11-03", "01:30", "2024-11-03T05:30:00.000Z")]
+    [InlineData("America/New_York", "2024-11-03", "02:00", "2024-11-03T07:00:00.000Z")]
+    [InlineData("Europe/Helsinki", "2024-03-31", "02:59", "2024-03-31T00:59:00.000Z")]
+    [InlineData("Europe/Helsinki", "2024-03-31", "03:00", "2024-03-31T01:00:00.000Z")]
+    [InlineData("Europe/Helsinki", "2024-03-31", "03:30", "2024-03-31T01:30:00.000Z")]
+    [InlineData("Europe/Helsinki", "2024-03-31", "04:00", "2024-03-31T01:00:00.000Z")]
+    [InlineData("Europe/Helsinki", "2024-10-27", "02:59", "2024-10-26T23:59:00.000Z")]
+    [InlineData("Europe/Helsinki", "2024-10-27", "03:00", "2024-10-27T00:00:00.000Z")]
+    [InlineData("Europe/Helsinki", "2024-10-27", "03:30", "2024-10-27T00:30:00.000Z")]
+    [InlineData("Europe/Helsinki", "2024-10-27", "04:00", "2024-10-27T02:00:00.000Z")]
+    public void ALocalTimeAtAChangeOfClocksHasTheOffsetBeforeIt(string timeZone, string date, string time, string instant)
+    {
+        foreach (var localized in new[] { true, false })
+        {
+            NewEngine(timeZone, localized).Evaluate($$"""
+                (([year, month, day], [hour, minute]) => {
+                    const set = new Date(year, month - 1, day, 12);
+                    set.setHours(hour, minute);
+                    return [
+                        new Date(year, month - 1, day, hour, minute),
+                        Date.parse("{{date}}T{{time}}:00"),
+                        set,
+                        Temporal.PlainDateTime.from("{{date}}T{{time}}").toZonedDateTime(Temporal.Now.timeZoneId()).epochMilliseconds,
+                    ].map(value => new Date(value).toISOString()).join();
+                })("{{date}}".split("-").map(Number), "{{time}}".split(":").map(Number))
+                """).AsString().Should().Be($"{instant},{instant},{instant},{instant}", localized ? "with the package" : "without the package");
+        }
+    }
+
+    /// <summary>
     /// https://tc39.es/ecma262/#sec-date.prototype.gettimezoneoffset is a division, so the seconds of Helsinki's local mean time,
     /// 1:39:49, are a fraction of a minute.
     /// </summary>
