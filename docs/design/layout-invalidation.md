@@ -57,7 +57,9 @@ Subtrees follow old child snapshots as well as current links, and ancestor row t
 When selectors prove a child-list edit local, unaffected siblings retain rendering and exact row
 measurements; membership and changed subtrees do not. Text-control state is explicit native evidence,
 not an attribute mutation, and semantic selector dependencies retain their global fallback.
-Only rendered flags, exact row counts and child snapshots are retained. The row count of a wrapping flex row, and of a
+Only what each element adds to the box tree, exact row counts and the children of each box are retained. A change to an
+element or its child list drops the children of the box around it, which is above a `display: contents` parent
+(`SizeMeasurements.InvalidateHolders`). The row count of a wrapping flex row, and of a
 box whose height comes from its `aspect-ratio`, depends on
 its width, which a change outside its subtree can move only through its couplings (`SizeQuery.WidthCouplings`): a flex
 row or grid that is the parent of one of its inclusive ancestors — through its child list, its children's own styles,

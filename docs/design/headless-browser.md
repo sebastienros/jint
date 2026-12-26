@@ -222,7 +222,7 @@ Every element gets a deterministic synthetic box — the "flat renderer" — so 
 in tree order and the row `[i·R, (i+1)·R)` with `R = 16`; its box starts at that row, is
 `R × (1 + rendered descendants)` tall and the viewport wide. Boxes therefore nest exactly as the tree does and
 never straddle, and the deepest box containing a point is always the owner of the row the point falls in — so
-a hit test is a division, the centre of a leaf hits the leaf, the centre of a container hits a descendant as a
+the centre of a leaf hits the leaf, the centre of a container hits a descendant as a
 browser does, and the click bubbles back up. Rendered is HTML's set minus what a rendering would have needed:
 `<head>` and its subtree, `<script>`/`<style>`/`<template>`/`<noscript>` wherever they sit, and whatever the
 accessibility layer's `ElementVisibility` calls not rendered (`hidden`, `display: none`); `aria-hidden` does
@@ -235,8 +235,7 @@ origin.
 other; direct children share vertical space, with stretch/start/center/end cross-axis alignment inside their
 line. Their synthetic intrinsic sizes still come from rows, not fonts. DOM and protocol rectangles,
 offsets, hit testing and resize observations share those boxes. Margins, `row-gap`, `align-content`, main-axis
-justification, ordering and positioned layout remain outside this model. The original ordinal fast path remains for
-documents without horizontal flex rows.
+justification, ordering and positioned layout remain outside this model.
 
 **Scrolling is virtual and is the only state the model keeps.** A page holds a `scrollY` clamped to its
 document; `window.scrollTo`/`scrollBy`/`scroll`, `element.scrollIntoView`, `DOM.scrollIntoViewIfNeeded` and a

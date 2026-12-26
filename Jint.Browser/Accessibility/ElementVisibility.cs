@@ -422,6 +422,11 @@ internal sealed class ElementVisibility
         var work = new CssValueWork(token, () => _work?.Check());
         var block = CssDeclarationBlock.Parse(style, CssDeclarationContext.Style, null, work, token);
         var display = block.ResolveProperty("display", work)?.Value;
+        if (string.Equals(display, "contents", StringComparison.OrdinalIgnoreCase) && !NativeCssQuery.SupportsDisplayContents(element))
+        {
+            display = "none";
+        }
+
         var visibility = block.ResolveProperty("visibility", work)?.Value;
         _work?.Check();
         return (display, visibility);

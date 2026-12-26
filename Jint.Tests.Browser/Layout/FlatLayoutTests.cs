@@ -296,6 +296,48 @@ public class FlatLayoutTests
         (await Rect(page, "document.getElementById('inner')")).Should().Be($"0,{3 * Row},1280,{Row}");
     }
 
+    /// <summary>
+    /// One model answers every reader of a box: what the host reads, what script reads, what an observer reports and what
+    /// a pointer hits. Edge puts the button at the same x.
+    /// </summary>
+    [TestCase("<div style='padding-left:40px'>{0}</div>", 40, 1240)]
+    [TestCase("<div style='padding-right:40px'>{0}</div>", 0, 1240)]
+    [TestCase("<div style='border:3px solid'>{0}</div>", 3, 1274)]
+    [TestCase("<div style='border-left:3px solid;padding:0 5px 0 10%'>{0}</div>", 131, 1144)]
+    [TestCase("<div style='padding-left:40px;width:300px'>{0}</div>", 40, 300)]
+    public async Task EveryReaderOfABoxInsideAPaddedParentAgrees(string parent, double x, double width)
+    {
+        await using var browser = new global::Jint.Browser.Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<body style='margin:0'>" + string.Format(parent, "<div id=target>go</div>"));
+
+        var box = (await page.BoundingBoxAsync("#target"))!.Value;
+        (box.X, box.Width).Should().Be((x, width));
+        (await Rect(page, "document.getElementById('target')")).Should().Be($"{box.X},{box.Y},{box.Width},{box.Height}");
+        await page.EvaluateAsync("""
+            new IntersectionObserver(entries => {
+              const r = entries[0].boundingClientRect;
+              window.observed = [r.x, r.y, r.width, r.height].join();
+            }).observe(document.getElementById('target'));
+            document.addEventListener('mousedown', e => window.pressed = e.target.id);
+            void 0
+            """);
+        (await page.EvaluateAsync<string>("observed")).Should().Be($"{box.X},{box.Y},{box.Width},{box.Height}");
+
+        foreach (var (at, hit) in new[] { (box.X - 1, false), (box.X, true), (box.X + box.Width - 1, true), (box.X + box.Width, false) })
+        {
+            if (at is < 0 or >= 1280) continue;
+            await page.MouseMoveAsync(at, box.Y + 1);
+            await page.MouseDownAsync();
+            await page.MouseUpAsync();
+            (await page.EvaluateAsync<string>("pressed")).Should().Be(hit ? "target" : "", $"the press is at {at}");
+            (await page.RunOnLoopAsync(engine => PageRuntime.Find(engine)!.Layout.Current().ElementFromPoint(at, box.Y + 1)?.GetAttribute("id")))
+                .Should().Be(hit ? "target" : null, $"a finger is at {at}");
+        }
+
+        page.Errors.Should().BeEmpty();
+    }
+
     [Test]
     public async Task SizeOnlyQueriesMeasureLiveSubtreesAndZeroWidthViewports()
     {

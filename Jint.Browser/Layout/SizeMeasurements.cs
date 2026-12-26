@@ -6,8 +6,8 @@ namespace Jint.Browser.Layout;
 // Widths, stretched heights and placement are query-owned because they can depend on siblings.
 internal sealed class SizeMeasurements
 {
-    internal readonly Dictionary<Element, IReadOnlyList<Element>> Children = new(ReferenceEqualityComparer.Instance);
-    internal readonly Dictionary<Element, bool> Rendered = new(ReferenceEqualityComparer.Instance);
+    internal readonly Dictionary<Element, BoxChildren> Children = new(ReferenceEqualityComparer.Instance);
+    internal readonly Dictionary<Element, BoxKind> Boxes = new(ReferenceEqualityComparer.Instance);
     internal readonly Dictionary<Element, int> Rows = new(ReferenceEqualityComparer.Instance);
 
     // The rows whose retained count took a width — a wrapping row's from its lines, a box's with an aspect ratio from its
@@ -238,19 +238,26 @@ internal sealed class SizeMeasurements
         }
 
         Element? item = null;
-        for (Element? point = changed; point is not null; item = point, point = point.ParentNode as Element)
+        for (Element? point = changed; point is not null; point = point.ParentNode as Element)
         {
             if ((++work & 255) == 0) { token.ThrowIfCancellationRequested(); checkpoint(); }
             if (couplings.TryGetValue(point, out var coupling) && Reaches(point, coupling, item, changed))
             {
                 Drop(point, coupling, checkpoint, token, ref work);
             }
+
+            // An element without a box of its own is no item: a change to it is one to the items of what is above it.
+            if (!IsContents(point)) item = point;
         }
     }
 
-    // Whether a change at changed, whose way down from point passes through item (null when changed is point: its child
-    // list), can move the widths of the rows coupled through point. A change to a flex row's item whose old size is known
-    // is queued for the next query to check instead.
+    // Whether element was display: contents when it was last measured, so that its children stand in its parent's box.
+    private bool IsContents(Element element) => Boxes.TryGetValue(element, out var kind) && kind == BoxKind.Contents;
+
+    // Whether a change at changed, whose way down from point passes through item, can move the widths of the rows coupled
+    // through point. No item means that the change is to which items point has: changed is point, or a box-less element
+    // whose children are its items. A change to a flex row's item whose old size is known is queued for the next query to
+    // check instead.
     private bool Reaches(Element point, Coupling coupling, Element? item, Element changed)
     {
         if (coupling.Absolute || item is null)
@@ -297,16 +304,29 @@ internal sealed class SizeMeasurements
         checkpoint();
         // Only used when selector dependencies prove that a child-list edit cannot change
         // existing siblings' rendering. Flex sizes and positions are never retained.
-        Children.Remove(parent);
         var work = 0;
         InvalidateWidthDependent(parent, checkpoint, token, ref work);
-        for (Element? ancestor = parent; ancestor is not null; ancestor = ancestor.ParentNode as Element)
+        InvalidateHolders(parent, checkpoint, token, ref work);
+        token.ThrowIfCancellationRequested();
+    }
+
+    // Drops what a change among the children of parent, or to whether one has a box, can move above it: the children of
+    // the box that holds them, which is above parent when that has none of its own, and the counts of every ancestor.
+    private void InvalidateHolders(Element? parent, Action checkpoint, CancellationToken token, ref int work)
+    {
+        var holds = true;
+        for (var ancestor = parent; ancestor is not null; ancestor = ancestor.ParentNode as Element)
         {
             if ((++work & 255) == 0) { token.ThrowIfCancellationRequested(); checkpoint(); }
+            if (holds)
+            {
+                Children.Remove(ancestor);
+                holds = IsContents(ancestor);
+            }
+
             Rows.Remove(ancestor);
             WidthChecked?.Remove(ancestor);
         }
-        token.ThrowIfCancellationRequested();
     }
 
     internal void Invalidate(Element root, Action checkpoint, CancellationToken token)
@@ -331,7 +351,7 @@ internal sealed class SizeMeasurements
                 if ((++work & 255) == 0) { token.ThrowIfCancellationRequested(); checkpoint(); }
                 if (child is Element next) pending.Push(next);
             }
-            Rendered.Remove(element);
+            Boxes.Remove(element);
             Rows.Remove(element);
             WidthChecked?.Remove(element);
             Forget(element);
@@ -345,12 +365,43 @@ internal sealed class SizeMeasurements
                 }
             }
         }
-        for (var ancestor = root.ParentNode as Element; ancestor is not null; ancestor = ancestor.ParentNode as Element)
-        {
-            if ((++work & 255) == 0) { token.ThrowIfCancellationRequested(); checkpoint(); }
-            Rows.Remove(ancestor);
-            WidthChecked?.Remove(ancestor);
-        }
+        InvalidateHolders(root.ParentNode as Element, checkpoint, token, ref work);
         token.ThrowIfCancellationRequested();
+    }
+}
+
+/// <summary>What an element adds to the box tree (https://drafts.csswg.org/css-display-3/#box-generation).</summary>
+internal enum BoxKind : byte
+{
+    /// <summary>Nothing, and nothing inside it does: it is not rendered.</summary>
+    None,
+
+    /// <summary>A box, which holds the boxes of its content.</summary>
+    Box,
+
+    /// <summary>No box of its own: <c>display: contents</c> puts its children in its place in the box around it.</summary>
+    Contents,
+}
+
+/// <summary>
+/// The elements whose boxes are directly inside <paramref name="parent"/>'s, in tree order, found as far as a query has
+/// asked: its rendered child elements, with the children of one that has no box of its own (<see cref="BoxKind.Contents"/>)
+/// in its place.
+/// </summary>
+internal sealed class BoxChildren(Element parent) : List<Element>
+{
+    /// <summary>The node to look at next, or <see langword="null"/> when every child is found.</summary>
+    internal Node? Next { get; private set; } = parent.FirstChild;
+
+    /// <summary>Moves past <see cref="Next"/>, to its own children first when they stand in its place.</summary>
+    internal void Advance(bool enter)
+    {
+        var node = Next!;
+        Next = enter ? node.FirstChild : null;
+        while (Next is null && !ReferenceEquals(node, parent))
+        {
+            Next = node.NextSibling;
+            node = node.ParentNode!;
+        }
     }
 }

@@ -403,6 +403,37 @@ public sealed class FlexLineLayoutTests
           <div id="wrap" style="flex: 1 1 0%">{groups}</div>
         </div>
         """, "document.getElementById('sibling').textContent = 'x'", 48, 80)]
+    // An element without a box of its own stands between the row or the sibling and the container that couples them.
+    [TestCase("""
+        <div style="display: grid; grid-template-columns: 100px 300px">
+          <div style="display: contents"><div id="sibling">first</div></div>
+          <div id="wrap">{groups}</div>
+        </div>
+        """, "document.getElementById('sibling').style.gridColumn = '2'", 48, 80)]
+    [TestCase("""
+        <div style="display: flex; width: 400px">
+          <div style="display: contents"><div id="sibling" style="flex: 0 0 100px">side</div></div>
+          <div style="display: contents"><div style="flex: 1"><div id="wrap">{groups}</div></div></div>
+        </div>
+        """, "document.getElementById('sibling').style.flexBasis = '300px'", 48, 80)]
+    [TestCase("""
+        <div style="display: flex; width: 400px">
+          <div style="display: contents"><div style="display: flex"><button id="sibling" style="width: 100px">tool</button></div></div>
+          <div style="flex: 1"><div id="wrap">{groups}</div></div>
+        </div>
+        """, "document.getElementById('sibling').style.width = '300px'", 48, 80)]
+    [TestCase("""
+        <div style="display: flex; width: 400px">
+          <div id="sibling"><div style="flex: 0 0 300px">side</div></div>
+          <div style="flex: 1"><div id="wrap">{groups}</div></div>
+        </div>
+        """, "document.getElementById('sibling').style.display = 'contents'", 48, 80)]
+    [TestCase("""
+        <div style="display: flex; width: 400px">
+          <div id="sibling" style="display: contents"><div style="flex: 0 0 300px">side</div></div>
+          <div style="flex: 1"><div id="wrap">{groups}</div></div>
+        </div>
+        """, "document.getElementById('sibling').style.display = 'block'", 80, 48)]
     public async Task RetainedRowsFollowAWrappingRowThroughItsCouplings(string markup, string change, double before, double after)
     {
         await using var browser = new global::Jint.Browser.Browser(new BrowserOptions { Viewport = new(400, 300) });
