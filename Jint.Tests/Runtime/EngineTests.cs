@@ -1887,7 +1887,7 @@ var prep = function (fn) { fn(); };
         var PDT = _pacificTimeZone;
         var FR = new CultureInfo("fr-FR");
 
-        var engine = new Engine(options => options.LocalTimeZone(PDT).Culture(FR))
+        var engine = EveryLanguage.NewEngine(options => options.LocalTimeZone(PDT).Culture(FR))
                 .SetValue("log", new Action<object>(Console.WriteLine))
                 .SetValue("assert", new Action<bool>(static value => value.Should().BeTrue()))
                 .SetValue("equal", new Action<object, object>(static (expected, actual) =>
@@ -1902,9 +1902,10 @@ var prep = function (fn) { fn(); };
                     equal('Mon Jun 01 2015 05:00:00 GMT-0700 (' + daylightName + ')', d.toString());
                     equal('Mon Jun 01 2015', d.toDateString());
                     equal('05:00:00 GMT-0700 (' + daylightName + ')', d.toTimeString());
-                    // ECMA-402 compliant: numeric defaults used when no options specified
-                    equal('1/6/2015, 05:00:00', d.toLocaleString());
-                    equal('1/6/2015', d.toLocaleDateString());
+                    // ECMA-402 compliant: numeric defaults used when no options specified, written with
+                    // fr's own CLDR pattern (dd/MM/y, and a space before the time), as ICU writes them
+                    equal('01/06/2015 05:00:00', d.toLocaleString());
+                    equal('01/06/2015', d.toLocaleDateString());
                     equal('05:00:00', d.toLocaleTimeString());
             ");
     }
@@ -1934,7 +1935,7 @@ var prep = function (fn) { fn(); };
         var PDT = _pacificTimeZone;
         var FR = new CultureInfo("fr-FR");
 
-        new Engine(options => options.LocalTimeZone(PDT).Culture(FR))
+        EveryLanguage.NewEngine(options => options.LocalTimeZone(PDT).Culture(FR))
             .SetValue("log", new Action<object>(Console.WriteLine))
             .SetValue("assert", new Action<bool>(static value => value.Should().BeTrue()))
             .SetValue("equal", new Action<object, object>(static (expected, actual) =>
@@ -1991,7 +1992,7 @@ var prep = function (fn) { fn(); };
         var PDT = _pacificTimeZone;
         var FR = new CultureInfo("fr-FR");
 
-        var engine = new Engine(options => options.LocalTimeZone(PDT).Culture(FR))
+        var engine = EveryLanguage.NewEngine(options => options.LocalTimeZone(PDT).Culture(FR))
             .SetValue("log", new Action<object>(Console.WriteLine))
             .SetValue("assert", new Action<bool>(static value => value.Should().BeTrue()))
             .SetValue("equal", new Action<object, object>(static (expected, actual) =>

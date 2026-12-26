@@ -1,5 +1,7 @@
 #nullable enable
 
+using Jint.Native.Intl;
+
 namespace Jint.Tests.Runtime;
 
 /// <summary>
@@ -12,9 +14,8 @@ namespace Jint.Tests.Runtime;
 /// Until issue #4159 only the region subtag was read, so a tag without one fell straight to <c>001</c>
 /// (<c>en</c> was Monday, where <c>en-US</c> is Sunday) and neither keyword was looked at. test262's
 /// <c>intl402/Locale/prototype/getWeekInfo/*-region*.js</c> files pin the priority order with real
-/// regions; the malformed and unknown keyword values are pinned here. On this branch <c>getWeekInfo</c>
-/// reads the embedded CLDR week data directly and never asks the configured <c>ICldrProvider</c>, so the
-/// provider tests <c>main</c> has for this change have nothing to exercise here.
+/// regions; the malformed and unknown keyword values, and the embedded-data fallback a provider with no
+/// opinion takes, are pinned here.
 /// </remarks>
 public class IntlLocaleRegionPreferenceTests
 {
@@ -118,5 +119,48 @@ public class IntlLocaleRegionPreferenceTests
     {
         FirstDay("en-u-fw-sun-rg-gbzzzz").Should().Be(7);
         Weekend("en-u-fw-sun-rg-afzzzz").Should().Be("[4,5]");
+    }
+
+    /// <summary>
+    /// A provider that answers null for a locale leaves getWeekInfo on the embedded CLDR week data, and
+    /// that fallback picks its region the same way the default provider does.
+    /// </summary>
+    [Fact]
+    public void AProviderWithNoOpinionFallsBackThroughTheSameRegionPreference()
+    {
+        var engine = new Engine(options => options.Intl.CldrProvider = new NoWeekInfo());
+
+        engine.Evaluate("new Intl.Locale('en').getWeekInfo().firstDay").AsNumber().Should().Be(7);
+        engine.Evaluate("new Intl.Locale('en-US-u-rg-gbzzzz').getWeekInfo().firstDay").AsNumber().Should().Be(1);
+        engine.Evaluate("JSON.stringify(new Intl.Locale('en-u-sd-afgh').getWeekInfo().weekend)").AsString().Should().Be("[4,5]");
+    }
+
+    /// <summary>
+    /// The week data is CLDR 48.2's, in which Iceland's week starts on Sunday; CLDR 47 and the data Jint
+    /// carried before said Monday. It is the one region whose week that refresh moved.
+    /// </summary>
+    [Theory]
+    [InlineData("is-IS")]
+    [InlineData("is")]
+    [InlineData("en-US-u-rg-iszzzz")]
+    public void IcelandsWeekStartsOnSunday(string tag)
+    {
+        FirstDay(tag).Should().Be(7);
+        Weekend(tag).Should().Be("[6,7]");
+    }
+
+    /// <summary>A host calling the default provider directly gets the same region the script does.</summary>
+    [Fact]
+    public void TheDefaultProviderPicksTheSameRegion()
+    {
+        DefaultCldrProvider.Instance.GetWeekInfo("en-US-u-rg-gbzzzz")!.FirstDay.Should().Be(DayOfWeek.Monday);
+        DefaultCldrProvider.Instance.GetWeekInfo("en")!.FirstDay.Should().Be(DayOfWeek.Sunday);
+        DefaultCldrProvider.Instance.GetWeekInfo("fa")!.Weekend.Should().Equal(DayOfWeek.Friday);
+        DefaultCldrProvider.Instance.GetWeekInfo("is-IS")!.FirstDay.Should().Be(DayOfWeek.Sunday);
+    }
+
+    private sealed class NoWeekInfo : DefaultCldrProvider
+    {
+        public override WeekInfo? GetWeekInfo(string locale) => null;
     }
 }

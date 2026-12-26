@@ -5,9 +5,10 @@ using Jint.Native.Intl;
 namespace Jint.Tests.Runtime;
 
 /// <summary>
-/// A host provider that answers what a test overrides and delegates the rest. <see cref="DefaultCldrProvider"/> is sealed
-/// on this branch, so a host writes the delegation itself, as <c>Jint.Tests.Test262</c>'s sample provider does too.
+/// A host provider that answers what a test overrides and delegates the rest, as hosts wrote it when
+/// <see cref="DefaultCldrProvider"/> was sealed, before 4.20.
 /// </summary>
+#pragma warning disable CS0618 // the members that nothing asks for any more belong to the interface
 internal abstract class DelegatingCldrProvider : ICldrProvider
 {
     private static readonly DefaultCldrProvider Fallback = DefaultCldrProvider.Instance;
