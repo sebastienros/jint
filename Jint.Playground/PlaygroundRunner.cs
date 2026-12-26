@@ -100,6 +100,7 @@ internal sealed class PlaygroundRunner
 
             // The formatter tells a class from a function by its text, and a browser's engine always has the text.
             o.RetainFunctionSourceText = true;
+            o.UseLocalization();
             if (culture is not null)
             {
                 o.Culture = culture;

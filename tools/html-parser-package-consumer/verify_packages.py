@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check package contents, exact Browser pin, and fresh-feed restore provenance."""
+"""Check package contents, the exact dependencies of Browser and Localization, and fresh-feed restore provenance."""
 import argparse
 import base64
 import hashlib
@@ -11,12 +11,18 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 FEED = ROOT / "artifacts/html-parser-package-consumer/feed"
 CONSUMER = ROOT / "tools/html-parser-package-consumer"
-IDS = ("Jint", "Jint.DevTools", "Jint.HtmlParser", "Jint.Browser")
+IDS = ("Jint", "Jint.DevTools", "Jint.HtmlParser", "Jint.Localization", "Jint.Browser")
 
 
 def require(condition, message):
     if not condition:
         raise SystemExit(message)
+
+
+def asset(package_id, framework):
+    # One assembly of Jint.Localization serves every target framework.
+    folder = "netstandard2.0" if package_id == "Jint.Localization" else framework
+    return f"lib/{folder}/{package_id}.dll"
 
 
 def packages():
@@ -43,7 +49,7 @@ def verify_feed(packed, version, frameworks):
         expected = expected_parser if package_id == "Jint.HtmlParser" else version
         require(metadata.findtext("metadata/version") == expected, f"Wrong version: {package_id}")
         for framework in frameworks:
-            require(f"lib/{framework}/{package_id}.dll" in contents, f"Missing {package_id}/{framework} asset")
+            require(asset(package_id, framework) in contents, f"Missing {package_id}/{framework} asset")
     _, browser, _ = packed["Jint.Browser"]
     for framework in frameworks:
         group = browser.find(f"metadata/dependencies/group[@targetFramework='{framework}']")
@@ -51,6 +57,11 @@ def verify_feed(packed, version, frameworks):
         dependency = group.find("dependency[@id='Jint.HtmlParser']")
         require(dependency is not None and dependency.get("version") == f"[{parser_version}]",
                 f"Browser must pin the actual parser version for {framework}")
+    _, localization, contents = packed["Jint.Localization"]
+    dependency = localization.find("metadata/dependencies/group[@targetFramework='.NETStandard2.0']/dependency[@id='Jint']")
+    require(dependency is not None and dependency.get("version") == f"[{version}]",
+            "Localization must pin the actual Jint version")
+    require("README.md" in contents and "CREDITS.txt" in contents, "Localization package documentation/license missing")
     _, parser, contents = packed["Jint.HtmlParser"]
     require("README.md" in contents and "licenses/ValueStringBuilder.LICENSE.txt" in contents,
             "Parser package documentation/license missing")
@@ -72,7 +83,7 @@ def verify_restore(packed, frameworks, browser):
         for framework in frameworks:
             require(key in assets["targets"][framework], f"Missing restored {package_id}/{framework}")
             runtime = assets["targets"][framework][key].get("runtime", {})
-            require(f"lib/{framework}/{package_id}.dll" in runtime, f"Wrong runtime asset: {package_id}/{framework}")
+            require(asset(package_id, framework) in runtime, f"Wrong runtime asset: {package_id}/{framework}")
         library = assets["libraries"][key]
         found = False
         for folder in assets["packageFolders"]:

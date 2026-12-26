@@ -19,12 +19,13 @@ public class IntlTimeZoneNameDataTests
     public void TheEmbeddedResourceIsTheOneItsGeneratedHeaderDescribes()
     {
         var slotNames = IntlLocaleSlotResource.Verify(
-            "Jint.Native.Intl.Data.TimeZoneNames.bin",
+            "TimeZoneNames.bin",
             "JTZN",
             TimeZoneNameData.CldrVersion,
             TimeZoneNameData.SlotCount,
             TimeZoneNameData.LocaleCount,
-            TimeZoneNameData.PayloadSha256);
+            TimeZoneNameData.EnglishPayloadSha256,
+            TimeZoneNameData.OtherLanguagesPayloadSha256);
 
         slotNames.Take(3).Should().Equal("hourFormat", "gmtFormat", "regionFormat");
         slotNames.Should().Contain(["metazone/Europe_Central/long/standard", "zone/Etc/UTC/short/standard", "zone/America/Chihuahua/exemplarCity", "territory/FR"]);
@@ -38,7 +39,7 @@ public class IntlTimeZoneNameDataTests
     [Test]
     public void ResolvesALocaleThroughItsParents()
     {
-        var data = TimeZoneNameData.Shared;
+        var data = EveryLanguage.Data.TimeZoneNames;
         data.GetNames("en").MetaZoneName("America_Pacific", 3).Should().Be("PST");
         data.GetNames("en").MetaZoneName("Europe_Central", 3).Should().BeNull();
         data.GetNames("en-GB").MetaZoneName("America_Pacific", 3).Should().BeNull();

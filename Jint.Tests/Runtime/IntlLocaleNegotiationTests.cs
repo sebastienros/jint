@@ -13,7 +13,7 @@ namespace Jint.Tests.Runtime;
 /// </summary>
 public class IntlLocaleNegotiationTests
 {
-    private static Engine NewEngine() => new(options => options.Culture = CultureInfo.GetCultureInfo("en-US"));
+    private static Engine NewEngine() => EveryLanguage.NewEngine(options => options.Culture = CultureInfo.GetCultureInfo("en-US"));
 
     [TestCase("en-CZ", "en-CZ")]
     [TestCase("kk-Arab", "kk-Arab")]

@@ -12,7 +12,7 @@
 #
 # The names are ISO documentation comment ids, which is what the compiler writes into Jint.xml.
 #
-undocumented: 614
+undocumented: 612
 F:Jint.ModuleParsingOptions.Default
 F:Jint.ModulePreparationOptions.Default
 F:Jint.Native.Function.Function._length
@@ -310,7 +310,6 @@ M:Jint.Runtime.Debugger.DebugEvaluationException.#ctor(System.String,System.Exce
 M:Jint.Runtime.Debugger.DebugScopes.GetEnumerator
 M:Jint.Runtime.DefaultTimeSystem.#ctor(System.TimeZoneInfo,System.Globalization.CultureInfo)
 M:Jint.Runtime.DefaultTimeSystem.GetUtcNow
-M:Jint.Runtime.DefaultTimeSystem.GetUtcOffset(System.Int64)
 M:Jint.Runtime.DefaultTimeSystem.TryParse(System.String,System.Int64@)
 M:Jint.Runtime.Descriptors.GetSetPropertyDescriptor.#ctor(Jint.Native.JsValue,Jint.Native.JsValue,System.Nullable{System.Boolean},System.Nullable{System.Boolean})
 M:Jint.Runtime.Descriptors.GetSetPropertyDescriptor.#ctor(Jint.Runtime.Descriptors.PropertyDescriptor)
@@ -600,7 +599,6 @@ T:Jint.Runtime.Debugger.DebugHandler.ExceptionThrownEventHandler
 T:Jint.Runtime.Debugger.DebugInformation
 T:Jint.Runtime.Debugger.DebugScopes
 T:Jint.Runtime.Debugger.PauseType
-T:Jint.Runtime.DefaultTimeSystem
 T:Jint.Runtime.Descriptors.GetSetPropertyDescriptor
 T:Jint.Runtime.Descriptors.PropertyDescriptor
 T:Jint.Runtime.Descriptors.PropertyFlag

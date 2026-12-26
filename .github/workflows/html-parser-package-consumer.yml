@@ -40,7 +40,7 @@ jobs:
       run: |
         set -euo pipefail
         rm -rf artifacts/html-parser-package-consumer tools/html-parser-package-consumer/bin tools/html-parser-package-consumer/obj
-        for project in Jint Jint.DevTools Jint.HtmlParser Jint.Browser; do
+        for project in Jint Jint.DevTools Jint.HtmlParser Jint.Localization Jint.Browser; do
           dotnet pack "$project/$project.csproj" -c Release -p:Version="$PACKAGE_VERSION" \
             -o artifacts/html-parser-package-consumer/feed
         done

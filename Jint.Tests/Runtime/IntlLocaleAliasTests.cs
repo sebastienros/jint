@@ -76,16 +76,16 @@ public class IntlLocaleAliasTests
     [TestCase("new Intl.Locale('art-lojban')", "jbo")]
     [TestCase("new Intl.Locale('no')", "no")]
     public void IntlLocaleCanonicalizesItsTagAndOptionsAlike(string locale, string expected)
-        => new Engine().Evaluate($"{locale}.toString()").AsString().Should().Be(expected);
+        => EveryLanguage.NewEngine().Evaluate($"{locale}.toString()").AsString().Should().Be(expected);
 
     /// <summary><c>no</c> is a locale of its own again, so every service resolves it as itself.</summary>
     [Test]
     public void NoResolvesAsItself()
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         engine.Evaluate("new Intl.PluralRules('no').resolvedOptions().locale").AsString().Should().Be("no");
         engine.Evaluate("new Intl.DateTimeFormat('no').resolvedOptions().locale").AsString().Should().Be("no");
     }
 
-    private static string Canonical(string tag) => new Engine().Evaluate($"Intl.getCanonicalLocales('{tag}')[0]").AsString();
+    private static string Canonical(string tag) => EveryLanguage.NewEngine().Evaluate($"Intl.getCanonicalLocales('{tag}')[0]").AsString();
 }

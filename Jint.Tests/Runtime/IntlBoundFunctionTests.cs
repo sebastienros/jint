@@ -24,7 +24,7 @@ namespace Jint.Tests.Runtime;
 /// </remarks>
 public class IntlBoundFunctionTests
 {
-    private static string Run(string script) => new Engine().Evaluate(script).ToString();
+    private static string Run(string script) => EveryLanguage.NewEngine().Evaluate(script).ToString();
 
     [TestCase("var o = new Intl.NumberFormat('en'); o.format === o.format")]
     [TestCase("var o = new Intl.DateTimeFormat('en'); o.format === o.format")]

@@ -42,7 +42,10 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Jint\Jint.csproj" />
-    <ProjectReference Include="..\Jint.HtmlParser\Jint.HtmlParser.csproj" />
+    <ProjectReference Include="..\Jint.Localization\Jint.Localization.csproj" />
+    <!-- Browser binds parser internals, so a newer parser is not a compatible substitute. The version is the parser's own, with
+         its experimental suffix. -->
+    <ProjectReference Include="..\Jint.HtmlParser\Jint.HtmlParser.csproj" ExactPackageVersion="true" />
     <!--
       The page-level protocol domains derive from the generated dispatch bases in Jint.DevTools, and a page
       target is one of its targets. The dependency is one way and stays that way: Jint.DevTools works for a
@@ -57,17 +60,5 @@
     <Using Remove="Acornima" />
     <Using Remove="Acornima.Ast" />
   </ItemGroup>
-
-  <!-- Browser binds parser internals, so a newer parser is not a compatible substitute.
-       Use the referenced project's final version (including its experimental GA suffix),
-       rather than Browser's PackageVersion. NuGet's plain version syntax is a minimum. -->
-  <Target Name="PinHtmlParserPackageDependency" AfterTargets="_GetProjectReferenceVersions">
-    <ItemGroup>
-      <_ProjectReferencesWithVersions Update="@(_ProjectReferencesWithVersions)"
-                                      Condition="'%(_ProjectReferencesWithVersions.Filename)' == 'Jint.HtmlParser'">
-        <ProjectVersion>[%(_ProjectReferencesWithVersions.ProjectVersion)]</ProjectVersion>
-      </_ProjectReferencesWithVersions>
-    </ItemGroup>
-  </Target>
 
 </Project>

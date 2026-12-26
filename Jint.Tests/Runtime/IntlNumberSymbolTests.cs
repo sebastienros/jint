@@ -30,7 +30,7 @@ public class IntlNumberSymbolTests
     [TestCase("en", -1234.5, "-1,234.5", TestName = "English is what it was")]
     public void FormatWritesTheSymbolsOfTheNumberingSystem(string locale, double value, string expected)
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         engine.SetValue("value", value);
         engine.Evaluate($"new Intl.NumberFormat('{locale}').format(value)").AsString().Should().Be(expected);
     }
@@ -42,7 +42,7 @@ public class IntlNumberSymbolTests
     [Test]
     public void ToLocaleStringWritesTheSameSymbols()
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         engine.Evaluate("(1234.5).toLocaleString('ar')").AsString().Should().Be("1,234.5");
         engine.Evaluate("(1234.5).toLocaleString('fa-IR-u-nu-latn')").AsString().Should().Be("1,234.5");
         engine.Evaluate("(12345678901234567890n).toLocaleString('ar')").AsString().Should().Be("12,345,678,901,234,567,890");
@@ -60,7 +60,7 @@ public class IntlNumberSymbolTests
     [TestCase("sv", "{}", -5d, "minusSign:\u2212|integer:5")]
     public void FormatToPartsSplitsBidiControlsOffTheSigns(string locale, string options, double value, string expected)
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         engine.SetValue("value", value);
         var parts = engine.Evaluate(
             $"new Intl.NumberFormat('{locale}', {options}).formatToParts(value).map(function (p) {{ return p.type + ':' + p.value; }}).join('|')").AsString();
@@ -89,7 +89,7 @@ public class IntlNumberSymbolTests
     [TestCase("sv-u-nu-thai", 1234d, "\u0e51,\u0e52\u0e53\u0e54\u00d710^\u0e53")]
     public void TheExponentSignIsTheLocalesAndTheNumberingSystems(string locale, double value, string expected)
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         engine.SetValue("value", value);
         engine.Evaluate($"new Intl.NumberFormat('{locale}', {{ notation: 'scientific' }}).format(value)").AsString().Should().Be(expected);
     }
@@ -112,7 +112,7 @@ public class IntlNumberSymbolTests
     [TestCase("dz", "Infinity", "infinity:\u0f42\u0fb2\u0f44\u0f66\u0f0b\u0f58\u0f7a\u0f51")]
     public void NaNAndInfinityHaveTheLocalesText(string locale, string value, string expected)
     {
-        new Engine().Evaluate(
+        EveryLanguage.NewEngine().Evaluate(
                 $"new Intl.NumberFormat('{locale}').formatToParts({value}).map(function (p) {{ return p.type + ':' + p.value; }}).join('|')")
             .AsString().Should().Be(expected);
     }
@@ -132,7 +132,7 @@ public class IntlNumberSymbolTests
     [TestCase("blo", 5, "percentSign:%|literal:\u00a0|integer:5")]
     public void ThePercentSignStandsWhereTheLocalePutsIt(string locale, int percent, string expected)
     {
-        new Engine().Evaluate(
+        EveryLanguage.NewEngine().Evaluate(
                 $"new Intl.NumberFormat('{locale}', {{ style: 'percent' }}).formatToParts({percent} / 100).map(function (p) {{ return p.type + ':' + p.value; }}).join('|')")
             .AsString().Should().Be(expected);
     }
@@ -151,7 +151,7 @@ public class IntlNumberSymbolTests
     [TestCase("de-AT", "arab", "EUR", "decimal", "\u066b")]
     public void ACurrencyAmountTakesTheMonetarySeparators(string locale, string numberingSystem, string currency, string type, string expected)
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         engine.Evaluate(
                 $$"""
                 new Intl.NumberFormat('{{locale}}', { numberingSystem: '{{numberingSystem}}', style: 'currency', currency: '{{currency}}' })
@@ -167,7 +167,7 @@ public class IntlNumberSymbolTests
     [TestCase("ar-EG", 1234.5, "\u0661\u066c\u0662\u0663\u0664\u066b\u0665")]
     public void RelativeTimeFormatWritesItsNumberWithTheSameSymbols(string locale, double value, string expected)
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         engine.SetValue("value", value);
         engine.Evaluate(
                 $$"""
@@ -188,7 +188,7 @@ public class IntlNumberSymbolTests
     [TestCase("ar-EG", "{ style: 'digital' }", "{ hours: 1, seconds: 3, milliseconds: 5 }", "\u0661:\u0660\u0660:\u0660\u0663\u066b\u0660\u0660\u0665")]
     public void DurationFormatWritesItsNumbersWithTheSameSymbols(string locale, string options, string duration, string expected)
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         engine.Evaluate($"new Intl.DurationFormat('{locale}', {options}).format({duration})").AsString().Should().Be(expected);
 
         // …and formatToParts reports the same characters
@@ -200,7 +200,7 @@ public class IntlNumberSymbolTests
     [Test]
     public void DurationFormatWritesNumericSecondsWithTheDecimalSeparator()
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         engine.Evaluate("new Intl.DurationFormat('de', { seconds: 'numeric' }).format({ seconds: 3, milliseconds: 456 })")
             .AsString().Should().Be("3,456");
         engine.Evaluate("new Intl.DurationFormat('ar-EG', { seconds: 'numeric' }).format({ seconds: 3, milliseconds: 456 })")
@@ -213,7 +213,7 @@ public class IntlNumberSymbolTests
     [TestCase("de-CH", "{ style: 'digital' }", "{ days: 12345 }", "group", "'")]
     public void DurationFormatToPartsReportsTheSymbols(string locale, string options, string duration, string type, string expected)
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         engine.Evaluate(
                 $"new Intl.DurationFormat('{locale}', {options}).formatToParts({duration}).filter(function (p) {{ return p.type === '{type}'; }})[0].value")
             .AsString().Should().Be(expected);
@@ -226,13 +226,13 @@ public class IntlNumberSymbolTests
     [Test]
     public void TheLookupWalksTheLocalesParents()
     {
-        NumberSymbolData.Of("de-DE", "latn").Symbols.Decimal.Should().Be(",", "de-DE is served by de");
-        NumberSymbolData.Of("de-AT", "latn").Symbols.CurrencyGroup.Should().Be(".", "de-AT's own currencyGroup");
-        NumberSymbolData.Of("de-AT", "latn").Symbols.Group.Should().Be("\u00a0", "de-AT's own group");
-        NumberSymbolData.Of("en-GB", "arab").Symbols.Group.Should().Be("\u066c", "the root's arab symbols");
-        NumberSymbolData.Of("zh-Hant-TW", "hanidec").Symbols.Decimal.Should().Be(".", "a system with no symbols takes the latn ones");
-        NumberSymbolData.Of("es-MX", "latn").Symbols.Decimal.Should().Be(".", "es-MX inherits from es-419, not from es");
-        NumberSymbolData.Of("xx-unknown", "latn").Symbols.Decimal.Should().Be(".", "an unknown language is served by the root");
+        EveryLanguage.Data.NumberSymbols.Of("de-DE", "latn").Symbols.Decimal.Should().Be(",", "de-DE is served by de");
+        EveryLanguage.Data.NumberSymbols.Of("de-AT", "latn").Symbols.CurrencyGroup.Should().Be(".", "de-AT's own currencyGroup");
+        EveryLanguage.Data.NumberSymbols.Of("de-AT", "latn").Symbols.Group.Should().Be("\u00a0", "de-AT's own group");
+        EveryLanguage.Data.NumberSymbols.Of("en-GB", "arab").Symbols.Group.Should().Be("\u066c", "the root's arab symbols");
+        EveryLanguage.Data.NumberSymbols.Of("zh-Hant-TW", "hanidec").Symbols.Decimal.Should().Be(".", "a system with no symbols takes the latn ones");
+        EveryLanguage.Data.NumberSymbols.Of("es-MX", "latn").Symbols.Decimal.Should().Be(".", "es-MX inherits from es-419, not from es");
+        EveryLanguage.Data.NumberSymbols.Of("xx-unknown", "latn").Symbols.Decimal.Should().Be(".", "an unknown language is served by the root");
     }
 
     /// <summary>
@@ -259,7 +259,7 @@ public class IntlNumberSymbolTests
     [TestCase("en", "1,234", "12,345", "123,456")]
     public void AutoGroupsFromTheLocalesMinimumOn(string locale, string four, string five, string six)
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         engine.Evaluate($"[1234, 12345, 123456].map(function (n) {{ return new Intl.NumberFormat('{locale}').format(n); }}).join('|')")
             .AsString().Should().Be($"{four}|{five}|{six}");
     }
@@ -277,7 +277,7 @@ public class IntlNumberSymbolTests
     [TestCase("en-IN", "min2", "1234|12,345|1,23,456")]
     public void TheOtherGroupingsCombineWithTheLocalesMinimum(string locale, string useGrouping, string expected)
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         engine.Evaluate($"[1234, 12345, 123456].map(function (n) {{ return new Intl.NumberFormat('{locale}', {{ useGrouping: '{useGrouping}' }}).format(n); }}).join('|')")
             .AsString().Should().Be(expected);
     }
@@ -291,19 +291,19 @@ public class IntlNumberSymbolTests
     [TestCase("new Intl.NumberFormat('es').formatToParts(1234).map(function (p) { return p.type; }).join()", "integer")]
     public void EveryNumberOfTheLocaleFollowsItsMinimum(string expression, string expected)
     {
-        new Engine().Evaluate(expression).AsString().Should().Be(expected);
+        EveryLanguage.NewEngine().Evaluate(expression).AsString().Should().Be(expected);
     }
 
     /// <summary>The numbers are the locale's alone and are looked up through its parents, whatever extensions its tag has.</summary>
     [Test]
     public void TheMinimumGroupingDigitsWalkTheLocalesParents()
     {
-        NumberSymbolData.Of("es-ES", "latn").MinimumGroupingDigits.Should().Be(2, "es-ES is served by es");
-        NumberSymbolData.Of("es-MX", "latn").MinimumGroupingDigits.Should().Be(1, "es-MX inherits from es-419, not from es");
-        NumberSymbolData.Of("pt-MZ", "latn").MinimumGroupingDigits.Should().Be(2, "pt-MZ inherits from pt-PT");
-        NumberSymbolData.Of("pt-BR", "latn").MinimumGroupingDigits.Should().Be(1, "pt-BR is served by pt");
-        NumberSymbolData.Of("xx-unknown", "latn").MinimumGroupingDigits.Should().Be(1, "an unknown language is served by the root");
-        new Engine().Evaluate("new Intl.NumberFormat('es-u-nu-latn').format(1234)").AsString().Should().Be("1234");
+        EveryLanguage.Data.NumberSymbols.Of("es-ES", "latn").MinimumGroupingDigits.Should().Be(2, "es-ES is served by es");
+        EveryLanguage.Data.NumberSymbols.Of("es-MX", "latn").MinimumGroupingDigits.Should().Be(1, "es-MX inherits from es-419, not from es");
+        EveryLanguage.Data.NumberSymbols.Of("pt-MZ", "latn").MinimumGroupingDigits.Should().Be(2, "pt-MZ inherits from pt-PT");
+        EveryLanguage.Data.NumberSymbols.Of("pt-BR", "latn").MinimumGroupingDigits.Should().Be(1, "pt-BR is served by pt");
+        EveryLanguage.Data.NumberSymbols.Of("xx-unknown", "latn").MinimumGroupingDigits.Should().Be(1, "an unknown language is served by the root");
+        EveryLanguage.NewEngine().Evaluate("new Intl.NumberFormat('es-u-nu-latn').format(1234)").AsString().Should().Be("1234");
     }
 
     /// <summary>
@@ -321,7 +321,7 @@ public class IntlNumberSymbolTests
     [TestCase("en", "1,234|12,345|123,456|1,234,567")]
     public void TheGroupsAreAsWideAsTheLocalesPattern(string locale, string expected)
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         engine.Evaluate($"[1234, 12345, 123456, 1234567].map(function (n) {{ return new Intl.NumberFormat('{locale}').format(n); }}).join('|')")
             .AsString().Should().Be(expected);
     }
@@ -352,7 +352,7 @@ public class IntlNumberSymbolTests
     [TestCase("en-IN", "{ useGrouping: false }", "7")]
     public void EachPatternHasItsOwnGroups(string locale, string options, string expected)
     {
-        new Engine().Evaluate(
+        EveryLanguage.NewEngine().Evaluate(
             $$"""
             (function () {
                 var options = {{options}};
@@ -371,7 +371,7 @@ public class IntlNumberSymbolTests
     [TestCase("new Intl.DurationFormat('kok').formatToParts({ seconds: 1234567 }).filter(function (p) { return p.type === 'integer' || p.type === 'group'; }).map(function (p) { return p.value; }).join('')", "12,34,567")]
     public void EveryNumberOfTheLocaleHasItsGroups(string expression, string expected)
     {
-        new Engine().Evaluate(expression).AsString().Should().Be(expected);
+        EveryLanguage.NewEngine().Evaluate(expression).AsString().Should().Be(expected);
     }
 
     /// <summary>The sizes are found as the symbols are: the system's own through the locale's parents, then the Latin ones.</summary>
@@ -380,11 +380,11 @@ public class IntlNumberSymbolTests
     {
         var threes = new GroupSizes(3, 3);
         var twos = new GroupSizes(3, 2);
-        NumberSymbolData.Of("kok-IN", "latn").Patterns.Decimal.Should().Be(twos, "kok-IN is served by kok");
-        NumberSymbolData.Of("en-IN", "latn").Patterns.Decimal.Should().Be(twos, "en-IN's own");
-        NumberSymbolData.Of("en-GB", "latn").Patterns.Decimal.Should().Be(threes, "nothing between en-GB and the root says otherwise");
-        NumberSymbolData.Of("bn-IN", "beng").Patterns.Percent.Should().Be(threes, "bn's Bengali percent pattern");
-        NumberSymbolData.Of("bn-IN", "thai").Patterns.Percent.Should().Be(twos, "bn has no Thai patterns, so its Latin one");
-        NumberSymbolData.Of("xx-unknown", "latn").Patterns.Decimal.Should().Be(threes, "an unknown language is served by the root");
+        EveryLanguage.Data.NumberSymbols.Of("kok-IN", "latn").Patterns.Decimal.Should().Be(twos, "kok-IN is served by kok");
+        EveryLanguage.Data.NumberSymbols.Of("en-IN", "latn").Patterns.Decimal.Should().Be(twos, "en-IN's own");
+        EveryLanguage.Data.NumberSymbols.Of("en-GB", "latn").Patterns.Decimal.Should().Be(threes, "nothing between en-GB and the root says otherwise");
+        EveryLanguage.Data.NumberSymbols.Of("bn-IN", "beng").Patterns.Percent.Should().Be(threes, "bn's Bengali percent pattern");
+        EveryLanguage.Data.NumberSymbols.Of("bn-IN", "thai").Patterns.Percent.Should().Be(twos, "bn has no Thai patterns, so its Latin one");
+        EveryLanguage.Data.NumberSymbols.Of("xx-unknown", "latn").Patterns.Decimal.Should().Be(threes, "an unknown language is served by the root");
     }
 }

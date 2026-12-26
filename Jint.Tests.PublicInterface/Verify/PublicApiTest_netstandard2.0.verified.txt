@@ -1290,6 +1290,7 @@ namespace Jint.Native.Intl
     {
         public static readonly Jint.Native.Intl.DefaultCldrProvider Instance;
         protected DefaultCldrProvider() { }
+        protected DefaultCldrProvider(Jint.Native.Intl.ICldrProvider localeData) { }
         public virtual string[]? GetCalendars(string locale) { }
         public virtual Jint.Native.Intl.CurrencyData? GetCurrencyData(string locale, string currencyCode) { }
         public virtual string? GetCurrencyDisplayName(string locale, string code) { }

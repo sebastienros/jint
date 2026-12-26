@@ -117,16 +117,16 @@ public class IntlCompactFormatTests
     [TestCase("(1234567n).toLocaleString('en-IN', { notation: 'compact' })", "12L")]
     [TestCase("[1234, 1234567].toLocaleString('pl', { notation: 'compact' })", "1,2\u00a0tys.,1,2\u00a0mln")]
     public void EveryNumberOfTheLocaleIsAbbreviatedAlike(string expression, string expected)
-        => new Engine().Evaluate(expression).AsString().Should().Be(expected);
+        => EveryLanguage.NewEngine().Evaluate(expression).AsString().Should().Be(expected);
 
     private static string Format(string locale, string options, string value)
     {
-        var formatted = new Engine().Evaluate($"new Intl.NumberFormat('{locale}', {{ {options} }}).format({value})").AsString();
+        var formatted = EveryLanguage.NewEngine().Evaluate($"new Intl.NumberFormat('{locale}', {{ {options} }}).format({value})").AsString();
         string.Concat(Parts(locale, options, value).Split('|').Select(static p => p.Substring(p.IndexOf(':') + 1))).Should().Be(formatted);
         return formatted;
     }
 
     private static string Parts(string locale, string options, string value)
-        => new Engine().Evaluate(
+        => EveryLanguage.NewEngine().Evaluate(
             $"new Intl.NumberFormat('{locale}', {{ {options} }}).formatToParts({value}).map(function (p) {{ return p.type + ':' + p.value; }}).join('|')").AsString();
 }

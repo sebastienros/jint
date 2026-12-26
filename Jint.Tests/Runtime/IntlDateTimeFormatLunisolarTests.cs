@@ -15,7 +15,7 @@ namespace Jint.Tests.Runtime;
 /// </remarks>
 public class IntlDateTimeFormatLunisolarTests
 {
-    private readonly Engine _engine = new();
+    private readonly Engine _engine = EveryLanguage.NewEngine();
 
     /// <summary>2026-08-27T15:07Z, the fifteenth of the seventh month of the year 丙午 (bing-wu).</summary>
     private const string SeventhMonth = "Date.UTC(2026, 7, 27, 15, 7)";
@@ -215,7 +215,7 @@ public class IntlDateTimeFormatLunisolarTests
     }
 
     /// <summary>Names for the months of the Chinese calendar, in the long style only.</summary>
-    private sealed class FestivalMonths : DefaultCldrProvider
+    private sealed class FestivalMonths() : DefaultCldrProvider(EveryLanguage.Provider)
     {
         public override string[]? GetMonthNames(string locale, string style, string? calendar)
             => string.Equals(calendar, "chinese", StringComparison.Ordinal) && string.Equals(style, "long", StringComparison.Ordinal)

@@ -19,12 +19,13 @@ public class IntlCompactPatternDataTests
     public void TheEmbeddedResourceIsTheOneItsGeneratedHeaderDescribes()
     {
         var slotNames = IntlLocaleSlotResource.Verify(
-            "Jint.Native.Intl.Data.CompactPatterns.bin",
+            "CompactPatterns.bin",
             "JCPT",
             CompactPatternData.CldrVersion,
             CompactPatternData.SlotCount,
             CompactPatternData.LocaleCount,
-            CompactPatternData.PayloadSha256);
+            CompactPatternData.EnglishPayloadSha256,
+            CompactPatternData.OtherLanguagesPayloadSha256);
 
         slotNames.Should().Contain(["currency/03/other", "short/03/other", "short/19/other", "long/03/1", "long/06/few", "short/03/other/laoo"]);
         slotNames.Should().OnlyHaveUniqueItems();
@@ -54,7 +55,7 @@ public class IntlCompactPatternDataTests
     [TestCase("ja", "0,0,0,0,4,4,4,4,8,8,8,8,12,12,12,12,16,16,16,16,16")]
     public void ThePatternSaysHowFarANumberIsScaled(string locale, string expected)
     {
-        var patterns = CompactPatternData.Shared.GetPatterns(locale, "latn", CompactForm.Short);
+        var patterns = EveryLanguage.Data.CompactPatterns.GetPatterns(locale, "latn", CompactForm.Short);
         string.Join(",", Enumerable.Range(0, 21).Select(patterns.ExponentOf)).Should().Be(expected);
         patterns.ExponentOf(-3).Should().Be(0);
     }
@@ -94,18 +95,18 @@ public class IntlCompactPatternDataTests
     [Test]
     public void ANumberingSystemHasItsOwnPatternsOrTheLatinOnes()
     {
-        var lao = CompactPatternData.Shared.GetPatterns("lo", "laoo", CompactForm.Short);
-        lao.Should().NotBeSameAs(CompactPatternData.Shared.GetPatterns("lo", "latn", CompactForm.Short));
-        CompactPatternData.Shared.GetPatterns("lo-LA", "laoo", CompactForm.Short).ExponentOf(3).Should().Be(lao.ExponentOf(3));
-        CompactPatternData.Shared.GetPatterns("lo", "thai", CompactForm.Short).Should().BeSameAs(CompactPatternData.Shared.GetPatterns("lo", "latn", CompactForm.Short));
-        CompactPatternData.Shared.GetPatterns("en", "laoo", CompactForm.Short).Should().BeSameAs(CompactPatternData.Shared.GetPatterns("en", "latn", CompactForm.Short));
+        var lao = EveryLanguage.Data.CompactPatterns.GetPatterns("lo", "laoo", CompactForm.Short);
+        lao.Should().NotBeSameAs(EveryLanguage.Data.CompactPatterns.GetPatterns("lo", "latn", CompactForm.Short));
+        EveryLanguage.Data.CompactPatterns.GetPatterns("lo-LA", "laoo", CompactForm.Short).ExponentOf(3).Should().Be(lao.ExponentOf(3));
+        EveryLanguage.Data.CompactPatterns.GetPatterns("lo", "thai", CompactForm.Short).Should().BeSameAs(EveryLanguage.Data.CompactPatterns.GetPatterns("lo", "latn", CompactForm.Short));
+        EveryLanguage.Data.CompactPatterns.GetPatterns("en", "laoo", CompactForm.Short).Should().BeSameAs(EveryLanguage.Data.CompactPatterns.GetPatterns("en", "latn", CompactForm.Short));
     }
 
     /// <summary>The pattern as CLDR writes it, null where the number is written out.</summary>
     private static string? Pattern(string locale, string numberingSystem, CompactForm form, int magnitude, string number)
     {
         var digits = number.TrimStart('-').Split('.');
-        var pattern = CompactPatternData.Shared.GetPatterns(locale, numberingSystem, form)
+        var pattern = EveryLanguage.Data.CompactPatterns.GetPatterns(locale, numberingSystem, form)
             .PatternOf(magnitude, locale, isNegative: number[0] == '-', digits[0], digits.Length > 1 ? digits[1] : "");
         return pattern is null
             ? null

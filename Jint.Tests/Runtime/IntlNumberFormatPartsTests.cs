@@ -20,7 +20,7 @@ namespace Jint.Tests.Runtime;
 /// </remarks>
 public class IntlNumberFormatPartsTests
 {
-    private readonly Engine _engine = new();
+    private readonly Engine _engine = EveryLanguage.NewEngine();
 
     private static readonly string[] NumberingSystems =
     [
@@ -1350,7 +1350,7 @@ public class IntlNumberFormatPartsTests
     private static string JsArrayOf(string[] values) => "['" + string.Join("', '", values) + "']";
 }
 
-file sealed class NoBreakUnits : DefaultCldrProvider
+file sealed class NoBreakUnits() : DefaultCldrProvider(EveryLanguage.Provider)
 {
     public override UnitPatterns? GetUnitPatterns(string locale, string unit, string style)
         => new() { DisplayName = unit, One = "{0}\u00a0an", Other = "{0}\u00a0ans" };

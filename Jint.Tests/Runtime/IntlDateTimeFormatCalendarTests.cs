@@ -52,7 +52,7 @@ public class IntlDateTimeFormatCalendarTests
     [Test]
     public void EveryGoldenRowFormatsAsTheReferenceModel()
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         var row = engine.Evaluate("""
             (function (locale, calendar, options, first, second) {
                 var f = new Intl.DateTimeFormat(locale, Object.assign({ timeZone: 'UTC', calendar: calendar, numberingSystem: 'latn' }, JSON.parse(options)));
@@ -196,7 +196,7 @@ public class IntlDateTimeFormatCalendarTests
     [TestCase("zh-Hant-u-ca-roc", "{ dateStyle: 'short', timeStyle: 'short' }", "民國111/12/24 下午3:07", "era=民國,year=111,month=12,day=24,dayPeriod=下午,hour=3,minute=07")]
     public void ACalendarWritesItsOwnShape(string locale, string options, string expected, string parts)
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         var formatter = $"new Intl.DateTimeFormat('{locale}', Object.assign({{ timeZone: 'UTC', numberingSystem: 'latn' }}, {options}))";
 
         engine.Evaluate($"{formatter}.format(Date.UTC(2022, 11, 24, 15, 7, 9))").AsString().Should().Be(expected);
@@ -215,7 +215,7 @@ public class IntlDateTimeFormatCalendarTests
     [TestCase("{ month: 'numeric' }", 2023, 3, 6, "6")]
     public void AHebrewMonthIsNamedForItsYear(string options, int year, int month, int day, string expected)
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         engine.Evaluate($"new Intl.DateTimeFormat('en-u-ca-hebrew', Object.assign({{ timeZone: 'UTC' }}, {options})).format(Date.UTC({year}, {month - 1}, {day}))")
             .AsString().Should().Be(expected);
     }
@@ -232,7 +232,7 @@ public class IntlDateTimeFormatCalendarTests
     [TestCase("en", "{ era: 'short', year: 'numeric' }", 1850, 6, 1, "1850 AD")]
     public void AJapaneseDateIsInTheEraOfItsDay(string locale, string options, int year, int month, int day, string expected)
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         engine.Evaluate($"new Intl.DateTimeFormat('{locale}-u-ca-japanese', Object.assign({{ timeZone: 'UTC' }}, {options})).format(Date.UTC({year}, {month - 1}, {day}))")
             .AsString().Should().Be(expected);
     }
@@ -240,7 +240,7 @@ public class IntlDateTimeFormatCalendarTests
     [Test]
     public void ARepublicOfChinaYearBefore1912IsInTheEraBeforeIt()
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         engine.Evaluate("new Intl.DateTimeFormat('en-u-ca-roc', { era: 'long', year: 'numeric', timeZone: 'UTC' }).format(Date.UTC(1900, 0, 1))")
             .AsString().Should().Be("12 B.R.O.C.");
     }
@@ -278,7 +278,7 @@ public class IntlDateTimeFormatCalendarTests
         "era:shared=民國|year:shared=111|literal:shared=/|month:shared=12|literal:shared=/|day:shared=24|literal:shared= |hour:startRange=6|literal:startRange=:|minute:startRange=05|literal:startRange= |dayPeriod:startRange=清晨|literal:shared=\u2009–\u2009|hour:endRange=7|literal:endRange=:|minute:endRange=45|literal:endRange= |dayPeriod:endRange=晚上")]
     public void ACalendarWritesItsOwnRanges(string locale, string options, string start, string end, string expected, string parts)
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         var formatter = $"new Intl.DateTimeFormat('{locale}', Object.assign({{ timeZone: 'UTC' }}, {options}))";
         var range = $"new Date('{start}'), new Date('{end}')";
 
@@ -296,7 +296,7 @@ public class IntlDateTimeFormatCalendarTests
     [Test]
     public void ACalendarsTimeStylesAreTheOnesItsDatePatternsComeWith()
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         engine.Evaluate("new Intl.DateTimeFormat('en-GB-u-ca-buddhist', { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }).format(Date.UTC(2023, 2, 6, 9, 4))")
             .AsString().Should().Be("09:04");
         engine.Evaluate("new Intl.DateTimeFormat('en-GB', { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }).format(Date.UTC(2023, 2, 6, 9, 4))")
@@ -311,7 +311,7 @@ public class IntlDateTimeFormatCalendarTests
     [Test]
     public void ACalendarsOwnEntriesWinItsTies()
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         engine.Evaluate("new Intl.DateTimeFormat('en-GB-u-ca-hebrew', { weekday: 'short', month: 'long', day: 'numeric', timeZone: 'UTC' }).format(Date.UTC(2022, 11, 24))")
             .AsString().Should().Be("Sat, 30 Kislev");
         engine.Evaluate("new Intl.DateTimeFormat('en-GB', { weekday: 'short', month: 'long', day: 'numeric', timeZone: 'UTC' }).format(Date.UTC(2022, 11, 24))")
@@ -429,7 +429,7 @@ public class IntlDateTimeFormatCalendarTests
         => Regex.Replace(value, @"\\u([0-9a-f]{4})", m => ((char) Convert.ToInt32(m.Groups[1].Value, 16)).ToString());
 
     /// <summary>Names the Hebrew months by number, and answers nothing for any other calendar.</summary>
-    private sealed class HebrewMonthNumbers : DefaultCldrProvider
+    private sealed class HebrewMonthNumbers() : DefaultCldrProvider(EveryLanguage.Provider)
     {
         public override string[]? GetMonthNames(string locale, string style, string? calendar)
             => string.Equals(calendar, "hebrew", StringComparison.Ordinal)
