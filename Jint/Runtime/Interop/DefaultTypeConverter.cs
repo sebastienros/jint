@@ -477,7 +477,9 @@ public class DefaultTypeConverter : ITypeConverter
             }
             else
             {
-                var members = type.GetMembers();
+                // Static members are left out: they are not part of the object that is built, and setting one would
+                // reach every engine of the process.
+                var members = type.GetMembers(BindingFlags.Public | BindingFlags.Instance);
                 foreach (var member in members)
                 {
                     // only use fields and properties
