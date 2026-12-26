@@ -1786,13 +1786,11 @@ public sealed partial class Options
 
         /// <summary>
         /// Calendar provider for non-ISO calendar arithmetic and field conversion.
-        /// Defaults to <see cref="DefaultCalendarProvider"/> which uses .NET
-        /// <see cref="System.Globalization.Calendar"/> subclasses.
+        /// Defaults to <see cref="DefaultCalendarProvider"/>, the engine's own calendars.
         /// </summary>
         /// <remarks>
-        /// Set this to a custom <see cref="ICalendarProvider"/> implementation
-        /// (e.g. backed by ICU4N or NodaTime) for richer support of islamic-umalqura,
-        /// Persian astronomical, or Chinese/Dangi calendars at extreme dates.
+        /// Set this to a custom <see cref="ICalendarProvider"/> implementation to add a calendar that the
+        /// engine does not have, or to answer for one of its calendars with other data.
         /// </remarks>
         public ICalendarProvider CalendarProvider { get; set { ThrowIfReadOnly(); field = value; } } = DefaultCalendarProvider.Instance;
 
