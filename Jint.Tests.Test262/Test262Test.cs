@@ -65,8 +65,6 @@ public abstract partial class Test262Test
             cfg.LimitExecutionTime(GetTimeoutInterval(file));
             // Test262 runs worker-like agents unless a test explicitly marks the agent as unable to block.
             cfg.AgentCanSuspend = !file.Flags.Contains("CanBlockIsFalse");
-            // Use ICU-based CLDR provider for better Intl support
-            cfg.Intl.CldrProvider = IcuCldrProvider.Instance;
             // The locale a test gets from `[]` or no locale at all, which would otherwise be the culture of the
             // machine running the suite: en-US on CI, but a 24-hour locale fails order-dayPeriod.js (issue #4444).
             cfg.Culture = CultureInfo.GetCultureInfo("en-US");

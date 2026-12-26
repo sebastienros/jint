@@ -54,5 +54,16 @@ var engine = new Engine(options =>
 
 Two providers are ready to copy. They are part of the tests of Jint and use the MIT license. They are not a package, so their code can change:
 
-- [`NodaTimeZoneProvider.cs`](https://github.com/sebastienros/jint/blob/4.x/Jint.Tests.Test262/NodaTimeZoneProvider.cs), with the package `NodaTime`
-- [`IcuCldrProvider.cs`](https://github.com/sebastienros/jint/blob/4.x/Jint.Tests.Test262/IcuCldrProvider.cs), with the package `ICU4N`
+- [`NodaTimeZoneProvider.cs`](https://github.com/sebastienros/jint/blob/4.x/Jint.Tests.Test262/NodaTimeZoneProvider.cs), for .NET 8 or later, with the package `NodaTime`
+- [`MeziantouCldrProvider.cs`](https://github.com/sebastienros/jint/blob/4.x/Jint.Tests.Test262/MeziantouCldrProvider.cs), for .NET 10 or later, with the packages `Meziantou.Framework.Globalization.Lists`, `Meziantou.Framework.Globalization.Locales`, `Meziantou.Framework.Globalization.RelativeTime` and `Meziantou.Framework.Globalization.Units`. It supplies lists, relative times, units and the digits of a language for the languages of CLDR
+
+On an older .NET, copy [`IcuCldrProvider.cs` of Jint 4.19.0](https://github.com/sebastienros/jint/blob/v4.19.0/Jint.Tests.Test262/IcuCldrProvider.cs), with the package `ICU4N`. It supplies only lists and digits: relative times and units stay as in the first table.
+
+:::caution[Not every text is right with your own data]
+Up to 4.19.0, Jint does not use all that `MeziantouCldrProvider` supplies:
+
+- A unit has two forms, one for 1 and one for all other numbers. German is right. Polish gets "2 dnia" instead of "2 dni", and French "1,5 jours" instead of "1,5 jour".
+- `Intl.RelativeTimeFormat` with `numeric: 'auto'` writes 1.4 days as "tomorrow".
+- `Intl.RelativeTimeFormat` ignores `numberingSystem` and always writes the digits of the language, such as Arabic digits in `ar-EG`.
+- `Intl.DurationFormat` puts a comma between all units: "2 jours, 5 heures", without "et".
+:::
