@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace Jint.Native.Intl.Data;
 
@@ -32,9 +33,6 @@ internal readonly record struct ResolvedNumberingSystem(string Name, string? Dig
         var digits = engine.Options.Intl.CldrProvider.GetNumberingSystemDigits(name);
         return new ResolvedNumberingSystem(name, digits, NumberingSystemData.GetDecimalSeparator(name));
     }
-
-    /// <summary>True when <see cref="TransliterateDigitsOnly(string)"/> can change anything; false for Latin.</summary>
-    public bool RewritesDigits => Digits is not null;
 
     /// <summary>
     /// Whether the digits are Unicode's decimal digits, CLDR's <c>[:digit:]</c>, as every system's are but <c>hanidec</c>'s, which
@@ -185,67 +183,48 @@ internal static class NumberingSystemData
             return input;
         }
 
-        // Use a StringBuilder for efficient character replacement
-        var sb = new System.Text.StringBuilder(input.Length * 2); // Extra space for surrogate pairs
+        var text = new ValueStringBuilder(stackalloc char[64]);
 
         foreach (var c in input)
         {
             if (char.IsAsciiDigit(c))
             {
-                // Replace Latin digit with target numbering system digit
-                var digitIndex = c - '0';
-                // Get the digit at the appropriate index (handling surrogate pairs)
-                var digitStr = GetDigitAtIndex(targetDigits, digitIndex);
-                sb.Append(digitStr);
+                AppendDigit(ref text, targetDigits, c);
             }
             else if (c == sourceDecimalSeparator && targetDecimalSeparator != sourceDecimalSeparator)
             {
                 // Replace the writer's decimal separator with the target numbering system's
-                sb.Append(targetDecimalSeparator);
+                text.Append(targetDecimalSeparator);
             }
             else
             {
-                sb.Append(c);
+                text.Append(c);
             }
         }
 
-        return sb.ToString();
+        return text.ToString();
     }
 
     /// <summary>
-    /// Gets the digit character(s) at the specified index in a digit string.
-    /// Handles surrogate pairs for characters outside the BMP.
+    /// Appends what a numbering system writes for the ASCII <paramref name="digit"/>: one character of its ten
+    /// <paramref name="targetDigits"/>, or the surrogate pair of one outside the BMP. A digit a provider left out stays as it is.
     /// </summary>
-    private static string GetDigitAtIndex(string digits, int index)
+    internal static void AppendDigit(ref ValueStringBuilder text, string targetDigits, char digit)
     {
-        var currentIndex = 0;
-        var i = 0;
-
-        while (i < digits.Length)
+        var skip = digit - '0';
+        for (var i = 0; i < targetDigits.Length; i++)
         {
-            if (currentIndex == index)
+            var length = char.IsSurrogatePair(targetDigits, i) ? 2 : 1;
+            if (skip == 0)
             {
-                // Check if this is a surrogate pair
-                if (char.IsHighSurrogate(digits[i]) && i + 1 < digits.Length && char.IsLowSurrogate(digits[i + 1]))
-                {
-                    return digits.Substring(i, 2);
-                }
-                return digits[i].ToString();
+                text.Append(targetDigits.AsSpan(i, length));
+                return;
             }
 
-            // Advance past this character (handling surrogate pairs)
-            if (char.IsHighSurrogate(digits[i]) && i + 1 < digits.Length && char.IsLowSurrogate(digits[i + 1]))
-            {
-                i += 2;
-            }
-            else
-            {
-                i += 1;
-            }
-            currentIndex++;
+            skip--;
+            i += length - 1;
         }
 
-        // Should not reach here if index is valid (0-9)
-        return index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        text.Append(digit);
     }
 }

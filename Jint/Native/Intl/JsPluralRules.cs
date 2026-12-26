@@ -44,7 +44,7 @@ internal sealed class JsPluralRules : ObjectInstance
     /// "other", read from the number as the digit options write it (1 is "other" in English with two fraction digits).
     /// </summary>
     internal string Select(in IntlMathematicalValue n)
-        => n.IsExact || double.IsFinite(n.Number) ? Data.PluralRulesData.Select(Locale, IsOrdinal, NumberFormat.PluralOperandsOf(in n)) : "other";
+        => n.IsFinite ? Data.PluralRulesData.Select(Locale, IsOrdinal, NumberFormat.PluralOperandsOf(in n)) : "other";
 
     /// <summary>
     /// The plural category of the range from <paramref name="x"/> to <paramref name="y"/>, by CLDR's plural ranges over the
