@@ -465,7 +465,7 @@ internal sealed class JsIntersectionObserverEntry : ObjectInstance
     /// </summary>
     internal JsValue Rect()
     {
-        var box = Node is Element element ? _runtime.Layout.Current().ClientBoxOf(element) : null;
+        var box = Node is Element element ? _runtime.Layout.ClientBoxOf(element) : null;
         return Layout.DomRects.Of(_runtime.Dom, box ?? Layout.FlatBox.Empty, readOnly: true);
     }
 

@@ -195,13 +195,8 @@ internal static class LayoutMembers
     /// <summary>https://drafts.csswg.org/cssom-view/#dom-element-scrollheight.</summary>
     internal static JsValue ScrollHeight(DomRealm realm, Element element)
     {
-        if (!IsScrollingElement(element))
-        {
-            return JsNumber.Create(Round(Extent(realm, element, horizontal: false)));
-        }
-
-        var layout = Layout(realm, element);
-        return JsNumber.Create(layout is null ? 0 : Round(Math.Max(layout.ContentHeight, layout.ViewportHeight)));
+        var height = Extent(realm, element, horizontal: false);
+        return JsNumber.Create(Round(IsScrollingElement(element) ? Math.Max(height, Viewport(realm, element).Height) : height));
     }
 
     /// <summary>https://drafts.csswg.org/cssom-view/#dom-element-scrolltop.</summary>
@@ -380,7 +375,7 @@ internal static class LayoutMembers
     // https://drafts.csswg.org/cssom-view/#dom-htmlelement-offsetparent: null for the body, the root and a fixed box;
     // else the nearest ancestor that is positioned — the containing block the layout places an absolute box in — or, for a
     // static element, a td, th or table; else the body.
-    private static Element? OffsetParentOf(Element element, FlatLayout.SizeQuery? sizes = null)
+    private static Element? OffsetParentOf(Element element, FlatLayout.SizeQuery sizes)
     {
         var body = element.OwnerDocument is { } owner ? Dom.DomDocumentElements.Body(owner) : null;
         if (body is null || ReferenceEquals(element, body) || ReferenceEquals(element, element.OwnerDocument?.DocumentElement))
@@ -388,19 +383,18 @@ internal static class LayoutMembers
             return null;
         }
 
-        var cascade = sizes?.Cascade;
-        var position = cascade?.LayoutOf(element) is { } style ? CssCascade.ValueOf(style, "position") : null;
+        var position = sizes.Cascade?.LayoutOf(element) is { } style ? CssCascade.ValueOf(style, "position") : null;
         if (position == "fixed")
         {
             return null;
         }
 
-        var positioned = sizes?.PositionedAncestor(element);
+        var positioned = sizes.PositionedAncestor(element);
         if (position is null or "" or "static")
         {
-            for (var ancestor = element.ParentNode as Element;
+            for (var ancestor = sizes.BoxParent(element);
                 ancestor is not null && !ReferenceEquals(ancestor, body) && !ReferenceEquals(ancestor, positioned);
-                ancestor = ancestor.ParentNode as Element)
+                ancestor = sizes.BoxParent(ancestor))
             {
                 if (ancestor.NamespaceUri == Jint.HtmlParser.Namespaces.Html && ancestor.LocalName is "td" or "th" or "table")
                 {
@@ -409,7 +403,7 @@ internal static class LayoutMembers
             }
         }
 
-        return positioned ?? body;
+        return positioned ?? (sizes.HasBox(body) ? body : null);
     }
 
     private static bool IsBody(Element element)
@@ -424,9 +418,6 @@ internal static class LayoutMembers
         var sizes = PageOf(realm, element)?.Layout.MeasureSizes();
         return sizes is null ? 0 : horizontal ? sizes.Width(element) : sizes.Measure(element).Height;
     }
-
-    /// <summary>The layout of the page <paramref name="node"/> belongs to, or <see langword="null"/>.</summary>
-    private static FlatLayout? Layout(DomRealm realm, Node node) => PageOf(realm, node)?.Layout.Current();
 
     private static PageRuntime? PageOf(DomRealm realm, Node node) => PageRuntime.Find(realm.Engine, node);
 

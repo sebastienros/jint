@@ -41,8 +41,9 @@ public sealed partial class Page
     /// <returns>The box, or <see langword="null"/> when nothing matched or the match has no box.</returns>
     /// <remarks>
     /// An element that is not being rendered — <c>display: none</c> on it or an ancestor — has no box, as it
-    /// has none for a click. The answer is the synthetic layout's, so it is a coordinate to hand back to
-    /// <see cref="MouseMoveAsync"/>, not a measurement of a rendering.
+    /// has none for a click, and neither has one whose own <c>display</c> is <c>contents</c>. The answer is the
+    /// synthetic layout's, so it is a coordinate to hand back to <see cref="MouseMoveAsync"/>, not a measurement
+    /// of a rendering.
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The page has been closed.</exception>
     public Task<ElementBox?> BoundingBoxAsync(string target, int index = 0)
@@ -54,7 +55,7 @@ public sealed partial class Page
         {
             if (PageRuntime.Find(engine) is not { } runtime
                 || ElementLocator.Find(runtime.Dom, runtime.Document, target, index) is not { } element
-                || runtime.Layout.Current().ClientBoxOf(element) is not { } box)
+                || runtime.Layout.ClientBoxOf(element) is not { } box)
             {
                 return null;
             }
