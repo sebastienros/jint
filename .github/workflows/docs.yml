@@ -59,7 +59,7 @@ jobs:
         run: node --test docs/tests/*.test.mjs
 
       - name: Restore Douze
-        run: dotnet tool restore
+        run: dotnet tool restore --add-source https://f.feedz.io/sebastienros/douze/nuget/index.json
 
       # Compiles the samples, makes the API reference and the playground, builds the site, and fails on a dead link.
       - name: Build the site
