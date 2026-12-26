@@ -5,4 +5,5 @@ v4: "Component options used the field order of .NET's short date and fixed separ
 v5: "Text, names and `resolvedOptions()` follow CLDR as in V8: December 2022, and with `Jint.Localization` 24. Dezember."
 todo: "Update expected texts; build fixed formats from `formatToParts()`; do not parse formatted dates."
 must: true
+also: "the next 4.x"
 refs: [4158]

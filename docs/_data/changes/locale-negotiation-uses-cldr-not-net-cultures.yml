@@ -4,4 +4,5 @@ title: "Locale negotiation uses CLDR, not .NET cultures"
 v4: "`resolvedOptions()`.locale and `supportedLocalesOf` depended on the .NET cultures of the platform."
 v5: "Same answer on every platform: the locales with CLDR data, except in `Intl.Collator`; `PluralRules` resolves en-US to en."
 todo: "Do not compare `resolvedOptions()`.locale with a recorded tag."
+also: "the next 4.x"
 refs: [4899]

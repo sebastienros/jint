@@ -1,4 +1,5 @@
 page: intl
 kind: fix
 title: "Intl `formatToParts` writes the numbering system's digits"
+also: "the next 4.x"
 refs: [3455, 3456, 3470]

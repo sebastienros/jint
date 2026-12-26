@@ -6,4 +6,5 @@ v5: "With `Jint.Localization` many locales, among them ar-EG, fa, bn, mr, ne and
 todo: "Where output is parsed or stored, pass `numberingSystem`: \"latn\" or the tag extension -u-nu-latn."
 restore: "class Latin : DefaultCldrProvider { public override string? GetDefaultNumberingSystem(string locale) => \"latn\"; }"
 must: true
+also: "the next 4.x"
 refs: [4886]

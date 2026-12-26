@@ -4,4 +4,5 @@ title: "Number separators and signs come from CLDR"
 v4: "Separators and signs came from .NET's `NumberFormatInfo` and differed by runtime."
 v5: "CLDR's symbols on every runtime; with `Jint.Localization`, de-CH groups with a plain apostrophe."
 todo: "Update recorded output; do not parse localized numbers."
+also: "the next 4.x"
 refs: [4897]

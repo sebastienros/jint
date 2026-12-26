@@ -99,7 +99,7 @@ bool match = new Engine()
 
 <div class="package-grid">
 <a href="/guide/"><strong>Jint</strong><span>Run JavaScript in your application.</span><small>4.x and 5 preview</small></a>
-<a href="/packages/jint-localization/"><strong>Jint.Localization</strong><span>Write every language, not only English.</span><small>5 preview</small></a>
+<a href="/packages/jint-localization/"><strong>Jint.Localization</strong><span>Write every language, not only English.</span><small>From 4.20 and 5 preview</small></a>
 <a href="/packages/jint-devtools/"><strong>Jint.DevTools</strong><span>Debug and profile an engine with Chrome DevTools.</span><small>5 preview</small></a>
 <a href="/packages/jint-htmlparser/"><strong>Jint.HtmlParser</strong><span>Parse HTML, XML and CSS without running scripts.</span><small>5 preview</small></a>
 <a href="/packages/jint-browser/"><strong>Jint.Browser</strong><span>Load and automate web pages without rendering them.</span><small>5 preview</small></a>

@@ -5,4 +5,5 @@ v4: "`getHourCycles` gave one cycle from .NET, `getCalendars` mostly gregory; ar
 v5: "Lists come from CLDR; ar-SA defaults to gregory, and weeks in is-IS start on Sunday."
 todo: "For Umm al-Qura dates in ar-SA pass the calendar, or override `GetDefaultCalendar` in a class derived from `DefaultCldrProvider`."
 restore: "{ calendar: 'islamic-umalqura' }"
+also: "the next 4.x"
 refs: [4159, 4177]

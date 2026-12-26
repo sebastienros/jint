@@ -65,7 +65,7 @@ These change what your scripts can do, without an error in your C# code.
 | [Scripts cannot write to .NET objects](clr.md) | `host.Count = 5` does nothing, or throws a `TypeError` in strict mode | `options.Interop.AllowWrite = true;` |
 | [.NET arrays are copied](clr.md) | A script changes its copy, not your array | `options.Interop.ArrayConversion = ArrayConversionMode.LiveView;` and `AllowWrite` as above |
 | [Only assemblies you name are searched](clr.md) | After `AllowClr(typeof(MyModel).Assembly)`, scripts no longer find `System` types | `options.AllowClr(typeof(MyModel).Assembly, typeof(object).Assembly);` |
-| [Jint alone writes English](intl.md) | Dates, numbers and names are in English, also with a German `Options.Culture` | Add the package [`Jint.Localization`](../packages/jint-localization/index.md) and call `options.UseLocalization();` |
+| [Jint alone writes English](intl.md) | Dates, numbers and names are in English, also with a German `Options.Culture`. From 4.20, 4.x does this too | Add the package [`Jint.Localization`](../packages/jint-localization/index.md) and call `options.UseLocalization();` |
 | [Error details stay with the host](errors.md) | Scripts see a general message | `options.ExposeDetailedErrors();` |
 | [Scripts cannot block your thread](limits.md) | `Atomics.wait` throws a `TypeError` | `options.AgentCanSuspend = true;` |
 | [Time limits count work, not waiting](limits.md) | A script that waits for your code can take longer than its time limit | Pass a `CancellationToken` to the `*Async` call, which limits the total time |
@@ -75,11 +75,11 @@ These change what your scripts can do, without an error in your C# code.
 
 ## 5. Update expected dates, numbers and currencies
 
-`Intl`, `toLocaleString()` and similar methods now write what browsers write. Tests that compare such text will fail, and code that parses it can go wrong.
+From 4.20, `Intl`, `toLocaleString()` and similar methods write what browsers write. Tests that compare such text will fail, and code that parses it can go wrong.
 
 ```js
 new Intl.NumberFormat("en", { style: "currency", currency: "SEK" }).format(5)
-// 4.x: "kr5.00"      5: "SEK 5.00"
+// Up to 4.19: "kr5.00"      From 4.20: "SEK 5.00"
 ```
 
 [Dates, numbers and languages](intl.md) lists what changed.

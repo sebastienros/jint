@@ -6,4 +6,5 @@ v5: "With `Jint.Localization` they write 1234; grouping starts at five digits (s
 todo: "Pass `useGrouping`: \"always\" to keep the separator."
 restore: "useGrouping: \"always\" per formatter"
 must: true
+also: "the next 4.x"
 refs: [4958]
