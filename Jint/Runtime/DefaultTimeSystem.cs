@@ -50,7 +50,7 @@ public class DefaultTimeSystem : ITimeSystem
         "THHK"
     ];
 
-    private const long MillisecondsPerDay = 86_400_000;
+    internal const long MillisecondsPerDay = 86_400_000;
 
     private readonly CultureInfo _parsingCulture;
 
@@ -296,15 +296,22 @@ public class DefaultTimeSystem : ITimeSystem
 internal static class TimeSystemExtensions
 {
     /// <summary>
-    /// The offset of a local time: https://tc39.es/ecma262/#sec-utc-t. The local time read as an instant can have the offset of the
-    /// other side of a change of clocks, so the offset is taken at the instant that one gives.
+    /// The offset that https://tc39.es/ecma262/#sec-utc-t reads a local time with. For a time that a change of clocks skips or
+    /// repeats it is the one before the change.
     /// </summary>
     /// <param name="timeSystem">The time system whose zone the time is in.</param>
     /// <param name="localMilliseconds">The local time, as the milliseconds since the epoch it would be in UTC.</param>
     internal static TimeSpan GetUtcOffsetOfLocalTime(this ITimeSystem timeSystem, long localMilliseconds)
     {
-        var estimate = timeSystem.GetUtcOffset(localMilliseconds);
-        return timeSystem.GetUtcOffset(localMilliseconds - (long) estimate.TotalMilliseconds);
+        // An offset is less than a day, so this one is from before the local time, whichever instant that names.
+        var before = timeSystem.GetUtcOffset(localMilliseconds - DefaultTimeSystem.MillisecondsPerDay);
+        var after = OffsetAtInstantWith(before);
+
+        // The clocks have changed by the instant the old offset gives. The new offset counts, unless its own instant is before the
+        // change: then no instant has this local time.
+        return after == before || OffsetAtInstantWith(after) != after ? before : after;
+
+        TimeSpan OffsetAtInstantWith(TimeSpan offset) => timeSystem.GetUtcOffset(localMilliseconds - (long) offset.TotalMilliseconds);
     }
 
     /// <summary>
