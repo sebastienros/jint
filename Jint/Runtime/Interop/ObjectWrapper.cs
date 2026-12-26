@@ -424,8 +424,8 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
     // once %ArrayIteratorPrototype%.next is replaced: the iterator inherits it, so every other lane over the
     // wrapper calls the replacement (sebastienros/jint#4418). Until a script touches one, that is one byte test. Nor
     // once a script has given the wrapper a Symbol.iterator of its own, which GetIterator reads and calls
-    // (sebastienros/jint#4427); until anything has stored a symbol on the wrapper, that is one null test. It reads
-    // no @@iterator, so it hands the caller's GetIterator nothing.
+    // (sebastienros/jint#4427); until anything has stored a symbol on the wrapper, or a value with it as a weak key,
+    // that is one null test. It reads no @@iterator, so it hands the caller's GetIterator nothing.
     internal override bool HasOriginalIterator(out JsValue? iteratorMethod)
     {
         iteratorMethod = null;
