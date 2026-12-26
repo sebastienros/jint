@@ -7,8 +7,10 @@
 // date-time fields, and the patterns that put a language's script, region and variants after its name.
 // Every locale but the root stores only what differs from its CLDR parent, in DateTimePatterns.bin's language blocks
 // (323). tools/cldr-dates/README.md describes the layout.
-//   DisplayNames.bin: 1188650 bytes, SHA-256 a49a989aabdcf4d2cb96ce56cea92932bd0c6657234de99838036b6a9111028b
-//   inflated content: 2980163 bytes, SHA-256 4fd1a4e226aa80affbdb7536cf536d2316c881cb1e3d93db78f409cce4bf796c
+//   Jint/Native/Intl/Data/English/DisplayNames.bin, English and the root: 19109 bytes, SHA-256 95761070727a89a0b7a624fff23e09080c745062bb296f9ee3f5a4c6540926ac
+//   inflated content: 54806 bytes, SHA-256 5eeb9fb2815b179d44a2d2e222183b5246e5a99743e3b1ecfacd593dd04345cc
+//   Jint.Localization/Data/DisplayNames.bin, the other languages: 1175019 bytes, SHA-256 94d47205ba50f40b0e4ffc8a9ed4a12d5e0b200a20eac54df376258637548287
+//   inflated content: 2944696 bytes, SHA-256 fb8b54f5aa3c4e18021609e6ca409255c13149a9642406473dab8d3182db4c97
 // Unicode License v3 (CREDITS.txt). The data is CLDR's own: update it from a later release, not entry by entry.
 
 namespace Jint.Native.Intl.Data;
@@ -21,7 +23,12 @@ internal sealed partial class DisplayNameData
 
     /// <summary>
     /// The SHA-256 of the inflated index followed by every inflated block in order, which does not depend on the
-    /// deflate encoder that wrote the resource.
+    /// deflate encoder that wrote the resource. This is the one with English, in Jint.
     /// </summary>
-    internal const string PayloadSha256 = "4fd1a4e226aa80affbdb7536cf536d2316c881cb1e3d93db78f409cce4bf796c";
+    internal const string EnglishPayloadSha256 = "5eeb9fb2815b179d44a2d2e222183b5246e5a99743e3b1ecfacd593dd04345cc";
+
+    /// <summary>
+    /// The same for the resource with the other languages, in Jint.Localization.
+    /// </summary>
+    internal const string OtherLanguagesPayloadSha256 = "fb8b54f5aa3c4e18021609e6ca409255c13149a9642406473dab8d3182db4c97";
 }

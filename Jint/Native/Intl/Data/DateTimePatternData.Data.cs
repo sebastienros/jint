@@ -10,8 +10,10 @@
 // cldr-core's supplemental/dayPeriods.json as ICU looks them up for the locale. Every locale but the root stores only
 // what differs from its CLDR parent, and the records are deflated one block per language (323 blocks).
 // tools/cldr-dates/README.md describes the layout.
-//   DateTimePatterns.bin: 219843 bytes, SHA-256 b0844bc8453db99894828c53a52e2524f23d9c7497f3f336dce27ee17a47d26a
-//   inflated content: 769985 bytes, SHA-256 09f9e4a27407f8ed88652688831ed4dc291aa12a4411ef4e01fd3f3cd9c7ef45
+//   Jint/Native/Intl/Data/English/DateTimePatterns.bin, English and the root: 10110 bytes, SHA-256 3800af7371fc1f5cf15eb4369af894868df2e15c505e4b93641feb711cb5d3f2
+//   inflated content: 39970 bytes, SHA-256 4026e7a97689bf5a21ae5125470ef421f591052ea22c35dd101e3caf27425ace
+//   Jint.Localization/Data/DateTimePatterns.bin, the other languages: 214592 bytes, SHA-256 8fbd89d07e59043d70e5063c2b893246d8d4501d1efc6ef77e16402829f04ad3
+//   inflated content: 744938 bytes, SHA-256 8729bcdd6c84ec0deeaef52a528eb4560deebe486ccf5edf830c54ef68b99268
 // Unicode License v3 (CREDITS.txt). The data is CLDR's own: update it from a later release, not entry by entry.
 
 namespace Jint.Native.Intl.Data;
@@ -24,7 +26,12 @@ internal sealed partial class DateTimePatternData
 
     /// <summary>
     /// The SHA-256 of the inflated index followed by every inflated block in order, which does not depend on the
-    /// deflate encoder that wrote the resource.
+    /// deflate encoder that wrote the resource. This is the one with English, in Jint.
     /// </summary>
-    internal const string PayloadSha256 = "09f9e4a27407f8ed88652688831ed4dc291aa12a4411ef4e01fd3f3cd9c7ef45";
+    internal const string EnglishPayloadSha256 = "4026e7a97689bf5a21ae5125470ef421f591052ea22c35dd101e3caf27425ace";
+
+    /// <summary>
+    /// The same for the resource with the other languages, in Jint.Localization.
+    /// </summary>
+    internal const string OtherLanguagesPayloadSha256 = "8729bcdd6c84ec0deeaef52a528eb4560deebe486ccf5edf830c54ef68b99268";
 }

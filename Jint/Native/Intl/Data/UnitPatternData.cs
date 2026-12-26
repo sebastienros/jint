@@ -10,7 +10,6 @@ namespace Jint.Native.Intl.Data;
 /// </summary>
 internal sealed partial class UnitPatternData
 {
-    private const string ResourceName = "Jint.Native.Intl.Data.UnitPatterns.bin";
 
     private const string Per = "-per-";
 
@@ -47,15 +46,14 @@ internal sealed partial class UnitPatternData
     /// <summary>A style's units and its pattern of a compound: <c>{0}/{1}</c>.</summary>
     private static readonly int SlotsPerStyle = Units.Length * SlotsPerUnit + 1;
 
-    internal static readonly UnitPatternData Shared = new(OpenEmbeddedResource, DateTimePatternData.Shared);
-
     private readonly LocaleSlotData<UnitLocale> _data;
 
     /// <param name="openResource">Opens a seekable stream over the resource; called once for the index and once per block inflated.</param>
     /// <param name="patterns">The date and time data whose locales and parents this data follows.</param>
-    internal UnitPatternData(Func<Stream> openResource, DateTimePatternData patterns)
+    /// <param name="english">The data with English and the root, for a resource that holds the other languages.</param>
+    internal UnitPatternData(Func<Stream> openResource, DateTimePatternData patterns, UnitPatternData? english = null)
     {
-        _data = new LocaleSlotData<UnitLocale>("unit pattern", nameof(UnitPatternData), "JUPT", openResource, patterns, CldrVersion, SlotCount, LocaleCount, static slotNames =>
+        _data = new LocaleSlotData<UnitLocale>("unit pattern", nameof(UnitPatternData), "JUPT", openResource, patterns, english?._data, CldrVersion, SlotCount, LocaleCount, static slotNames =>
         {
             CheckLayout(slotNames);
             return static slots => new UnitLocale(slots);
@@ -94,13 +92,6 @@ internal sealed partial class UnitPatternData
         {
             Throw.InvalidOperationException("The embedded unit pattern data has a layout UnitPatternData does not read; update both together.");
         }
-    }
-
-    private static Stream OpenEmbeddedResource()
-    {
-        // As DateTimePatternData's: a constant name on the declaring type's own assembly, which trimming and Native AOT keep.
-        return typeof(UnitPatternData).Assembly.GetManifestResourceStream(ResourceName)
-               ?? throw new InvalidOperationException("Could not load the embedded Intl unit pattern data.");
     }
 
     /// <summary>One locale's unit patterns, resolved through its CLDR parents.</summary>

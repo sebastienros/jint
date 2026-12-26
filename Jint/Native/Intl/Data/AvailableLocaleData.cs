@@ -16,14 +16,12 @@ namespace Jint.Native.Intl.Data;
 /// </remarks>
 internal static partial class AvailableLocaleData
 {
-    private static readonly Lazy<HashSet<string>> _locales = new(Build);
-
-    /// <summary>The set, compared ordinal-ignore-case as BCP 47 tags are; read-only by convention.</summary>
-    internal static HashSet<string> Locales => _locales.Value;
-
-    private static HashSet<string> Build()
+    /// <summary>
+    /// The set over the locales <paramref name="carried"/>, compared ordinal-ignore-case as BCP 47 tags are;
+    /// <see cref="CldrDataSet"/> keeps it.
+    /// </summary>
+    internal static HashSet<string> Build(IReadOnlyList<string> carried)
     {
-        var carried = DateTimePatternData.Shared.Locales;
         var locales = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var locale in carried)
         {

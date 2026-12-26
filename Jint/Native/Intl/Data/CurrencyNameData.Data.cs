@@ -6,8 +6,10 @@
 // category, and own pattern and separators.
 // Every locale but the root stores only what differs from its CLDR parent, in DateTimePatterns.bin's language blocks
 // (323). tools/cldr-dates/README.md describes the layout.
-//   CurrencyNames.bin: 595899 bytes, SHA-256 0d629e75e150b83a49a55a94ac281fd651bf3bfdbf501749e33dee2652184b4c
-//   inflated content: 2128901 bytes, SHA-256 c18b3c79bf333ba6b64ac48f0bae4df80412f548735bd024d5ff0f8ae08184e7
+//   Jint/Native/Intl/Data/English/CurrencyNames.bin, English and the root: 9391 bytes, SHA-256 9708932985731d8b92f82ce39a002e99a17f6dae98058ee4ae1a934e3dd37c7c
+//   inflated content: 33781 bytes, SHA-256 000f09419b3937a529b2a334ac0b0d336111faf799e50141c2c721ccd88fbccc
+//   Jint.Localization/Data/CurrencyNames.bin, the other languages: 588353 bytes, SHA-256 77de03582af1a6131b91fc3cc57c17f36dd68aa1e6d28d7d3d7b894f37235cbc
+//   inflated content: 2099134 bytes, SHA-256 162c00b9c72e32d0cebc85a0664a9235607bb8319062a7c4eac1c23b3a6ba008
 // Unicode License v3 (CREDITS.txt). The data is CLDR's own: update it from a later release, not entry by entry.
 
 namespace Jint.Native.Intl.Data;
@@ -20,7 +22,12 @@ internal sealed partial class CurrencyNameData
 
     /// <summary>
     /// The SHA-256 of the inflated index followed by every inflated block in order, which does not depend on the
-    /// deflate encoder that wrote the resource.
+    /// deflate encoder that wrote the resource. This is the one with English, in Jint.
     /// </summary>
-    internal const string PayloadSha256 = "c18b3c79bf333ba6b64ac48f0bae4df80412f548735bd024d5ff0f8ae08184e7";
+    internal const string EnglishPayloadSha256 = "000f09419b3937a529b2a334ac0b0d336111faf799e50141c2c721ccd88fbccc";
+
+    /// <summary>
+    /// The same for the resource with the other languages, in Jint.Localization.
+    /// </summary>
+    internal const string OtherLanguagesPayloadSha256 = "162c00b9c72e32d0cebc85a0664a9235607bb8319062a7c4eac1c23b3a6ba008";
 }
