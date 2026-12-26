@@ -139,8 +139,8 @@ internal sealed class InvertedWeakTable<TValue> where TValue : class
                 MakeRoom();
             }
 
-            // A finalizer can bring a key back: a FinalizationRegistry hands its held value to script. The entry has to
-            // be found after that too, so the handle follows it until its memory is freed.
+            // The finalizer of a host's object can bring a key back. The entry has to be found after that too, so the
+            // handle follows it until its memory is freed.
             _handles[_count] = GCHandle.Alloc(entry, GCHandleType.WeakTrackResurrection);
             _count++;
         }

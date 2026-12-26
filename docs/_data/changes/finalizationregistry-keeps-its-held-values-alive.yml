@@ -1,0 +1,7 @@
+page: language
+kind: change
+title: "`FinalizationRegistry` keeps its held values alive"
+v4: "A held value did not keep its target alive, and a `WeakRef` to it was empty before the callback."
+v5: "A held value lives until its callback ran. One that refers to its target keeps the target alive."
+todo: "Register a held value that does not lead to the target, or call `unregister`."
+refs: [5129]

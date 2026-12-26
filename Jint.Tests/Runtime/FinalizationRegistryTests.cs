@@ -207,6 +207,106 @@ public class FinalizationRegistryTests
         GC.KeepAlive(registry);
     }
 
+    /// <summary>
+    /// The note under https://tc39.es/ecma262/#sec-finalization-registry.prototype.register: a held value is live while
+    /// [[Cells]] contains its cell. It used to die with the target, and the finalizer brought it back for the callback.
+    /// </summary>
+    [Test]
+    public void HeldValueIsAliveBetweenTheCollectionOfItsTargetAndTheCallback()
+    {
+        var engine = CreateLoggingEngine();
+        RegisterUnreachableTarget(engine, "(() => { const held = { name: 'held' }; ref = new WeakRef(held); registry.register({}, held); })()");
+
+        CollectWithoutPumping();
+
+        engine.Evaluate("ref.deref()?.name").Should().Be("held");
+        CollectUntilLogged(engine, 1).Should().Be("held");
+    }
+
+    [Test]
+    public void HeldValueThatIsATargetItselfIsReportedOnlyAfterItWasDelivered()
+    {
+        var engine = CreateLoggingEngine();
+        RegisterUnreachableTarget(engine, "(() => { const held = { name: 'delivered' }; registry.register(held, 'collected'); registry.register({}, held); })()");
+
+        CollectUntilLogged(engine, 1).Should().Be("delivered");
+        CollectUntilLogged(engine, 2).Should().Be("delivered,collected");
+    }
+
+    [Test]
+    public void RegistryThatWasAHeldValueStillCallsBack()
+    {
+        var engine = CreateLoggingEngine();
+        RegisterUnreachableTarget(engine, """
+            var target = {};
+            var outer = new FinalizationRegistry(held => { inner = held; log.push('outer'); });
+            var inner;
+            (() => {
+                const registry = new FinalizationRegistry(held => log.push(held));
+                registry.register(target, 'inner');
+                outer.register({}, registry);
+            })();
+            """);
+        CollectUntilLogged(engine, 1).Should().Be("outer");
+
+        engine.Execute("target = undefined;");
+
+        CollectUntilLogged(engine, 2).Should().Be("outer,inner");
+    }
+
+    /// <summary>The price of a live held value, as in the specification: this pair goes with the registry or its cell.</summary>
+    [TestCase("target, { target }", "registry = undefined")]
+    [TestCase("target, { target }, token", "registry.unregister(token)")]
+    public void HeldValueThatRefersToItsTargetKeepsItAlive(string arguments, string release)
+    {
+        var engine = CreateLoggingEngine();
+        RegisterUnreachableTarget(engine, $"var token = {{}}; (() => {{ const target = {{}}; ref = new WeakRef(target); registry.register({arguments}); }})()");
+
+        CollectWithoutPumping();
+        engine.Evaluate("typeof ref.deref()").Should().Be("object");
+
+        RegisterUnreachableTarget(engine, release);
+        CollectWithoutPumping();
+        engine.Evaluate("typeof ref.deref()").Should().Be("undefined");
+        CollectUntilLogged(engine, 1).Should().Be("");
+    }
+
+    [Test]
+    public void HeldValueIsReleasedAfterItsCallbackAlthoughTheTokenLives()
+    {
+        var engine = CreateLoggingEngine();
+        RegisterUnreachableTarget(engine, "var token = {}; (() => { const held = { name: 'held' }; ref = new WeakRef(held); registry.register({}, held, token); })()");
+        CollectUntilLogged(engine, 1).Should().Be("held");
+
+        CollectWithoutPumping();
+
+        engine.Evaluate("ref.deref()").IsUndefined().Should().BeTrue();
+        engine.Evaluate("registry.unregister(token)").AsBoolean().Should().BeFalse();
+    }
+
+    /// <summary>An engine whose <c>registry</c> logs each held value, an object by its <c>name</c>.</summary>
+    private static Engine CreateLoggingEngine()
+    {
+        var engine = new Engine();
+        engine.Execute("var log = [], ref; var registry = new FinalizationRegistry(held => { log.push(held.name ?? held); });");
+        return engine;
+    }
+
+    /// <summary>
+    /// Collects and pumps until <paramref name="count"/> callbacks have run or the rounds are used up, and returns the log.
+    /// </summary>
+    private static string CollectUntilLogged(Engine engine, int count)
+    {
+        for (var i = 0; i < CollectionRounds && engine.Evaluate("log.length").AsNumber() < count; i++)
+        {
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+            GC.WaitForPendingFinalizers();
+            engine.Tasks.ProcessTasks();
+        }
+
+        return engine.Evaluate("log.join()").AsString();
+    }
+
     private sealed class CurrentFlowHooks : Jint.Runtime.JobCallbackHooks
     {
         internal string? Current;

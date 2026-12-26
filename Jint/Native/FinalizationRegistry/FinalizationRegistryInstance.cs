@@ -12,26 +12,26 @@ internal sealed record Cell(JsValue WeakRefTarget, JsValue HeldValue, JsValue? U
 /// </summary>
 /// <remarks>
 /// <para>
-/// The specification's <c>[[Cells]]</c> list is spread over three structures here, because the CLR's garbage
-/// collector — not the engine — is what discovers that a cell's <c>[[WeakRefTarget]]</c> has become empty.
-/// A cell's <see cref="FinalizationCell"/> record holds the parts the engine needs later
-/// (<c>[[HeldValue]]</c>, the cycle it was registered in, and whether it has left <c>[[Cells]]</c>); an
-/// <see cref="Observer"/> is the finalizable sentinel whose lifetime is tied to the target's through
-/// <see cref="_cells"/>, so its finalizer running <em>is</em> the observation that the target was collected;
-/// and <see cref="_byToken"/> indexes the cells by <c>[[UnregisterToken]]</c>.
+/// <see cref="_cells"/> is the specification's <c>[[Cells]]</c>, except that a <see cref="FinalizationCell"/> does not
+/// name its <c>[[WeakRefTarget]]</c>: the CLR's garbage collector, not the engine, is what discovers that the target has
+/// become empty. An <see cref="Observer"/> is the finalizable sentinel whose lifetime is tied to the target's through
+/// <see cref="_observers"/>, so its finalizer running <em>is</em> the observation that the target was collected; and
+/// <see cref="_byToken"/> indexes the cells by <c>[[UnregisterToken]]</c>.
 /// </para>
 /// <para>
-/// Which structure holds which object is load-bearing, not incidental. The sentinel must be reachable
-/// <b>only</b> from the target-keyed table, or a live unregister token would keep it alive after its target
-/// died and the collection would never be observed at all — which is exactly what the earlier strongly-keyed
-/// token dictionary did. The token table therefore holds the record, never the sentinel, and both tables are
-/// <see cref="InvertedWeakTable{TValue}"/>s so that neither target nor token is kept alive by being
-/// registered: "registering an object with itself as its unregister token would not keep the object alive
-/// forever" (the note under https://tc39.es/ecma262/#sec-finalization-registry.prototype.register). The
-/// record is held strongly, which is the other half of that note — <c>cell.[[HeldValue]]</c> is live while
-/// <c>[[Cells]]</c> contains the cell, and it stays live across the target's collection because the sentinel
-/// references it and the CLR keeps everything a finalizable object references alive until its finalizer has
-/// run.
+/// Which structure holds which object is load-bearing, not incidental. The registry holds its cells strongly, because
+/// <c>cell.[[HeldValue]]</c> is live while <c>[[Cells]]</c> contains the cell. If only the sentinel led to it, it would
+/// die with the target and be brought back by the finalizer: a WeakRef to it would be empty before the callback gets
+/// it, and a registry among what it leads to would never call back again. So a held value that refers to its own target
+/// keeps the target alive, as in the specification.
+/// </para>
+/// <para>
+/// The sentinel must be reachable <b>only</b> from the target-keyed table, or a live registry or unregister token would
+/// keep it alive after its target died and the collection would never be observed at all. The other two structures
+/// therefore hold the cell, never the sentinel, and both tables are <see cref="InvertedWeakTable{TValue}"/>s so that
+/// neither target nor token is kept alive by being registered: "registering an object with itself as its unregister
+/// token would not keep the object alive forever" (the note under
+/// https://tc39.es/ecma262/#sec-finalization-registry.prototype.register).
 /// </para>
 /// <para>
 /// The sentinel's reference back to the registry is weak, for two reasons. A strong one would make every
@@ -49,11 +49,17 @@ internal sealed class FinalizationRegistryInstance : ObjectInstance
     private readonly JobCallback _callable;
 
     /// <summary>
+    /// The specification's <c>[[Cells]]</c>. Only the engine's thread uses it; see the remarks on the class for what it
+    /// keeps alive.
+    /// </summary>
+    private readonly HashSet<FinalizationCell> _cells = new();
+
+    /// <summary>
     /// The finalization sentinels, keyed by the cell's <c>[[WeakRefTarget]]</c>: a target may be registered
     /// more than once, so the value is a list. Nothing but the target reaches the sentinels, so they become
     /// unreachable exactly when it does.
     /// </summary>
-    private readonly InvertedWeakTable<List<Observer>> _cells = new();
+    private readonly InvertedWeakTable<List<Observer>> _observers = new();
 
     /// <summary>
     /// The cells indexed by their <c>[[UnregisterToken]]</c>, for <see cref="Remove"/>. Deliberately holds
@@ -116,14 +122,13 @@ internal sealed class FinalizationRegistryInstance : ObjectInstance
             // b. Remove cell from finalizationRegistry.[[Cells]]. Before the callback runs, so that an
             // unregister() from inside it correctly reports the cell as already gone, and so that a cell can
             // never be delivered twice however many jobs are queued for this registry.
-            if (cell.Removed)
+            var heldValue = cell.HeldValue;
+            if (!RemoveCell(cell))
             {
                 // Unregistered between the collection being observed and this job running: the cell left
                 // [[Cells]] then, so step 3 no longer sees it at all.
                 continue;
             }
-
-            cell.Removed = true;
 
             // Work registered before a RestoreGlobalSnapshot belongs to a cycle the engine has ended, and a
             // cleanup callback from it would run against the restored globals — the same fence the event
@@ -141,7 +146,7 @@ internal sealed class FinalizationRegistryInstance : ObjectInstance
             // steps for reporting the error" and the same thing a timer callback's exception does. Nothing
             // is stranded by it — every dirty cell was enqueued with a job of its own, so the cells behind
             // this one are delivered by those.
-            _engine._host.CallJobCallback(callback, JsValue.Undefined, cell.HeldValue);
+            _engine._host.CallJobCallback(callback, JsValue.Undefined, heldValue);
         }
     }
 
@@ -158,18 +163,18 @@ internal sealed class FinalizationRegistryInstance : ObjectInstance
         // a reference to the registry across a restore may register new cells on it afterwards, and those
         // belong to the new cycle.
         var finalizationCell = new FinalizationCell(cell.HeldValue, _engine.EventLoopGeneration);
+        _cells.Add(finalizationCell);
 
-        if (!_cells.TryGetValue(cell.WeakRefTarget, out var observers))
+        if (!_observers.TryGetValue(cell.WeakRefTarget, out var observers))
         {
             observers = new List<Observer>();
-            _cells.Set(cell.WeakRefTarget, observers);
+            _observers.Set(cell.WeakRefTarget, observers);
         }
 
         observers.Add(new Observer(_self, finalizationCell));
 
         // "If CanBeHeldWeakly(unregisterToken) is false, then ... Set unregisterToken to empty" — the
-        // prototype passes null for empty, and a cell with an empty token is reachable through the target
-        // alone.
+        // prototype passes null for empty.
         if (cell.UnregisterToken is not null)
         {
             if (!_byToken.TryGetValue(cell.UnregisterToken, out var list))
@@ -198,23 +203,31 @@ internal sealed class FinalizationRegistryInstance : ObjectInstance
         //          i. Remove cell from finalizationRegistry.[[Cells]].
         //          ii. Set removed to true.
         //
-        // A cell whose callback has already run left [[Cells]] then and must not be counted now, which is
-        // what the flag distinguishes.
+        // A cell whose callback has already run left [[Cells]] then and must not be counted now.
         var removed = false;
         for (var i = 0; i < cells.Count; i++)
         {
-            var cell = cells[i];
-            if (cell.Removed)
-            {
-                continue;
-            }
-
-            cell.Removed = true;
-            removed = true;
+            removed |= RemoveCell(cells[i]);
         }
 
         _byToken.Remove(unregisterToken);
         return removed ? JsBoolean.True : JsBoolean.False;
+    }
+
+    /// <summary>
+    /// Removes <paramref name="cell"/> from <c>[[Cells]]</c>, and answers whether it was still there. Its held value is
+    /// released, although a sentinel or the index of a live token may go on holding the cell.
+    /// </summary>
+    private bool RemoveCell(FinalizationCell cell)
+    {
+        if (!_cells.Remove(cell))
+        {
+            return false;
+        }
+
+        cell.Removed = true;
+        cell.HeldValue = Undefined;
+        return true;
     }
 
     /// <summary>
@@ -248,9 +261,9 @@ internal sealed class FinalizationRegistryInstance : ObjectInstance
     internal sealed class FinalizationCell
     {
         /// <summary>
-        /// Whether the cell has left <c>[[Cells]]</c>, by <c>unregister</c> or by its callback having run.
-        /// Only the engine's thread ever sets it; the finalizer thread reads it to skip a cell that is
-        /// already gone, which is what makes it volatile.
+        /// Whether the cell has left <c>[[Cells]]</c>, for the finalizer thread, which must not ask
+        /// <see cref="_cells"/>. It skips a cell that is already gone. Volatile, because only the engine's
+        /// thread sets it.
         /// </summary>
         internal volatile bool Removed;
 
@@ -261,7 +274,7 @@ internal sealed class FinalizationRegistryInstance : ObjectInstance
         }
 
         /// <summary>The specification's <c>[[HeldValue]]</c>, the sole argument the cleanup callback receives.</summary>
-        internal JsValue HeldValue { get; }
+        internal JsValue HeldValue { get; set; }
 
         /// <summary>The evaluation cycle the cell was registered in; see <see cref="AddCell"/>.</summary>
         internal int Generation { get; }
