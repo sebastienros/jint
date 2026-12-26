@@ -203,7 +203,7 @@ internal sealed class JsDurationFormat : ObjectInstance
                 mantissa = mantissa * 1000 + new BigInteger(System.Math.Abs(duration[i]));
             }
 
-            value = IntlMathematicalValue.Exact(isNegative ? -mantissa : mantissa).TimesPowerOfTen(-3 * (Nanoseconds - unit));
+            value = IntlMathematicalValue.Of(isNegative ? -mantissa : mantissa, fractionDigits: 3 * (Nanoseconds - unit));
         }
         else
         {

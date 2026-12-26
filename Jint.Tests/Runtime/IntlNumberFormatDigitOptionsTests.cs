@@ -145,6 +145,21 @@ public class IntlNumberFormatDigitOptionsTests
     [InlineData("{ roundingMode: 'halfTrunc', maximumSignificantDigits: 2 }", "-1.25", "-1.2")]
     [InlineData("{ roundingMode: 'halfFloor', maximumSignificantDigits: 2 }", "-1.25", "-1.3")]
     [InlineData("{ roundingMode: 'halfCeil', maximumSignificantDigits: 2 }", "-1.25", "-1.2")]
+    [InlineData("{ roundingMode: 'trunc', maximumSignificantDigits: 1 }", "999", "900")]
+    [InlineData("{ maximumSignificantDigits: 2 }", "1.04", "1")]
+    [InlineData("{ minimumSignificantDigits: 2, maximumSignificantDigits: 2 }", "1.04", "1.0")]
+    [InlineData("{ minimumIntegerDigits: 6 }", "12.5", "000,012.5")]
+    // a number that is smaller than the last place, or that starts in the one after it
+    [InlineData("{ maximumFractionDigits: 2 }", "0.005", "0.01")]
+    [InlineData("{ maximumFractionDigits: 2 }", "0.0049999", "0")]
+    [InlineData("{ maximumFractionDigits: 2 }", "0.00009", "0")]
+    [InlineData("{ roundingMode: 'expand', maximumFractionDigits: 2 }", "0.00001", "0.01")]
+    [InlineData("{ roundingMode: 'halfEven', maximumFractionDigits: 0 }", "0.5", "0")]
+    [InlineData("{ roundingMode: 'halfEven', maximumFractionDigits: 0 }", "1.5", "2")]
+    [InlineData("{ roundingMode: 'halfTrunc', maximumFractionDigits: 0 }", "0.51", "1")]
+    // a carry through every digit
+    [InlineData("{ maximumFractionDigits: 2 }", "999.995", "1,000")]
+    [InlineData("{ minimumFractionDigits: 2, maximumFractionDigits: 2 }", "-0.999", "-1.00")]
     public void RoundsANumberByItsDecimalDigits(string options, string value, string expected)
     {
         var engine = new Engine();

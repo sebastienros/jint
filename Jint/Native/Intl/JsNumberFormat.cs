@@ -1,6 +1,7 @@
 ﻿using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Text;
 using Jint.Native.Object;
 
 namespace Jint.Native.Intl;
@@ -222,139 +223,63 @@ internal sealed partial class JsNumberFormat : ObjectInstance
     private ICldrProvider CldrProvider => _engine.Options.Intl.CldrProvider;
     private Data.CldrDataSet LocaleData => _engine.Options.Intl.LocaleData;
 
-    /// <summary>
-    /// Formats a number according to the formatter's locale and options.
-    /// </summary>
-    /// <remarks>
-    /// https://tc39.es/ecma402/#sec-formatnumber is the concatenation of exactly the parts
-    /// https://tc39.es/ecma402/#sec-formatnumbertoparts returns, so this reads that list rather than
-    /// assembling a second one. Every lane that assembled a second one disagreed with the parts somewhere:
-    /// the decimal lane handed its value to <c>double.ToString</c>, which rounds a custom format string at
-    /// fifteen significant digits where https://tc39.es/ecma402/#sec-tointlmathematicalvalue reads
-    /// seventeen, so <c>format(12345678901234567890)</c> wrote <c>…234,600,000</c> against the parts'
-    /// <c>…567,000</c>.
-    /// </remarks>
+    /// <summary>Formats a Number according to the formatter's locale and options.</summary>
     internal string Format(double value) => Format(IntlMathematicalValue.Of(value));
 
-    private static string ConcatenateParts(List<NumberFormatPart> parts)
-    {
-        if (parts.Count == 1)
-        {
-            return parts[0].Value;
-        }
-
-        var builder = new System.Text.StringBuilder();
-        foreach (var part in parts)
-        {
-            builder.Append(part.Value);
-        }
-
-        return builder.ToString();
-    }
-
-    /// <summary>Distinguishes -0 from +0, which format differently but compare equal.</summary>
-    private static bool IsNegativeZero(double value) => value == 0 && double.IsNegativeInfinity(1 / value);
+    /// <summary>Formats a BigInt according to the formatter's locale and options.</summary>
+    internal string Format(BigInteger value) => Format(IntlMathematicalValue.Of(value));
 
     /// <summary>
-    /// https://tc39.es/ecma402/#sec-formatnumber, for a value read as a mathematical value rather than a
-    /// double: the concatenation of exactly the parts <see cref="FormatToParts(in IntlMathematicalValue)"/>
-    /// returns.
-    /// </summary>
-    internal string Format(in IntlMathematicalValue value) => ConcatenateParts(FormatToParts(in value));
-
-    /// <summary>
-    /// https://tc39.es/ecma402/#sec-formatnumbertoparts, for a value read as a mathematical value rather
-    /// than a double.
+    /// https://tc39.es/ecma402/#sec-formatnumber: the text of exactly the parts
+    /// <see cref="FormatToParts(in IntlMathematicalValue)"/> returns.
     /// </summary>
     /// <remarks>
-    /// The value's digits are the only thing that depends on how it is held. Everything written around them — the currency
-    /// pattern https://tc39.es/ecma402/#sec-getnumberformatpattern selects, its accounting form, the unit's
-    /// two affixes, the percent sign and the sign itself — is one pattern walk, so a value read exactly cannot be dressed
-    /// differently from the value a Number of the same size is dressed in.
+    /// Both are one pattern walk, <see cref="WritePattern"/>, which writes to a <see cref="PatternWriter"/>, and the writer alone
+    /// knows whether text or parts are wanted. Every lane that assembled the text by itself disagreed with the parts somewhere:
+    /// the one that handed its value to <c>double.ToString</c> rounded at fifteen significant digits where
+    /// https://tc39.es/ecma402/#sec-tointlmathematicalvalue reads seventeen, so <c>format(12345678901234567890)</c> wrote
+    /// <c>…234,600,000</c> against the parts' <c>…567,000</c>.
     /// </remarks>
-    internal List<NumberFormatPart> FormatToParts(in IntlMathematicalValue value)
+    internal string Format(in IntlMathematicalValue value)
     {
         var body = BodyOf(in value, out var sign);
-        return FinishParts(WritePattern(in body, sign));
+        var writer = new PatternWriter(stackalloc char[64], _numberingSystem.Digits);
+        WritePattern(ref writer, in body, sign);
+        return writer.ToString();
     }
 
-    /// <summary>
-    /// The digits https://tc39.es/ecma402/#sec-torawfixed writes for a non-negative
-    /// <paramref name="absMantissa"/> × 10^-<paramref name="fractionDigits"/> already rounded at
-    /// <see cref="MaximumFractionDigits"/>, trimmed of up to
-    /// <c>maximumFractionDigits - minimumFractionDigits</c> trailing zeros.
-    /// </summary>
-    private NumberBody ExactBody(BigInteger absMantissa, int fractionDigits)
-    {
-        var digits = absMantissa.ToString("R", CultureInfo.InvariantCulture);
-
-        string integerStr;
-        string fractionStr;
-        if (fractionDigits == 0)
-        {
-            integerStr = digits;
-            fractionStr = string.Empty;
-        }
-        else if (digits.Length <= fractionDigits)
-        {
-            integerStr = "0";
-            fractionStr = digits.PadLeft(fractionDigits, '0');
-        }
-        else
-        {
-            integerStr = digits.Substring(0, digits.Length - fractionDigits);
-            fractionStr = digits.Substring(digits.Length - fractionDigits);
-        }
-
-        var minFrac = MinimumFractionDigits;
-        if (fractionStr.Length > minFrac)
-        {
-            var keep = fractionStr.Length;
-            while (keep > minFrac && fractionStr[keep - 1] == '0')
-            {
-                keep--;
-            }
-
-            fractionStr = fractionStr.Substring(0, keep);
-        }
-        else if (fractionStr.Length < minFrac)
-        {
-            fractionStr = fractionStr.PadRight(minFrac, '0');
-        }
-
-        return NumberBody.Finite(integerStr, fractionStr);
-    }
-
-    /// <summary>
-    /// Formats a BigInteger according to the formatter's locale and options.
-    /// </summary>
-    internal string Format(BigInteger value) => Format(IntlMathematicalValue.Exact(value));
-
-    /// <summary>
-    /// Formats a number and returns an array of parts.
-    /// https://tc39.es/ecma402/#sec-partitionnumberpattern
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// https://tc39.es/ecma402/#sec-formatnumber is defined as the concatenation of exactly the parts
-    /// https://tc39.es/ecma402/#sec-formatnumbertoparts returns, and <see cref="Format(double)"/> is now
-    /// that concatenation, so <c>[[NumberingSystem]]</c>'s digits — and every other character — reach both
-    /// lanes or neither. <c>IntlNumberFormatPartsTests.PartsConcatenateToFormat</c> still walks its grid of
-    /// locales, numbering systems and styles: what it asserts is no longer that two assemblies agree but
-    /// that this one assembly never throws or drops a part anywhere in the grid.
-    /// </para>
-    /// </remarks>
+    /// <summary>Formats a Number and returns its parts.</summary>
     internal List<NumberFormatPart> FormatToParts(double value) => FormatToParts(IntlMathematicalValue.Of(value));
 
     /// <summary>
-    /// The last two steps every part list takes: its digits in <c>[[NumberingSystem]]</c>, and the bidi controls of
-    /// its signs reported as literals. A Latin formatter whose symbols carry no bidi control takes neither.
+    /// https://tc39.es/ecma402/#sec-formatnumbertoparts, whose parts are those of
+    /// https://tc39.es/ecma402/#sec-partitionnumberpattern.
+    /// </summary>
+    internal List<NumberFormatPart> FormatToParts(in IntlMathematicalValue value)
+    {
+        var body = BodyOf(in value, out var sign);
+        return FinishParts(PartsOf(in body, sign));
+    }
+
+    /// <summary>The parts of the pattern around <paramref name="body"/>, before <see cref="FinishParts"/>.</summary>
+    /// <param name="body">The number.</param>
+    /// <param name="sign">Its sign.</param>
+    /// <param name="withName">See <see cref="WritePattern"/>.</param>
+    private List<NumberFormatPart> PartsOf(in NumberBody body, SignDecision sign, bool withName = true)
+    {
+        var parts = new List<NumberFormatPart>();
+        var writer = new PatternWriter(stackalloc char[64], _numberingSystem.Digits, parts);
+        WritePattern(ref writer, in body, sign, withName);
+        writer.Dispose();
+        return parts;
+    }
+
+    /// <summary>
+    /// The last step every part list takes: the bidi controls of its signs reported as literals. A formatter whose symbols
+    /// carry none does not take it.
     /// </summary>
     private List<NumberFormatPart> FinishParts(List<NumberFormatPart> parts)
-    {
-        parts = TransliterateParts(parts);
-        return _numberSymbols.HasBidiControls ? SplitBidiControls(parts) : parts;
-    }
+        => _numberSymbols.HasBidiControls ? SplitBidiControls(parts) : parts;
 
     /// <summary>
     /// Reports the bidi controls a sign, the percent sign or a unit carries as literal parts around it, as ICU does: its
@@ -398,46 +323,156 @@ internal sealed partial class JsNumberFormat : ObjectInstance
     }
 
     /// <summary>
-    /// Rewrites every part that carries the number itself in <c>[[NumberingSystem]]</c>, leaving the
-    /// pattern text alone.
+    /// What a pattern walk writes to: the text alone for <c>format</c>, or the parts for <c>formatToParts</c>. Where text and
+    /// parts are made differently, the difference is in here, so that the walk is the same for both.
     /// </summary>
-    private List<NumberFormatPart> TransliterateParts(List<NumberFormatPart> parts)
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
+    private ref struct PatternWriter
     {
-        if (!_numberingSystem.RewritesDigits)
+        /// <summary>The whole text, or with <see cref="_parts"/> that of the digits being written.</summary>
+        private ValueStringBuilder _text;
+        private readonly string? _numberingSystemDigits;
+        private readonly List<NumberFormatPart>? _parts;
+
+        /// <param name="buffer">Where the text starts out.</param>
+        /// <param name="numberingSystemDigits">The digits of <c>[[NumberingSystem]]</c>, null for Latin ones.</param>
+        /// <param name="parts">The list to add the parts to, or null for the text alone.</param>
+        internal PatternWriter(Span<char> buffer, string? numberingSystemDigits, List<NumberFormatPart>? parts = null)
         {
-            return parts;
+            _text = new ValueStringBuilder(buffer);
+            _numberingSystemDigits = numberingSystemDigits;
+            _parts = parts;
         }
 
-        for (var i = 0; i < parts.Count; i++)
+        internal void Add(string type, string value) => Add(new NumberFormatPart(type, value));
+
+        internal void Add(in NumberFormatPart part)
         {
-            var part = parts[i];
-            var transliterated = TransliterateNumericPart(part.Type, part.Value);
-            if (!ReferenceEquals(transliterated, part.Value))
+            if (_parts is null)
             {
-                parts[i] = new NumberFormatPart(part.Type, transliterated);
+                _text.Append(part.Value);
+            }
+            else
+            {
+                _parts.Add(part);
             }
         }
 
-        return parts;
-    }
-
-    /// <summary>
-    /// Rewrites one part's value in this formatter's numbering system, for the part types
-    /// https://tc39.es/ecma402/#sec-partitionnumberpattern fills from the number's own digits. A currency
-    /// symbol, a unit name and a literal are pattern text, not a number, and keep the characters the pattern
-    /// gave them.
-    /// </summary>
-    /// <remarks>
-    /// A separator is not here: the decimal and the group parts were written with <see cref="_numberSymbols"/>, which are
-    /// already the numbering system's — <c>arab</c>'s U+066B and U+066C.
-    /// </remarks>
-    private string TransliterateNumericPart(string type, string value)
-    {
-        return type switch
+        internal void AddRange(NumberFormatPart[] parts)
         {
-            "integer" or "fraction" or "exponentInteger" => _numberingSystem.TransliterateDigitsOnly(value),
-            _ => value
-        };
+            foreach (var part in parts)
+            {
+                Add(in part);
+            }
+        }
+
+        /// <summary>Writes a character of the pattern, which joins the literal before it (<see cref="NumberFormatPart.AddLiteral"/>).</summary>
+        internal void AddLiteral(char c)
+        {
+            if (_parts is null)
+            {
+                _text.Append(c);
+            }
+            else
+            {
+                NumberFormatPart.AddLiteral(_parts, c.ToString());
+            }
+        }
+
+        /// <summary>Writes what is on one side of the number (<see cref="NumberFormatPart.AddAffix"/>).</summary>
+        internal void AddAffix(string type, string text)
+        {
+            if (_parts is null)
+            {
+                _text.Append(text);
+            }
+            else
+            {
+                NumberFormatPart.AddAffix(_parts, type, text);
+            }
+        }
+
+        /// <summary>Writes the space of <see cref="NumberFormatPart.IsCurrencySpacing"/>, or adds it to the literal before it.</summary>
+        internal void AddCurrencySpacing()
+        {
+            if (_parts is null || _parts[_parts.Count - 1].Type is "literal")
+            {
+                AddLiteral('\u00a0');
+            }
+            else
+            {
+                _parts.Add(new NumberFormatPart("literal", "\u00a0") { IsCurrencySpacing = true });
+            }
+        }
+
+        /// <summary>
+        /// Writes <paramref name="length"/> digits of the number in <c>[[NumberingSystem]]</c>. The parts
+        /// https://tc39.es/ecma402/#sec-partitionnumberpattern fills from the number's own digits are the only ones that are:
+        /// a separator is the numbering system's own already, and a symbol, a name and a literal are text of the pattern.
+        /// </summary>
+        internal void AddDigits(string type, in NumberBody body, int start, int length)
+        {
+            if (_numberingSystemDigits is null)
+            {
+                body.CopyDigits(start, _text.AppendSpan(length));
+            }
+            else
+            {
+                for (var i = start; i < start + length; i++)
+                {
+                    Data.NumberingSystemData.AppendDigit(ref _text, _numberingSystemDigits, body.DigitAt(i));
+                }
+            }
+
+            FinishDigits(type);
+        }
+
+        internal void AddExponent(int value)
+        {
+            foreach (var digit in value.ToString(CultureInfo.InvariantCulture))
+            {
+                if (_numberingSystemDigits is null)
+                {
+                    _text.Append(digit);
+                }
+                else
+                {
+                    Data.NumberingSystemData.AppendDigit(ref _text, _numberingSystemDigits, digit);
+                }
+            }
+
+            FinishDigits("exponentInteger");
+        }
+
+        private void FinishDigits(string type)
+        {
+            if (_parts is not null)
+            {
+                _parts.Add(new NumberFormatPart(type, _text.AsSpan().ToString()));
+                _text.Length = 0;
+            }
+        }
+
+        /// <summary>
+        /// Joins the literals two patterns wrote side by side: Hebrew's <c>1.2K</c> ends with a bidi control, and a space
+        /// separates it from its unit.
+        /// </summary>
+        internal readonly void MergeLiterals()
+        {
+            for (var i = _parts?.Count - 1 ?? 0; i > 0; i--)
+            {
+                if (_parts![i].Type is "literal" && _parts[i - 1].Type is "literal")
+                {
+                    _parts[i - 1] = new NumberFormatPart("literal", _parts[i - 1].Value + _parts[i].Value);
+                    _parts.RemoveAt(i);
+                }
+            }
+        }
+
+        /// <summary>The text, which ends the use of this writer.</summary>
+        public override string ToString() => _text.ToString();
+
+        internal void Dispose() => _text.Dispose();
     }
 
     /// <summary>
@@ -445,21 +480,21 @@ internal sealed partial class JsNumberFormat : ObjectInstance
     /// <c>number</c> part: the digits https://tc39.es/ecma402/#sec-formatnumberstring produced, or the
     /// single part https://tc39.es/ecma402/#sec-partitionnotationsubpattern makes of NaN and infinity.
     /// </summary>
+    /// <param name="Digits">The digits that are not zeros at either end (<see cref="IntlMathematicalValue.Digits"/>).</param>
+    /// <param name="Point">How many of them stand before the decimal separator (<see cref="IntlMathematicalValue.Point"/>).</param>
+    /// <param name="IntegerLength">How many digits are written before the separator, at least one.</param>
+    /// <param name="FractionLength">
+    /// How many are written after it. Zero when no fraction digit is left, which is what decides whether a separator is written.
+    /// </param>
+    /// <param name="NonFinite">The part of NaN or an infinity, which has no digits.</param>
     /// <remarks>
-    /// The digits are carried as the two strings ToRawFixed wrote and not as a <c>long</c> plus a
-    /// <c>double</c>, because the same pattern walk has to serve a value read exactly — a BigInt, a long
-    /// decimal string — as well as one read as a <see cref="double"/>, and an exact value's digits are
-    /// not a <c>long</c>. <see cref="FractionDigits"/> is empty when ToRawFixed's last two steps removed
-    /// every one of them, which is what decides whether a decimal separator is written at all: neither
-    /// lane writes a separator with nothing after it. Under a notation the digits are the scaled number's, and
-    /// <see cref="Exponent"/> and <see cref="Compact"/> say what was scaled away.
+    /// Under a notation the digits are the scaled number's, and <see cref="Exponent"/> and <see cref="Compact"/> say what was
+    /// scaled away.
     /// </remarks>
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
-    private readonly record struct NumberBody(string IntegerDigits, string FractionDigits, NumberFormatPart? NonFinite)
+    private readonly record struct NumberBody(string Digits, int Point, int IntegerLength, int FractionLength, NumberFormatPart? NonFinite)
     {
-        internal static NumberBody Finite(string integerDigits, string fractionDigits) => new(integerDigits, fractionDigits, null);
-
-        internal static NumberBody Of(NumberFormatPart nonFinite) => new("", "", nonFinite);
+        internal static NumberBody Of(NumberFormatPart nonFinite) => new("", 0, 0, 0, nonFinite);
 
         /// <summary>The power of ten the digits are scaled down by, https://tc39.es/ecma402/#sec-computeexponent's.</summary>
         internal int Exponent { get; init; }
@@ -471,22 +506,41 @@ internal sealed partial class JsNumberFormat : ObjectInstance
         internal SignDecision CompactSign { get; init; }
 
         /// <summary>Whether every digit written is a zero, which is what <c>signDisplay</c> reads.</summary>
-        internal bool IsZero => IsAllZeros(IntegerDigits) && IsAllZeros(FractionDigits);
+        internal bool IsZero => Digits.Length == 0;
 
         /// <summary>Whether the fraction digits, if there are any, are all zeros.</summary>
-        internal bool HasIntegerValue => IsAllZeros(FractionDigits);
+        internal bool HasIntegerValue => Digits.Length <= Point;
 
-        private static bool IsAllZeros(string digits)
+        /// <summary>The power of ten of the first digit that is not a zero.</summary>
+        internal int Magnitude => IsZero ? 0 : Point - 1;
+
+        internal string IntegerDigits => Written(0, IntegerLength);
+
+        internal string FractionDigits => Written(IntegerLength, FractionLength);
+
+        /// <summary>The operands plural rules read from the digits and the exponent.</summary>
+        internal Data.PluralOperands PluralOperands => Data.PluralOperands.OfScaled(IntegerDigits, FractionDigits, Exponent);
+
+        /// <summary>The digit at <paramref name="index"/> of those written before and after the separator.</summary>
+        internal char DigitAt(int index)
         {
-            foreach (var c in digits)
-            {
-                if (c != '0')
-                {
-                    return false;
-                }
-            }
+            index += Point - IntegerLength;
+            return (uint) index < (uint) Digits.Length ? Digits[index] : '0';
+        }
 
-            return true;
+        internal void CopyDigits(int start, Span<char> destination)
+        {
+            for (var i = 0; i < destination.Length; i++)
+            {
+                destination[i] = DigitAt(start + i);
+            }
+        }
+
+        private string Written(int start, int length)
+        {
+            var text = new ValueStringBuilder(stackalloc char[64]);
+            CopyDigits(start, text.AppendSpan(length));
+            return text.ToString();
         }
     }
 
@@ -496,16 +550,12 @@ internal sealed partial class JsNumberFormat : ObjectInstance
     /// </summary>
     internal Data.PluralOperands PluralOperandsOf(in IntlMathematicalValue value)
     {
-        var body = FormatFinite(in value);
-        return Data.PluralOperands.OfScaled(body.IntegerDigits, body.FractionDigits, body.Exponent);
+        return FormatFinite(in value).PluralOperands;
     }
 
     /// <summary>The digits of a finite value, scaled first where the style or the notation asks for it.</summary>
     private NumberBody FormatFinite(in IntlMathematicalValue value)
-    {
-        var exact = value.IsExact ? value : ExactlyAsWritten(value.Number);
-        return IsScaled ? FormatScaledToString(in exact) : FormatNumericToString(in exact);
-    }
+        => IsScaled ? FormatScaledToString(in value) : FormatNumericToString(in value);
 
     /// <summary>
     /// https://tc39.es/ecma402/#sec-formatnumberstring over a finite value: the digits, before any pattern
@@ -523,7 +573,7 @@ internal sealed partial class JsNumberFormat : ObjectInstance
 
         // The rounded number decides: 1.999 as $2.00 is an integer too
         return string.Equals(_digitOptions.TrailingZeroDisplay, "stripIfInteger", StringComparison.Ordinal) && body.HasIntegerValue
-            ? body with { FractionDigits = "" }
+            ? body with { FractionLength = 0 }
             : body;
     }
 
@@ -548,75 +598,109 @@ internal sealed partial class JsNumberFormat : ObjectInstance
     }
 
     /// <summary>
-    /// https://tc39.es/ecma402/#sec-torawfixed over a finite value.
+    /// https://tc39.es/ecma402/#sec-torawfixed over a finite value: rounded at <see cref="MaximumFractionDigits"/>, with zeros up
+    /// to <see cref="MinimumFractionDigits"/>.
     /// </summary>
     private NumberBody RawFixedBody(in IntlMathematicalValue value)
     {
-        var fractionDigits = value.FractionDigits;
-        var absMantissa = BigInteger.Abs(value.Mantissa);
-        if (fractionDigits <= MaximumFractionDigits && RoundingIncrement == 1)
-        {
-            return ExactBody(absMantissa, fractionDigits);
-        }
-
-        if (fractionDigits < MaximumFractionDigits)
-        {
-            absMantissa *= BigInteger.Pow(10, MaximumFractionDigits - fractionDigits);
-            fractionDigits = MaximumFractionDigits;
-        }
-
-        var unit = BigInteger.Pow(10, fractionDigits - MaximumFractionDigits) * RoundingIncrement;
-        return ExactBody(DivideRounded(absMantissa, unit, value.Mantissa.Sign < 0) * RoundingIncrement, MaximumFractionDigits);
+        var rounded = RoundingIncrement == 1 ? RoundToDigits(in value, value.Point + MaximumFractionDigits) : RoundToIncrement(in value);
+        return BodyOf(in rounded, MinimumFractionDigits);
     }
 
     /// <summary>
-    /// <paramref name="absValue"/> / <paramref name="unit"/> to a whole number, by
-    /// https://tc39.es/ecma402/#sec-applyunsignedroundingmode of the mode
+    /// The body of a finite value that is rounded: all its digits, and zeros after them for <paramref name="minimumFractionLength"/>.
+    /// </summary>
+    private NumberBody BodyOf(in IntlMathematicalValue rounded, int minimumFractionLength) => new(
+        rounded.Digits,
+        rounded.Point,
+        IntegerLength: System.Math.Max(rounded.Point, MinimumIntegerDigits),
+        FractionLength: System.Math.Max(rounded.Digits.Length - rounded.Point, System.Math.Max(minimumFractionLength, 0)),
+        NonFinite: null);
+
+    /// <summary>
+    /// A finite value rounded to its first <paramref name="keep"/> digits, which are none where the value is smaller than the last
+    /// place, by https://tc39.es/ecma402/#sec-applyunsignedroundingmode of the mode
     /// https://tc39.es/ecma402/#sec-getunsignedroundingmode gives <see cref="RoundingMode"/> and the value's sign.
     /// </summary>
-    private BigInteger DivideRounded(BigInteger absValue, BigInteger unit, bool isNegative)
+    private IntlMathematicalValue RoundToDigits(in IntlMathematicalValue value, int keep)
     {
-        var quotient = BigInteger.DivRem(absValue, unit, out var remainder);
-        if (remainder.IsZero)
+        var digits = value.Digits;
+        if (value.IsZero || digits.Length <= keep)
         {
-            return quotient;
-        }
-
-        return RoundsUp((remainder * 2).CompareTo(unit), quotient.IsEven, isNegative) ? quotient + BigInteger.One : quotient;
-    }
-
-    /// <summary>
-    /// The first <paramref name="keep"/> of more <paramref name="digits"/>, rounded as <see cref="DivideRounded"/> does. A
-    /// carry out of the first digit raises <paramref name="exponent"/>, and leaves the zeros it makes to the caller.
-    /// </summary>
-    private string RoundDigits(string digits, int keep, bool isNegative, ref int exponent)
-    {
-        var dropped = digits.AsSpan(keep).TrimEnd('0');
-        if (dropped.IsEmpty)
-        {
-            return digits.Substring(0, keep);
-        }
-
-        var toHalf = dropped[0] == '5' ? dropped.Length - 1 : dropped[0] - '5';
-        var isEven = (digits[keep - 1] - '0') % 2 == 0;
-        if (!RoundsUp(toHalf, isEven, isNegative))
-        {
-            return digits.Substring(0, keep);
+            return value;
         }
 
         var last = keep - 1;
-        while (last >= 0 && digits[last] == '9')
+        if (RoundsUp(ToHalf(digits, keep), isEven: last < 0 || (digits[last] - '0') % 2 == 0, value.IsNegative))
+        {
+            while (last >= 0 && digits[last] == '9')
+            {
+                last--;
+            }
+
+            if (last < 0)
+            {
+                // a one in the place before the first digit, or in the last place of a value smaller than that
+                return value with { Digits = "1", Point = value.Point + 1 - System.Math.Min(keep, 0) };
+            }
+
+            ReadOnlySpan<char> raised = [(char) (digits[last] + 1)];
+            return value with { Digits = string.Concat(digits.AsSpan(0, last), raised) };
+        }
+
+        while (last >= 0 && digits[last] == '0')
         {
             last--;
         }
 
-        if (last < 0)
+        return last < 0 ? value with { Digits = "", Point = 0 } : value with { Digits = digits.Substring(0, last + 1) };
+    }
+
+    /// <summary>
+    /// The sign of how far the <paramref name="digits"/> after the first <paramref name="keep"/> are from the middle between the
+    /// two candidates. The last digit is not a zero.
+    /// </summary>
+    private static int ToHalf(string digits, int keep)
+    {
+        if (keep < 0)
         {
-            exponent++;
-            return "1";
+            return -1;
         }
 
-        return digits.Substring(0, last) + (char) (digits[last] + 1);
+        return digits[keep] == '5' ? digits.Length - keep - 1 : digits[keep] - '5';
+    }
+
+    /// <summary>
+    /// A finite value rounded to a multiple of <see cref="RoundingIncrement"/> in the last of <see cref="MaximumFractionDigits"/>
+    /// places, as <see cref="RoundToDigits"/> rounds to one.
+    /// </summary>
+    private IntlMathematicalValue RoundToIncrement(in IntlMathematicalValue value)
+    {
+        if (value.IsZero)
+        {
+            return value;
+        }
+
+        // how many times the increment is in the value, as a fraction of two whole numbers
+        var dividend = BigInteger.Parse(value.Digits, CultureInfo.InvariantCulture);
+        BigInteger divisor = RoundingIncrement;
+        var exponent = value.Point - value.Digits.Length + MaximumFractionDigits;
+        if (exponent >= 0)
+        {
+            dividend *= BigInteger.Pow(10, exponent);
+        }
+        else
+        {
+            divisor *= BigInteger.Pow(10, -exponent);
+        }
+
+        var quotient = BigInteger.DivRem(dividend, divisor, out var remainder);
+        if (!remainder.IsZero && RoundsUp((remainder * 2).CompareTo(divisor), quotient.IsEven, value.IsNegative))
+        {
+            quotient += BigInteger.One;
+        }
+
+        return IntlMathematicalValue.Of(quotient * RoundingIncrement, MaximumFractionDigits);
     }
 
     /// <summary>
@@ -638,136 +722,30 @@ internal sealed partial class JsNumberFormat : ObjectInstance
     };
 
     /// <summary>
-    /// https://tc39.es/ecma402/#sec-torawprecision over a finite value, reporting the
-    /// <c>[[RoundingMagnitude]]</c> the priority comparison reads.
+    /// https://tc39.es/ecma402/#sec-torawprecision over a finite value, with zeros up to <c>minimumSignificantDigits</c>,
+    /// reporting the <c>[[RoundingMagnitude]]</c> the priority comparison reads.
     /// </summary>
     private NumberBody RawPrecisionBody(in IntlMathematicalValue value, out int roundingMagnitude)
     {
-        var minSig = _digitOptions.MinimumSignificantDigits.GetValueOrDefault();
         var maxSig = _digitOptions.MaximumSignificantDigits.GetValueOrDefault();
-        if (value.Mantissa.IsZero)
-        {
-            roundingMagnitude = 1 - maxSig;
-            return RawPrecision("0", 0, minSig, maxSig);
-        }
-
-        var digits = BigInteger.Abs(value.Mantissa).ToString("R", CultureInfo.InvariantCulture);
-        var exponent = digits.Length - 1 - value.FractionDigits;
-        if (digits.Length > maxSig)
-        {
-            digits = RoundDigits(digits, maxSig, value.Mantissa.Sign < 0, ref exponent);
-        }
-
+        var rounded = RoundToDigits(in value, maxSig);
+        var exponent = rounded.IsZero ? 0 : rounded.Point - 1;
         roundingMagnitude = exponent - maxSig + 1;
-        return RawPrecision(digits, exponent, minSig, maxSig);
-    }
-
-    /// <summary>
-    /// https://tc39.es/ecma402/#sec-torawprecision's last steps: <paramref name="significand"/> × 10^
-    /// <paramref name="exponent"/> written out to <paramref name="maxSig"/> digits, split at the decimal
-    /// point, and stripped of up to <c>maxSig - minSig</c> trailing zeros.
-    /// </summary>
-    /// <remarks>
-    /// The trim is the step the parts lane never had, which is why <c>maximumSignificantDigits: 2</c> wrote
-    /// <c>"0.40"</c> where the string lane wrote <c>"0.4"</c>.
-    /// </remarks>
-    private static NumberBody RawPrecision(string significand, int exponent, int minSig, int maxSig)
-    {
-        var m = significand.PadRight(maxSig, '0');
-
-        string integerStr;
-        string fractionStr;
-        if (exponent >= maxSig - 1)
-        {
-            integerStr = m + new string('0', exponent - maxSig + 1);
-            fractionStr = string.Empty;
-        }
-        else if (exponent >= 0)
-        {
-            integerStr = m.Substring(0, exponent + 1);
-            fractionStr = m.Substring(exponent + 1);
-        }
-        else
-        {
-            integerStr = "0";
-            fractionStr = new string('0', -(exponent + 1)) + m;
-        }
-
-        var cut = maxSig - minSig;
-        var keep = fractionStr.Length;
-        while (cut > 0 && keep > 0 && fractionStr[keep - 1] == '0')
-        {
-            keep--;
-            cut--;
-        }
-
-        return NumberBody.Finite(integerStr, keep == fractionStr.Length ? fractionStr : fractionStr.Substring(0, keep));
-    }
-
-    /// <summary>
-    /// A non-negative finite <see cref="double"/> as significant digits and the exponent of the first of
-    /// them, which is how https://tc39.es/ecma402/#sec-tointlmathematicalvalue reads a Number: the digits
-    /// of <c>Number::toString</c>, the shortest decimal that reads back as this double.
-    /// </summary>
-    /// <remarks>
-    /// Reading the double's own binary expansion instead is what made <c>minimumSignificantDigits: 3</c>
-    /// write <c>"0.400000000000000022204"</c> for <c>0.4</c>: the Intl mathematical value of the Number
-    /// <c>0.4</c> is exactly four tenths, because the specification reads it through
-    /// <c>Number::toString</c> before it reads it as a mathematical value at all.
-    /// </remarks>
-    private static void DecimalDigitsOf(double absValue, out string significand, out int exponent)
-    {
-        var text = Number.NumberPrototype.ToNumberString(absValue);
-
-        var exponentIndex = text.IndexOf('e');
-        var written = 0;
-        if (exponentIndex >= 0)
-        {
-            written = int.Parse(text.AsSpan(exponentIndex + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
-            text = text.Substring(0, exponentIndex);
-        }
-
-        var point = text.IndexOf('.');
-        var digits = point < 0 ? text : text.Remove(point, 1);
-        var integerLength = point < 0 ? text.Length : point;
-
-        var first = 0;
-        while (first < digits.Length - 1 && digits[first] == '0')
-        {
-            first++;
-        }
-
-        var last = digits.Length;
-        while (last > first + 1 && digits[last - 1] == '0')
-        {
-            last--;
-        }
-
-        significand = digits.Substring(first, last - first);
-        exponent = integerLength - 1 - first + written;
-    }
-
-    /// <summary>The digits of <c>Number::toString</c> of a finite <paramref name="value"/>, held exactly.</summary>
-    private static IntlMathematicalValue ExactlyAsWritten(double value)
-    {
-        DecimalDigitsOf(System.Math.Abs(value), out var significand, out var exponent);
-        var mantissa = BigInteger.Parse(significand, CultureInfo.InvariantCulture);
-        return IntlMathematicalValue.Exact(value, value < 0 ? -mantissa : mantissa, significand.Length - 1 - exponent);
+        return BodyOf(in rounded, _digitOptions.MinimumSignificantDigits.GetValueOrDefault() - 1 - exponent);
     }
 
     /// <summary>What a pattern goes around for a value, and the sign that selects the pattern.</summary>
     private NumberBody BodyOf(in IntlMathematicalValue value, out SignDecision sign)
     {
-        if (!value.IsExact && !double.IsFinite(value.Number))
+        if (!value.IsFinite)
         {
-            return NonFiniteBody(value.Number, out sign);
+            return NonFiniteBody(in value, out sign);
         }
 
         var body = FormatFinite(in value);
 
         // negative zero takes the negative pattern too, per https://tc39.es/ecma402/#sec-getnumberformatpattern
-        var isNegative = value.IsExact ? value.Mantissa.Sign < 0 : value.Number < 0 || IsNegativeZero(value.Number);
-        sign = SignFor(isNegative, body.IsZero);
+        sign = SignFor(value.IsNegative, body.IsZero);
         return body;
     }
 
@@ -775,12 +753,12 @@ internal sealed partial class JsNumberFormat : ObjectInstance
     /// Walks the pattern https://tc39.es/ecma402/#sec-getnumberformatpattern selects for this style around
     /// <paramref name="number"/>, whatever it is: an ordinary one, one under a notation, NaN or an infinity.
     /// </summary>
+    /// <param name="writer">What the text or the parts are written to.</param>
     /// <param name="number">The number.</param>
     /// <param name="sign">Its sign.</param>
     /// <param name="withName">False to leave out the name of the unit or the currency, which a range writes once.</param>
-    private List<NumberFormatPart> WritePattern(in NumberBody number, SignDecision sign, bool withName = true)
+    private void WritePattern(ref PatternWriter writer, in NumberBody number, SignDecision sign, bool withName = true)
     {
-        var parts = new List<NumberFormatPart>();
         var body = number;
         if (body.Compact is { HasSign: true })
         {
@@ -791,41 +769,23 @@ internal sealed partial class JsNumberFormat : ObjectInstance
         switch (Style)
         {
             case "currency" when !IsCurrencyName:
-                AppendCurrencyParts(parts, in body, sign);
+                AppendCurrencyParts(ref writer, in body, sign);
                 break;
             case "percent":
-                AppendPercentParts(parts, in body, sign);
+                AppendPercentParts(ref writer, in body, sign);
                 break;
             case "currency" or "unit":
-                AppendNamedParts(parts, in body, sign, withName);
+                AppendNamedParts(ref writer, in body, sign, withName);
                 break;
             default:
-                AppendSignPart(parts, sign);
-                AddNumberParts(parts, in body);
+                AppendSignPart(ref writer, sign);
+                AddNumberParts(ref writer, in body);
                 break;
         }
 
         if (body.Compact is not null)
         {
-            MergeLiterals(parts);
-        }
-
-        return parts;
-    }
-
-    /// <summary>
-    /// Joins the literals two patterns wrote side by side: Hebrew's <c>1.2K</c> ends with a bidi control, and a space separates
-    /// it from its unit.
-    /// </summary>
-    private static void MergeLiterals(List<NumberFormatPart> parts)
-    {
-        for (var i = parts.Count - 1; i > 0; i--)
-        {
-            if (parts[i].Type is "literal" && parts[i - 1].Type is "literal")
-            {
-                parts[i - 1] = new NumberFormatPart("literal", parts[i - 1].Value + parts[i].Value);
-                parts.RemoveAt(i);
-            }
+            writer.MergeLiterals();
         }
     }
 
@@ -841,10 +801,10 @@ internal sealed partial class JsNumberFormat : ObjectInstance
     /// decides the sign below. https://tc39.es/ecma402/#sec-partitionnotationsubpattern then makes the
     /// number one part and never a notation sub-pattern, so no exponent is written for it either.
     /// </remarks>
-    private NumberBody NonFiniteBody(double value, out SignDecision sign)
+    private NumberBody NonFiniteBody(in IntlMathematicalValue value, out SignDecision sign)
     {
-        var isNaN = double.IsNaN(value);
-        var isNegative = double.IsNegativeInfinity(value);
+        var isNaN = value.IsNaN;
+        var isNegative = value.IsNegative;
         var showNegativeSign = isNegative && !string.Equals(SignDisplay, "never", StringComparison.Ordinal);
         var showPositiveSign = !isNegative && SignDisplay switch
         {
@@ -892,20 +852,20 @@ internal sealed partial class JsNumberFormat : ObjectInstance
     /// datum in every lane, and its numbering system's: <c>ar</c>'s Latin minus is U+200E LEFT-TO-RIGHT MARK
     /// followed by <c>-</c>, its Arabic-Indic one U+061C ARABIC LETTER MARK followed by <c>-</c>.
     /// </remarks>
-    private void AppendSignPart(List<NumberFormatPart> parts, SignDecision sign)
+    private void AppendSignPart(ref PatternWriter writer, SignDecision sign)
     {
         if (sign.ShowApproximately)
         {
-            parts.Add(new NumberFormatPart("approximatelySign", _numberSymbols.ApproximatelySign));
+            writer.Add("approximatelySign", _numberSymbols.ApproximatelySign);
         }
 
         if (sign.ShowNegative)
         {
-            parts.Add(new NumberFormatPart("minusSign", _numberSymbols.MinusSign));
+            writer.Add("minusSign", _numberSymbols.MinusSign);
         }
         else if (sign.ShowPositive)
         {
-            parts.Add(new NumberFormatPart("plusSign", _numberSymbols.PlusSign));
+            writer.Add("plusSign", _numberSymbols.PlusSign);
         }
     }
 
@@ -913,40 +873,40 @@ internal sealed partial class JsNumberFormat : ObjectInstance
     /// https://tc39.es/ecma402/#sec-partitionnotationsubpattern: the number and, under a notation, its abbreviation or
     /// exponent, which stand together wherever the style's pattern has its number.
     /// </summary>
-    private void AddNumberParts(List<NumberFormatPart> parts, in NumberBody body)
+    private void AddNumberParts(ref PatternWriter writer, in NumberBody body)
     {
         if (body.NonFinite is { } nonFinite)
         {
-            parts.Add(nonFinite);
+            writer.Add(in nonFinite);
         }
         else if (body.Compact is { } compact)
         {
-            AddCompactParts(parts, compact, in body);
+            AddCompactParts(ref writer, compact, in body);
         }
         else
         {
-            AddDigitParts(parts, in body);
+            AddDigitParts(ref writer, in body);
             if (Notation is "scientific" or "engineering")
             {
-                parts.Add(new NumberFormatPart("exponentSeparator", _numberSymbols.ExponentSeparator));
+                writer.Add("exponentSeparator", _numberSymbols.ExponentSeparator);
                 if (body.Exponent < 0)
                 {
-                    parts.Add(new NumberFormatPart("exponentMinusSign", _numberSymbols.MinusSign));
+                    writer.Add("exponentMinusSign", _numberSymbols.MinusSign);
                 }
 
-                parts.Add(new NumberFormatPart("exponentInteger", System.Math.Abs(body.Exponent).ToString(CultureInfo.InvariantCulture)));
+                writer.AddExponent(System.Math.Abs(body.Exponent));
             }
         }
     }
 
-    private void AddDigitParts(List<NumberFormatPart> parts, in NumberBody body)
+    private void AddDigitParts(ref PatternWriter writer, in NumberBody body)
     {
-        FormatIntegerToParts(parts, body.IntegerDigits);
+        AddIntegerParts(ref writer, in body);
 
-        if (body.FractionDigits.Length > 0)
+        if (body.FractionLength > 0)
         {
-            parts.Add(new NumberFormatPart("decimal", _decimalSeparator));
-            parts.Add(new NumberFormatPart("fraction", body.FractionDigits));
+            writer.Add("decimal", _decimalSeparator);
+            writer.AddDigits("fraction", in body, body.IntegerLength, body.FractionLength);
         }
     }
 
@@ -955,7 +915,7 @@ internal sealed partial class JsNumberFormat : ObjectInstance
     /// https://tc39.es/ecma402/#sec-partitionnotationsubpattern, which can stand on either side of it or for it, and the
     /// currency where the pattern has one.
     /// </summary>
-    private void AddCompactParts(List<NumberFormatPart> parts, Data.CompactPattern compact, in NumberBody body)
+    private void AddCompactParts(ref PatternWriter writer, Data.CompactPattern compact, in NumberBody body)
     {
         var patternParts = compact.Parts;
         for (var i = 0; i < patternParts.Length; i++)
@@ -963,19 +923,19 @@ internal sealed partial class JsNumberFormat : ObjectInstance
             switch (patternParts[i].Type)
             {
                 case Data.CompactPattern.Number:
-                    AddDigitParts(parts, in body);
+                    AddDigitParts(ref writer, in body);
                     break;
                 case Data.CompactPattern.Sign:
-                    AppendSignPart(parts, body.CompactSign);
+                    AppendSignPart(ref writer, body.CompactSign);
                     break;
                 case Data.CompactPattern.Currency:
                     AppendCurrencySymbol(
-                        parts,
+                        ref writer,
                         followsDigit: i > 0 && patternParts[i - 1].Type is Data.CompactPattern.Number,
                         precedesDigit: i + 1 < patternParts.Length && patternParts[i + 1].Type is Data.CompactPattern.Number);
                     break;
                 default:
-                    parts.Add(patternParts[i]);
+                    writer.Add(in patternParts[i]);
                     break;
             }
         }
@@ -1000,16 +960,16 @@ internal sealed partial class JsNumberFormat : ObjectInstance
     /// </remarks>
     private NumberBody FormatScaledToString(in IntlMathematicalValue value)
     {
-        if (value.Mantissa.IsZero)
+        if (value.IsZero)
         {
             return FormatNumericToString(in value);
         }
 
         var exact = string.Equals(Style, "percent", StringComparison.Ordinal) ? value.TimesPowerOfTen(2) : value;
-        var magnitude = exact.Magnitude;
+        var magnitude = exact.Point - 1;
         var exponent = ComputeExponentForMagnitude(magnitude);
         var body = FormatNumericToString(exact.TimesPowerOfTen(-exponent));
-        if (!body.IsZero && MagnitudeOf(in body) != magnitude - exponent)
+        if (!body.IsZero && body.Magnitude != magnitude - exponent)
         {
             // rounding carried into the next magnitude, which can have an exponent of its own: 999999 is 1M, not 1000K
             magnitude++;
@@ -1026,7 +986,7 @@ internal sealed partial class JsNumberFormat : ObjectInstance
             return body with { Exponent = exponent };
         }
 
-        var compact = CompactPatterns.PatternOf(magnitude, Locale, isNegative: value.Mantissa.Sign < 0, body.IntegerDigits, body.FractionDigits);
+        var compact = CompactPatterns.PatternOf(magnitude, Locale, isNegative: value.IsNegative, body.IntegerDigits, body.FractionDigits);
 
         // Venetian writes 2000 as "2 mila" but has 1000 written out, which only its plural category tells
         return compact is null ? FormatNumericToString(in exact) : body with { Exponent = exponent, Compact = compact };
@@ -1054,27 +1014,6 @@ internal sealed partial class JsNumberFormat : ObjectInstance
             : string.Equals(CompactDisplay, "long", StringComparison.Ordinal) ? Data.CompactForm.Long
             : Data.CompactForm.Short);
 
-    /// <summary>The power of ten of the first digit these digits carry.</summary>
-    private static int MagnitudeOf(in NumberBody body)
-    {
-        var integerDigits = body.IntegerDigits;
-        if (integerDigits.Length > 0 && integerDigits[0] != '0')
-        {
-            return integerDigits.Length - 1;
-        }
-
-        var fractionDigits = body.FractionDigits;
-        for (var i = 0; i < fractionDigits.Length; i++)
-        {
-            if (fractionDigits[i] != '0')
-            {
-                return -(i + 1);
-            }
-        }
-
-        return 0;
-    }
-
     /// <summary>
     /// The sizes of the pattern ICU's <c>getPatternForStyle</c> picks for this style: a currency amount beside the currency's
     /// name and a percent unit written out stand in the decimal pattern. Under "always" a pattern without separators groups
@@ -1098,52 +1037,43 @@ internal sealed partial class JsNumberFormat : ObjectInstance
     /// The digits of an integer and the separators between its groups. Nothing is grouped when fewer than
     /// <see cref="_minimumGroupingDigits"/> digits would stand before the rightmost separator, as in ICU's <c>Grouper</c>.
     /// </summary>
-    private void FormatIntegerToParts(List<NumberFormatPart> parts, string intStr)
+    private void AddIntegerParts(ref PatternWriter writer, in NumberBody body)
     {
-        // Pad with zeros if needed
-        if (intStr.Length < MinimumIntegerDigits)
-        {
-            intStr = intStr.PadLeft(MinimumIntegerDigits, '0');
-        }
-
         var (primary, secondary) = _groupSizes;
-        var beforePrimary = intStr.Length - primary;
-        if (primary == 0 || beforePrimary < _minimumGroupingDigits || string.Equals(UseGrouping, "false", StringComparison.Ordinal))
-        {
-            parts.Add(new NumberFormatPart("integer", intStr));
-            return;
-        }
-
-        // the leftmost group has the digits the full ones after it leave over
+        var beforePrimary = body.IntegerLength - primary;
         var start = 0;
-        for (var end = (beforePrimary - 1) % secondary + 1; end <= beforePrimary; end += secondary)
+        if (primary != 0 && beforePrimary >= _minimumGroupingDigits && !string.Equals(UseGrouping, "false", StringComparison.Ordinal))
         {
-            parts.Add(new NumberFormatPart("integer", intStr.Substring(start, end - start)));
-            parts.Add(new NumberFormatPart("group", _groupSeparator));
-            start = end;
+            // the leftmost group has the digits the full ones after it leave over
+            for (var end = (beforePrimary - 1) % secondary + 1; end <= beforePrimary; end += secondary)
+            {
+                writer.AddDigits("integer", in body, start, end - start);
+                writer.Add("group", _groupSeparator);
+                start = end;
+            }
         }
 
-        parts.Add(new NumberFormatPart("integer", intStr.Substring(start)));
+        writer.AddDigits("integer", in body, start, body.IntegerLength - start);
     }
 
     /// <summary>
     /// Walks CLDR's currency or accounting pattern around whatever number stands in it, the one
     /// https://tc39.es/ecma402/#sec-getnumberformatpattern selects by the number's sign.
     /// </summary>
-    private void AppendCurrencyParts(List<NumberFormatPart> parts, in NumberBody body, SignDecision sign)
+    private void AppendCurrencyParts(ref PatternWriter writer, in NumberBody body, SignDecision sign)
     {
         if (body.Compact is not null)
         {
             // CLDR's compact patterns have the currency in them and no accounting form, so an abbreviated amount has the sign, as in ICU
-            AppendSignPart(parts, sign);
-            AddNumberParts(parts, in body);
+            AppendSignPart(ref writer, sign);
+            AddNumberParts(ref writer, in body);
             return;
         }
 
         var pattern = sign.ShowNegative ? _currencyPattern!.Negative
             : sign.ShowPositive || sign.ShowApproximately ? _currencyPattern!.Positive
             : _currencyPattern!.Unsigned;
-        AppendPatternParts(parts, pattern, in body, sign);
+        AppendPatternParts(ref writer, pattern, in body, sign);
     }
 
     /// <summary>
@@ -1151,7 +1081,7 @@ internal sealed partial class JsNumberFormat : ObjectInstance
     /// <see href="https://www.unicode.org/reports/tr35/tr35-numbers.html#Currencies">currencySpacing</see> puts between it and a
     /// digit next to it, unless its character there is a symbol or a separator: <c>US$1</c>, but <c>USD 1</c>.
     /// </summary>
-    private void AppendCurrencySymbol(List<NumberFormatPart> parts, bool followsDigit, bool precedesDigit)
+    private void AppendCurrencySymbol(ref PatternWriter writer, bool followsDigit, bool precedesDigit)
     {
         var symbol = _currencySymbol;
         if (symbol.Length == 0)
@@ -1161,25 +1091,13 @@ internal sealed partial class JsNumberFormat : ObjectInstance
 
         if (followsDigit && NeedsSpace(symbol[0]))
         {
-            AddSpacing();
+            writer.AddCurrencySpacing();
         }
 
-        NumberFormatPart.AddAffix(parts, "currency", symbol);
+        writer.AddAffix("currency", symbol);
         if (precedesDigit && NeedsSpace(symbol[symbol.Length - 1]))
         {
-            AddSpacing();
-        }
-
-        void AddSpacing()
-        {
-            if (parts[parts.Count - 1].Type is "literal")
-            {
-                NumberFormatPart.AddLiteral(parts, "\u00a0");
-            }
-            else
-            {
-                parts.Add(new NumberFormatPart("literal", "\u00a0") { IsCurrencySpacing = true });
-            }
+            writer.AddCurrencySpacing();
         }
 
         bool NeedsSpace(char c) => !char.IsSymbol(c) && !char.IsSeparator(c) && _numberingSystem.HasDecimalDigits;
@@ -1189,38 +1107,38 @@ internal sealed partial class JsNumberFormat : ObjectInstance
     /// Walks CLDR's percent pattern around whatever number stands in it, so the percent sign is written for a non-finite value
     /// as it is for a finite one.
     /// </summary>
-    private void AppendPercentParts(List<NumberFormatPart> parts, in NumberBody body, SignDecision sign, string percentSignType = "percentSign")
-        => AppendPatternParts(parts, _percentPattern, in body, sign, percentSignType);
+    private void AppendPercentParts(ref PatternWriter writer, in NumberBody body, SignDecision sign, string percentSignType = "percentSign")
+        => AppendPatternParts(ref writer, _percentPattern, in body, sign, percentSignType);
 
     /// <summary>
     /// Walks <paramref name="pattern"/> around a number: <c>0</c> is where the number goes, <c>-</c> its sign, <c>%</c> the percent
     /// sign and <c>¤</c> the currency, and anything else is a literal.
     /// </summary>
-    private void AppendPatternParts(List<NumberFormatPart> parts, string pattern, in NumberBody body, SignDecision sign, string percentSignType = "percentSign")
+    private void AppendPatternParts(ref PatternWriter writer, string pattern, in NumberBody body, SignDecision sign, string percentSignType = "percentSign")
     {
         for (var i = 0; i < pattern.Length; i++)
         {
             switch (pattern[i])
             {
                 case '-':
-                    AppendSignPart(parts, sign);
+                    AppendSignPart(ref writer, sign);
                     break;
                 case '0':
-                    AddNumberParts(parts, in body);
+                    AddNumberParts(ref writer, in body);
                     break;
                 case '%':
-                    parts.Add(new NumberFormatPart(percentSignType, _numberSymbols.PercentSign));
+                    writer.Add(percentSignType, _numberSymbols.PercentSign);
                     break;
                 case '\u00a4':
                     // a text for NaN can have digits too: Konkani's in Devanagari is 0/0
                     var number = body.NonFinite?.Value ?? "0";
                     AppendCurrencySymbol(
-                        parts,
+                        ref writer,
                         followsDigit: i > 0 && pattern[i - 1] == '0' && char.IsDigit(number[number.Length - 1]),
                         precedesDigit: i + 1 < pattern.Length && pattern[i + 1] == '0' && char.IsDigit(number[0]));
                     break;
                 default:
-                    NumberFormatPart.AddLiteral(parts, pattern[i].ToString());
+                    writer.AddLiteral(pattern[i]);
                     break;
             }
         }
@@ -1249,22 +1167,22 @@ internal sealed partial class JsNumberFormat : ObjectInstance
     /// <c>unit</c> part for each, the leading one before the sign. A pattern can also stand for the number: Arabic's long
     /// year is <c>سنة</c> for one and <c>سنتان</c> for two, and then neither the digits nor the sign is written, as in ICU.
     /// </remarks>
-    private void AppendNamedParts(List<NumberFormatPart> parts, in NumberBody body, SignDecision sign, bool withName)
+    private void AppendNamedParts(ref PatternWriter writer, in NumberBody body, SignDecision sign, bool withName)
     {
         var names = NameAffixes;
         if (names.IsPercentSign)
         {
-            AppendPercentParts(parts, in body, sign, percentSignType: "unit");
+            AppendPercentParts(ref writer, in body, sign, percentSignType: "unit");
             return;
         }
 
         var affixes = withName ? names.Of(names.CategoryOf(Locale, in body)) : Affixes.None;
-        parts.AddRange(affixes.BeforeNumber);
+        writer.AddRange(affixes.BeforeNumber);
         if (affixes.HasNumber)
         {
-            AppendSignPart(parts, sign);
-            AddNumberParts(parts, in body);
-            parts.AddRange(affixes.AfterNumber);
+            AppendSignPart(ref writer, sign);
+            AddNumberParts(ref writer, in body);
+            writer.AddRange(affixes.AfterNumber);
         }
     }
 
@@ -1381,7 +1299,7 @@ internal sealed partial class JsNumberFormat : ObjectInstance
         internal string CategoryOf(string locale, in NumberBody body)
             => _isInvariant || body.NonFinite is not null
                 ? "other"
-                : Data.PluralRulesData.Select(locale, ordinal: false, Data.PluralOperands.OfScaled(body.IntegerDigits, body.FractionDigits, body.Exponent));
+                : Data.PluralRulesData.Select(locale, ordinal: false, body.PluralOperands);
 
         /// <summary>The pattern of a plural category.</summary>
         internal Affixes Of(string category) => category switch
