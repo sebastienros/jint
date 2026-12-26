@@ -7,8 +7,8 @@ using Jint.Runtime;
 namespace Jint.Native.Temporal;
 
 /// <summary>
-/// Provides calendar operations for non-ISO calendars using .NET's built-in Calendar classes.
-/// Supports: Chinese, Dangi, Hebrew, Persian, Coptic, Ethiopic, EthioAA, Indian, Islamic-Umalqura.
+/// Provides calendar operations for the eleven non-ISO calendars. .NET's Calendar classes back Hebrew and Persian;
+/// Chinese, Dangi, Coptic, Ethiopic, EthioAA, Indian and the three Islamic calendars are reckoned here.
 /// Gregorian-based calendars (iso8601, gregory, japanese, roc, buddhist) are handled
 /// directly in TemporalHelpers using ISO arithmetic.
 /// </summary>
@@ -33,18 +33,16 @@ internal static class NonIsoCalendars
     // ChineseLunisolarCalendar or KoreanLunisolarCalendar here: those two tables are not the same table
     // on every target framework, so one script gave three answers
     // (https://github.com/sebastienros/jint/issues/3484). Both calendars are reckoned by
-    // LunisolarAstronomy instead, which is the same code everywhere.
+    // LunisolarAstronomy instead, which is the same code everywhere. There is no UmAlQuraCalendar either:
+    // UmmAlQuraTable says why.
     private static HebrewCalendar? _hebrewCalendar;
     private static PersianCalendar? _persianCalendar;
-    private static UmAlQuraCalendar? _umAlQuraCalendar;
 
     private static HebrewCalendar HebrewCal => _hebrewCalendar ??= new HebrewCalendar();
     private static PersianCalendar PersianCal => _persianCalendar ??= new PersianCalendar();
-    private static UmAlQuraCalendar UmAlQuraCal => _umAlQuraCalendar ??= new UmAlQuraCalendar();
 
     private static YearBand? _hebrewYears;
     private static YearBand? _persianYears;
-    private static YearBand? _umAlQuraYears;
 
     /// <summary>
     /// The whole years a backing <see cref="Calendar"/> answers for, read from the range it states itself.
@@ -63,8 +61,8 @@ internal static class NonIsoCalendars
         /// answers for the Persian year that falls in — 9378 — with ten months, 289 days and a tenth
         /// month thirteen days long. Nothing the table says contradicts any of it, so the only way to
         /// notice is to ask the calendar's own reckoning how many months that year holds and see whether
-        /// the table can state a length for the last of them. Hebrew and Um al-Qura both end where their
-        /// data ends, on a year boundary, and are unchanged by this
+        /// the table can state a length for the last of them. Hebrew ends where its data ends, on a year
+        /// boundary, and is unchanged by this
         /// (https://github.com/sebastienros/jint/issues/3523).
         /// </remarks>
         public static YearBand Of(string calendar, Calendar cal)
@@ -157,23 +155,17 @@ internal static class NonIsoCalendars
             return _persianYears ??= YearBand.Of("persian", cal);
         }
 
-        if (ReferenceEquals(cal, _umAlQuraCalendar))
-        {
-            return _umAlQuraYears ??= YearBand.Of("islamic-umalqura", cal);
-        }
-
         return YearBand.Of(NameOf(cal), cal);
     }
 
     /// <summary>
     /// Which calendar a backing <see cref="Calendar"/> is, for an instance that reached
-    /// <see cref="YearsOf"/> without being one of the three it remembers.
+    /// <see cref="YearsOf"/> without being one of the two it remembers.
     /// </summary>
     private static string NameOf(Calendar cal) => cal switch
     {
         HebrewCalendar => "hebrew",
-        PersianCalendar => "persian",
-        _ => "islamic-umalqura",
+        _ => "persian",
     };
 
     // Epoch day constants (days since Unix epoch 1970-01-01)
@@ -353,9 +345,7 @@ internal static class NonIsoCalendars
             "ethiopic" => FixedEpochDateToIso(EthiopicEpochDays, 13, year, monthCode, month, day, overflow),
             "ethioaa" => FixedEpochDateToIso(EthioAAEpochDays, 13, year, monthCode, month, day, overflow),
             "indian" => IndianDateToIso(year, monthCode, month, day, overflow),
-            "islamic-umalqura" => IslamicUmalquraDateToIso(year, monthCode, month, day, overflow),
-            "islamic-civil" => IslamicCivilTabularDateToIso(year, monthCode, month, day, overflow, 1948439L),
-            "islamic-tbla" => IslamicCivilTabularDateToIso(year, monthCode, month, day, overflow, 1948438L),
+            "islamic-umalqura" or "islamic-civil" or "islamic-tbla" => IslamicDateToIso(calendar, year, monthCode, month, day, overflow),
             _ => throw new NotSupportedException($"Calendar '{calendar}' not supported by NonIsoCalendars")
         };
     }
@@ -706,7 +696,7 @@ internal static class NonIsoCalendars
 
         if (calendar is "islamic-civil" or "islamic-tbla" or "islamic-umalqura")
         {
-            return IslamicTabularCalendarDateAdd(calendar, in isoDate, years, months, overflow);
+            return IslamicCalendarDateAdd(calendar, in isoDate, years, months, overflow);
         }
 
         var cal = GetCalendar(calendar);
@@ -1436,9 +1426,9 @@ internal static class NonIsoCalendars
             return FindIndianReferenceYear(isoReferenceYear, monthCode, day);
         }
 
-        if (calendar is "islamic-civil" or "islamic-tbla")
+        if (calendar is "islamic-civil" or "islamic-tbla" or "islamic-umalqura")
         {
-            return FindIslamicTabularReferenceYear(calendar, isoReferenceYear, monthCode, day);
+            return FindIslamicReferenceYear(calendar, isoReferenceYear, monthCode, day);
         }
 
         var cal = GetCalendar(calendar);
@@ -1453,9 +1443,8 @@ internal static class NonIsoCalendars
         // Spec algorithm: find the LATEST calendar year y such that ToIso(y, monthCode, day) has
         // ISO year ≤ isoReferenceYear AND the day is valid (not constrained) in that year's
         // monthCode. This produces the "latest representable" reference year, which is what tests
-        // like reference-year-1972 (M05L hebrew → 1970, M02 D30 hebrew → 1971, M12 D30 islamic
-        // → 1971) require. We fall back to a constrained-day match only if no exact-day year
-        // exists within the search window.
+        // like reference-year-1972 (M05L hebrew → 1970, M02 D30 hebrew → 1971) require. We fall back to a
+        // constrained-day match only if no exact-day year exists within the search window.
         var approxYear = IsoYearToCalendarYear(calendar, cal, isoReferenceYear);
         var isLeapMonthCode = monthCode.Length == 4 && monthCode[3] == 'L';
 
@@ -1870,7 +1859,6 @@ internal static class NonIsoCalendars
             "chinese" or "dangi" => null,
             "hebrew" => HebrewCal,
             "persian" => PersianCal,
-            "islamic-umalqura" => UmAlQuraCal,
             _ => throw new NotSupportedException($"Calendar '{calendar}' not supported")
         };
     }
@@ -1913,7 +1901,7 @@ internal static class NonIsoCalendars
     /// </summary>
     private static int GetLeapMonthOrdinal(string calendar, Calendar? cal, int year)
     {
-        if (calendar is "persian" or "coptic" or "ethiopic" or "ethioaa" or "indian" or "islamic-umalqura")
+        if (calendar is "persian" or "coptic" or "ethiopic" or "ethioaa" or "indian")
         {
             return 0; // These calendars never have leap months
         }
@@ -3265,46 +3253,26 @@ internal static class NonIsoCalendars
 
     #endregion
 
-    #region Islamic Umm al-Qura Calendar
+    #region Islamic Calendars
 
     /// <summary>
-    /// Converts an ISO date to an Islamic Umm al-Qura calendar date.
-    /// Uses .NET's UmAlQuraCalendar when within range, falls back to islamic-civil algorithm otherwise.
+    /// Converts an ISO date to an Islamic Umm al-Qura calendar date: from <see cref="UmmAlQuraTable"/>, and as
+    /// islamic-civil outside it.
     /// </summary>
     private static CalendarDate IslamicUmalquraToCalendarDate(in IsoDate isoDate)
     {
-        var cal = UmAlQuraCal;
-
-        // ISO year may fall outside System.DateTime's 1–9999 range; route directly to the
-        // tabular fallback for those years rather than letting `new DateTime` throw and the
-        // outer catch return ISO-like fields.
-        if (isoDate.Year < 1 || isoDate.Year > 9999)
+        var days = TemporalHelpers.IsoDateToDays(isoDate.Year, isoDate.Month, isoDate.Day);
+        if (!UmmAlQuraTable.TryFromDays(days, out var year, out var month, out var day))
         {
             return IslamicCivilToCalendarDate(in isoDate);
         }
 
-        var dt = new DateTime(isoDate.Year, isoDate.Month, isoDate.Day);
-
-        if (dt >= cal.MinSupportedDateTime && dt <= cal.MaxSupportedDateTime)
-        {
-            var year = cal.GetYear(dt);
-            var ordinalMonth = cal.GetMonth(dt);
-            var day = cal.GetDayOfMonth(dt);
-            var isLeapYear = cal.IsLeapYear(year);
-
-            var monthCode = $"M{ordinalMonth:D2}";
-            var daysInMonth = cal.GetDaysInMonth(year, ordinalMonth);
-            var daysInYear = cal.GetDaysInYear(year);
-
-            return new CalendarDate(year, ordinalMonth, monthCode, day, false, 12, daysInMonth, daysInYear, isLeapYear);
-        }
-
-        // Fall back to islamic-civil algorithm for dates outside UmAlQura range
-        return IslamicCivilToCalendarDate(in isoDate);
+        var daysInYear = UmmAlQuraTable.DaysInYear(year);
+        return new CalendarDate(year, month, $"M{month:D2}", day, false, 12, UmmAlQuraTable.DaysInMonth(year, month), daysInYear, daysInYear == 355);
     }
 
     /// <summary>
-    /// Islamic civil calendar conversion (fallback for out-of-range UmAlQura dates).
+    /// Islamic tabular calendar conversion, which is also what islamic-umalqura uses outside its table.
     /// </summary>
     private static CalendarDate IslamicCivilToCalendarDate(in IsoDate isoDate, long epochJdn = 1948439L)
     {
@@ -3411,98 +3379,27 @@ internal static class NonIsoCalendars
     internal static IsoDate IsoFromDays(long days) => JdnToIso(days + 2440588L)!.Value;
 
     /// <summary>
-    /// Converts an Islamic Umm al-Qura calendar date to an ISO date.
-    /// Uses .NET's UmAlQuraCalendar when within range, falls back to islamic-civil algorithm otherwise.
+    /// The length of a month, 1 to 12, in the three Islamic calendars. Never below 29.
     /// </summary>
-    private static IsoDate? IslamicUmalquraDateToIso(int year, string? monthCode, int month, int day, string overflow)
+    private static int IslamicDaysInMonth(string calendar, int year, int month)
     {
-        var ordinalMonth = month;
-
-        if (monthCode is not null)
-        {
-            var isLeap = monthCode.Length == 4 && monthCode[3] == 'L';
-            var displayMonth = int.Parse(monthCode.AsSpan(1, 2), NumberStyles.None, CultureInfo.InvariantCulture);
-
-            if (isLeap)
-            {
-                if (string.Equals(overflow, "reject", StringComparison.Ordinal))
-                {
-                    return null;
-                }
-
-                ordinalMonth = displayMonth;
-            }
-            else
-            {
-                ordinalMonth = displayMonth;
-            }
-
-            if (month > 0 && month != ordinalMonth)
-            {
-                if (string.Equals(overflow, "reject", StringComparison.Ordinal))
-                {
-                    return null;
-                }
-            }
-        }
-
-        // Constrain month
-        if (string.Equals(overflow, "constrain", StringComparison.Ordinal))
-        {
-            ordinalMonth = System.Math.Clamp(ordinalMonth, 1, 12);
-        }
-        else if (ordinalMonth < 1 || ordinalMonth > 12)
-        {
-            return null;
-        }
-
-        // Try UmAlQura calendar first, for a year its own table covers
-        var cal = UmAlQuraCal;
-        if (SupportsYear(cal, year) && TryGetDaysInMonth(cal, year, ordinalMonth, out var maxDay))
-        {
-            if (string.Equals(overflow, "constrain", StringComparison.Ordinal))
-            {
-                day = System.Math.Clamp(day, 1, maxDay);
-            }
-            else if (day < 1 || day > maxDay)
-            {
-                return null;
-            }
-
-            try
-            {
-                var dt = cal.ToDateTime(year, ordinalMonth, day, 0, 0, 0, 0);
-                return new IsoDate(dt.Year, dt.Month, dt.Day);
-            }
-            catch
-            {
-                // A date inside the year band the calendar still declines to place; fall through to
-                // islamic-civil, which is what the catch this replaced did for it.
-            }
-        }
-
-        // Fall back to islamic-civil algorithm
-        var maxDayCivil = IslamicCivilDaysInMonth(year, ordinalMonth);
-        if (string.Equals(overflow, "constrain", StringComparison.Ordinal))
-        {
-            day = System.Math.Clamp(day, 1, maxDayCivil);
-        }
-        else if (day < 1 || day > maxDayCivil)
-        {
-            return null;
-        }
-
-        return IslamicCivilDateToIso(year, ordinalMonth, day);
+        return calendar is "islamic-umalqura" && UmmAlQuraTable.Covers(year)
+            ? UmmAlQuraTable.DaysInMonth(year, month)
+            : IslamicCivilDaysInMonth(year, month);
     }
 
     /// <summary>
-    /// Converts an Islamic civil date to an ISO date using the tabular algorithm.
+    /// The ISO date of a day in the three Islamic calendars, for a month and a day that the year holds.
+    /// islamic-tbla counts from a Thursday (JDN 1948439), the two others from the Friday after it.
     /// </summary>
-    private static IsoDate? IslamicCivilDateToIso(int year, int month, int day)
+    private static IsoDate? IslamicDayToIso(string calendar, int year, int month, int day)
     {
-        // Islamic civil uses Friday epoch
-        var jdn = IslamicToJdn(year, month, day, 1948439L);
-        return JdnToIso(jdn);
+        if (calendar is "islamic-umalqura" && UmmAlQuraTable.Covers(year))
+        {
+            return IsoFromDays(UmmAlQuraTable.ToDays(year, month, day));
+        }
+
+        return JdnToIso(IslamicToJdn(year, month, day, calendar is "islamic-tbla" ? 1948438L : 1948439L));
     }
 
     /// <summary>
@@ -3552,15 +3449,10 @@ internal static class NonIsoCalendars
         return new IsoDate(isoYear, isoMonth, isoDay);
     }
 
-    #endregion
-
-    #region Islamic Civil/Tbla Calendar
-
     /// <summary>
-    /// Converts an Islamic tabular calendar date to an ISO date.
-    /// islamic-civil uses Friday epoch (JDN 1948440), islamic-tbla uses Thursday epoch (JDN 1948439).
+    /// Converts an Islamic calendar date to an ISO date.
     /// </summary>
-    private static IsoDate? IslamicCivilTabularDateToIso(int year, string? monthCode, int month, int day, string overflow, long epoch)
+    private static IsoDate? IslamicDateToIso(string calendar, int year, string? monthCode, int month, int day, string overflow)
     {
         var ordinalMonth = month;
 
@@ -3603,7 +3495,7 @@ internal static class NonIsoCalendars
         }
 
         // Constrain day
-        var maxDay = IslamicCivilDaysInMonth(year, ordinalMonth);
+        var maxDay = IslamicDaysInMonth(calendar, year, ordinalMonth);
         if (string.Equals(overflow, "constrain", StringComparison.Ordinal))
         {
             day = System.Math.Clamp(day, 1, maxDay);
@@ -3613,14 +3505,13 @@ internal static class NonIsoCalendars
             return null;
         }
 
-        var jdn = IslamicToJdn(year, ordinalMonth, day, epoch);
-        return JdnToIso(jdn);
+        return IslamicDayToIso(calendar, year, ordinalMonth, day);
     }
 
     /// <summary>
     /// CalendarDateAdd for Islamic calendars (islamic-civil/islamic-tbla/islamic-umalqura).
     /// </summary>
-    private static IsoDate IslamicTabularCalendarDateAdd(string calendar, in IsoDate isoDate, int years, int months, string overflow)
+    private static IsoDate IslamicCalendarDateAdd(string calendar, in IsoDate isoDate, int years, int months, string overflow)
     {
         var calDate = IsoToCalendarDate(calendar, in isoDate);
         var newYear = calDate.Year + years;
@@ -3644,19 +3535,7 @@ internal static class NonIsoCalendars
         }
 
         // Constrain day - use calendar-specific days in month
-        int maxDay;
-        if (calendar is "islamic-umalqura")
-        {
-            var cal = UmAlQuraCal;
-            maxDay = SupportsYear(cal, newYear) && TryGetDaysInMonth(cal, newYear, newMonth, out var tableDay)
-                ? tableDay
-                : IslamicCivilDaysInMonth(newYear, newMonth);
-        }
-        else
-        {
-            maxDay = IslamicCivilDaysInMonth(newYear, newMonth);
-        }
-
+        var maxDay = IslamicDaysInMonth(calendar, newYear, newMonth);
         var newDay = calDate.Day;
         if (newDay > maxDay)
         {
@@ -3677,11 +3556,10 @@ internal static class NonIsoCalendars
     }
 
     /// <summary>
-    /// Finds a reference year for Islamic tabular calendars.
+    /// Finds a reference year for the Islamic calendars.
     /// </summary>
-    private static int FindIslamicTabularReferenceYear(string calendar, int isoReferenceYear, string monthCode, int day)
+    private static int FindIslamicReferenceYear(string calendar, int isoReferenceYear, string monthCode, int day)
     {
-        long epoch = calendar is "islamic-tbla" ? 1948438L : 1948439L;
         var monthNum = MonthCodeToMonthNumber(monthCode);
 
         // Approximate Islamic year from ISO year: Islamic year ≈ (ISO - 622) * 33/32
@@ -3696,14 +3574,13 @@ internal static class NonIsoCalendars
         var upperBound = (long) isoReferenceYear * 10000 + 1231;
         for (var y = approxYear - 5; y <= approxYear + 5; y++)
         {
-            var maxDay = IslamicCivilDaysInMonth(y, monthNum);
+            var maxDay = IslamicDaysInMonth(calendar, y, monthNum);
             if (day > maxDay)
             {
                 continue;
             }
 
-            var jdn = IslamicToJdn(y, monthNum, day, epoch);
-            var isoDate = JdnToIso(jdn);
+            var isoDate = IslamicDayToIso(calendar, y, monthNum, day);
             if (!isoDate.HasValue) continue;
             var key = (long) isoDate.Value.Year * 10000 + isoDate.Value.Month * 100 + isoDate.Value.Day;
             if (key <= upperBound && key > bestKey)
@@ -3725,10 +3602,9 @@ internal static class NonIsoCalendars
         var fallbackKey = long.MinValue;
         for (var y = approxYear - 5; y <= approxYear + 5; y++)
         {
-            var maxDay = IslamicCivilDaysInMonth(y, monthNum);
+            var maxDay = IslamicDaysInMonth(calendar, y, monthNum);
             var clampedDay = System.Math.Min(day, maxDay);
-            var jdn = IslamicToJdn(y, monthNum, clampedDay, epoch);
-            var isoDate = JdnToIso(jdn);
+            var isoDate = IslamicDayToIso(calendar, y, monthNum, clampedDay);
             if (!isoDate.HasValue) continue;
             var key = (long) isoDate.Value.Year * 10000 + isoDate.Value.Month * 100 + isoDate.Value.Day;
             if (key > upperBound) continue;

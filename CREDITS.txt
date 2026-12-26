@@ -70,6 +70,15 @@ Website:      https://cldr.unicode.org/
 Copyright:    Copyright © 1991-2026 Unicode, Inc.
 License:      Unicode License v3 - https://www.unicode.org/license.txt
 
+ICU
+---
+The month lengths of the Umm al-Qura calendar in Jint/Native/Temporal/NonIsoCalendars.UmmAlQura.cs are those of
+International Components for Unicode (ICU) 78.
+
+Website:      https://icu.unicode.org/
+Copyright:    Copyright © 2016-2026 Unicode, Inc.
+License:      Unicode License v3 - https://www.unicode.org/license.txt
+
 UNICODE LICENSE V3
 
 COPYRIGHT AND PERMISSION NOTICE

@@ -1213,6 +1213,7 @@ proposal-import-text sec-create-text-module
 proposal-intl-duration-format sec-Intl.DurationFormat-internal-slots
 proposal-intl-era-monthcode sec-createdatetimeformat
 proposal-intl-era-monthcode sec-temporal-isvalidmonthcodeforcalendar
+proposal-intl-era-monthcode table-calendar-types
 proposal-iterator-chunking sec-iterator.prototype.chunks
 proposal-iterator-chunking sec-iterator.prototype.windows
 proposal-iterator-includes sec-iterator.prototype.includes
