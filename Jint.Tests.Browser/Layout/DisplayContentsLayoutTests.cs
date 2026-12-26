@@ -152,8 +152,9 @@ public sealed class DisplayContentsLayoutTests
         List<string?>[] seen = [[], []];
         foreach (var retained in new[] { false, true })
         {
-            // Configuring the engine turns the retained measurements off, so every answer is a fresh one.
-            var options = new BrowserOptions();
+            // Configuring the engine turns the retained measurements off, so every answer is a fresh one. A snapshot is
+            // then hundreds of layouts in one task, and how long they take is not asserted: hence the wedge ceiling.
+            var options = new BrowserOptions { MaxTaskDuration = TestBudgets.WedgeCeiling };
             if (!retained) options.ConfigureEngine(_ => { });
             await using var browser = new global::Jint.Browser.Browser(options);
             var page = await browser.NewPageAsync();
