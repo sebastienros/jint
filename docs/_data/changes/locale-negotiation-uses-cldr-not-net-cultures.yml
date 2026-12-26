@@ -2,6 +2,6 @@ page: intl
 kind: change
 title: "Locale negotiation uses CLDR, not .NET cultures"
 v4: "`resolvedOptions()`.locale and `supportedLocalesOf` depended on the .NET cultures of the platform."
-v5: "Same answer on every platform, from CLDR, except in `Intl.Collator`; `PluralRules` resolves en-US to en."
+v5: "Same answer on every platform: the locales with CLDR data, except in `Intl.Collator`; `PluralRules` resolves en-US to en."
 todo: "Do not compare `resolvedOptions()`.locale with a recorded tag."
 refs: [4899]

@@ -1,0 +1,4 @@
+page: intl
+kind: fix
+title: "`Date` and `Intl.DateTimeFormat` use the offsets of the same `ITimeSystem`"
+refs: [5125]
