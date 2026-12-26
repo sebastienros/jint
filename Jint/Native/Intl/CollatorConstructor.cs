@@ -45,7 +45,7 @@ internal sealed partial class CollatorConstructor : Constructor
         // supplementalData.xml's <parentLocales component="collations"> makes zh_Hant its collation
         // parent, whose file defines only a defaultCollation. A row for it would report a set
         // Intl.Collator cannot resolve, because "yue" matches no element of
-        // IntlUtilities.GetAvailableLocales() - Intl.Collator.supportedLocalesOf(['yue']) is empty
+        // IntlUtilities.GetCultureLocales() - Intl.Collator.supportedLocalesOf(['yue']) is empty
         // and new Intl.Collator('yue') resolves to the default locale - so the two views would
         // disagree again. Reporting it needs "yue" to become an available Collator locale first.
     };
@@ -186,7 +186,7 @@ internal sealed partial class CollatorConstructor : Constructor
         var localeMatcher = GetStringOption(optionsObj, "localeMatcher", in LocaleMatcherValues, "best fit");
 
         // Resolve locale
-        var availableLocales = IntlUtilities.GetAvailableLocales();
+        var availableLocales = IntlUtilities.GetCultureLocales();
         var resolvedLocale = ResolveCollatorLocale(_engine, availableLocales, requestedLocales, localeMatcher);
 
         // Parse Unicode extensions from the first requested locale (if any) since resolved locale may strip them
@@ -518,7 +518,7 @@ internal sealed partial class CollatorConstructor : Constructor
     {
 
         var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
-        var availableLocales = IntlUtilities.GetAvailableLocales();
+        var availableLocales = IntlUtilities.GetCultureLocales();
 
         // Validate localeMatcher option
         var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);

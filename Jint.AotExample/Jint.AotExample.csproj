@@ -10,6 +10,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Jint\Jint.csproj" />
+    <ProjectReference Include="..\Jint.Localization\Jint.Localization.csproj" />
     <TrimmerRootAssembly Include="Jint" />
   </ItemGroup>
 

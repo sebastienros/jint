@@ -1,15 +1,43 @@
-﻿using System.Globalization;
+﻿using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Text;
 using Jint.Native.Object;
 
 namespace Jint.Native.Intl;
 
 /// <summary>
-/// https://tc39.es/proposal-intl-duration-format/
+/// The style and the display of one unit: https://tc39.es/ecma402/#sec-getdurationunitoptions's record, except that a
+/// numeric sub-second unit keeps the "numeric" <c>resolvedOptions()</c> reports where the record says "fractional".
+/// </summary>
+[StructLayout(LayoutKind.Auto)]
+internal readonly record struct DurationUnitOptions(string Style, string Display)
+{
+    internal bool IsNumeric => Style is "numeric" or "2-digit";
+
+    internal bool IsAlwaysDisplayed => Display is "always";
+}
+
+/// <summary>
+/// https://tc39.es/ecma402/#sec-properties-of-intl-durationformat-instances
 /// Represents an Intl.DurationFormat instance for locale-aware duration formatting.
 /// </summary>
 internal sealed class JsDurationFormat : ObjectInstance
 {
+    private const int Hours = 4;
+    private const int Minutes = 5;
+    private const int Seconds = 6;
+    private const int Nanoseconds = 9;
+
+    /// <summary>
+    /// The units a NumberFormat names, largest first: the rows https://tc39.es/ecma402/#sec-partitiondurationformatpattern
+    /// walks. A unit is its index here, in <see cref="UnitOptions"/> and in a <see cref="DurationRecord"/>.
+    /// </summary>
+    private static readonly string[] _numberFormatUnits =
+        ["year", "month", "week", "day", "hour", "minute", "second", "millisecond", "microsecond", "nanosecond"];
+
+    /// <summary>The NumberFormat of each unit, created when a duration first writes that unit.</summary>
+    private readonly JsNumberFormat?[] _numberFormats = new JsNumberFormat?[_numberFormatUnits.Length];
+
     private JsListFormat? _listFormat;
 
     internal JsDurationFormat(
@@ -18,68 +46,17 @@ internal sealed class JsDurationFormat : ObjectInstance
         string locale,
         string style,
         string numberingSystem,
-        CultureInfo cultureInfo,
-        string yearsStyle,
-        string monthsStyle,
-        string weeksStyle,
-        string daysStyle,
-        string hoursStyle,
-        string minutesStyle,
-        string secondsStyle,
-        string millisecondsStyle,
-        string microsecondsStyle,
-        string nanosecondsStyle,
-        string yearsDisplay,
-        string monthsDisplay,
-        string weeksDisplay,
-        string daysDisplay,
-        string hoursDisplay,
-        string minutesDisplay,
-        string secondsDisplay,
-        string millisecondsDisplay,
-        string microsecondsDisplay,
-        string nanosecondsDisplay,
+        DurationUnitOptions[] unitOptions,
         int? fractionalDigits) : base(engine)
     {
         _prototype = prototype;
         Locale = locale;
         Style = style;
         NumberingSystem = numberingSystem;
-        CultureInfo = cultureInfo;
-
-        YearsStyle = yearsStyle;
-        MonthsStyle = monthsStyle;
-        WeeksStyle = weeksStyle;
-        DaysStyle = daysStyle;
-        HoursStyle = hoursStyle;
-        MinutesStyle = minutesStyle;
-        SecondsStyle = secondsStyle;
-        MillisecondsStyle = millisecondsStyle;
-        MicrosecondsStyle = microsecondsStyle;
-        NanosecondsStyle = nanosecondsStyle;
-
-        YearsDisplay = yearsDisplay;
-        MonthsDisplay = monthsDisplay;
-        WeeksDisplay = weeksDisplay;
-        DaysDisplay = daysDisplay;
-        HoursDisplay = hoursDisplay;
-        MinutesDisplay = minutesDisplay;
-        SecondsDisplay = secondsDisplay;
-        MillisecondsDisplay = millisecondsDisplay;
-        MicrosecondsDisplay = microsecondsDisplay;
-        NanosecondsDisplay = nanosecondsDisplay;
-
+        UnitOptions = unitOptions;
         FractionalDigits = fractionalDigits;
     }
 
-    /// <summary>
-    /// Gets the CLDR provider from engine options.
-    /// </summary>
-    private ICldrProvider CldrProvider => _engine.Options.Intl.CldrProvider;
-
-    /// <summary>
-    /// The locale used for formatting.
-    /// </summary>
     internal string Locale { get; }
 
     /// <summary>
@@ -87,582 +64,265 @@ internal sealed class JsDurationFormat : ObjectInstance
     /// </summary>
     internal string Style { get; }
 
-    /// <summary>
-    /// The numbering system.
-    /// </summary>
     internal string NumberingSystem { get; }
 
+    /// <summary>The options of the ten units, from years to nanoseconds.</summary>
+    internal DurationUnitOptions[] UnitOptions { get; }
+
     /// <summary>
-    /// The .NET CultureInfo for locale-specific formatting.
+    /// How many fraction digits the last unit written has, or null for as many as its value needs.
     /// </summary>
-    internal CultureInfo CultureInfo { get; }
-
-    // Unit styles
-    internal string YearsStyle { get; }
-    internal string MonthsStyle { get; }
-    internal string WeeksStyle { get; }
-    internal string DaysStyle { get; }
-    internal string HoursStyle { get; }
-    internal string MinutesStyle { get; }
-    internal string SecondsStyle { get; }
-    internal string MillisecondsStyle { get; }
-    internal string MicrosecondsStyle { get; }
-    internal string NanosecondsStyle { get; }
-
-    // Unit displays
-    internal string YearsDisplay { get; }
-    internal string MonthsDisplay { get; }
-    internal string WeeksDisplay { get; }
-    internal string DaysDisplay { get; }
-    internal string HoursDisplay { get; }
-    internal string MinutesDisplay { get; }
-    internal string SecondsDisplay { get; }
-    internal string MillisecondsDisplay { get; }
-    internal string MicrosecondsDisplay { get; }
-    internal string NanosecondsDisplay { get; }
-
-    // Fractional digits for sub-second units
     internal int? FractionalDigits { get; }
 
     /// <summary>
-    /// <paramref name="value"/> as the NumberFormat of a unit that is not numeric, which keeps the default
-    /// <c>useGrouping</c>, writes it: https://tc39.es/ecma402/#sec-partitiondurationformatpattern
+    /// https://tc39.es/ecma402/#sec-Intl.DurationFormat.prototype.format: the concatenation of the parts
+    /// <see cref="FormatToParts"/> returns.
     /// </summary>
-    private string Grouped(long value)
-    {
-        var digits = value.ToString(CultureInfo.InvariantCulture);
-        return JsNumberFormat.GroupsUnderAuto(Locale, digits.Length) ? value.ToString("N0", CultureInfo) : digits;
-    }
+    internal string Format(in DurationRecord duration) => Concatenate(PartitionDurationFormatPattern(in duration));
 
     /// <summary>
-    /// <see cref="Grouped(long)"/> for a value with a fraction of up to nine digits, trailing zeros trimmed.
+    /// https://tc39.es/ecma402/#sec-Intl.DurationFormat.prototype.formatToParts
     /// </summary>
-    private string GroupedWithFraction(double value)
+    internal JsArray FormatToParts(Engine engine, in DurationRecord duration)
     {
-        var integerDigits = ((long) value).ToString(CultureInfo.InvariantCulture).Length;
-        return value.ToString(JsNumberFormat.GroupsUnderAuto(Locale, integerDigits) ? "#,##0.#########" : "0.#########", CultureInfo);
-    }
-
-    /// <summary>
-    /// Formats a duration object.
-    /// </summary>
-    /// <remarks>
-    /// https://tc39.es/ecma402/#sec-partitiondurationformatpattern writes every number of a duration with a
-    /// <c>NumberFormat</c> of this formatter's numbering system. The string is assembled first and its digits are
-    /// rewritten once: no unit name carries a digit.
-    /// </remarks>
-    internal string Format(DurationRecord duration)
-    {
-        var isDigital = string.Equals(Style, "digital", StringComparison.Ordinal);
-
-        var formatted = isDigital ? FormatDigital(duration) : FormatNonDigital(duration);
-
-        return Data.NumberingSystemData.TransliterateDigits(formatted, NumberingSystem);
-    }
-
-    private string FormatDigital(DurationRecord duration)
-    {
-        var parts = new List<string>();
-
-        // Check if the duration is negative
-        var isNegative = duration.Years < 0 || duration.Months < 0 || duration.Weeks < 0 ||
-                        duration.Days < 0 || duration.Hours < 0 || duration.Minutes < 0 ||
-                        duration.Seconds < 0 || duration.Milliseconds < 0 ||
-                        duration.Microseconds < 0 || duration.Nanoseconds < 0;
-        var displayNegativeSign = isNegative;
-
-        // For digital style, years/months/weeks/days are formatted with unit labels using "short" style
-        // Per Table 1 in spec, digital style uses "short" for date units
-        // Date units use grouping (thousand separators) and proper pluralization
-        void AddDateUnitIfNeeded(double value, string display, string unitName)
+        var parts = PartitionDurationFormatPattern(in duration);
+        var result = new JsArray(engine, (uint) parts.Count);
+        var objectPrototype = engine.Realm.Intrinsics.Object.PrototypeObject;
+        for (var i = 0; i < parts.Count; i++)
         {
-            if (value == 0 && !string.Equals(display, "always", StringComparison.Ordinal))
+            var part = OrdinaryObjectCreate(engine, objectPrototype);
+            part.CreateDataPropertyOrThrow("type", parts[i].Type);
+            part.CreateDataPropertyOrThrow("value", parts[i].Value);
+            if (parts[i].Unit is { } unit)
             {
-                return;
+                part.CreateDataPropertyOrThrow("unit", unit);
             }
 
-            var number = Grouped((long) System.Math.Abs(value));
-            var prefix = displayNegativeSign ? "-" : "";
-            displayNegativeSign = false;
-
-            parts.Add(GetUnitPattern(unitName, "short", number).Replace("{0}", prefix + number));
+            result.SetIndexValue((uint) i, part, updateLength: false);
         }
 
-        // Add date units with their unit names (per Table 1, digital style uses "short")
-        AddDateUnitIfNeeded(duration.Years, YearsDisplay, "year");
-        AddDateUnitIfNeeded(duration.Months, MonthsDisplay, "month");
-        AddDateUnitIfNeeded(duration.Weeks, WeeksDisplay, "week");
-        AddDateUnitIfNeeded(duration.Days, DaysDisplay, "day");
+        result.SetLength((uint) parts.Count);
+        return result;
+    }
 
-        // Now format the digital time part (HH:MM:SS.fff)
-        var sb = new StringBuilder();
-
-        var hours = System.Math.Abs(duration.Hours);
-        var minutes = System.Math.Abs(duration.Minutes);
-        var seconds = System.Math.Abs(duration.Seconds);
-        var milliseconds = System.Math.Abs(duration.Milliseconds);
-        var microseconds = System.Math.Abs(duration.Microseconds);
-        var nanoseconds = System.Math.Abs(duration.Nanoseconds);
-
-        // Convert sub-second units to total seconds (milliseconds add to seconds, not just fractional)
-        // Per spec: sub-second units are converted to fractional seconds
-        var totalSubSeconds = milliseconds / 1000.0 + microseconds / 1_000_000.0 + nanoseconds / 1_000_000_000.0;
-        var totalSeconds = seconds + totalSubSeconds;
-        var wholeSeconds = (long) System.Math.Floor(totalSeconds);
-        var fractionalPart = totalSeconds - wholeSeconds;
-
-        // Add negative sign if this is the first displayed element
-        if (displayNegativeSign)
+    /// <summary>
+    /// https://tc39.es/ecma402/#sec-partitiondurationformatpattern
+    /// </summary>
+    private List<DurationPart> PartitionDurationFormatPattern(in DurationRecord duration)
+    {
+        var result = new List<List<DurationPart>>();
+        var signDisplayed = true;
+        for (var unit = 0; unit < UnitOptions.Length; unit++)
         {
-            sb.Append('-');
-            displayNegativeSign = false;
+            if (UnitOptions[unit].IsNumeric)
+            {
+                var numericParts = FormatNumericUnits(in duration, unit, ref signDisplayed);
+                if (numericParts.Count > 0)
+                {
+                    result.Add(numericParts);
+                }
+
+                break;
+            }
+
+            if (IsDisplayed(in duration, unit))
+            {
+                var parts = new List<DurationPart>();
+                AppendNumber(parts, in duration, unit, ref signDisplayed);
+                result.Add(parts);
+            }
+
+            if (NextUnitFractional(unit))
+            {
+                break;
+            }
         }
 
-        // Add hours if non-zero or if hoursDisplay is "always"
-        var showHours = duration.Hours != 0 || string.Equals(HoursDisplay, "always", StringComparison.Ordinal);
+        return ListFormatParts(result);
+    }
 
-        if (showHours)
+    /// <summary>
+    /// https://tc39.es/ecma402/#sec-formatnumericunits: the hours, minutes and seconds from
+    /// <paramref name="firstNumericUnit"/> on, with the locale's time separator between them.
+    /// </summary>
+    private List<DurationPart> FormatNumericUnits(in DurationRecord duration, int firstNumericUnit, ref bool signDisplayed)
+    {
+        var hoursFormatted = firstNumericUnit == Hours && IsDisplayed(in duration, Hours);
+        var secondsFormatted = IsDisplayed(in duration, Seconds);
+        var minutesFormatted = firstNumericUnit <= Minutes
+            && ((hoursFormatted && secondsFormatted) || IsDisplayed(in duration, Minutes));
+
+        // CLDR has one separator where the specification has [[HourMinuteSeparator]] and [[MinuteSecondSeparator]]
+        var separator = new DurationPart("literal", NumberFormatOf(firstNumericUnit).TimeSeparator, Unit: null);
+        var parts = new List<DurationPart>();
+        if (hoursFormatted)
         {
-            sb.Append((long) hours);
-            sb.Append(':');
+            AppendNumber(parts, in duration, Hours, ref signDisplayed);
         }
 
-        // Minutes always 2-digit in digital style
-        sb.Append(((long) minutes).ToString("D2", CultureInfo.InvariantCulture));
-
-        sb.Append(':');
-        // Seconds: 2-digit only if less than 100, otherwise use actual digits (no grouping)
-        if (wholeSeconds < 100)
+        if (minutesFormatted)
         {
-            sb.Append(wholeSeconds.ToString("D2", CultureInfo.InvariantCulture));
+            if (hoursFormatted)
+            {
+                parts.Add(separator);
+            }
+
+            AppendNumber(parts, in duration, Minutes, ref signDisplayed);
+        }
+
+        if (secondsFormatted)
+        {
+            if (minutesFormatted)
+            {
+                parts.Add(separator);
+            }
+
+            AppendNumber(parts, in duration, Seconds, ref signDisplayed);
+        }
+
+        return parts;
+    }
+
+    /// <summary>
+    /// Appends the parts the unit's NumberFormat writes for its value. The first number written carries the sign of the
+    /// whole duration, a zero included (<c>-0:01:00</c>), and clears <paramref name="signDisplayed"/> for the others.
+    /// </summary>
+    private void AppendNumber(List<DurationPart> parts, in DurationRecord duration, int unit, ref bool signDisplayed)
+    {
+        var isNegative = signDisplayed && duration.IsNegative;
+        signDisplayed = false;
+
+        IntlMathematicalValue value;
+        if (NextUnitFractional(unit))
+        {
+            // https://tc39.es/ecma402/#sec-computefractionaldigits: a thousandth for each unit below this one, summed
+            // exactly, since a double holds neither the digits of a long duration nor most thousandths
+            var mantissa = BigInteger.Zero;
+            for (var i = unit; i <= Nanoseconds; i++)
+            {
+                mantissa = mantissa * 1000 + new BigInteger(System.Math.Abs(duration[i]));
+            }
+
+            value = IntlMathematicalValue.Exact(isNegative ? -mantissa : mantissa).TimesPowerOfTen(-3 * (Nanoseconds - unit));
         }
         else
         {
-            sb.Append(wholeSeconds);
+            var magnitude = System.Math.Abs(duration[unit]);
+            value = IntlMathematicalValue.Of(isNegative ? -magnitude : magnitude);
         }
 
-        // Add fractional seconds if needed
-        if (fractionalPart > 0 || FractionalDigits.HasValue)
+        foreach (var part in NumberFormatOf(unit).FormatToParts(in value))
         {
-            if (FractionalDigits.HasValue)
-            {
-                var digits = FractionalDigits.Value;
-                if (digits > 0)
-                {
-                    // Format fractional part with specified number of digits
-                    var formatStr = "F" + digits;
-                    var fractionalStr = fractionalPart.ToString(formatStr, CultureInfo.InvariantCulture);
-                    // Remove leading "0" to get just ".xxx"
-                    sb.Append(fractionalStr.AsSpan(1));
-                }
-            }
-            else if (fractionalPart > 0)
-            {
-                // Format fractional part, trimming trailing zeros
-                // Convert to string with enough precision, then trim
-                var fractionalStr = fractionalPart.ToString("F9", CultureInfo.InvariantCulture);
-                // Remove leading "0" and trailing zeros (e.g., "0.567000000" -> ".567")
-                var startIndex = 1; // Skip the leading "0"
-                var endIndex = fractionalStr.Length;
-                while (endIndex > startIndex && fractionalStr[endIndex - 1] == '0')
-                {
-                    endIndex--;
-                }
-                if (endIndex > startIndex + 1) // More than just "."
-                {
-                    sb.Append(fractionalStr.AsSpan(startIndex, endIndex - startIndex));
-                }
-            }
+            parts.Add(new DurationPart(part.Type, part.Value, _numberFormatUnits[unit]));
         }
-
-        parts.Add(sb.ToString());
-
-        return ListFormat.Format(parts.ToArray());
     }
 
-    private string FormatNonDigital(DurationRecord duration)
+    /// <summary>
+    /// Whether the unit is written: it always is, or its value, with the fraction the units below add to it, is not zero.
+    /// </summary>
+    private bool IsDisplayed(in DurationRecord duration, int unit)
     {
-        var parts = new List<string>();
-
-        // Check if the duration is negative (any non-zero component is negative)
-        var isNegative = duration.Years < 0 || duration.Months < 0 || duration.Weeks < 0 ||
-                        duration.Days < 0 || duration.Hours < 0 || duration.Minutes < 0 ||
-                        duration.Seconds < 0 || duration.Milliseconds < 0 ||
-                        duration.Microseconds < 0 || duration.Nanoseconds < 0;
-
-        // Track whether we've shown the negative sign yet
-        var displayNegativeSign = isNegative;
-
-        void AddUnitIfNeeded(double value, string display, string unitName, string unitStyle)
+        if (UnitOptions[unit].IsAlwaysDisplayed)
         {
-            if (!ShouldShowUnit(value, display))
-            {
-                return;
-            }
-
-            // Use absolute value for the number, handle sign separately
-            var absValue = System.Math.Abs(value);
-
-            // Format using CLDR provider
-            string formatted;
-            if (displayNegativeSign)
-            {
-                displayNegativeSign = false;
-                var prefix = value == 0 ? "-" : (value < 0 ? "-" : "");
-                formatted = FormatUnitWithCldr(absValue, unitName, unitStyle, prefix);
-            }
-            else
-            {
-                formatted = FormatUnitWithCldr(absValue, unitName, unitStyle, "");
-            }
-
-            parts.Add(formatted);
+            return true;
         }
 
-        string FormatUnitWithCldr(double absValue, string unitName, string unitStyle, string prefix)
+        var last = NextUnitFractional(unit) ? Nanoseconds : unit;
+        for (var i = unit; i <= last; i++)
         {
-            var number = Grouped((long) absValue);
-            return GetUnitPattern(unitName, unitStyle, number).Replace("{0}", prefix + number);
+            if (duration[i] != 0)
+            {
+                return true;
+            }
         }
 
-        void AddSubSecondUnitIfNeeded(double value, string display, string unitName, string unitStyle)
+        return false;
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma402/#sec-nextunitfractional. When the next unit is fractional so is every unit below it, since
+    /// the constructor accepts no other style there.
+    /// </summary>
+    private bool NextUnitFractional(int unit) => unit is >= Seconds and < Nanoseconds && UnitOptions[unit + 1].IsNumeric;
+
+    /// <summary>
+    /// The <c>%Intl.NumberFormat%</c> https://tc39.es/ecma402/#sec-partitiondurationformatpattern,
+    /// https://tc39.es/ecma402/#sec-formatnumerichours, https://tc39.es/ecma402/#sec-formatnumericminutes and
+    /// https://tc39.es/ecma402/#sec-formatnumericseconds construct for a unit. Its <c>signDisplay</c> stays "auto", because
+    /// <see cref="AppendNumber"/> passes only the first number of a duration with its sign.
+    /// </summary>
+    private JsNumberFormat NumberFormatOf(int unit)
+    {
+        if (_numberFormats[unit] is { } existing)
         {
-            if (!ShouldShowUnit(value, display))
-            {
-                return;
-            }
-
-            // Sub-second units use the same CLDR provider logic as regular units
-            var absValue = System.Math.Abs(value);
-
-            string formatted;
-            if (displayNegativeSign)
-            {
-                displayNegativeSign = false;
-                var prefix = value == 0 ? "-" : (value < 0 ? "-" : "");
-                formatted = FormatUnitWithCldr(absValue, unitName, unitStyle, prefix);
-            }
-            else
-            {
-                formatted = FormatUnitWithCldr(absValue, unitName, unitStyle, "");
-            }
-
-            parts.Add(formatted);
+            return existing;
         }
 
-        // Years
-        AddUnitIfNeeded(duration.Years, YearsDisplay, "year", YearsStyle);
+        var options = OrdinaryObjectCreate(_engine, null);
+        options.CreateDataPropertyOrThrow("numberingSystem", NumberingSystem);
 
-        // Months
-        AddUnitIfNeeded(duration.Months, MonthsDisplay, "month", MonthsStyle);
-
-        // Weeks
-        AddUnitIfNeeded(duration.Weeks, WeeksDisplay, "week", WeeksStyle);
-
-        // Days
-        AddUnitIfNeeded(duration.Days, DaysDisplay, "day", DaysStyle);
-
-        // Check if we need to format time units numerically (with : separators)
-        var hoursIsNumeric = IsNumericStyle(HoursStyle);
-        var minutesIsNumeric = IsNumericStyle(MinutesStyle);
-        var secondsIsNumeric = IsNumericStyle(SecondsStyle);
-
-        // Check if there are any non-zero sub-second units
-        var hasSubSeconds = ShouldShowUnit(duration.Milliseconds, MillisecondsDisplay) ||
-                           ShouldShowUnit(duration.Microseconds, MicrosecondsDisplay) ||
-                           ShouldShowUnit(duration.Nanoseconds, NanosecondsDisplay);
-
-        // Format hours with unit labels if not numeric
-        if (!hoursIsNumeric)
+        var style = UnitOptions[unit].Style;
+        if (UnitOptions[unit].IsNumeric)
         {
-            AddUnitIfNeeded(duration.Hours, HoursDisplay, "hour", HoursStyle);
-        }
-
-        // Determine if we should format minutes/seconds numerically
-        // Numeric mode starts when hours is numeric, or when minutes is numeric
-        var formatTimeNumerically = hoursIsNumeric || minutesIsNumeric;
-
-        // Track whether sub-seconds were consumed as fractional seconds
-        var subSecondsConsumed = false;
-
-        if (formatTimeNumerically)
-        {
-            // Format time units with : separators
-            var sb = new StringBuilder();
-
-            // Add negative sign if needed (only if hours wasn't already shown)
-            if (displayNegativeSign && hoursIsNumeric)
+            options.CreateDataPropertyOrThrow("useGrouping", JsBoolean.False);
+            if (style is "2-digit")
             {
-                sb.Append('-');
-                displayNegativeSign = false;
-            }
-
-            var hours = System.Math.Abs(duration.Hours);
-            var minutes = System.Math.Abs(duration.Minutes);
-            var seconds = System.Math.Abs(duration.Seconds);
-            var milliseconds = System.Math.Abs(duration.Milliseconds);
-            var microseconds = System.Math.Abs(duration.Microseconds);
-            var nanoseconds = System.Math.Abs(duration.Nanoseconds);
-
-            // Determine which time units should be shown
-            // Note: numeric style only affects HOW units are formatted (with :), not WHETHER they are shown
-            // Cascade rule: later units pull in earlier numeric units ONLY if the earlier unit is shown
-            var shouldShowHoursBase = ShouldShowUnit(duration.Hours, HoursDisplay);
-
-            // When hours is shown and there are sub-seconds, cascade to show minutes and seconds
-            // to format sub-seconds as fractional seconds (e.g., "1:00:00.001")
-            var showSecondsBase = ShouldShowUnit(duration.Seconds, SecondsDisplay);
-            var showSeconds = showSecondsBase || (shouldShowHoursBase && hasSubSeconds);
-
-            // Minutes cascades from hours (to maintain h:mm:ss format) only if hours is also shown
-            var showMinutesBase = ShouldShowUnit(duration.Minutes, MinutesDisplay);
-            var showMinutes = showMinutesBase ||
-                             (minutesIsNumeric && showSeconds && shouldShowHoursBase);
-            var showHours = hoursIsNumeric && shouldShowHoursBase;
-
-            if (showHours)
-            {
-                if (string.Equals(HoursStyle, "2-digit", StringComparison.Ordinal))
-                {
-                    sb.Append(((long) hours).ToString("D2", CultureInfo.InvariantCulture));
-                }
-                else
-                {
-                    sb.Append((long) hours);
-                }
-
-                if (showMinutes || showSeconds)
-                {
-                    sb.Append(':');
-                }
-            }
-
-            if (showMinutes)
-            {
-                // Add negative sign before minutes if this is the first numeric unit
-                if (displayNegativeSign && !showHours)
-                {
-                    sb.Append('-');
-                    displayNegativeSign = false;
-                }
-
-                // Minutes are 2-digit when following hours or when minutes style is 2-digit
-                if (showHours || string.Equals(MinutesStyle, "2-digit", StringComparison.Ordinal))
-                {
-                    sb.Append(((long) minutes).ToString("D2", CultureInfo.InvariantCulture));
-                }
-                else
-                {
-                    sb.Append((long) minutes);
-                }
-
-                if (showSeconds)
-                {
-                    sb.Append(':');
-                }
-            }
-
-            if (showSeconds)
-            {
-                // Seconds are 2-digit when following minutes or when seconds style is 2-digit
-                if (showMinutes || string.Equals(SecondsStyle, "2-digit", StringComparison.Ordinal))
-                {
-                    sb.Append(((long) seconds).ToString("D2", CultureInfo.InvariantCulture));
-                }
-                else
-                {
-                    sb.Append((long) seconds);
-                }
-
-                // If in numeric format with hours showing, add sub-seconds as fractional part
-                if (showHours && hasSubSeconds)
-                {
-                    var totalSubSeconds = milliseconds / 1000.0 + microseconds / 1_000_000.0 + nanoseconds / 1_000_000_000.0;
-                    if (totalSubSeconds > 0 || FractionalDigits.HasValue)
-                    {
-                        if (FractionalDigits.HasValue)
-                        {
-                            var digits = FractionalDigits.Value;
-                            if (digits > 0)
-                            {
-                                var formatStr = "F" + digits;
-                                var fractionalStr = totalSubSeconds.ToString(formatStr, CultureInfo.InvariantCulture);
-                                // Remove leading "0" to get just ".xxx"
-                                sb.Append(fractionalStr.AsSpan(1));
-                            }
-                        }
-                        else if (totalSubSeconds > 0)
-                        {
-                            // Format fractional part, trimming trailing zeros
-                            var fractionalStr = totalSubSeconds.ToString("F9", CultureInfo.InvariantCulture);
-                            // Remove leading "0" and trailing zeros
-                            var startIndex = 1; // Skip the leading "0"
-                            var endIndex = fractionalStr.Length;
-                            while (endIndex > startIndex && fractionalStr[endIndex - 1] == '0')
-                            {
-                                endIndex--;
-                            }
-                            if (endIndex > startIndex + 1) // More than just "."
-                            {
-                                sb.Append(fractionalStr.AsSpan(startIndex, endIndex - startIndex));
-                            }
-                        }
-                        subSecondsConsumed = true;
-                    }
-                }
-            }
-
-            if (sb.Length > 0 && (sb.Length > 1 || sb[0] != '-'))
-            {
-                parts.Add(sb.ToString());
+                options.CreateDataPropertyOrThrow("minimumIntegerDigits", 2);
             }
         }
         else
         {
-            // Format minutes with unit labels (hours already handled above)
-            AddUnitIfNeeded(duration.Minutes, MinutesDisplay, "minute", MinutesStyle);
-
-            // Special case: when seconds is numeric but hours/minutes are not,
-            // and there are no hours/minutes to display, format seconds as just a number
-            if (secondsIsNumeric && !ShouldShowUnit(duration.Hours, HoursDisplay) && !ShouldShowUnit(duration.Minutes, MinutesDisplay))
-            {
-                // Format seconds (including sub-seconds) as a plain numeric value
-                var seconds = System.Math.Abs(duration.Seconds);
-                var milliseconds = System.Math.Abs(duration.Milliseconds);
-                var microseconds = System.Math.Abs(duration.Microseconds);
-                var nanoseconds = System.Math.Abs(duration.Nanoseconds);
-
-                // Convert sub-seconds to total seconds
-                var totalSubSeconds = milliseconds / 1000.0 + microseconds / 1_000_000.0 + nanoseconds / 1_000_000_000.0;
-                var totalSeconds = seconds + totalSubSeconds;
-
-                if (ShouldShowUnit(totalSeconds, SecondsDisplay) || totalSubSeconds > 0)
-                {
-                    var prefix = displayNegativeSign ? "-" : "";
-                    if (displayNegativeSign)
-                    {
-                        displayNegativeSign = false;
-                    }
-
-                    // Format with truncation rounding per spec
-                    string formatted;
-                    if (FractionalDigits.HasValue)
-                    {
-                        var digits = FractionalDigits.Value;
-                        // Truncate to specified digits
-                        var multiplier = System.Math.Pow(10, digits);
-                        var truncated = System.Math.Truncate(totalSeconds * multiplier) / multiplier;
-                        if (digits > 0)
-                        {
-                            formatted = truncated.ToString($"F{digits}", CultureInfo.InvariantCulture);
-                        }
-                        else
-                        {
-                            formatted = ((long) truncated).ToString(CultureInfo.InvariantCulture);
-                        }
-                    }
-                    else
-                    {
-                        // No fractional digits specified - use default formatting with trailing zeros trimmed
-                        formatted = totalSeconds.ToString("0.#########", CultureInfo.InvariantCulture);
-                    }
-
-                    parts.Add($"{prefix}{formatted}");
-                    subSecondsConsumed = true;
-                }
-            }
-            else
-            {
-                // Format seconds with unit label
-                AddUnitIfNeeded(duration.Seconds, SecondsDisplay, "second", SecondsStyle);
-            }
+            options.CreateDataPropertyOrThrow("style", "unit");
+            options.CreateDataPropertyOrThrow("unit", _numberFormatUnits[unit]);
+            options.CreateDataPropertyOrThrow("unitDisplay", style);
         }
 
-        // Only add sub-seconds with labels if they weren't consumed as fractional seconds
-        if (!subSecondsConsumed)
+        if (NextUnitFractional(unit))
         {
-            // Check for fractional cascade: when a sub-second unit has "numeric" style,
-            // the previous unit should include it as a fractional part
-            var microsecondsIsNumeric = IsNumericStyle(MicrosecondsStyle);
-            var nanosecondsIsNumeric = IsNumericStyle(NanosecondsStyle);
-
-            // Helper to format a sub-second unit with fractional parts from subsequent units
-            void AddSubSecondWithFractional(double value, string display, string unitName, string unitStyle,
-                double fractionalValue, int fractionalDigits)
-            {
-                if (!ShouldShowUnit(value, display) && fractionalValue == 0)
-                {
-                    return;
-                }
-
-                // Up to 9 decimal places, trailing zeros trimmed
-                var absValue = System.Math.Abs(value);
-                var number = fractionalValue > 0 ? GroupedWithFraction(absValue + fractionalValue) : Grouped((long) absValue);
-
-                var prefix = displayNegativeSign ? "-" : "";
-                displayNegativeSign = false;
-
-                parts.Add(GetUnitPattern(unitName, unitStyle, number).Replace("{0}", prefix + number));
-            }
-
-            var milliseconds = System.Math.Abs(duration.Milliseconds);
-            var microseconds = System.Math.Abs(duration.Microseconds);
-            var nanoseconds = System.Math.Abs(duration.Nanoseconds);
-
-            // Case 1: microseconds is numeric - milliseconds gets fractional part from micro+nano
-            if (microsecondsIsNumeric && !IsNumericStyle(MillisecondsStyle))
-            {
-                // Milliseconds includes microseconds and nanoseconds as fractional part
-                // e.g., 444 ms + 55 μs + 6 ns = 444.055006 ms
-                var fractionalPart = microseconds / 1000.0 + nanoseconds / 1_000_000.0;
-                AddSubSecondWithFractional(duration.Milliseconds, MillisecondsDisplay, "millisecond", MillisecondsStyle,
-                    fractionalPart, 9);
-                // Skip microseconds and nanoseconds - they're consumed
-            }
-            // Case 2: nanoseconds is numeric but microseconds is not - microseconds gets fractional from nano
-            else if (nanosecondsIsNumeric && !microsecondsIsNumeric && !IsNumericStyle(MillisecondsStyle))
-            {
-                // Milliseconds formatted normally
-                AddSubSecondUnitIfNeeded(duration.Milliseconds, MillisecondsDisplay, "millisecond", MillisecondsStyle);
-
-                // Microseconds includes nanoseconds as fractional part
-                // e.g., 55 μs + 6 ns = 55.006 μs
-                var fractionalPart = nanoseconds / 1000.0;
-                AddSubSecondWithFractional(duration.Microseconds, MicrosecondsDisplay, "microsecond", MicrosecondsStyle,
-                    fractionalPart, 9);
-                // Skip nanoseconds - they're consumed
-            }
-            // Case 3: No fractional cascade - format all sub-seconds normally
-            else
-            {
-                // Milliseconds
-                AddSubSecondUnitIfNeeded(duration.Milliseconds, MillisecondsDisplay, "millisecond", MillisecondsStyle);
-
-                // Microseconds
-                AddSubSecondUnitIfNeeded(duration.Microseconds, MicrosecondsDisplay, "microsecond", MicrosecondsStyle);
-
-                // Nanoseconds
-                AddSubSecondUnitIfNeeded(duration.Nanoseconds, NanosecondsDisplay, "nanosecond", NanosecondsStyle);
-            }
+            options.CreateDataPropertyOrThrow("maximumFractionDigits", FractionalDigits ?? 9);
+            options.CreateDataPropertyOrThrow("minimumFractionDigits", FractionalDigits ?? 0);
+            options.CreateDataPropertyOrThrow("roundingMode", "trunc");
         }
 
-        if (parts.Count == 0)
-        {
-            // If all units are zero and their display is "auto", return empty string
-            // Only show "0 seconds" if at least one unit has display "always"
-            if (HasAnyAlwaysDisplay())
-            {
-                return GetUnitPattern("second", SecondsStyle, "0").Replace("{0}", "0");
-            }
-            return "";
-        }
-
-        return ListFormat.Format(parts.ToArray());
+        var constructor = _engine.Realm.Intrinsics.NumberFormat;
+        var numberFormat = (JsNumberFormat) constructor.Construct([new JsString(Locale), options], constructor);
+        _numberFormats[unit] = numberFormat;
+        return numberFormat;
     }
 
     /// <summary>
-    /// The list the units of a duration make: https://tc39.es/ecma402/#sec-listformatparts
+    /// https://tc39.es/ecma402/#sec-listformatparts
     /// </summary>
+    private List<DurationPart> ListFormatParts(List<List<DurationPart>> partitionedParts)
+    {
+        if (partitionedParts.Count < 2)
+        {
+            return partitionedParts.Count == 0 ? [] : partitionedParts[0];
+        }
+
+        var strings = new string[partitionedParts.Count];
+        for (var i = 0; i < strings.Length; i++)
+        {
+            strings[i] = Concatenate(partitionedParts[i]);
+        }
+
+        var flattenedParts = new List<DurationPart>();
+        var index = 0;
+        foreach (var listPart in ListFormat.CreatePartsFromList(strings))
+        {
+            if (listPart.IsElement)
+            {
+                flattenedParts.AddRange(partitionedParts[index++]);
+            }
+            else
+            {
+                flattenedParts.Add(new DurationPart("literal", listPart.Value, Unit: null));
+            }
+        }
+
+        return flattenedParts;
+    }
+
     private JsListFormat ListFormat
     {
         get
@@ -681,397 +341,55 @@ internal sealed class JsDurationFormat : ObjectInstance
         }
     }
 
-    /// <summary>
-    /// Writes the separators between the units into the parts that stand for them. They depend on how many units there are, so
-    /// this comes after the last unit.
-    /// </summary>
-    private void WriteSeparators(JsArray parts, List<uint> indexes)
+    private static string Concatenate(List<DurationPart> parts)
     {
-        var separators = ListFormat.GetSeparators(indexes.Count + 1);
-        for (var i = 0; i < separators.Length; i++)
-        {
-            ((ObjectInstance) parts[indexes[i]]).Set("value", separators[i]);
-        }
-    }
-
-    private static bool IsNumericStyle(string style)
-        => string.Equals(style, "numeric", StringComparison.Ordinal) || string.Equals(style, "2-digit", StringComparison.Ordinal);
-
-    private static bool ShouldShowUnit(double value, string display)
-    {
-        if (string.Equals(display, "always", StringComparison.Ordinal))
-        {
-            return true;
-        }
-        // "auto" - only show if non-zero
-        return value != 0;
-    }
-
-    private bool HasAnyAlwaysDisplay()
-    {
-        return string.Equals(YearsDisplay, "always", StringComparison.Ordinal) ||
-               string.Equals(MonthsDisplay, "always", StringComparison.Ordinal) ||
-               string.Equals(WeeksDisplay, "always", StringComparison.Ordinal) ||
-               string.Equals(DaysDisplay, "always", StringComparison.Ordinal) ||
-               string.Equals(HoursDisplay, "always", StringComparison.Ordinal) ||
-               string.Equals(MinutesDisplay, "always", StringComparison.Ordinal) ||
-               string.Equals(SecondsDisplay, "always", StringComparison.Ordinal) ||
-               string.Equals(MillisecondsDisplay, "always", StringComparison.Ordinal) ||
-               string.Equals(MicrosecondsDisplay, "always", StringComparison.Ordinal) ||
-               string.Equals(NanosecondsDisplay, "always", StringComparison.Ordinal);
-    }
-
-    /// <summary>
-    /// Rewrites one part's value in this formatter's numbering system, for the part types a NumberFormat
-    /// would have produced under https://tc39.es/ecma402/#sec-partitiondurationformatpattern. A unit name and
-    /// a literal are not numbers and keep their own digits, whatever they turn out to be.
-    /// </summary>
-    private string TransliterateNumericPart(string type, string value)
-    {
-        return type switch
-        {
-            "integer" or "fraction" or "decimal" or "group" => Data.NumberingSystemData.TransliterateDigits(value, NumberingSystem),
-            _ => value
-        };
-    }
-
-    /// <summary>
-    /// Formats a duration object and returns parts.
-    /// </summary>
-    internal JsArray FormatToParts(Engine engine, DurationRecord duration)
-    {
-        var isDigital = string.Equals(Style, "digital", StringComparison.Ordinal);
-
-        if (isDigital)
-        {
-            return FormatToPartsDigital(engine, duration);
-        }
-
-        return FormatToPartsNonDigital(engine, duration);
-    }
-
-    private JsArray FormatToPartsDigital(Engine engine, DurationRecord duration)
-    {
-        var result = new JsArray(engine);
-        var separators = new List<uint>();
-        uint index = 0;
-
-        // Check if the duration is negative
-        var isNegative = duration.Years < 0 || duration.Months < 0 || duration.Weeks < 0 ||
-                        duration.Days < 0 || duration.Hours < 0 || duration.Minutes < 0 ||
-                        duration.Seconds < 0 || duration.Milliseconds < 0 ||
-                        duration.Microseconds < 0 || duration.Nanoseconds < 0;
-        var displayNegativeSign = isNegative;
-
-        // Use absolute values for formatting
-        var years = System.Math.Abs(duration.Years);
-        var months = System.Math.Abs(duration.Months);
-        var weeks = System.Math.Abs(duration.Weeks);
-        var days = System.Math.Abs(duration.Days);
-        var hours = System.Math.Abs(duration.Hours);
-        var minutes = System.Math.Abs(duration.Minutes);
-        var seconds = System.Math.Abs(duration.Seconds);
-        var milliseconds = System.Math.Abs(duration.Milliseconds);
-        var microseconds = System.Math.Abs(duration.Microseconds);
-        var nanoseconds = System.Math.Abs(duration.Nanoseconds);
-
-        // Convert sub-second units to total seconds
-        var totalSubSeconds = milliseconds / 1000.0 + microseconds / 1_000_000.0 + nanoseconds / 1_000_000_000.0;
-        var totalSeconds = seconds + totalSubSeconds;
-        var wholeSeconds = (long) System.Math.Floor(totalSeconds);
-        var fractionalPart = totalSeconds - wholeSeconds;
-
-        void AddPart(string type, string value, string? unit = null)
-        {
-            var part = OrdinaryObjectCreate(engine, engine.Realm.Intrinsics.Object.PrototypeObject);
-            part.Set("type", type);
-            part.Set("value", TransliterateNumericPart(type, value));
-            if (unit != null)
-            {
-                part.Set("unit", unit);
-            }
-            result.SetIndexValue(index++, part, updateLength: true);
-        }
-
-        // Helper to add date unit parts (for years, months, weeks, days in digital style)
-        void AddDateUnitParts(double value, string display, string unitName)
-        {
-            if (value == 0 && !string.Equals(display, "always", StringComparison.Ordinal))
-            {
-                return;
-            }
-
-            // Add separator if not first
-            if (index > 0)
-            {
-                separators.Add(index);
-                AddPart("literal", "");
-            }
-
-            AddUnitPatternParts((long) value, unitName, "short", displayNegativeSign, AddPart);
-            displayNegativeSign = false;
-        }
-
-        // Add date unit parts (digital style uses short form labels with proper pluralization)
-        AddDateUnitParts(years, YearsDisplay, "year");
-        AddDateUnitParts(months, MonthsDisplay, "month");
-        AddDateUnitParts(weeks, WeeksDisplay, "week");
-        AddDateUnitParts(days, DaysDisplay, "day");
-
-        // Add separator before time portion if there were date units
-        if (index > 0)
-        {
-            separators.Add(index);
-            AddPart("literal", "");
-        }
-
-        // Add minus sign for time if negative and no date units were shown
-        if (displayNegativeSign)
-        {
-            displayNegativeSign = false;
-            AddPart("minusSign", "-", "hour");
-        }
-
-        // Hours
-        var showHours = duration.Hours != 0 || string.Equals(HoursDisplay, "always", StringComparison.Ordinal);
-        if (showHours)
-        {
-            AddPart("integer", ((long) hours).ToString(CultureInfo.InvariantCulture), "hour");
-            AddPart("literal", ":");
-        }
-
-        // Minutes
-        AddPart("integer", ((long) minutes).ToString("D2", CultureInfo.InvariantCulture), "minute");
-        AddPart("literal", ":");
-
-        // Seconds (whole part)
-        if (wholeSeconds < 100)
-        {
-            AddPart("integer", wholeSeconds.ToString("D2", CultureInfo.InvariantCulture), "second");
-        }
-        else
-        {
-            AddPart("integer", wholeSeconds.ToString(CultureInfo.InvariantCulture), "second");
-        }
-
-        // Fractional seconds if needed
-        if (fractionalPart > 0 || FractionalDigits.HasValue)
-        {
-            string? fractionStr = null;
-
-            if (FractionalDigits.HasValue)
-            {
-                var digits = FractionalDigits.Value;
-                if (digits > 0)
-                {
-                    var formatStr = "F" + digits;
-                    var fractionalStr = fractionalPart.ToString(formatStr, CultureInfo.InvariantCulture);
-                    // Remove leading "0" to get just the digits after decimal
-                    fractionStr = fractionalStr.Substring(2); // Skip "0."
-                }
-            }
-            else if (fractionalPart > 0)
-            {
-                var fractionalStr = fractionalPart.ToString("F9", CultureInfo.InvariantCulture);
-                // Remove leading "0." and trailing zeros
-                var startIndex = 2; // Skip "0."
-                var endIndex = fractionalStr.Length;
-                while (endIndex > startIndex && fractionalStr[endIndex - 1] == '0')
-                {
-                    endIndex--;
-                }
-                if (endIndex > startIndex)
-                {
-                    fractionStr = fractionalStr.Substring(startIndex, endIndex - startIndex);
-                }
-            }
-
-            if (fractionStr is { Length: > 0 })
-            {
-                AddPart("decimal", ".", "second");
-                AddPart("fraction", fractionStr, "second");
-            }
-        }
-
-        WriteSeparators(result, separators);
-        return result;
-    }
-
-    private JsArray FormatToPartsNonDigital(Engine engine, DurationRecord duration)
-    {
-        var result = new JsArray(engine);
-        var separators = new List<uint>();
-        uint index = 0;
-
-        // Check if the duration is negative
-        var isNegative = duration.Years < 0 || duration.Months < 0 || duration.Weeks < 0 ||
-                        duration.Days < 0 || duration.Hours < 0 || duration.Minutes < 0 ||
-                        duration.Seconds < 0 || duration.Milliseconds < 0 ||
-                        duration.Microseconds < 0 || duration.Nanoseconds < 0;
-        var displayNegativeSign = isNegative;
-
-        void AddPart(string type, string value, string? unit = null)
-        {
-            var part = OrdinaryObjectCreate(engine, engine.Realm.Intrinsics.Object.PrototypeObject);
-            part.Set("type", type);
-            part.Set("value", TransliterateNumericPart(type, value));
-            if (unit != null)
-            {
-                part.Set("unit", unit);
-            }
-            result.SetIndexValue(index++, part, updateLength: true);
-        }
-
-        void AddUnitParts(double unitValue, string unitName, string display, string unitStyle)
-        {
-            if (!ShouldShowUnit(unitValue, display))
-            {
-                return;
-            }
-
-            // Add separator if not first
-            if (index > 0)
-            {
-                separators.Add(index);
-                AddPart("literal", "");
-            }
-
-            // Use absolute value for formatting
-            var absValue = System.Math.Abs(unitValue);
-
-            if (!IsNumericStyle(unitStyle))
-            {
-                AddUnitPatternParts((long) absValue, unitName, unitStyle, displayNegativeSign, AddPart);
-                displayNegativeSign = false;
-                return;
-            }
-
-            // Add minus sign for first displayed unit of negative duration
-            if (displayNegativeSign)
-            {
-                displayNegativeSign = false;
-                AddPart("minusSign", "-", unitName);
-            }
-
-            // The numeric styles write a number that is not grouped and has no unit label
-            var format = string.Equals(unitStyle, "2-digit", StringComparison.Ordinal) ? "D2" : "D";
-            AddPart("integer", ((long) absValue).ToString(format, CultureInfo.InvariantCulture), unitName);
-        }
-
-        // Add parts for each unit
-        AddUnitParts(duration.Years, "year", YearsDisplay, YearsStyle);
-        AddUnitParts(duration.Months, "month", MonthsDisplay, MonthsStyle);
-        AddUnitParts(duration.Weeks, "week", WeeksDisplay, WeeksStyle);
-        AddUnitParts(duration.Days, "day", DaysDisplay, DaysStyle);
-        AddUnitParts(duration.Hours, "hour", HoursDisplay, HoursStyle);
-        AddUnitParts(duration.Minutes, "minute", MinutesDisplay, MinutesStyle);
-        AddUnitParts(duration.Seconds, "second", SecondsDisplay, SecondsStyle);
-        AddUnitParts(duration.Milliseconds, "millisecond", MillisecondsDisplay, MillisecondsStyle);
-        AddUnitParts(duration.Microseconds, "microsecond", MicrosecondsDisplay, MicrosecondsStyle);
-        AddUnitParts(duration.Nanoseconds, "nanosecond", NanosecondsDisplay, NanosecondsStyle);
-
-        // If no parts, add zero seconds
-        if (index == 0)
-        {
-            AddUnitPatternParts(0, "second", SecondsStyle, isNegative: false, AddPart);
-        }
-
-        WriteSeparators(result, separators);
-        return result;
-    }
-
-    /// <summary>
-    /// Adds the parts of a number with its unit, each with the name of the unit: what
-    /// https://tc39.es/ecma402/#sec-partitiondurationformatpattern takes from the unit's NumberFormat.
-    /// </summary>
-    private void AddUnitPatternParts(long value, string unitName, string unitStyle, bool isNegative, Action<string, string, string?> addPart)
-    {
-        var number = new List<NumberFormatPart>();
-        if (isNegative)
-        {
-            number.Add(new NumberFormatPart("minusSign", "-"));
-        }
-
-        var grouped = Grouped(value);
-        AddGroupedIntegerParts(number, grouped);
-
-        var parts = new List<NumberFormatPart>();
-        JsNumberFormat.AddUnitPatternParts(parts, GetUnitPattern(unitName, unitStyle, grouped), number);
+        var builder = new ValueStringBuilder(stackalloc char[128]);
         foreach (var part in parts)
         {
-            addPart(part.Type, part.Value, unitName);
+            builder.Append(part.Value);
         }
+
+        return builder.ToString();
     }
 
-    /// <summary>
-    /// What <see cref="Grouped(long)"/> writes, as parts: each group separator between the integer parts it separates.
-    /// </summary>
-    private void AddGroupedIntegerParts(List<NumberFormatPart> parts, string grouped)
+    /// <summary>A part of a formatted duration; a separator between units belongs to none.</summary>
+    [StructLayout(LayoutKind.Auto)]
+    private readonly record struct DurationPart(string Type, string Value, string? Unit);
+
+    [StructLayout(LayoutKind.Auto)]
+    internal readonly struct DurationRecord
     {
-        var separator = CultureInfo.NumberFormat.NumberGroupSeparator;
-        var start = 0;
-        while (separator.Length > 0 && grouped.IndexOf(separator, start, StringComparison.Ordinal) is var boundary and >= 0)
+        internal double Years { get; init; }
+        internal double Months { get; init; }
+        internal double Weeks { get; init; }
+        internal double Days { get; init; }
+        internal double Hours { get; init; }
+        internal double Minutes { get; init; }
+        internal double Seconds { get; init; }
+        internal double Milliseconds { get; init; }
+        internal double Microseconds { get; init; }
+        internal double Nanoseconds { get; init; }
+
+        /// <summary>The value of a unit, by its index: 0 is the years and 9 the nanoseconds.</summary>
+        internal double this[int unit] => unit switch
         {
-            parts.Add(new NumberFormatPart("integer", grouped.Substring(start, boundary - start)));
-            parts.Add(new NumberFormatPart("group", separator));
-            start = boundary + separator.Length;
-        }
+            0 => Years,
+            1 => Months,
+            2 => Weeks,
+            3 => Days,
+            4 => Hours,
+            5 => Minutes,
+            6 => Seconds,
+            7 => Milliseconds,
+            8 => Microseconds,
+            _ => Nanoseconds,
+        };
 
-        parts.Add(new NumberFormatPart("integer", grouped.Substring(start)));
-    }
-
-    /// <summary>
-    /// The pattern of a unit around a number, <c>{0} days</c>: the provider's for the plural category of the number, or the
-    /// English name where the provider has none.
-    /// </summary>
-    /// <param name="unitName">The unit, in the singular.</param>
-    /// <param name="style">The style of the unit.</param>
-    /// <param name="number">The number as it is written.</param>
-    private string GetUnitPattern(string unitName, string style, string number)
-    {
-        // A provider knows three styles. A unit of a numeric style that is not part of a clock has its long name.
-        var patterns = CldrProvider.GetUnitPatterns(Locale, unitName, IsNumericStyle(style) ? "long" : style);
-        if (patterns is not null)
-        {
-            return patterns.For(Locale, number, CultureInfo.NumberFormat.NumberDecimalSeparator);
-        }
-
-        var name = GetEnglishUnitName(unitName, style, plural: !string.Equals(number, "1", StringComparison.Ordinal));
-        return string.Equals(style, "narrow", StringComparison.Ordinal) ? "{0}" + name : "{0} " + name;
-    }
-
-    private static string GetEnglishUnitName(string unitName, string style, bool plural)
-    {
-        var isLong = string.Equals(style, "long", StringComparison.Ordinal);
-
-        if (string.Equals(unitName, "millisecond", StringComparison.Ordinal))
-        {
-            return isLong ? (plural ? "milliseconds" : "millisecond") : "millisecond";
-        }
-        else if (string.Equals(unitName, "microsecond", StringComparison.Ordinal))
-        {
-            return isLong ? (plural ? "microseconds" : "microsecond") : "microsecond";
-        }
-        else if (string.Equals(unitName, "nanosecond", StringComparison.Ordinal))
-        {
-            return isLong ? (plural ? "nanoseconds" : "nanosecond") : "nanosecond";
-        }
-
-        return unitName;
-    }
-
-    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
-    internal struct DurationRecord
-    {
-        public double Years;
-        public double Months;
-        public double Weeks;
-        public double Days;
-        public double Hours;
-        public double Minutes;
-        public double Seconds;
-        public double Milliseconds;
-        public double Microseconds;
-        public double Nanoseconds;
+        /// <summary>
+        /// Whether https://tc39.es/ecma402/#sec-durationsign is -1. The units of a valid duration all have one sign.
+        /// </summary>
+        internal bool IsNegative
+            => Years < 0 || Months < 0 || Weeks < 0 || Days < 0 || Hours < 0 || Minutes < 0
+               || Seconds < 0 || Milliseconds < 0 || Microseconds < 0 || Nanoseconds < 0;
     }
 }

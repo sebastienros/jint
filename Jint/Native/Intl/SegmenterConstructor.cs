@@ -64,7 +64,7 @@ internal sealed partial class SegmenterConstructor : Constructor
         var granularity = GetStringOption(optionsObj, "granularity", GranularityValues, "grapheme");
 
         // Resolve locale (don't re-read localeMatcher from options)
-        var availableLocales = IntlUtilities.GetAvailableLocales();
+        var availableLocales = IntlUtilities.GetAllLocales(_engine);
         var resolved = IntlUtilities.ResolveLocale(_engine, availableLocales, requestedLocales, localeMatcher, []);
 
         // Get CultureInfo for the locale
@@ -117,7 +117,7 @@ internal sealed partial class SegmenterConstructor : Constructor
     {
 
         var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
-        var availableLocales = IntlUtilities.GetAvailableLocales();
+        var availableLocales = IntlUtilities.GetAllLocales(_engine);
 
         // Validate localeMatcher option
         var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);

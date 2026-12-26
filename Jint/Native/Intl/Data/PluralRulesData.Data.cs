@@ -1,4 +1,4 @@
-// Generated from CLDR 48.2 (https://github.com/unicode-org/cldr/releases/tag/release-48-2) by tools/cldr-dates of Jint's main branch (PluralRules.cs);
+// Generated from CLDR 48.2 (https://github.com/unicode-org/cldr/releases/tag/release-48-2) by tools/cldr-dates;
 // do not edit. From cldr-core-48.2.0.tgz (npm integrity sha512-zfmLothncSwfv2jlevoSrgI2VGgH8SDGHXst6jUEotHA8nq9Igeg9jzdJDFtBso9pgJuG89DK16TzrmZDdo2Bg==): supplemental/plurals.json,
 // ordinals.json and pluralRanges.json, each rule set compiled to a method over the plural operands.
 // Unicode License v3 (CREDITS.txt). The data is CLDR's own: update it from a later release, not entry by entry.

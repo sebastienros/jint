@@ -1,6 +1,4 @@
-using System.Globalization;
 using Jint.Native.Function;
-using Jint.Native.Intl.Data;
 using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
@@ -48,7 +46,7 @@ internal sealed partial class DurationFormatConstructor : Constructor
     }
 
     /// <summary>
-    /// https://tc39.es/proposal-intl-duration-format/#sec-intl.durationformat
+    /// https://tc39.es/ecma402/#sec-Intl.DurationFormat
     /// </summary>
     public override ObjectInstance Construct(JsCallArguments arguments, JsValue newTarget)
     {
@@ -73,18 +71,14 @@ internal sealed partial class DurationFormatConstructor : Constructor
         var style = GetStringOption(optionsObj, "style", StyleValues, "short");
 
         // Resolve locale (don't re-read localeMatcher from options)
-        var availableLocales = IntlUtilities.GetAvailableLocales();
+        var availableLocales = IntlUtilities.GetAvailableLocales(_engine);
         var resolved = IntlUtilities.ResolveLocale(_engine, availableLocales, requestedLocales, localeMatcher, []);
 
-        // Parse -u-nu- extension from the first requested locale
-        string? extensionNu = null;
-        if (requestedLocales.Count > 0)
-        {
-            extensionNu = UnicodeExtension.GetKeywordValue(requestedLocales[0], "nu");
-        }
+        // Parse -u-nu- extension from the requested locale that matched
+        var extensionNu = UnicodeExtension.GetKeywordValue(resolved.Request, "nu");
 
-        // Resolve numbering system: option overrides extension; validate both
-        var numberingSystem = ResolveNumberingSystem(numberingSystemOption, extensionNu);
+        // Resolve numbering system: option overrides extension, and the locale's own default is below both
+        var numberingSystem = ResolveNumberingSystem(numberingSystemOption, extensionNu, resolved.Locale);
 
         // Build resolved locale: include -u-nu- extension when resolved value matches extension value
         var resolvedLocale = resolved.Locale;
@@ -125,9 +119,8 @@ internal sealed partial class DurationFormatConstructor : Constructor
         // The display default is "always" when the unit's own style option was given, for digital's hours,
         // minutes and seconds, and for the minutes and seconds after a numeric unit; otherwise "auto".
         // A numeric sub-second unit is "fractional" (step 4): it is folded into the unit above it, defaults
-        // to "auto", and cannot be "always". Answers the style, and the display through an out parameter (net462 and
-        // netstandard2.0 have no ValueTuple on 4.x).
-        string GetUnitOptions(string unit, string displayField, string[] stylesList, string defaultStyle, string? prevStyle, out string display)
+        // to "auto", and cannot be "always".
+        DurationUnitOptions GetUnitOptions(string unit, string displayField, string[] stylesList, string defaultStyle, string? prevStyle)
         {
             var styleGiven = TryGetStringOption(optionsObj, unit, stylesList, out var unitStyle);
             if (!styleGiven)
@@ -161,69 +154,75 @@ internal sealed partial class DurationFormatConstructor : Constructor
                 displayDefault = "auto";
             }
 
-            display = GetStringOption(optionsObj, displayField, DisplayValues, displayDefault);
+            var display = GetStringOption(optionsObj, displayField, DisplayValues, displayDefault);
             if (isFractional && string.Equals(display, "always", StringComparison.Ordinal))
             {
                 Throw.RangeError(_realm, $"{displayField} cannot be 'always' when {unit} uses the numeric style");
             }
 
-            return unitStyle;
+            // The last step: minutes and seconds that follow a numeric unit have two digits, whichever numeric style was asked for
+            if (isMinutesOrSeconds && prevStyle is not null && IsNumericLike(prevStyle) && IsNumericLike(unitStyle))
+            {
+                unitStyle = "2-digit";
+            }
+
+            return new DurationUnitOptions(unitStyle, display);
         }
 
         // Get unit style options with cascading defaults per spec (GetDurationUnitOptions)
         // Per Table 1: Years/months/weeks/days use baseStyle
-        var yearsStyle = GetUnitOptions("years", "yearsDisplay", UnitStyleValues, baseStyle, prevStyle: null, out var yearsDisplay);
+        var years = GetUnitOptions("years", "yearsDisplay", UnitStyleValues, baseStyle, prevStyle: null);
 
-        var monthsStyle = GetUnitOptions("months", "monthsDisplay", UnitStyleValues, baseStyle, prevStyle: null, out var monthsDisplay);
+        var months = GetUnitOptions("months", "monthsDisplay", UnitStyleValues, baseStyle, prevStyle: null);
 
-        var weeksStyle = GetUnitOptions("weeks", "weeksDisplay", UnitStyleValues, baseStyle, prevStyle: null, out var weeksDisplay);
+        var weeks = GetUnitOptions("weeks", "weeksDisplay", UnitStyleValues, baseStyle, prevStyle: null);
 
-        var daysStyle = GetUnitOptions("days", "daysDisplay", UnitStyleValues, baseStyle, prevStyle: null, out var daysDisplay);
+        var days = GetUnitOptions("days", "daysDisplay", UnitStyleValues, baseStyle, prevStyle: null);
 
         // Per Table 1: Hours/minutes/seconds/sub-seconds use baseTimeStyle
         // Hours can use numeric/2-digit
         var hoursDefault = isDigital ? "numeric" : baseTimeStyle;
-        var hoursStyle = GetUnitOptions("hours", "hoursDisplay", UnitStyleWithNumericValues, hoursDefault, prevStyle: null, out var hoursDisplay);
-        var prevStyle = hoursStyle;
+        var hours = GetUnitOptions("hours", "hoursDisplay", UnitStyleWithNumericValues, hoursDefault, prevStyle: null);
+        var prevStyle = hours.Style;
 
         // Minutes/seconds: default to 2-digit if previous is numeric-like
         // Per spec: if previous is numeric/2-digit, current cannot be long/short/narrow
         var minutesDefault = IsNumericLike(prevStyle) ? "2-digit" : (isDigital ? "numeric" : baseTimeStyle);
-        var minutesStyle = GetUnitOptions("minutes", "minutesDisplay", UnitStyleWithNumericValues, minutesDefault, prevStyle, out var minutesDisplay);
-        if (IsNumericLike(prevStyle) && !IsNumericLike(minutesStyle))
+        var minutes = GetUnitOptions("minutes", "minutesDisplay", UnitStyleWithNumericValues, minutesDefault, prevStyle);
+        if (IsNumericLike(prevStyle) && !IsNumericLike(minutes.Style))
         {
             Throw.RangeError(_realm, "minutes style must be numeric or 2-digit when hours uses numeric or 2-digit");
         }
-        prevStyle = minutesStyle;
+        prevStyle = minutes.Style;
 
         var secondsDefault = IsNumericLike(prevStyle) ? "2-digit" : (isDigital ? "numeric" : baseTimeStyle);
-        var secondsStyle = GetUnitOptions("seconds", "secondsDisplay", UnitStyleWithNumericValues, secondsDefault, prevStyle, out var secondsDisplay);
-        if (IsNumericLike(prevStyle) && !IsNumericLike(secondsStyle))
+        var seconds = GetUnitOptions("seconds", "secondsDisplay", UnitStyleWithNumericValues, secondsDefault, prevStyle);
+        if (IsNumericLike(prevStyle) && !IsNumericLike(seconds.Style))
         {
             Throw.RangeError(_realm, "seconds style must be numeric or 2-digit when minutes uses numeric or 2-digit");
         }
-        prevStyle = secondsStyle;
+        prevStyle = seconds.Style;
 
         // Sub-second units: default to numeric if previous is numeric-like
         var millisecondsDefault = IsNumericLike(prevStyle) ? "numeric" : (isDigital ? "numeric" : baseTimeStyle);
-        var millisecondsStyle = GetUnitOptions("milliseconds", "millisecondsDisplay", SubSecondStyleValues, millisecondsDefault, prevStyle, out var millisecondsDisplay);
-        if (IsNumericLike(prevStyle) && !IsNumericLikeOrFractional(millisecondsStyle))
+        var milliseconds = GetUnitOptions("milliseconds", "millisecondsDisplay", SubSecondStyleValues, millisecondsDefault, prevStyle);
+        if (IsNumericLike(prevStyle) && !IsNumericLikeOrFractional(milliseconds.Style))
         {
             Throw.RangeError(_realm, "milliseconds style must be numeric when seconds uses numeric or 2-digit");
         }
-        prevStyle = millisecondsStyle;
+        prevStyle = milliseconds.Style;
 
         var microsecondsDefault = IsNumericLike(prevStyle) ? "numeric" : (isDigital ? "numeric" : baseTimeStyle);
-        var microsecondsStyle = GetUnitOptions("microseconds", "microsecondsDisplay", SubSecondStyleValues, microsecondsDefault, prevStyle, out var microsecondsDisplay);
-        if (IsNumericLikeOrFractional(prevStyle) && !IsNumericLikeOrFractional(microsecondsStyle))
+        var microseconds = GetUnitOptions("microseconds", "microsecondsDisplay", SubSecondStyleValues, microsecondsDefault, prevStyle);
+        if (IsNumericLikeOrFractional(prevStyle) && !IsNumericLikeOrFractional(microseconds.Style))
         {
             Throw.RangeError(_realm, "microseconds style must be numeric when milliseconds uses numeric");
         }
-        prevStyle = microsecondsStyle;
+        prevStyle = microseconds.Style;
 
         var nanosecondsDefault = IsNumericLike(prevStyle) ? "numeric" : (isDigital ? "numeric" : baseTimeStyle);
-        var nanosecondsStyle = GetUnitOptions("nanoseconds", "nanosecondsDisplay", SubSecondStyleValues, nanosecondsDefault, prevStyle, out var nanosecondsDisplay);
-        if (IsNumericLikeOrFractional(prevStyle) && !IsNumericLikeOrFractional(nanosecondsStyle))
+        var nanoseconds = GetUnitOptions("nanoseconds", "nanosecondsDisplay", SubSecondStyleValues, nanosecondsDefault, prevStyle);
+        if (IsNumericLikeOrFractional(prevStyle) && !IsNumericLikeOrFractional(nanoseconds.Style))
         {
             Throw.RangeError(_realm, "nanoseconds style must be numeric when microseconds uses numeric");
         }
@@ -241,36 +240,13 @@ internal sealed partial class DurationFormatConstructor : Constructor
             fractionalDigits = (int) System.Math.Floor(fd);
         }
 
-        // Get CultureInfo for the locale
-        var culture = IntlUtilities.GetCultureInfo(resolved.Locale) ?? CultureInfo.InvariantCulture;
-
         return new JsDurationFormat(
             _engine,
             proto,
             resolvedLocale,
             style,
             numberingSystem,
-            culture,
-            yearsStyle,
-            monthsStyle,
-            weeksStyle,
-            daysStyle,
-            hoursStyle,
-            minutesStyle,
-            secondsStyle,
-            millisecondsStyle,
-            microsecondsStyle,
-            nanosecondsStyle,
-            yearsDisplay,
-            monthsDisplay,
-            weeksDisplay,
-            daysDisplay,
-            hoursDisplay,
-            minutesDisplay,
-            secondsDisplay,
-            millisecondsDisplay,
-            microsecondsDisplay,
-            nanosecondsDisplay,
+            [years, months, weeks, days, hours, minutes, seconds, milliseconds, microseconds, nanoseconds],
             fractionalDigits);
     }
 
@@ -329,7 +305,7 @@ internal sealed partial class DurationFormatConstructor : Constructor
             Throw.RangeError(_realm, $"Invalid numbering system: {stringValue}");
         }
 
-        // 9.2.7 step 10. ResolveNumberingSystem below probes NumberingSystemData.Digits, which is keyed
+        // 9.2.7 step 10. ResolveNumberingSystem below asks the provider, whose default answers
         // OrdinalIgnoreCase, so an uncanonicalized 'LATN' was accepted and then reported back verbatim
         // from resolvedOptions() as a numbering system identifier that does not exist.
         return IntlUtilities.CanonicalizeUValue("nu", stringValue);
@@ -338,35 +314,37 @@ internal sealed partial class DurationFormatConstructor : Constructor
     /// <summary>
     /// https://tc39.es/ecma402/#sec-resolvelocale (9.2.7) step 13 for <c>nu</c>, which
     /// https://tc39.es/proposal-intl-duration-format/#sec-Intl.DurationFormat-internal-slots lists as a
-    /// relevant extension key: the option wins, then the locale's <c>-u-nu-</c> extension, then Latin.
+    /// relevant extension key: the option wins, then the locale's <c>-u-nu-</c> extension, then the
+    /// locale's own default.
     /// </summary>
-    private static string ResolveNumberingSystem(string? optionValue, string? extensionValue)
+    private string ResolveNumberingSystem(string? optionValue, string? extensionValue, string locale)
     {
-        // Options override extension
-        if (optionValue != null && NumberingSystemData.Digits.ContainsKey(optionValue))
+        // Options override extension. A system is supported when the provider can supply its digits —
+        // the embedded table is the default provider's answer, not the engine's own.
+        if (optionValue != null && IntlUtilities.IsSupportedNumberingSystem(_engine, optionValue))
         {
             return optionValue;
         }
 
         // Extension fallback
-        if (extensionValue != null && NumberingSystemData.Digits.ContainsKey(extensionValue))
+        if (extensionValue != null && IntlUtilities.IsSupportedNumberingSystem(_engine, extensionValue))
         {
             return extensionValue;
         }
 
-        // Default
-        return "latn";
+        // keyLocaleData[0] — the locale's own default, which is Latin only when the provider says so
+        return IntlUtilities.GetLocaleDefaultNumberingSystem(_engine, locale) ?? "latn";
     }
 
     /// <summary>
-    /// https://tc39.es/proposal-intl-duration-format/#sec-intl.durationformat.supportedlocalesof
+    /// https://tc39.es/ecma402/#sec-Intl.DurationFormat.supportedLocalesOf
     /// </summary>
     [JsFunction(Length = 1)]
     private JsArray SupportedLocalesOf(JsValue thisObject, JsValue locales, JsValue options)
     {
 
         var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
-        var availableLocales = IntlUtilities.GetAvailableLocales();
+        var availableLocales = IntlUtilities.GetAvailableLocales(_engine);
 
         // Validate localeMatcher option
         var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);

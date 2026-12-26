@@ -5,7 +5,7 @@ using Jint.Native.Object;
 namespace Jint.Native.Intl;
 
 /// <summary>
-/// https://tc39.es/ecma402/#sec-relativetimeformat-objects
+/// https://tc39.es/ecma402/#relativetimeformat-objects
 /// Represents an Intl.RelativeTimeFormat instance for locale-aware relative time formatting.
 /// </summary>
 internal sealed class JsRelativeTimeFormat : ObjectInstance
@@ -14,7 +14,7 @@ internal sealed class JsRelativeTimeFormat : ObjectInstance
         Engine engine,
         ObjectInstance prototype,
         string locale,
-        string numberingSystem,
+        in Data.ResolvedNumberingSystem numberingSystem,
         string style,
         string numeric,
         CultureInfo cultureInfo,
@@ -22,7 +22,7 @@ internal sealed class JsRelativeTimeFormat : ObjectInstance
     {
         _prototype = prototype;
         Locale = locale;
-        NumberingSystem = numberingSystem;
+        _numberingSystem = numberingSystem;
         Style = style;
         Numeric = numeric;
         CultureInfo = cultureInfo;
@@ -34,10 +34,12 @@ internal sealed class JsRelativeTimeFormat : ObjectInstance
     /// </summary>
     internal string Locale { get; }
 
+    private readonly Data.ResolvedNumberingSystem _numberingSystem;
+
     /// <summary>
     /// The numbering system used for formatting digits.
     /// </summary>
-    internal string NumberingSystem { get; }
+    internal string NumberingSystem => _numberingSystem.Name;
 
     /// <summary>
     /// The style: "long", "short", or "narrow".
@@ -68,9 +70,14 @@ internal sealed class JsRelativeTimeFormat : ObjectInstance
     /// Formats a relative time value.
     /// </summary>
     /// <remarks>
-    /// https://tc39.es/ecma402/#sec-PartitionRelativeTimePattern puts one number into a pattern whose other characters are
-    /// literals. <see cref="NumberFormat"/> writes that number in the numbering system, so nothing is transliterated here: the
-    /// full stop of an abbreviation in the pattern is no decimal separator.
+    /// <para>
+    /// https://tc39.es/ecma402/#sec-PartitionRelativeTimePattern substitutes one number — through
+    /// PartitionNumberPattern, which is where <c>[[NumberingSystem]]</c> is written — into a pattern whose
+    /// every other character is a literal. So the digits arrive already transliterated, in
+    /// <see cref="NumberFormat"/>'s output, and the pattern text around them is never a number: a
+    /// <c>style: "short"</c> abbreviation ending in a full stop keeps that full stop rather than acquiring
+    /// the numbering system's decimal separator.
+    /// </para>
     /// </remarks>
     internal string Format(double value, string unit)
     {
@@ -303,9 +310,9 @@ internal sealed class JsRelativeTimeFormat : ObjectInstance
     }
 
     /// <summary>
-    /// The phrase <c>numeric: "auto"</c> writes instead of a number, "yesterday". The specification looks it up by
-    /// ToString(value), so only a whole number has one: 0.6 days is "in 0.6 days", not "tomorrow"
-    /// (https://tc39.es/ecma402/#sec-PartitionRelativeTimePattern).
+    /// The phrase <c>numeric: "auto"</c> writes instead of a number ("yesterday", "übermorgen"). The spec looks it up by
+    /// ToString(value) among the patterns' fields, which CLDR has for -2 to 2 at most, so only an integer value has one:
+    /// 0.6 days is "in 0.6 days", not "tomorrow" (https://tc39.es/ecma402/#sec-PartitionRelativeTimePattern).
     /// </summary>
     private bool TryGetSpecialPhrase(double absValue, string unit, bool isPast, [NotNullWhen(true)] out string? phrase)
     {
@@ -386,7 +393,7 @@ internal sealed class JsRelativeTimeFormat : ObjectInstance
     /// formatter's NumberFormat writes it: https://tc39.es/ecma402/#sec-PartitionRelativeTimePattern's ResolvePlural.
     /// </summary>
     private string GetPluralForm(double value)
-        => Data.PluralRulesData.Select(Locale, ordinal: false, NumberFormat.PluralOperandsOf(value));
+        => Data.PluralRulesData.Select(Locale, ordinal: false, NumberFormat.PluralOperandsOf(IntlMathematicalValue.Of(value)));
 
     private string GetUnitName(string unit, bool plural)
     {

@@ -44,7 +44,7 @@ internal sealed partial class RelativeTimeFormatConstructor : Constructor
     }
 
     /// <summary>
-    /// https://tc39.es/ecma402/#sec-intl.relativetimeformat
+    /// https://tc39.es/ecma402/#sec-Intl.RelativeTimeFormat
     /// </summary>
     public override ObjectInstance Construct(JsCallArguments arguments, JsValue newTarget)
     {
@@ -75,8 +75,8 @@ internal sealed partial class RelativeTimeFormatConstructor : Constructor
                 Throw.RangeError(_realm, $"Invalid numberingSystem: {numberingSystem}");
             }
 
-            // 9.2.7 step 10. IsSupportedNumberingSystem below is an OrdinalIgnoreCase dictionary probe,
-            // so 'LATN' was accepted and then reported verbatim from resolvedOptions().
+            // 9.2.7 step 10. IsSupportedNumberingSystem below asks the provider, whose default answers
+            // OrdinalIgnoreCase, so 'LATN' was accepted and then reported verbatim from resolvedOptions().
             numberingSystem = IntlUtilities.CanonicalizeUValue("nu", numberingSystem);
         }
 
@@ -87,19 +87,14 @@ internal sealed partial class RelativeTimeFormatConstructor : Constructor
         var numeric = GetStringOption(optionsObj, "numeric", NumericValues, "always");
 
         // Resolve locale (don't re-read localeMatcher from options)
-        var availableLocales = IntlUtilities.GetAvailableLocales();
-        var resolvedLocale = ResolveRelativeTimeFormatLocale(_engine, availableLocales, requestedLocales, localeMatcher);
+        var availableLocales = IntlUtilities.GetAvailableLocales(_engine);
+        var resolved = ResolveRelativeTimeFormatLocale(_engine, availableLocales, requestedLocales, localeMatcher);
+        var resolvedLocale = resolved.Locale;
 
-        // Resolve numbering system with proper fallback logic
-        string? localeNumberingSystem = null;
-        foreach (var loc in requestedLocales)
-        {
-            localeNumberingSystem = UnicodeExtension.GetKeywordValue(loc, "nu");
-            if (localeNumberingSystem != null)
-            {
-                break;
-            }
-        }
+        // Resolve numbering system per https://tc39.es/ecma402/#sec-resolvelocale (9.2.7) step 13 for the
+        // relevant extension key "nu": the option wins, then the locale's -u-nu- extension, then the
+        // locale's own default.
+        var localeNumberingSystem = UnicodeExtension.GetKeywordValue(resolved.Request, "nu");
 
         string resolvedNumberingSystem;
         if (numberingSystem != null && IsSupportedNumberingSystem(numberingSystem))
@@ -114,7 +109,8 @@ internal sealed partial class RelativeTimeFormatConstructor : Constructor
         }
         else
         {
-            resolvedNumberingSystem = IntlUtilities.GetDefaultNumberingSystem(_engine, resolvedLocale);
+            // keyLocaleData[0] — the locale's own default, which is Latin only when the provider says so
+            resolvedNumberingSystem = IntlUtilities.GetLocaleDefaultNumberingSystem(_engine, resolvedLocale) ?? "latn";
         }
 
         // Adjust the resolved locale based on numbering system source
@@ -154,8 +150,11 @@ internal sealed partial class RelativeTimeFormatConstructor : Constructor
         // Get CultureInfo for the locale
         var culture = IntlUtilities.GetCultureInfo(finalResolvedLocale) ?? CultureInfo.InvariantCulture;
 
-        // https://tc39.es/ecma402/#sec-InitializeRelativeTimeFormat gives the NumberFormat the resolved numbering system. The
-        // locale alone does not carry it: an option that differs from the tag's -u-nu- has just removed that.
+        // https://tc39.es/ecma402/#sec-InitializeRelativeTimeFormat steps 25-27: the NumberFormat this
+        // formatter substitutes into its patterns is constructed with [[NumberingSystem]] written into its
+        // options, not left to re-derive it from the locale. It has to be told: the resolved locale drops the
+        // -u-nu- subtag whenever the numberingSystem option overrode one, so a NumberFormat built from the
+        // locale alone would write the locale's digits where this formatter reports another system's.
         var numberFormatConstructor = (NumberFormatConstructor) _realm.Intrinsics.NumberFormat;
         var numberFormatOptions = OrdinaryObjectCreate(_engine, null);
         numberFormatOptions.CreateDataPropertyOrThrow("numberingSystem", resolvedNumberingSystem);
@@ -165,17 +164,18 @@ internal sealed partial class RelativeTimeFormatConstructor : Constructor
             _engine,
             proto,
             finalResolvedLocale,
-            resolvedNumberingSystem,
+            Data.ResolvedNumberingSystem.Resolve(_engine, resolvedNumberingSystem),
             style,
             numeric,
             culture,
             numberFormat);
     }
 
-    private static bool IsSupportedNumberingSystem(string numberingSystem)
+    private bool IsSupportedNumberingSystem(string numberingSystem)
     {
-        // Check if the numbering system is actually supported (has digit mappings)
-        return Data.NumberingSystemData.Digits.ContainsKey(numberingSystem);
+        // A system is supported when the provider can supply its digits — the embedded table is the
+        // default provider's answer, not the engine's own, so a host that adds a system is honoured here.
+        return IntlUtilities.IsSupportedNumberingSystem(_engine, numberingSystem);
     }
 
     private string GetStringOption(ObjectInstance options, string property, string[]? values, string fallback)
@@ -209,21 +209,20 @@ internal sealed partial class RelativeTimeFormatConstructor : Constructor
         return stringValue;
     }
 
-    private static string ResolveRelativeTimeFormatLocale(Engine engine, HashSet<string> availableLocales, List<string> requestedLocales, string localeMatcher)
+    private static IntlUtilities.ResolvedLocale ResolveRelativeTimeFormatLocale(Engine engine, HashSet<string> availableLocales, List<string> requestedLocales, string localeMatcher)
     {
-        var resolved = IntlUtilities.ResolveLocale(engine, availableLocales, requestedLocales, localeMatcher, []);
-        return resolved.Locale;
+        return IntlUtilities.ResolveLocale(engine, availableLocales, requestedLocales, localeMatcher, []);
     }
 
     /// <summary>
-    /// https://tc39.es/ecma402/#sec-intl.relativetimeformat.supportedlocalesof
+    /// https://tc39.es/ecma402/#sec-Intl.RelativeTimeFormat.supportedLocalesOf
     /// </summary>
     [JsFunction(Length = 1)]
     private JsArray SupportedLocalesOf(JsValue thisObject, JsValue locales, JsValue options)
     {
 
         var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
-        var availableLocales = IntlUtilities.GetAvailableLocales();
+        var availableLocales = IntlUtilities.GetAvailableLocales(_engine);
 
         // Validate localeMatcher option
         var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);

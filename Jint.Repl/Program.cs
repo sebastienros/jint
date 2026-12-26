@@ -70,6 +70,7 @@ for (int i = 0; i < args.Length; i++)
 var engine = new Engine(cfg =>
 {
     cfg.AllowClr();
+    cfg.UseLocalization();
     if (timeoutSeconds.HasValue)
     {
         cfg.TimeoutInterval(TimeSpan.FromSeconds(timeoutSeconds.Value));

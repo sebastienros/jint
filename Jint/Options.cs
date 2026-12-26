@@ -25,6 +25,7 @@ public class Options
     internal static TimeZoneInfo DefaultTimeZone => _defaultTimeZone;
 
     private ITimeSystem? _timeSystem;
+    private ITimeSystem? _createdTimeSystem;
     internal List<Action<Engine>> _configurations { get; } = new();
 
     public delegate JsValue? MemberAccessorDelegate(Engine engine, object target, string member);
@@ -106,8 +107,23 @@ public class Options
     /// </summary>
     public ITimeSystem TimeSystem
     {
-        get => _timeSystem ??= new DefaultTimeSystem(TimeZone, Culture);
+        get => _timeSystem ?? (_createdTimeSystem ??= TimeSystemFactory?.Invoke(TimeZone, Culture) ?? new DefaultTimeSystem(TimeZone, Culture));
         set => _timeSystem = value;
+    }
+
+    /// <summary>
+    /// What makes the default <see cref="TimeSystem"/> in the place of Jint's own, for <c>Jint.Localization</c>. It runs when the
+    /// default is first read, so <see cref="TimeZone"/> and <see cref="Culture"/> can be set after it, and never when the host has
+    /// set a time system.
+    /// </summary>
+    internal Func<TimeZoneInfo, CultureInfo, ITimeSystem>? TimeSystemFactory
+    {
+        get;
+        set
+        {
+            field = value;
+            _createdTimeSystem = null;
+        }
     }
 
     /// <summary>
@@ -888,14 +904,31 @@ public class Options
     public class IntlOptions
     {
         /// <summary>
-        /// CLDR provider for locale data. Defaults to DefaultCldrProvider
-        /// which provides basic English (en-US, en-GB) support.
+        /// Gets or sets the locale data <c>Intl</c> and <c>toLocaleString</c> write with. Defaults to
+        /// <see cref="DefaultCldrProvider.Instance"/>, which has the texts of English alone.
         /// </summary>
         /// <remarks>
-        /// Set this to a custom ICldrProvider implementation (e.g., ICU-based provider)
-        /// to enable full locale support for the Intl API.
+        /// <c>UseLocalization</c> of the package <c>Jint.Localization</c> sets this to the data of every language CLDR has. To
+        /// change single answers, derive from <see cref="DefaultCldrProvider"/>, which can keep the texts of the provider that is
+        /// set here. A provider that does not derive from it has the texts of the one it replaces for what its members do not answer, so
+        /// set it after calling <c>UseLocalization</c>.
         /// </remarks>
-        public ICldrProvider CldrProvider { get; set; } = DefaultCldrProvider.Instance;
+        public ICldrProvider CldrProvider
+        {
+            get;
+            set
+            {
+                field = value;
+                // A provider that a host compiled against an earlier 4.x has no texts to hand over. It keeps those below it, so that
+                // one set after UseLocalization is asked for every language, as it was before.
+                LocaleData = (value as DefaultCldrProvider)?.LocaleData ?? LocaleData;
+            }
+        } = DefaultCldrProvider.Instance;
+
+        /// <summary>
+        /// The texts that belong to <see cref="CldrProvider"/>, kept beside it so that a formatter reads a field.
+        /// </summary>
+        internal Native.Intl.Data.CldrDataSet LocaleData { get; private set; } = DefaultCldrProvider.Instance.LocaleData;
     }
 
     /// <summary>
@@ -904,12 +937,12 @@ public class Options
     public class TemporalOptions
     {
         /// <summary>
-        /// Time zone provider for Temporal operations. Defaults to DefaultTimeZoneProvider
-        /// which uses .NET TimeZoneInfo for basic IANA time zone support.
+        /// Gets or sets the time zones of <c>Temporal</c> and <c>Intl.DateTimeFormat</c>. Defaults to
+        /// <see cref="DefaultTimeZoneProvider.Instance"/>, which reads .NET's <see cref="TimeZoneInfo"/>.
         /// </summary>
         /// <remarks>
-        /// Set this to a custom ITimeZoneProvider implementation (e.g., using TimeZoneConverter or NodaTime)
-        /// for full IANA time zone support and better Windows compatibility.
+        /// .NET's zones leave out much of their history on Windows. <c>UseLocalization</c> of the package <c>Jint.Localization</c>
+        /// sets this to the tz database's zones, and gives <c>Date</c> the same offsets.
         /// </remarks>
         public ITimeZoneProvider TimeZoneProvider { get; set; } = DefaultTimeZoneProvider.Instance;
 

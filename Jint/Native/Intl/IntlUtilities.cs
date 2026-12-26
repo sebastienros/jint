@@ -17,47 +17,6 @@ namespace Jint.Native.Intl;
 internal static class IntlUtilities
 {
     /// <summary>
-    /// The calendars that count the very months <c>gregory</c> counts, so that a month number of one names
-    /// the same month and the locale's own month names are the ones to write for it.
-    /// </summary>
-    /// <remarks>
-    /// <c>buddhist</c>, <c>japanese</c> and <c>roc</c> differ from <c>gregory</c> in era and year only - ICU
-    /// writes "January" for all four and a number for none of them. Every other calendar, this engine's or a
-    /// host's, counts months of its own, and a name for one has to come from data that knows that calendar:
-    /// <see cref="ICldrProvider.GetMonthNames"/>, which takes the calendar for exactly this.
-    /// </remarks>
-    private static readonly string[] GregorianMonthedCalendars = ["gregory", "iso8601", "buddhist", "japanese", "roc"];
-
-    /// <summary>
-    /// Whether <paramref name="calendar"/> counts the Gregorian months. A formatter that resolved one writes
-    /// its months exactly as <c>gregory</c> does, names included; every other calendar needs its own names, or
-    /// keeps the month number.
-    /// </summary>
-    /// <remarks>
-    /// A null calendar is the unresolved case and answers as <c>gregory</c>, so a caller with nothing resolved
-    /// reads the locale's own names rather than none. The comparison is case-insensitive because
-    /// <see cref="ICldrProvider.GetMonthNames"/> is public and its argument has been through no
-    /// canonicalization this class can see.
-    /// </remarks>
-    internal static bool UsesGregorianMonths(string? calendar)
-    {
-        if (calendar is null)
-        {
-            return true;
-        }
-
-        foreach (var candidate in GregorianMonthedCalendars)
-        {
-            if (string.Equals(calendar, candidate, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /// <summary>
     /// The primary language subtag of a BCP 47 tag, so "es" from "es-ES", and the tag itself when it
     /// carries no subtags. Equivalent to <c>tag.Split('-')[0]</c> without the string[] that allocates
     /// to read one element -- including for a leading separator, where Split yields an empty string.
@@ -67,6 +26,28 @@ internal static class IntlUtilities
         var dashIndex = tag.IndexOf('-');
         return dashIndex >= 0 ? tag.Substring(0, dashIndex) : tag;
     }
+
+    /// <summary>
+    /// Converts a CLDR week day number (1 = Monday through 7 = Sunday) to its <see cref="DayOfWeek"/>,
+    /// which numbers the same seven days from Sunday. Anything out of range reads as Monday.
+    /// </summary>
+    internal static DayOfWeek CldrDayNumberToDayOfWeek(int day) => day switch
+    {
+        1 => DayOfWeek.Monday,
+        2 => DayOfWeek.Tuesday,
+        3 => DayOfWeek.Wednesday,
+        4 => DayOfWeek.Thursday,
+        5 => DayOfWeek.Friday,
+        6 => DayOfWeek.Saturday,
+        7 => DayOfWeek.Sunday,
+        _ => DayOfWeek.Monday
+    };
+
+    /// <summary>
+    /// The inverse of <see cref="CldrDayNumberToDayOfWeek"/>: Sunday is 7 rather than 0, which is the
+    /// numbering both CLDR and <c>Intl.Locale.prototype.getWeekInfo</c> use.
+    /// </summary>
+    internal static int DayOfWeekToCldrDayNumber(DayOfWeek day) => day == DayOfWeek.Sunday ? 7 : (int) day;
 
     /// <summary>
     /// Implements the normative-optional legacy-constructor chaining behaviour shared by
@@ -161,200 +142,6 @@ internal static class IntlUtilities
         Regex.InfiniteMatchTimeout);
 
     /// <summary>
-    /// Grandfathered tags that map to canonical forms.
-    /// Only includes regular grandfathered tags that are valid per UTS35.
-    /// See https://unicode.org/reports/tr35/#BCP_47_Conformance
-    /// </summary>
-    private static readonly Dictionary<string, string> GrandfatheredTags = new(StringComparer.OrdinalIgnoreCase)
-    {
-        // Regular grandfathered tags that are valid per UTS35
-        { "art-lojban", "jbo" },
-        { "cel-gaulish", "xtg" },
-        { "zh-guoyu", "zh" },
-        { "zh-hakka", "hak" },
-        { "zh-xiang", "hsn" },
-        // Sign language tags with single region code (sgn-XX -> valid language code)
-        // These are in CLDR aliasData as type="language"
-        { "sgn-BR", "bzs" },
-        { "sgn-CO", "csn" },
-        { "sgn-DE", "gsg" },
-        { "sgn-DK", "dsl" },
-        { "sgn-ES", "ssp" },
-        { "sgn-FR", "fsl" },
-        { "sgn-GB", "bfi" },
-        { "sgn-GR", "gss" },
-        { "sgn-IE", "isg" },
-        { "sgn-IT", "ise" },
-        { "sgn-JP", "jsl" },
-        { "sgn-MX", "mfs" },
-        { "sgn-NI", "ncs" },
-        { "sgn-NL", "dse" },
-        { "sgn-NO", "nsl" },
-        { "sgn-PT", "psr" },
-        { "sgn-SE", "swl" },
-        { "sgn-US", "ase" },
-        { "sgn-ZA", "sfs" },
-        // Note: The following are NOT included because they are invalid per UTS35:
-        // - no-bok, no-nyn, zh-min, zh-min-nan (regularGrandfatheredNonUTS35)
-        // - All irregular grandfathered tags (i-*, en-gb-oed)
-        // - Sign language grandfathered tags with compound regions (sgn-XX-XX like sgn-be-fr)
-    };
-
-    /// <summary>
-    /// Language aliases from CLDR supplemental/languageAlias.xml.
-    /// Maps deprecated/legacy language codes to their canonical replacements.
-    /// </summary>
-    private static readonly Dictionary<string, string> LanguageAliases = new(StringComparer.OrdinalIgnoreCase)
-    {
-        // ISO 639-3 to macrolanguage mappings
-        { "cmn", "zh" },           // Mandarin Chinese -> Chinese
-        { "arb", "ar" },           // Standard Arabic -> Arabic
-        { "swh", "sw" },           // Swahili -> Swahili macrolanguage
-        { "zsm", "ms" },           // Standard Malay -> Malay
-
-        // Legacy/deprecated codes
-        { "ji", "yi" },            // Yiddish (legacy)
-        { "iw", "he" },            // Hebrew (legacy ISO 639-1)
-        { "in", "id" },            // Indonesian (legacy ISO 639-1)
-        { "jw", "jv" },            // Javanese (legacy)
-        { "mo", "ro" },            // Moldavian (now Romanian)
-        { "tl", "fil" },           // Tagalog -> Filipino (debatable, but per CLDR)
-        { "sh", "sr-Latn" },       // Serbo-Croatian -> Serbian Latin
-
-        // Other mappings
-        { "aar", "aa" },
-        { "abk", "ab" },
-        { "afr", "af" },
-        { "aka", "ak" },
-        { "amh", "am" },
-        { "ara", "ar" },
-        { "aze", "az" },
-        { "bel", "be" },
-        { "ben", "bn" },
-        { "bod", "bo" },
-        { "bos", "bs" },
-        { "bul", "bg" },
-        { "cat", "ca" },
-        { "ces", "cs" },
-        { "cym", "cy" },
-        { "dan", "da" },
-        { "deu", "de" },
-        { "ell", "el" },
-        { "eng", "en" },
-        { "est", "et" },
-        { "eus", "eu" },
-        { "fas", "fa" },
-        { "fin", "fi" },
-        { "fra", "fr" },
-        { "gle", "ga" },
-        { "glg", "gl" },
-        { "guj", "gu" },
-        { "heb", "he" },
-        { "hin", "hi" },
-        { "hrv", "hr" },
-        { "hun", "hu" },
-        { "hye", "hy" },
-        { "ind", "id" },
-        { "isl", "is" },
-        { "ita", "it" },
-        { "jav", "jv" },
-        { "jpn", "ja" },
-        { "kan", "kn" },
-        { "kat", "ka" },
-        { "kaz", "kk" },
-        { "khm", "km" },
-        { "kor", "ko" },
-        { "lao", "lo" },
-        { "lat", "la" },
-        { "lav", "lv" },
-        { "lit", "lt" },
-        { "mal", "ml" },
-        { "mar", "mr" },
-        { "mkd", "mk" },
-        { "mlt", "mt" },
-        { "mon", "mn" },
-        { "msa", "ms" },
-        { "mya", "my" },
-        { "nep", "ne" },
-        { "nld", "nl" },
-        { "nor", "no" },
-        { "pan", "pa" },
-        { "pol", "pl" },
-        { "por", "pt" },
-        { "pus", "ps" },
-        { "ron", "ro" },
-        { "rus", "ru" },
-        { "sin", "si" },
-        { "slk", "sk" },
-        { "slv", "sl" },
-        { "som", "so" },
-        { "spa", "es" },
-        { "sqi", "sq" },
-        { "srp", "sr" },
-        { "swa", "sw" },
-        { "swe", "sv" },
-        { "tam", "ta" },
-        { "tel", "te" },
-        { "tha", "th" },
-        { "tur", "tr" },
-        { "ukr", "uk" },
-        { "urd", "ur" },
-        { "uzb", "uz" },
-        { "vie", "vi" },
-        { "yid", "yi" },
-        { "zho", "zh" },
-        { "zul", "zu" },
-    };
-
-    /// <summary>
-    /// Region aliases from CLDR supplemental/territoryAlias.xml.
-    /// Maps deprecated/legacy region codes to their canonical replacements.
-    /// </summary>
-    private static readonly Dictionary<string, string> RegionAliases = new(StringComparer.OrdinalIgnoreCase)
-    {
-        // Historical region codes that have been replaced
-        { "DD", "DE" },    // East Germany -> Germany
-        { "YD", "YE" },    // South Yemen -> Yemen
-        { "AN", "CW" },    // Netherlands Antilles -> Curacao (simplified)
-        { "CS", "RS" },    // Serbia and Montenegro -> Serbia
-        { "YU", "RS" },    // Yugoslavia -> Serbia
-        { "TP", "TL" },    // East Timor (old) -> Timor-Leste
-        { "ZR", "CD" },    // Zaire -> Democratic Republic of Congo
-        { "BU", "MM" },    // Burma -> Myanmar
-        { "SU", "RU" },    // Soviet Union -> Russia (simplified)
-        { "FX", "FR" },    // Metropolitan France -> France
-    };
-
-    /// <summary>
-    /// Likely script for common languages (from CLDR likelySubtags).
-    /// Used for complex region subtag replacement when no explicit script is present.
-    /// </summary>
-    private static readonly Dictionary<string, string> LikelyScripts = new(StringComparer.OrdinalIgnoreCase)
-    {
-        { "aa", "Latn" }, { "ab", "Cyrl" }, { "af", "Latn" }, { "am", "Ethi" },
-        { "ar", "Arab" }, { "as", "Beng" }, { "az", "Latn" }, { "be", "Cyrl" },
-        { "bg", "Cyrl" }, { "bn", "Beng" }, { "bs", "Latn" }, { "ca", "Latn" },
-        { "cs", "Latn" }, { "cy", "Latn" }, { "da", "Latn" }, { "de", "Latn" },
-        { "el", "Grek" }, { "en", "Latn" }, { "es", "Latn" }, { "et", "Latn" },
-        { "eu", "Latn" }, { "fa", "Arab" }, { "fi", "Latn" }, { "fr", "Latn" },
-        { "ga", "Latn" }, { "gl", "Latn" }, { "gu", "Gujr" }, { "he", "Hebr" },
-        { "hi", "Deva" }, { "hr", "Latn" }, { "hu", "Latn" }, { "hy", "Armn" },
-        { "id", "Latn" }, { "is", "Latn" }, { "it", "Latn" }, { "ja", "Jpan" },
-        { "ka", "Geor" }, { "kk", "Cyrl" }, { "km", "Khmr" }, { "kn", "Knda" },
-        { "ko", "Kore" }, { "ky", "Cyrl" }, { "lo", "Laoo" }, { "lt", "Latn" },
-        { "lv", "Latn" }, { "mk", "Cyrl" }, { "ml", "Mlym" }, { "mn", "Cyrl" },
-        { "mr", "Deva" }, { "ms", "Latn" }, { "my", "Mymr" }, { "nb", "Latn" },
-        { "ne", "Deva" }, { "nl", "Latn" }, { "nn", "Latn" }, { "no", "Latn" },
-        { "or", "Orya" }, { "pa", "Guru" }, { "pl", "Latn" }, { "ps", "Arab" },
-        { "pt", "Latn" }, { "ro", "Latn" }, { "ru", "Cyrl" }, { "si", "Sinh" },
-        { "sk", "Latn" }, { "sl", "Latn" }, { "sq", "Latn" }, { "sr", "Cyrl" },
-        { "sv", "Latn" }, { "sw", "Latn" }, { "ta", "Taml" }, { "te", "Telu" },
-        { "tg", "Cyrl" }, { "th", "Thai" }, { "tk", "Latn" }, { "tr", "Latn" },
-        { "uk", "Cyrl" }, { "und", "Latn" }, { "ur", "Arab" }, { "uz", "Latn" },
-        { "vi", "Latn" }, { "zh", "Hans" },
-    };
-
-    /// <summary>
     /// T extension value aliases for deprecated values.
     /// From CLDR supplemental/alias.xml (tvalueAlias).
     /// </summary>
@@ -374,10 +161,10 @@ internal static class IntlUtilities
             }
         }
 
+        // .NET on ICU names zh-Hant-TW but not zh-TW, which would otherwise truncate to zh's Simplified collation.
+        Data.AvailableLocaleData.AddScriptlessForms(result);
         return result;
     });
-
-    internal static readonly Lazy<CultureInfo[]> SpecificCultures = new(() => CultureInfo.GetCultures(CultureTypes.SpecificCultures));
 
     /// <summary>
     /// https://tc39.es/ecma402/#sec-canonicalizelocalelist
@@ -923,6 +710,92 @@ internal static class IntlUtilities
     }
 
     /// <summary>
+    /// https://tc39.es/ecma402/#table-numbering-system-digits
+    /// A numbering system is usable when the engine's <see cref="ICldrProvider"/> can supply its ten digits.
+    /// The embedded table is only what the default provider answers with, so a host that adds a system by
+    /// overriding <see cref="ICldrProvider.GetNumberingSystemDigits"/> gets it accepted here as well.
+    /// </summary>
+    internal static bool IsSupportedNumberingSystem(Engine engine, string numberingSystem)
+        => engine.Options.Intl.CldrProvider.GetNumberingSystemDigits(numberingSystem) is not null;
+
+    /// <summary>
+    /// The numbering system a locale itself defaults to, or null when Latin digits are what it asks for.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// https://tc39.es/ecma402/#sec-resolvelocale (9.2.7) step 13.c starts a relevant extension key at
+    /// <c>keyLocaleData[0]</c>, and https://tc39.es/ecma402/#sec-internal-slots (9.1) says that first
+    /// element "provid[es] the default value for that key in the locale". For <c>nu</c> that element is
+    /// what <see cref="ICldrProvider.GetDefaultNumberingSystem"/> answers, so this is the last rung of the
+    /// ladder in all four constructors that carry a <c>[[NumberingSystem]]</c> — below the locale's own
+    /// <c>-u-nu-</c> extension and below the <c>numberingSystem</c> option, both of which the same step
+    /// lets overwrite it.
+    /// </para>
+    /// <para>
+    /// A system the provider names but cannot supply digits for is not in <c>keyLocaleData</c> at all, and
+    /// is answered as null rather than becoming a system nothing could format in.
+    /// </para>
+    /// </remarks>
+    internal static string? GetLocaleDefaultNumberingSystem(Engine engine, string locale)
+    {
+        var localeDefault = engine.Options.Intl.CldrProvider.GetDefaultNumberingSystem(locale);
+        if (localeDefault is null || string.Equals(localeDefault, "latn", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return IsSupportedNumberingSystem(engine, localeDefault) ? CanonicalizeUValue("nu", localeDefault) : null;
+    }
+
+    /// <summary>
+    /// The hour cycles in common use for a locale, most preferred first, as the engine's
+    /// <see cref="DefaultCldrProvider.GetHourCycles"/> answers them.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Both readers of that data come through here: steps 2 to 7 of
+    /// https://tc39.es/ecma402/#sec-hourcyclesoflocale, and the <c>[[hourCycle]]</c>, <c>[[hourCycle12]]</c>
+    /// and <c>[[hourCycle24]]</c> locale data https://tc39.es/ecma402/#sec-createdatetimeformat reads. So a host's
+    /// answer moves <c>getHourCycles()</c> and a formatter's defaults together, and for one locale the
+    /// formatter's default is <c>getHourCycles()[0]</c> whichever provider answers.
+    /// </para>
+    /// <para>
+    /// The shared singleton is not asked: its member answers a copy of the embedded table, so asking would only
+    /// allocate and re-check an answer known to be valid. A provider answering null has no opinion, and the
+    /// embedded table answers for it too.
+    /// </para>
+    /// <para>
+    /// A host's answer keeps only the four identifiers the algorithm allows, each once and in its order, and
+    /// one left with none of them is <c>« "h23" »</c>, step 7's fallback. The caller never writes to the
+    /// array returned.
+    /// </para>
+    /// </remarks>
+    internal static string[] GetLocaleHourCycles(Engine engine, string locale)
+    {
+        var provider = engine.Options.Intl.CldrProvider;
+        if (!DefaultCldrProvider.IsShipped(provider) && provider.GetHourCycles(locale) is { } answer)
+        {
+            return KeepHourCycleIdentifiers(answer);
+        }
+
+        return TimeData.GetHourCycles(locale);
+    }
+
+    private static string[] KeepHourCycleIdentifiers(string[] answer)
+    {
+        var kept = new List<string>(answer.Length);
+        foreach (var hourCycle in answer)
+        {
+            if (hourCycle is "h11" or "h12" or "h23" or "h24" && !kept.Contains(hourCycle))
+            {
+                kept.Add(hourCycle);
+            }
+        }
+
+        return kept.Count > 0 ? kept.ToArray() : ["h23"];
+    }
+
+    /// <summary>
     /// Validates that a string matches the Unicode extension value pattern: (3*8alphanum) *("-" (3*8alphanum))
     /// Only ASCII alphanumeric characters are allowed.
     /// </summary>
@@ -953,19 +826,6 @@ internal static class IntlUtilities
         }
 
         return true;
-    }
-
-    /// <summary>
-    /// The numbering system of a locale when neither the <c>numberingSystem</c> option nor the tag's <c>-u-nu-</c> names one,
-    /// the first element of its locale data in https://tc39.es/ecma402/#sec-resolvelocale: what the provider answers, or
-    /// Latin digits when it has no opinion or names a system without digits.
-    /// </summary>
-    internal static string GetDefaultNumberingSystem(Engine engine, string locale)
-    {
-        var numberingSystem = engine.Options.Intl.CldrProvider.GetDefaultNumberingSystem(locale);
-        return numberingSystem is not null && Data.NumberingSystemData.Digits.ContainsKey(numberingSystem)
-            ? CanonicalizeUValue("nu", numberingSystem)
-            : "latn";
     }
 
     /// <summary>
@@ -1085,155 +945,23 @@ internal static class IntlUtilities
     /// </summary>
     internal static string CanonicalizeUnicodeLocaleId(string locale)
     {
-        // 1. Check grandfathered tags first (highest priority)
-        // Use LocaleData first, then fallback to hardcoded dictionary
-        if (LocaleData.TagMappings.TryGetValue(locale, out var grandfatheredReplacement))
-        {
-            return grandfatheredReplacement;
-        }
-
-        if (GrandfatheredTags.TryGetValue(locale, out grandfatheredReplacement))
-        {
-            return grandfatheredReplacement;
-        }
-
-        // 2. Parse the locale into components
+        // 1. Parse the locale into components
         var parsed = ParseLanguageTag(locale);
 
-        // 3. Apply language aliasing
+        // 2. Replace aliases as UTS #35 Annex C does, with CLDR's rules: language, territory, script and variant aliases,
+        // and the rules of several fields that grandfathered and legacy tags are (art-lojban, sgn-BR, und-aaland).
         if (parsed.Language != null)
         {
-            // First try complex language mappings (may add script/region)
-            if (LocaleData.ComplexLanguageMappings.TryGetValue(parsed.Language, out var complexMapping))
-            {
-                parsed.Language = complexMapping.Language;
-                if (parsed.Script == null && complexMapping.Script != null)
-                {
-                    parsed.Script = complexMapping.Script;
-                }
-
-                if (parsed.Region == null && complexMapping.Region != null)
-                {
-                    parsed.Region = complexMapping.Region;
-                }
-            }
-            // Then try simple language mappings from LocaleData
-            else if (LocaleData.LanguageMappings.TryGetValue(parsed.Language, out var langReplacement))
-            {
-                parsed.Language = langReplacement;
-            }
-            // Fallback to hardcoded aliases
-            else if (LanguageAliases.TryGetValue(parsed.Language, out langReplacement))
-            {
-                // Handle complex replacements like "sh" -> "sr-Latn"
-                if (langReplacement.Contains('-'))
-                {
-                    var replacementParts = langReplacement.Split('-');
-                    parsed.Language = replacementParts[0];
-                    // Add script from replacement if not already present
-                    if (replacementParts.Length > 1 && parsed.Script == null)
-                    {
-                        parsed.Script = replacementParts[1];
-                    }
-                }
-                else
-                {
-                    parsed.Language = langReplacement;
-                }
-            }
-        }
-
-        // 4. Apply region aliasing with script-aware replacement for multi-territory regions
-        if (parsed.Region != null)
-        {
-            // First try script-aware replacement (for deprecated regions with multiple replacements)
+            var language = parsed.Language;
             var script = parsed.Script;
-            if (script == null && parsed.Language != null)
+            var region = parsed.Region;
+            var variants = parsed.Variants ?? [];
+            if (Data.LocaleAliasData.Apply(ref language, ref script, ref region, variants))
             {
-                LikelyScripts.TryGetValue(parsed.Language, out script);
-            }
-
-            if (script != null)
-            {
-                var scriptRegionKey = script + "+" + parsed.Region;
-                if (LocaleData.ScriptRegionMappings.TryGetValue(scriptRegionKey, out var scriptRegionReplacement))
-                {
-                    parsed.Region = scriptRegionReplacement;
-                }
-                else if (LocaleData.RegionMappings.TryGetValue(parsed.Region, out var regionReplacement))
-                {
-                    parsed.Region = regionReplacement;
-                }
-                else if (RegionAliases.TryGetValue(parsed.Region, out regionReplacement))
-                {
-                    parsed.Region = regionReplacement;
-                }
-            }
-            else if (LocaleData.RegionMappings.TryGetValue(parsed.Region, out var regionReplacement))
-            {
-                parsed.Region = regionReplacement;
-            }
-            else if (RegionAliases.TryGetValue(parsed.Region, out regionReplacement))
-            {
-                parsed.Region = regionReplacement;
-            }
-        }
-
-        // 5. Apply variant aliasing from CLDR data
-        if (parsed.Variants != null && parsed.Variants.Count > 0)
-        {
-            for (var i = parsed.Variants.Count - 1; i >= 0; i--)
-            {
-                if (LocaleData.VariantMappings.TryGetValue(parsed.Variants[i], out var variantMapping))
-                {
-                    if (string.Equals(variantMapping.Type, "language", StringComparison.Ordinal))
-                    {
-                        // Variant maps to a language replacement - remove variant and update language
-                        parsed.Language = variantMapping.Replacement;
-                        parsed.Variants.RemoveAt(i);
-                    }
-                    else if (string.Equals(variantMapping.Type, "region", StringComparison.Ordinal))
-                    {
-                        // Variant maps to a region - remove variant and set region
-                        if (parsed.Region == null)
-                        {
-                            parsed.Region = variantMapping.Replacement;
-                        }
-                        parsed.Variants.RemoveAt(i);
-                    }
-                    else
-                    {
-                        // Type is "variant" - simple variant replacement
-                        parsed.Variants[i] = variantMapping.Replacement;
-
-                        // Remove prefix variants if specified
-                        if (variantMapping.Prefix != null)
-                        {
-                            for (var j = parsed.Variants.Count - 1; j >= 0; j--)
-                            {
-                                if (j != i && string.Equals(parsed.Variants[j], variantMapping.Prefix, StringComparison.OrdinalIgnoreCase))
-                                {
-                                    parsed.Variants.RemoveAt(j);
-                                    if (j < i) i--;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 5b. Apply language+variant mappings (e.g., "art+lojban" → "jbo")
-        if (parsed.Language != null && parsed.Variants != null && parsed.Variants.Count > 0)
-        {
-            for (var i = parsed.Variants.Count - 1; i >= 0; i--)
-            {
-                var key = parsed.Language + "+" + parsed.Variants[i].ToLowerInvariant();
-                if (LocaleData.LanguageVariantMappings.TryGetValue(key, out var newLanguage))
-                {
-                    parsed.Language = newLanguage;
-                    parsed.Variants.RemoveAt(i);
-                }
+                parsed.Language = language;
+                parsed.Script = script;
+                parsed.Region = region;
+                parsed.Variants = variants.Count > 0 ? variants : null;
             }
         }
 
@@ -1408,52 +1136,45 @@ internal static class IntlUtilities
                 // Canonicalize tlang if present
                 if (tlangParts.Count > 0)
                 {
-                    // Apply language aliasing to tlang (try LocaleData first, then fallback)
-                    if (LocaleData.LanguageMappings.TryGetValue(tlangParts[0], out var tlangReplacement))
-                    {
-                        tlangParts[0] = tlangReplacement;
-                    }
-                    else if (LanguageAliases.TryGetValue(tlangParts[0], out tlangReplacement))
-                    {
-                        tlangParts[0] = tlangReplacement;
-                    }
-
-                    // Parse tlang structure: language[-script][-region][-variant]*
-                    // and sort variant subtags alphabetically
-                    var tlangPrefix = new List<string>();
+                    // Parse tlang structure: language[-script][-region][-variant]*, replace its aliases as the
+                    // language id's are replaced, and write it lowercase with its variants sorted.
+                    var tlangLanguage = tlangParts[0];
+                    string? tlangScript = null;
+                    string? tlangRegion = null;
                     var tlangVariants = new List<string>();
 
-                    for (var k = 0; k < tlangParts.Count; k++)
+                    for (var k = 1; k < tlangParts.Count; k++)
                     {
                         var part = tlangParts[k];
-                        if (k == 0)
+                        if (part.Length == 4 && char.IsLetter(part[0]) && tlangScript == null && tlangRegion == null && tlangVariants.Count == 0)
                         {
-                            // Language subtag
-                            tlangPrefix.Add(part);
+                            tlangScript = part;
                         }
-                        else if (part.Length == 4 && char.IsLetter(part[0]) && tlangVariants.Count == 0)
+                        else if (((part.Length == 2 && char.IsLetter(part[0])) || (part.Length == 3 && char.IsDigit(part[0]))) && tlangRegion == null && tlangVariants.Count == 0)
                         {
-                            // Script subtag (4 letters before any variants)
-                            tlangPrefix.Add(part);
-                        }
-                        else if ((part.Length == 2 && char.IsLetter(part[0])) || (part.Length == 3 && char.IsDigit(part[0])))
-                        {
-                            // Region subtag (2 alpha or 3 digit)
-                            if (tlangVariants.Count == 0)
-                            {
-                                tlangPrefix.Add(part);
-                            }
-                            else
-                            {
-                                // Treat as variant if we already have variants
-                                tlangVariants.Add(part);
-                            }
+                            tlangRegion = part;
                         }
                         else
                         {
-                            // Variant subtag
                             tlangVariants.Add(part);
                         }
+                    }
+
+                    Data.LocaleAliasData.Apply(ref tlangLanguage, ref tlangScript, ref tlangRegion, tlangVariants);
+                    var tlangPrefix = new List<string> { tlangLanguage.ToLowerInvariant() };
+                    if (tlangScript != null)
+                    {
+                        tlangPrefix.Add(tlangScript.ToLowerInvariant());
+                    }
+
+                    if (tlangRegion != null)
+                    {
+                        tlangPrefix.Add(tlangRegion.ToLowerInvariant());
+                    }
+
+                    for (var k = 0; k < tlangVariants.Count; k++)
+                    {
+                        tlangVariants[k] = tlangVariants[k].ToLowerInvariant();
                     }
 
                     // Sort variants alphabetically
@@ -1675,16 +1396,8 @@ internal static class IntlUtilities
             ? LookupMatcher(engine, availableLocales, requestedLocales)
             : BestFitMatcher(engine, availableLocales, requestedLocales);
 
-        // 4. Let foundLocale be r.[[locale]].
-        var foundLocale = matcherResult.Locale;
-
-        // For now, return a simplified result
-        // Full implementation would process extension keys
-        return new ResolvedLocale(
-            foundLocale,
-            foundLocale, // dataLocale
-            null // numberingSystem
-        );
+        // 4. Let foundLocale be r.[[locale]]. The caller reads its relevant extension keys from the request that matched.
+        return new ResolvedLocale(matcherResult.Locale, matcherResult.Request);
     }
 
     /// <summary>
@@ -1704,12 +1417,12 @@ internal static class IntlUtilities
             // c. If availableLocale is not undefined, return the Record { [[locale]]: availableLocale, [[extension]]: extension }.
             if (availableLocale != null)
             {
-                return new MatcherResult(availableLocale, UnicodeExtension.GetSequence(locale));
+                return new MatcherResult(availableLocale, locale);
             }
         }
 
         // 2. Return the Record { [[locale]]: defaultLocale }.
-        return new MatcherResult(DefaultLocale(engine), null);
+        return new MatcherResult(DefaultLocale(engine, availableLocales), "");
     }
 
     /// <summary>
@@ -1747,8 +1460,8 @@ internal static class IntlUtilities
     /// <para>
     /// <b>Why the answer cannot move.</b> The truncation visits prefixes longest-first, and a name the probe
     /// returns is either a prefix of the candidate — in which case the first pass reaches that same prefix,
-    /// and no longer one can be available because <see cref="GetAvailableLocales"/> holds .NET culture names
-    /// and none of those carries a <c>-u-</c> sequence — or it is not a prefix, which
+    /// and no longer one can be available because no name in an available-locale set carries a <c>-u-</c>
+    /// sequence — or it is not a prefix, which
     /// <see href="https://tc39.es/ecma402/#sec-bestavailablelocale">the algorithm does not admit</see> as an
     /// answer at all, and which the second pass still produces exactly as before for the tags that reach it.
     /// Casing is not one of the cases either: the set compares ordinal-ignore-case.
@@ -1787,26 +1500,6 @@ internal static class IntlUtilities
                 }
             }
 
-            // Try expanded script form for Chinese regions
-            // zh-TW → zh-Hant-TW, zh-HK → zh-Hant-HK, zh-CN → zh-Hans-CN, etc.
-            // Per spec, BestAvailableLocale must return the candidate (or a truncated prefix), so
-            // the expansion is used only as a data-availability probe — return the original candidate.
-            if (candidate.StartsWith("zh-", StringComparison.OrdinalIgnoreCase) &&
-                !candidate.Contains("-Hant", StringComparison.OrdinalIgnoreCase) &&
-                !candidate.Contains("-Hans", StringComparison.OrdinalIgnoreCase))
-            {
-                var region = candidate.Substring(3);
-                var isTraditional = string.Equals(region, "TW", StringComparison.OrdinalIgnoreCase) ||
-                                    string.Equals(region, "HK", StringComparison.OrdinalIgnoreCase) ||
-                                    string.Equals(region, "MO", StringComparison.OrdinalIgnoreCase);
-                var script = isTraditional ? "Hant" : "Hans";
-                var expandedCandidate = $"zh-{script}-{region}";
-                if (availableLocales.Contains(expandedCandidate))
-                {
-                    return candidate;
-                }
-            }
-
             // b. Let pos be the character index of the last occurrence of "-" in candidate.
             var pos = candidate.LastIndexOf('-');
 
@@ -1828,19 +1521,41 @@ internal static class IntlUtilities
     }
 
     /// <summary>
-    /// Returns the default locale for the current environment.
-    /// Uses the engine's configured culture if available, otherwise falls back to system culture.
+    /// https://tc39.es/ecma402/#sec-defaultlocale: the engine's culture, or <c>en-US</c> where none of
+    /// <paramref name="availableLocales"/> serves it, since the default has to be a locale the service has data for.
     /// </summary>
-    internal static string DefaultLocale(Engine? engine = null)
+    private static string DefaultLocale(Engine engine, HashSet<string> availableLocales)
     {
-        var culture = engine?.Options.Culture ?? CultureInfo.CurrentCulture;
-        return string.IsNullOrEmpty(culture.Name) ? "en" : culture.Name;
+        var name = engine.Options.Culture.Name;
+        if (string.IsNullOrEmpty(name))
+        {
+            return "en";
+        }
+
+        return BestAvailableLocale(availableLocales, name, resolveCultures: false) is null ? "en-US" : name;
     }
 
     /// <summary>
-    /// Gets a set of available locales from .NET's CultureInfo.
+    /// The [[AvailableLocales]] of every service that writes CLDR's texts: the locales the engine's data holds the values of
+    /// (<see cref="Data.CldrDataSet.AvailableLocales"/>), not the cultures the host's .NET happens to have.
+    /// <c>Intl.PluralRules</c> negotiates against its rules' locales (<see cref="Data.PluralRulesData.AvailableLocales"/>),
+    /// <c>Intl.Collator</c> against .NET's cultures (<see cref="GetCultureLocales"/>), since it still compares with .NET's, and
+    /// a service that writes no text against <see cref="GetAllLocales"/>.
     /// </summary>
-    internal static HashSet<string> GetAvailableLocales() => AllCultures.Value;
+    internal static HashSet<string> GetAvailableLocales(Engine engine) => engine.Options.Intl.LocaleData.AvailableLocales;
+
+    /// <summary>
+    /// Every locale CLDR names, whether the engine's data holds its values or not: what <c>Intl.Segmenter</c> and
+    /// <c>Intl.Locale</c> go by, whose answers need none of those values.
+    /// </summary>
+    internal static HashSet<string> GetAllLocales(Engine engine) => engine.Options.Intl.LocaleData.AllLocales;
+
+    /// <summary>
+    /// The names of the cultures the host's .NET has (its ICU's on .NET 5 and later, NLS's on .NET Framework), with each
+    /// language-script-region name's script-less form: <c>Intl.Collator</c>'s [[AvailableLocales]], because a
+    /// collation is .NET's <see cref="CompareInfo"/> for the resolved culture.
+    /// </summary>
+    internal static HashSet<string> GetCultureLocales() => AllCultures.Value;
 
     /// <summary>
     /// Removes Unicode locale extension sequences from a language tag.
@@ -1884,17 +1599,16 @@ internal static class IntlUtilities
             // Remove Unicode extensions before creating CultureInfo
             var cultureTag = RemoveUnicodeExtensions(locale);
             // Use new CultureInfo() instead of GetCultureInfo() to get correct locale-specific
-            // data. GetCultureInfo returns a cached read-only culture that may have different
-            // NumberFormatInfo patterns (e.g., CurrencyNegativePattern).
+            // data. GetCultureInfo returns a cached read-only culture that may have different patterns.
             // useUserOverride: false ensures consistent behavior regardless of Windows regional settings.
             //
             // Read-only because the instance is cached process-wide and handed to every engine: a write to
             // its DateTimeFormat or NumberFormat would be one engine's setting becoming another engine's
             // formatting, with nothing to report it. useUserOverride:false does not make a CultureInfo
             // read-only - only CultureInfo.ReadOnly does - and wrapping does not undo the line above,
-            // because it marks the instance it is given rather than re-resolving the culture. Both places
-            // that adjust a format (DateTimeFormatConstructor, NumberFormatConstructor) clone first, and a
-            // clone of a read-only culture or format is writable.
+            // because it marks the instance it is given rather than re-resolving the culture. The place
+            // that adjusts a format (DateTimeFormatConstructor) clones first, and a clone of a read-only
+            // culture or format is writable.
             return CultureInfo.ReadOnly(new CultureInfo(cultureTag, false));
         }
         catch (CultureNotFoundException)
@@ -1924,7 +1638,7 @@ internal static class IntlUtilities
     }
 
     /// <summary>
-    /// https://tc39.es/ecma402/#sec-getoptionsobject
+    /// https://tc39.es/ecma262/#sec-getoptionsobject
     /// Stricter than CoerceOptionsToObject - throws TypeError for non-object values.
     /// </summary>
     internal static ObjectInstance GetOptionsObject(Engine engine, JsValue options)
@@ -1947,7 +1661,8 @@ internal static class IntlUtilities
     }
 
     /// <summary>
-    /// https://tc39.es/ecma402/#sec-getoption
+    /// https://tc39.es/ecma262/#sec-getstringoption and https://tc39.es/ecma262/#sec-getbooleanoption in one:
+    /// <paramref name="type"/> says which, and a value of another type is coerced.
     /// </summary>
     internal static JsValue GetOption(
         Engine engine,
@@ -1998,7 +1713,7 @@ internal static class IntlUtilities
     }
 
     /// <summary>
-    /// https://tc39.es/ecma402/#sec-getbooleanoption
+    /// https://tc39.es/ecma262/#sec-getbooleanoption
     /// </summary>
     internal static bool GetBooleanOption(Engine engine, JsValue options, string property, bool fallback)
     {
@@ -2007,7 +1722,7 @@ internal static class IntlUtilities
     }
 
     /// <summary>
-    /// https://tc39.es/ecma402/#sec-getstringorbooleanoption
+    /// https://tc39.es/ecma402/#sec-getbooleanorstringnumberformatoption
     /// </summary>
     internal static JsValue GetStringOrBooleanOption(
         Engine engine,
@@ -2064,7 +1779,13 @@ internal static class IntlUtilities
         String
     }
 
-    internal record struct MatcherResult(string Locale, string? Extension);
+    /// <param name="Locale">The available locale that serves <paramref name="Request"/>, or the default locale.</param>
+    /// <param name="Request">
+    /// The requested tag that matched, whose <c>-u-</c> keywords apply; empty where none did, because a tag that was passed over
+    /// has no say in how the default locale writes.
+    /// </param>
+    internal record struct MatcherResult(string Locale, string Request);
 
-    internal record struct ResolvedLocale(string Locale, string DataLocale, string? NumberingSystem);
+    /// <inheritdoc cref="MatcherResult"/>
+    internal record struct ResolvedLocale(string Locale, string Request);
 }

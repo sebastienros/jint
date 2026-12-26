@@ -1,0 +1,21 @@
+<Project>
+
+  <!--
+    A package that uses internals of another one works with exactly the version it was built with. The SDK packs a project
+    reference as a lower bound and has no setting for anything else, so ExactPackageVersion="true" on a ProjectReference makes
+    its dependency [x.y.z] here. The version is the referenced project's own. _GetProjectReferenceVersions is a private target
+    of NuGet's pack targets: the step "Packages" of pr.yml fails when it no longer runs.
+  -->
+  <Target Name="PackExactProjectReferences" AfterTargets="_GetProjectReferenceVersions">
+    <PropertyGroup>
+      <_ExactPackageProjects>;@(ProjectReference->WithMetadataValue('ExactPackageVersion', 'true')->'%(Filename)');</_ExactPackageProjects>
+    </PropertyGroup>
+    <ItemGroup>
+      <_ProjectReferencesWithVersions Update="@(_ProjectReferencesWithVersions)"
+                                      Condition="$(_ExactPackageProjects.Contains(';%(_ProjectReferencesWithVersions.Filename);'))">
+        <ProjectVersion>[%(_ProjectReferencesWithVersions.ProjectVersion)]</ProjectVersion>
+      </_ProjectReferencesWithVersions>
+    </ItemGroup>
+  </Target>
+
+</Project>

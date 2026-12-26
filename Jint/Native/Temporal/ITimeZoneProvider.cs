@@ -3,8 +3,8 @@ using System.Numerics;
 namespace Jint.Native.Temporal;
 
 /// <summary>
-/// Interface for pluggable time zone support in Temporal API.
-/// This allows users to provide custom time zone implementations (e.g., using TimeZoneConverter or NodaTime).
+/// The time zones of <c>Temporal</c> and <c>Intl.DateTimeFormat</c>. Jint comes with <see cref="DefaultTimeZoneProvider"/>, which
+/// has .NET's; the package <c>Jint.Localization</c> has the tz database's.
 /// </summary>
 /// <remarks>
 /// https://tc39.es/proposal-temporal/#sec-temporal-timezone-objects

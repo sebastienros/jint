@@ -4653,13 +4653,7 @@ internal static class TemporalHelpers
                 epochNs -= offsetMinutes * 60L * NanosecondsPerSecond;
             }
 
-            // Validate range (spec step 2)
-            if (!InstantConstructor.IsValidEpochNanoseconds(epochNs))
-            {
-                Throw.RangeError(realm, "Epoch nanoseconds out of valid range");
-            }
-
-            return new[] { epochNs };
+            return [RequireValidEpochNanoseconds(realm, epochNs)];
         }
 
         // Use the timezone provider to get possible instants
@@ -4672,13 +4666,20 @@ internal static class TemporalHelpers
         // Validate all epoch values are within range
         foreach (var epochNs in possibleInstants)
         {
-            if (!InstantConstructor.IsValidEpochNanoseconds(epochNs))
-            {
-                Throw.RangeError(realm, "Epoch nanoseconds out of valid range");
-            }
+            RequireValidEpochNanoseconds(realm, epochNs);
         }
 
         return possibleInstants;
+    }
+
+    private static BigInteger RequireValidEpochNanoseconds(Realm realm, BigInteger epochNanoseconds)
+    {
+        if (!InstantConstructor.IsValidEpochNanoseconds(epochNanoseconds))
+        {
+            Throw.RangeError(realm, "Epoch nanoseconds out of valid range");
+        }
+
+        return epochNanoseconds;
     }
 
     /// <summary>
@@ -4740,13 +4741,9 @@ internal static class TemporalHelpers
         // "compatible"/"later" resolves to the wall-clock time AFTER the gap.
         // epochNs - offsetAfter gives the instant before the gap,
         // epochNs - offsetBefore gives the instant after the gap.
-        if (string.Equals(disambiguation, "earlier", StringComparison.Ordinal))
-        {
-            return epochNanoseconds - offsetAfter;
-        }
-
-        // "compatible" or "later" → after the gap
-        return epochNanoseconds - offsetBefore;
+        // The specification takes either from GetPossibleEpochNanoseconds, which refuses one out of range.
+        var offset = string.Equals(disambiguation, "earlier", StringComparison.Ordinal) ? offsetAfter : offsetBefore;
+        return RequireValidEpochNanoseconds(realm, epochNanoseconds - offset);
     }
 
     /// <summary>
