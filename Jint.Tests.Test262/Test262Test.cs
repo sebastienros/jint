@@ -67,8 +67,8 @@ public abstract partial class Test262Test
             {
                 cfg.AgentCanSuspend = false;
             }
-            // Use ICU-based CLDR provider for better Intl support
-            cfg.Intl.CldrProvider = IcuCldrProvider.Instance;
+            // Lists, relative times, units and default digits for languages other than English
+            cfg.Intl.CldrProvider = MeziantouCldrProvider.Instance;
             // Use NodaTime for accurate IANA timezone support (sub-minute offsets, historical DST)
             cfg.Temporal.TimeZoneProvider = NodaTimeZoneProvider.Instance;
         });

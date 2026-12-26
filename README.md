@@ -598,20 +598,27 @@ data and full IANA timezone DST history are reachable via two pluggable provider
 | Extension point | Default | What it covers | Reusable example |
 | --- | --- | --- | --- |
 | `Options.Temporal.TimeZoneProvider` (`ITimeZoneProvider`) | `DefaultTimeZoneProvider` (BCL `TimeZoneInfo` + Windows↔IANA mapping) | UTC offsets, DST transitions, IANA canonicalization | [`NodaTimeZoneProvider.cs`](Jint.Tests.Test262/NodaTimeZoneProvider.cs) — uses NodaTime TZDB for full historical accuracy |
-| `Options.Intl.CldrProvider` (`ICldrProvider`) | `DefaultCldrProvider` (English + .NET `CultureInfo`) | locale names, currencies, units, plural rules, calendar month/era names | [`IcuCldrProvider.cs`](Jint.Tests.Test262/IcuCldrProvider.cs) — uses ICU4N for full CLDR coverage |
+| `Options.Intl.CldrProvider` (`ICldrProvider`) | `DefaultCldrProvider` (English + .NET `CultureInfo`) | lists, relative times, units, default digits, currency names, calendar month/era names | [`MeziantouCldrProvider.cs`](Jint.Tests.Test262/MeziantouCldrProvider.cs) — lists, relative times, units and default digits of the languages of CLDR, from the Meziantou.Framework.Globalization packages (.NET 10 or later) |
 
 The provider files in `Jint.Tests.Test262/` are **MIT-licensed copy-and-modify templates**,
 not a stable API contract. They are also exactly how the test suite reaches its current
 test262 conformance numbers.
 
-To wire them into your project, add the same NuGet packages (`NodaTime`, `ICU4N`), copy
-the provider files in, and register them on `Engine` options:
+To wire them into your project, copy the provider files in, add the NuGet packages they use,
+and register them on `Engine` options:
+
+* `NodaTimeZoneProvider.cs` needs `NodaTime`.
+* `MeziantouCldrProvider.cs` needs `Meziantou.Framework.Globalization.Lists`, `.Locales`, `.RelativeTime`
+  and `.Units`, which run on .NET 10 or later. It leaves everything else to `DefaultCldrProvider`, and also the
+  locales the packages have no data for. On an older .NET, start from the
+  [ICU4N sample of Jint 4.19.0](https://github.com/sebastienros/jint/blob/v4.19.0/Jint.Tests.Test262/IcuCldrProvider.cs),
+  which fills the lists and the default digits only.
 
 ```c#
 var engine = new Engine(options =>
 {
-    options.Temporal.TimeZoneProvider = new NodaTimeZoneProvider();
-    options.Intl.CldrProvider          = new IcuCldrProvider();
+    options.Temporal.TimeZoneProvider = NodaTimeZoneProvider.Instance;
+    options.Intl.CldrProvider = MeziantouCldrProvider.Instance;
 });
 ```
 
