@@ -70,7 +70,7 @@ internal sealed partial class NumberFormatPrototype : Prototype
     /// </summary>
     private ClrFunction CreateBoundFormat(JsNumberFormat numberFormat)
     {
-        return new ClrFunction(Engine, _realm, "", (_, args) =>
+        return ClrFunction.CreateBuiltIn(Engine, _realm, "", (_, args) =>
             numberFormat.Format(IntlMathematicalValue.From(args.At(0))), 1, PropertyFlag.Configurable);
     }
 

@@ -67,7 +67,7 @@ internal sealed class DomRadioNodeList(DomFormControlsCollection source, string 
         => element is { NamespaceUri: Namespaces.Html, LocalName: "input" }
             && HtmlInputTypes.Parse(work.Attribute(element, "type")) == HtmlInputType.Radio;
 
-    internal static JsObjectShape Shape() => new JsObjectShape.Builder()
+    internal static JsObjectShape Shape() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor", enumerable: false)
         .ToStringTag("RadioNodeList")
         .Accessor("value",

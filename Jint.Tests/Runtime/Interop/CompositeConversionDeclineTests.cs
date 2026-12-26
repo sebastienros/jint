@@ -124,6 +124,24 @@ public class CompositeConversionDeclineTests
         ConvertShouldStillThrow(DictionaryForPoco(), typeof(Holder));
     }
 
+    [TestCase(null, typeof(int))]
+    [TestCase(5d, typeof(int[]))]
+    [TestCase("x", typeof(int[]))]
+    public void AValueNoConversionExistsForIsRefusedWithTheSameException(object value, Type type)
+    {
+        // these used to be a JavaScriptException, which a caller cannot tell from an error of the script
+        ShouldDeclineRatherThanThrow(value, type);
+        ConvertShouldStillThrow(value, type);
+    }
+
+    [Test]
+    public void AnObjectForATypeWithoutAnEmptyConstructorIsRefusedWithTheSameException()
+    {
+        ConvertShouldStillThrow(DictionaryForPoco(), typeof(DateTime));
+        ConvertShouldStillThrow(DictionaryForPoco(), typeof(System.Text.RegularExpressions.Regex));
+        ConvertShouldStillThrow(new object[] { DictionaryForPoco() }, typeof(DateTime[]));
+    }
+
     [Test]
     public void AConvertibleCompositeStillConverts()
     {

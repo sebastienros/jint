@@ -80,9 +80,10 @@ public sealed class BrowserAgentOptions
     /// <see cref="Trusted"/> on out loud, and everything outside it is refused.
     /// </para>
     /// <para>
-    /// The check is on the resolved path, with a symbolic link followed to its final target first — a link
-    /// inside the directory pointing outside it is exactly the shape it exists to refuse — and it is
-    /// case-sensitive wherever the file system is.
+    /// The check is on the resolved path, with every link below the directory followed to its final target
+    /// first, whether it is the file or a folder on the way to it, a symbolic link or a Windows junction — a
+    /// link inside the directory pointing outside it is exactly the shape it exists to refuse. The directory
+    /// may itself be a link. The check is case-sensitive wherever the file system is.
     /// </para>
     /// </remarks>
     public string? UploadDirectory { get; set; }

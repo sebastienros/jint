@@ -10,6 +10,8 @@ using Jint.WebApi.Url.Parsing;
 
 namespace Jint.Browser.Runtime.Parsing;
 
+// Loads the @import rules of a style sheet. A sheet reports its load only when its imports have settled, and an
+// import whose rule or owner changed while its fetch pumped is stale and is not installed.
 internal sealed partial class ParserDriver
 {
     private enum CssImportLoadResult { Completed, Failed, Stale }

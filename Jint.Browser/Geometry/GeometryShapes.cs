@@ -51,7 +51,7 @@ internal static class GeometryShapes
     private static JsDomQuad ReadQuad(JsValue t, string member) => GeometryBrand.Of<JsDomQuad>(t, "DOMQuad", member);
 
     /// <summary>https://drafts.fxtf.org/geometry/#dompointreadonly</summary>
-    private static JsObjectShape BuildPointReadOnly() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildPointReadOnly() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("DOMPointReadOnly")
         .Accessor("x", static (t, _) => JsNumber.Create(ReadPoint(t, "x").X))
@@ -74,7 +74,7 @@ internal static class GeometryShapes
         .Build();
 
     /// <summary>https://drafts.fxtf.org/geometry/#dompoint</summary>
-    private static JsObjectShape BuildPoint() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildPoint() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("DOMPoint")
         .Accessor("x", static (t, _) => JsNumber.Create(WritePoint(t, "x").X), static (t, args) =>
@@ -112,7 +112,7 @@ internal static class GeometryShapes
             m[GeometryMatrix.M14] * x + m[GeometryMatrix.M24] * y + m[GeometryMatrix.M34] * z + m[GeometryMatrix.M44] * w);
 
     /// <summary>https://drafts.fxtf.org/geometry/#domrectreadonly</summary>
-    private static JsObjectShape BuildRectReadOnly() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildRectReadOnly() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("DOMRectReadOnly")
         .Accessor("x", static (t, _) => JsNumber.Create(ReadRect(t, "x").X))
@@ -135,7 +135,7 @@ internal static class GeometryShapes
         .Build();
 
     /// <summary>https://drafts.fxtf.org/geometry/#domrect</summary>
-    private static JsObjectShape BuildRect() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildRect() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("DOMRect")
         .Accessor("x", static (t, _) => JsNumber.Create(WriteRect(t, "x").X), static (t, args) =>
@@ -161,7 +161,7 @@ internal static class GeometryShapes
         .Build();
 
     /// <summary>https://drafts.fxtf.org/geometry/#domquad</summary>
-    private static JsObjectShape BuildQuad() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildQuad() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("DOMQuad")
         .Accessor("p1", static (t, _) => ReadQuad(t, "p1").P1)

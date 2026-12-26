@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Jint.Tests.Browser.Navigation;
+using ModelContextProtocol.Protocol;
 
 namespace Jint.Tests.Browser.Mcp;
 
@@ -416,6 +418,178 @@ public sealed class BrowserToolsTests
         finally
         {
             directory.Delete(recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task UploadRefusesWhatALinkedFolderReachesOutsideTheDirectory()
+    {
+        using var folders = new LinkedFolders();
+        var uploads = folders.Create("uploads");
+        var outside = folders.Create("outside");
+        var deeper = folders.Create("outside/deeper");
+        await File.WriteAllTextAsync(Path.Combine(outside, "secret.txt"), "the secret");
+        await File.WriteAllTextAsync(Path.Combine(deeper, "secret.txt"), "the secret");
+
+        folders.Link(Path.Combine(uploads, "linked"), outside);
+
+        // As text this target is inside the directory; it is the folder on the way to it that is not.
+        folders.Link(Path.Combine(uploads, "chained"), Path.Combine(uploads, "linked", "deeper"));
+
+        await using var fixture = await UploadFixtureAsync(uploads);
+
+        // A file that is there and one that is not get the same answer, so a refusal says nothing about what
+        // is outside.
+        foreach (var file in new[] { "linked/secret.txt", "linked/missing.txt", "linked/deeper/secret.txt", "chained/secret.txt" })
+        {
+            var path = Path.Combine(uploads, file);
+            var refused = await UploadAsync(fixture, path);
+
+            refused.IsError.Should().BeTrue("{0} is outside", file);
+            McpFixture.TextOf(refused).Should().Be($"'{path}' is outside the one directory this server uploads from.");
+        }
+
+        (await ChosenFilesAsync(fixture)).Should().BeEmpty();
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task UploadFollowsALinkedFolderThatStaysInTheDirectory(bool directoryIsALink)
+    {
+        using var folders = new LinkedFolders();
+        var uploads = folders.Create("uploads");
+        var receipts = folders.Create("uploads/receipts");
+        await File.WriteAllTextAsync(Path.Combine(receipts, "receipt.txt"), "the receipt");
+        folders.Link(Path.Combine(uploads, "linked"), receipts);
+        folders.Link(Path.Combine(uploads, "self"), uploads);
+
+        var named = uploads;
+        if (directoryIsALink)
+        {
+            named = Path.Combine(Path.GetDirectoryName(uploads)!, "alias");
+            folders.Link(named, uploads);
+        }
+
+        foreach (var file in new[] { "receipts/receipt.txt", "linked/receipt.txt", "self/linked/receipt.txt" })
+        {
+            await using var fixture = await UploadFixtureAsync(named);
+            var chosen = await UploadAsync(fixture, Path.Combine(named, file));
+
+            chosen.IsError.Should().NotBe(true, "{0} is inside, and the answer was {1}", file, McpFixture.TextOf(chosen));
+            (await ChosenFilesAsync(fixture)).Should().Be("receipt.txt:11");
+
+            var missing = await UploadAsync(fixture, Path.Combine(named, "linked", "missing.txt"));
+            McpFixture.TextOf(missing).Should().StartWith("There is no file at");
+        }
+    }
+
+    [Test]
+    public async Task UploadFollowsALinkedFileBeforeItDecides()
+    {
+        using var folders = new LinkedFolders();
+        var uploads = folders.Create("uploads");
+        var secret = Path.Combine(folders.Create("outside"), "secret.txt");
+        await File.WriteAllTextAsync(Path.Combine(uploads, "receipt.txt"), "the receipt");
+        await File.WriteAllTextAsync(secret, "the secret");
+
+        try
+        {
+            File.CreateSymbolicLink(Path.Combine(uploads, "inside.txt"), "receipt.txt");
+            File.CreateSymbolicLink(Path.Combine(uploads, "outside.txt"), secret);
+        }
+        catch (IOException failure) when (OperatingSystem.IsWindows())
+        {
+            Assert.Ignore("This account may not create a symbolic link to a file: " + failure.Message);
+        }
+
+        await using var fixture = await UploadFixtureAsync(uploads);
+
+        var refused = await UploadAsync(fixture, Path.Combine(uploads, "outside.txt"));
+        refused.IsError.Should().BeTrue();
+        McpFixture.TextOf(refused).Should().Contain("outside the one directory");
+
+        await UploadAsync(fixture, Path.Combine(uploads, "inside.txt"));
+        (await ChosenFilesAsync(fixture)).Should().Be("receipt.txt:11");
+    }
+
+    [Test]
+    public async Task UploadRefusesLinkedFoldersThatLeadNowhere()
+    {
+        using var folders = new LinkedFolders();
+        var uploads = folders.Create("uploads");
+        var first = Path.Combine(uploads, "first");
+        var second = Path.Combine(uploads, "second");
+        folders.Link(first, second);
+        folders.Link(second, first);
+
+        await using var fixture = await UploadFixtureAsync(uploads);
+        var refused = await UploadAsync(fixture, Path.Combine(first, "receipt.txt"));
+
+        refused.IsError.Should().BeTrue();
+        McpFixture.TextOf(refused).Should().Contain("could not be resolved");
+    }
+
+    /// <summary>A server that uploads from <paramref name="directory"/>, with a page that has a file input open.</summary>
+    private static async Task<McpFixture> UploadFixtureAsync(string directory)
+    {
+        var fixture = await McpFixture.CreateAsync(UploadRoutes, agent => agent.UploadDirectory = directory);
+        await fixture.CallAsync("navigate", ("url", fixture.Url("/upload")));
+        return fixture;
+    }
+
+    private static Task<CallToolResult> UploadAsync(McpFixture fixture, string path)
+        => fixture.CallAsync("upload", ("target", "#f"), ("paths", new[] { path }));
+
+    /// <summary>The files the page's input holds, as <c>name:size</c>, or nothing when it holds none.</summary>
+    private static async Task<string> ChosenFilesAsync(McpFixture fixture)
+    {
+        var files = await fixture.CallAsync(
+            "evaluate",
+            ("expression", "Array.from(document.getElementById('f').files, f => f.name + ':' + f.size).join(',')"));
+
+        return McpFixture.TextOf(files).Trim('"');
+    }
+
+    /// <summary>
+    /// A temporary folder with linked folders in it: junctions on Windows, which need no rights, and symbolic
+    /// links elsewhere.
+    /// </summary>
+    private sealed class LinkedFolders : IDisposable
+    {
+        private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("jint-mcp-upload-");
+        private readonly List<string> _junctions = [];
+
+        internal string Create(string name) => _root.CreateSubdirectory(name).FullName;
+
+        internal void Link(string link, string target)
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                Directory.CreateSymbolicLink(link, target);
+                return;
+            }
+
+            // The base library creates symbolic links only, which a Windows account may have no right to.
+            using var process = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"")
+            {
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+            })!;
+            process.StandardOutput.ReadToEnd();
+            process.WaitForExit();
+            process.ExitCode.Should().Be(0, "mklink links {0}", link);
+            _junctions.Add(link);
+        }
+
+        public void Dispose()
+        {
+            // Each on its own first: the recursive delete throws on a junction.
+            foreach (var junction in _junctions)
+            {
+                Directory.Delete(junction);
+            }
+
+            _root.Delete(recursive: true);
         }
     }
 

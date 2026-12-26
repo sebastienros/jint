@@ -16,7 +16,7 @@ env:
 
 jobs:
   # <IsAotCompatible> is a csproj property, not evidence. Jint sets it for net7.0+ and then suppresses the
-  # eight IL codes that would substantiate it, so nothing in the repository could tell an embedder whether a
+  # IL codes that would substantiate it, so nothing in the repository could tell an embedder whether a
   # published Jint actually runs — until this leg. It publishes Jint.AotExample with PublishAot=true and
   # *runs the native binary*, which is the only place a Native AOT failure appears: the analysis warnings say
   # what might break, the run says what does. The warnings are summarised into the job summary rather than

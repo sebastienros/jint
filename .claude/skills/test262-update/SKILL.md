@@ -5,179 +5,105 @@ description: Bump Jint's pinned tc39/test262 SHA in Jint.Tests.Test262/Test262Ha
 
 # Updating the pinned test262 suite
 
-The visible change is two lines — `SuiteGitSha` in `Jint.Tests.Test262/Test262Harness.settings.json` and the
-corpus digest `CorpusContentSha256` in `Jint.Tests.Test262/State.cs`. Treat it as a **code** change anyway: upstream lands tests for normative changes that Jint has not
-implemented, and those turn green features red. The whole job is triaging the range before you run
-anything, then fixing the engine — never the tests.
+The visible change is two lines: `SuiteGitSha` in `Jint.Tests.Test262/Test262Harness.settings.json`, and its digest
+`CorpusContentSha256` in `Jint.Tests.Test262/State.cs`. It is still a code change. Upstream adds tests for changes of the
+specification that Jint does not have yet. Read the new commits first, then fix the engine.
 
-## Ground rules
+The rules for exclusions, and "fix the engine, never the test", are in
+[`Jint.Tests.Test262/AGENTS.md`](../../../Jint.Tests.Test262/AGENTS.md).
 
-- **Never edit or "fix" a test262 test.** If a test is wrong, the answer is an engine fix or, as a last
-  resort, an `ExcludedFiles` entry.
-- **test262 at the pinned SHA outranks the published prose.** See [Normative changes](#3-normative-changes--the-part-that-actually-costs-time).
-- An `ExcludedFiles` entry is temporary by default and carries a comment naming what removes it. The banners it can go
-  under, and the one that is not debt, are in [`Jint.Tests.Test262/AGENTS.md`](../../../Jint.Tests.Test262/AGENTS.md#updating-the-test262-suite).
-- A feature that arrives unimplemented parks in `ExcludedFeatures`; the PR that implements it removes the entry.
-- Work in a worktree, not the primary checkout, and start from a fresh `main`.
+## 1. Find the range
 
-## 0. Orient
-
-| Thing | Where |
-| --- | --- |
-| The pin | `Jint.Tests.Test262/Test262Harness.settings.json` → `SuiteGitSha` |
-| The pinned corpus's digest | `Jint.Tests.Test262/State.cs` → `CorpusContentSha256` (see [step 4](#4-bump-build-run)) |
-| Local suite checkout (read-only aid) | `../test262` — `origin` = your fork, `upstream` = `tc39/test262` |
-| Generator | `dotnet test262 generate`, from `Jint.Tests.Test262/.config/dotnet-tools.json` |
-| Generated tests | `Jint.Tests.Test262/Generated/` — **gitignored**, so they never show in the committed diff |
-
-The runner does **not** read `../test262`. `State.Test262StreamLoader` downloads the suite from GitHub at
-`SuiteGitSha`, so the local checkout exists only so you can read the range. Fetch it anyway — you cannot
-triage without it.
-
-The `GenerateTestSuite` MSBuild target hashes the settings file and the tool manifest into
-`Generated/.settings.hash`. Change any byte of either and the next build wipes `Generated/` and regenerates.
-So: never pass `--no-build`, and if you suspect a stale generation, check the hash file rather than guessing.
-
-## 1. Establish the range
+The test run downloads the suite from GitHub. The clone is only for reading. `../test262` does not exist beside a worktree, so
+use this path. Its remote `upstream` is `tc39/test262`.
 
 ```bash
-cd ../test262 && git fetch upstream
-git log --oneline <pinned-sha>..upstream/main            # or ..<target-sha> if one was given
-git diff <pinned-sha>..upstream/main -- features.txt
-git diff --name-only <pinned-sha>..upstream/main | grep -v '^test/'
+T262="$(git rev-parse --path-format=absolute --git-common-dir)/../../test262"
+git -C "$T262" fetch upstream
+git -C "$T262" log --oneline <pinned-sha>..upstream/main            # or ..<target-sha> if one was given
+git -C "$T262" diff <pinned-sha>..upstream/main -- features.txt
+git -C "$T262" diff --name-only <pinned-sha>..upstream/main | grep -v '^test/'
 ```
 
-**Order commits by ancestry, never by author date.** test262 merges rebased branches, so a commit *authored*
-earlier routinely lands on top of one authored later — a real bump had `3655e746` (authored 08-03) sitting
-above `be13516f` (authored 08-07). Use `--pretty='%h %cd %s'` or `git merge-base --is-ancestor` when the
-ordering matters, and confirm the true remote tip with `git ls-remote https://github.com/tc39/test262.git main`.
+Each shell call starts without the variable, so set `T262` again where you use it.
 
-## 2. Triage every commit
+**Order commits by ancestry, not by author date.** test262 merges rebased branches, so an older date can be the newer commit. Use
+`git merge-base --is-ancestor`. `git ls-remote https://github.com/tc39/test262.git main` shows the newest commit.
 
-Read the commits, not just the changed-file list.
+## 2. Read every commit
 
 | Signal | Meaning |
 | --- | --- |
-| only `.github/**`, `tools/**`, `package.json` | infra — zero impact on the run |
-| `features.txt` gained a line | a new feature; if Jint lacks it, it parks in `ExcludedFeatures` with a comment |
-| `src/**.case` / `src/**.template` | procedurally generated tests changed; read the generated output, not the template |
-| new files under `test/built-ins/**` or `test/language/**` | **the risky class** — go to step 3 |
-| a commit message naming a proposal, "normative", or an `ecma262#NNNN` | **stop and read the algorithm diff** |
+| only `.github/**`, `tools/**`, `package.json` | no effect on the run |
+| a new line in `features.txt` | a new feature. If Jint lacks it, add it to `ExcludedFeatures` with a comment |
+| `src/**.case`, `src/**.template` | generated tests changed. Read the generated tests, not the template |
+| new files under `test/built-ins/**` or `test/language/**` | the risk is here: go to step 3 |
+| a message that names a proposal, "normative" or `ecma262#NNNN` | read the change of the algorithm: step 3 |
 
-For a small range, just read the new tests — `git show <sha>:test/path/to/new-test.js`. A test's `info:` block
-usually quotes the numbered algorithm verbatim, which is the fastest way to see what changed and the most
-reliable way to get argument-validation order right.
+The `info:` block of a test usually quotes the algorithm. It is the quickest way to see the order of the steps.
 
-For each new behavioural test, check the engine **before** running the suite. `Jint.Repl` turns a 3-minute
-suite run into a 10-second answer:
+Try a new behaviour in `Jint.Repl` before the full run: seconds instead of minutes.
 
 ```bash
-dotnet run --project Jint.Repl -c Release -- -f scratch.js -t 10   # always pass -t
+dotnet run --project Jint.Repl -c Release -- -f scratch.js -t 10
 ```
 
-Write the assertions as plain `if (…) throw new Error('FAIL …')` — the REPL has no test262 harness. Strip the
-`$DONOTEVALUATE()` / `includes:` lines; for `flags: [async]` tests, assert on `.then(...)` callbacks.
+The REPL has none of the test262 helpers. Assert with `if (...) throw new Error(...)`, and remove `$DONOTEVALUATE()`.
 
-## 3. Normative changes — the part that actually costs time
+## 3. Find the change in the specification
 
-**The published spec can be behind test262.** A normative PR that reaches consensus gets test262 coverage
-while `tc39.es/ecma262` still renders the old algorithm, and an already-merged proposal's own page
-(`tc39.es/proposal-*/`) is frozen at its pre-merge text and will confidently show you the wrong steps, so never
-cite it as current. Both
-happened on the `Promise.try` bump: the proposal page and the living spec agreed with each other and with
-Jint, and all three were what the new tests were written to reject.
+**The published specification can be older than test262.** A change with consensus gets its tests while
+`tc39.es/ecma262` still shows the old steps. The page of a merged proposal stays at its old text for good. Where text and test262
+disagree, test262 at the pinned commit wins.
 
-Find the real change through the repo, not the rendered spec:
+Read the pull request, not the page. `spec.html` is also too large for a fetch tool, which then reports "not found".
 
 ```bash
 gh api -X GET search/issues -f q='repo:tc39/ecma262 <feature> <keyword>' \
   --jq '.items[] | "\(.number) \(.state) \(.title)"'
 gh pr view <n> --repo tc39/ecma262 --json title,state,mergedAt,labels
-gh pr diff <n> --repo tc39/ecma262        # the spec.html algorithm diff is the authority
+gh pr diff <n> --repo tc39/ecma262
 ```
 
-Labels tell you the status: `has consensus` + `needs implementations` means implement it. `mergedAt: null` is
-**not** a reason to skip: where prose and test262 disagree, test262 at the pinned SHA wins.
+The labels `has consensus` and `needs implementations` mean: implement it, also when it is not merged.
 
-When you implement one:
+- Cite the document that owns the feature now. A merged proposal moves to `https://tc39.es/ecma262/#sec-...`, with new anchors.
+- Name the pull request in a comment, so that the next reader knows why code and published text differ.
+- When a step moves, test the paths that it now reaches. An old fault may have been out of reach before.
+- Test the failing paths too: a throw inside a step may have to reject a promise, and one outside it has to reach the caller.
 
-- Cite the document that owns the feature now. A merged proposal moves to `https://tc39.es/ecma262/#sec-...`;
-  the anchors get renamed on the way in.
-- Add a `<remarks>` naming the normative PR, so the next reader knows why the code and the current published
-  prose disagree.
-- **Re-check the paths the reorder newly reaches.** Moving a step can expose a latent bug that the old
-  ordering made unreachable — see the gotchas below, where hoisting a call above a capability construction
-  turned a dormant `Promise.try()` crash into a live one.
+## 4. Change the pin and run
 
-## 4. Bump, build, run
+`CorpusContentSha256` covers every path and every file under `harness/` and `test/`. `ComputeDigest` in
+`Test262CorpusAcquisition.cs` has the exact format.
+
+1. Compute the digest from the clone with `git -c core.autocrlf=false archive`. Without that setting Windows gives other line ends
+   and another digest.
+2. Do it for the old commit first. The result must be the old constant; that proves your computation.
+3. Compute it for the new commit, and change both lines.
+4. Run the suite, as a background job:
 
 ```bash
-# edit SuiteGitSha and CorpusContentSha256 (below), then:
 dotnet test -c Release --project Jint.Tests.Test262/Jint.Tests.Test262.csproj
 ```
 
-`CorpusContentSha256` is a canonical SHA-256 over every `harness/` and `test/` path of the downloaded archive and
-each file's own SHA-256 (`Test262CorpusAcquisition.ComputeDigest`). With the old value the runner refuses the
-corpus: one case fails with `Test262CorpusUnavailableException`, naming the digest it got, and every other case is
-skipped — so a run of 18 passed and 103k skipped is a refused corpus, not a green one. Do not paste that reported
-value in unchecked: compute it from the reviewed commit in `../test262` and require the two to agree. `git archive`
-needs `-c core.autocrlf=false`, or a Windows checkout hands it CRLF files and a different digest. Run the same
-computation on the old pin first; it must reproduce the old constant, which proves the computation.
+**A run with 18 passed and about 103,000 skipped had no test files. It is not a success.** The one failure is
+`Test262CorpusUnavailableException`. Read its inner exception first: a network failure ends the same way. When it is an
+`InvalidDataException`, the digest was wrong, and the message names the one it got. Do not copy that value without your own
+computation.
 
-The build regenerates before it compiles; no separate generate step. ~3 minutes, ~103k tests. No runner
-timeout needed — the engine defaults to 30 s per test.
-
-Verify the regeneration actually happened rather than trusting a green run over a stale `Generated/`:
+The build generates the tests again when the settings change. Check that it did:
 
 ```bash
 grep -c "<new-test-name>" Jint.Tests.Test262/Generated/Tests262Harness.Tests.language.generated.cs
 ```
 
-A negative parse test appears **twice** per file (strict + sloppy). Deleted upstream tests should be gone.
+## 5. Fix what fails
 
-Then, because a spec fix moves engine behaviour that unit tests pin:
+Fix the engine. Add a test to `Jint.Tests` for what test262 does not cover, such as a crash that you found on the way. Then run the
+suites that the root `AGENTS.md` names for the change.
 
-```bash
-dotnet test -c Release --project Jint.Tests/Jint.Tests.csproj
-dotnet test -c Release --project Jint.Tests.PublicInterface/Jint.Tests.PublicInterface.csproj
-```
+## 6. Decide about the pull request
 
-## 5. Fixing what fails
-
-Failure output contains the failing script — strip the line numbers to reproduce it in `Jint.Repl`. Put a
-regression test in `Jint.Tests` for anything test262 does **not** cover (test262 tests the spec, not Jint's
-internals; a crash on an input no test262 test exercises still needs a pin).
-
-## 6. Decide whether there is a PR at all
-
-If the suite is green with only the pin moved, there is nothing to ship but the pin and its digest — say so and
-ask before opening a PR. A bump that needs engine fixes is a real PR: pin + fix + regression tests, targeting
-`sebastienros/jint` `main`.
-
-```bash
-gh pr create --repo sebastienros/jint --head <you>:<branch> --base main
-```
-
-Keeping the local suite fork current is a separate, optional courtesy:
-
-```bash
-cd ../test262 && git fetch upstream && git merge --ff-only upstream/main   # then push origin main if wanted
-```
-
-## Gotchas this task has actually hit
-
-- **`spec.html` is too big for a fetch tool.** Asking a fetcher for one section of the living spec returns a
-  truncated prefix and a confident "not found". Go through `gh pr diff` instead.
-- **A reorder exposes latent bugs.** `Promise.try` moved `NewPromiseCapability` after the callback call; the
-  argument-slicing that the old ordering never reached with zero arguments then crashed.
-- **`arguments.AsSpan()` is a trap in a built-in.** `ExpressionCache.ArgumentListEvaluation` hands the callee
-  `Unsafe.As<JsValue[]>(object?[])` whenever the argument list is fully cached — *including the zero-argument
-  case* — so `AsSpan()` throws `ArrayTypeMismatchException` ("Attempted to access an element as a type
-  incompatible with the array"). Use `arguments.Skip(n)`, which copies element-wise and returns `[]` when
-  there is nothing to take.
-- **`JsValue.Call` on a non-callable throws a CLR `ArgumentException`, not a JS `TypeError`.** Where the spec
-  says `Call(F, V, args)`, write `GetCallable(f).Call(...)` so the failure is a `JavaScriptException` your
-  `Completion` handling can turn into a rejection.
-- **`Promise`-shaped fixes need the abrupt path checked too.** `Completion(...)` wrapping means a throw
-  inside the step becomes a rejection, while a throw from a step *outside* it propagates to the caller. Tests
-  distinguish the two (`ctx-non-ctor.js` expects a synchronous `TypeError`; `throws.js` expects a rejection).
+If everything passes with only the two lines changed, say so and ask before you open a pull request. If the engine needed fixes,
+the pull request holds the pin, the fixes and their tests.

@@ -1028,13 +1028,13 @@ public partial class Engine
 
             // Reactions rather than polling, so that the operation is also what marks the rejection handled and
             // a failed import does not read as an unhandled promise rejection to a host watching for those.
-            var onFulfilled = new ClrFunction(_engine, "", (_, args) =>
+            var onFulfilled = ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
             {
                 operation.Fulfil(args.At(0));
                 return JsValue.Undefined;
             }, 1, PropertyFlag.Configurable);
 
-            var onRejected = new ClrFunction(_engine, "", (_, args) =>
+            var onRejected = ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
             {
                 operation.Fail(args.At(0));
                 return JsValue.Undefined;

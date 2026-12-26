@@ -18,9 +18,10 @@ namespace Jint.Benchmark;
 /// <para>
 /// It still probes twice, and this class is why that is a settled question rather than an open one. Skipping
 /// the dispatcher's probe for a callee that probes for itself measured as no change here and no change on
-/// every <see cref="BrowserPropertyReadBenchmark"/> DOM row over six paired rounds, so it did not ship — the
-/// table, and the calibration artefact <see cref="DataPropertyRead"/> caught while it was being taken, are in
-/// <c>Jint.Benchmark/AGENTS.md</c>. The rows stay because the path is worth a row whatever is done to it.
+/// every <see cref="BrowserPropertyReadBenchmark"/> DOM row over six paired rounds, so it did not ship
+/// (https://github.com/sebastienros/jint/issues/4013). <see cref="DataPropertyRead"/> cannot reach that change
+/// and still read 1.2% slower in all six rounds, which shows the error of the machine. The rows stay because the
+/// path is worth a row whatever is done to it.
 /// </para>
 /// </summary>
 /// <remarks>

@@ -40,12 +40,13 @@
 
       What is left, and why each code is still here (https://github.com/sebastienros/jint/issues/3305):
 
-        IL3050, IL2060  The eight sites that build a generic instantiation over a type only known at run
-                        time - Task.FromResult<T>, MethodInfo.MakeGenericMethod, List<T>/Collection<T>
-                        for a generic-collection parameter, the closed type a script names through
-                        importNamespace, and the two Array.CreateInstance calls that bind a params array.
+        IL3050, IL2060  The sites that build a generic instantiation over a type only known at run time -
+                        Task.FromResult<T>, MethodInfo.MakeGenericMethod, List<T>/Collection<T> for a
+                        generic-collection parameter, the closed type a script names through
+                        importNamespace - and the Array.CreateInstance calls that bind a params array.
+                        The wrapper factories of ObjectWrapper have the same shape and fall back instead.
                         These are REAL: docs/_content/reference/native-aot.md documents them as the one shape
-                        that does not work natively, and Jint.AotExample pins five of them as
+                        that does not work natively, and Jint.AotExample pins the ones that throw as
                         KnownAotGaps. They are not suppressed because they are not safe, and they do not
                         get [RequiresDynamicCode] because no signature in Jint predicts the type
                         argument - it comes from the host's members and the script's arguments.

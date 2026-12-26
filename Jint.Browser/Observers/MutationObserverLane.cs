@@ -16,8 +16,8 @@ namespace Jint.Browser.Observers;
 /// inside a callback queues the next checkpoint rather than joining the one that is running.
 /// </para>
 /// <para>
-/// An observer joins the notify set when a record arrives and leaves it when its records are taken, whether
-/// by delivery, by <c>takeRecords()</c> or by <c>disconnect()</c>. That set is the only strong reference this
+/// An observer joins the notify set when a record arrives and leaves it at delivery or at <c>disconnect()</c>.
+/// <c>takeRecords()</c> leaves it in, because the delivery still has to clear its transient observers. That set is the only strong reference this
 /// package keeps to an observer, which matches DOM's own rule that an observer with a non-empty record queue
 /// is reachable: one that a page dropped and that has nothing queued is collectable together with its
 /// callback.

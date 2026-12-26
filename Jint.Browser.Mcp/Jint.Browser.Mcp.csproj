@@ -41,7 +41,7 @@
       The official C# SDK. The metapackage rather than ModelContextProtocol.Core, because the tool attributes
       and the IMcpServerBuilder extensions a host composes with live in it; it depends on
       Microsoft.Extensions.Hosting.Abstractions and nothing web. ModelContextProtocol.AspNetCore is
-      deliberately absent — see the transport section of AGENTS.md.
+      deliberately absent — AGENTS.md says why.
     -->
     <PackageReference Include="ModelContextProtocol" />
   </ItemGroup>

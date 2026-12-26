@@ -63,13 +63,8 @@
      * the same call — through `window.opener.testharness_properties`, which is what upstream's stub exists to
      * read — because a driver that takes the results programmatically has no use for a rendering of them.
      *
-     * It is not free of consequence and the consequence is worth stating: the renderer is a few hundred lines
-     * of DOM building, and one of the members it reaches for, `Element.insertAdjacentText`, is not in this
-     * package's bindings. With the renderer on, that threw out of the harness's own completion callback —
-     * which is registered before this file's, so a throw there took every result with it and every document
-     * in the lane timed out with no report. Turning the output off is the right call for its own reason, but
-     * the missing member is real and is recorded in `Wpt/AGENTS.md` rather than left as a thing this line
-     * quietly hides.
+     * With the renderer on, an exception in it would leave the harness's own completion callback, which is
+     * registered before this file's, and take every result of the document with it.
      */
     setup({ output: false });
 

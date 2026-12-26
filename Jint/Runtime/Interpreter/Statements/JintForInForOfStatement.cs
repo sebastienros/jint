@@ -42,7 +42,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
 
     // AnnexB B.3.6: for-in initializer expression (e.g., `for (var a = expr in obj)`)
     private readonly JintExpression? _forInVarInitializer;
-    private readonly string? _forInVarName;
+    private readonly JintIdentifierExpression? _forInVar;
 
     // Per-iteration environment reuse: for-of/for-in create a fresh binding per iteration with
     // no copy step, so when nothing in the body (or a destructuring default) captures the
@@ -85,7 +85,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
             && varDecl.Declarations[0] is { Init: not null, Id: Identifier id })
         {
             _forInVarInitializer = JintExpression.Build(varDecl.Declarations[0].Init!);
-            _forInVarName = id.Name;
+            _forInVar = new JintIdentifierExpression(id);
         }
 
         InitializeIterationEnvReuse(out _canReuseIterationEnv, out _iterationSlotNames, out _iterationSlotTemplates);
@@ -320,70 +320,42 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
     private bool HeadEvaluation(EvaluationContext context, [NotNullWhen(true)] out IteratorInstance? result)
     {
         var engine = context.Engine;
-        var oldEnv = engine.ExecutionContext.LexicalEnvironment;
+        var suspendable = engine.ExecutionContext.Suspendable;
 
-        // Spec only requires the TDZ environment when there are TDZ names to protect (lexical
-        // heads); var/assignment forms evaluate the right-hand side in the current environment.
-        if (_tdzNames != null)
+        LoopHeadSuspendData? resumed = null;
+        if (suspendable is { IsResuming: true })
         {
-            var tdz = JintEnvironment.NewDeclarativeEnvironment(engine, oldEnv);
-            foreach (var name in _tdzNames)
-            {
-                tdz.CreateMutableBinding(name);
-            }
-
-            engine.UpdateLexicalEnvironment(tdz);
+            suspendable.Data.TryTake(this, out resumed);
         }
+
+        var oldEnv = resumed?.OuterEnvironment ?? engine.ExecutionContext.LexicalEnvironment;
 
         // AnnexB B.3.6: evaluate for-in initializer before the right-hand expression, but not again when that
         // expression resumes.
-        var suspendable = engine.ExecutionContext.Suspendable;
-        if (_forInVarInitializer is not null
-            && !(suspendable is { IsResuming: true } && suspendable.Data.TryTake(this, out ForInInitializerSuspendData? _)))
+        if (_forInVarInitializer is not null && resumed is null)
         {
-            var lhs = engine.ResolveBinding(_forInVarName!);
-
-            // The head is one of NamedEvaluation's positions: "If IsAnonymousFunctionDefinition(Initializer)
-            // is true, let value be ? NamedEvaluation of Initializer with argument bindingId."
-            // https://tc39.es/ecma262/#sec-runtime-semantics-forinofloopevaluation
-            JsValue value;
-            if (_forInVarInitializer is JintClassExpression classExpression
-                && _forInVarInitializer._expression.IsAnonymousFunctionDefinition())
-            {
-                value = classExpression.EvaluateWithName(context, _forInVarName!);
-            }
-            else
-            {
-                value = _forInVarInitializer.GetValue(context);
-                if (_forInVarInitializer._expression.IsFunctionDefinition())
-                {
-                    // A no-op when the definition already carries its own name.
-                    ((Function) value).SetFunctionName(_forInVarName!);
-                }
-            }
+            // Only sloppy code has this form, so no name is refused.
+            JintAssignmentExpression.SimpleAssignmentExpression.AssignToIdentifier(
+                context,
+                _forInVar!,
+                _forInVarInitializer,
+                hasEvalOrArguments: false);
 
             if (context.IsSuspended())
             {
                 result = null;
                 return false;
             }
-
-            engine.PutValue(lhs, value);
         }
 
-        var exprValue = _right.GetValue(context);
-        if (_tdzNames != null)
-        {
-            engine.UpdateLexicalEnvironment(oldEnv);
-        }
+        // Spec only requires the TDZ environment when there are TDZ names to protect (lexical
+        // heads); var/assignment forms evaluate the right-hand side in the current environment.
+        var exprValue = _tdzNames is null ? _right.GetValue(context) : EvaluateRightWithTdzNames(context, _tdzNames, oldEnv);
 
         // Check if execution suspended during the right-hand-side evaluation (e.g., await in array)
         if (context.IsSuspended())
         {
-            if (_forInVarInitializer is not null)
-            {
-                suspendable!.Data.GetOrCreate<ForInInitializerSuspendData>(this);
-            }
+            suspendable!.Data.GetOrCreate<LoopHeadSuspendData>(this).OuterEnvironment = oldEnv;
 
             // Return false with null - the for-await statement will return normally and the
             // statement list's suspension check will handle saving the index for resume.
@@ -439,6 +411,30 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// The steps of HeadEvaluation that evaluate the right-hand side while the names of the head are uninitialized.
+    /// The outer environment comes back for every completion, so also when the expression throws.
+    /// </summary>
+    private JsValue EvaluateRightWithTdzNames(EvaluationContext context, List<Key> tdzNames, Environment oldEnv)
+    {
+        var engine = context.Engine;
+        var tdz = JintEnvironment.NewDeclarativeEnvironment(engine, oldEnv);
+        foreach (var name in tdzNames)
+        {
+            tdz.CreateMutableBinding(name);
+        }
+
+        engine.UpdateLexicalEnvironment(tdz);
+        try
+        {
+            return _right.GetValue(context);
+        }
+        finally
+        {
+            engine.UpdateLexicalEnvironment(oldEnv);
+        }
     }
 
     /// <summary>
@@ -1151,8 +1147,8 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
     /// turn into a throw completion — or a <see cref="GeneratorReturnException"/>, the return completion a <c>yield</c>
     /// in the loop's binding pattern or brace-less body was resumed with, leaving a loop whose iterator is due a close.
     /// Everything else declines into <see cref="LeavingOnException"/> as before, and so does an exception out of a frame
-    /// that has already suspended, which must not suspend a second time (the sentinel-leak gotcha in the interpreter's
-    /// AGENTS.md).
+    /// that has already suspended, which must not suspend a second time: what it threw came from the placeholder of the
+    /// first suspension.
     /// </summary>
     private static bool LeavingAsyncLoopAbruptly(ISuspendable? suspendable, Exception exception)
         => suspendable is { IsSuspended: false }
