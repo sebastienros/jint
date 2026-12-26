@@ -222,6 +222,51 @@ public class GarbageCollectionTests
         GC.KeepAlive(engine);
     }
 
+    /// <summary>
+    /// The held value can also be the map or the registry, or lead to it. The callback gets it as it was, and it goes on
+    /// working: it takes more entries, and releases their values when it goes for good.
+    /// </summary>
+    [Test]
+    public void AMapThatAFinalizerBringsBackKeepsItsEntries()
+    {
+        var engine = new Engine();
+        engine.Execute("""
+            class Holder { #map; constructor(map) { this.#map = map; } get(key) { return this.#map.get(key); } }
+
+            var key = {}, held = {};
+            var registry = new FinalizationRegistry(value => { Object.assign(held, value); });
+            """);
+
+        RunWithAValue(engine, """
+            var map = new WeakMap([[key, 1]]);
+            var holder = new Holder(new WeakMap([[key, 2]]));
+            var inner = new FinalizationRegistry(() => {});
+            inner.register(key, 3, key);
+            registry.register({}, { map, holder, inner });
+            """);
+        for (var i = 0; i < 10 && engine.Evaluate("held.map").IsUndefined(); i++)
+        {
+            Collect();
+            engine.Tasks.ProcessTasks();
+        }
+
+        engine.Evaluate("[held.map.get(key), held.holder.get(key), held.inner.unregister(key)].join()").AsString().Should().Be("1,2,true");
+
+        var value = RunWithAValue(engine, """
+            for (var i = 0; i < 10; i++) held.map.set({}, i);
+            held.map.set(key, value);
+            """);
+        Collect();
+        value.IsAlive.Should().BeTrue();
+
+        engine.Execute("held = undefined;");
+        Collect();
+        Collect();
+
+        value.IsAlive.Should().BeFalse();
+        GC.KeepAlive(engine);
+    }
+
     /// <summary>Runs <paramref name="script"/> in a function where <c>value</c> is a new object, and returns a weak
     /// reference to that object.</summary>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]

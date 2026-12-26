@@ -19,7 +19,7 @@ namespace Jint.Collections;
 /// </para>
 /// <para>
 /// The price is that nothing removes a value when the table dies before its key. The finalizer of
-/// <see cref="EntryHandles"/> does, one collection later. A value that refers to its own table keeps the table alive as
+/// <see cref="EntryHandles"/> does, a collection or two later. A value that refers to its own table keeps the table alive as
 /// long as the key lives. <see cref="ConditionalWeakTable{TKey,TValue}"/> has the same limit (dotnet/runtime#12255).
 /// </para>
 /// </remarks>
@@ -65,7 +65,7 @@ internal sealed class InvertedWeakTable<TValue> where TValue : class
         if (entry is null)
         {
             entry = new WeakEntry { Table = _id, Value = value };
-            (_handles ??= new EntryHandles()).Add(entry);
+            (_handles ??= new EntryHandles(this)).Add(entry);
             WeakEntryList.Add(ref entries, entry);
         }
         else
@@ -124,6 +124,14 @@ internal sealed class InvertedWeakTable<TValue> where TValue : class
         private GCHandle[] _handles = new GCHandle[4];
         private int _count;
 
+        /// <summary>Leads to the table until its memory is freed, also while only a finalizer reaches it.</summary>
+        private GCHandle _table;
+
+        internal EntryHandles(InvertedWeakTable<TValue> table)
+        {
+            _table = GCHandle.Alloc(table, GCHandleType.WeakTrackResurrection);
+        }
+
         internal void Add(WeakEntry entry)
         {
             if (_count == _handles.Length)
@@ -131,8 +139,8 @@ internal sealed class InvertedWeakTable<TValue> where TValue : class
                 MakeRoom();
             }
 
-            // A finalizer can bring a key back: the held value of a FinalizationRegistry is one. Its entry has to be
-            // found after that too, so the handle follows it until its memory is freed.
+            // A finalizer can bring a key back: a FinalizationRegistry hands its held value to script. The entry has to
+            // be found after that too, so the handle follows it until its memory is freed.
             _handles[_count] = GCHandle.Alloc(entry, GCHandleType.WeakTrackResurrection);
             _count++;
         }
@@ -165,6 +173,25 @@ internal sealed class InvertedWeakTable<TValue> where TValue : class
         ~EntryHandles()
 #pragma warning restore MA0055
         {
+            // .NET Framework also finalizes what is still in use when the process ends.
+            if (Environment.HasShutdownStarted)
+            {
+                return;
+            }
+
+            if (_table.IsAllocated)
+            {
+                // Another finalizer of the same collection can bring the table back, as it can a key. The table then
+                // goes on using this object, so nothing is touched until its memory is freed.
+                if (_table.Target is not null)
+                {
+                    GC.ReRegisterForFinalize(this);
+                    return;
+                }
+
+                _table.Free();
+            }
+
             for (var i = 0; i < _count; i++)
             {
                 (_handles[i].Target as WeakEntry)?.Clear();
@@ -185,7 +212,7 @@ internal sealed class WeakEntry
     internal WeakEntry? Next;
 
     /// <summary>
-    /// Runs on the finalizer thread too, but only for a table that no code can reach. The engine's thread at most passes
+    /// Runs on the finalizer thread too, but only for a table whose memory is freed. The engine's thread at most passes
     /// such an entry while it looks for another one, and sees it with or without its table.
     /// </summary>
     internal void Clear()
