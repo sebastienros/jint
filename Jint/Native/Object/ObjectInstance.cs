@@ -40,7 +40,13 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
     private readonly ObjectClass _class;
 
     internal PropertyDictionary? _properties;
+    /// <summary>
+    /// The own symbol-keyed properties, and what <see cref="SymbolDictionary"/> keeps that script does not see. So it
+    /// can be there and empty: ask <see cref="HasSymbolProperties"/> whether there is a property.
+    /// </summary>
     internal SymbolDictionary? _symbols;
+
+    internal bool HasSymbolProperties => _symbols is { Count: > 0 };
 
     // Hidden-class shape storage (a Shape + flat JsValue[] slot array) lives on JsObject, not here, so
     // the broad ObjectInstance population (JsDate, JsArray, TypedArray, wrappers, built-ins) keeps its
@@ -245,7 +251,7 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
 
     internal void SetSymbols(SymbolDictionary? symbols)
     {
-        _symbols = symbols;
+        _symbols = SymbolDictionary.Replace(_symbols, symbols);
     }
 
     /// <summary>

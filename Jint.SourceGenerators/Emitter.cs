@@ -1126,7 +1126,7 @@ internal static class Emitter
         sb.AppendLine("    /// <summary>Generated symbol-keyed registration. Call from <c>Initialize()</c>, after <c>CreateProperties_Generated()</c>.</summary>");
         sb.AppendLine("    private void CreateSymbols_Generated()");
         sb.AppendLine("    {");
-        sb.Append("        var symbols = new global::Jint.Collections.DictionarySlim<global::Jint.Native.JsSymbol, global::Jint.Runtime.Descriptors.PropertyDescriptor>(")
+        sb.Append("        var symbols = new global::Jint.Collections.SymbolDictionary(")
           .Append(totalEntries)
           .AppendLine(");");
 

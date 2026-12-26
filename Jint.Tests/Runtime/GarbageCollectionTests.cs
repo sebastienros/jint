@@ -117,6 +117,123 @@ public class GarbageCollectionTests
     }
 
     /// <summary>
+    /// The three places where script gives a value to a weakly held key. When each value is the next key, a
+    /// <c>ConditionalWeakTable</c> makes the collector of .NET (not of .NET Framework) start over for each link:
+    /// 6,000 links took it five to eleven seconds, in every full collection, and no constraint can interrupt one.
+    /// </summary>
+    [TestCase("""
+        var map = new WeakMap();
+        function link(key, value) { map.set(key, value); }
+        function make() { return {}; }
+        """, TestName = "AChainOfWeakKeysDoesNotSlowTheCollector(WeakMap)")]
+    [TestCase("""
+        class ReturnsItsArgument { constructor(o) { return o; } }
+        class Stamp extends ReturnsItsArgument { #value; constructor(o, value) { super(o); this.#value = value; } }
+        function link(key, value) { new Stamp(key, value); }
+        function make() { return []; }
+        """, TestName = "AChainOfWeakKeysDoesNotSlowTheCollector(PrivateField)")]
+    [TestCase("""
+        var registry = new FinalizationRegistry(() => {});
+        function link(key, value) { registry.register(key, value); }
+        function make() { return {}; }
+        """, TestName = "AChainOfWeakKeysDoesNotSlowTheCollector(FinalizationRegistry)")]
+    public void AChainOfWeakKeysDoesNotSlowTheCollector(string script)
+    {
+        var engine = new Engine();
+        engine.Execute(script);
+        var before = TimeACollection();
+
+        engine.Execute("""
+            var root = make();
+            for (var i = 0, key = root; i < 6000; i++) {
+                var value = make();
+                link(key, value);
+                key = value;
+            }
+            """);
+
+        TimeACollection().Should().BeLessThan(before + TimeSpan.FromSeconds(2));
+        GC.KeepAlive(engine);
+
+        static TimeSpan TimeACollection()
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+            return watch.Elapsed;
+        }
+    }
+
+    [TestCase("map.set({}, value)", false)]
+    [TestCase("map.set(Symbol(), value)", false)]
+    [TestCase("map.set(value, value)", false)]
+    [TestCase("var k = {}; Object.assign(value, { k }); map.set(k, value)", false)]
+    [TestCase("map.set(key, value); map.delete(key)", false)]
+    [TestCase("map.set(key, value); map.set(key, 1)", false)]
+    [TestCase("for (var i = 0; i < 20; i++) new WeakMap().set(key, value)", false)]
+    [TestCase("for (var i = 0; i < 20; i++) new WeakMap().set(symbol, value)", false)]
+    [TestCase("new WeakMap().set(Symbol.iterator, value)", false)]
+    [TestCase("map.set(key, value)", true)]
+    [TestCase("map.set(symbol, value)", true)]
+    [TestCase("map.set(Symbol.iterator, value)", true)]
+    [TestCase("for (var i = 0; i < 20; i++) new WeakMap().set(key, 1); map.set(key, value)", true)]
+    public void AWeakMapKeepsAValueWhileTheKeyAndTheMapLive(string script, bool alive)
+    {
+        var engine = new Engine();
+        engine.Execute("var map = new WeakMap(), key = {}, symbol = Symbol();");
+
+        var value = RunWithAValue(engine, script);
+
+        // The finalizer of a dead map empties its entries, so their values go in the collection after that.
+        Collect();
+        Collect();
+
+        value.IsAlive.Should().Be(alive);
+        GC.KeepAlive(engine);
+    }
+
+    /// <summary>
+    /// The held value of a FinalizationRegistry can be a key that nothing else reaches any more. The callback brings
+    /// it back, and its entry has to follow the map as any other does.
+    /// </summary>
+    [Test]
+    public void AKeyThatAFinalizerBringsBackLosesItsValueWithTheMap()
+    {
+        var engine = new Engine();
+        engine.Execute("""
+            var map = new WeakMap(), key;
+            var registry = new FinalizationRegistry(held => { key = held; });
+            """);
+
+        var value = RunWithAValue(engine, "var held = {}; map.set(held, value); registry.register({}, held);");
+        for (var i = 0; i < 10 && engine.GetValue("key").IsUndefined(); i++)
+        {
+            Collect();
+            engine.Tasks.ProcessTasks();
+        }
+
+        engine.Evaluate("map.has(key)").AsBoolean().Should().BeTrue();
+        value.IsAlive.Should().BeTrue();
+
+        engine.Execute("map = undefined;");
+        Collect();
+        Collect();
+
+        value.IsAlive.Should().BeFalse();
+        GC.KeepAlive(engine);
+    }
+
+    /// <summary>Runs <paramref name="script"/> in a function where <c>value</c> is a new object, and returns a weak
+    /// reference to that object.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference RunWithAValue(Engine engine, string script)
+    {
+        WeakReference observed = null;
+        engine.SetValue("observe", new Action<JsValue>(value => observed ??= new WeakReference(value, trackResurrection: true)));
+        engine.Execute($$"""(function () { var value = {}; observe(value); {{script}}; })(); observe({});""");
+        return observed;
+    }
+
+    /// <summary>
     /// A host that hands the engine a fresh script per operation - <c>Evaluate(string)</c> and
     /// <c>Execute(string)</c> both parse a new one on every call - must not leave that engine holding
     /// every script it has ever run.

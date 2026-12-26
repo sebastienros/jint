@@ -183,7 +183,7 @@ public sealed partial class JsObject : ObjectInstance
     /// decides before the <see cref="ObjectInstance.Extensible"/> getter is ever invoked.
     /// </summary>
     internal bool IsVirginPlainObject => _properties is null
-        && _symbols is null
+        && !HasSymbolProperties
         && (_type & InternalTypes.ShapeMode) == InternalTypes.Empty
         && Extensible;
 
@@ -269,7 +269,7 @@ public sealed partial class JsObject : ObjectInstance
         // implies a non-null _shape, so the SlotCount read is safe once that flag is confirmed set.
         if ((_type & InternalTypes.ShapeBuilding) == InternalTypes.Empty
             || _shape!.SlotCount != 0
-            || _symbols is not null)
+            || HasSymbolProperties)
         {
             return false;
         }
@@ -288,7 +288,7 @@ public sealed partial class JsObject : ObjectInstance
         // whose sentinels were all overwritten by writes still carries the flag until something materializes,
         // and merely streams instead of adopting.
         if ((source._type & (InternalTypes.ShapeMode | InternalTypes.HasLazySlots)) != InternalTypes.ShapeMode
-            || source._symbols is not null
+            || source.HasSymbolProperties
             || !ReferenceEquals(source._prototype, _prototype))
         {
             return false;
