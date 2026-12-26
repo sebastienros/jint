@@ -1202,10 +1202,8 @@ internal class JsProxy : ObjectInstance
     }
 
     /// <summary>
-    /// Interpreter call sites hand us pooled argument arrays that may also be object[] instances
-    /// reinterpreted via Unsafe.As; a CLR trap is user code that may legitimately hold on to (or
-    /// reflect over) its arguments, so it must receive a private, genuine JsValue[] copy built
-    /// element-wise.
+    /// Interpreter call sites hand us argument arrays that are pooled or kept by the call site; a CLR trap
+    /// is user code that may legitimately hold on to its arguments, so it must receive a private copy.
     /// </summary>
     private static JsValue[] CopyArgumentsForClrTrap(JsCallArguments arguments)
     {
