@@ -946,8 +946,8 @@ return Promise.all(promiseArray);") // Returning and array through Promise.any()
     [Fact]
     public void PromiseTryWithNoArgumentsRejectsInsteadOfThrowingClrException()
     {
-        // The fully-cached argument-list lane hands a callee an object[] reinterpreted as JsValue[], so
-        // taking a Span over it throws ArrayTypeMismatchException — which for a zero-argument call escaped
+        // The fully-cached argument-list lane handed a callee an object[] reinterpreted as JsValue[], so
+        // taking a Span over it threw ArrayTypeMismatchException — which for a zero-argument call escaped
         // Promise.try() as a raw CLR exception instead of the TypeError rejection the spec calls for.
         var engine = new Engine();
         var result = engine.Evaluate("Promise.try().then(function () { return 'resolved'; }, function (e) { return e.constructor.name; });");

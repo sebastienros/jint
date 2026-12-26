@@ -21,6 +21,10 @@ public sealed class JsArray : ArrayInstance
     /// Possibility to construct valid array fast.
     /// The array will be owned and modified by Jint afterwards.
     /// </summary>
+    /// <remarks>
+    /// Do not pass the arguments of a host function: Jint uses that array again for other calls.
+    /// <see cref="ArrayConstructor.ConstructFast(JsValue[])"/> copies them.
+    /// </remarks>
     public JsArray(Engine engine, JsValue[] items) : base(engine, items)
     {
     }
