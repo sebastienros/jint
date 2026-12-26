@@ -208,8 +208,8 @@ public class FinalizationRegistryTests
     }
 
     /// <summary>
-    /// https://tc39.es/ecma262/#sec-finalization-registry-instances: a held value is live while [[Cells]] contains its
-    /// cell. It used to die with the target, and the finalizer brought it back for the callback.
+    /// The note under https://tc39.es/ecma262/#sec-finalization-registry.prototype.register: a held value is live while
+    /// [[Cells]] contains its cell. It used to die with the target, and the finalizer brought it back for the callback.
     /// </summary>
     [Test]
     public void HeldValueIsAliveBetweenTheCollectionOfItsTargetAndTheCallback()
