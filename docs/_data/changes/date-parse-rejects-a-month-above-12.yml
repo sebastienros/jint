@@ -4,5 +4,5 @@ title: "`Date.parse` rejects a month above 12"
 v4: "`2020-13-01` was read as 13 January."
 v5: "`Date.parse` returns `NaN`; `toISOString()` on the invalid date throws a `RangeError`."
 todo: "Rewrite year-day-month strings as `2020-01-13` before parsing."
-also: "the next 4.x"
+also: "4.19.0"
 refs: [4930]

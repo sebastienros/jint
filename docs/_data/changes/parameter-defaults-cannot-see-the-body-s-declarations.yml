@@ -1,5 +1,5 @@
 page: language
 kind: fix
 title: "Parameter defaults cannot see the body's declarations"
-also: "the next 4.x"
+also: "4.19.0"
 refs: [5055]

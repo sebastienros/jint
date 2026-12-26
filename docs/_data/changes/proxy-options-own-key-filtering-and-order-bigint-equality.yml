@@ -1,5 +1,5 @@
 page: language
 kind: fix
 title: "Proxy options, own-key filtering and order, BigInt equality"
-also: "the next 4.x"
+also: "4.19.0"
 refs: [4793, 4796, 4799, 4800, 4801, 4803]

@@ -1,5 +1,5 @@
 page: language
 kind: fix
 title: "Atomics, iterator helper, sticky `RegExp`, Collator fixes"
-also: "the next 4.x"
+also: "4.19.0"
 refs: [4944]

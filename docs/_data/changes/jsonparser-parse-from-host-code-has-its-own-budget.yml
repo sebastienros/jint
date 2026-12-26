@@ -4,5 +4,5 @@ title: "`JsonParser.Parse` from host code has its own budget"
 v4: "Measured against the previous run's deadline; `LimitMemory` did not apply."
 v5: "One run of its own: time, statement and memory limits apply."
 todo: "Raise `LimitMemory` if you parse documents larger than it."
-also: "the next 4.x"
+also: "4.19.0"
 refs: [3342, 3371]

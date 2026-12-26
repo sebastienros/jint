@@ -1,5 +1,5 @@
 page: language
 kind: fix
 title: "using and await using dispose at the specified time"
-also: "the next 4.x"
+also: "4.19.0"
 refs: [4393, 4360]

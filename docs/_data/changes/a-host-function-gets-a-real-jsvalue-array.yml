@@ -1,5 +1,5 @@
 page: host-objects
 kind: fix
 title: "A host function gets a real `JsValue[]` when all arguments are literals"
-also: "the next 4.x"
+also: "4.19.0"
 refs: [5116]
