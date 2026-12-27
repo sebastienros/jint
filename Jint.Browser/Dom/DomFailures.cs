@@ -41,6 +41,7 @@ internal static class DomFailures
         Node target => target,
         Attr attribute => attribute.OwnerElement,
         Collections.DomNamedNodeMap attributes => attributes.Owner,
+        DomSelectOptionsCollection options => options.Select,
         DomRange range => range.Start.Container.Node,
         _ => null,
     };

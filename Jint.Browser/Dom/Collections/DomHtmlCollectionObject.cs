@@ -92,6 +92,13 @@ internal sealed class DomHtmlCollectionObject<T> : DomCollectionBase where T : N
     /// <inheritdoc />
     protected override bool HasIndex(uint index) => ElementAt(index) is not null;
 
+    // HTMLOptionsCollection is the one HTML collection with an indexed setter. It is a mirror of its select, which has the
+    // same one (DomIndexedNodeObject).
+    internal override bool HasIndexSetter => _collection is DomSelectOptionsCollection;
+
+    internal override void SetIndex(uint index, JsValue value)
+        => DomSelectMembers.SetIndexed(DomRealm, ((DomSelectOptionsCollection) (object) _collection).Select, index, value);
+
     /// <summary>
     /// The <paramref name="index"/>th element, in <b>one</b> pass over the collection, or
     /// <see langword="null"/> when it has none there.

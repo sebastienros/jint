@@ -47,8 +47,8 @@ vendored here yet. Its plugin is [`tools/wpt-scoreboard/`](../../tools/wpt-score
 | `domxpath/` | 25 | 0 | 100 | 28 |
 | `domparsing/` | 27 | 0 | 405 | 244 |
 | `css/geometry/` | 26 | 0 | 827 | 35 |
-| `webidl/ecmascript-binding/legacy-platform-object/` | 4 | 0 | 23 | 3 |
-| **total** | **493** | **15** | **68,420** | **449** |
+| `webidl/ecmascript-binding/legacy-platform-object/` | 4 | 0 | 23 | 1 |
+| **total** | **493** | **15** | **68,420** | **447** |
 
 *Measured on Windows.* **Documents** are `.html` files in this repository; **Synthesized** are the
 `<name>.any.html` wrappers `WptServerWrappers` manufactures for a suite's `.any.js` files, which are bytes
@@ -337,7 +337,7 @@ match a focused element inside a frame.
 together, because they ask about one thing from two sides: HTML gives a form and a `select` indexed and named
 properties, and Web IDL says what
 [such an object](https://webidl.spec.whatwg.org/#js-legacy-platform-objects) does with a read, a write, a define
-and a list of its keys. What does not pass is five `NeedsTriage` causes, each a group of the exclusion table:
+and a list of its keys. What does not pass is four `NeedsTriage` causes, each a group of the exclusion table:
 
 - **The case of an autofill field name.** `form-autocomplete.html` writes 55 field names in upper case on an
   `<input>` and expects each back in lower case. HTML's
@@ -349,8 +349,6 @@ and a list of its keys. What does not pass is five `NeedsTriage` causes, each a 
   raw attribute: white space, an unknown field and too many tokens come back as written. Five tests.
 - **The identity of a `RadioNodeList`.** `form.d` is a new list on each read when two controls share the name, and
   one test compares two reads.
-- **The indexed setter of `select`.** An index of an interface with an indexed setter is `writable` and refuses an
-  accessor. HTML gives `HTMLSelectElement` that setter; this browser does not have it. Two tests.
 - **A define on `dataset`.** `Object.defineProperty(element.dataset, …)` makes an ordinary property beside the
   attributes, where Web IDL invokes the named setter and refuses an accessor. One test.
 

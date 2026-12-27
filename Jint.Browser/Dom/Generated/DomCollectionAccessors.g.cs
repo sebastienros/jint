@@ -209,6 +209,8 @@ internal sealed class DomAccessorHTMLSelectElement : DomCollectionAccessor
         value = realm.WrapNodeValue(option);
         return option is not null;
     }
+    internal override bool HasIndexedSetter => true;
+    internal override void SetIndexed(DomRealm realm, object target, uint index, global::Jint.Native.JsValue value) => global::Jint.Browser.Dom.DomSelectMembers.SetIndexed(realm, (global::Jint.HtmlParser.Element) target, index, value);
 }
 
 /// <summary>Native MediaList indexed properties.</summary>

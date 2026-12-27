@@ -342,6 +342,17 @@ public abstract class ArrayLikeObject : ObjectInstance, INamedProjection
     /// </summary>
     protected virtual bool TryDeleteName(string name) => false;
 
+    /// <summary>
+    /// Whether the object has a WebIDL indexed property setter. Its indices are then writable, and an assignment to one or
+    /// a define with a value runs <see cref="SetIndex"/>, also for an index the object does not have yet.
+    /// </summary>
+    internal virtual bool HasIndexSetter => false;
+
+    /// <summary>Runs the indexed property setter. It throws when it refuses the value.</summary>
+    internal virtual void SetIndex(uint index, JsValue value)
+    {
+    }
+
     int INamedProjection.NameCount => NameCount;
     string INamedProjection.NameAt(int index) => NameAt(index);
     bool INamedProjection.TryGetNamedValue(string name, out JsValue value) => TryGetNamedValue(name, out value);
@@ -470,7 +481,7 @@ public abstract class ArrayLikeObject : ObjectInstance, INamedProjection
         if (ArrayInstance.IsArrayIndex(property, out var index))
         {
             return ReadIndex(index, out var value)
-                ? new PropertyDescriptor(value, IndexFlags)
+                ? new PropertyDescriptor(value, HasIndexSetter ? PropertyFlag.ConfigurableEnumerableWritable : IndexFlags)
                 : PropertyDescriptor.Undefined;
         }
 
@@ -568,6 +579,13 @@ public abstract class ArrayLikeObject : ObjectInstance, INamedProjection
     /// </summary>
     public sealed override bool Set(JsValue property, JsValue value, JsValue receiver)
     {
+        // https://webidl.spec.whatwg.org/#legacy-platform-object-set, step 1.1
+        if (HasIndexSetter && ReferenceEquals(this, receiver) && ArrayInstance.IsArrayIndex(property, out var index))
+        {
+            SetIndex(index, value);
+            return true;
+        }
+
         // Indices and `length` are reserved from the named projection. base.Set applies this class's indexed
         // descriptor and either the default own length descriptor or the opt-out host's prototype descriptor.
         // What is left is a name, offered to the projection ahead of the prototype chain and only when the
@@ -633,7 +651,19 @@ public abstract class ArrayLikeObject : ObjectInstance, INamedProjection
     /// </remarks>
     public sealed override bool DefineOwnProperty(JsValue property, PropertyDescriptor desc)
     {
-        if (ArrayInstance.IsArrayIndex(property, out _) || (OwnsLength && CommonProperties.Length.Equals(property)))
+        if (ArrayInstance.IsArrayIndex(property, out var index))
+        {
+            // https://webidl.spec.whatwg.org/#legacy-platform-object-defineownproperty, step 1
+            if (!HasIndexSetter || !desc.IsDataDescriptor())
+            {
+                return false;
+            }
+
+            SetIndex(index, desc.Value ?? Undefined);
+            return true;
+        }
+
+        if (OwnsLength && CommonProperties.Length.Equals(property))
         {
             return false;
         }

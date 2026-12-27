@@ -35,6 +35,17 @@ internal abstract class DomCollectionAccessor
         return false;
     }
 
+    /// <summary>Whether this interface has an indexed property setter, which makes its indices writable.</summary>
+    internal virtual bool HasIndexedSetter => false;
+
+    /// <summary>
+    /// Runs the indexed property setter, for an index the target has and for one it does not have yet. Only asked when
+    /// <see cref="HasIndexedSetter"/>.
+    /// </summary>
+    internal virtual void SetIndexed(DomRealm realm, object target, uint index, JsValue value)
+    {
+    }
+
     /// <summary>Whether this interface has a named property getter at all.</summary>
     internal virtual bool HasNamedGetter => false;
 

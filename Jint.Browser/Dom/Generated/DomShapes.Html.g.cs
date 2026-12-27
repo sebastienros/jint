@@ -4427,6 +4427,17 @@ internal static partial class DomInterfaces
                     return global::Jint.Browser.Dom.DomSelectMembers.Add(self.Realm, self.Target.Select, args, "HTMLOptionsCollection.add");
                 }),
                 length: 1)
+            .Accessor("length",
+                global::Jint.Browser.Dom.DomFailures.Guard("HTMLOptionsCollection.length", static (thisObj, args) =>
+                {
+                    var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.Browser.Dom.DomSelectOptionsCollection>(thisObj, "HTMLOptionsCollection.length");
+                    return global::Jint.Browser.Dom.DomConvert.Number(global::Jint.Browser.Dom.DomSelectMembers.State(self.Realm, self.Target.Select).Options.GetCount(self.Realm.NativeReadCheckpoint, self.Realm.CancellationToken));
+                }),
+                global::Jint.Browser.Dom.DomFailures.GuardMutation("HTMLOptionsCollection.length", static (thisObj, args) =>
+                {
+                    var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.Browser.Dom.DomSelectOptionsCollection>(thisObj, "HTMLOptionsCollection.length");
+                    return global::Jint.Browser.Dom.DomSelectMembers.SetLength(self.Realm, self.Target.Select, global::Jint.Browser.Dom.DomConvert.RequiredUInt32(args, 0, "HTMLOptionsCollection.length"));
+                }))
             .Method("remove",
                 global::Jint.Browser.Dom.DomFailures.GuardMutation("HTMLOptionsCollection.remove", static (thisObj, args) =>
                 {
@@ -4889,6 +4900,13 @@ internal static partial class DomInterfaces
                     var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLSelectElement.form");
                     return self.Realm.Hooks.FormOwner(self.Realm, self.Target);
                 }))
+            .Method("item",
+                global::Jint.Browser.Dom.DomFailures.Guard("HTMLSelectElement.item", static (thisObj, args) =>
+                {
+                    var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLSelectElement.item");
+                    return global::Jint.Browser.Dom.DomSelectMembers.Options(self.Realm, self.Target).Item(global::Jint.Browser.Dom.DomConvert.RequiredUInt32(args, 0, "HTMLSelectElement.item"));
+                }),
+                length: 1)
             .Accessor("labels",
                 global::Jint.Browser.Dom.DomFailures.Guard("HTMLSelectElement.labels", static (thisObj, args) =>
                 {
@@ -4900,6 +4918,11 @@ internal static partial class DomInterfaces
                 {
                     var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLSelectElement.length");
                     return global::Jint.Browser.Dom.DomConvert.Number(global::Jint.Browser.Dom.DomSelectMembers.State(self.Realm, self.Target).Options.GetCount(self.Realm.NativeReadCheckpoint, self.Realm.CancellationToken));
+                }),
+                global::Jint.Browser.Dom.DomFailures.GuardMutation("HTMLSelectElement.length", static (thisObj, args) =>
+                {
+                    var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLSelectElement.length");
+                    return global::Jint.Browser.Dom.DomSelectMembers.SetLength(self.Realm, self.Target, global::Jint.Browser.Dom.DomConvert.RequiredUInt32(args, 0, "HTMLSelectElement.length"));
                 }))
             .Accessor("multiple",
                 global::Jint.Browser.Dom.DomFailures.Guard("HTMLSelectElement.multiple", static (thisObj, args) =>
@@ -4923,6 +4946,13 @@ internal static partial class DomInterfaces
                     var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLSelectElement.name");
                     return global::Jint.Browser.Dom.DomReflected.HTMLSelectElementName.Set(self.Realm, self.Target, args);
                 }))
+            .Method("namedItem",
+                global::Jint.Browser.Dom.DomFailures.Guard("HTMLSelectElement.namedItem", static (thisObj, args) =>
+                {
+                    var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLSelectElement.namedItem");
+                    return global::Jint.Browser.Dom.DomSelectMembers.Options(self.Realm, self.Target).NamedItem(global::Jint.Browser.Dom.DomConvert.RequiredText(args, 0, "HTMLSelectElement.namedItem"));
+                }),
+                length: 1)
             .Accessor("options",
                 global::Jint.Browser.Dom.DomFailures.Guard("HTMLSelectElement.options", static (thisObj, args) =>
                 {

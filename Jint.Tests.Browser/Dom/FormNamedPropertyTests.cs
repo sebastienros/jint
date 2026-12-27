@@ -235,8 +235,7 @@ public sealed class FormNamedPropertyTests
     private static IEnumerable<int> Seeds() => Enumerable.Range(1, 20);
 
     /// <summary>
-    /// A select supports indices and no names. HTML gives it an indexed setter, which is not implemented, so nothing is
-    /// said here about an assignment to an index, through the select or through an object that inherits from it.
+    /// A select supports indices and no names. Its indexed setter is the subject of <see cref="SelectIndexedSetterTests"/>.
     /// </summary>
     [Test]
     public void ASelectAnswersOnlyIndices()

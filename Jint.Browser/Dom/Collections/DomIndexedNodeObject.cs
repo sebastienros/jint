@@ -30,8 +30,9 @@ namespace Jint.Browser.Dom.Collections;
 /// probe this object before they answer an inherited member, and refuse it as a link of a cached prototype
 /// chain. For a select the probe is a look at the key. For a form it is a lookup in the names of its controls
 /// (<see cref="DomFormControlsCollection.Matching"/>); only a name found there walks the tree the form is in.
-/// The elements are read-only and configurable, which is what Web IDL gives a supported index with no setter,
-/// so <c>[[Set]]</c> refuses an assignment to <c>form[0]</c>.
+/// An index of a form is read-only and configurable, which is what Web IDL gives a supported index with no setter, so
+/// <c>[[Set]]</c> refuses an assignment to <c>form[0]</c>. A select has the setter: <c>select[0] = option</c> replaces an
+/// option, and the options collection of the select does the same (<see cref="DomSelectMembers.SetIndexed"/>).
 /// </para>
 /// <para>
 /// <b>The coherence obligation is the one <c>Jint/Native/Object/AGENTS.md</c> states.</b> A name
@@ -59,8 +60,10 @@ internal sealed class DomIndexedNodeObject : DomNodeObject
         if (TryProject(property, out var value, out var enumerable, out var own))
         {
             // https://webidl.spec.whatwg.org/#LegacyPlatformObjectGetOwnProperty, steps 1.2 and 2.1 - a supported index or
-            // name is { writable: false, configurable: true }, and the enumerability is the interface's.
-            var flags = enumerable ? PropertyFlag.NonWritable : PropertyFlag.OnlyConfigurable;
+            // name is configurable, writable when the interface has a setter for it, and the enumerability is the
+            // interface's. An interface with an indexed setter has no names here, so the setter decides for all it answers.
+            var flags = _accessor.HasIndexedSetter ? PropertyFlag.ConfigurableEnumerableWritable
+                : enumerable ? PropertyFlag.NonWritable : PropertyFlag.OnlyConfigurable;
             return value is DomCollectionBase
                 ? new FreshListDescriptor(value, flags)
                 : new PropertyDescriptor(value, flags);
@@ -85,14 +88,20 @@ internal sealed class DomIndexedNodeObject : DomNodeObject
     }
 
     /// <summary>
-    /// https://webidl.spec.whatwg.org/#legacy-platform-object-set. No interface here has a named setter, and the indexed
-    /// one of a select is not implemented, so step 1 does not apply. Step 2 ignores the names: an object that inherits
-    /// from a form can have a property of its own called like a control, and <c>form.method = 'post'</c> reaches the
-    /// attribute that a control called <c>method</c> hides. Without such a setter the assignment ends in
-    /// <see cref="DefineOwnProperty"/> of the receiver, which refuses it when that is the form itself.
+    /// https://webidl.spec.whatwg.org/#legacy-platform-object-set. Step 1 is the indexed setter; no interface here has a
+    /// named one. Step 2 ignores the names: an object that inherits from a form can have a property of its own called like
+    /// a control, and <c>form.method = 'post'</c> reaches the attribute that a control called <c>method</c> hides. Without
+    /// a setter the assignment ends in <see cref="DefineOwnProperty"/> of the receiver, which refuses it when that is the
+    /// form itself.
     /// </summary>
     public override bool Set(JsValue property, JsValue value, JsValue receiver)
     {
+        if (_accessor.HasIndexedSetter && ReferenceEquals(this, receiver) && TryGetIndex(property, out var index))
+        {
+            _accessor.SetIndexed(DomRealm, DomTarget, index, value);
+            return true;
+        }
+
         return TryGetName(property, out _)
             ? OrdinarySetWithOwnDescriptor(property, value, receiver, base.GetOwnProperty(property))
             : base.Set(property, value, receiver);
@@ -101,11 +110,16 @@ internal sealed class DomIndexedNodeObject : DomNodeObject
     /// <summary>https://webidl.spec.whatwg.org/#legacy-platform-object-defineownproperty</summary>
     public override bool DefineOwnProperty(JsValue property, PropertyDescriptor desc)
     {
-        // Step 1.2: a form has no indexed setter, so it takes no property at any index. A select has one that is not
-        // implemented; an index beyond its options stays ordinary there.
-        if (_accessor.HasNamedGetter && TryGetIndex(property, out _))
+        // Step 1: an index takes a value through the indexed setter and nothing else, so it is never an ordinary property.
+        if (TryGetIndex(property, out var index))
         {
-            return false;
+            if (!_accessor.HasIndexedSetter || !desc.IsDataDescriptor())
+            {
+                return false;
+            }
+
+            _accessor.SetIndexed(DomRealm, DomTarget, index, desc.Value ?? Undefined);
+            return true;
         }
 
         // Step 2.2.1. The interface is [LegacyOverrideBuiltIns], so an own property that hides the name does not help:
@@ -121,10 +135,10 @@ internal sealed class DomIndexedNodeObject : DomNodeObject
     /// <summary>https://webidl.spec.whatwg.org/#legacy-platform-object-delete</summary>
     public override bool Delete(JsValue property)
     {
-        // Step 1: a supported index stays.
+        // Step 1: a supported index stays, and there is nothing to delete at any other.
         if (TryGetIndex(property, out var index))
         {
-            return !_accessor.TryGetIndex(DomRealm, DomTarget, index, out _) && base.Delete(property);
+            return !_accessor.TryGetIndex(DomRealm, DomTarget, index, out _);
         }
 
         // Step 2.1: a name that is visible stays, because the interface has no deleter.
@@ -174,13 +188,7 @@ internal sealed class DomIndexedNodeObject : DomNodeObject
             }
         }
 
-        foreach (var key in keys)
-        {
-            if (!key.IsString() || !IsArrayIndex(key.ToString(), out var index) || index >= length)
-            {
-                indices.Add(key);
-            }
-        }
+        indices.AddRange(keys);
         return indices;
     }
 

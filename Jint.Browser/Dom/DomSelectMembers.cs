@@ -41,6 +41,41 @@ internal static class DomSelectMembers
         realm.Engine.Constraints.Check();
         return JsValue.Undefined;
     }
+
+    // https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#dom-htmloptionscollection-length
+    internal static JsValue SetLength(DomRealm realm, Element select, uint length)
+    {
+        State(realm, select).Options.SetLength(length, realm.NativeReadCheckpoint, realm.CancellationToken);
+        realm.Engine.Constraints.Check();
+        return JsValue.Undefined;
+    }
+
+    /// <summary>
+    /// The indexed setter of a select and of its options collection: HTML makes the first run the algorithm of the second
+    /// (https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#dom-htmloptionscollection-setter). An assignment
+    /// is no generated member, so it brings the guard of one with it. The guard needs the select, whose tree changes.
+    /// </summary>
+    internal static void SetIndexed(DomRealm realm, Element select, uint index, JsValue value)
+        => _setIndexed(realm.WrapNode(select), [JsNumber.Create(index), value]);
+
+    private const string IndexedSetter = "HTMLSelectElement[index]";
+
+    private static readonly Func<JsValue, JsValue[], JsValue> _setIndexed = DomFailures.GuardMutation(IndexedSetter, static (thisObj, args) =>
+    {
+        var self = DomBindings.Bind<Element>(thisObj, IndexedSetter);
+        var option = DomBindings.NullableArgument<Element>(args, 1, IndexedSetter, "HTMLOptionElement");
+        State(self.Realm, self.Target).Options.SetIndexed(
+            TypeConverter.ToUint32(args[0]), option, self.Realm.NativeReadCheckpoint, self.Realm.CancellationToken);
+        self.Realm.Engine.Constraints.Check();
+        return JsValue.Undefined;
+    });
+
+    /// <summary>
+    /// The options collection, for the members a select has only as a mirror of it
+    /// (https://html.spec.whatwg.org/multipage/form-elements.html#dom-select-item).
+    /// </summary>
+    internal static DomCollectionBase Options(DomRealm realm, Element select)
+        => (DomCollectionBase) realm.WrapCollection(DomSelectCollection.Of(realm, select, selectedOnly: false));
 }
 
 /// <summary>Native live options projected through the existing HTMLCollection wrapper class.</summary>
