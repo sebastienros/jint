@@ -109,10 +109,9 @@ internal readonly struct DateToken
 /// </remarks>
 internal static class DateUtils
 {
-    private const int FirstYearOfMail = 1969;
     private const string MonthCharacters = "JanuaryFebruaryMarchAprilMayJuneJulyAugustSeptemberOctoberNovemberDecember";
     private const string WeekdayCharacters = "SundayMondayTuesdayWednesdayThursdayFridaySaturday";
-    private const string AlphaZoneCharacters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    private const string AlphaZoneCharacters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
     private const string NumericZoneCharacters = "+-0123456789";
     private const string NumericCharacters = "0123456789";
     private const string TimeCharacters = "0123456789:.AMPamp";
@@ -126,7 +125,7 @@ internal static class DateUtils
 
     static DateUtils()
     {
-        timezones = new Dictionary<string, int>(StringComparer.Ordinal)
+        timezones = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
         {
             { "UT", 0 },
             { "UTC", 0 },
@@ -283,7 +282,8 @@ internal static class DateUtils
         if (year < 100)
             year += (year < 70) ? 2000 : 1900;
 
-        return year >= FirstYearOfMail;
+        // Changed for Jint: mail has no date before 1969, but Date.parse does.
+        return year >= 1969 || token.Length == 4;
     }
 
     /// <remarks>Changed for Jint: mail has no fraction, AM or PM, and a time with one was dropped.</remarks>
@@ -483,8 +483,9 @@ internal static class DateUtils
         if (!TryGetTimeOfDay(tokens[n++], text, out TimeSpan time))
             return false;
 
+        // Changed for Jint: this took a zone it does not know for UTC. The other format decides about it.
         if (!TryGetTimeZone(tokens[n], text, out int tzone))
-            tzone = 0;
+            return false;
 
         int minutes = tzone % 100;
         int hours = tzone / 100;
@@ -504,7 +505,7 @@ internal static class DateUtils
     }
 
 #pragma warning disable CA1859
-    private static bool TryParseUnknownDateFormat(IList<DateToken> tokens, byte[] text, out DateTimeOffset date)
+    private static bool TryParseUnknownDateFormat(IList<DateToken> tokens, byte[] text, out DateTimeOffset date, out bool hasZone)
 #pragma warning restore CA1859
     {
         int? day = null, month = null, year = null, tzone = null;
@@ -512,6 +513,7 @@ internal static class DateUtils
         bool numericMonth = false;
         bool haveWeekday = false;
         bool haveTime = false;
+        bool haveUnknownToken = false;
         TimeSpan offset;
 
         for (int i = 0; i < tokens.Count; i++)
@@ -555,9 +557,8 @@ internal static class DateUtils
                 {
                     if (year == null)
                     {
-                        // Changed for Jint: four digits are a year before 1969 too.
-                        _ = TryGetYear(tokens[i], text, out value);
-                        year = value;
+                        if (TryGetYear(tokens[i], text, out value))
+                            year = value;
                     }
                     else if (tzone == null)
                     {
@@ -601,10 +602,13 @@ internal static class DateUtils
             }
 
             // WTF is this??
+            haveUnknownToken = haveUnknownToken || !tokens[i].IsNumeric;
         }
 
-        // Without a zone the code below takes UTC, but Date.parse means local time. So a year before 1969 needs a zone.
-        if (year == null || month == null || day == null || (tzone == null && year < FirstYearOfMail))
+        hasZone = tzone != null;
+
+        // Changed for Jint: without a zone that is known, an unknown word may be one, such as "JST". V8 has NaN for it too.
+        if (year == null || month == null || day == null || (!hasZone && haveUnknownToken))
         {
             date = new DateTimeOffset();
             return false;
@@ -647,6 +651,7 @@ internal static class DateUtils
     /// <param name="startIndex">The starting index of the input buffer.</param>
     /// <param name="length">The number of bytes in the input buffer to parse.</param>
     /// <param name="date">The parsed date.</param>
+    /// <param name="hasZone">Whether the text names a zone. Without one the date has the offset zero.</param>
     /// <exception cref="System.ArgumentNullException">
     /// <paramref name="buffer"/> is <c>null</c>.
     /// </exception>
@@ -654,7 +659,7 @@ internal static class DateUtils
     /// <paramref name="startIndex"/> and <paramref name="length"/> do not specify
     /// a valid range in the byte array.
     /// </exception>
-    public static bool TryParse(byte[] buffer, int startIndex, int length, out DateTimeOffset date)
+    public static bool TryParse(byte[] buffer, int startIndex, int length, out DateTimeOffset date, out bool hasZone)
     {
         if (buffer == null)
             throw new ArgumentNullException(nameof(buffer));
@@ -667,10 +672,11 @@ internal static class DateUtils
 
         var tokens = new List<DateToken>(TokenizeDate(buffer, startIndex, length));
 
+        hasZone = true;
         if (TryParseStandardDateFormat(tokens, buffer, out date))
             return true;
 
-        if (TryParseUnknownDateFormat(tokens, buffer, out date))
+        if (TryParseUnknownDateFormat(tokens, buffer, out date, out hasZone))
             return true;
 
         date = new DateTimeOffset();
@@ -687,17 +693,18 @@ internal static class DateUtils
     /// <returns><c>true</c>, if the date was successfully parsed, <c>false</c> otherwise.</returns>
     /// <param name="text">The input text.</param>
     /// <param name="date">The parsed date.</param>
+    /// <param name="hasZone">Whether the text names a zone. Without one the date has the offset zero.</param>
     /// <exception cref="System.ArgumentNullException">
     /// <paramref name="text"/> is <c>null</c>.
     /// </exception>
-    public static bool TryParse(string text, out DateTimeOffset date)
+    public static bool TryParse(string text, out DateTimeOffset date, out bool hasZone)
     {
         if (text == null)
             throw new ArgumentNullException(nameof(text));
 
         var buffer = Encoding.UTF8.GetBytes(text);
 
-        return TryParse(buffer, 0, buffer.Length, out date);
+        return TryParse(buffer, 0, buffer.Length, out date, out hasZone);
     }
 }
 

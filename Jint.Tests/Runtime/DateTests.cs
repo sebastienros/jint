@@ -710,7 +710,7 @@ public class DateTests
     [Test]
     public void ParseLeavesNonGrammarYearZeroFormsOnTheLooseParser()
     {
-        _engine.Evaluate("new Date(Date.parse('0000/01/01')).getUTCFullYear()").AsNumber().Should().Be(2000);
+        _engine.Evaluate("new Date(Date.parse('0000/01/01')).getFullYear()").AsNumber().Should().Be(2000);
     }
 
     [Test]
@@ -897,6 +897,35 @@ public class DateTests
     public void ParsesADateBefore1969WithAZoneName(string date, string expected)
     {
         _engine.Evaluate($"new Date('{date}').toISOString()").AsString().Should().Be(expected);
+    }
+
+    /// <summary>
+    /// The format of asctime in C, which only the MimeKit fallback reads. It was UTC, but a date without a zone is local time.
+    /// </summary>
+    [TestCase("Fri May 26 10:00:00 1972", "1972-05-26T14:00:00.000Z")]
+    [TestCase("Fri Jan  7 10:00:00 1972", "1972-01-07T15:00:00.000Z")]
+    [TestCase("Fri May 26 10:00 PM 1972", "1972-05-27T02:00:00.000Z")]
+    [TestCase("Mon May 26 10:00:00 1952", "1952-05-26T14:00:00.000Z")]
+    [TestCase("Fri May 26 10:00:00 UTC 1972", "1972-05-26T10:00:00.000Z")]
+    [TestCase("26 May 1972 10:00:00 utc", "1972-05-26T10:00:00.000Z")]
+    [TestCase("26 May 1972 10:00:00 pst", "1972-05-26T18:00:00.000Z")]
+    [TestCase("Fri May 26 10:00:00 +0200 1972", "1972-05-26T08:00:00.000Z")]
+    public void ParsesADateWithTheYearLastAndNoZoneAsLocalTime(string date, string expected)
+    {
+        var engine = new Engine(options => options.TimeZone = EasternTimeZone());
+        engine.Evaluate($"new Date('{date}').toISOString()").AsString().Should().Be(expected);
+    }
+
+    /// <summary>
+    /// These were read as UTC, hours away from what they say. V8 has NaN for them too.
+    /// </summary>
+    [TestCase("Thu, 30 Jan 2020 08:00:00 JST")]
+    [TestCase("Thu, 30 Jan 2020 08:00:00 CEST")]
+    [TestCase("Thu Jan 30 08:00:00 CET 2020")]
+    [TestCase("2020-1-30 25:00")]
+    public void RejectsADateWithAZoneOrATimeItDoesNotKnow(string date)
+    {
+        double.IsNaN(_engine.Evaluate($"Date.parse('{date}')").AsNumber()).Should().BeTrue();
     }
 
     /// <summary>
