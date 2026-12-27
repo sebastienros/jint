@@ -521,93 +521,7 @@ internal sealed class JintMemberExpression : JintExpression
 
             if (baseValue.IsObject())
             {
-                var baseObject = baseValue.AsObjectNoTypeCheck();
-                // One AND against the pair, then two compares against it. Testing the pair rather than
-                // ShapeMode alone is what keeps the plain arm below identical to what it was before lazy
-                // layout slots existed: an object with no lazy slots takes the same single AND+CMP it always
-                // did, and only an object that can actually hold an unmaterialized slot pays the checked read.
-                var shapeFlags = baseObject._type & (InternalTypes.ShapeMode | InternalTypes.HasLazySlots);
-                if (shapeFlags == InternalTypes.ShapeMode)
-                {
-                    // Shape-keyed read: a matching shape proves the slot index; read it straight out of
-                    // the slot array (no descriptor, no dictionary). Misses re-resolve the slot for the
-                    // new shape; an own-property miss (inherited / absent) falls to the full Get.
-                    var shapeObj = Unsafe.As<JsObject>(baseObject);
-                    var shape = shapeObj.ShapeOf;
-                    if (ReferenceEquals(shape, _cachedShape))
-                    {
-                        return shapeObj.GetSlot(_cachedShapeSlot);
-                    }
-
-                    if (shape.TryGetSlot(determinedProperty.ToString(), out var slot))
-                    {
-                        _cachedShape = shape;
-                        _cachedShapeSlot = slot;
-                        return shapeObj.GetSlot(slot);
-                    }
-
-                    // Slot miss ⇒ no own string property (any non-shapeable property would have deopted).
-                    return ReadAfterOwnMiss(baseObject, determinedProperty, ownMissConfirmed: true);
-                }
-
-                if (shapeFlags == (InternalTypes.ShapeMode | InternalTypes.HasLazySlots))
-                {
-                    // Same cache, same slot indices, one checked read: a slot still holding an
-                    // unmaterialized lazy layout slot runs its factory here and memoizes into the slot.
-                    // _cachedShape/_cachedShapeSlot are deliberately SHARED with the plain arm: a shape maps
-                    // names to slots identically whatever the object's slots currently hold — a lazy layout's
-                    // shape is the very shape an object literal of the same keys interns — and an object
-                    // carrying the flag can never enter the plain arm, so a hit resolved by either arm is
-                    // valid for the other. Once every lazy slot is materialized the flag clears and the
-                    // object is served by the plain arm, indistinguishable from a literal.
-                    var lazyObj = Unsafe.As<JsObject>(baseObject);
-                    var lazyShape = lazyObj.ShapeOf;
-                    if (ReferenceEquals(lazyShape, _cachedShape))
-                    {
-                        return lazyObj.GetSlotForRead(_cachedShapeSlot);
-                    }
-
-                    if (lazyShape.TryGetSlot(determinedProperty.ToString(), out var lazySlot))
-                    {
-                        _cachedShape = lazyShape;
-                        _cachedShapeSlot = lazySlot;
-                        return lazyObj.GetSlotForRead(lazySlot);
-                    }
-
-                    return ReadAfterOwnMiss(baseObject, determinedProperty, ownMissConfirmed: true);
-                }
-
-                if ((baseObject._type & (InternalTypes.PlainObject | InternalTypes.BuiltinShapeMode)) != InternalTypes.Empty)
-                {
-                    // Version-based inline cache: as long as the same object is read and its own-property
-                    // shape (descriptor add/replace/remove) hasn't changed since we cached, the previously
-                    // resolved descriptor reference is still valid — even for configurable properties.
-                    if (ReferenceEquals(baseObject, _cachedReadObject)
-                        && baseObject._propertiesVersion == _cachedReadVersion
-                        && _cachedReadDescriptor is not null)
-                    {
-                        return ObjectInstance.UnwrapJsValue(_cachedReadDescriptor, baseObject);
-                    }
-
-                    var ownDescriptor = baseObject.GetOwnProperty(determinedProperty);
-                    if (!ReferenceEquals(ownDescriptor, PropertyDescriptor.Undefined))
-                    {
-                        _cachedReadObject = baseObject;
-                        _cachedReadVersion = baseObject._propertiesVersion;
-                        _cachedReadDescriptor = ownDescriptor;
-
-                        return ObjectInstance.UnwrapJsValue(ownDescriptor, baseObject);
-                    }
-
-                    // GetOwnProperty already proved the own-property miss for this receiver.
-                    _cachedReadObject = null;
-                    _cachedReadDescriptor = null;
-                    return ReadAfterOwnMiss(baseObject, determinedProperty, ownMissConfirmed: true);
-                }
-
-                _cachedReadObject = null;
-                _cachedReadDescriptor = null;
-                return ReadFromNonPlainReceiver(baseObject, determinedProperty);
+                return ReadMember(baseValue.AsObjectNoTypeCheck(), determinedProperty);
             }
 
             // JsString primitive: skip ToObject's StringInstance allocation for the hot `s.length`
@@ -837,76 +751,7 @@ internal sealed class JintMemberExpression : JintExpression
             var baseObject = baseValue.AsObjectNoTypeCheck();
             thisObject = baseObject;
 
-            // See the read lane: testing the pair keeps the plain arm byte-equivalent, and the sibling arm
-            // below serves the objects that can hold an unmaterialized lazy layout slot.
-            var shapeFlags = baseObject._type & (InternalTypes.ShapeMode | InternalTypes.HasLazySlots);
-            if (shapeFlags == InternalTypes.ShapeMode)
-            {
-                var shapeObj = Unsafe.As<JsObject>(baseObject);
-                var shape = shapeObj.ShapeOf;
-                if (ReferenceEquals(shape, _cachedShape))
-                {
-                    return shapeObj.GetSlot(_cachedShapeSlot);
-                }
-
-                if (shape.TryGetSlot(determinedProperty.ToString(), out var slot))
-                {
-                    _cachedShape = shape;
-                    _cachedShapeSlot = slot;
-                    return shapeObj.GetSlot(slot);
-                }
-
-                // Slot miss ⇒ no own string property (any non-shapeable property would have deopted).
-                return ReadAfterOwnMiss(baseObject, determinedProperty, ownMissConfirmed: true);
-            }
-
-            if (shapeFlags == (InternalTypes.ShapeMode | InternalTypes.HasLazySlots))
-            {
-                // A member call whose callee is a lazy member (`e.body.toString()` resolves the base through
-                // the read lane; `e.decode()` resolves the callee here) materializes it like any other value
-                // observation. Cache fields shared with the plain arm — see the read lane's note.
-                var lazyObj = Unsafe.As<JsObject>(baseObject);
-                var lazyShape = lazyObj.ShapeOf;
-                if (ReferenceEquals(lazyShape, _cachedShape))
-                {
-                    return lazyObj.GetSlotForRead(_cachedShapeSlot);
-                }
-
-                if (lazyShape.TryGetSlot(determinedProperty.ToString(), out var lazySlot))
-                {
-                    _cachedShape = lazyShape;
-                    _cachedShapeSlot = lazySlot;
-                    return lazyObj.GetSlotForRead(lazySlot);
-                }
-
-                return ReadAfterOwnMiss(baseObject, determinedProperty, ownMissConfirmed: true);
-            }
-
-            if ((baseObject._type & (InternalTypes.PlainObject | InternalTypes.BuiltinShapeMode)) != InternalTypes.Empty)
-            {
-                if (ReferenceEquals(baseObject, _cachedReadObject)
-                    && baseObject._propertiesVersion == _cachedReadVersion
-                    && _cachedReadDescriptor is not null)
-                {
-                    return ObjectInstance.UnwrapJsValue(_cachedReadDescriptor, baseObject);
-                }
-
-                var ownDescriptor = baseObject.GetOwnProperty(determinedProperty);
-                if (!ReferenceEquals(ownDescriptor, PropertyDescriptor.Undefined))
-                {
-                    _cachedReadObject = baseObject;
-                    _cachedReadVersion = baseObject._propertiesVersion;
-                    _cachedReadDescriptor = ownDescriptor;
-                    return ObjectInstance.UnwrapJsValue(ownDescriptor, baseObject);
-                }
-
-                // GetOwnProperty already proved the own-property miss for this receiver.
-                _cachedReadObject = null;
-                _cachedReadDescriptor = null;
-                return ReadAfterOwnMiss(baseObject, determinedProperty, ownMissConfirmed: true);
-            }
-
-            return ReadFromNonPlainReceiver(baseObject, determinedProperty);
+            return ReadMember(baseObject, determinedProperty);
         }
 
         if (_stringReceiverCallEligible && baseValue.IsString())
@@ -946,6 +791,100 @@ internal sealed class JintMemberExpression : JintExpression
 
         thisObject = baseValue;
         return null;
+    }
+
+    /// <summary>
+    /// The read of a member of an object, for the read lane (<see cref="GetValue"/>) and the call lane
+    /// (<see cref="GetCalleeForCall"/>): the own-property caches first, then the inherited one.
+    /// <para>
+    /// It is inlined because it is most of both callers, which run for almost every member a script touches; before
+    /// they shared it, each had a copy of these lines. What a hit does not need is behind a call.
+    /// </para>
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private JsValue ReadMember(ObjectInstance baseObject, JsString property)
+    {
+        // One AND against the pair, then two compares against it. Testing the pair rather than
+        // ShapeMode alone is what keeps the plain arm below identical to what it was before lazy
+        // layout slots existed: an object with no lazy slots takes the same single AND+CMP it always
+        // did, and only an object that can actually hold an unmaterialized slot pays the checked read.
+        var shapeFlags = baseObject._type & (InternalTypes.ShapeMode | InternalTypes.HasLazySlots);
+        if (shapeFlags == InternalTypes.ShapeMode)
+        {
+            // Shape-keyed read: a matching shape proves the slot index; read it straight out of
+            // the slot array (no descriptor, no dictionary).
+            var shapeObj = Unsafe.As<JsObject>(baseObject);
+            return ReferenceEquals(shapeObj.ShapeOf, _cachedShape)
+                ? shapeObj.GetSlot(_cachedShapeSlot)
+                : ReadShapedMember(shapeObj, property);
+        }
+
+        if (shapeFlags == (InternalTypes.ShapeMode | InternalTypes.HasLazySlots))
+        {
+            // Same cache, same slot indices, one checked read: a slot still holding an
+            // unmaterialized lazy layout slot runs its factory here and memoizes into the slot.
+            // _cachedShape/_cachedShapeSlot are deliberately SHARED with the plain arm: a shape maps
+            // names to slots identically whatever the object's slots currently hold — a lazy layout's
+            // shape is the very shape an object literal of the same keys interns — and an object
+            // carrying the flag can never enter the plain arm, so a hit resolved by either arm is
+            // valid for the other. Once every lazy slot is materialized the flag clears and the
+            // object is served by the plain arm, indistinguishable from a literal.
+            var lazyObj = Unsafe.As<JsObject>(baseObject);
+            return ReferenceEquals(lazyObj.ShapeOf, _cachedShape)
+                ? lazyObj.GetSlotForRead(_cachedShapeSlot)
+                : ReadShapedMember(lazyObj, property);
+        }
+
+        if ((baseObject._type & (InternalTypes.PlainObject | InternalTypes.BuiltinShapeMode)) != InternalTypes.Empty)
+        {
+            // Version-based inline cache: as long as the same object is read and its own-property
+            // shape (descriptor add/replace/remove) hasn't changed since we cached, the previously
+            // resolved descriptor reference is still valid — even for configurable properties.
+            if (ReferenceEquals(baseObject, _cachedReadObject)
+                && baseObject._propertiesVersion == _cachedReadVersion
+                && _cachedReadDescriptor is not null)
+            {
+                return ObjectInstance.UnwrapJsValue(_cachedReadDescriptor, baseObject);
+            }
+
+            var ownDescriptor = baseObject.GetOwnProperty(property);
+            if (!ReferenceEquals(ownDescriptor, PropertyDescriptor.Undefined))
+            {
+                _cachedReadObject = baseObject;
+                _cachedReadVersion = baseObject._propertiesVersion;
+                _cachedReadDescriptor = ownDescriptor;
+
+                return ObjectInstance.UnwrapJsValue(ownDescriptor, baseObject);
+            }
+
+            // GetOwnProperty already proved the own-property miss for this receiver.
+            _cachedReadObject = null;
+            _cachedReadDescriptor = null;
+            return ReadAfterOwnMiss(baseObject, property, ownMissConfirmed: true);
+        }
+
+        _cachedReadObject = null;
+        _cachedReadDescriptor = null;
+        return ReadFromNonPlainReceiver(baseObject, property);
+    }
+
+    /// <summary>
+    /// The rest of a read whose receiver is in shape mode with another shape than the cached one: resolves the slot for
+    /// this shape and caches it. The checked slot read serves both arms of <see cref="ReadMember"/>.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private JsValue ReadShapedMember(JsObject receiver, JsString property)
+    {
+        var shape = receiver.ShapeOf;
+        if (shape.TryGetSlot(property.ToString(), out var slot))
+        {
+            _cachedShape = shape;
+            _cachedShapeSlot = slot;
+            return receiver.GetSlotForRead(slot);
+        }
+
+        // Slot miss ⇒ no own string property (any non-shapeable property would have deopted).
+        return ReadAfterOwnMiss(receiver, property, ownMissConfirmed: true);
     }
 
     /// <summary>
