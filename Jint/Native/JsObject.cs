@@ -278,8 +278,9 @@ public sealed partial class JsObject : ObjectInstance
         // enumerable CEW data property (no getters, no non-enumerables), the exact set spread copies —
         // carry no symbol properties (those live in _symbols, outside the shape; spread would copy the
         // enumerable ones, so decline and let the caller stream them), and share this object's prototype.
-        // The interned shape is rooted per prototype (Engine.GetEmptyShape), so a shape whose root belongs
-        // to a different prototype must never be installed here.
+        // The prototype check keeps layouts in the transition tree of their own prototype
+        // (Engine.GetEmptyShape). It is not a proof: a source whose prototype was changed keeps a shape of
+        // another tree. Installing that one is harmless, because a shape only maps keys to slots.
         //
         // A source with lazy layout slots is also refused: the raw slot copy below would clone the
         // unmaterialized sentinel into the target, so the factory would run once per derived object (or,

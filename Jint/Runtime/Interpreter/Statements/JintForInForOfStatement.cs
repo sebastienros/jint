@@ -1665,10 +1665,8 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         suspendable.IsResuming = false;
         suspendable.Data.Clear(this);
 
-        // Undo exactly the suspension that was armed, and nothing else: the async-function branch is
-        // preferred there (both fields can be set on one context — UpdateAsyncFunction carries the
-        // generator's over), so clearing an async generator's yield node here when a function was
-        // what suspended would discard a suspension point that is still live.
+        // Undo the suspension that was armed. A context carries at most one suspendable (see
+        // ExecutionContext.Suspendable), so at most one of the two is there and their order does not matter.
         var asyncFn = engine.ExecutionContext.AsyncFunction;
         if (asyncFn is not null)
         {

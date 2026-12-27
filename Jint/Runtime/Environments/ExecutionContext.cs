@@ -58,7 +58,9 @@ internal readonly struct ExecutionContext
     public bool AsyncSuspended => AsyncFunction?._state == AsyncFunctionState.SuspendedAwait;
 
     /// <summary>
-    /// Returns the active suspendable (Generator, AsyncFunction, or AsyncGenerator) if any.
+    /// Returns the active suspendable (Generator, AsyncFunction, or AsyncGenerator) if any. At most one of the
+    /// three is set: a call and a module start a context with none, and the start of the generator, async function
+    /// or async generator then sets its own (<c>ExecutionContextSuspendableTests</c>).
     /// </summary>
     public ISuspendable? Suspendable
     {

@@ -5,8 +5,8 @@ namespace Jint.Native.Object;
 
 /// <summary>
 /// A hidden class ("shape") describing the string-keyed own-property layout shared by all plain
-/// objects with the same prototype that were given the same properties, in the same order, with the
-/// same attributes. The values themselves live in a per-instance <c>JsValue[]</c> slot array on the
+/// objects created with the same prototype that were given the same properties, in the same order, with
+/// the same attributes. The values themselves live in a per-instance <c>JsValue[]</c> slot array on the
 /// <see cref="ObjectInstance"/>; the shape only maps each property name to its slot index, so a
 /// thousand <c>{a,b,c}</c> literals share one immutable <see cref="Shape"/> and allocate no
 /// <see cref="Jint.Runtime.Descriptors.PropertyDescriptor"/> per property.
@@ -18,10 +18,15 @@ namespace Jint.Native.Object;
 /// monomorphic across objects).
 /// </para>
 /// <para>
+/// A shape does not say what prototype an object has now. The prototype chooses the root when the object is
+/// created, and <see cref="ObjectInstance.SetPrototypeOf"/> leaves the shape as it is. So a cache that
+/// compares shapes also compares the prototype when its answer depends on it, as the shape-add cache of
+/// <see cref="Jint.Runtime.Interpreter.Expressions.JintMemberExpression"/> does.
+/// </para>
+/// <para>
 /// v1 scope: every shape property is a configurable + enumerable + writable data property. Anything
-/// else (accessors, non-default attributes, deletes, freeze/seal, prototype changes) makes the owning
-/// object fall back to the legacy dictionary representation via
-/// <see cref="ObjectInstance.ConvertToDictionaryMode"/>.
+/// else (accessors, non-default attributes, deletes, freeze/seal) makes the owning object fall back to the
+/// legacy dictionary representation via <see cref="ObjectInstance.ConvertToDictionaryMode"/>.
 /// </para>
 /// </summary>
 internal sealed class Shape

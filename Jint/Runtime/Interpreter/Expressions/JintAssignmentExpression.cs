@@ -25,7 +25,7 @@ internal sealed class JintAssignmentExpression : JintExpression
     private readonly bool _rightIsLiteral;
 
     // Slot-location cache for the discard-mode fast path; see SlotLocationCache for the
-    // validity reasoning (with-statement shadowing, pooling, cross-engine sharing).
+    // validity reasoning (with-statement shadowing, pooling, sharing by function instances).
     private SlotLocationCache _slotCache;
 
     /// <summary>
