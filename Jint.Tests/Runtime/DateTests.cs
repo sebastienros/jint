@@ -163,19 +163,25 @@ public class DateTests
         engine.Evaluate("new Date(2022,1,1)").ToString().Should().Be(expected);
     }
 
-    [Test]
-    public void ToStringUsesDaylightNameWhenInDst()
+    /// <summary>
+    /// New York's zone. .NET Framework knows it only under the name that Windows gives it.
+    /// </summary>
+    private static TimeZoneInfo EasternTimeZone()
     {
-        TimeZoneInfo timeZoneInfo;
         try
         {
-            timeZoneInfo = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
+            return TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
         }
         catch (TimeZoneNotFoundException)
         {
-            timeZoneInfo = TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
+            return TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
         }
+    }
 
+    [Test]
+    public void ToStringUsesDaylightNameWhenInDst()
+    {
+        var timeZoneInfo = EasternTimeZone();
         var engine = new Engine(options => options.TimeZone = timeZoneInfo);
 
         // The zone's own names, which Windows gives in the OS display language ("Eastern Summer Time" on an
@@ -193,16 +199,7 @@ public class DateTests
     [Test]
     public void ToLocaleStringUsesShortTimeZoneAbbreviation()
     {
-        TimeZoneInfo timeZoneInfo;
-        try
-        {
-            timeZoneInfo = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
-        }
-        catch (TimeZoneNotFoundException)
-        {
-            timeZoneInfo = TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
-        }
-
+        var timeZoneInfo = EasternTimeZone();
         var engine = new Engine(options => options.TimeZone = timeZoneInfo);
 
         const string script = """
@@ -651,7 +648,7 @@ public class DateTests
     [TestCase("+012020-07-01T10:00:00", "12020, 6, 1, 10")]
     public void ParseReadsATimeWithoutAnOffsetAsLocalTime(string input, string components)
     {
-        var engine = new Engine(options => options.TimeZone = TimeZoneInfo.FindSystemTimeZoneById("America/New_York"));
+        var engine = new Engine(options => options.TimeZone = EasternTimeZone());
         engine.Evaluate($"Date.parse('{input}') === new Date({components}).getTime()").AsBoolean().Should().BeTrue();
     }
 
