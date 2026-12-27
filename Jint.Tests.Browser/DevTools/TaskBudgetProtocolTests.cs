@@ -75,6 +75,36 @@ public class TaskBudgetProtocolTests
     }
 
     /// <summary>
+    /// The memory limit ends what earlier turns left pending too, so a command that waits since then is answered with
+    /// the limit rather than left waiting. A client puts no timeout of its own on it.
+    /// </summary>
+    [Test]
+    public async Task APromiseFromAnEarlierTurnIsAnsweredWhenTheMemoryLimitEndsIt()
+    {
+        await using var session = await PageSession.CreateAsync(options: new BrowserOptions { MemoryLimit = 4_000_000 });
+        var attachment = await session.OpenPageAsync();
+        var reply = session.SendAsync(
+            "Runtime.evaluate",
+            """{"expression":"new Promise(resolve => { globalThis.settle = resolve; })","returnByValue":true,"awaitPromise":true}""",
+            attachment);
+
+        var overrun = await session.ResultAsync(
+            "Runtime.evaluate",
+            """{"expression":"var kept = []; for (var i = 0; i < 100000; i++) { kept.push(new Array(4096).fill(i)); }"}""",
+            attachment);
+        AssertNamesTheMemoryLimit(overrun);
+        await session.EvaluateAsync("settle('done')", attachment);
+
+        var completed = await Task.WhenAny(reply, Task.Delay(TestBudgets.WedgeCeiling));
+        completed.Should().BeSameAs(reply, "the reaction the command waits on is gone");
+        AssertNamesTheMemoryLimit((await reply).GetProperty("result"));
+
+        static void AssertNamesTheMemoryLimit(JsonElement result)
+            => result.GetProperty("exceptionDetails").GetProperty("exception").GetProperty("description").GetString()
+                .Should().Contain("BrowserOptions.MemoryLimit");
+    }
+
+    /// <summary>
     /// The context is not destroyed: no <c>executionContextDestroyed</c> or <c>executionContextsCleared</c>
     /// reaches the client, and the next command runs in the same document, against the same context.
     /// </summary>

@@ -845,6 +845,74 @@ public class HostMemoryLimitTests
         engine.Evaluate("survived").AsNumber().Should().Be(1);
     }
 
+    /// <summary>
+    /// A reaction on a promise that is still pending is in no queue the teardown empties. Left behind, it runs when a
+    /// later operation settles the promise, and that operation fails for what the aborted one had allocated.
+    /// </summary>
+    [Test]
+    public void AReactionOfAnAbortedOperationDoesNotRunWhenALaterOperationSettlesThePromise(
+        [Values("gate.then(() => mark());", "(async () => { await gate; mark(); })();")] string register,
+        [Values] bool aborted)
+    {
+        var allocations = new List<byte[]>();
+        var ran = false;
+        var engine = CreateEngine(allocations);
+        engine.SetValue("mark", new Action(() => ran = true));
+        engine.Execute("var settle; var gate = new Promise(resolve => { settle = resolve; });");
+
+        var failure = Caught.Exception(() => engine.Execute(register + (aborted ? "allocate(); allocate();" : "allocate();")));
+        (failure is MemoryLimitExceededException).Should().Be(aborted);
+
+        Invoking(() => engine.Execute("settle();")).Should().NotThrow();
+        ran.Should().Be(!aborted);
+        engine.Evaluate("var later = 0; gate.then(() => { later = 1; }); later").AsNumber().Should().Be(0);
+        engine.Evaluate("later").AsNumber().Should().Be(1);
+    }
+
+    /// <summary>
+    /// The callback runs on a thread of its own while the call waits, and the host keeps its failure to itself. What
+    /// the call waits for was dropped with everything else that was pending, so without a failure of its own it would
+    /// run into <c>PromiseTimeout</c>, which names the wrong cause.
+    /// </summary>
+    [Test]
+    public async Task ACallThatWaitsFailsWithTheLimitThatEndedWhatItWaitsFor(
+        [Values("EvaluateAsync", "InvokeAsync", "UnwrapIfPromise")] string entry)
+    {
+        var allocations = new List<byte[]>();
+        Exception? swallowed = null;
+        using var waiting = new ManualResetEventSlim(initialState: entry != "UnwrapIfPromise");
+        var engine = CreateEngine(allocations);
+        engine.SetValue("schedule", new Func<Func<int>, Task<int>>(callback => Task.Run(() =>
+        {
+            waiting.Wait(TestBudgets.WedgeCeiling);
+            swallowed = Caught.Exception(() => callback());
+            return 1;
+        })));
+        engine.Execute("async function run() { return await schedule(() => { allocate(); allocate(); return 1; }); }");
+
+        Exception? failure;
+        switch (entry)
+        {
+            case "EvaluateAsync":
+                failure = await Caught.ExceptionAsync(() => engine.EvaluateAsync("run()"));
+                break;
+            case "InvokeAsync":
+                failure = await Caught.ExceptionAsync(() => engine.InvokeAsync("run"));
+                break;
+            default:
+                // Two calls, so the engine is free in between: only a job of the wait itself lets the callback start.
+                var pending = engine.Evaluate("run()");
+                engine.Tasks.Post(waiting.Set);
+                failure = Caught.Exception(() => pending.UnwrapIfPromise());
+                break;
+        }
+
+        swallowed.Should().BeOfType<MemoryLimitExceededException>();
+        failure.Should().BeOfType<MemoryLimitExceededException>()
+            .Which.Message.Should().EndWith("This ended all pending work of the engine, including what this call waits for.");
+        engine.Evaluate("1 + 1").AsNumber().Should().Be(2);
+    }
+
 #if NET8_0_OR_GREATER
     [Test]
     public void AnAllocationFailureDiscardsTheTimersTheFailedOperationScheduled()

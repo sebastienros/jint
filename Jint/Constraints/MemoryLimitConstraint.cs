@@ -177,7 +177,7 @@ public sealed class MemoryLimitConstraint : Constraint
             }
 
             state.Exceeded = true;
-            Throw.MemoryLimitExceededException(message, Abort());
+            Throw.MemoryLimitExceededException(message, Abort(message));
         }
     }
 
@@ -188,7 +188,7 @@ public sealed class MemoryLimitConstraint : Constraint
     /// second teardown from inside the first. One is what this path promises; the flag is what makes that
     /// true whatever the host does.
     /// </summary>
-    private Exception? Abort()
+    private Exception? Abort(string message)
     {
         if (_aborting || _engine is not { } engine)
         {
@@ -198,7 +198,7 @@ public sealed class MemoryLimitConstraint : Constraint
         _aborting = true;
         try
         {
-            return engine.AbortMemoryLimitedOperation();
+            return engine.AbortMemoryLimitedOperation(message);
         }
         finally
         {

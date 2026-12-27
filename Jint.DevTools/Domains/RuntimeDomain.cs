@@ -665,6 +665,9 @@ internal sealed partial class RuntimeDomain : RuntimeDomainBase, IBindingListene
         // timeout off it and what has the mailbox answer it when the engine is replaced (#4590) -- or when an
         // execution limit stops the turn the reaction was queued in (#4619).
         context.MarkAwaitingScript(stop => completion.TrySetResult(Stopped(stop, build)));
+        _target.EndWithPendingWork(
+            completion,
+            (wait, exception) => wait.TrySetResult(Stopped(_target.DescribeExecutionStop(exception) ?? exception.Message, build)));
         return new ValueTask<TResponse>(completion.Task);
     }
 

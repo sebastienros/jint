@@ -1,0 +1,4 @@
+page: limits
+kind: fix
+title: "A call waiting on work that `LimitMemory` ended fails at once"
+refs: [5160]

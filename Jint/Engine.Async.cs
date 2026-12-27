@@ -424,6 +424,7 @@ public partial class Engine
         // and all of it runs synchronously up to the first await, so the count is already raised by the time
         // the caller holds the Task.
         Interlocked.Increment(ref _pendingAsyncOperations);
+        var generation = eventLoop.Generation;
         try
         {
             while (promise.State == PromiseState.Pending)
@@ -437,6 +438,7 @@ public partial class Engine
                     ThrowIfRetired();
                 }
 
+                eventLoop.ThrowIfCycleEnded(generation);
                 ThrowIfSettlementCancelled(cancellationToken, effectiveCt);
 
                 // Truly async wait — releases the thread back to the pool.

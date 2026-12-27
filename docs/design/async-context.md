@@ -689,7 +689,7 @@ benchmark unless they modify a shared file.
 
 ### 7.2 The eight bytes on `PromiseReaction`
 
-`PromiseReaction` (`Jint/Native/Promise/PromiseTypes.cs:16`) is an `internal sealed record` with four fields.
+`PromiseReaction` (`Jint/Native/Promise/PromiseTypes.cs`) is an `internal sealed record` with six fields.
 Adding `AsyncContextMapping? Mapping` costs 8 bytes on every reaction — two per `.then()`, two per `await`,
 allocated on Jint's hottest asynchronous path, paid by every embedder whether or not AsyncContext is used.
 

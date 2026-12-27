@@ -15,6 +15,8 @@ a host sets limits is in [the guide](../../docs/_content/guide/constraints.md).
   `Engine.EnterExecutionContext` start the clock. A new way in has to pass one of them.
 - **A new wait goes through `Engine.WaitForWork`**, which stops the clock while it waits, and takes its deadline from
   `Engine.GetWaitTimestamp`.
+- **A wait for a promise or a load ends with its cycle.** `LimitMemory` and a restored snapshot drop what would settle it, so call
+  `EventLoop.ThrowIfCycleEnded` in the loop, or `EventLoop.EndWithCycle` for a wait on another thread. It waits for ever otherwise.
 
 ### Bounding a host-driven sequence
 

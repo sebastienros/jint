@@ -205,21 +205,21 @@ internal static class PromiseOperations
         }
 
         var wasAlreadyHandled = promise.PromiseIsHandled;
-        var memoryState = engine.CaptureMemoryLimitState();
+        var registration = engine.CaptureEventLoopRegistration();
 
         switch (promise.State)
         {
             case PromiseState.Pending:
-                (promise.PromiseFulfillReactions ??= new List<PromiseReaction>()).Add(new PromiseReaction(ReactionType.Fulfill, resultCapability, onFulfilled, MemoryState: memoryState));
-                (promise.PromiseRejectReactions ??= new List<PromiseReaction>()).Add(new PromiseReaction(ReactionType.Reject, resultCapability, onRejected, MemoryState: memoryState));
+                (promise.PromiseFulfillReactions ??= new List<PromiseReaction>()).Add(new PromiseReaction(ReactionType.Fulfill, registration.Generation, resultCapability, onFulfilled, MemoryState: registration.MemoryState));
+                (promise.PromiseRejectReactions ??= new List<PromiseReaction>()).Add(new PromiseReaction(ReactionType.Reject, registration.Generation, resultCapability, onRejected, MemoryState: registration.MemoryState));
                 break;
 
             case PromiseState.Fulfilled:
-                engine.AddToEventLoop(new PromiseReaction(ReactionType.Fulfill, resultCapability, onFulfilled, MemoryState: memoryState), promise.Value);
+                engine.AddToEventLoop(new PromiseReaction(ReactionType.Fulfill, registration.Generation, resultCapability, onFulfilled, MemoryState: registration.MemoryState), promise.Value);
 
                 break;
             case PromiseState.Rejected:
-                engine.AddToEventLoop(new PromiseReaction(ReactionType.Reject, resultCapability, onRejected, MemoryState: memoryState), promise.Value);
+                engine.AddToEventLoop(new PromiseReaction(ReactionType.Reject, registration.Generation, resultCapability, onRejected, MemoryState: registration.MemoryState), promise.Value);
 
                 break;
             default:
@@ -270,21 +270,21 @@ internal static class PromiseOperations
     private static void PerformPromiseThenWithJobCallback(Engine engine, JsPromise promise, IPromiseContinuation continuation)
     {
         var wasAlreadyHandled = promise.PromiseIsHandled;
-        var memoryState = engine.CaptureMemoryLimitState();
+        var registration = engine.CaptureEventLoopRegistration();
 
         switch (promise.State)
         {
             case PromiseState.Pending:
-                (promise.PromiseFulfillReactions ??= new List<PromiseReaction>()).Add(new PromiseReaction(ReactionType.Fulfill, Capability: null, Handler: null, continuation, memoryState));
-                (promise.PromiseRejectReactions ??= new List<PromiseReaction>()).Add(new PromiseReaction(ReactionType.Reject, Capability: null, Handler: null, continuation, memoryState));
+                (promise.PromiseFulfillReactions ??= new List<PromiseReaction>()).Add(new PromiseReaction(ReactionType.Fulfill, registration.Generation, Capability: null, Handler: null, continuation, registration.MemoryState));
+                (promise.PromiseRejectReactions ??= new List<PromiseReaction>()).Add(new PromiseReaction(ReactionType.Reject, registration.Generation, Capability: null, Handler: null, continuation, registration.MemoryState));
                 break;
 
             case PromiseState.Fulfilled:
-                engine.AddToEventLoop(new PromiseReaction(ReactionType.Fulfill, Capability: null, Handler: null, continuation, memoryState), promise.Value);
+                engine.AddToEventLoop(new PromiseReaction(ReactionType.Fulfill, registration.Generation, Capability: null, Handler: null, continuation, registration.MemoryState), promise.Value);
                 break;
 
             case PromiseState.Rejected:
-                engine.AddToEventLoop(new PromiseReaction(ReactionType.Reject, Capability: null, Handler: null, continuation, memoryState), promise.Value);
+                engine.AddToEventLoop(new PromiseReaction(ReactionType.Reject, registration.Generation, Capability: null, Handler: null, continuation, registration.MemoryState), promise.Value);
                 break;
 
             default:

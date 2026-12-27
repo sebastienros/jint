@@ -15,8 +15,19 @@ internal enum ReactionType
     Reject
 }
 
+/// <summary>
+/// What <c>then</c> or <c>await</c> leaves on a promise, and the state of the job its settlement makes.
+/// https://tc39.es/ecma262/#sec-performpromisethen
+/// </summary>
+/// <remarks>
+/// <c>Generation</c> is the evaluation cycle of the registration (<see cref="Engine.EventLoopGeneration"/>), and the
+/// job is stamped with it. A promise can outlive its cycle and be settled by script of the next one, and stamped with
+/// that one's number the job would pass the fence. It is a field of its own rather than an
+/// <see cref="Runtime.EventLoopRegistration"/>, whose padding would make every reaction eight bytes larger.
+/// </remarks>
 internal sealed record PromiseReaction(
     ReactionType Type,
+    int Generation,
     PromiseCapability? Capability,
     JsValue? Handler,
     IPromiseContinuation? Continuation = null,

@@ -323,6 +323,12 @@ internal sealed record EventLoop
     private int _generation;
     private int _retired;
 
+    /// <summary>Why the last cycle ended, for a wait that finds the generation moved on.</summary>
+    private Func<Exception>? _cycleEndReason;
+
+    /// <summary>What tells the waits of the current cycle that it ended. Made by the first of them.</summary>
+    private CancellationTokenSource? _cycleEnd;
+
     internal int Generation => Volatile.Read(ref _generation);
 
     /// <summary>
@@ -331,7 +337,64 @@ internal sealed record EventLoop
     /// both run on the engine thread, so there is no window in which a settle enqueued by a background
     /// thread can be mistaken for current work.
     /// </summary>
-    internal void NextGeneration() => Interlocked.Increment(ref _generation);
+    /// <param name="reason">Makes the exception for a host that still waits for something of the ended cycle.</param>
+    internal void NextGeneration(Func<Exception> reason)
+    {
+        // First, so that whoever sees the new generation sees why.
+        _cycleEndReason = reason;
+        Interlocked.Increment(ref _generation);
+        Interlocked.Exchange(ref _cycleEnd, null)?.Cancel();
+    }
+
+    /// <summary>
+    /// Fails a wait for a promise or a load once the cycle it began in has ended: what would have settled it was
+    /// dropped with the cycle, so the wait would only run into its timeout, or never end.
+    /// </summary>
+    /// <param name="generation">The <see cref="Generation"/> the wait began in.</param>
+    internal void ThrowIfCycleEnded(int generation)
+    {
+        if (Generation != generation)
+        {
+            throw _cycleEndReason!();
+        }
+    }
+
+    /// <summary>
+    /// The same for a host that waits on another thread for a reaction to complete <paramref name="wait"/>: runs
+    /// <paramref name="end"/> if the current cycle ends first. Call it on the engine's thread, where
+    /// <paramref name="end"/> runs too.
+    /// </summary>
+    /// <param name="wait">
+    /// The wait, made with <see cref="TaskCreationOptions.RunContinuationsAsynchronously"/>: the end of a cycle is no
+    /// place for host code.
+    /// </param>
+    /// <param name="end">Completes the wait with what ended the cycle.</param>
+    internal void EndWithCycle<T>(TaskCompletionSource<T> wait, Action<TaskCompletionSource<T>, Exception> end)
+    {
+        _cycleEnd ??= new CancellationTokenSource();
+        var registration = _cycleEnd.Token.Register(() =>
+        {
+            try
+            {
+                end(wait, _cycleEndReason!());
+            }
+            catch (Exception exception)
+            {
+                wait.TrySetException(exception);
+            }
+
+            // Read, so that a wait its caller has given up on does not count as an unobserved failure.
+            _ = wait.Task.Exception;
+        });
+
+        // A page or a pooled engine can stay in one cycle for ever, so a wait that ended leaves nothing behind.
+        _ = wait.Task.ContinueWith(
+            static (_, state) => ((CancellationTokenRegistration) state!).Dispose(),
+            registration,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
 
     public bool IsEmpty => !HasPendingJobs;
 

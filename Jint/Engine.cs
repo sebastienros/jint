@@ -2862,7 +2862,7 @@ public sealed partial class Engine : IDisposable
     /// and its host-stream bridges would otherwise go on running, on an engine whose budget the very next
     /// check fails again, with an open file handle each. Discarding them here is what makes the limit end
     /// the work rather than merely report on it, and the generation bump is the fence for the completions
-    /// that are still in flight on other threads.
+    /// that are still in flight on other threads and for the reactions waiting on promises that are still pending.
     /// </para>
     /// <para>
     /// The teardown is best-effort: it runs host code (a worker host learning its connection ended, a host
@@ -2872,8 +2872,9 @@ public sealed partial class Engine : IDisposable
     /// reason: half a teardown must not leave the previous cycle's completions looking current.
     /// </para>
     /// </remarks>
+    /// <param name="message">The failure of the operation, for a host that waits for something else of the cycle.</param>
     /// <returns>Whatever the teardown threw, or <see langword="null"/>.</returns>
-    internal Exception? AbortMemoryLimitedOperation()
+    internal Exception? AbortMemoryLimitedOperation(string message)
     {
         Exception? cleanupFailure = null;
         try
@@ -2886,7 +2887,8 @@ public sealed partial class Engine : IDisposable
         }
         finally
         {
-            EventLoop.NextGeneration();
+            EventLoop.NextGeneration(() => new MemoryLimitExceededException(
+                message + ". This ended all pending work of the engine, including what this call waits for."));
         }
 
         return cleanupFailure;
@@ -3304,12 +3306,14 @@ public sealed partial class Engine : IDisposable
 
     /// <summary>
     /// Enqueues a promise reaction job without allocating a closure: the (reaction, argument)
-    /// pair is the job's state. See <see cref="EventLoopJob"/>.
+    /// pair is the job's state. See <see cref="EventLoopJob"/>. The job belongs to the cycle that registered the
+    /// reaction rather than to the one settling the promise, so a reaction left over from an ended cycle is dropped
+    /// where every other stale job is.
     /// </summary>
     internal void AddToEventLoop(PromiseReaction reaction, JsValue value)
     {
         if (IsRetired) return;
-        _eventLoop.Enqueue(new EventLoopJob(reaction, value, _eventLoop.Generation, reaction.MemoryState));
+        _eventLoop.Enqueue(new EventLoopJob(reaction, value, reaction.Generation, reaction.MemoryState));
     }
 
     /// <summary>
@@ -3382,17 +3386,19 @@ public sealed partial class Engine : IDisposable
         }
         finally
         {
-            _eventLoop.NextGeneration();
+            _eventLoop.NextGeneration(static () => new InvalidOperationException(RetiredMessage));
             _eventLoop.Signal();
         }
     }
+
+    private const string RetiredMessage = "The engine has been retired and cannot run more work.";
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void ThrowIfRetired()
     {
         if (IsRetired)
         {
-            Throw.InvalidOperationException("The engine has been retired and cannot run more work.");
+            Throw.InvalidOperationException(RetiredMessage);
         }
     }
 
@@ -3855,12 +3861,14 @@ public sealed partial class Engine : IDisposable
         // for a caller that passed a token and no bound. A wait with nothing cancellable allocates nothing.
         var cancellation = CaptureCancellation();
         var waitToken = cancellation.Link(cancellationToken, out var linkedTokenSource);
+        var generation = _eventLoop.Generation;
 
         try
         {
             while (!isSettled(state))
             {
                 ThrowIfRetired();
+                _eventLoop.ThrowIfCycleEnded(generation);
                 // The caller's token is checked before any work is run, so an already-cancelled token
                 // fails the wait rather than being masked by a drain that happens to settle the
                 // condition on its first turn. So is the entry's: the drain is part of that call, and a
