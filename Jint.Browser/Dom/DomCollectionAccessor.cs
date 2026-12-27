@@ -62,7 +62,7 @@ internal abstract class DomCollectionAccessor
     /// Whether the supported property names enumerate. WebIDL's
     /// <a href="https://webidl.spec.whatwg.org/#LegacyUnenumerableNamedProperties">[LegacyUnenumerableNamedProperties]</a>
     /// answers <see langword="false"/>, and every named getter in the generated surface but
-    /// <c>DOMStringMap</c>'s carries it — <c>NamedNodeMap</c> and <c>HTMLCollection</c> both do in their own
+    /// <c>DOMStringMap</c>'s carries it — <c>NamedNodeMap</c>, <c>HTMLCollection</c> and <c>HTMLFormElement</c> do in their own
     /// specifications. The names still exist for <c>in</c> and <c>hasOwnProperty</c>; they are simply not
     /// listed by <c>Object.keys</c> or <c>for..in</c>.
     /// </summary>
