@@ -11,6 +11,10 @@ namespace Jint.Benchmark;
 /// ManyLocalCall = a function with many locals (2 params + 18 vars = 20 bindings, the DrawLine shape from
 /// 3d-cube) that stresses per-call environment setup — exercises whichever FunctionDeclarationInstantiation
 /// path the fixed-slot cap routes that binding count to.
+/// NestedDeclCall = a short function that declares one inner function, so per-call set-up is most of its cost;
+/// ManyBindingsOuter = a function with 30 bindings, above the fixed-slot cap, that runs a numeric loop;
+/// OuterWithClass = a function that declares a class and runs a numeric loop over its other locals;
+/// ParamLocalCall is the control for those three, since it has fixed slots and declares nothing.
 /// The Sloppy rows run the method-call shapes non-strict, where OrdinaryCallBindThis additionally
 /// pays TypeConverter.ToObject on the receiver every call — a cost the strict rows never see.
 ///
@@ -33,6 +37,9 @@ public class ClosureCallBenchmarks
     private IsolatedScript _manyLocalCall;
     private IsolatedScript _sloppyEmptyClosureCall;
     private IsolatedScript _sloppyCapturedVarReadWrite;
+    private IsolatedScript _nestedDeclCall;
+    private IsolatedScript _manyBindingsOuter;
+    private IsolatedScript _outerWithClass;
 
     private static Engine CreateStrictEngine() => new(static options => options.Strict = true);
 
@@ -158,6 +165,78 @@ public class ClosureCallBenchmarks
                 return b;
             })();
             """), CreateSloppyEngine);
+
+        // The inner function reads a local of the outer one, which is why code nests functions. The outer
+        // environment therefore escapes, and is not reused between calls.
+        _nestedDeclCall = IsolatedScript.Warm(Engine.PrepareScript("""
+            (function() {
+                function outer(n) {
+                    function inner(x) { return x + step; }
+                    var step = n & 7;
+                    var start = step * 2;
+                    return inner(start);
+                }
+                var acc = 0;
+                for (var i = 0; i < 100000; i++) {
+                    acc = (acc + outer(i)) & 1023;
+                }
+                if (acc !== 400) { throw new Error('wrong result: ' + acc); }
+                return acc;
+            })();
+            """, strict: true), CreateStrictEngine);
+
+        // 4 params + 26 var locals = 30 bindings, and no inner function: only their number keeps the function
+        // off the fixed-slot path. 500 calls of 200 iterations, so the loop outweighs the set-up of a call.
+        _manyBindingsOuter = IsolatedScript.Warm(Engine.PrepareScript("""
+            (function() {
+                function compute(a, b, c, d) {
+                    var v0 = a + 1, v1 = b + 2, v2 = c + 3, v3 = d + 4;
+                    var v4 = v0 + 1, v5 = v1 + 1, v6 = v2 + 1, v7 = v3 + 1;
+                    var v8 = v4 + 1, v9 = v5 + 1, v10 = v6 + 1, v11 = v7 + 1;
+                    var v12 = v8 + 1, v13 = v9 + 1, v14 = v10 + 1, v15 = v11 + 1;
+                    var v16 = v12 + 1, v17 = v13 + 1, v18 = v14 + 1, v19 = v15 + 1;
+                    var v20 = v16 + 1, v21 = v17 + 1, v22 = v18 + 1, v23 = v19 + 1;
+                    var sum = 0;
+                    for (var i = 0; i < 200; i++) {
+                        v0 = (v0 + v13) & 1023;
+                        sum = (sum + v0 + (i ^ v23)) & 1023;
+                    }
+                    return (sum + v20 + v21 + v22) & 1023;
+                }
+                var acc = 0;
+                for (var j = 0; j < 500; j++) {
+                    acc = (acc + compute(j & 7, 1, 2, 3)) & 1023;
+                }
+                if (acc !== 78) { throw new Error('wrong result: ' + acc); }
+                return acc;
+            })();
+            """, strict: true), CreateStrictEngine);
+
+        // The loop does not touch the class, so the row shows what the declaration does to the other locals.
+        _outerWithClass = IsolatedScript.Warm(Engine.PrepareScript("""
+            (function() {
+                function outer(n) {
+                    class Step {
+                        constructor(by) { this.by = by; }
+                        next(x) { return (x + this.by) & 1023; }
+                    }
+                    const step = new Step(n & 7);
+                    let x = 0;
+                    let sum = 0;
+                    for (let i = 0; i < 200; i++) {
+                        x = (x + i) & 1023;
+                        sum = (sum + x) & 1023;
+                    }
+                    return step.next(sum);
+                }
+                var acc = 0;
+                for (var j = 0; j < 500; j++) {
+                    acc = (acc + outer(j)) & 1023;
+                }
+                if (acc !== 94) { throw new Error('wrong result: ' + acc); }
+                return acc;
+            })();
+            """, strict: true), CreateStrictEngine);
     }
 
     [Benchmark]
@@ -177,4 +256,13 @@ public class ClosureCallBenchmarks
 
     [Benchmark]
     public JsValue SloppyCapturedVarReadWrite() => _sloppyCapturedVarReadWrite.Run();
+
+    [Benchmark]
+    public JsValue NestedDeclCall() => _nestedDeclCall.Run();
+
+    [Benchmark]
+    public JsValue ManyBindingsOuter() => _manyBindingsOuter.Run();
+
+    [Benchmark]
+    public JsValue OuterWithClass() => _outerWithClass.Run();
 }

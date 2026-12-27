@@ -37,9 +37,16 @@ namespace Jint.Benchmark;
 /// </description></item>
 /// </list>
 ///
-/// Both flags are independent, so the four rows also show whether the two costs compose or
+/// These flags are independent, so the rows also show whether the two costs compose or
 /// overlap. Timeout and statement counting compose additively and stay on the fast lane until a memory limit
 /// joins them; memory accounting deliberately disarms that lane because its exact check cannot be skipped.
+///
+/// <para>
+/// <see cref="RecursionLimitedCall"/> and <see cref="UnlimitedCall"/> are a pair of their own: one million calls
+/// of a small function, with a recursion limit that is never reached and without one. The limit is charged per
+/// call, not per statement. The two rows also take the constraints of the parameters, as every row of the class
+/// does; the case with all three off shows the limit alone.
+/// </para>
 /// </summary>
 [MemoryDiagnoser]
 public class ConstrainedExecutionBenchmark
@@ -58,8 +65,12 @@ public class ConstrainedExecutionBenchmark
     private const int StatementBudget = 100_000_000;
     private const long MemoryBudget = 1_000_000_000;
 
-    private Engine _engine = null!;
-    private Prepared<Script> _functionLocalLoop;
+    /// <summary>Far above the one level that the measured script uses.</summary>
+    private const int RecursionLimit = 1_000;
+
+    private IsolatedScript _functionLocalLoop;
+    private IsolatedScript _recursionLimitedCall;
+    private IsolatedScript _unlimitedCall;
 
     [Params(false, true)]
     public bool TimeoutEnabled { get; set; }
@@ -73,7 +84,7 @@ public class ConstrainedExecutionBenchmark
     [GlobalSetup]
     public void GlobalSetup()
     {
-        _functionLocalLoop = Engine.PrepareScript("""
+        _functionLocalLoop = IsolatedScript.Warm(Engine.PrepareScript("""
             function f() {
                 var s = 0;
                 for (var i = 0; i < 1000000; i++) {
@@ -82,13 +93,28 @@ public class ConstrainedExecutionBenchmark
                 return s;
             }
             f();
-            """);
+            """), () => CreateEngine());
 
+        // The engine and the script of MethodCallBenchmark.FreeFunctionCall, both strict.
+        var freeFunctionCall = Engine.PrepareScript(MethodCallBenchmark.FreeFunctionCallSource, strict: true);
+        _recursionLimitedCall = IsolatedScript.Warm(freeFunctionCall, () => CreateEngine(static options =>
+        {
+            options.Strict = true;
+            options.Constraints.MaxRecursionDepth = RecursionLimit;
+        }));
+        _unlimitedCall = IsolatedScript.Warm(freeFunctionCall, () => CreateEngine(static options => options.Strict = true));
+    }
+
+    /// <summary>Builds an engine with the constraints of the parameters and what <paramref name="configure"/> adds.</summary>
+    private Engine CreateEngine(Action<Options> configure = null)
+    {
         var timeoutEnabled = TimeoutEnabled;
         var statementLimitEnabled = StatementLimitEnabled;
         var memoryLimitEnabled = MemoryLimitEnabled;
-        _engine = new Engine(options =>
+        return new Engine(options =>
         {
+            configure?.Invoke(options);
+
             if (timeoutEnabled)
             {
                 options.LimitExecutionTime(TimeSpan.FromSeconds(30));
@@ -104,10 +130,14 @@ public class ConstrainedExecutionBenchmark
                 options.LimitMemory(MemoryBudget);
             }
         });
-
-        _engine.Evaluate(_functionLocalLoop);
     }
 
     [Benchmark]
-    public JsValue FunctionLocalLoop() => _engine.Evaluate(_functionLocalLoop);
+    public JsValue FunctionLocalLoop() => _functionLocalLoop.Run();
+
+    [Benchmark]
+    public JsValue RecursionLimitedCall() => _recursionLimitedCall.Run();
+
+    [Benchmark]
+    public JsValue UnlimitedCall() => _unlimitedCall.Run();
 }

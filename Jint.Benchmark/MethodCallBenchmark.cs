@@ -31,6 +31,14 @@ public class MethodCallBenchmark
     private IsolatedScript _methodCallCaptured;
     private IsolatedScript _freeFunctionCall;
 
+    /// <summary>Also the script of the recursion-limit pair in <see cref="ConstrainedExecutionBenchmark"/>.</summary>
+    internal const string FreeFunctionCallSource = """
+        function f(x) { return (x + 1) & 1023; }
+        var s = 0;
+        for (var i = 0; i < 1000000; i++) { s = f(s); }
+        s;
+        """;
+
     private static Engine CreateEngine() => new(static options => options.Strict = true);
 
     [GlobalSetup]
@@ -57,12 +65,7 @@ public class MethodCallBenchmark
             s;
             """, strict: true), CreateEngine);
 
-        _freeFunctionCall = IsolatedScript.Warm(Engine.PrepareScript("""
-            function f(x) { return (x + 1) & 1023; }
-            var s = 0;
-            for (var i = 0; i < 1000000; i++) { s = f(s); }
-            s;
-            """, strict: true), CreateEngine);
+        _freeFunctionCall = IsolatedScript.Warm(Engine.PrepareScript(FreeFunctionCallSource, strict: true), CreateEngine);
 
         _arrayPushPop = IsolatedScript.Warm(Engine.PrepareScript(
             "var a = []; for (var i = 0; i < 1000000; i++) { a.push(i); a.pop(); } a.length;", strict: true), CreateEngine);
