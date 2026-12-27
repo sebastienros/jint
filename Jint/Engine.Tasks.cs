@@ -233,7 +233,9 @@ public partial class Engine
         /// one on another thread, and unsubscribe when the wait ends.
         /// </para>
         /// <para>
-        /// Handlers run on the thread that caused the event. They must not throw, run script or wait for another thread.
+        /// Handlers run on the thread that runs the engine. When <see cref="AdvancedOperations.Retire"/> meets a busy
+        /// engine, they run once its current call returns. A handler must not throw, run script or wait for another
+        /// thread. It must not restore a snapshot either: each restore raises the event again.
         /// </para>
         /// <para>
         /// To start work again, call <see cref="Post"/> in the handler, unless the engine is retired. Do it each time: a
