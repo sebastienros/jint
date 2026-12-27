@@ -67,7 +67,7 @@ internal sealed class HtmlSelectOptions(HtmlSelectState select, bool selectedOnl
     /// <summary>
     /// The length HTML lets a page grow the list to with blank options. HTML states it for <c>length</c> only
     /// (https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#dom-htmloptionscollection-length); an index gets
-    /// the same limit here, as in browsers, because one assignment could ask for four billion options.
+    /// the same limit here, as in Chromium and WebKit, because one assignment could ask for four billion options.
     /// </summary>
     private const uint MaxGrownLength = 100_000;
 

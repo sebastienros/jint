@@ -52,7 +52,8 @@ public sealed class SelectIndexedSetterTests(string target)
 
     /// <summary>
     /// HTML limits <c>length</c> to 100,000 and says nothing about an index, so one assignment could ask for four billion
-    /// options. Browsers ignore such an index, and so does this one.
+    /// options. An index that is past the end and is 100,000 or more is ignored, as in Chromium and WebKit. Firefox accepts
+    /// 100,000 and throws above it.
     /// </summary>
     [TestCase("4294967294", 2)]
     [TestCase("100000", 2)]

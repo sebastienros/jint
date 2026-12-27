@@ -640,7 +640,8 @@ public abstract class ArrayLikeObject : ObjectInstance, INamedProjection
 
     /// <summary>
     /// Refuses <c>[[DefineOwnProperty]]</c> on the default owned <c>length</c>, every canonical array-index key,
-    /// in range or not, and a projected name.
+    /// in range or not, and a projected name. The one exception is a DOM collection of the browser that has an indexed
+    /// setter: a define of an index with a value goes to that setter.
     /// </summary>
     /// <remarks>
     /// Refusing out-of-range indices as well is stricter than WebIDL, which lets an ordinary expando live at an

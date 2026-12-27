@@ -50,6 +50,13 @@ internal abstract class DomCollectionBase : ArrayLikeObject, IDomWrapper
     protected override bool IgnoreNamedPropertiesInSet => true;
 
     /// <summary>
+    /// https://webidl.spec.whatwg.org/#legacy-platform-object-preventextensions: always refused, because an item that is
+    /// added later gives the object another property. It also stops <c>Object.freeze</c> before its defines, each of which
+    /// an indexed setter would take for an assignment of <c>undefined</c>.
+    /// </summary>
+    public override bool PreventExtensions() => false;
+
+    /// <summary>
     /// The <c>length</c> accessor this interface's prototype was created with, so the engine can answer a
     /// <c>length</c> read from the collection's own count while nothing has redefined it.
     /// </summary>
