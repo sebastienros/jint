@@ -80,6 +80,8 @@ public class AnnexBBlockFunctionTests
         // The other half of the same condition: here paramNames really does contain the name.
         engine.Evaluate("(function(arguments){ { function arguments(){} } return typeof arguments; })()")
             .AsString().Should().Be("undefined");
+        engine.Evaluate("(function(...arguments){ { function arguments(){} } return typeof arguments; })()")
+            .AsString().Should().Be("object");
         engine.Evaluate("(function(f){ { function f(){} } return f; })(1)").AsNumber().Should().Be(1);
         engine.Evaluate("(function(...f){ { function f(){} } return f[0]; })(1)").AsNumber().Should().Be(1);
     }
