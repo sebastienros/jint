@@ -827,4 +827,15 @@ public class DateTests
         DatePresentation.MinValue.ToJsValue().AsNumber().Should().Be(JsDate.Min);
         DatePresentation.MaxValue.ToJsValue().AsNumber().Should().Be(JsDate.Max);
     }
+
+    [Theory]
+    [InlineData("12 Jan 2024 GMT+0530", "2024-01-11T18:30:00.000Z")]
+    [InlineData("12 Jan 2024 GMT-0800", "2024-01-12T08:00:00.000Z")]
+    [InlineData("Jan 12, 2024 UTC+05:30", "2024-01-11T18:30:00.000Z")]
+    [InlineData("Fri, 12 Jan 2024 00:00:00 GMT+0530", "2024-01-11T18:30:00.000Z")]
+    [InlineData("2024-01-12 gmt+0530", "2024-01-11T18:30:00.000Z")]
+    public void ParsesAnOffsetThatFollowsGmtOrUtc(string date, string expected)
+    {
+        _engine.Evaluate($"new Date('{date}').toISOString()").AsString().Should().Be(expected);
+    }
 }
