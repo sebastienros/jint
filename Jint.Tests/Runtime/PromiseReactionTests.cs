@@ -246,8 +246,40 @@ public class PromiseReactionTests
     }
 
     /// <summary>
+    /// The promise outlives the restore, and script of the next cycle settles it. Each registration belongs to the
+    /// cycle it was made in, wherever the promise keeps it: the first one apart, the ones after it in the list.
+    /// </summary>
+    [Test]
+    public void OnlyTheRegistrationsMadeAfterARestoreRunWhenThePromiseSettlesAfterIt(
+        [Values("t", "a", "g", "tt", "ta", "ag", "gta")] string before,
+        [Values("", "t", "at")] string after,
+        [Values] bool rejected)
+    {
+        var engine = CreateEngine();
+        var settle = Pending(engine, "gate", rejected, byHost: false);
+        var snapshot = engine.Advanced.CaptureGlobalSnapshot();
+
+        for (var i = 0; i < before.Length; i++)
+        {
+            engine.Execute($"observe('{before[i]}', 'before {i}', gate)");
+        }
+
+        engine.Advanced.RestoreGlobalSnapshot(snapshot);
+        for (var i = 0; i < after.Length; i++)
+        {
+            engine.Execute($"observe('{after[i]}', 'after {i}', gate)");
+        }
+
+        settle("v");
+
+        var outcome = rejected ? "rejected" : "fulfilled";
+        Log(engine).Should().Equal(after.Select((_, i) => $"after {i} {outcome} v"));
+        engine.EventLoop.IsEmpty.Should().BeTrue();
+    }
+
+    /// <summary>
     /// Only one of the two handlers can ever run, so the one registration most promises see costs one record that
-    /// holds both: an object header and five references on a 64-bit runtime, and no list.
+    /// holds both: an object header, the cycle and five references, which is 64 bytes on a 64-bit runtime, and no list.
     /// </summary>
     [Test]
     public void TheFirstRegistrationOnAPendingPromiseAllocatesOneRecord([Values] bool awaited)
