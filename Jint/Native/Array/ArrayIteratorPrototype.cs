@@ -186,100 +186,94 @@ internal sealed partial class ArrayIteratorPrototype : IteratorPrototype
 
         public override bool TryIteratorStep(out ObjectInstance nextItem)
         {
-            // https://tc39.es/ecma262/#sec-%arrayiteratorprototype%.next step 5: once a step has run off the end,
-            // [[IteratedArrayLike]] is undefined and a further `next` answers { value: undefined, done: true }
-            // first. Nothing here may observe the array after that: no ValidateTypedArray (which would raise a
-            // TypeError for a buffer detached in the meantime) and no `length` read on an array-like.
-            if (_closed)
+            if (!TryClaimIndex(out var index))
             {
                 nextItem = IteratorResult.CreateKeyValueIteratorPosition(_engine);
                 return false;
             }
 
-            // https://tc39.es/ecma262/#sec-%arrayiteratorprototype%.next step 6: the index is read before the length,
-            // whose getter on an array-like can call next on this iterator; this step answers the index it read
-            var index = _position;
-
-            ulong len;
-            if (_typedArray is not null)
+            nextItem = _kind switch
             {
-                _typedArray._viewedArrayBuffer.AssertNotDetached();
-                var taRecord = IntrinsicTypedArrayPrototype.MakeTypedArrayWithBufferWitnessRecord(_typedArray, ArrayBufferOrder.SeqCst);
-                if (taRecord.IsTypedArrayOutOfBounds)
-                {
-                    Throw.TypeError(_typedArray.Engine.Realm, "TypedArray is out of bounds");
-                }
-                len = taRecord.TypedArrayLength;
-            }
-            else
-            {
-                len = _operations!.GetLongLength();
-            }
-
-            if (index < len)
-            {
-                // step 11: stored before the element is read, so a getter that calls next takes the following index
-                _position = index + 1;
-
-                if (_typedArray is not null)
-                {
-                    nextItem = _kind switch
-                    {
-                        ArrayIteratorType.Key => IteratorResult.CreateValueIteratorPosition(_engine, JsNumber.Create(index)),
-                        ArrayIteratorType.Value => IteratorResult.CreateValueIteratorPosition(_engine, _typedArray[(int) index]),
-                        _ => IteratorResult.CreateKeyValueIteratorPosition(_engine, JsNumber.Create(index), _typedArray[(int) index])
-                    };
-                }
-                else
-                {
-                    // Steps 13-14 of %ArrayIteratorPrototype%.next: a key-kind step reads no element at all, and a
-                    // value/entry step is a bare Get -- never a HasProperty first, which on a Proxy or an
-                    // array-like host object is an extra observable trap the algorithm does not perform.
-                    nextItem = _kind switch
-                    {
-                        ArrayIteratorType.Key => IteratorResult.CreateValueIteratorPosition(_engine, JsNumber.Create(index)),
-                        ArrayIteratorType.Value => IteratorResult.CreateValueIteratorPosition(_engine, _operations!.Get(index)),
-                        _ => IteratorResult.CreateKeyValueIteratorPosition(_engine, JsNumber.Create(index), _operations!.Get(index))
-                    };
-                }
-
-                return true;
-            }
-
-            _closed = true;
-            nextItem = IteratorResult.CreateKeyValueIteratorPosition(_engine);
-            return false;
+                ArrayIteratorType.Key => IteratorResult.CreateValueIteratorPosition(_engine, JsNumber.Create(index)),
+                ArrayIteratorType.Value => IteratorResult.CreateValueIteratorPosition(_engine, GetElement(index)),
+                _ => IteratorResult.CreateKeyValueIteratorPosition(_engine, JsNumber.Create(index), GetElement(index))
+            };
+            return true;
         }
 
-        // Value-kind for-of over a non-typed-array array-like only needs the element, so skip the
-        // per-step IteratorResult TryIteratorStep allocates. Mirrors the non-typed-array branch of
-        // that method exactly (live length each step, the index read before it and claimed before the
-        // element is read, same done/closed transition, the same single Get per step). Typed arrays keep
-        // their detach/out-of-bounds guarded path, and Key/Entry kinds keep the wrapping path, both via base.
+        /// <summary>
+        /// %ArrayIteratorPrototype%.next (https://tc39.es/ecma262/#sec-%arrayiteratorprototype%.next) for a consumer that
+        /// takes the value and never sees the result object: the step of <see cref="TryIteratorStep"/> without it. An
+        /// entry step keeps the wrapping path.
+        /// </summary>
         internal override bool TryStepValue([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out JsValue? value)
         {
-            if (_kind == ArrayIteratorType.Value && _typedArray is null)
+            if (_kind == ArrayIteratorType.KeyAndValue)
             {
-                if (_closed)
-                {
-                    value = null;
-                    return false;
-                }
+                return base.TryStepValue(out value);
+            }
 
-                var index = _position;
-                if (index < _operations!.GetLongLength())
-                {
-                    _position = index + 1;
-                    value = _operations!.Get(index);
-                    return true;
-                }
-
-                _closed = true;
+            if (!TryClaimIndex(out var index))
+            {
                 value = null;
                 return false;
             }
 
-            return base.TryStepValue(out value);
+            value = _kind == ArrayIteratorType.Key ? JsNumber.Create(index) : GetElement(index);
+            return true;
         }
+
+        /// <summary>
+        /// Steps 5-11 of https://tc39.es/ecma262/#sec-%arrayiteratorprototype%.next: whether the array still has an index
+        /// to visit, which this step then owns.
+        /// </summary>
+        private bool TryClaimIndex(out ulong index)
+        {
+            // step 6: the index is read before the length, whose getter on an array-like can call next on this
+            // iterator; this step answers the index it read
+            index = _position;
+
+            // step 5: once a step has run off the end, [[IteratedArrayLike]] is undefined and a further `next` answers
+            // { value: undefined, done: true } first. Nothing here may observe the array after that: no
+            // ValidateTypedArray (which would raise a TypeError for a buffer detached in the meantime) and no `length`
+            // read on an array-like.
+            if (_closed)
+            {
+                return false;
+            }
+
+            if (index < GetLength())
+            {
+                // step 11: stored before the element is read, so a getter that calls next takes the following index
+                _position = index + 1;
+                return true;
+            }
+
+            _closed = true;
+            return false;
+        }
+
+        private ulong GetLength()
+        {
+            if (_typedArray is null)
+            {
+                return _operations!.GetLongLength();
+            }
+
+            _typedArray._viewedArrayBuffer.AssertNotDetached();
+            var taRecord = IntrinsicTypedArrayPrototype.MakeTypedArrayWithBufferWitnessRecord(_typedArray, ArrayBufferOrder.SeqCst);
+            if (taRecord.IsTypedArrayOutOfBounds)
+            {
+                Throw.TypeError(_typedArray.Engine.Realm, "TypedArray is out of bounds");
+            }
+
+            return taRecord.TypedArrayLength;
+        }
+
+        // Steps 13-14: a key-kind step reads no element at all, and a value/entry step is a bare Get -- never a
+        // HasProperty first, which on a Proxy or an array-like host object is an extra observable trap the algorithm
+        // does not perform.
+        private JsValue GetElement(ulong index)
+            => _typedArray is not null ? _typedArray[(int) index] : _operations!.Get(index);
     }
 }

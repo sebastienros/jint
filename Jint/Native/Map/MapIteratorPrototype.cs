@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Jint.Native.Iterator;
 using Jint.Native.Object;
 using Jint.Runtime;
@@ -67,44 +68,54 @@ internal sealed partial class MapIteratorPrototype : IteratorPrototype
     }
 
     /// <summary>
-    /// The closure of https://tc39.es/ecma262/#sec-createmapiterator, which walks [[MapData]] by index
-    /// and re-reads its length after every yield. <see cref="KeyedCollectionCursor"/> is that index:
-    /// deleted entries are tombstones, so a mutation between two steps cannot move the resume point.
+    /// The iterator of https://tc39.es/ecma262/#sec-createmapiterator, over a Map's keys, its values or its entries.
     /// </summary>
-    private sealed class MapIterator : IteratorInstance
+    private sealed class MapIterator : KeyedCollectionIterator
     {
-        private readonly KeyedCollectionData _data;
         private readonly MapIteratorKind _kind;
-        private KeyedCollectionCursor _cursor;
-        private bool _done;
 
-        public MapIterator(Engine engine, JsMap map, MapIteratorKind kind) : base(engine, IteratorBrand.Map)
+        public MapIterator(Engine engine, JsMap map, MapIteratorKind kind) : base(engine, map._data, IteratorBrand.Map)
         {
-            _data = map._data;
             _kind = kind;
         }
 
         public override bool TryIteratorStep(out ObjectInstance nextItem)
         {
-            if (!_done)
+            if (!TryAdvance(out var slot))
             {
-                var slot = _data.Next(ref _cursor);
-                if (slot >= 0)
-                {
-                    nextItem = _kind switch
-                    {
-                        MapIteratorKind.Key => IteratorResult.CreateValueIteratorPosition(_engine, _data.KeyAt(slot)!),
-                        MapIteratorKind.Value => IteratorResult.CreateValueIteratorPosition(_engine, _data.ValueAt(slot)),
-                        _ => IteratorResult.CreateKeyValueIteratorPosition(_engine, _data.KeyAt(slot)!, _data.ValueAt(slot)),
-                    };
-                    return true;
-                }
-
-                _done = true;
+                nextItem = IteratorResult.CreateKeyValueIteratorPosition(_engine);
+                return false;
             }
 
-            nextItem = IteratorResult.CreateKeyValueIteratorPosition(_engine);
-            return false;
+            nextItem = _kind switch
+            {
+                MapIteratorKind.Key => IteratorResult.CreateValueIteratorPosition(_engine, _data.KeyAt(slot)!),
+                MapIteratorKind.Value => IteratorResult.CreateValueIteratorPosition(_engine, _data.ValueAt(slot)),
+                _ => IteratorResult.CreateKeyValueIteratorPosition(_engine, _data.KeyAt(slot)!, _data.ValueAt(slot)),
+            };
+            return true;
+        }
+
+        /// <summary>
+        /// %MapIteratorPrototype%.next (https://tc39.es/ecma262/#sec-%mapiteratorprototype%.next) for a consumer that
+        /// takes the value and never sees the result object: the step of <see cref="TryIteratorStep"/> without it. An
+        /// entry step keeps the wrapping path.
+        /// </summary>
+        internal override bool TryStepValue([NotNullWhen(true)] out JsValue? value)
+        {
+            if (_kind == MapIteratorKind.KeyAndValue)
+            {
+                return base.TryStepValue(out value);
+            }
+
+            if (!TryAdvance(out var slot))
+            {
+                value = null;
+                return false;
+            }
+
+            value = _kind == MapIteratorKind.Key ? _data.KeyAt(slot)! : _data.ValueAt(slot);
+            return true;
         }
     }
 }

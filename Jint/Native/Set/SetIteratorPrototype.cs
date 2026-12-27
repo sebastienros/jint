@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Jint.Native.Iterator;
 using Jint.Native.Object;
 using Jint.Runtime;
@@ -42,43 +43,53 @@ internal sealed partial class SetIteratorPrototype : IteratorPrototype
     }
 
     /// <summary>
-    /// The closure of https://tc39.es/ecma262/#sec-createsetiterator, which walks [[SetData]] by index
-    /// and re-reads its length after every yield. <see cref="KeyedCollectionCursor"/> is that index:
-    /// deleted entries are tombstones, so a mutation between two steps cannot move the resume point.
+    /// The iterator of https://tc39.es/ecma262/#sec-createsetiterator, over a Set's values or its entries.
     /// </summary>
-    private sealed class SetIterator : IteratorInstance
+    private sealed class SetIterator : KeyedCollectionIterator
     {
-        private readonly KeyedCollectionData _data;
         private readonly bool _keyAndValue;
-        private KeyedCollectionCursor _cursor;
-        private bool _done;
 
-        public SetIterator(Engine engine, JsSet set, bool keyAndValue) : base(engine, IteratorBrand.Set)
+        public SetIterator(Engine engine, JsSet set, bool keyAndValue) : base(engine, set._data, IteratorBrand.Set)
         {
             _prototype = engine.Realm.Intrinsics.SetIteratorPrototype;
-            _data = set._data;
             _keyAndValue = keyAndValue;
         }
 
         public override bool TryIteratorStep(out ObjectInstance nextItem)
         {
-            if (!_done)
+            if (!TryAdvance(out var slot))
             {
-                var slot = _data.Next(ref _cursor);
-                if (slot >= 0)
-                {
-                    var value = _data.KeyAt(slot)!;
-                    nextItem = _keyAndValue
-                        ? IteratorResult.CreateKeyValueIteratorPosition(_engine, value, value)
-                        : IteratorResult.CreateValueIteratorPosition(_engine, value);
-                    return true;
-                }
-
-                _done = true;
+                nextItem = IteratorResult.CreateKeyValueIteratorPosition(_engine);
+                return false;
             }
 
-            nextItem = IteratorResult.CreateKeyValueIteratorPosition(_engine);
-            return false;
+            var value = _data.KeyAt(slot)!;
+            nextItem = _keyAndValue
+                ? IteratorResult.CreateKeyValueIteratorPosition(_engine, value, value)
+                : IteratorResult.CreateValueIteratorPosition(_engine, value);
+            return true;
+        }
+
+        /// <summary>
+        /// %SetIteratorPrototype%.next (https://tc39.es/ecma262/#sec-%setiteratorprototype%.next) for a consumer that
+        /// takes the value and never sees the result object: the step of <see cref="TryIteratorStep"/> without it. An
+        /// entry step keeps the wrapping path.
+        /// </summary>
+        internal override bool TryStepValue([NotNullWhen(true)] out JsValue? value)
+        {
+            if (_keyAndValue)
+            {
+                return base.TryStepValue(out value);
+            }
+
+            if (!TryAdvance(out var slot))
+            {
+                value = null;
+                return false;
+            }
+
+            value = _data.KeyAt(slot)!;
+            return true;
         }
     }
 }
