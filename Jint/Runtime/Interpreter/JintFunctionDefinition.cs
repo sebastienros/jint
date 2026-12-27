@@ -1491,7 +1491,9 @@ Start:
             if (parameter.Type == NodeType.RestElement)
             {
                 parameter = ((RestElement) parameter).Argument;
-                continue;
+
+                // need to goto Start so Identifier case is handled
+                goto Start;
             }
 
             if (parameter.Type == NodeType.ArrayPattern)

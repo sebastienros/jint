@@ -104,6 +104,24 @@ public class ParameterExpressionScopeTests
         error.InstanceofOperator(engine.Intrinsics.ReferenceError).Should().BeTrue();
     }
 
+    // https://tc39.es/ecma262/#sec-functiondeclarationinstantiation
+    // Every name of the parameter list is bound before the first default runs, the rest parameter's included.
+    [TestCase("(function (a = r, ...r) { return a })()")]
+    [TestCase("((a = r, ...r) => a)()")]
+    [TestCase("(function ({ a = r }, ...r) { return a })({})")]
+    [TestCase("(function (a = typeof r, ...r) { return a })()")]
+    [TestCase("(function (a = (r = 1), ...r) { return r })()")]
+    public void ADefaultThatReadsTheRestParameterIsInItsDeadZone(string script)
+    {
+        // The outer variable of the same name is what the default would find if the parameter did not hide it.
+        var engine = new Engine();
+        engine.Execute("var r = 'outer'");
+
+        var error = Invoking(() => engine.Evaluate(script)).Should().ThrowExactly<JavaScriptException>().Which.Error;
+        error.InstanceofOperator(engine.Intrinsics.ReferenceError).Should().BeTrue();
+        engine.Evaluate("r").AsString().Should().Be("outer");
+    }
+
     [TestCase("var x = 'o'; function* g(a = x) { var x = 'i'; yield a; yield x } [...g()].join()", "o,i")]
     [TestCase("function* g(a = arguments.length) { let arguments = 'l'; yield a; yield arguments } [...g()].join()", "0,l")]
     [TestCase("var x = 'o'; async function h(a = x) { var x = 'i'; await 0; return a + ',' + x } h()", "o,i")]
