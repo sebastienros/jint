@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Threading;
+using Jint.Collections;
 using Jint.Runtime;
 using Jint.Runtime.RegExp;
 
@@ -37,16 +38,11 @@ internal static class RegExpParseCache
     internal const int Capacity = 256;
 
     // Every pattern's hash goes into this table on its first compile; finding its own hash already there is what
-    // admits it. The hash picks a set of the table, and a new sighting pushes out the oldest of its set, so a
-    // pattern is admitted on its second compile unless SightingsPerSet others of the same set were first seen in
-    // between. With one slot per hash instead, two patterns that share it and are compiled in turn - the same
-    // pattern with two flags, or two literals of a script that is run again and again - take it from each other
-    // every time, and neither is ever cached. What the table gets wrong is benign. A pattern is cached although it
-    // was seen once when another has the same hash, or when its hash is zero and its set still has an empty slot. A
-    // race between two engines loses a sighting or stores one twice, which costs at most further compiles.
+    // admits it. So a pattern is admitted on its second compile unless SightingsPerSet others of the same set were
+    // first seen in between. What the table gets wrong costs a further compile, or caches a pattern seen once.
     internal const int SeenSlots = 4096;
     internal const int SightingsPerSet = 4;
-    private static readonly int[] _seen = new int[SeenSlots];
+    private static readonly SightingTable _seen = new(SightingsPerSet, SeenSlots / SightingsPerSet);
 
     private static readonly int _concurrencyLevel = System.Math.Max(2, Environment.ProcessorCount);
 
@@ -82,7 +78,7 @@ internal static class RegExpParseCache
         var compiled = RegExpConstructor.Compile(realm, pattern, flags, timeout);
 
         // First sighting: hand the matcher out uncached so a one-shot pattern dies young.
-        if (WasSeen(key.GetHashCode()))
+        if (_seen.SeenBefore(key.GetHashCode()))
         {
             Admit(current, key, compiled);
         }
@@ -90,29 +86,8 @@ internal static class RegExpParseCache
         return compiled;
     }
 
-    /// <summary>
-    /// Whether the table still holds a sighting of this hash; when it does not, it does from now on.
-    /// </summary>
-    private static bool WasSeen(int hash)
-    {
-        var set = _seen.AsSpan(SightingSet(hash), SightingsPerSet);
-        if (set.IndexOf(hash) >= 0)
-        {
-            return true;
-        }
-
-        set.Slice(0, SightingsPerSet - 1).CopyTo(set.Slice(1));
-        set[0] = hash;
-        return false;
-    }
-
-    /// <summary>
-    /// Where the set begins that the sightings of this pattern go into. String hashes differ from process to process,
-    /// so a test that needs patterns sharing a set has to ask.
-    /// </summary>
-    internal static int SightingSet(string pattern, string flags) => SightingSet(new Key(pattern, flags).GetHashCode());
-
-    private static int SightingSet(int hash) => hash & (SeenSlots - SightingsPerSet);
+    /// <summary>The set that the sightings of this pattern go into, for a test that needs patterns sharing one.</summary>
+    internal static int SightingSet(string pattern, string flags) => _seen.SetOf(new Key(pattern, flags).GetHashCode());
 
     private static void Admit(ConcurrentDictionary<Key, JintRegExpEngine> generation, Key key, JintRegExpEngine matcher)
     {

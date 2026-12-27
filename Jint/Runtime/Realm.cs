@@ -51,10 +51,10 @@ public sealed class Realm
     internal Dictionary<Native.Function.DynamicFunctionCacheKey, Native.Function.DynamicFunctionCacheEntry>? _dynamicFunctionCache;
 
     /// <summary>
-    /// Two-touch promotion slot for <see cref="_dynamicFunctionCache"/>: a source is cached
+    /// Two-touch promotion for <see cref="_dynamicFunctionCache"/>: a source is cached
     /// only when seen twice, keeping one-shot compilations insert-free.
     /// </summary>
-    internal Native.Function.DynamicFunctionCacheKey _dynamicFunctionProbationKey;
+    internal Collections.SightingTable? _dynamicFunctionSightings;
 
     /// <summary>
     /// Identifies this realm's appends to the characters <see cref="JsString.ConcatenatedString"/> values share:

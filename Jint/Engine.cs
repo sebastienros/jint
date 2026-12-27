@@ -1532,7 +1532,7 @@ public sealed partial class Engine : IDisposable
             }
 
             realm._dynamicFunctionCache = null;
-            realm._dynamicFunctionProbationKey = default;
+            realm._dynamicFunctionSightings = null;
         }
 
         // Functions the host defined before capturing a snapshot are held by the global surface itself, and
